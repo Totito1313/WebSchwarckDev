@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "uniwind";
+
+@import "heroui-native/styles";
+
+/* End-user path: heroui-native lives in the project's node_modules, one
+   level up from this src/global.css file. */
+@source '../node_modules/heroui-native/lib';
+
+/* Tema «Schwarck» para HeroUI Native + Uniwind:
+   Mismos tokens y jerarquía visual que /admin/negocio/ y /cliente-nuevo/.
+   - Claro: fondo #f1f2f3, superficies blancas, cian #00b8d4 con texto oscuro.
+   - Oscuro: fondo #000000 AMOLED, superficies #17171a, cian #00e5ff con texto oscuro. */
+@layer theme {
+  @variant light {
+    --background: #f1f2f3;
+    --foreground: #0b0b0c;
+
+    --surface: #ffffff;
+    --surface-foreground: #0b0b0c;
+    --surface-secondary: #f4f4f5;
+    --surface-secondary-foreground: #0b0b0c;
+    --surface-tertiary: #e8e8ea;
+    --surface-tertiary-foreground: #0b0b0c;
+
+    --overlay: #ffffff;
+    --overlay-foreground: #0b0b0c;
+    --backdrop: rgba(0, 0, 0, 0.35);
+
+    --muted: #6e6e73;
+
+    --default: #e8e8ea;
+    --default-foreground: #0b0b0c;
+
+    --accent: #00b8d4;
+    --accent-foreground: #001f24;
+
+    --success: #34c759;
+    --success-foreground: #04200d;
+    --warning: #ff9800;
+    --warning-foreground: #2a1700;
+    --danger: #ff3b30;
+    --danger-foreground: #ffffff;
+
+    --field-background: #f1f2f3;
+    --field-foreground: #0b0b0c;
+    --field-placeholder: #8e8e93;
+    --field-border: transparent;
+
+    --segment: #ffffff;
+    --segment-foreground: #0b0b0c;
+
+    --border: rgba(0, 0, 0, 0.08);
+    --separator: rgba(0, 0, 0, 0.08);
+    --focus: #00b8d4;
+    --link: #0b0b0c;
+  }
+
+  @variant dark {
+    --background: #000000;
+    --foreground: #ffffff;
+
+    --surface: #17171a;
+    --surface-foreground: #ffffff;
+    --surface-secondary: #1f1f23;
+    --surface-secondary-foreground: #ffffff;
+    --surface-tertiary: #2e2e30;
+    --surface-tertiary-foreground: #ffffff;
+
+    --overlay: #1c1c1f;
+    --overlay-foreground: #ffffff;
+    --backdrop: rgba(0, 0, 0, 0.6);
+
+    --muted: #9a9a9e;
+
+    --default: #2e2e30;
+    --default-foreground: #ffffff;
+
+    --accent: #00e5ff;
+    --accent-foreground: #001a1f;
+
+    --success: #30d158;
+    --success-foreground: #04200d;
+    --warning: #ffca28;
+    --warning-foreground: #2a1d00;
+    --danger: #ff453a;
+    --danger-foreground: #ffffff;
+
+    --field-background: #0d0d0f;
+    --field-foreground: #ffffff;
+    --field-placeholder: #7c7c81;
+    --field-border: transparent;
+
+    --segment: #48484c;
+    --segment-foreground: #ffffff;
+
+    --border: rgba(255, 255, 255, 0.12);
+    --separator: rgba(255, 255, 255, 0.12);
+    --focus: #00e5ff;
+    --link: #ffffff;
+  }
+}

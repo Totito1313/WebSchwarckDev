@@ -1,0 +1,253 @@
+export type ThemePref = "system" | "light" | "dark";
+
+export interface PortalClient {
+  id: string;
+  name: string;
+  accent?: string | null;
+  logo_url?: string | null;
+  archived?: boolean;
+  welcome?: string | null;
+  industry?: string | null;
+  website?: string | null;
+  instagram?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  hours?: string | null;
+  description?: string | null;
+  perms?: Record<string, boolean> | null;
+}
+
+export interface PortalMember {
+  client_id?: string;
+  user_id: string;
+  email: string;
+  name?: string | null;
+  position?: string | null;
+  phone?: string | null;
+  role?: string | null;
+  studio?: boolean;
+  last_seen_at?: string | null;
+  prefs?: Record<string, unknown> | null;
+  perms?: Record<string, boolean> | null;
+}
+
+export interface PortalEntry {
+  client: PortalClient;
+  member: PortalMember;
+  alerts?: number;
+}
+
+export interface PortalPost {
+  id: string;
+  client_id: string;
+  kind?: "announcement" | "delivery" | "milestone" | "report" | string;
+  pinned?: boolean;
+  origin?: "studio" | "client" | string;
+  author?: string | null;
+  title: string;
+  body?: string | null;
+  occurred_at: string;
+}
+
+export interface PortalWork {
+  id: string;
+  client_id: string;
+  title: string;
+  status: "planned" | "doing" | "done" | string;
+  day: string;
+  minutes?: number | null;
+  category?: string | null;
+  done_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface PortalReport {
+  client_id: string;
+  day: string;
+  author?: string | null;
+  sent_at?: string | null;
+  blockers?: string | null;
+  notes?: string | null;
+}
+
+export interface PortalContent {
+  id: string;
+  client_id: string;
+  title: string;
+  date?: string | null;
+  time?: string | null;
+  channel?: string | null;
+  channels?: string[] | null;
+  format?: string | null;
+  status: "idea" | "production" | "review" | "approved" | "scheduled" | "published" | string;
+  funnel?: string | null;
+  pillar?: string | null;
+  objective?: string | null;
+  cta?: string | null;
+  caption?: string | null;
+  hashtags?: string | null;
+  script?: string | null;
+  duration?: string | null;
+  campaign?: string | null;
+  notes?: string | null;
+  origin?: "studio" | "client" | string;
+  client_verdict?: "approved" | "changes" | "rejected" | null | string;
+  client_verdict_at?: string | null;
+  client_verdict_name?: string | null;
+  client_note?: string | null;
+  created_at?: string | null;
+}
+
+export interface PortalResource {
+  id: string;
+  client_id: string;
+  title: string;
+  kind?: "link" | "doc" | "video" | "image" | "file" | string;
+  category?: string | null;
+  description?: string | null;
+  url?: string | null;
+  storage_path?: string | null;
+  created_at?: string | null;
+}
+
+export interface PortalTask {
+  id: string;
+  client_id: string;
+  title: string;
+  description?: string | null;
+  due_date?: string | null;
+  expects?: "file" | "text" | "link" | "none" | string;
+  priority?: "high" | "normal" | "low" | string;
+  status: "pending" | "submitted" | "done" | string;
+  submitted_at?: string | null;
+  done_at?: string | null;
+  client_note?: string | null;
+  created_at?: string | null;
+}
+
+export interface PortalSubmission {
+  id: string;
+  client_id: string;
+  task_id?: string | null;
+  kind: "message" | "link" | "file" | string;
+  body?: string | null;
+  url?: string | null;
+  author?: string | null;
+  file_name?: string | null;
+  storage_path?: string | null;
+  seen_at?: string | null;
+  created_at: string;
+}
+
+export interface PortalMetric {
+  id: string;
+  client_id: string;
+  month: string;
+  channel: string;
+  reach?: number | null;
+  impressions?: number | null;
+  engagement?: number | null;
+  followers?: number | null;
+  new_followers?: number | null;
+  clicks?: number | null;
+  leads?: number | null;
+  sales?: number | null;
+  spend?: number | null;
+  posts?: number | null;
+}
+
+export interface PortalLead {
+  id: string;
+  client_id: string;
+  name: string;
+  contact?: string | null;
+  source?: string | null;
+  stage: "nuevo" | "contactado" | "calificado" | "propuesta" | "ganado" | "perdido" | string;
+  value?: number | null;
+  date?: string | null;
+  campaign?: string | null;
+  notes?: string | null;
+}
+
+export interface PortalComment {
+  id: string;
+  client_id: string;
+  target: string;
+  target_id: string;
+  author?: string | null;
+  from_studio?: boolean;
+  body: string;
+  created_at: string;
+}
+
+export interface PortalProjectStage {
+  name: string;
+  done: boolean;
+  done_at?: string | null;
+}
+
+export interface PortalProject {
+  id: string;
+  client_id: string;
+  name: string;
+  code?: string | null;
+  status?: string | null;
+  stages?: PortalProjectStage[] | null;
+  tasks_done?: number | null;
+  tasks_total?: number | null;
+  minutes_month?: number | null;
+  minutes_total?: number | null;
+  start_date?: string | null;
+  due_date?: string | null;
+  description?: string | null;
+  updated_at?: string | null;
+}
+
+export interface PortalDocument {
+  id: string;
+  client_id: string;
+  type: "invoice" | "quote" | "proposal" | "receipt" | string;
+  number?: string | null;
+  title?: string | null;
+  issue_date?: string | null;
+  due_date?: string | null;
+  currency?: string | null;
+  total?: number | null;
+  paid?: number | null;
+  status?: "draft" | "open" | "sent" | "viewed" | "accepted" | "partial" | "paid" | "overdue" | string;
+  url?: string | null;
+}
+
+export interface PortalMeeting {
+  id: string;
+  client_id: string;
+  origin?: "studio" | "client" | string;
+  author?: string | null;
+  topic: string;
+  notes?: string | null;
+  mode?: "video" | "in_person" | "call" | string;
+  starts_at?: string | null;
+  duration?: number | null;
+  status: "requested" | "confirmed" | "done" | "cancelled" | string;
+  link?: string | null;
+  created_at?: string | null;
+}
+
+export interface PortalDataset {
+  client: PortalClient;
+  members: PortalMember[];
+  posts: PortalPost[];
+  content: PortalContent[];
+  resources: PortalResource[];
+  tasks: PortalTask[];
+  submissions: PortalSubmission[];
+  work: PortalWork[];
+  metrics: PortalMetric[];
+  leads: PortalLead[];
+  comments: PortalComment[];
+  reports: PortalReport[];
+  projects: PortalProject[];
+  documents: PortalDocument[];
+  meetings: PortalMeeting[];
+  syncedAt?: string;
+}
