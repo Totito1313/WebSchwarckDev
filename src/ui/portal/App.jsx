@@ -9,13 +9,14 @@
 // (OVERLAYS en store.js): una conversación, Enviar, Buscar, Novedades, Valorar y, al
 // estudio, Para revisar y Hoy en todos.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightFromSquare, ArrowUpRightFromSquare, Bell, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Folder, Gear, House, ListTimeline, Magnifier, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
-import { Alert, Avatar, Button, Card, Chip, Description, Dropdown, FieldError, Form, Input, Label, TextField, Tooltip } from '@heroui/react';
+import { ArrowRightFromSquare, ArrowUpRightFromSquare, Bell, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Folder, Gear, House, ListTimeline, Magnifier, Moon, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
+import { Alert, Avatar, Button, Chip, Description, Dropdown, FieldError, Form, Input, Label, TextField, Tooltip, useTheme } from '@heroui/react';
 import { Loader, ShimmerText } from '../pro/index.js';
 import { Empty } from '../kit/parts.jsx';
 import { app, can, pendingTasks, toReview, unread, urlOf } from '../../portal/state.js';
 import { OVERLAYS, openPortal, useBoot, usePortal, useRoute } from './store.js';
 import { ensurePush } from './push.js';
+import { PortalLogo } from './ui.jsx';
 import { Inicio } from './screens/Inicio.jsx';
 import { Cronologia } from './screens/Cronologia.jsx';
 import { Marketing } from './screens/Marketing.jsx';
@@ -47,58 +48,62 @@ function Login({ onSignIn }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   return (
-    <main className="flex min-h-dvh items-center justify-center p-4">
-      <Card className="w-full max-w-sm gap-5 p-6">
-        <img src="/favicon.svg" alt="" width="44" height="44" />
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Tu proyecto</h1>
+    <main className="relative isolate flex min-h-dvh items-center justify-center overflow-hidden p-4">
+      <div className="sw-sky" aria-hidden>
+        <i />
+        <i />
+        <i />
+      </div>
+      <div className="w-full max-w-sm rounded-[1.9rem] bg-surface-secondary p-1.5 shadow-[var(--overlay-shadow)]">
+        <div className="flex flex-col gap-5 rounded-[1.5rem] bg-surface p-6 shadow-[var(--surface-shadow)]">
+          <div className="flex items-center gap-3">
+            <img src="/favicon.svg" alt="" width="44" height="44" />
+            <div>
+              <p className="sw-eyebrow">Portal de clientes</p>
+              <h1 className="text-2xl font-semibold tracking-tight">Tu proyecto</h1>
+            </div>
+          </div>
           <p className="text-sm text-muted">Entra con el correo y la contraseña que te dio Schwarck.</p>
+          <Form
+            className="flex flex-col gap-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError('');
+              try {
+                await onSignIn(email.trim(), password);
+              } catch (err) {
+                setError(err.message);
+                setPassword('');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <TextField type="email" isRequired value={email} onChange={setEmail} autoComplete="username">
+              <Label>Correo</Label>
+              <Input inputMode="email" placeholder="tu@correo.com" />
+              <FieldError>Escribe tu correo.</FieldError>
+            </TextField>
+            <TextField type="password" isRequired value={password} onChange={setPassword} isInvalid={Boolean(error)} autoComplete="current-password">
+              <Label>Contraseña</Label>
+              <Input />
+              <FieldError>{error || 'Escribe tu contraseña.'}</FieldError>
+            </TextField>
+            <Button type="submit" size="lg" isPending={busy} className="w-full">
+              {busy ? 'Entrando…' : 'Entrar'}
+            </Button>
+          </Form>
+          <p className="text-xs text-muted">
+            ¿Olvidaste la contraseña? Pídele una nueva a Schwarck: te la cambia al momento.{' '}
+            <a href="?demo" className="font-medium text-foreground underline underline-offset-2">
+              Ver demostración
+            </a>
+            .
+          </p>
         </div>
-        <Form
-          className="flex flex-col gap-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBusy(true);
-            setError('');
-            try {
-              await onSignIn(email.trim(), password);
-            } catch (err) {
-              setError(err.message);
-              setPassword('');
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <TextField type="email" isRequired value={email} onChange={setEmail} autoComplete="username">
-            <Label>Correo</Label>
-            <Input inputMode="email" />
-            <FieldError>Escribe tu correo.</FieldError>
-          </TextField>
-          <TextField type="password" isRequired value={password} onChange={setPassword} isInvalid={Boolean(error)} autoComplete="current-password">
-            <Label>Contraseña</Label>
-            <Input />
-            <FieldError>{error || 'Escribe tu contraseña.'}</FieldError>
-          </TextField>
-          <Button type="submit" size="lg" isPending={busy} className="w-full">
-            Entrar
-          </Button>
-        </Form>
-        <p className="text-xs text-muted">
-          ¿Olvidaste la contraseña? Pídele una nueva a Schwarck: te la cambia al momento. <a href="?demo" className="underline">Ver una demostración</a>.
-        </p>
-      </Card>
+      </div>
     </main>
-  );
-}
-
-function Logo({ client, size = 'sm' }) {
-  const src = urlOf(client?.logo_url);
-  return (
-    <Avatar size={size} className="shrink-0">
-      {src && <Avatar.Image alt={client?.name} src={src} />}
-      <Avatar.Fallback style={{ background: client?.accent || 'var(--accent)', color: '#fff' }}>{(client?.name || '?').slice(0, 1)}</Avatar.Fallback>
-    </Avatar>
   );
 }
 
@@ -176,6 +181,7 @@ function Shell({ onSignOut, demo }) {
   const [, v] = usePortal();
   const route = useRoute();
   const hidden = useHideOnScroll();
+  const { resolvedTheme, setTheme } = useTheme('system');
   // Con una hoja abierta, debajo sigue la pantalla de antes (o Inicio si se entró por el enlace).
   const overlay = OVERLAYS.has(route[0]);
   const base = useRef(overlay ? ['inicio'] : route);
@@ -213,20 +219,22 @@ function Shell({ onSignOut, demo }) {
   const badge = { inicio: unread().length, marketing: toReview().length, peticiones: pendingTasks().length };
   const others = app.portals.filter((p) => p.client.id !== app.client.id);
   const news = unread().length;
+  const showSend = !app.studio && can('send') && !overlay && !['pieza', 'pedir'].includes(route[1]);
+  const showStudioCreate = app.studio && !overlay && route[1] !== 'pieza';
 
   return (
-    <div className="min-h-dvh pb-28" data-v={v}>
-      {/* Cabecera flotante: el proyecto (y cambiar de proyecto), novedades y tu perfil. Se esconde al bajar. */}
-      <header className={`fixed inset-x-0 top-0 z-30 px-3 pt-[max(8px,env(safe-area-inset-top))] transition-transform duration-300 ease-out focus-within:translate-y-0 motion-reduce:transition-none print:hidden ${hidden ? '-translate-y-[130%]' : ''}`}>
-        <div className="sw-glass mx-auto flex max-w-3xl items-center gap-1.5 rounded-full p-1.5 shadow-[var(--overlay-shadow)]">
+    <div className="min-h-dvh pb-24" data-v={v}>
+      {/* Cabecera flotante: proyecto, buscador, novedades y perfil. Se esconde al bajar. */}
+      <header className={`fixed inset-x-0 top-0 z-30 px-2.5 pt-[max(8px,env(safe-area-inset-top))] transition-transform duration-300 ease-out focus-within:translate-y-0 motion-reduce:transition-none print:hidden sm:px-4 ${hidden ? '-translate-y-[130%]' : ''}`}>
+        <div className="sw-glass mx-auto flex max-w-3xl items-center gap-1 rounded-full p-1.5 shadow-[var(--overlay-shadow)]">
           <Dropdown>
-            <Button variant="ghost" className="h-auto min-w-0 gap-2.5 rounded-full py-1 ps-1 pe-3" aria-label={others.length ? 'Cambiar de proyecto' : app.client.name}>
-              <Logo client={app.client} />
+            <Button variant="ghost" className="h-auto min-w-0 gap-2 rounded-full py-1 ps-1 pe-2.5" aria-label={others.length ? 'Cambiar de proyecto' : app.client.name}>
+              <PortalLogo client={app.client} />
               <span className="flex min-w-0 flex-col items-start leading-tight">
-                <span className="max-w-[44vw] truncate text-sm font-semibold sm:max-w-xs">{app.client.name}</span>
+                <span className="max-w-[40vw] truncate text-sm font-semibold sm:max-w-xs">{app.client.name}</span>
                 <span className="text-[11px] text-muted">{app.studio ? `Estudio · ${SECTION_TITLE[tab] || 'Portal'}` : SECTION_TITLE[tab] || 'Tu proyecto'}</span>
               </span>
-              {others.length > 0 && <ChevronDown className="size-3.5 text-muted" />}
+              {others.length > 0 && <ChevronDown className="size-3.5 shrink-0 text-muted" />}
             </Button>
             <Dropdown.Popover placement="bottom start" className="min-w-64">
               <Dropdown.Menu
@@ -237,7 +245,7 @@ function Shell({ onSignOut, demo }) {
               >
                 {app.portals.map((p) => (
                   <Dropdown.Item key={p.client.id} id={p.client.id} textValue={p.client.name}>
-                    <Logo client={p.client} />
+                    <PortalLogo client={p.client} />
                     <Label className={p.client.archived ? 'text-muted' : ''}>{p.client.name}</Label>
                     {app.studio && p.alerts > 0 && (
                       <span className="ms-auto flex min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-5 text-danger-foreground">{p.alerts}</span>
@@ -251,19 +259,19 @@ function Shell({ onSignOut, demo }) {
           <span className="flex-1" />
           {demo && (
             <Chip size="sm" variant="soft" color="warning" className="hidden sm:inline-flex">
-              Demostración
+              Demo
             </Chip>
           )}
           <Tooltip delay={400}>
-            <Button isIconOnly variant="ghost" className="rounded-full text-muted" aria-label="Buscar" onPress={() => (location.hash = '#/buscar')}>
-              <Magnifier className="size-5" />
+            <Button isIconOnly size="sm" variant="ghost" className="rounded-full text-muted" aria-label="Buscar" onPress={() => (location.hash = '#/buscar')}>
+              <Magnifier className="size-[18px]" />
             </Button>
             <Tooltip.Content>Buscar · /</Tooltip.Content>
           </Tooltip>
           {app.studio && app.portals.length > 1 && (
             <Tooltip delay={400}>
-              <Button isIconOnly variant="ghost" className="rounded-full text-muted" aria-label="Hoy en todos tus clientes" onPress={() => (location.hash = '#/todos')}>
-                <Sun className="size-5" />
+              <Button isIconOnly size="sm" variant="ghost" className="rounded-full text-muted" aria-label="Hoy en todos tus clientes" onPress={() => (location.hash = '#/todos')}>
+                <Sun className="size-[18px]" />
               </Button>
               <Tooltip.Content>Hoy en todos tus clientes</Tooltip.Content>
             </Tooltip>
@@ -273,11 +281,11 @@ function Shell({ onSignOut, demo }) {
             aria-label={app.studio ? (news ? `${news} para revisar` : 'Para revisar') : news ? `${news} novedades` : 'Novedades'}
             className="relative flex size-9 items-center justify-center rounded-full text-muted outline-none transition-colors hover:bg-default hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus"
           >
-            <Bell className="size-5" />
+            <Bell className="size-[18px]" />
             {news > 0 && <span className="absolute end-1 top-1 flex min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-4 text-danger-foreground">{news > 9 ? '9+' : news}</span>}
           </a>
           <Dropdown>
-            <Button isIconOnly variant="ghost" className="rounded-full" aria-label="Tu perfil">
+            <Button isIconOnly size="sm" variant="ghost" className="rounded-full" aria-label="Tu perfil">
               <Avatar size="sm" color="accent" variant="soft">
                 {urlOf(app.member?.avatar_path) && <Avatar.Image alt="" src={urlOf(app.member.avatar_path)} />}
                 <Avatar.Fallback>{(app.member?.name || app.user?.email || '?').slice(0, 1).toUpperCase()}</Avatar.Fallback>
@@ -288,6 +296,7 @@ function Shell({ onSignOut, demo }) {
                 aria-label="Tu cuenta"
                 onAction={(k) => {
                   if (k === 'perfil') location.hash = '#/perfil';
+                  if (k === 'theme') setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
                   if (k === 'old') location.href = `/cliente/${location.search}`;
                   if (k === 'negocio') window.open('/admin/negocio/#/portal/clientes', '_blank', 'noopener');
                   if (k === 'out') onSignOut();
@@ -300,12 +309,16 @@ function Shell({ onSignOut, demo }) {
                     <Description>{app.member?.name || app.user?.email}</Description>
                   </div>
                 </Dropdown.Item>
+                <Dropdown.Item id="theme" textValue="Cambiar tema">
+                  {resolvedTheme === 'dark' ? <Sun className="size-4 text-muted" /> : <Moon className="size-4 text-muted" />}
+                  <Label>{resolvedTheme === 'dark' ? 'Modo claro' : 'Modo oscuro'}</Label>
+                </Dropdown.Item>
                 {app.studio && (
                   <Dropdown.Item id="negocio" textValue="Portales y accesos">
                     <Briefcase className="size-4 text-muted" />
                     <div className="flex flex-col">
                       <Label>Portales y accesos</Label>
-                      <Description>En Negocio: crear portales, cuentas, permisos e identidad</Description>
+                      <Description>En Negocio: crear portales, cuentas y permisos</Description>
                     </div>
                   </Dropdown.Item>
                 )}
@@ -323,34 +336,21 @@ function Shell({ onSignOut, demo }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl px-4 pb-6 pt-[calc(5rem+env(safe-area-inset-top))] print:max-w-none print:p-0">
+      <main className="mx-auto w-full max-w-3xl px-3.5 pb-6 pt-[calc(4.75rem+env(safe-area-inset-top))] print:max-w-none print:p-0 sm:px-4">
         <Screen route={under} onSignOut={onSignOut} />
       </main>
       {overlay && <Overlay route={route} onClose={closeOverlay} />}
 
-      {/* Al estudio, el botón «+» para crear lo que sea en el portal abierto. */}
-      {app.studio && !overlay && route[1] !== 'pieza' && <CrearBoton />}
       <Editores />
 
-      {/* Enviar a Schwarck: mensajes, enlaces y archivos (si su acceso lo permite). */}
-      {!app.studio && can('send') && !overlay && !['pieza', 'pedir'].includes(route[1]) && (
-        <a
-          href="#/enviar"
-          aria-label="Enviar a Schwarck"
-          className="fixed end-4 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 flex size-14 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[var(--overlay-shadow)] outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-focus active:scale-95 print:hidden sm:end-[max(1rem,calc(50%-24rem))]"
-        >
-          <PaperPlane className="size-6" />
-        </a>
-      )}
-
-      {/* Barra de abajo: la sección abierta va en una píldora que se desliza de una a otra. */}
-      <nav aria-label="Secciones" className="fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(12px,env(safe-area-inset-bottom))] print:hidden">
-        <ul className="sw-glass relative flex w-full max-w-md items-stretch rounded-full p-1.5 shadow-[var(--overlay-shadow)]">
+      {/* Dock inferior integrado: pestañas deslizantes + botón de acción (sin tapar tarjetas). */}
+      <nav aria-label="Secciones" className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex items-center justify-center gap-1.5 px-2 pb-[max(10px,env(safe-area-inset-bottom))] print:hidden sm:gap-2 sm:px-4">
+        <ul className="sw-glass pointer-events-auto relative flex min-w-0 flex-1 max-w-md items-stretch rounded-full p-1 shadow-[var(--overlay-shadow)] sm:p-1.5">
           {at >= 0 && (
             <span
               aria-hidden
-              className="absolute inset-y-1.5 start-1.5 rounded-full bg-foreground transition-transform duration-300 ease-out motion-reduce:transition-none"
-              style={{ width: `calc((100% - 0.75rem) / ${tabs.length})`, transform: `translateX(${at * 100}%)` }}
+              className="absolute inset-y-1 start-1 rounded-full bg-foreground transition-transform duration-300 ease-out motion-reduce:transition-none sm:inset-y-1.5 sm:start-1.5"
+              style={{ width: `calc((100% - 0.5rem) / ${tabs.length})`, transform: `translateX(${at * 100}%)` }}
             />
           )}
           {tabs.map(({ id, label, icon: Icon, href }) => {
@@ -361,14 +361,14 @@ function Shell({ onSignOut, demo }) {
                 <a
                   href={href}
                   aria-current={on ? 'page' : undefined}
-                  className={`relative flex flex-col items-center gap-0.5 rounded-full px-1 py-1.5 text-[10px] font-medium outline-none transition-colors duration-300 focus-visible:ring-2 focus-visible:ring-focus ${
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full px-0.5 py-1.5 text-[9.5px] font-medium leading-tight tracking-[-0.015em] outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-focus active:scale-95 sm:px-1 sm:text-[10px] sm:tracking-normal ${
                     on ? 'text-background' : 'text-muted hover:text-foreground'
                   }`}
                 >
-                  <Icon className={`size-5 transition-transform duration-300 ${on ? 'scale-110' : ''}`} />
+                  <Icon className={`size-[18px] transition-transform duration-200 sm:size-[19px] ${on ? 'scale-105' : ''}`} />
                   <span className="max-w-full truncate">{label}</span>
                   {n > 0 && !on && (
-                    <span className="absolute end-[18%] top-0.5 flex min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-4 text-danger-foreground">
+                    <span className="absolute end-[14%] top-0.5 flex min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-4 text-danger-foreground">
                       {n > 9 ? '9+' : n}
                     </span>
                   )}
@@ -377,6 +377,16 @@ function Shell({ onSignOut, demo }) {
             );
           })}
         </ul>
+        {showStudioCreate && <CrearBoton inline />}
+        {showSend && (
+          <a
+            href="#/enviar"
+            aria-label="Enviar a Schwarck"
+            className="pointer-events-auto flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground shadow-[var(--overlay-shadow)] outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-focus active:scale-95"
+          >
+            <PaperPlane className="size-5" />
+          </a>
+        )}
       </nav>
     </div>
   );

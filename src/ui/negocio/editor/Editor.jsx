@@ -29,7 +29,7 @@ import {
   Wallet,
   Xmark,
 } from '@gravity-ui/icons';
-import { Button, ButtonGroup, Chip, Drawer, Dropdown, Label, Tooltip, toast } from '@heroui/react';
+import { Button, ButtonGroup, Chip, Dropdown, Label, ScrollShadow, Sheet, Tooltip, toast } from '@heroui/react';
 import {
   DEFAULT_STYLE,
   addDays,
@@ -340,123 +340,153 @@ export function DocEditor({ id }) {
   );
   const panelTitle = panels.find((p) => p.id === open)?.label;
 
+  const typeControl =
+    ['invoice', 'quote'].includes(doc.type) && !locked ? (
+      <Dropdown>
+        <Button size="sm" variant="tertiary" className="shrink-0">
+          <FileText />
+          <span>{TITLE[doc.type]}</span>
+          <ChevronDown className="size-3.5" />
+        </Button>
+        <Dropdown.Popover className="min-w-48">
+          <Dropdown.Menu
+            aria-label="Tipo de documento"
+            selectionMode="single"
+            selectedKeys={new Set([doc.type])}
+            disabledKeys={paid ? ['quote'] : []}
+            onAction={(k) => k !== doc.type && changeType(String(k))}
+          >
+            <Dropdown.Item id="invoice" textValue="Factura">
+              <Label>Factura</Label>
+              <Dropdown.ItemIndicator />
+            </Dropdown.Item>
+            <Dropdown.Item id="quote" textValue="Cotización">
+              <Label>Cotización{paid ? ' (tiene pagos)' : ''}</Label>
+              <Dropdown.ItemIndicator />
+            </Dropdown.Item>
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
+    ) : (
+      <Chip variant="soft" className="shrink-0">
+        {TITLE[doc.type]}
+      </Chip>
+    );
+
+  const templateControl = doc.type === 'proposal' && !locked && (
+    <Dropdown>
+      <Button size="sm" variant="tertiary" className="shrink-0">
+        <FileText />
+        Plantilla
+        <ChevronDown className="size-3.5" />
+      </Button>
+      <Dropdown.Popover className="min-w-60">
+        <Dropdown.Menu aria-label="Empezar desde una plantilla" onAction={(k) => setAsk({ template: String(k) })}>
+          {Object.entries(PROPOSAL_TEMPLATES).map(([k, x]) => (
+            <Dropdown.Item key={k} id={k} textValue={x.label}>
+              <div className="flex flex-col">
+                <Label>{x.label}</Label>
+                <span className="text-xs text-muted">{x.title || 'Solo introducción y precio'}</span>
+              </div>
+            </Dropdown.Item>
+          ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+
+  const metaControls = (
+    <>
+      {templateControl}
+      {!isReceipt && !locked && (
+        <>
+          <Button size="sm" variant="tertiary" className="shrink-0" onPress={(e) => setPick({ at: below(e.target), kind: 'customer' })}>
+            {who ? <Person name={who} size="sm" /> : <PersonIcon />}
+            <span className="max-w-36 truncate sm:max-w-40">{who || 'Elegir cliente'}</span>
+            <ChevronDown className="size-3.5 shrink-0" />
+          </Button>
+          {(state.projects.length > 0 || project) && (
+            <Button size="sm" variant="tertiary" className="shrink-0" onPress={(e) => setPick({ at: below(e.target), kind: 'project' })}>
+              <Folder />
+              <span className="max-w-36 truncate sm:max-w-40">{project?.name || 'Sin proyecto'}</span>
+              <ChevronDown className="size-3.5 shrink-0" />
+            </Button>
+          )}
+          <CurrencyMenu
+            value={doc.currency}
+            locked={paid}
+            onLocked={() => toast.warning('Esta factura ya tiene pagos en esta moneda. Para otra moneda, duplícala.')}
+            onChange={(k) => change(() => changeCurrency(doc, k))}
+          />
+        </>
+      )}
+      {locked && who && (
+        <Chip size="sm" variant="secondary" className="shrink-0">
+          {who}
+        </Chip>
+      )}
+    </>
+  );
+
+  const hasMetaBar = Boolean(templateControl || (!isReceipt && !locked) || (locked && who));
+  // Etiqueta compacta para teléfono en la acción principal, sin perder claridad.
+  const shortPrimary =
+    primary &&
+    ({
+      send: 'Enviar',
+      convert: 'A factura',
+      pay: primary.label === 'Ver pagos' ? 'Pagos' : 'Cobrar',
+      goinvoice: 'Factura',
+      reopen: 'Reabrir',
+    }[primary.id] ||
+      primary.label);
+
   return (
-    <div className="relative isolate flex flex-col gap-4" data-v={v}>
+    <div className="relative isolate flex flex-col gap-3 sm:gap-4" data-v={v}>
       <div className="sw-sky print:hidden" aria-hidden>
         <i />
         <i />
         <i />
       </div>
-      {/* La barra: de dónde viene, qué es, para quién y qué se puede hacer. Se queda arriba al bajar. */}
-      <div className="sw-glass sw-sticky-top z-30 flex flex-wrap items-center gap-2 rounded-[1.75rem] p-2 shadow-[var(--overlay-shadow)] print:hidden">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+
+      {/* Barra superior compacta (en teléfono siempre en una sola fila; en escritorio lleva todo). */}
+      <div className="sw-glass sw-sticky-top z-30 flex items-center gap-1.5 rounded-full p-1.5 shadow-[var(--overlay-shadow)] print:hidden lg:flex-wrap lg:gap-2 lg:rounded-[1.75rem] lg:p-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 lg:flex-wrap">
           <Tooltip delay={400}>
-            <Button isIconOnly size="sm" variant="ghost" aria-label={`Volver a ${LIST_NAME[doc.type]}`} onPress={() => go(LIST[doc.type])}>
+            <Button isIconOnly size="sm" variant="ghost" className="shrink-0" aria-label={`Volver a ${LIST_NAME[doc.type]}`} onPress={() => go(LIST[doc.type])}>
               <ArrowLeft />
             </Button>
             <Tooltip.Content>Volver a {LIST_NAME[doc.type]}</Tooltip.Content>
           </Tooltip>
-          {['invoice', 'quote'].includes(doc.type) && !locked ? (
-            <Dropdown>
-              <Button size="sm" variant="tertiary">
-                <FileText />
-                {TITLE[doc.type]}
-                <ChevronDown className="size-3.5" />
-              </Button>
-              <Dropdown.Popover className="min-w-48">
-                <Dropdown.Menu
-                  aria-label="Tipo de documento"
-                  selectionMode="single"
-                  selectedKeys={new Set([doc.type])}
-                  disabledKeys={paid ? ['quote'] : []}
-                  onAction={(k) => k !== doc.type && changeType(String(k))}
-                >
-                  <Dropdown.Item id="invoice" textValue="Factura">
-                    <Label>Factura</Label>
-                    <Dropdown.ItemIndicator />
-                  </Dropdown.Item>
-                  <Dropdown.Item id="quote" textValue="Cotización">
-                    <Label>Cotización{paid ? ' (tiene pagos)' : ''}</Label>
-                    <Dropdown.ItemIndicator />
-                  </Dropdown.Item>
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown>
-          ) : (
-            <Chip variant="soft">{TITLE[doc.type]}</Chip>
-          )}
-          {doc.type === 'proposal' && !locked && (
-            <Dropdown>
-              <Button size="sm" variant="tertiary">
-                <FileText />
-                Plantilla
-                <ChevronDown className="size-3.5" />
-              </Button>
-              <Dropdown.Popover className="min-w-60">
-                <Dropdown.Menu aria-label="Empezar desde una plantilla" onAction={(k) => setAsk({ template: String(k) })}>
-                  {Object.entries(PROPOSAL_TEMPLATES).map(([k, x]) => (
-                    <Dropdown.Item key={k} id={k} textValue={x.label}>
-                      <div className="flex flex-col">
-                        <Label>{x.label}</Label>
-                        <span className="text-xs text-muted">{x.title || 'Solo introducción y precio'}</span>
-                      </div>
-                    </Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown>
-          )}
-          <Chip size="sm" variant="soft" color={st[1]}>
+          {typeControl}
+          <Chip size="sm" variant="soft" color={st[1]} className="shrink-0">
             {st[0]}
           </Chip>
           {locked && (
-            <Chip size="sm" variant="soft" color="success">
+            <Chip size="sm" variant="soft" color="success" className="hidden shrink-0 sm:inline-flex">
               <Lock className="size-3" />
               <Chip.Label>Firmada</Chip.Label>
             </Chip>
           )}
-          {!isReceipt && !locked && (
-            <>
-              <Button size="sm" variant="tertiary" onPress={(e) => setPick({ at: below(e.target), kind: 'customer' })}>
-                {who ? <Person name={who} size="sm" /> : <PersonIcon />}
-                <span className="max-w-40 truncate">{who || 'Elegir cliente'}</span>
-                <ChevronDown className="size-3.5" />
-              </Button>
-              {(state.projects.length > 0 || project) && (
-                <Button size="sm" variant="tertiary" onPress={(e) => setPick({ at: below(e.target), kind: 'project' })}>
-                  <Folder />
-                  <span className="max-w-40 truncate">{project?.name || 'Sin proyecto'}</span>
-                  <ChevronDown className="size-3.5" />
-                </Button>
-              )}
-              <CurrencyMenu
-                value={doc.currency}
-                locked={paid}
-                onLocked={() => toast.warning('Esta factura ya tiene pagos en esta moneda. Para otra moneda, duplícala.')}
-                onChange={(k) => change(() => changeCurrency(doc, k))}
-              />
-            </>
-          )}
-          {locked && who && (
-            <Chip size="sm" variant="secondary">
-              {who}
-            </Chip>
-          )}
+          <div className="hidden items-center gap-1.5 lg:contents">{metaControls}</div>
         </div>
-        <div className="flex flex-wrap items-center gap-1">
-          {panels.map((p) => (
-            <BarButton key={p.id} label={p.label} icon={p.icon} isActive={open === p.id} onPress={() => setPanel(p.id)}>
-              {p.wide ? <span className="hidden sm:inline">{p.label}</span> : null}
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="hidden items-center gap-1 lg:flex">
+            {panels.map((p) => (
+              <BarButton key={p.id} label={p.label} icon={p.icon} isActive={open === p.id} onPress={() => setPanel(p.id)}>
+                {p.wide ? <span className="hidden sm:inline">{p.label}</span> : null}
+              </BarButton>
+            ))}
+            <BarButton label="Imprimir o PDF" icon={Printer} onPress={() => printDoc(doc)}>
+              <span className="hidden xl:inline">Imprimir o PDF</span>
             </BarButton>
-          ))}
-          <BarButton label="Imprimir o PDF" icon={Printer} onPress={() => printDoc(doc)}>
-            <span className="hidden md:inline">Imprimir o PDF</span>
-          </BarButton>
+          </div>
           {primary ? (
             <ButtonGroup size="sm">
               <Button size="sm" onPress={() => run(primary.id, primary)}>
                 {PrimaryIcon && <PrimaryIcon />}
-                {primary.label}
+                <span className="sm:hidden">{shortPrimary}</span>
+                <span className="hidden sm:inline">{primary.label}</span>
               </Button>
               <Dropdown>
                 {/* Dentro de un Dropdown el botón no hereda el estilo del grupo: va explícito. */}
@@ -486,6 +516,13 @@ export function DocEditor({ id }) {
         </div>
       </div>
 
+      {/* En teléfono y tableta, cliente, proyecto, moneda y plantilla van en una tira ligera que no roba espacio al bajar. */}
+      {hasMetaBar && (
+        <ScrollShadow orientation="horizontal" hideScrollBar size={14} className="-mx-1 px-1 print:hidden lg:hidden">
+          <div className="flex w-max items-center gap-1.5 py-0.5">{metaControls}</div>
+        </ScrollShadow>
+      )}
+
       {locked && (
         <div className="flex items-start gap-2 rounded-2xl bg-success/10 p-3 text-sm print:hidden">
           <Lock className="mt-0.5 size-4 shrink-0" />
@@ -495,7 +532,7 @@ export function DocEditor({ id }) {
 
       <div className={`grid items-start gap-5 ${open && wide ? 'grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
         {/* La hoja: se edita escribiendo sobre ella */}
-        <div className="sw-print-area sw-sheet-edit flex min-w-0 justify-center pb-10">
+        <div className="sw-print-area sw-sheet-edit flex min-w-0 justify-center pb-24 lg:pb-10">
           {locked ? (
             <div className="sw-sheet-stage w-full">
               <SheetPreview doc={doc} version={`${ver}-${v}`} />
@@ -505,7 +542,7 @@ export function DocEditor({ id }) {
           )}
         </div>
 
-        {/* El panel de la derecha (en pantallas estrechas, un cajón) */}
+        {/* El panel de la derecha en pantallas anchas */}
         {open && wide && (
           <aside className="sticky top-24 flex max-h-[calc(100vh-7rem)] min-w-0 flex-col gap-4 overflow-y-auto rounded-[1.75rem] bg-surface p-4 shadow-[var(--surface-shadow)] print:hidden">
             <div className="flex items-center justify-between gap-2">
@@ -519,20 +556,53 @@ export function DocEditor({ id }) {
         )}
       </div>
 
+      {/* En teléfono y tableta: barra flotante abajo al alcance del pulgar para Diseño, Enlace, Pagos y PDF. */}
+      <nav
+        aria-label="Herramientas del documento"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[max(10px,env(safe-area-inset-bottom))] print:hidden lg:hidden"
+      >
+        <div className="sw-glass pointer-events-auto flex items-center gap-1 rounded-full p-1.5 shadow-[var(--overlay-shadow)]">
+          {panels.map((p) => {
+            const Icon = p.icon;
+            const active = open === p.id;
+            return (
+              <Button
+                key={p.id}
+                size="sm"
+                variant={active ? 'primary' : 'ghost'}
+                aria-pressed={active}
+                className="relative rounded-full"
+                onPress={() => setPanel(p.id)}
+              >
+                <Icon />
+                <span>{p.label}</span>
+                {p.id === 'share' && doc.share?.token && !active && <span aria-hidden className="size-1.5 rounded-full bg-success" />}
+              </Button>
+            );
+          })}
+          <Button size="sm" variant="ghost" className="rounded-full" onPress={() => printDoc(doc)}>
+            <Printer />
+            <span>PDF</span>
+          </Button>
+        </div>
+      </nav>
+
+      {/* En pantallas estrechas, los paneles se abren como hoja desde abajo (más cómodo con una mano). */}
       {!wide && (
-        <Drawer isOpen={!!open} onOpenChange={(o) => !o && setPanel(open)}>
-          <Drawer.Backdrop>
-            <Drawer.Content placement="right">
-              <Drawer.Dialog className="h-full w-full sm:max-w-[420px]">
-                <Drawer.CloseTrigger />
-                <Drawer.Header>
-                  <Drawer.Heading>{panelTitle}</Drawer.Heading>
-                </Drawer.Header>
-                <Drawer.Body className="flex flex-col gap-4">{panelBody}</Drawer.Body>
-              </Drawer.Dialog>
-            </Drawer.Content>
-          </Drawer.Backdrop>
-        </Drawer>
+        <Sheet isOpen={!!open} onOpenChange={(o) => !o && setPanel(open)}>
+          <Sheet.Backdrop>
+            <Sheet.Content className="mx-auto max-h-[88dvh] w-full max-w-[540px]">
+              <Sheet.Dialog aria-label={panelTitle || 'Opciones del documento'}>
+                <Sheet.Handle />
+                <Sheet.CloseTrigger aria-label="Cerrar" />
+                <Sheet.Header>
+                  <Sheet.Heading className="text-lg font-semibold">{panelTitle}</Sheet.Heading>
+                </Sheet.Header>
+                <Sheet.Body className="flex flex-col gap-4 overflow-y-auto pb-5">{panelBody}</Sheet.Body>
+              </Sheet.Dialog>
+            </Sheet.Content>
+          </Sheet.Backdrop>
+        </Sheet>
       )}
 
       <PointPicker

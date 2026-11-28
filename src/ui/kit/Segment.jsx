@@ -88,7 +88,7 @@ export function Segment({ items, value, label, variant = 'track', scroll = true,
   );
 
   return scroll ? (
-    <ScrollShadow orientation="horizontal" hideScrollBar className={className}>
+    <ScrollShadow orientation="horizontal" hideScrollBar size={18} className={className}>
       {nav}
     </ScrollShadow>
   ) : (

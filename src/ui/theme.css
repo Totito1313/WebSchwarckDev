@@ -173,7 +173,41 @@
 html {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
   text-rendering: optimizeLegibility;
+}
+
+/* ScrollShadow: HeroUI trae 40 px por defecto, que en teléfono se comen casi un cuarto
+   del ancho útil. Aquí las hacemos sutiles (24 px en escritorio, 14 px en teléfono) y
+   escondemos scrollbars redundantes en tiras horizontales y dispositivos táctiles. */
+.scroll-shadow {
+  --scroll-shadow-size: 24px;
+}
+.scroll-shadow--horizontal {
+  scrollbar-width: none;
+  --scroll-shadow-scrollbar-size: 0px;
+}
+.scroll-shadow--horizontal::-webkit-scrollbar,
+.tabs__list-container::-webkit-scrollbar,
+.sw-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.sw-no-scrollbar {
+  scrollbar-width: none;
+}
+@media (max-width: 639px) {
+  .scroll-shadow {
+    --scroll-shadow-size: 14px !important;
+  }
+}
+@media (pointer: coarse) {
+  .scroll-shadow {
+    scrollbar-width: none;
+    --scroll-shadow-scrollbar-size: 0px;
+  }
+  .scroll-shadow::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Las pestañas no se parten en dos líneas («Este mes», «Por cobrar»), la tira
@@ -310,14 +344,14 @@ html {
    isla cuando se ve, y arriba del todo cuando la isla se esconde al hacer scroll. */
 .sw-sticky-top {
   position: sticky;
-  top: 5rem;
+  top: 4.125rem;
   transition: top 300ms ease-out;
 }
 [data-island='hidden'] .sw-sticky-top {
   top: 0.5rem;
 }
 @media (min-width: 640px) {
-  .sw-sticky-top { top: 5.5rem; }
+  .sw-sticky-top { top: 5rem; }
   [data-island='hidden'] .sw-sticky-top { top: 0.75rem; }
 }
 

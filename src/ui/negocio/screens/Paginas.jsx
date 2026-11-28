@@ -645,7 +645,7 @@ function TableBlock({ b, ed }) {
   const cols = Math.max(1, ...rows.map((r) => r.length));
   return (
     <div className="group/table min-w-0 flex-1">
-      <ScrollShadow orientation="horizontal" size={32}>
+      <ScrollShadow orientation="horizontal" hideScrollBar size={20}>
         <table className="w-full min-w-max border-separate border-spacing-0 overflow-hidden rounded-xl border border-border text-sm">
           <thead className="print:hidden">
             <tr>
@@ -1827,7 +1827,7 @@ function Tree({ current }) {
           <SearchField.ClearButton />
         </SearchField.Group>
       </SearchField>
-      <ScrollShadow className="max-h-[60vh] lg:max-h-[calc(100vh-15rem)]">
+      <ScrollShadow className="max-h-[60vh] lg:max-h-[calc(100vh-15rem)]" hideScrollBar size={20}>
         <nav aria-label="Páginas" className="flex flex-col gap-3">
           {text ? (
             found.length ? <ul>{found.map((p) => row(p, 0))}</ul> : <p className="px-2 text-sm text-muted">Ninguna página coincide.</p>
@@ -1883,7 +1883,7 @@ function Overview() {
           <h2 className="font-semibold">Empieza desde una plantilla</h2>
           <p className="text-sm text-muted">Todo se puede cambiar después.</p>
         </div>
-        <ScrollShadow orientation="horizontal" size={48}>
+        <ScrollShadow orientation="horizontal" hideScrollBar size={24}>
           <div className="flex w-max gap-3 pb-1">
             {Object.entries(PAGE_TEMPLATES).map(([k, [label, emoji, note]]) => (
               <button

@@ -30,8 +30,9 @@ import {
   Star,
   Tray,
 } from '@gravity-ui/icons';
-import { Button, Card, Chip, Input, Label, Switch, TextArea, TextField, toast } from '@heroui/react';
+import { Button, Chip, Input, Label, Switch, TextArea, TextField, toast } from '@heroui/react';
 import { Person as Face } from '../../kit/parts.jsx';
+import { Widget } from '../../pro/index.js';
 import { ThemeSwitch } from '../../kit/ThemeSwitch.jsx';
 import { isIOS, useInstall } from '../../kit/install.js';
 import { safeUrl } from '../../../portal/kit.js';
@@ -78,10 +79,9 @@ export function Row({ icon: Icon, title, text, children, onPress, href, tone }) 
 
 export function Group({ title, children }) {
   return (
-    <section className="flex flex-col gap-2">
-      <h2 className="sw-eyebrow px-1">{title}</h2>
-      <div className="flex flex-col divide-y divide-border overflow-hidden rounded-3xl bg-surface shadow-[var(--surface-shadow)]">{children}</div>
-    </section>
+    <Widget title={title} flush>
+      <div className="flex flex-col divide-y divide-border overflow-hidden rounded-[1.375rem]">{children}</div>
+    </Widget>
   );
 }
 
@@ -140,15 +140,17 @@ export function PushCard() {
   if (hidden || !['off', 'install'].includes(state)) return null;
   const ios = state === 'install';
   return (
-    <Card className="flex-row items-center gap-3">
-      <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
-        <Bell className="size-5" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-semibold">{ios ? 'Instala la app para recibir avisos' : 'Activa las notificaciones'}</span>
-        <span className="text-xs text-muted">Te avisamos de cada petición, del reporte del día y de lo que tienes que aprobar.</span>
+    <Widget bodyClassName="flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-accent/15 text-accent">
+          <Bell className="size-5" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-semibold">{ios ? 'Instala la app para recibir avisos' : 'Activa las notificaciones'}</span>
+          <span className="text-xs text-muted">Te avisamos de cada petición, del reporte del día y de lo que tienes que aprobar.</span>
+        </div>
       </div>
-      <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
+      <div className="flex shrink-0 items-center gap-1.5 sm:ms-auto">
         <Button size="sm" onPress={() => (ios ? (location.hash = '#/perfil') : turnOn())}>
           {ios ? 'Cómo' : 'Activar'}
         </Button>
@@ -163,7 +165,7 @@ export function PushCard() {
           Más tarde
         </Button>
       </div>
-    </Card>
+    </Widget>
   );
 }
 
@@ -171,8 +173,8 @@ const PREF_CATS = [
   ['peticiones', 'Peticiones y recordatorios', Tray, 'var(--warning)'],
   ['trabajo', 'Reporte diario', ListCheck, 'var(--success)'],
   ['marketing', 'Contenido y resultados', Megaphone, 'var(--accent)'],
-  ['avisos', 'Anuncios, documentos y reuniones', Bell, 'var(--cf-blue, #3b82f6)'],
-  ['mensajes', 'Respuestas a tus comentarios', Comments, 'var(--cf-purple, #8b5cf6)'],
+  ['avisos', 'Anuncios, documentos y reuniones', Bell, 'var(--sw-blue)'],
+  ['mensajes', 'Respuestas a tus comentarios', Comments, 'var(--sw-purple)'],
 ];
 
 const BUSINESS = [
@@ -323,47 +325,53 @@ export function Perfil({ onSignOut }) {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {/* Tu tarjeta: foto (se cambia tocándola), nombre, cargo, correo y tu papel. */}
-      <Card className="relative overflow-hidden p-0">
-        <div aria-hidden className="h-20" style={{ background: `linear-gradient(120deg, ${c.accent || 'var(--accent)'}, color-mix(in oklab, ${c.accent || 'var(--accent)'} 40%, transparent))` }} />
-        <div className="-mt-10 flex flex-col items-start gap-2 px-5 pb-5">
-          <button
-            type="button"
-            aria-label="Cambiar tu foto"
-            disabled={app.studio || photoBusy}
-            onClick={() => picker.current?.click()}
-            className="group relative rounded-full outline-none ring-4 ring-[var(--surface)] focus-visible:ring-focus"
-          >
-            <Face name={m.name || app.user?.email} src={urlOf(m.avatar_path) || undefined} size="lg" />
-            {!app.studio && (
-              <span className="absolute -bottom-1 -end-1 flex size-7 items-center justify-center rounded-full bg-foreground text-background shadow transition-transform group-hover:scale-110">
-                <Camera className="size-3.5" />
-              </span>
-            )}
-          </button>
-          <input ref={picker} type="file" accept="image/*" hidden onChange={(e) => changePhoto(e.target.files?.[0])} />
-          <div className="flex min-w-0 flex-col">
-            <span className="truncate text-xl font-semibold">{m.name || 'Sin nombre'}</span>
-            <span className="truncate text-sm text-muted">{[m.position, app.user?.email].filter(Boolean).join(' · ')}</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {!app.studio && m.role && (
-              <Chip size="sm" variant="soft" color="accent">
-                {ROLES[m.role]?.[0] || m.role}
+      <Widget flush>
+        <div className="overflow-hidden rounded-[1.375rem]">
+          <div
+            aria-hidden
+            className="h-16"
+            style={{ background: `linear-gradient(120deg, color-mix(in oklab, ${c.accent || 'var(--accent)'} 26%, var(--surface-secondary)), color-mix(in oklab, ${c.accent || 'var(--accent)'} 8%, var(--surface-secondary)))` }}
+          />
+          <div className="-mt-8 flex flex-col items-start gap-2.5 px-5 pb-5">
+            <button
+              type="button"
+              aria-label="Cambiar tu foto"
+              disabled={app.studio || photoBusy}
+              onClick={() => picker.current?.click()}
+              className="group relative rounded-full outline-none ring-4 ring-[var(--surface)] focus-visible:ring-focus"
+            >
+              <Face name={m.name || app.user?.email} src={urlOf(m.avatar_path) || undefined} size="lg" />
+              {!app.studio && (
+                <span className="absolute -bottom-1 -end-1 flex size-7 items-center justify-center rounded-full bg-foreground text-background shadow transition-transform group-hover:scale-110">
+                  <Camera className="size-3.5" />
+                </span>
+              )}
+            </button>
+            <input ref={picker} type="file" accept="image/*" hidden onChange={(e) => changePhoto(e.target.files?.[0])} />
+            <div className="flex min-w-0 flex-col">
+              <span className="truncate text-xl font-semibold">{m.name || 'Sin nombre'}</span>
+              <span className="truncate text-sm text-muted">{[m.position, app.user?.email].filter(Boolean).join(' · ')}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {!app.studio && m.role && (
+                <Chip size="sm" variant="soft" color="accent">
+                  {ROLES[m.role]?.[0] || m.role}
+                </Chip>
+              )}
+              <Chip size="sm" variant="secondary">
+                {c.name}
               </Chip>
-            )}
-            <Chip size="sm" variant="secondary">
-              {c.name}
-            </Chip>
+            </div>
           </div>
         </div>
-      </Card>
+      </Widget>
 
       {!app.studio && (
         <Group title="Tú">
           <Row icon={Person} tone="var(--accent)" title="Nombre" text={m.name || 'Añadir'} onPress={() => edit('Tu nombre', m.name, (v) => saveSelf({ name: v || null }), { max: 120 })} />
-          <Row icon={Briefcase} tone="var(--cf-purple, #8b5cf6)" title="Cargo" text={m.position || 'Añadir'} onPress={() => edit('Tu cargo', m.position, (v) => saveSelf({ position: v || null }), { max: 80, placeholder: 'Dueña, marketing, encargado…' })} />
+          <Row icon={Briefcase} tone="var(--sw-purple)" title="Cargo" text={m.position || 'Añadir'} onPress={() => edit('Tu cargo', m.position, (v) => saveSelf({ position: v || null }), { max: 80, placeholder: 'Dueña, marketing, encargado…' })} />
           <Row icon={Handset} tone="var(--success)" title="Teléfono" text={m.phone || 'Añadir'} onPress={() => edit('Tu teléfono', m.phone, (v) => saveSelf({ phone: v || null }), { max: 40, type: 'tel', placeholder: '+58 412 000 0000' })} />
         </Group>
       )}
@@ -372,7 +380,7 @@ export function Perfil({ onSignOut }) {
         {has('projects') && can('project.view') && <Row icon={Folder} tone="var(--accent)" title="Proyecto" text={project ? project.name : 'Todavía sin proyecto'} href="#/proyecto" />}
         {has('documents') && can('docs.view') && <Row icon={FileText} tone="var(--warning)" title="Facturas y documentos" text={docs.length ? `${docs.length} ${docs.length === 1 ? 'espera' : 'esperan'} algo de ti` : 'Todo al día'} href="#/recursos" />}
         {has('meetings') && <Row icon={Calendar} tone="var(--success)" title="Reuniones" text={meeting ? `Próxima: ${meeting.topic}` : 'Pide una cuando quieras hablar'} href="#/reuniones" />}
-        <Row icon={ChartColumn} tone="var(--cf-purple, #8b5cf6)" title="Informe del mes" text="El trabajo, lo publicado y los resultados, en PDF" href={`#/informe/${defaultReportMonth()}`} />
+        <Row icon={ChartColumn} tone="var(--sw-purple)" title="Informe del mes" text="El trabajo, lo publicado y los resultados, en PDF" href={`#/informe/${defaultReportMonth()}`} />
         {rateMonth && <Row icon={Star} tone="var(--warning)" title={rated ? `Tu valoración de ${monthName(rateMonth)}` : `Valorar ${monthName(rateMonth)}`} text={rated ? `${rated.score} de 5 · puedes cambiarla hasta el día 7` : '¿Cómo lo hicimos?'} href="#/valorar" />}
       </Group>
 

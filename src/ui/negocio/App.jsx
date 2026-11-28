@@ -167,19 +167,20 @@ function TimerPill() {
   const task = e.taskId && find('tasks', e.taskId);
   const label = task ? `${taskKey(task)} ${task.title}` : e.note || find('projects', e.projectId)?.name || 'Sin tarea';
   return (
-    <ButtonGroup size="sm" variant="secondary" className="hidden md:inline-flex">
-      <Button onPress={() => go('#/horas')} aria-label={`Temporizador: ${label}`} className="max-w-56">
+    <ButtonGroup size="sm" variant="secondary" className="inline-flex">
+      <Button onPress={() => go('#/horas')} aria-label={`Temporizador: ${label}`} className="max-w-36 sm:max-w-56">
         <Clock className={e.resumedAt ? 'text-success' : 'text-warning'} />
-        <span className="font-mono tabular-nums">{clockText(elapsedMs(e))}</span>
+        <span className="font-mono text-xs tabular-nums sm:text-sm">{clockText(elapsedMs(e))}</span>
         <span className="hidden truncate text-muted xl:inline">{label}</span>
       </Button>
-      <Button isIconOnly aria-label={e.resumedAt ? 'Pausar' : 'Seguir'} onPress={() => (e.resumedAt ? pauseTimer() : resumeTimer())}>
+      <Button isIconOnly aria-label={e.resumedAt ? 'Pausar' : 'Seguir'} className="hidden sm:inline-flex" onPress={() => (e.resumedAt ? pauseTimer() : resumeTimer())}>
         <ButtonGroup.Separator />
         {e.resumedAt ? <Pause /> : <Play />}
       </Button>
       <Button
         isIconOnly
         aria-label="Parar y guardar"
+        className="hidden sm:inline-flex"
         onPress={() => {
           const saved = stopTimer({ quiet: true });
           if (saved) toast.success(`Guardado: ${Math.round(saved.minutes)} min`);
@@ -437,7 +438,7 @@ function CommandPalette({ isOpen, onOpenChange }) {
                     <SearchField.ClearButton />
                   </SearchField.Group>
                 </SearchField>
-                <ScrollShadow className="max-h-[55vh]">
+                <ScrollShadow className="max-h-[55vh]" hideScrollBar size={20}>
                   <ListBox
                     aria-label="Resultados"
                     selectionMode="none"
@@ -577,12 +578,14 @@ function Shell({ onLogout }) {
     return () => removeEventListener('negocio:create', onCreate);
   }, []);
 
+  const isDocEditor = route[0] === 'doc' || (route[0] === 'documentos' && route[2] === 'editar');
+
   return (
     <div className="min-h-screen">
       <Island area={area} section={section} onSearch={() => setSearchOpen(true)} onCreate={create} onLogout={onLogout} />
-      <main className="mx-auto w-full max-w-[1680px] px-4 pb-16 pt-20 sm:px-6 sm:pt-24 lg:px-8">
+      <main className={`mx-auto w-full max-w-[1680px] pb-16 pt-18 sm:px-6 sm:pt-24 lg:px-8 ${isDocEditor ? 'px-2' : 'px-4'}`}>
         {/* En el editor de un documento la barra del propio editor ya dice dónde estás. */}
-        {!(route[0] === 'doc' || (route[0] === 'documentos' && route[2] === 'editar')) && <AreaTabs area={area} section={section} />}
+        {!isDocEditor && <AreaTabs area={area} section={section} />}
         <Screen route={route} />
       </main>
       <CommandPalette isOpen={searchOpen} onOpenChange={setSearchOpen} />

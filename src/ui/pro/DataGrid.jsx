@@ -109,7 +109,7 @@ export function DataGrid({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div className="flex w-full min-w-0 flex-col gap-3">
       {(title || actions) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -248,7 +248,82 @@ export function DataGrid({
       {shown.length === 0 ? (
         empty || <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted">No hay nada con esos filtros.</p>
       ) : (
-        <div onContextMenu={openRowMenu}>
+        <div onContextMenu={openRowMenu} className="w-full min-w-0">
+          {/* En teléfono: tarjetas compactas (sin obligar a deslizar 720 px de lado). */}
+          <ul className="flex w-full min-w-0 flex-col gap-2 md:hidden" aria-label={label || title || 'Lista'}>
+            {shown.slice(0, limit).map((r) => {
+              const k = String(getKey(r));
+              const isSel = selected === 'all' || selected.has(k);
+              const primary = visible.find((c) => c.isRowHeader) || visible[0];
+              const amountCol = visible.find((c) => c !== primary && c.align === 'end');
+              const rest = visible.filter((c) => c !== primary && c !== amountCol);
+              const toggleRow = () => {
+                setSelected((prev) => {
+                  const next = new Set(prev === 'all' ? keys : prev);
+                  if (next.has(k)) next.delete(k);
+                  else next.add(k);
+                  return next;
+                });
+              };
+              return (
+                <li
+                  key={k}
+                  className={`flex min-w-0 flex-col gap-2 overflow-hidden rounded-3xl bg-surface p-3.5 shadow-[var(--surface-shadow)] transition-colors ${isSel ? 'ring-2 ring-accent' : ''}`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {selectable && (
+                      <span className="pt-0.5">
+                        <Checkbox aria-label="Seleccionar" isSelected={isSel} onChange={toggleRow} variant="secondary">
+                          <Checkbox.Content>
+                            <Checkbox.Control>
+                              <Checkbox.Indicator />
+                            </Checkbox.Control>
+                          </Checkbox.Content>
+                        </Checkbox>
+                      </span>
+                    )}
+                    <div
+                      role={onRowAction ? 'button' : undefined}
+                      tabIndex={onRowAction ? 0 : undefined}
+                      onClick={() => onRowAction?.(r)}
+                      onKeyDown={(e) => onRowAction && e.key === 'Enter' && onRowAction(r)}
+                      className={`flex min-w-0 flex-1 items-start justify-between gap-3 ${onRowAction ? 'cursor-pointer outline-none' : ''}`}
+                    >
+                      <div className="min-w-0 flex-1 text-sm">{primary ? (primary.render ? primary.render(r) : r[primary.id]) : null}</div>
+                      {amountCol && <div className="shrink-0 text-end text-sm font-semibold tabular-nums">{amountCol.render ? amountCol.render(r) : r[amountCol.id]}</div>}
+                    </div>
+                    {rowMenu && (
+                      <Dropdown>
+                        <Button isIconOnly size="sm" variant="ghost" aria-label="Más acciones" className="-me-1 -mt-1 shrink-0">
+                          <EllipsisVertical className="size-4" />
+                        </Button>
+                        <Dropdown.Popover placement="bottom end" className="min-w-52">
+                          <Dropdown.Menu aria-label="Acciones de la fila" onAction={(id) => onRowMenu?.(String(id), r)}>
+                            {menuNodes(rowMenu(r), (id) => onRowMenu?.(String(id), r))}
+                          </Dropdown.Menu>
+                        </Dropdown.Popover>
+                      </Dropdown>
+                    )}
+                  </div>
+                  {rest.length > 0 && (
+                    <div
+                      onClick={() => onRowAction?.(r)}
+                      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-separator pt-2 text-xs ${onRowAction ? 'cursor-pointer' : ''}`}
+                    >
+                      {rest.map((c) => (
+                        <div key={c.id} className="flex min-w-0 items-center gap-1.5">
+                          <span className="text-muted">{c.name}:</span>
+                          <span className="min-w-0 truncate">{c.render ? c.render(r) : r[c.id]}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="hidden md:block">
           <Table>
             <Table.ScrollContainer>
               <Table.Content
@@ -324,6 +399,7 @@ export function DataGrid({
               </Table.Content>
             </Table.ScrollContainer>
           </Table>
+          </div>
           {shown.length > limit && (
             <div className="mt-3 flex items-center justify-center gap-3 text-sm text-muted">
               <span>

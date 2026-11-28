@@ -4,12 +4,13 @@
 // barras ni botones) y «Compartir» manda un resumen. Solo enseña lo que esa persona
 // tiene permiso para ver.
 import { ArrowShapeTurnUpRight, ChartColumn, Check, ChevronLeft, ChevronRight, Flag, Printer } from '@gravity-ui/icons';
-import { Avatar, Button, Card, Link, toast } from '@heroui/react';
+import { Button, Link, toast } from '@heroui/react';
 import { cap, compact, dayDate, fDay, fMonth, minutesText, money, num, shortDate, todayKey } from '../../../portal/kit.js';
-import { CHANNEL, FORMAT, LEAD_STAGE, MEETING_STATUS, POST_KIND, app, can, channelsOf, currentProject, has, urlOf, visibleContent } from '../../../portal/state.js';
+import { CHANNEL, FORMAT, LEAD_STAGE, MEETING_STATUS, POST_KIND, app, can, channelsOf, currentProject, has, visibleContent } from '../../../portal/state.js';
 import { usePortal } from '../store.js';
 import { KpiGroup, Widget } from '../../pro/index.js';
 import { Empty } from '../../kit/parts.jsx';
+import { PortalLogo } from '../ui.jsx';
 
 const ym = (key) => key.slice(0, 7);
 const shift = (month, n) => {
@@ -151,7 +152,6 @@ export function Informe({ month: wanted }) {
     }
   };
 
-  const logo = urlOf(app.client.logo_url);
   const empty = !work.length && !published.length && !cur && !leads.length && !milestones.length && !meetings.length;
 
   return (
@@ -177,10 +177,7 @@ export function Informe({ month: wanted }) {
       </div>
 
       <header className="flex items-center gap-4">
-        <Avatar size="lg" className="size-16 shrink-0">
-          {logo && <Avatar.Image alt="" src={logo} />}
-          <Avatar.Fallback style={{ background: app.client.accent || 'var(--accent)', color: '#fff' }}>{app.client.name.slice(0, 1)}</Avatar.Fallback>
-        </Avatar>
+        <PortalLogo client={app.client} size="lg" className="size-16" />
         <div className="flex min-w-0 flex-col">
           <span className="text-sm text-muted">{app.client.name}</span>
           <h1 className="text-3xl font-semibold tracking-tight">Informe de {label(month)}</h1>
@@ -297,23 +294,27 @@ export function Informe({ month: wanted }) {
       )}
 
       {project && (
-        <Card className="break-inside-avoid gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="sw-eyebrow">El proyecto hoy</span>
-            <Link href="#/proyecto" className="text-sm print:hidden">
+        <Widget
+          title="El proyecto hoy"
+          description={project.name}
+          className="break-inside-avoid"
+          action={
+            <Link href="#/proyecto" className="text-xs print:hidden">
               Ver
-              <ChevronRight className="size-3.5" />
+              <ChevronRight className="size-3" />
             </Link>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            <span className="text-xs text-muted">
+              {(project.stages || []).filter((s) => s.done).length} de {(project.stages || []).length} etapas · {project.tasks_done} de {project.tasks_total} tareas
+              {project.due_date ? ` · entrega el ${shortDate(project.due_date)}` : ''}
+            </span>
+            <span className="h-2 overflow-hidden rounded-full bg-default">
+              <span className="block h-full rounded-full bg-accent" style={{ width: `${project.tasks_total ? (project.tasks_done / project.tasks_total) * 100 : 0}%` }} />
+            </span>
           </div>
-          <span className="font-semibold">{project.name}</span>
-          <span className="text-xs text-muted">
-            {(project.stages || []).filter((s) => s.done).length} de {(project.stages || []).length} etapas · {project.tasks_done} de {project.tasks_total} tareas
-            {project.due_date ? ` · entrega el ${shortDate(project.due_date)}` : ''}
-          </span>
-          <span className="h-2 overflow-hidden rounded-full bg-default">
-            <span className="block h-full rounded-full bg-accent" style={{ width: `${project.tasks_total ? (project.tasks_done / project.tasks_total) * 100 : 0}%` }} />
-          </span>
-        </Card>
+        </Widget>
       )}
 
       {nextMonth > 0 && (

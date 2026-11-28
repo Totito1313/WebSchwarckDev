@@ -6,7 +6,7 @@
 // · /assets/* (con huella en el nombre) y los iconos: de la caché, para siempre.
 // · Supabase y /api/: nunca se guardan; los datos los pide la app.
 
-const VERSION = 'cliente-nuevo-v1';
+const VERSION = 'cliente-nuevo-v2';
 const HOME = '/cliente-nuevo/';
 const SHELL = [HOME, '/cliente-nuevo/manifest.webmanifest', '/cliente/icon-192.png', '/favicon.svg'];
 

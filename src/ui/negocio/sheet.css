@@ -362,14 +362,105 @@
   .sh-cover, .sh-items-head, .sh-equiv, .sh-paybtn { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
-/* La hoja en pantallas estrechas (igual que en negocio.css). */
-@media (max-width: 760px) {
-  .sh-parties { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.sh-field { min-width: 0; }
+.sh-m-label { display: none; }
+
+/* La hoja en pantallas estrechas: sin recortes, con etiquetas en cada línea y menos margen perdido. */
+@media screen and (max-width: 760px) {
+  .ng-sheet {
+    --pad: 14px;
+    border-radius: 18px;
+    font-size: 14px;
+  }
+  .sh-cover { height: 84px; }
+  .sh-top { flex-wrap: wrap; align-items: center; gap: 8px; }
+  .sh-logo { max-width: 60%; }
+  .sh-num { font-size: 13px; padding-top: 0; }
+  .sh-title {
+    margin: 16px 0 22px;
+    font-size: clamp(28px, 8.6vw, 44px);
+    letter-spacing: -0.04em;
+    overflow-wrap: normal;
+    word-break: keep-all;
+  }
+  .ng-sheet[data-layout='classic'] .sh-title { margin: 14px 0 18px; font-size: 20px; }
+  .sh-in.sh-proposal-title,
+  .sh-title.is-proposal {
+    margin: 14px 0 20px;
+    font-size: clamp(24px, 6.8vw, 36px);
+  }
+  .sh-in {
+    width: 100%;
+    margin: 0;
+    padding: 5px 8px;
+  }
+  .sh-date-in { min-width: 0; width: 100%; max-width: 210px; }
+  .sh-parties { grid-template-columns: minmax(0, 1fr); gap: 18px; margin-bottom: 24px; }
   .sh-dates { justify-items: start; text-align: left; }
   .sh-dates .sh-in { text-align: left; }
   .sh-items-head { display: none; }
-  .sh-item { grid-template-columns: 1fr 1fr 28px; }
-  .sh-item-desc { grid-column: 1 / -1; }
-  .sh-amount { grid-column: 1 / 3; }
-  .sh-foot { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .sh-item {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) auto;
+    gap: 8px 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    border: 1px solid var(--sh-line);
+    border-radius: 14px;
+    background: #fafbfc;
+  }
+  .sh-item-desc { grid-column: 1 / -1; padding-right: 64px; }
+  .sh-item-desc.has-media { grid-template-columns: 48px minmax(0, 1fr); gap: 10px; }
+  .sh-item-media { width: 48px; height: 48px; }
+  .sh-handle {
+    position: absolute;
+    top: 10px;
+    left: auto;
+    right: 42px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--sh-band);
+    opacity: 1;
+  }
+  .sh-item > .sh-del {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    margin-top: 0;
+    width: 28px;
+    height: 28px;
+    opacity: 1;
+  }
+  .sh-m-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--sh-faint);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .sh-field .sh-in.is-num {
+    background: #fff;
+    border: 1px solid var(--sh-line);
+    text-align: left;
+    padding: 6px 8px;
+  }
+  .sh-amount {
+    grid-column: 3;
+    align-self: end;
+    padding: 0 0 6px;
+    text-align: right;
+  }
+  .sh-amount .sh-m-label { text-align: right; }
+  .sh-foot { grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 22px; }
+  .sh-kv > div { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-bottom: 4px; }
+  .sh-row { flex-wrap: wrap; gap: 6px 10px; }
+  .sh-grand > b { font-size: clamp(22px, 6.5vw, 30px); }
+  .sh-qr-box { flex-wrap: wrap; }
+  .pb { margin-top: 26px; }
+  .pb-head { align-items: flex-start; }
+  .pb-title { font-size: 19px; }
+  .pb-tools { opacity: 1; }
+  .sw-sheet-stage { overflow: hidden; }
 }

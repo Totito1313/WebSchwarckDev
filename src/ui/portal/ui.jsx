@@ -38,9 +38,9 @@ import {
   ArrowDownToLine,
 } from '@gravity-ui/icons';
 import { useRef, useState } from 'react';
-import { Chip, Sheet, toast } from '@heroui/react';
+import { Avatar, Chip, Sheet, toast } from '@heroui/react';
 import { useOpenAfterGesture } from '../kit/hooks.js';
-import { app } from '../../portal/state.js';
+import { app, urlOf } from '../../portal/state.js';
 
 const ICONS = {
   megaphone: Megaphone,
@@ -85,10 +85,64 @@ export function Ico({ name, className = 'size-4' }) {
   return <I className={className} aria-hidden />;
 }
 
-/** Etiqueta con un punto del color del estado (los colores vienen de state.js). */
-export function Tone({ label, color, size = 'sm' }) {
+/** Texto oscuro o claro sobre un color hex (evita blanco ilegible sobre cian o amarillo). */
+export function contrastText(color) {
+  if (!color || String(color).startsWith('var(')) return 'var(--accent-foreground)';
+  const hex = String(color).trim().replace(/^#/, '');
+  const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex;
+  if (!/^[0-9a-f]{6}$/i.test(full)) return '#ffffff';
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.58 ? '#0b0b0c' : '#ffffff';
+}
+
+/** Logo o inicial del portal del cliente, siempre con contraste legible. */
+export function PortalLogo({ client, size = 'sm', className = '' }) {
+  const src = urlOf(client?.logo_url);
+  const bg = client?.accent || 'var(--accent)';
   return (
-    <Chip size={size} variant="secondary">
+    <Avatar size={size} className={`shrink-0 ${className}`}>
+      {src && <Avatar.Image alt={client?.name || ''} src={src} />}
+      <Avatar.Fallback style={{ background: bg, color: contrastText(bg) }}>{(client?.name || '?').slice(0, 1).toUpperCase()}</Avatar.Fallback>
+    </Avatar>
+  );
+}
+
+const SEMANTIC_TONE = {
+  'var(--success)': 'success',
+  'var(--cf-income)': 'success',
+  'var(--sw-income)': 'success',
+  'var(--danger)': 'danger',
+  'var(--cf-expense)': 'danger',
+  'var(--sw-expense)': 'danger',
+  'var(--warning)': 'warning',
+  'var(--cf-orange)': 'warning',
+  'var(--sw-orange)': 'warning',
+  'var(--accent)': 'accent',
+  'var(--cf-primary)': 'accent',
+};
+
+/** Etiqueta de estado al estilo HeroUI v3: semántica (soft) o tintada suavemente si trae color propio. */
+export function Tone({ label, color, size = 'sm' }) {
+  const semantic = color && SEMANTIC_TONE[color];
+  if (semantic) {
+    return (
+      <Chip size={size} variant="soft" color={semantic} className="shrink-0">
+        <span className="inline-block size-1.5 rounded-full bg-current" aria-hidden />
+        <Chip.Label>{label}</Chip.Label>
+      </Chip>
+    );
+  }
+  const hasCustom = color && !['var(--muted)', 'var(--cf-fg-muted)', 'var(--cf-fg-faint)'].includes(color);
+  return (
+    <Chip
+      size={size}
+      variant="soft"
+      color="default"
+      className="shrink-0"
+      style={hasCustom ? { background: `color-mix(in oklab, ${color} 15%, transparent)`, color } : undefined}
+    >
       <span className="inline-block size-1.5 rounded-full" style={{ background: color || 'var(--muted)' }} aria-hidden />
       <Chip.Label>{label}</Chip.Label>
     </Chip>
@@ -121,7 +175,7 @@ export function Hoja({ title, eyebrow, subtitle, onClose, children, footer, wide
   return (
     <Sheet isOpen={ready && !closing} onOpenChange={(open) => !open && close(null)} onAnimationEnd={(open) => !open && closing && finish()}>
       <Sheet.Backdrop>
-        <Sheet.Content className={`mx-auto max-h-[92vh] w-full ${wide ? 'max-w-[720px]' : 'max-w-[600px]'}`}>
+        <Sheet.Content className={`mx-auto max-h-[92dvh] w-full ${wide ? 'max-w-[720px]' : 'max-w-[600px]'}`}>
           <Sheet.Dialog aria-label={label || (typeof title === 'string' ? title : undefined)}>
             <Sheet.Handle />
             <Sheet.CloseTrigger aria-label="Cerrar" />
@@ -132,8 +186,12 @@ export function Hoja({ title, eyebrow, subtitle, onClose, children, footer, wide
                 {subtitle && <span className="text-sm text-muted">{subtitle}</span>}
               </Sheet.Header>
             )}
-            <Sheet.Body className={`flex flex-col gap-4 overflow-y-auto pb-3 ${bodyClassName}`}>{render(children)}</Sheet.Body>
-            {footer && <Sheet.Footer className="flex flex-wrap items-center justify-end gap-2">{render(footer)}</Sheet.Footer>}
+            <Sheet.Body className={`sw-no-scrollbar flex flex-col gap-4 overflow-y-auto pb-3 ${bodyClassName}`}>{render(children)}</Sheet.Body>
+            {footer && (
+              <Sheet.Footer className="flex flex-wrap items-center justify-end gap-2 border-t border-separator pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                {render(footer)}
+              </Sheet.Footer>
+            )}
           </Sheet.Dialog>
         </Sheet.Content>
       </Sheet.Backdrop>
@@ -158,14 +216,15 @@ export async function openFile(path, { download = true } = {}) {
 /** Tamaño de un archivo en palabras. */
 export const sizeOf = (bytes) => (!bytes ? '' : bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1).replace('.', ',')} MB`);
 
-/** Icono en un círculo suave del color del tipo de cosa. */
-export function Bubble({ name, color }) {
+/** Icono en un contenedor suave (cuadrado redondeado como en Negocio) del color del tipo de cosa. */
+export function Bubble({ name, color, size = 'md' }) {
+  const box = size === 'sm' ? 'size-8 rounded-xl' : 'size-10 rounded-2xl';
   return (
     <span
-      className="flex size-9 shrink-0 items-center justify-center rounded-full"
-      style={{ background: `color-mix(in oklab, ${color || 'var(--muted)'} 16%, transparent)`, color: color || 'var(--muted)' }}
+      className={`flex shrink-0 items-center justify-center ${box}`}
+      style={{ background: `color-mix(in oklab, ${color || 'var(--muted)'} 14%, transparent)`, color: color || 'var(--muted)' }}
     >
-      <Ico name={name} />
+      <Ico name={name} className={size === 'sm' ? 'size-4' : 'size-[18px]'} />
     </span>
   );
 }

@@ -6,13 +6,14 @@
 // editarlo o borrarlo. Al estudio, además, tocar una tarea del reporte la edita.
 import { useMemo, useState } from 'react';
 import { ArrowShapeTurnUpRight, ArrowUpRightFromSquare, CircleCheck, Clock, Comments, Copy, ListCheck, Pencil, Plus, Thunderbolt, TrashBin } from '@gravity-ui/icons';
-import { Button, Card, Chip, Disclosure, Tabs, toast } from '@heroui/react';
-import { Empty } from '../../kit/parts.jsx';
+import { Button, Card, Chip, Disclosure, toast } from '@heroui/react';
+import { Empty, PageHeader } from '../../kit/parts.jsx';
+import { Segment } from '../../kit/Segment.jsx';
 import { useLongPress } from '../../kit/hooks.js';
 import { ago, dayLabel, localDay, minutesText } from '../../../portal/kit.js';
 import { app, can, commentsOf, feed, isMine, removeLocal, unread } from '../../../portal/state.js';
 import { go, refresh, usePortal } from '../store.js';
-import { PointMenu, Timeline } from '../../pro/index.js';
+import { PointMenu, Timeline, Widget } from '../../pro/index.js';
 import { ConfirmDialog } from '../../negocio/fields.jsx';
 import { Ico } from '../ui.jsx';
 import { AnuncioModal } from './Crear.jsx';
@@ -161,94 +162,90 @@ export function Cronologia({ filter = 'todo' }) {
     if (id === 'delete') setRemoving(it.ref.row);
   };
 
+  const filterItems = useMemo(
+    () => FILTERS.map(([k, label]) => ({ id: k, label, href: k === 'todo' ? '#/cronologia' : `#/cronologia/${k}` })),
+    [],
+  );
+
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Cronología</h1>
-          <p className="text-sm text-muted">Todo lo que pasó en tu proyecto, por días.</p>
-        </div>
-        {app.studio && (
-          <div className="flex gap-2">
-            <Button variant="secondary" onPress={() => edit('report')}>
-              <ListCheck />
-              Reporte
-            </Button>
-            <Button onPress={() => edit('post')}>
-              <Plus />
-              Publicar
-            </Button>
-          </div>
-        )}
-        {!app.studio && can('posts.create') && (
-          <Button variant="secondary" onPress={() => setPosting(true)}>
-            <Plus />
-            Publicar un aviso
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title="Cronología"
+        description="Todo lo que pasó en tu proyecto, por días."
+        actions={
+          app.studio ? (
+            <>
+              <Button size="sm" variant="secondary" onPress={() => edit('report')}>
+                <ListCheck />
+                Reporte
+              </Button>
+              <Button size="sm" onPress={() => edit('post')}>
+                <Plus />
+                Publicar
+              </Button>
+            </>
+          ) : (
+            can('posts.create') && (
+              <Button size="sm" variant="secondary" onPress={() => setPosting(true)}>
+                <Plus />
+                Publicar un aviso
+              </Button>
+            )
+          )
+        }
+      />
       {posting && <AnuncioModal onClose={() => setPosting(false)} />}
-      <Tabs selectedKey={current} onSelectionChange={(k) => go(k === 'todo' ? '#/cronologia' : `#/cronologia/${k}`)}>
-        <Tabs.ListContainer className="overflow-x-auto">
-          <Tabs.List aria-label="Filtrar">
-            {FILTERS.map(([k, label]) => (
-              <Tabs.Tab key={k} id={k}>
-                {label}
-                <Tabs.Indicator />
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-        </Tabs.ListContainer>
-      </Tabs>
+      <Segment items={filterItems} value={current} label="Filtrar cronología" />
       <p className="-mt-2 text-xs text-muted">Mantén pulsado algo para ver qué puedes hacer con ello.</p>
       {days.length === 0 ? (
         <Empty icon={Clock} title="Nada por aquí todavía" text="Lo que vaya pasando aparecerá en esta lista." />
       ) : (
         days.map(([day, items]) => (
-          <section key={day} className="flex select-none flex-col gap-3 [-webkit-touch-callout:none]" aria-label={dayLabel(day)} {...press}>
-            <h2 className="sw-eyebrow sticky top-14 z-10 -mx-1 bg-background/90 px-1 py-1 backdrop-blur">{dayLabel(day)}</h2>
-            <Timeline
-              label={`Lo que pasó el ${dayLabel(day)}`}
-              items={items.map((it) => {
-                const Icon = (p) => <Ico name={it.ico} className={p.className} />;
-                const isNew = fresh.has(it.id);
-                if (it.report)
+          <div key={day} className="select-none [-webkit-touch-callout:none]" {...press}>
+            <Widget title={dayLabel(day)} action={<span>{items.length === 1 ? '1 evento' : `${items.length} eventos`}</span>}>
+              <Timeline
+                label={`Lo que pasó el ${dayLabel(day)}`}
+                items={items.map((it) => {
+                  const Icon = (p) => <Ico name={it.ico} className={p.className} />;
+                  const isNew = fresh.has(it.id);
+                  if (it.report)
+                    return {
+                      id: it.id,
+                      title: it.title || 'Informe',
+                      marker: { icon: Icon, color: it.color },
+                      badge: isNew ? { label: 'Nuevo', color: 'accent' } : undefined,
+                      trailing: ago(it.at),
+                      children: <Report item={it} fresh={isNew} />,
+                    };
                   return {
                     id: it.id,
-                    title: it.title || 'Informe',
+                    title: it.go ? (
+                      <a href={it.go} className="hover:underline">
+                        {it.title}
+                      </a>
+                    ) : (
+                      it.title
+                    ),
                     marker: { icon: Icon, color: it.color },
-                    badge: isNew ? { label: 'Nuevo', color: 'accent' } : undefined,
+                    badge: isNew ? { label: 'Nuevo', color: 'accent' } : it.label ? { label: it.label } : undefined,
                     trailing: ago(it.at),
-                    children: <Report item={it} fresh={isNew} />,
+                    description:
+                      it.ref?.type === 'post' ? (
+                        <span className="flex flex-col items-start gap-1.5">
+                          {it.body && <span className="line-clamp-3">{it.body}</span>}
+                          <a href={`#/hilo/post/${it.ref.row.id}`} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
+                            <Comments className="size-3.5" />
+                            {((n) => (n ? `${n} ${n === 1 ? 'comentario' : 'comentarios'}` : 'Comentar'))(commentsOf('post', it.ref.row.id).length)}
+                          </a>
+                        </span>
+                      ) : it.body ? (
+                        <span className="line-clamp-3">{it.body}</span>
+                      ) : undefined,
                   };
-                return {
-                  id: it.id,
-                  title: it.go ? (
-                    <a href={it.go} className="hover:underline">
-                      {it.title}
-                    </a>
-                  ) : (
-                    it.title
-                  ),
-                  marker: { icon: Icon, color: it.color },
-                  badge: isNew ? { label: 'Nuevo', color: 'accent' } : it.label ? { label: it.label } : undefined,
-                  trailing: ago(it.at),
-                  description:
-                    it.ref?.type === 'post' ? (
-                      <span className="flex flex-col items-start gap-1.5">
-                        {it.body && <span className="line-clamp-3">{it.body}</span>}
-                        <a href={`#/hilo/post/${it.ref.row.id}`} className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline">
-                          <Comments className="size-3.5" />
-                          {((n) => (n ? `${n} ${n === 1 ? 'comentario' : 'comentarios'}` : 'Comentar'))(commentsOf('post', it.ref.row.id).length)}
-                        </a>
-                      </span>
-                    ) : it.body ? (
-                      <span className="line-clamp-3">{it.body}</span>
-                    ) : undefined,
-                };
-              })}
-            />
-          </section>
+                })}
+              />
+            </Widget>
+          </div>
         ))
       )}
       <PointMenu at={menu?.at} items={menu ? itemMenu(menu.it) : []} onClose={() => setMenu(null)} onAction={run} label="Acciones" />

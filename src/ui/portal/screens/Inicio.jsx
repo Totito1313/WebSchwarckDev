@@ -4,8 +4,9 @@
 // su proyecto y lo último que pasó.
 import { useState } from 'react';
 import { ArrowRight, CircleCheck, Plus, Thunderbolt } from '@gravity-ui/icons';
-import { Alert, Button, Card, Chip, Link, ProgressBar, ProgressCircle } from '@heroui/react';
-import { Panel } from '../../kit/parts.jsx';
+import { Alert, Button, Chip, Link, ProgressBar, ProgressCircle } from '@heroui/react';
+import { PageHeader } from '../../kit/parts.jsx';
+import { KpiGroup, Widget } from '../../pro/index.js';
 import { ago, cap, dayDate, dueText, fDay, fShort, minutesText, money, todayKey } from '../../../portal/kit.js';
 import {
   CHANNEL,
@@ -99,13 +100,40 @@ export function Inicio() {
   const pct = today.length ? Math.round((done.length / today.length) * 100) : 0;
   const stagesDone = project ? (project.stages || []).filter((s) => s.done).length : 0;
 
+  const summaryKpis = [
+    can('reporte') && {
+      label: 'Hoy',
+      value: `${done.length}/${today.length || 0}`,
+      sub: minutes ? minutesText(minutes) : 'Tareas del día',
+      tone: done.length > 0 && done.length === today.length ? 'var(--success)' : undefined,
+      href: '#/cronologia/reportes',
+    },
+    can('calendario') && {
+      label: 'Por aprobar',
+      value: String(review.length),
+      sub: review.length ? 'Esperan tu visto bueno' : 'Todo aprobado',
+      tone: review.length ? 'var(--accent)' : undefined,
+      href: '#/marketing',
+    },
+    can('peticiones') && {
+      label: 'Te pedimos',
+      value: String(asks.length),
+      sub: asks.length ? 'Pendientes de entrega' : 'Nada pendiente',
+      tone: asks.length ? 'var(--warning)' : undefined,
+      href: '#/peticiones',
+    },
+    docs.length > 0 && {
+      label: 'Documentos',
+      value: String(docs.length),
+      sub: 'Esperan algo de ti',
+      tone: 'var(--warning)',
+      href: '#/recursos',
+    },
+  ].filter(Boolean);
+
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <p className="sw-eyebrow">{cap(fDay.format(new Date()))}</p>
-        <h1 className="text-3xl font-semibold tracking-tight">{greeting(app.member?.name)}</h1>
-        {app.client.welcome && <p className="text-sm text-muted">{app.client.welcome}</p>}
-      </header>
+      <PageHeader eyebrow={cap(fDay.format(new Date()))} title={greeting(app.member?.name)} description={app.client.welcome || undefined} />
 
       {pinned && (
         <Alert status="accent">
@@ -121,59 +149,73 @@ export function Inicio() {
       <RatingCard />
       <ReportCard />
 
+      {summaryKpis.length >= 2 && (
+        <Widget title="Tu resumen">
+          <KpiGroup items={summaryKpis} />
+        </Widget>
+      )}
+
       {can('reporte') && (
-        <Card className="gap-4">
-          <div className="flex items-center gap-4">
-            <ProgressCircle aria-label="Tareas de hoy" value={pct} size="lg" color="success">
-              <ProgressCircle.Track>
-                <ProgressCircle.TrackCircle />
-                <ProgressCircle.FillCircle />
-              </ProgressCircle.Track>
-            </ProgressCircle>
-            <div className="flex min-w-0 flex-col">
-              <span className="sw-eyebrow">Hoy en tu proyecto</span>
-              <span className="sw-figure text-3xl">
-                {done.length}
-                <span className="text-muted">/{today.length || 0}</span>
-              </span>
-              <span className="text-xs text-muted">{done.length ? `tareas hechas${minutes ? ` · ${minutesText(minutes)}` : ''}` : 'Todavía no hay tareas hechas hoy'}</span>
+        <Widget
+          title="Hoy en tu proyecto"
+          description={done.length ? `${done.length} hechas${minutes ? ` · ${minutesText(minutes)}` : ''}` : 'Actividad en vivo del estudio'}
+          action={
+            <Link href="#/cronologia/reportes" className="text-xs">
+              Reportes
+              <ArrowRight className="size-3" />
+            </Link>
+          }
+        >
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center gap-4">
+              <ProgressCircle aria-label="Tareas de hoy" value={pct} size="lg" color="success">
+                <ProgressCircle.Track>
+                  <ProgressCircle.TrackCircle />
+                  <ProgressCircle.FillCircle />
+                </ProgressCircle.Track>
+              </ProgressCircle>
+              <div className="flex min-w-0 flex-col">
+                <span className="sw-figure text-3xl">
+                  {done.length}
+                  <span className="text-muted">/{today.length || 0}</span>
+                </span>
+                <span className="text-xs text-muted">{done.length ? `tareas completadas${minutes ? ` · ${minutesText(minutes)}` : ''}` : 'Todavía no hay tareas hechas hoy'}</span>
+              </div>
             </div>
+            {doing.length > 0 && (
+              <ul className="flex flex-col gap-1.5">
+                {doing.map((w) => (
+                  <li key={w.id} className="flex items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2 text-sm">
+                    <Thunderbolt className="size-4 shrink-0 text-warning" />
+                    <span className="flex-1 truncate">{w.title}</span>
+                    <Chip size="sm" variant="soft" color="warning">
+                      Ahora
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {done.length > 0 && (
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {done.slice(0, 4).map((w) => (
+                  <li key={w.id} className="flex items-center gap-2">
+                    <CircleCheck className="size-4 shrink-0 text-success" />
+                    <span className="flex-1 truncate">{w.title}</span>
+                    {w.minutes ? <span className="shrink-0 text-xs text-muted tabular-nums">{minutesText(w.minutes)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          {doing.length > 0 && (
-            <ul className="flex flex-col gap-1.5">
-              {doing.map((w) => (
-                <li key={w.id} className="flex items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2 text-sm">
-                  <Thunderbolt className="size-4 text-warning" />
-                  <span className="flex-1 truncate">{w.title}</span>
-                  <Chip size="sm" variant="soft" color="warning">
-                    Ahora
-                  </Chip>
-                </li>
-              ))}
-            </ul>
-          )}
-          {done.length > 0 && (
-            <ul className="flex flex-col gap-1 text-sm">
-              {done.slice(0, 4).map((w) => (
-                <li key={w.id} className="flex items-center gap-2">
-                  <CircleCheck className="size-4 text-success" />
-                  <span className="flex-1 truncate">{w.title}</span>
-                  {w.minutes ? <span className="text-xs text-muted">{minutesText(w.minutes)}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          <Link href="#/cronologia/reportes" className="text-sm">
-            Ver los reportes
-            <ArrowRight className="size-3.5" />
-          </Link>
-        </Card>
+        </Widget>
       )}
 
       {(board.length > 0 || canPost) && (
-        <Panel
+        <Widget
           title="Tablón"
           description="Avisos para tu equipo y para el estudio"
+          bodyClassName={board.length ? 'p-2' : undefined}
+          flush={board.length > 0}
           action={
             canPost && (
               <Button size="sm" variant="secondary" onPress={() => setPosting(true)}>
@@ -187,7 +229,7 @@ export function Inicio() {
             <ul className="flex flex-col">
               {board.map((p) => (
                 <li key={p.id}>
-                  <a href="#/cronologia/anuncios" className="flex items-start gap-3 rounded-2xl px-2 py-2 hover:bg-surface-secondary">
+                  <a href="#/cronologia/anuncios" className="flex items-start gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary active:scale-[0.99]">
                     <Bubble name={POST_KIND[p.kind]?.[1] || 'megaphone'} color={POST_KIND[p.kind]?.[2]} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-sm font-medium">{p.title}</span>
@@ -202,16 +244,16 @@ export function Inicio() {
           ) : (
             <p className="text-sm text-muted">Comparte un aviso con tu equipo y con el estudio.</p>
           )}
-        </Panel>
+        </Widget>
       )}
       {posting && <AnuncioModal onClose={() => setPosting(false)} />}
 
       {review.length > 0 && (
-        <Panel title="Para aprobar" description={`${review.length} ${review.length === 1 ? 'publicación espera' : 'publicaciones esperan'} tu visto bueno`}>
+        <Widget title="Para aprobar" description={`${review.length} ${review.length === 1 ? 'publicación espera' : 'publicaciones esperan'} tu visto bueno`} flush bodyClassName="p-2">
           <ul className="flex flex-col">
             {review.map((c) => (
               <li key={c.id}>
-                <a href={`#/marketing/pieza/${c.id}`} className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-surface-secondary">
+                <a href={`#/marketing/pieza/${c.id}`} className="flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary active:scale-[0.99]">
                   <Bubble name="sparkles" color={CHANNEL[channelsOf(c)[0]]?.[1]} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-sm font-medium">{c.title}</span>
@@ -224,16 +266,19 @@ export function Inicio() {
               </li>
             ))}
           </ul>
-        </Panel>
+        </Widget>
       )}
 
       {asks.length > 0 && (
-        <Panel
+        <Widget
           title="Te pedimos"
+          description={`${asks.length} ${asks.length === 1 ? 'petición pendiente' : 'peticiones pendientes'}`}
+          flush
+          bodyClassName="p-2"
           action={
-            <Link href="#/peticiones" className="text-sm">
+            <Link href="#/peticiones" className="text-xs">
               Todas
-              <ArrowRight className="size-3.5" />
+              <ArrowRight className="size-3" />
             </Link>
           }
         >
@@ -242,7 +287,7 @@ export function Inicio() {
               const [when, late] = t.due_date ? dueText(t.due_date) : ['Sin fecha', ''];
               return (
                 <li key={t.id}>
-                  <a href="#/peticiones" className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-surface-secondary">
+                  <a href="#/peticiones" className="flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary active:scale-[0.99]">
                     <Bubble name="inbox" color={PRIORITY[t.priority]?.[1]} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-sm font-medium">{t.title}</span>
@@ -253,23 +298,23 @@ export function Inicio() {
               );
             })}
           </ul>
-        </Panel>
+        </Widget>
       )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {docs.length > 0 && (
-          <Panel title="Facturas y documentos" description="Esperan algo de ti">
+          <Widget title="Facturas y documentos" description="Esperan algo de ti" flush bodyClassName="p-2">
             <ul className="flex flex-col">
               {docs.map((d) => {
                 const [word, ico, color] = DOC_TYPE[d.type] || DOC_TYPE.invoice;
                 const [stateLabel, stateColor] = docState(d);
                 return (
                   <li key={d.id}>
-                    <a href="#/documentos" className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-surface-secondary">
+                    <a href="#/documentos" className="flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary active:scale-[0.99]">
                       <Bubble name={ico} color={color} />
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate text-sm font-medium">{d.title || `${word} ${d.number}`}</span>
-                        <span className="text-xs text-muted">{money(Math.max(0, (d.total || 0) - (d.paid || 0)))}</span>
+                        <span className="text-xs text-muted tabular-nums">{money(Math.max(0, (d.total || 0) - (d.paid || 0)))}</span>
                       </span>
                       <Tone label={stateLabel} color={stateColor} />
                     </a>
@@ -277,19 +322,19 @@ export function Inicio() {
                 );
               })}
             </ul>
-          </Panel>
+          </Widget>
         )}
 
         <MeetingCard />
 
         {project && (
-          <Panel
+          <Widget
             title={project.name}
             description={`${stagesDone} de ${(project.stages || []).length} etapas`}
             action={
-              <Link href="#/proyecto" className="text-sm">
+              <Link href="#/proyecto" className="text-xs">
                 Ver
-                <ArrowRight className="size-3.5" />
+                <ArrowRight className="size-3" />
               </Link>
             }
           >
@@ -310,23 +355,25 @@ export function Inicio() {
                 </li>
               ))}
             </ol>
-          </Panel>
+          </Widget>
         )}
 
         {upcoming.length > 0 && (
-          <Panel
+          <Widget
             title="Próximo en el calendario"
+            flush
+            bodyClassName="p-2"
             action={
-              <Link href="#/marketing" className="text-sm">
+              <Link href="#/marketing" className="text-xs">
                 Calendario
-                <ArrowRight className="size-3.5" />
+                <ArrowRight className="size-3" />
               </Link>
             }
           >
             <ul className="flex flex-col">
               {upcoming.map((c) => (
                 <li key={c.id}>
-                  <a href={`#/marketing/pieza/${c.id}`} className="flex items-center gap-3 rounded-2xl px-2 py-2 hover:bg-surface-secondary">
+                  <a href={`#/marketing/pieza/${c.id}`} className="flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary active:scale-[0.99]">
                     <span className="flex w-10 shrink-0 flex-col items-center rounded-xl bg-surface-secondary py-1">
                       <span className="text-[10px] uppercase text-muted">{fShort.format(dayDate(c.date)).split(' ')[1]?.replace('.', '')}</span>
                       <span className="sw-figure text-lg">{dayDate(c.date).getDate()}</span>
@@ -340,17 +387,19 @@ export function Inicio() {
                 </li>
               ))}
             </ul>
-          </Panel>
+          </Widget>
         )}
       </div>
 
       {can('cronologia') && (
-        <Panel
+        <Widget
           title="Lo último"
+          flush={latest.length > 0}
+          bodyClassName={latest.length ? 'p-2' : undefined}
           action={
-            <Link href="#/cronologia" className="text-sm">
+            <Link href="#/cronologia" className="text-xs">
               Cronología
-              <ArrowRight className="size-3.5" />
+              <ArrowRight className="size-3" />
             </Link>
           }
         >
@@ -365,7 +414,7 @@ export function Inicio() {
           ) : (
             <p className="text-sm text-muted">Todavía no ha pasado nada.</p>
           )}
-        </Panel>
+        </Widget>
       )}
     </div>
   );

@@ -110,7 +110,7 @@ export function Conversacion({ target, id, title = true }) {
         <span ref={end} />
       </div>
       {can('comment') ? (
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-2 rounded-3xl bg-surface-secondary p-1.5 ps-3 shadow-[var(--surface-shadow)]">
           <TextArea
             aria-label="Escribe un comentario"
             placeholder={app.studio ? 'Responde al cliente…' : 'Escribe una pregunta o un comentario…'}
@@ -121,10 +121,10 @@ export function Conversacion({ target, id, title = true }) {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send();
             }}
-            className="max-h-40 min-h-10 flex-1 resize-none"
+            className="max-h-40 min-h-9 flex-1 resize-none border-0 bg-transparent shadow-none"
             fullWidth
           />
-          <Button isIconOnly aria-label="Enviar" isDisabled={!text.trim()} isPending={busy} onPress={send} className="shrink-0 rounded-full">
+          <Button isIconOnly size="sm" aria-label="Enviar" isDisabled={!text.trim()} isPending={busy} onPress={send} className="size-9 shrink-0 rounded-full">
             <PaperPlane />
           </Button>
         </div>

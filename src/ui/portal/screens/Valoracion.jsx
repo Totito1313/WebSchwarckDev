@@ -3,7 +3,8 @@
 // estudio). Se puede cambiar mientras dure ese plazo, también desde Perfil.
 import { useState } from 'react';
 import { PaperPlane, Star, StarFill } from '@gravity-ui/icons';
-import { Button, Card, Label, TextArea, TextField, toast } from '@heroui/react';
+import { Button, Label, TextArea, TextField, toast } from '@heroui/react';
+import { Widget } from '../../pro/index.js';
 import { dayDate, fMonth } from '../../../portal/kit.js';
 import { app, can, has, monthKey } from '../../../portal/state.js';
 import { refresh } from '../store.js';
@@ -63,24 +64,26 @@ export function RatingCard() {
   const skipped = Number(localStorage.getItem(later(month)) || 0);
   if (skipped && Date.now() - skipped < 3 * 86_400_000) return null;
   return (
-    <Card className="flex-col items-start gap-3 sm:flex-row sm:items-center">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="sw-eyebrow">Tu opinión</span>
-        <span className="text-lg font-semibold">¿Cómo lo hicimos en {monthName(month)}?</span>
-        <span className="text-xs text-muted">Un toque: nos ayuda a mejorar cada mes.</span>
+    <Widget
+      title={`¿Cómo lo hicimos en ${monthName(month)}?`}
+      description="Un toque: nos ayuda a mejorar cada mes."
+      action={
+        <Button
+          size="sm"
+          variant="ghost"
+          onPress={() => {
+            localStorage.setItem(later(month), String(Date.now()));
+            setGone(true);
+          }}
+        >
+          Ahora no
+        </Button>
+      }
+    >
+      <div className="flex items-center justify-between gap-3">
+        <Stars value={0} onPick={(n) => (location.hash = `#/valorar/${n}`)} />
       </div>
-      <Stars value={0} onPick={(n) => (location.hash = `#/valorar/${n}`)} />
-      <Button
-        size="sm"
-        variant="ghost"
-        onPress={() => {
-          localStorage.setItem(later(month), String(Date.now()));
-          setGone(true);
-        }}
-      >
-        Ahora no
-      </Button>
-    </Card>
+    </Widget>
   );
 }
 

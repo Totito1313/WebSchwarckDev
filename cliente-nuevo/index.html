@@ -7,7 +7,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#f1f2f3">
   <!-- useTheme de HeroUI guarda el tema en «heroui-theme»; esto lo aplica antes del primer pintado. -->
-  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t)}catch(e){}</script>
+  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <!-- Se instala en el teléfono (o en el ordenador) como app: ver src/ui/kit/install.js. -->
   <link rel="manifest" href="/cliente-nuevo/manifest.webmanifest">

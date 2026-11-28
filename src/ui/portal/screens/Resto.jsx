@@ -4,8 +4,9 @@
 // cosas al cliente, las edita y da por buenas las que le entregó.
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRightFromSquare, Check, Comments, Eye, Folder, PaperPlane, Pencil, Plus, Sliders, TrashBin, Tray } from '@gravity-ui/icons';
-import { Button, Card, Chip, Disclosure, Label, SearchField, Slider, Tabs, Tag, TagGroup, toast } from '@heroui/react';
-import { Empty } from '../../kit/parts.jsx';
+import { Button, Card, Chip, Disclosure, Label, SearchField, Slider, Tag, TagGroup, toast } from '@heroui/react';
+import { Empty, PageHeader } from '../../kit/parts.jsx';
+import { Segment } from '../../kit/Segment.jsx';
 import { KpiGroup, Widget } from '../../pro/index.js';
 import { ago, dueText, hostOf, money, safeUrl, shortDate } from '../../../portal/kit.js';
 import { DOC_TYPE, EXPECTS, PRIORITY, RESOURCE_KIND, SENT_KIND, app, can, commentsOf, docState, has, isMine, removeLocal, signPaths, urlOf } from '../../../portal/state.js';
@@ -56,24 +57,25 @@ export function Recursos() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Recursos</h1>
-          <p className="text-sm text-muted">Guías, manuales, fotos, vídeos, enlaces y tus documentos.</p>
-        </div>
-        {app.studio && (
-          <Button onPress={() => edit('resource')}>
-            <Plus />
-            Añadir recurso
-          </Button>
-        )}
-        {canUpload && (
-          <Button variant="secondary" onPress={() => setUploading(true)}>
-            <ArrowUpFromLine />
-            Subir un recurso
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title="Recursos"
+        description="Guías, manuales, fotos, vídeos, enlaces y tus documentos."
+        actions={
+          app.studio ? (
+            <Button size="sm" onPress={() => edit('resource')}>
+              <Plus />
+              Añadir recurso
+            </Button>
+          ) : (
+            canUpload && (
+              <Button size="sm" variant="secondary" onPress={() => setUploading(true)}>
+                <ArrowUpFromLine />
+                Subir recurso
+              </Button>
+            )
+          )
+        }
+      />
 
       {docs.length > 0 && (
         <Widget title="Facturas y documentos" description={owed ? `Falta por pagar ${money(owed)}` : 'Todo al día'} bodyClassName="p-2">
@@ -85,13 +87,20 @@ export function Recursos() {
               const row = (
                 <>
                   <Bubble name={ico} color={color} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium">{d.title || `${word} ${d.number}`}</span>
-                    <span className="truncate text-xs text-muted">
-                      {word} {d.number} · {shortDate(d.issue_date)} · {money(d.total || 0)}
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="line-clamp-2 text-sm font-medium leading-snug sm:truncate">{d.title || `${word} ${d.number}`}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      <span className="tabular-nums">
+                        {word} {d.number} · {shortDate(d.issue_date)} · {money(d.total || 0)}
+                      </span>
+                      <span className="sm:hidden">
+                        <Tone label={label} color={tone} />
+                      </span>
                     </span>
                   </span>
-                  <Tone label={label} color={tone} />
+                  <span className="hidden shrink-0 sm:inline-flex">
+                    <Tone label={label} color={tone} />
+                  </span>
                 </>
               );
               return (
@@ -244,55 +253,51 @@ function phaseOf(t) {
   return late === 'is-late' ? ['Atrasada', 'danger'] : late === 'is-soon' ? ['Vence pronto', 'warning'] : ['A tiempo', 'default'];
 }
 
-/** Los filtros: tipo, plazo y prioridad (a la derecha en pantallas anchas). */
+/** Los filtros: tipo, plazo y prioridad usando TagGroup y Slider de HeroUI. */
 function TaskFilters({ all, kinds, setKinds, due, setDue, prio, setPrio }) {
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
+      <TagGroup
+        aria-label="Qué piden"
+        selectionMode="multiple"
+        size="sm"
+        selectedKeys={kinds}
+        onSelectionChange={(k) => setKinds(k === 'all' ? new Set(Object.keys(EXPECTS)) : new Set([...k].map(String)))}
+      >
         <Label>Qué piden</Label>
-        <div className="flex flex-wrap gap-1.5">
+        <TagGroup.List>
           {Object.entries(EXPECTS).map(([k, [label, ico]]) => {
-            const on = kinds.has(k);
             const n = all.filter((t) => (t.expects || 'any') === k).length;
             return (
-              <button
-                key={k}
-                type="button"
-                aria-pressed={on}
-                onClick={() =>
-                  setKinds((cur) => {
-                    const next = new Set(cur);
-                    if (next.has(k)) next.delete(k);
-                    else next.add(k);
-                    return next;
-                  })
-                }
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${on ? 'bg-foreground text-background' : 'bg-surface-secondary text-muted hover:text-foreground'}`}
-              >
+              <Tag key={k} id={k} textValue={label}>
                 <Ico name={ico} className="size-3.5" />
                 {label}
                 <span className="tabular-nums opacity-70">{n}</span>
-              </button>
+              </Tag>
             );
           })}
-        </div>
-      </div>
-      <div className="flex flex-col gap-2">
+        </TagGroup.List>
+      </TagGroup>
+      <TagGroup
+        aria-label="Plazo"
+        selectionMode="single"
+        disallowEmptySelection
+        size="sm"
+        selectedKeys={new Set([due])}
+        onSelectionChange={(k) => {
+          const v = [...(k === 'all' ? [] : k)][0];
+          if (v) setDue(String(v));
+        }}
+      >
         <Label>Plazo</Label>
-        <div className="flex flex-wrap gap-1.5">
+        <TagGroup.List>
           {DUE.map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={due === k}
-              onClick={() => setDue(k)}
-              className={`rounded-full px-2.5 py-1 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${due === k ? 'bg-foreground text-background' : 'bg-surface-secondary text-muted hover:text-foreground'}`}
-            >
+            <Tag key={k} id={k}>
               {label}
-            </button>
+            </Tag>
           ))}
-        </div>
-      </div>
+        </TagGroup.List>
+      </TagGroup>
       <Slider value={prio} minValue={0} maxValue={2} step={1} onChange={(n) => setPrio(Number(n))}>
         <Label>Prioridad</Label>
         <Slider.Output>{({ state }) => PRIO_NAMES[state.values[0]]}</Slider.Output>
@@ -352,20 +357,26 @@ export function Peticiones({ tab }) {
     }
   };
 
+  const tabItems = [
+    { id: 'pendientes', label: `Por hacer · ${count('pending')}`, href: '#/peticiones/pendientes' },
+    { id: 'enviadas', label: `En revisión · ${count('submitted')}`, href: '#/peticiones/enviadas' },
+    { id: 'hechas', label: `Revisadas · ${count('done')}`, href: '#/peticiones/hechas' },
+  ];
+
   return (
     <div className="flex flex-col gap-5" data-v={v}>
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Peticiones</h1>
-          <p className="text-sm text-muted">{app.studio ? 'Lo que le pides al cliente para avanzar.' : 'Lo que el estudio necesita de ti para avanzar.'}</p>
-        </div>
-        {app.studio && (
-          <Button onPress={() => edit('task')}>
-            <Plus />
-            Pedir algo
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title="Peticiones"
+        description={app.studio ? 'Lo que le pides al cliente para avanzar.' : 'Lo que el estudio necesita de ti para avanzar.'}
+        actions={
+          app.studio && (
+            <Button size="sm" onPress={() => edit('task')}>
+              <Plus />
+              Pedir algo
+            </Button>
+          )
+        }
+      />
       <Widget title="En resumen">
         <KpiGroup
           items={[
@@ -376,36 +387,41 @@ export function Peticiones({ tab }) {
           ]}
         />
       </Widget>
-      <Tabs selectedKey={current} onSelectionChange={(k) => go(`#/peticiones/${k}`)}>
-        <Tabs.ListContainer>
-          <Tabs.List aria-label="Peticiones">
-            {[
-              ['pendientes', 'Por hacer', 'pending'],
-              ['enviadas', 'En revisión', 'submitted'],
-              ['hechas', 'Revisadas', 'done'],
-            ].map(([k, label, st]) => (
-              <Tabs.Tab key={k} id={k}>
-                {label}
-                <span className="ms-1 text-xs text-muted">{count(st)}</span>
-                <Tabs.Indicator />
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-        </Tabs.ListContainer>
-      </Tabs>
+      <Segment items={tabItems} value={current} label="Estado de peticiones" />
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_15rem]">
         {/* En el teléfono, los filtros se despliegan arriba; en pantallas anchas, a la derecha. */}
-        <Disclosure className="rounded-2xl bg-surface-secondary p-3 md:hidden">
+        <Disclosure className="rounded-3xl bg-surface p-3.5 shadow-[var(--surface-shadow)] md:hidden">
           <Disclosure.Heading>
             <Disclosure.Trigger className="flex w-full items-center gap-2 text-sm font-medium">
-              <Sliders className="size-4" />
-              Filtros{filtered ? ' (activos)' : ''}
+              <Sliders className="size-4 text-muted" />
+              Filtros
+              {filtered ? (
+                <Chip size="sm" variant="soft" color="accent">
+                  Activos
+                </Chip>
+              ) : null}
               <span className="flex-1" />
               <Disclosure.Indicator />
             </Disclosure.Trigger>
           </Disclosure.Heading>
           <Disclosure.Content>
-            <Disclosure.Body className="pt-4">{filters}</Disclosure.Body>
+            <Disclosure.Body className="flex flex-col gap-3 pt-4">
+              {filters}
+              {filtered && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="self-start"
+                  onPress={() => {
+                    setKinds(new Set());
+                    setDue('todas');
+                    setPrio(0);
+                  }}
+                >
+                  Quitar filtros
+                </Button>
+              )}
+            </Disclosure.Body>
           </Disclosure.Content>
         </Disclosure>
         <div className="flex min-w-0 flex-col gap-3">

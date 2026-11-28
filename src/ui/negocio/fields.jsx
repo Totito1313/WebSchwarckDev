@@ -50,9 +50,9 @@ export function FormModal({ title, isOpen = true, onClose, onSubmit, submit = 'G
                 <Modal.Header>
                   <Modal.Heading>{title}</Modal.Heading>
                 </Modal.Header>
-                {/* Lo largo se desliza con sombra arriba y abajo (ScrollShadow), no de golpe. */}
+                {/* Lo largo se desliza con sombra sutil arriba y abajo, sin scrollbar innecesaria. */}
                 <Modal.Body className="px-0">
-                  <ScrollShadow className="max-h-[65vh]" size={32}>
+                  <ScrollShadow className="max-h-[68dvh]" size={20} hideScrollBar>
                     <div className="grid gap-4 px-1 py-1 sm:grid-cols-2">{children}</div>
                   </ScrollShadow>
                 </Modal.Body>

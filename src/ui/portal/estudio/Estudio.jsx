@@ -24,28 +24,29 @@ import {
   Tray,
 } from '@gravity-ui/icons';
 import { Button, Card, Chip, Dropdown, Label, Link, Skeleton, toast } from '@heroui/react';
-import { Empty, Panel, Stat } from '../../kit/parts.jsx';
+import { Empty, PageHeader } from '../../kit/parts.jsx';
+import { KpiGroup, Widget } from '../../pro/index.js';
 import { addDays, ago, cap, fDay, fMonth, dayDate, minutesText, plural, safeUrl, todayKey } from '../../../portal/kit.js';
-import { CONTENT_STATUS, SENT_KIND, VERDICT, app, attention, currentProject, pendingTasks, targetTitle, toReview, urlOf, workToday } from '../../../portal/state.js';
+import { CONTENT_STATUS, SENT_KIND, VERDICT, app, attention, currentProject, pendingTasks, targetTitle, toReview, workToday } from '../../../portal/state.js';
 import { openPortal, refresh, usePortal } from '../store.js';
-import { Bubble, Hoja, openFile } from '../ui.jsx';
+import { Bubble, Hoja, PortalLogo, openFile } from '../ui.jsx';
 import { MeetingCard } from '../screens/Reuniones.jsx';
 import { Stars } from '../screens/Valoracion.jsx';
 import { StatusDot, approveTask, cycleWork, edit, pasteNexus } from './Editores.jsx';
 
 /** Lo que se puede crear en el portal abierto (los atajos de Inicio y el botón «+»). */
 export const CREATE = [
-  ['report', 'Reporte', 'Lo que hiciste hoy, en una lista', ListCheck, 'var(--cf-income)', () => edit('report')],
-  ['nexus', 'Pegar de Nexus', 'Se publica tarea por tarea', Copy, 'var(--cf-income)', () => pasteNexus()],
-  ['post', 'Anuncio o avance', 'En su cronología, con aviso', Megaphone, 'var(--cf-orange)', () => edit('post')],
-  ['task', 'Petición', 'Pedirle algo, con fecha', Tray, 'var(--cf-expense)', () => edit('task')],
-  ['content', 'Publicación', 'En su calendario', Calendar, 'var(--cf-primary)', () => edit('content')],
-  ['import', 'Importar de Claude', 'Varias publicaciones de una vez', Sparkles, 'var(--cf-primary)', () => edit('import')],
-  ['meeting', 'Reunión', 'Queda confirmada y le avisa', Calendar, 'var(--cf-blue)', () => edit('meeting')],
-  ['resource', 'Recurso', 'Un enlace o un archivo', Folder, 'var(--cf-blue)', () => edit('resource')],
-  ['lead', 'Lead', 'Alguien interesado', Funnel, 'var(--cf-purple)', () => edit('lead')],
-  ['metrics', 'Resultados', 'Las cifras del mes', ChartColumn, '#22c9a6', () => edit('metrics')],
-  ['work', 'Trabajo', 'Una sola tarea del estudio', Thunderbolt, 'var(--cf-fg-faint)', () => edit('work')],
+  ['report', 'Reporte', 'Lo que hiciste hoy, en una lista', ListCheck, 'var(--success)', () => edit('report')],
+  ['nexus', 'Pegar de Nexus', 'Se publica tarea por tarea', Copy, 'var(--success)', () => pasteNexus()],
+  ['post', 'Anuncio o avance', 'En su cronología, con aviso', Megaphone, 'var(--warning)', () => edit('post')],
+  ['task', 'Petición', 'Pedirle algo, con fecha', Tray, 'var(--danger)', () => edit('task')],
+  ['content', 'Publicación', 'En su calendario', Calendar, 'var(--accent)', () => edit('content')],
+  ['import', 'Importar de Claude', 'Varias publicaciones de una vez', Sparkles, 'var(--accent)', () => edit('import')],
+  ['meeting', 'Reunión', 'Queda confirmada y le avisa', Calendar, 'var(--sw-blue)', () => edit('meeting')],
+  ['resource', 'Recurso', 'Un enlace o un archivo', Folder, 'var(--sw-blue)', () => edit('resource')],
+  ['lead', 'Lead', 'Alguien interesado', Funnel, 'var(--sw-purple)', () => edit('lead')],
+  ['metrics', 'Resultados', 'Las cifras del mes', ChartColumn, 'var(--sw-cat-3)', () => edit('metrics')],
+  ['work', 'Trabajo', 'Una sola tarea del estudio', Thunderbolt, 'var(--muted)', () => edit('work')],
 ];
 const QUICK = ['report', 'post', 'task', 'content', 'resource', 'lead', 'metrics', 'meeting'];
 
@@ -80,45 +81,54 @@ export function InicioEstudio() {
 
   return (
     <div className="flex flex-col gap-5" data-v={v}>
-      <header className="flex flex-col gap-1">
-        <p className="sw-eyebrow">Estudio · {cap(fDay.format(new Date()))}</p>
-        <h1 className="text-3xl font-semibold tracking-tight">{app.client.name}</h1>
-        <p className="text-sm text-muted">{app.client.industry || 'Portal del cliente'} · lo que crees aquí le llega al momento.</p>
-      </header>
+      <PageHeader
+        eyebrow={`Estudio · ${cap(fDay.format(new Date()))}`}
+        title={app.client.name}
+        description={`${app.client.industry || 'Portal del cliente'} · lo que crees aquí le llega al momento.`}
+      />
 
-      <a href="#/revisar" className="group outline-none">
-        <Card className={`flex-row items-center gap-4 transition-colors group-hover:bg-surface-hover group-focus-visible:ring-2 group-focus-visible:ring-focus ${att.length ? 'ring-1 ring-warning/40' : ''}`}>
-          <span className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${att.length ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success'}`}>{att.length ? <Tray className="size-5" /> : <CircleCheck className="size-5" />}</span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="font-semibold">{att.length ? `${plural(att.length, 'cosa', 'cosas')} para revisar` : 'Todo revisado'}</span>
-            <span className="truncate text-xs text-muted">{att.length ? att.slice(0, 2).map((a) => ATT_TEXT[a.kind]?.(a.row)).join(' · ') : `Nada pendiente de ${app.client.name}.`}</span>
-          </span>
-          {att.length > 0 && <span className="flex min-w-6 items-center justify-center rounded-full bg-danger px-1.5 text-xs font-semibold leading-6 text-danger-foreground">{att.length}</span>}
-          <ArrowRight className="size-4 shrink-0 text-muted" />
-        </Card>
-      </a>
-
-      {app.portals.length > 1 && (
-        <a href="#/todos" className="group outline-none">
-          <Card className="flex-row items-center gap-4 transition-colors group-hover:bg-surface-hover group-focus-visible:ring-2 group-focus-visible:ring-focus">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-warning/10 text-[var(--cf-orange)]">
-              <Sun className="size-5" />
-            </span>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <a href="#/revisar" className="group block min-w-0 outline-none">
+          <Card className={`h-full min-w-0 flex-row items-center gap-3 transition-colors group-hover:bg-surface-hover group-focus-visible:ring-2 group-focus-visible:ring-focus active:scale-[0.99] ${att.length ? 'ring-1 ring-warning/40' : ''}`}>
+            <span className={`flex size-10 shrink-0 items-center justify-center rounded-2xl ${att.length ? 'bg-warning/15 text-warning' : 'bg-success/15 text-success'}`}>{att.length ? <Tray className="size-5" /> : <CircleCheck className="size-5" />}</span>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="font-semibold">Hoy en todos tus clientes</span>
-              <span className="truncate text-xs text-muted">{app.portals.length} portales: lo que sale hoy, lo que te respondieron y lo que espera</span>
+              <span className="truncate font-semibold">{att.length ? `${plural(att.length, 'cosa', 'cosas')} para revisar` : 'Todo revisado'}</span>
+              <span className="truncate text-xs text-muted">{att.length ? att.slice(0, 2).map((a) => ATT_TEXT[a.kind]?.(a.row)).join(' · ') : `Nada pendiente de ${app.client.name}.`}</span>
             </span>
+            {att.length > 0 && <span className="flex min-w-6 shrink-0 items-center justify-center rounded-full bg-danger px-1.5 text-xs font-semibold leading-6 text-danger-foreground">{att.length}</span>}
             <ArrowRight className="size-4 shrink-0 text-muted" />
           </Card>
         </a>
-      )}
 
-      <section className="flex flex-col gap-2" aria-label="Crear">
-        <div className="flex items-end justify-between px-1">
-          <h2 className="sw-eyebrow">Crear</h2>
-          <span className="text-xs text-muted">Le llega al cliente al momento</span>
-        </div>
-        <div className="grid grid-cols-4 gap-2">
+        {app.portals.length > 1 && (
+          <a href="#/todos" className="group block min-w-0 outline-none">
+            <Card className="h-full min-w-0 flex-row items-center gap-3 transition-colors group-hover:bg-surface-hover group-focus-visible:ring-2 group-focus-visible:ring-focus active:scale-[0.99]">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-warning/15 text-warning">
+                <Sun className="size-5" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-semibold">Hoy en todos</span>
+                <span className="truncate text-xs text-muted">{app.portals.length} portales activos</span>
+              </span>
+              <ArrowRight className="size-4 shrink-0 text-muted" />
+            </Card>
+          </a>
+        )}
+      </div>
+
+      <Widget title="Resumen del portal">
+        <KpiGroup
+          items={[
+            { label: 'Peticiones', value: String(asks.length), sub: 'Esperando respuesta', href: '#/peticiones', tone: asks.length ? 'var(--warning)' : undefined },
+            { label: 'En revisión', value: String(review.length), sub: 'Piezas por aprobar', href: '#/marketing', tone: review.length ? 'var(--accent)' : undefined },
+            { label: 'Esta semana', value: String(week), sub: 'Publicaciones', href: '#/marketing/calendario' },
+            { label: 'Leads del mes', value: String(leadsMonth), sub: 'Registrados', href: '#/marketing/leads' },
+          ]}
+        />
+      </Widget>
+
+      <Widget title="Crear en el portal" description="Le llega al cliente al momento">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {QUICK.map((id) => {
             const [, label, , Icon, tone, run] = CREATE.find((x) => x[0] === id);
             return (
@@ -126,19 +136,19 @@ export function InicioEstudio() {
                 key={id}
                 type="button"
                 onClick={run}
-                className="flex flex-col items-center gap-1.5 rounded-2xl bg-surface px-1 py-3 text-xs font-medium shadow-[var(--surface-shadow)] outline-none transition-transform hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus active:scale-95"
+                className="flex min-w-0 items-center gap-2 rounded-2xl bg-surface-secondary px-2.5 py-2.5 text-start text-xs font-medium outline-none transition-colors hover:bg-default focus-visible:ring-2 focus-visible:ring-focus active:scale-[0.98] sm:flex-col sm:items-center sm:px-2 sm:py-3 sm:text-center"
               >
-                <span className="flex size-9 items-center justify-center rounded-full" style={{ background: `color-mix(in oklab, ${tone} 16%, transparent)`, color: tone }}>
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl sm:size-9" style={{ background: `color-mix(in oklab, ${tone} 15%, transparent)`, color: tone }}>
                   <Icon className="size-4" />
                 </span>
-                <span className="max-w-full truncate">{label.split(' o ')[0]}</span>
+                <span className="min-w-0 truncate">{label.split(' o ')[0]}</span>
               </button>
             );
           })}
         </div>
-      </section>
+      </Widget>
 
-      <Panel
+      <Widget
         title="Trabajo de hoy"
         description={today.length ? `${done.length} de ${today.length} hechas${minutes ? ` · ${minutesText(minutes)}` : ''}` : 'Lo que hagas hoy forma su reporte diario'}
         action={
@@ -157,31 +167,24 @@ export function InicioEstudio() {
         {today.length ? (
           <ul className="flex flex-col gap-1">
             {today.map((w) => (
-              <li key={w.id} className="flex items-center gap-2 rounded-2xl px-1 py-1 hover:bg-surface-secondary">
+              <li key={w.id} className="flex items-center gap-2 rounded-2xl px-1.5 py-1.5 hover:bg-surface-secondary">
                 <StatusDot status={w.status} onPress={() => cycleWork(w)} />
                 <button type="button" onClick={() => edit('work', { work: w })} className="min-w-0 flex-1 truncate text-start text-sm outline-none focus-visible:underline">
                   {w.title}
                 </button>
-                {w.minutes ? <span className="shrink-0 text-xs text-muted">{minutesText(w.minutes)}</span> : null}
+                {w.minutes ? <span className="shrink-0 text-xs text-muted tabular-nums">{minutesText(w.minutes)}</span> : null}
               </li>
             ))}
           </ul>
         ) : (
           <p className="text-sm text-muted">Sin trabajo hoy. Añade lo que vas haciendo: el cliente lo ve en su cronología.</p>
         )}
-      </Panel>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Peticiones esperando" value={String(asks.length)} href="#/peticiones" tone={asks.length ? 'var(--cf-orange)' : undefined} />
-        <Stat label="Piezas en revisión" value={String(review.length)} href="#/marketing" />
-        <Stat label="Salen esta semana" value={String(week)} href="#/marketing/calendario" />
-        <Stat label="Leads este mes" value={String(leadsMonth)} href="#/marketing/leads" />
-      </div>
+      </Widget>
 
       <div className="grid gap-4 md:grid-cols-2">
         <MeetingCard />
         {rated.length > 0 && (
-          <Panel title={`Su valoración de ${fMonth.format(dayDate(lastMonth)).split(' ')[0]}`} description={plural(rated.length, 'respuesta', 'respuestas')}>
+          <Widget title={`Valoración de ${fMonth.format(dayDate(lastMonth)).split(' ')[0]}`} description={plural(rated.length, 'respuesta', 'respuestas')}>
             <div className="flex items-center gap-3">
               <span className="sw-figure text-3xl">{avg.toFixed(1).replace('.', ',')}</span>
               <Stars value={avg} />
@@ -194,16 +197,16 @@ export function InicioEstudio() {
                   «{r.comment}» <span className="text-xs text-muted">— {r.author || 'Su equipo'}</span>
                 </p>
               ))}
-          </Panel>
+          </Widget>
         )}
         {project && (
-          <Panel
+          <Widget
             title={project.name}
             description={`${project.tasks_done} de ${project.tasks_total} tareas · lo lleva Negocio`}
             action={
-              <Link href="#/proyecto" className="text-sm">
+              <Link href="#/proyecto" className="text-xs">
                 Ver
-                <ArrowRight className="size-3.5" />
+                <ArrowRight className="size-3" />
               </Link>
             }
           >
@@ -217,7 +220,7 @@ export function InicioEstudio() {
                 </li>
               ))}
             </ol>
-          </Panel>
+          </Widget>
         )}
       </div>
 
@@ -228,7 +231,7 @@ export function InicioEstudio() {
           ['#/reuniones', 'Reuniones', Calendar],
           ['#/informe', 'Informe del mes', ChartColumn],
         ].map(([href, label, Icon]) => (
-          <a key={href} href={href} className="flex items-center gap-1.5 rounded-full bg-surface-secondary px-3 py-1.5 text-sm font-medium outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus">
+          <a key={href} href={href} className="flex items-center gap-1.5 rounded-full bg-surface px-3.5 py-2 text-sm font-medium shadow-[var(--surface-shadow)] outline-none transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus active:scale-95">
             <Icon className="size-4 text-muted" />
             {label}
           </a>
@@ -380,23 +383,14 @@ function groupsOf(data, client) {
   const content = mine(data.content);
   const piece = (c) => `#/marketing/pieza/${c.id}`;
   return [
-    ['Te respondieron', 'edit', 'var(--cf-orange)', content.filter((c) => ['changes', 'rejected'].includes(c.client_verdict) && !['scheduled', 'published'].includes(c.status)).map((c) => [c.id, `${VERDICT[c.client_verdict][0]}: ${c.title}`, piece(c)])],
-    ['Ideas del cliente', 'sparkles', 'var(--cf-purple)', content.filter((c) => c.origin === 'client' && c.status === 'idea').map((c) => [c.id, c.title, piece(c)])],
-    ['Sale hoy', 'calendar', 'var(--cf-blue)', content.filter((c) => c.date === data.today && c.status !== 'published').map((c) => [c.id, `${c.time ? `${c.time.slice(0, 5)} · ` : ''}${c.title} · ${CONTENT_STATUS[c.status]?.[0] || ''}`, piece(c)])],
-    ['Esperando su aprobación', 'clock', 'var(--cf-primary)', content.filter((c) => c.status === 'review' && !c.client_verdict).map((c) => [c.id, c.title, piece(c)])],
-    ['Reuniones', 'calendar', 'var(--cf-blue)', mine(data.meetings).map((m) => [m.id, m.status === 'requested' ? `Pide: ${m.topic}` : `Hoy: ${m.topic}`, m.status === 'requested' ? '#/revisar' : '#/reuniones'])],
-    ['Peticiones', 'inbox', 'var(--cf-expense)', mine(data.tasks).map((t) => [t.id, `${t.status === 'submitted' ? 'Entregada' : 'Vencida'}: ${t.title}`, t.status === 'submitted' ? '#/peticiones/enviadas' : '#/peticiones'])],
-    ['Te enviaron', 'send', 'var(--cf-income)', mine(data.submissions).map((s) => [s.id, `${s.author || 'El cliente'} envió ${SENT_A[s.kind] || 'algo'}`, '#/revisar'])],
+    ['Te respondieron', 'edit', 'var(--warning)', content.filter((c) => ['changes', 'rejected'].includes(c.client_verdict) && !['scheduled', 'published'].includes(c.status)).map((c) => [c.id, `${VERDICT[c.client_verdict][0]}: ${c.title}`, piece(c)])],
+    ['Ideas del cliente', 'sparkles', 'var(--sw-purple)', content.filter((c) => c.origin === 'client' && c.status === 'idea').map((c) => [c.id, c.title, piece(c)])],
+    ['Sale hoy', 'calendar', 'var(--sw-blue)', content.filter((c) => c.date === data.today && c.status !== 'published').map((c) => [c.id, `${c.time ? `${c.time.slice(0, 5)} · ` : ''}${c.title} · ${CONTENT_STATUS[c.status]?.[0] || ''}`, piece(c)])],
+    ['Esperando su aprobación', 'clock', 'var(--accent)', content.filter((c) => c.status === 'review' && !c.client_verdict).map((c) => [c.id, c.title, piece(c)])],
+    ['Reuniones', 'calendar', 'var(--sw-blue)', mine(data.meetings).map((m) => [m.id, m.status === 'requested' ? `Pide: ${m.topic}` : `Hoy: ${m.topic}`, m.status === 'requested' ? '#/revisar' : '#/reuniones'])],
+    ['Peticiones', 'inbox', 'var(--danger)', mine(data.tasks).map((t) => [t.id, `${t.status === 'submitted' ? 'Entregada' : 'Vencida'}: ${t.title}`, t.status === 'submitted' ? '#/peticiones/enviadas' : '#/peticiones'])],
+    ['Te enviaron', 'send', 'var(--success)', mine(data.submissions).map((s) => [s.id, `${s.author || 'El cliente'} envió ${SENT_A[s.kind] || 'algo'}`, '#/revisar'])],
   ].filter(([, , , items]) => items.length);
-}
-
-function Logo({ client }) {
-  const src = urlOf(client.logo_url);
-  return (
-    <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-semibold text-white" style={{ background: client.accent || 'var(--accent)' }}>
-      {src ? <img src={src} alt="" className="size-full object-cover" /> : (client.name || '?').slice(0, 1)}
-    </span>
-  );
 }
 
 export function TodosHoja({ onClose }) {
@@ -440,7 +434,7 @@ export function TodosHoja({ onClose }) {
           {busyOnes.map(({ client, groups, total }) => (
             <section key={client.id} className="flex flex-col gap-2 rounded-3xl bg-surface-secondary p-3" aria-label={client.name}>
               <button type="button" onClick={() => open(client, '#/', close)} disabled={busy === client.id} className="flex items-center gap-3 rounded-2xl text-start outline-none focus-visible:ring-2 focus-visible:ring-focus">
-                <Logo client={client} />
+                <PortalLogo client={client} />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="font-semibold">{client.name}</span>
                   <span className="truncate text-xs text-muted">{groups.map(([label, , , items]) => `${label.toLowerCase()} ${items.length}`).join(' · ')}</span>
@@ -473,15 +467,19 @@ export function TodosHoja({ onClose }) {
 
 /* ── El botón «+» ───────────────────────────────────────────────────────── */
 
-export function CrearBoton() {
+export function CrearBoton({ inline = false }) {
   return (
     <Dropdown>
       <Button
         isIconOnly
         aria-label={`Crear en el portal de ${app.client.name}`}
-        className="fixed end-4 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 size-14 rounded-full shadow-[var(--overlay-shadow)] print:hidden sm:end-[max(1rem,calc(50%-24rem))]"
+        className={
+          inline
+            ? 'pointer-events-auto size-12 shrink-0 rounded-full shadow-[var(--overlay-shadow)]'
+            : 'fixed end-4 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-30 size-14 rounded-full shadow-[var(--overlay-shadow)] print:hidden sm:end-[max(1rem,calc(50%-24rem))]'
+        }
       >
-        <Plus className="size-6" />
+        <Plus className={inline ? 'size-5' : 'size-6'} />
       </Button>
       <Dropdown.Popover placement="top end" className="min-w-72">
         <Dropdown.Menu aria-label="Crear" onAction={(k) => CREATE.find((x) => x[0] === k)?.[5]()}>

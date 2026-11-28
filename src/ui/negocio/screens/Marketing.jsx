@@ -159,7 +159,7 @@ function Calendario({ posts, ym, setYm }) {
           ))}
         </div>
       )}
-      <ScrollShadow orientation="horizontal">
+      <ScrollShadow orientation="horizontal" hideScrollBar size={20}>
         <div className="grid min-w-[760px] grid-cols-7 gap-1">
           {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
             <span key={d} className="sw-eyebrow px-1 pb-1">

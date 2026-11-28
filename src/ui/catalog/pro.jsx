@@ -203,7 +203,7 @@ function DataGridDemo() {
           isRowHeader: true,
           sortValue: (r) => r.name,
           render: (r) => (
-            <span className="flex items-center gap-2.5">
+            <span className="flex min-w-0 items-center gap-2.5">
               <Person name={r.name} />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate font-medium">{r.name}</span>

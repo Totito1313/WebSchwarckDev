@@ -10,7 +10,8 @@ import { ago, cap, fDay, fTime } from '../../../portal/kit.js';
 import { MEETING_MODE, MEETING_STATUS, app, can, has, isMine, myName, nextMeeting, upsertLocal } from '../../../portal/state.js';
 import { go, refresh, usePortal } from '../store.js';
 import { ConfirmDialog, FormModal } from '../../negocio/fields.jsx';
-import { Empty, Panel } from '../../kit/parts.jsx';
+import { Empty, PageHeader } from '../../kit/parts.jsx';
+import { Widget } from '../../pro/index.js';
 import { Hoja, Tone } from '../ui.jsx';
 import { edit, setMeetingStatus } from '../estudio/Editores.jsx';
 
@@ -70,18 +71,18 @@ export function MeetingCard() {
   if (!next && !asked.length) return null;
   if (!next) {
     return (
-      <Panel title="Pediste una reunión" description="Esperando que Schwarck confirme la hora">
-        <a href="#/reuniones" className="flex items-center gap-3 rounded-2xl px-1 py-1 hover:bg-surface-secondary">
-          <Calendar className="size-5 text-warning" />
+      <Widget title="Pediste una reunión" description="Esperando que Schwarck confirme la hora" flush bodyClassName="p-2">
+        <a href="#/reuniones" className="flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors hover:bg-surface-secondary">
+          <Calendar className="size-5 shrink-0 text-warning" />
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{asked[0].topic}</span>
         </a>
-      </Panel>
+      </Widget>
     );
   }
   const live = isLive(next);
   const Icon = MODE_ICON[next.mode] || Calendar;
   return (
-    <Panel title={live ? 'Reunión ahora' : 'Próxima reunión'}>
+    <Widget title={live ? 'Reunión ahora' : 'Próxima reunión'}>
       <div className="flex items-start gap-3">
         <DateTile iso={next.starts_at} />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -106,7 +107,7 @@ export function MeetingCard() {
           </div>
         </div>
       </div>
-    </Panel>
+    </Widget>
   );
 }
 
@@ -377,33 +378,42 @@ export function Reuniones({ action }) {
   );
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Reuniones</h1>
-          <p className="text-sm text-muted">{app.studio ? `Las reuniones con ${app.client.name}.` : 'Para hablar con el equipo de Schwarck.'}</p>
-        </div>
-        {app.studio && has('meetings') && (
-          <Button onPress={() => edit('meeting')}>
-            <Plus />
-            Agendar
-          </Button>
-        )}
-        {canRequest() && (
-          <Button onPress={() => go('#/reuniones/pedir')}>
-            <Plus />
-            Pedir una reunión
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title="Reuniones"
+        description={app.studio ? `Las reuniones con ${app.client.name}.` : 'Para hablar con el equipo de Schwarck.'}
+        actions={
+          app.studio && has('meetings') ? (
+            <Button size="sm" onPress={() => edit('meeting')}>
+              <Plus />
+              Agendar
+            </Button>
+          ) : (
+            canRequest() && (
+              <Button size="sm" onPress={() => go('#/reuniones/pedir')}>
+                <Plus />
+                Pedir reunión
+              </Button>
+            )
+          )
+        }
+      />
       {!has('meetings') && <Empty icon={Calendar} title="Todavía no disponible" text="Las reuniones llegan con la próxima actualización del portal." />}
       {has('meetings') && !all.length && <Empty icon={Calendar} title="Sin reuniones" text="Cuando quieras hablar con el equipo, pide una reunión con los horarios que te vienen bien." />}
       {asked.length > 0 && (
-        <Panel title="Pedidas" description={app.studio ? 'Toca una para confirmar la hora' : 'Te avisamos cuando confirmemos la hora'}>
+        <Widget title="Pedidas" description={app.studio ? 'Toca una para confirmar la hora' : 'Te avisamos cuando confirmemos la hora'} flush bodyClassName="p-2">
           {list(asked)}
-        </Panel>
+        </Widget>
       )}
-      {upcoming.length > 0 && <Panel title="Próximas">{list(upcoming)}</Panel>}
-      {past.length > 0 && <Panel title="Anteriores">{list(past.slice(0, 20))}</Panel>}
+      {upcoming.length > 0 && (
+        <Widget title="Próximas" flush bodyClassName="p-2">
+          {list(upcoming)}
+        </Widget>
+      )}
+      {past.length > 0 && (
+        <Widget title="Anteriores" flush bodyClassName="p-2">
+          {list(past.slice(0, 20))}
+        </Widget>
+      )}
       {open && <ReunionHoja m={app.data.meetings.find((x) => x.id === open.id) || open} onClose={() => setOpen(null)} />}
       {asking && <PedirReunion onClose={() => location.replace('#/reuniones')} />}
     </div>

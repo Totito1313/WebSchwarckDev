@@ -865,9 +865,18 @@ function Lines({ doc, set, change, onMenu, onAdd, onCatalog }) {
                 <FlatArea value={item.description} onChange={(v) => set(() => { item.description = v; })} className="is-soft" placeholder="Detalle (opcional)" label="Detalle" />
               </div>
             </div>
-            <NumIn value={item.qty} whole onChange={(v) => set(() => { item.qty = v; })} label="Cantidad" />
-            <NumIn value={item.price} onChange={(v) => set(() => { item.price = v; })} label="Precio" />
-            <span className="sh-amount">{money((Number(item.qty) || 0) * (Number(item.price) || 0), cur)}</span>
+            <div className="sh-field sh-field--qty">
+              <span className="sh-m-label no-print">Cant.</span>
+              <NumIn value={item.qty} whole onChange={(v) => set(() => { item.qty = v; })} label="Cantidad" />
+            </div>
+            <div className="sh-field sh-field--price">
+              <span className="sh-m-label no-print">Precio</span>
+              <NumIn value={item.price} onChange={(v) => set(() => { item.price = v; })} label="Precio" />
+            </div>
+            <span className="sh-amount">
+              <span className="sh-m-label no-print">Importe</span>
+              {money((Number(item.qty) || 0) * (Number(item.price) || 0), cur)}
+            </span>
             <Del label="Quitar línea" onPress={() => change(() => { doc.items = doc.items.filter((x) => x !== item); })} />
           </div>
         </Fragment>

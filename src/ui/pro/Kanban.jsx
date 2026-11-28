@@ -226,9 +226,8 @@ export function Kanban({
 
   return (
     <>
-    {/* El tablero se desliza de lado dentro de un ScrollShadow: los bordes se
-        difuminan cuando hay más columnas a la izquierda o a la derecha. */}
-    <ScrollShadow orientation="horizontal" size={48} className="-mx-1 pb-3 [scrollbar-width:thin]">
+    {/* El tablero se desliza de lado dentro de un ScrollShadow sutil y sin scrollbar en móvil. */}
+    <ScrollShadow orientation="horizontal" hideScrollBar size={24} className="-mx-1 pb-3">
     <div ref={board} role="group" aria-label={label} className="flex w-max gap-3 px-1">
       {columns.map((col) => {
         const list = byCol(col.id);

@@ -5,10 +5,10 @@
 // el cliente propone publicaciones y añade o mueve leads. El estudio crea, edita, mueve,
 // duplica y cambia de estado las publicaciones, sube las cifras del mes y lleva los leads.
 import { useMemo, useState } from 'react';
-import { ArrowUpFromLine, ArrowUpRightFromSquare, Calendar, ChevronLeft, ChevronRight, CircleCheck, Copy, Link as LinkIcon, Pencil, Plus, Sparkles, TrashBin, Xmark } from '@gravity-ui/icons';
-import { Button, Card, Chip, Form, Label, Meter, ScrollShadow, Sheet, Tabs, TextArea, TextField, ToggleButton, ToggleButtonGroup, toast } from '@heroui/react';
-import { BarsChart } from '../../kit/BarsChart.jsx';
-import { Empty, Panel, Stat } from '../../kit/parts.jsx';
+import { ArrowUpFromLine, ArrowUpRightFromSquare, Calendar, ChartColumn, ChevronLeft, ChevronRight, Copy, Funnel, Link as LinkIcon, Pencil, Plus, Sparkles, TrashBin, Xmark } from '@gravity-ui/icons';
+import { Button, Chip, Form, Label, Meter, ScrollShadow, Sheet, TextArea, TextField, ToggleButton, ToggleButtonGroup, toast } from '@heroui/react';
+import { Empty, PageHeader } from '../../kit/parts.jsx';
+import { Segment } from '../../kit/Segment.jsx';
 import { cap, compact, dayDate, fDay, fMonth, fMonthShort, hostOf, money, num, safeUrl, todayKey } from '../../../portal/kit.js';
 import {
   CHANNEL,
@@ -37,9 +37,9 @@ import { ConfirmDialog, SelectField } from '../../negocio/fields.jsx';
 import { duplicateContent, edit, setContentStatus } from '../estudio/Editores.jsx';
 
 const TABS = [
-  ['calendario', 'Calendario', 'calendario'],
-  ['rendimiento', 'Rendimiento', 'rendimiento'],
-  ['leads', 'Leads', 'leads'],
+  ['calendario', 'Calendario', 'calendario', Calendar],
+  ['rendimiento', 'Rendimiento', 'rendimiento', ChartColumn],
+  ['leads', 'Leads', 'leads', Funnel],
 ];
 const monthOf = (key) => key.slice(0, 7);
 const shiftMonth = (ym, n) => {
@@ -114,38 +114,44 @@ function Calendario({ month }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          <Button isIconOnly size="sm" variant="tertiary" aria-label="Anterior" onPress={() => step(-1)}>
-            <ChevronLeft />
-          </Button>
-          <h2 className="min-w-0 px-1 text-base font-semibold sm:text-lg">{title}</h2>
-          <Button isIconOnly size="sm" variant="tertiary" aria-label="Siguiente" onPress={() => step(1)}>
-            <ChevronRight />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onPress={() => {
-              setAnchor(todayKey());
-              if (view === 'mes') go('#/marketing/calendario');
-            }}
-          >
-            Hoy
-          </Button>
+      <Widget
+        title={title}
+        action={
+          <div className="flex items-center gap-1">
+            <Button isIconOnly size="sm" variant="tertiary" aria-label="Anterior" onPress={() => step(-1)}>
+              <ChevronLeft />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                setAnchor(todayKey());
+                if (view === 'mes') go('#/marketing/calendario');
+              }}
+            >
+              Hoy
+            </Button>
+            <Button isIconOnly size="sm" variant="tertiary" aria-label="Siguiente" onPress={() => step(1)}>
+              <ChevronRight />
+            </Button>
+          </div>
+        }
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <ToggleButtonGroup aria-label="Vista" selectionMode="single" disallowEmptySelection size="sm" selectedKeys={new Set([view])} onSelectionChange={(k) => pickView(String([...k][0]))}>
+            {VIEWS.map(([k, label], i) => (
+              <ToggleButton key={k} id={k}>
+                {i > 0 && <ToggleButtonGroup.Separator />}
+                {label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <span className="text-xs text-muted tabular-nums">
+            {items.length} {items.length === 1 ? 'pieza' : 'piezas'}
+          </span>
         </div>
-        <ToggleButtonGroup aria-label="Vista" selectionMode="single" disallowEmptySelection size="sm" selectedKeys={new Set([view])} onSelectionChange={(k) => pickView(String([...k][0]))}>
-          {VIEWS.map(([k, label], i) => (
-            <ToggleButton key={k} id={k}>
-              {i > 0 && <ToggleButtonGroup.Separator />}
-              {label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
-      </div>
 
-      {view === 'mes' && (
-        <>
+        {view === 'mes' && (
           <div className="grid grid-cols-7 gap-1 text-center" role="grid" aria-label={title}>
             {WEEK.map((d) => (
               <span key={d} className="pb-1 text-[11px] font-medium text-muted">
@@ -164,7 +170,7 @@ function Calendario({ month }) {
                     setAnchor(day);
                     pickView('dia');
                   }}
-                  className={`flex min-h-14 flex-col items-center gap-1 rounded-xl p-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus sm:min-h-20 ${out ? 'opacity-40' : 'bg-surface-secondary hover:bg-default'}`}
+                  className={`flex min-h-12 flex-col items-center gap-1 rounded-xl p-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus active:scale-95 sm:min-h-20 ${out ? 'opacity-35' : 'bg-surface-secondary hover:bg-default'}`}
                   aria-label={`${cap(fDay.format(dayDate(day)))}: ${list.length ? `${list.length} ${list.length === 1 ? 'publicación' : 'publicaciones'}` : 'nada'}`}
                 >
                   <span className={`flex size-6 items-center justify-center rounded-full text-xs tabular-nums ${today ? 'bg-accent font-semibold text-accent-foreground' : ''}`}>{Number(day.slice(8))}</span>
@@ -178,69 +184,69 @@ function Calendario({ month }) {
               );
             })}
           </div>
-          {items.some((c) => c.funnel) && (
-            <Card variant="secondary" className="gap-3 p-4">
-              <span className="sw-eyebrow">Equilibrio del mes</span>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {balance.map(([k, n]) => (
-                  <Meter key={k} value={(n / total) * 100} size="sm" aria-label={FUNNEL[k][0]} color="accent">
-                    <Label className="text-xs">{FUNNEL[k][0]}</Label>
-                    <Meter.Output className="text-xs">{n}</Meter.Output>
-                    <Meter.Track>
-                      <Meter.Fill style={{ background: FUNNEL[k][1] }} />
-                    </Meter.Track>
-                  </Meter>
-                ))}
-              </div>
-            </Card>
-          )}
-        </>
-      )}
+        )}
 
-      {view === 'semana' && (
-        <div className="flex flex-col gap-2">
-          {Array.from({ length: 7 }, (_, i) => addDay(monday, i)).map((day) => {
-            const list = on(day);
-            return (
-              <section key={day} className={`flex flex-col gap-1.5 rounded-2xl p-2 sm:flex-row sm:items-start sm:gap-3 ${day === todayKey() ? 'bg-accent-soft' : 'bg-surface-secondary'}`}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAnchor(day);
-                    pickView('dia');
-                  }}
-                  className="shrink-0 px-1 pt-1 text-start text-xs font-semibold capitalize outline-none focus-visible:underline sm:w-16"
-                >
-                  {fWeekDay.format(dayDate(day))}
-                </button>
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">{list.length ? list.map((c) => <Item key={c.id} c={c} />) : <span className="px-1 pt-1 text-xs text-muted">Nada</span>}</div>
-              </section>
-            );
-          })}
-        </div>
-      )}
+        {view === 'semana' && (
+          <div className="flex flex-col gap-2">
+            {Array.from({ length: 7 }, (_, i) => addDay(monday, i)).map((day) => {
+              const list = on(day);
+              return (
+                <section key={day} className={`flex flex-col gap-1.5 rounded-2xl p-2 sm:flex-row sm:items-start sm:gap-3 ${day === todayKey() ? 'bg-accent-soft' : 'bg-surface-secondary'}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnchor(day);
+                      pickView('dia');
+                    }}
+                    className="shrink-0 px-1 pt-1 text-start text-xs font-semibold capitalize outline-none focus-visible:underline sm:w-16"
+                  >
+                    {fWeekDay.format(dayDate(day))}
+                  </button>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">{list.length ? list.map((c) => <Item key={c.id} c={c} />) : <span className="px-1 pt-1 text-xs text-muted">Nada</span>}</div>
+                </section>
+              );
+            })}
+          </div>
+        )}
 
-      {view === 'dia' &&
-        (on(anchor).length ? (
-          <div className="flex flex-col gap-1.5">
-            {on(anchor).map((c) => (
-              <Item key={c.id} c={c} />
+        {view === 'dia' &&
+          (on(anchor).length ? (
+            <div className="flex flex-col gap-1.5">
+              {on(anchor).map((c) => (
+                <Item key={c.id} c={c} />
+              ))}
+            </div>
+          ) : (
+            <Empty
+              title="Nada este día"
+              text={app.studio ? 'Añade una publicación para este día.' : 'Prueba con otro día o mira la semana.'}
+              action={
+                app.studio && (
+                  <Button onPress={() => edit('content', { date: anchor })}>
+                    <Plus />
+                    Añadir publicación
+                  </Button>
+                )
+              }
+            />
+          ))}
+      </Widget>
+
+      {view === 'mes' && items.some((c) => c.funnel) && (
+        <Widget title="Equilibrio del mes" description="Distribución por objetivo de contenido">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {balance.map(([k, n]) => (
+              <Meter key={k} value={(n / total) * 100} size="sm" aria-label={FUNNEL[k][0]} color="accent">
+                <Label className="text-xs">{FUNNEL[k][0]}</Label>
+                <Meter.Output className="text-xs">{n}</Meter.Output>
+                <Meter.Track>
+                  <Meter.Fill style={{ background: FUNNEL[k][1] }} />
+                </Meter.Track>
+              </Meter>
             ))}
           </div>
-        ) : (
-          <Empty
-            title="Nada este día"
-            text={app.studio ? 'Añade una publicación para este día.' : 'Prueba con otro día o mira la semana.'}
-            action={
-              app.studio && (
-                <Button onPress={() => edit('content', { date: anchor })}>
-                  <Plus />
-                  Añadir publicación
-                </Button>
-              )
-            }
-          />
-        ))}
+        </Widget>
+      )}
 
       {view === 'mes' && items.length === 0 && <Empty title="Nada programado este mes" text="Cuando el estudio prepare publicaciones, aparecerán aquí con su fecha." />}
     </div>
@@ -350,33 +356,40 @@ function Leads() {
   }
   const won = leads.filter((l) => l.stage === 'ganado');
   const closed = leads.filter((l) => l.stage === 'ganado' || l.stage === 'perdido');
+  const wonValue = won.reduce((s, l) => s + (Number(l.value) || 0), 0);
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-3 gap-3">
-        <Stat label="Leads" value={String(leads.length)} />
-        <Stat label="Ganados" value={String(won.length)} />
-        <Stat label="Conversión" value={closed.length ? `${Math.round((won.length / closed.length) * 100)} %` : '—'} />
-      </div>
-      {add}
-      <ul className="flex flex-col gap-1.5">
-        {leads.map((l) => (
-          <li
-            key={l.id}
-            {...(canEdit ? { role: 'button', tabIndex: 0, onClick: () => open(l), onKeyDown: (e) => e.key === 'Enter' && open(l) } : {})}
-            className={`flex items-center gap-3 rounded-2xl bg-surface px-3 py-2.5 shadow-[var(--surface-shadow)] ${canEdit ? 'cursor-pointer outline-none hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-focus' : ''}`}
-          >
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium">{l.name}</span>
-              <span className="truncate text-xs text-muted">
-                {LEAD_SOURCE[l.source] || 'Otro'}
-                {l.campaign ? ` · ${l.campaign}` : ''}
-                {l.value ? ` · ${money(l.value)}` : ''}
+      <Widget title="Resumen de leads" action={add}>
+        <KpiGroup
+          items={[
+            { label: 'Leads', value: String(leads.length), sub: 'Registrados' },
+            { label: 'Ganados', value: String(won.length), sub: wonValue ? money(wonValue) : 'Cerrados con éxito', tone: won.length ? 'var(--success)' : undefined },
+            { label: 'Conversión', value: closed.length ? `${Math.round((won.length / closed.length) * 100)} %` : '—', sub: closed.length ? `De ${closed.length} cerrados` : 'Sin cerrados aún' },
+            { label: 'En curso', value: String(leads.length - closed.length), sub: 'Activos en embudo' },
+          ]}
+        />
+      </Widget>
+      <Widget title="Listado" description={`${leads.length} ${leads.length === 1 ? 'contacto' : 'contactos'}`} flush bodyClassName="p-2">
+        <ul className="flex flex-col divide-y divide-border">
+          {leads.map((l) => (
+            <li
+              key={l.id}
+              {...(canEdit ? { role: 'button', tabIndex: 0, onClick: () => open(l), onKeyDown: (e) => e.key === 'Enter' && open(l) } : {})}
+              className={`flex items-center gap-3 rounded-2xl px-2.5 py-2.5 transition-colors ${canEdit ? 'cursor-pointer outline-none hover:bg-surface-secondary focus-visible:ring-2 focus-visible:ring-focus active:scale-[0.99]' : ''}`}
+            >
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{l.name}</span>
+                <span className="truncate text-xs text-muted">
+                  {LEAD_SOURCE[l.source] || 'Otro'}
+                  {l.campaign ? ` · ${l.campaign}` : ''}
+                  {l.value ? ` · ${money(l.value)}` : ''}
+                </span>
               </span>
-            </span>
-            <Tone label={LEAD_STAGE[l.stage]?.[0] || l.stage} color={LEAD_STAGE[l.stage]?.[1]} />
-          </li>
-        ))}
-      </ul>
+              <Tone label={LEAD_STAGE[l.stage]?.[0] || l.stage} color={LEAD_STAGE[l.stage]?.[1]} />
+            </li>
+          ))}
+        </ul>
+      </Widget>
       {modal}
     </div>
   );
@@ -463,11 +476,11 @@ function Pieza({ id }) {
   return (
     <Sheet isOpen={ready} onOpenChange={(open) => ready && !open && go('#/marketing')}>
       <Sheet.Backdrop>
-        <Sheet.Content className="mx-auto max-h-[92vh] w-full max-w-[640px]">
+        <Sheet.Content className="mx-auto max-h-[92dvh] w-full max-w-[640px]">
           <Sheet.Dialog data-v={v}>
             <Sheet.Handle />
             <Sheet.CloseTrigger />
-            <Sheet.Header className="flex flex-col items-start gap-2">
+            <Sheet.Header className="flex flex-col items-start gap-2 pe-12">
               <div className="flex flex-wrap gap-1.5">
                 {channelsOf(c).map((n) => (
                   <Tone key={n} label={CHANNEL[n]?.[0] || n} color={CHANNEL[n]?.[1]} />
@@ -494,9 +507,9 @@ function Pieza({ id }) {
                 {kind === 'video' && c.duration ? ` · ${c.duration}` : ''}
               </span>
             </Sheet.Header>
-            <Sheet.Body className="flex flex-col gap-4 overflow-y-auto pb-2">
+            <Sheet.Body className="sw-no-scrollbar flex flex-col gap-4 overflow-y-auto pb-3">
               {media.length > 0 && (
-                <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
+                <div className="sw-no-scrollbar -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
                   {media.map((a, i) => {
                     const src = urlOf(a.path || a.url);
                     if (!src) return null;
@@ -510,7 +523,7 @@ function Pieza({ id }) {
                   })}
                 </div>
               )}
-              <ScrollShadow orientation="horizontal" hideScrollBar className="-mx-1 px-1">
+              <ScrollShadow orientation="horizontal" hideScrollBar size={14} className="-mx-1 px-1">
                 <Stepper
                   orientation="horizontal"
                   numbered={false}
@@ -736,45 +749,36 @@ export function Marketing({ tab, arg }) {
   const pieceId = tab === 'pieza' ? arg : null;
   const current = tabs.find(([k]) => k === tab)?.[0] || tabs[0]?.[0];
   if (!tabs.length) return <Empty title="Esta sección no está activada" text="Pídele a Schwarck que la active en tu portal." />;
+  const segItems = tabs.map(([k, label, , icon]) => ({ id: k, label, href: `#/marketing/${k}`, icon }));
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Marketing</h1>
-          <p className="text-sm text-muted">{app.studio ? 'Su calendario de contenido, sus cifras y sus leads.' : 'Tu calendario de contenido y cómo le va a tu marca.'}</p>
-        </div>
-        {app.studio && (
-          <div className="flex gap-2">
-            <Button variant="secondary" onPress={() => edit('import')}>
-              <Sparkles />
-              Importar de Claude
-            </Button>
-            <Button onPress={() => edit('content')}>
-              <Plus />
-              Nueva publicación
-            </Button>
-          </div>
-        )}
-        {canPropose && (
-          <Button variant="secondary" onPress={() => setProposing(true)}>
-            <Sparkles />
-            Proponer una publicación
-          </Button>
-        )}
-      </header>
+      <PageHeader
+        title="Marketing"
+        description={app.studio ? 'Su calendario de contenido, sus cifras y sus leads.' : 'Tu calendario de contenido y cómo le va a tu marca.'}
+        actions={
+          app.studio ? (
+            <>
+              <Button size="sm" variant="secondary" onPress={() => edit('import')}>
+                <Sparkles />
+                Importar
+              </Button>
+              <Button size="sm" onPress={() => edit('content')}>
+                <Plus />
+                Nueva publicación
+              </Button>
+            </>
+          ) : (
+            canPropose && (
+              <Button size="sm" variant="secondary" onPress={() => setProposing(true)}>
+                <Sparkles />
+                Proponer publicación
+              </Button>
+            )
+          )
+        }
+      />
       {proposing && <ProponerModal onClose={() => setProposing(false)} />}
-      <Tabs selectedKey={pieceId ? 'calendario' : current} onSelectionChange={(k) => go(`#/marketing/${k}`)}>
-        <Tabs.ListContainer>
-          <Tabs.List aria-label="Marketing">
-            {tabs.map(([k, label]) => (
-              <Tabs.Tab key={k} id={k}>
-                {label}
-                <Tabs.Indicator />
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-        </Tabs.ListContainer>
-      </Tabs>
+      {segItems.length > 1 && <Segment items={segItems} value={pieceId ? 'calendario' : current} label="Secciones de marketing" />}
       {(pieceId || current === 'calendario') && <Calendario month={tab === 'calendario' ? arg : null} />}
       {!pieceId && current === 'rendimiento' && <Rendimiento />}
       {!pieceId && current === 'leads' && <Leads />}

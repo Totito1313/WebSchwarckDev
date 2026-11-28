@@ -39,7 +39,7 @@ function Demo({ item }) {
           <ArrowUpRightFromSquare className="size-3" />
         </Link>
       </Card.Header>
-      <Card.Content className="flex min-h-24 min-w-0 items-start pt-2">
+      <Card.Content className="sw-no-scrollbar flex min-h-24 w-full min-w-0 max-w-full items-start overflow-x-auto pt-2">
         <Render />
       </Card.Content>
     </Card>
@@ -55,15 +55,15 @@ export function Catalog() {
   }, [query]);
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen overflow-x-clip">
       <header className="sw-glass sticky top-0 z-30 border-x-0 border-t-0">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
           <Link href="/admin/" className="flex items-center gap-1 text-sm text-muted">
             <ArrowLeft className="size-4" />
             Panel
           </Link>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <h1 className="truncate text-lg font-semibold tracking-tight">Componentes</h1>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+            <h1 className="shrink-0 text-lg font-semibold tracking-tight">Componentes</h1>
             <Chip size="sm" variant="soft" color="accent">
               {TOTAL} de HeroUI
             </Chip>
