@@ -94,6 +94,13 @@ export const CLIENT_WIDGET_CATALOG: WidgetDef[] = [
     color: "#8e8e93",
   },
   {
+    id: "chat",
+    title: "Chat directo",
+    description: "Últimos mensajes y acceso instantáneo a la conversación.",
+    icon: "comments",
+    color: "#00b8d4",
+  },
+  {
     id: "accesos",
     title: "Accesos directos",
     description: "Atajos rápidos a Proyecto, Reuniones, Recursos, Informe…",
@@ -153,6 +160,13 @@ export const STUDIO_WIDGET_CATALOG: WidgetDef[] = [
     color: "#9c27b0",
   },
   {
+    id: "chat",
+    title: "Chat con el cliente",
+    description: "Últimos mensajes del canal directo y respuesta rápida.",
+    icon: "comments",
+    color: "#00b8d4",
+  },
+  {
     id: "accesos",
     title: "Accesos directos",
     description: "Atajos configurables a Reuniones, Recursos, Informe y Proyecto.",
@@ -169,6 +183,7 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUT_CATALOG: ShortcutDef[] = [
+  { id: "chat", label: "Chat", icon: "comments", color: "#00b8d4" },
   { id: "proyecto", label: "Proyecto", icon: "cube-outline", color: "#9c27b0" },
   { id: "recursos", label: "Recursos y docs", icon: "folder-outline", color: "#387aff" },
   { id: "reuniones", label: "Reuniones", icon: "calendar-outline", color: "#34c759" },

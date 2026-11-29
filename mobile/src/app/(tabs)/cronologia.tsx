@@ -1,16 +1,16 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
-import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
+import { useHideOnScroll } from "@/components/PortalChrome";
 import {
   EmptyCard,
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   ScalePressable,
   SearchBar,
   Segment,
@@ -87,12 +87,9 @@ function DayReportCard({
               onPress={() => void cycleWorkStatus(w.id)}
               className="flex-1 flex-row items-start gap-2"
             >
-              <Ionicons
-                name="checkmark-circle"
-                size={16}
-                color="#34c759"
-                style={{ marginTop: 2 }}
-              />
+              <View className="mt-0.5">
+                <PortalIcon name="circle-check-fill" size={15} color="#34c759" />
+              </View>
               <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
               {w.minutes ? (
                 <Text className="text-[11px] text-muted">{formatMinutes(w.minutes)}</Text>
@@ -105,7 +102,7 @@ function DayReportCard({
                 hitSlop={6}
                 className="h-6 w-6 items-center justify-center rounded-full"
               >
-                <Ionicons name="create-outline" size={14} color={muted} />
+                <PortalIcon name="pencil" size={13} color={muted} />
               </ScalePressable>
             ) : null}
           </View>
@@ -118,7 +115,9 @@ function DayReportCard({
               onPress={() => void cycleWorkStatus(w.id)}
               className="flex-1 flex-row items-start gap-2"
             >
-              <Ionicons name="flash" size={16} color="#ff9800" style={{ marginTop: 2 }} />
+              <View className="mt-0.5">
+                <PortalIcon name="thunderbolt-fill" size={15} color="#ff9800" />
+              </View>
               <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
               <Text className="text-[11px] text-warning">en curso</Text>
             </Pressable>
@@ -129,7 +128,7 @@ function DayReportCard({
                 hitSlop={6}
                 className="h-6 w-6 items-center justify-center rounded-full"
               >
-                <Ionicons name="create-outline" size={14} color={muted} />
+                <PortalIcon name="pencil" size={13} color={muted} />
               </ScalePressable>
             ) : null}
           </View>
@@ -142,7 +141,9 @@ function DayReportCard({
               onPress={() => void cycleWorkStatus(w.id)}
               className="flex-1 flex-row items-start gap-2"
             >
-              <Ionicons name="ellipse-outline" size={16} color={muted} style={{ marginTop: 2 }} />
+              <View className="mt-0.5">
+                <PortalIcon name="circle" size={14} color={muted} />
+              </View>
               <Text className="flex-1 text-[13px] leading-[18px] text-muted">{w.title}</Text>
             </Pressable>
             {studio ? (
@@ -152,7 +153,7 @@ function DayReportCard({
                 hitSlop={6}
                 className="h-6 w-6 items-center justify-center rounded-full"
               >
-                <Ionicons name="create-outline" size={14} color={muted} />
+                <PortalIcon name="pencil" size={13} color={muted} />
               </ScalePressable>
             ) : null}
           </View>
@@ -167,9 +168,9 @@ function DayReportCard({
             className="flex-row items-center gap-1.5 self-start"
           >
             <Text className="text-[12px] font-semibold text-accent">Notas del día</Text>
-            <Ionicons
+            <PortalIcon
               name={notesOpen ? "chevron-up" : "chevron-down"}
-              size={14}
+              size={13}
               color="#00b8d4"
             />
           </ScalePressable>
@@ -202,7 +203,7 @@ function DayReportCard({
 }
 
 export default function CronologiaScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("cronologia");
+  const { topPadding, scrollRef } = useHideOnScroll("cronologia");
   const { data, refreshing, offline, refresh, studio, openOverlay, removePost, openResourceUrl } =
     usePortal();
   const { toast } = useToast();
@@ -346,28 +347,25 @@ export default function CronologiaScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Cronología" headerHidden={headerHidden} />
-
-      <ScrollView
-        ref={scrollRef}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={{
-          paddingHorizontal: 14,
-          paddingTop: topPadding + 4,
-          paddingBottom: 118,
-          gap: 14,
-        }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void refresh()}
-            tintColor={accent}
-            progressViewOffset={topPadding}
-          />
-        }
-      >
+      <ScrollShadow size={42} className="flex-1">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: topPadding + 4,
+            paddingBottom: 118,
+            gap: 14,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              tintColor={accent}
+              progressViewOffset={topPadding}
+            />
+          }
+        >
         <PageHeader
           title="Cronología"
           description="Todo lo que pasó en tu proyecto, por días."
@@ -462,7 +460,7 @@ export default function CronologiaScreen(): JSX.Element {
                           style={{ backgroundColor: hexWithAlpha(ev.color, 0.16) }}
                           className="h-8 w-8 items-center justify-center rounded-full"
                         >
-                          <Ionicons name={ev.icon} size={15} color={ev.color} />
+                          <PortalIcon name={ev.icon} size={14.5} color={ev.color} />
                         </View>
                         {!isLast ? (
                           <View
@@ -524,7 +522,7 @@ export default function CronologiaScreen(): JSX.Element {
                               scaleTo={0.96}
                               className="flex-row items-center gap-1"
                             >
-                              <Ionicons name="chatbubble-outline" size={13} color={accent} />
+                              <PortalIcon name="comment" size={12.5} color={accent} />
                               <Text className="text-[12px] font-semibold text-accent">
                                 {commentCount
                                   ? `${commentCount} ${commentCount === 1 ? "comentario" : "comentarios"}`
@@ -538,7 +536,7 @@ export default function CronologiaScreen(): JSX.Element {
                                 scaleTo={0.96}
                                 className="flex-row items-center gap-1"
                               >
-                                <Ionicons name="open-outline" size={13} color={accent} />
+                                <PortalIcon name="open-outline" size={12.5} color={accent} />
                                 <Text className="text-[12px] font-semibold text-accent">
                                   Abrir enlace
                                 </Text>
@@ -554,7 +552,7 @@ export default function CronologiaScreen(): JSX.Element {
                                   scaleTo={0.96}
                                   className="flex-row items-center gap-1"
                                 >
-                                  <Ionicons name="create-outline" size={13} color={muted} />
+                                  <PortalIcon name="pencil" size={12.5} color={muted} />
                                   <Text className="text-[12px] text-muted">Editar</Text>
                                 </ScalePressable>
                                 <ScalePressable
@@ -575,7 +573,7 @@ export default function CronologiaScreen(): JSX.Element {
                                   scaleTo={0.96}
                                   className="flex-row items-center gap-1"
                                 >
-                                  <Ionicons name="trash-outline" size={13} color={muted} />
+                                  <PortalIcon name="trash-bin" size={12.5} color={muted} />
                                   <Text className="text-[12px] text-muted">Borrar</Text>
                                 </ScalePressable>
                               </>
@@ -592,7 +590,7 @@ export default function CronologiaScreen(): JSX.Element {
                             <Text className="text-[12px] font-semibold text-accent">
                               Abrir pieza y aprobar
                             </Text>
-                            <Ionicons name="arrow-forward" size={12} color={accent} />
+                            <PortalIcon name="arrow-right" size={12} color={accent} />
                           </ScalePressable>
                         ) : null}
                       </View>
@@ -603,7 +601,8 @@ export default function CronologiaScreen(): JSX.Element {
             </Widget>
           ))
         )}
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </View>
   );
 }

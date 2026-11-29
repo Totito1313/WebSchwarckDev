@@ -1,10 +1,19 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor } from "heroui-native";
+import { useRouter } from "expo-router";
+import {
+  Chip,
+  ListGroup,
+  ScrollShadow,
+  Separator,
+  Switch as HeroSwitch,
+  useThemeColor,
+} from "heroui-native";
 import type { ComponentRef, JSX, RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import Animated, {
+  Easing,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -13,21 +22,30 @@ import type { SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUniwind } from "uniwind";
 
-import { PortalLogo, ScalePressable, TIMING_SMOOTH, hexWithAlpha } from "@/components/PortalUI";
-import type { IoniconName } from "@/components/PortalUI";
+import { PortalIcon } from "@/components/PortalIcon";
+import type { PortalIconName } from "@/components/PortalIcon";
+import {
+  PortalLogo,
+  ScalePressable,
+  TIMING_SHEET,
+  TIMING_SMOOTH,
+  confirmAction,
+  hexWithAlpha,
+} from "@/components/PortalUI";
 import { hapticTap, usePortal } from "@/lib/portal-store";
+import type { ActiveOverlay } from "@/lib/types";
 
 const TAB_ITEMS: {
   name: string;
   label: string;
-  icon: IoniconName;
-  iconActive: IoniconName;
+  icon: PortalIconName;
+  iconActive: PortalIconName;
 }[] = [
-  { name: "index", label: "Inicio", icon: "home-outline", iconActive: "home" },
-  { name: "cronologia", label: "Cronología", icon: "list-outline", iconActive: "list" },
-  { name: "marketing", label: "Marketing", icon: "bar-chart-outline", iconActive: "bar-chart" },
-  { name: "recursos", label: "Recursos", icon: "folder-outline", iconActive: "folder" },
-  { name: "peticiones", label: "Peticiones", icon: "file-tray-outline", iconActive: "file-tray" },
+  { name: "index", label: "Inicio", icon: "house", iconActive: "house-fill" },
+  { name: "cronologia", label: "Cronología", icon: "list-timeline", iconActive: "list-timeline" },
+  { name: "marketing", label: "Marketing", icon: "chart-column", iconActive: "chart-column" },
+  { name: "recursos", label: "Recursos", icon: "folder", iconActive: "folder-fill" },
+  { name: "peticiones", label: "Peticiones", icon: "tray", iconActive: "tray" },
 ];
 
 const tabReselectListeners = new Set<(tab: string) => void>();
@@ -36,7 +54,7 @@ function emitTabReselect(tab: string): void {
   tabReselectListeners.forEach((fn) => fn(tab));
 }
 
-/** Hook de visibilidad al hacer scroll + scroll-to-top al volver a tocar la pestaña activa. */
+/** Hook de navegación por pestaña: spacing superior limpio + scroll-to-top al tocar la pestaña activa. */
 export function useHideOnScroll(tabName?: string): {
   headerHidden: SharedValue<number>;
   onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
@@ -45,7 +63,6 @@ export function useHideOnScroll(tabName?: string): {
 } {
   const insets = useSafeAreaInsets();
   const headerHidden = useSharedValue(0);
-  const lastY = useRef(0);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   useEffect(() => {
@@ -53,182 +70,616 @@ export function useHideOnScroll(tabName?: string): {
     const listener = (target: string) => {
       if (target !== tabName) return;
       scrollRef.current?.scrollTo({ y: 0, animated: true });
-      headerHidden.set(0);
-      lastY.current = 0;
     };
     tabReselectListeners.add(listener);
     return () => {
       tabReselectListeners.delete(listener);
     };
-  }, [tabName, headerHidden]);
+  }, [tabName]);
 
-  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const dy = y - lastY.current;
-    if (y < 44) {
-      if (headerHidden.get() !== 0) headerHidden.set(0);
-    } else if (dy > 7) {
-      if (headerHidden.get() !== 1) headerHidden.set(1);
-    } else if (dy < -7) {
-      if (headerHidden.get() !== 0) headerHidden.set(0);
-    }
-    lastY.current = y;
+  const onScroll = () => {
+    // La barra superior fue integrada en el dock inferior expandible estilo Linear.
   };
 
   return {
     headerHidden,
     onScroll,
-    topPadding: insets.top + 68,
+    topPadding: insets.top + 14,
     scrollRef,
   };
 }
 
-/** Cabecera verdaderamente flotante sobre el contenido, con animación hide-on-scroll. */
-export function FloatingTopBar({
-  section,
-  headerHidden,
-}: {
+/** Mantenido por compatibilidad; ahora todas las acciones viven en el dock inferior expandible estilo Linear. */
+export function FloatingTopBar(_props: {
   section: string;
   headerHidden?: SharedValue<number>;
-}): JSX.Element {
+}): JSX.Element | null {
+  return null;
+}
+
+/** Panel expandible estilo Linear que emerge sobre el dock inferior con HeroUI Native ListGroup y ScrollShadow. */
+function LinearCommandPanel({
+  open,
+  onClose,
+  activeRouteName,
+  onSelectTab,
+}: {
+  open: boolean;
+  onClose: () => void;
+  activeRouteName: string;
+  onSelectTab: (tabName: string) => void;
+}): JSX.Element | null {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { theme } = useUniwind();
   const {
     activeEntry,
     portals,
+    data,
     studio,
     mode,
     unreadCount,
     userName,
+    dockShowLabels,
     openOverlay,
+    setThemePref,
+    setDockShowLabels,
+    enterDemo,
+    refresh,
+    signOut,
   } = usePortal();
 
+  const surfaceColor = useThemeColor("surface");
+  const fg = useThemeColor("foreground");
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
+  const danger = useThemeColor("danger");
+
+  const progress = useSharedValue(0);
+  const closingRef = useRef(false);
+
+  useEffect(() => {
+    if (open) {
+      closingRef.current = false;
+      progress.set(0);
+      progress.set(withTiming(1, TIMING_SHEET));
+    }
+  }, [open, progress]);
+
+  const dismiss = (after?: () => void) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    progress.set(
+      withTiming(0, { duration: 170, easing: Easing.out(Easing.cubic) }, (finished) => {
+        if (finished) {
+          runOnJS(onClose)();
+          if (after) runOnJS(after)();
+        }
+      }),
+    );
+  };
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+  }));
+
+  const panelStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+    transform: [
+      { translateY: (1 - progress.value) * 26 },
+      { scale: 0.96 + progress.value * 0.04 },
+    ],
+  }));
+
+  const openAfterClose = (overlay: ActiveOverlay) => {
+    void hapticTap();
+    dismiss(() => openOverlay(overlay));
+  };
+
+  const chatCount = useMemo(() => {
+    const comments = data?.comments ?? [];
+    return comments.length;
+  }, [data?.comments]);
+
+  const meetingsCount = useMemo(() => {
+    return (data?.meetings ?? []).filter(
+      (m) => m.status === "confirmed" || m.status === "requested",
+    ).length;
+  }, [data?.meetings]);
+
+  const primaryProject = useMemo(() => {
+    return (data?.projects ?? []).find((p) => !p.hidden) ?? null;
+  }, [data?.projects]);
+
+  const projectPct = useMemo(() => {
+    if (!primaryProject) return null;
+    const stages = primaryProject.stages ?? [];
+    if (stages.length > 0) {
+      return Math.round((stages.filter((s) => s.done).length / stages.length) * 100);
+    }
+    if (primaryProject.tasks_total && primaryProject.tasks_total > 0) {
+      return Math.round(((primaryProject.tasks_done ?? 0) / primaryProject.tasks_total) * 100);
+    }
+    return null;
+  }, [primaryProject]);
+
+  if (!open) return null;
+
   const canSwitch = portals.length > 1;
-  const userLetter = (userName || "U").trim().slice(0, 1).toUpperCase();
-  const fallbackHidden = useSharedValue(0);
-  const hiddenVal = headerHidden ?? fallbackHidden;
-
-  const animatedBarStyle = useAnimatedStyle(() => {
-    const isHidden = hiddenVal.value > 0.5;
-    return {
-      transform: [
-        {
-          translateY: isHidden
-            ? withTiming(-130, TIMING_SMOOTH)
-            : withTiming(0, TIMING_SMOOTH),
-        },
-      ],
-      opacity: isHidden ? withTiming(0, { duration: 170 }) : withTiming(1, { duration: 190 }),
-    };
-  });
-
-  const glassBg = theme === "dark" ? "rgba(23, 23, 26, 0.92)" : "rgba(255, 255, 255, 0.94)";
+  const dockBg = theme === "dark" ? "rgba(22, 22, 26, 0.96)" : "rgba(255, 255, 255, 0.98)";
+  const bottomInset = Math.max(18, insets.bottom + 10);
 
   return (
-    <Animated.View
-      pointerEvents="box-none"
-      style={[
-        animatedBarStyle,
-        {
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          paddingTop: insets.top + 8,
-          paddingHorizontal: 12,
-          zIndex: 30,
-        },
-      ]}
+    <Modal
+      visible={open}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onRequestClose={() => dismiss()}
     >
       <View
         style={{
-          backgroundColor: glassBg,
-          shadowColor: "#000",
-          shadowOpacity: theme === "dark" ? 0.45 : 0.14,
-          shadowRadius: 16,
-          shadowOffset: { width: 0, height: 6 },
-          elevation: 8,
+          paddingTop: Math.max(24, insets.top + 12),
+          paddingBottom: bottomInset,
+          paddingHorizontal: 10,
         }}
-        className="flex-row items-center gap-1 rounded-full border border-border p-1.5"
+        className="flex-1 justify-end"
       >
-        <ScalePressable
-          onPress={() => {
-            if (canSwitch) openOverlay({ type: "portales" });
-          }}
-          scaleTo={0.97}
-          className="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-full py-0.5 pl-0.5 pr-2"
-        >
-          <PortalLogo client={activeEntry?.client} size={34} />
-          <View className="min-w-0 flex-1">
-            <Text
-              className="text-[14px] font-semibold leading-[17px] text-foreground"
-              numberOfLines={1}
-            >
-              {activeEntry?.client.name || "Schwarck"}
-            </Text>
-            <Text className="text-[11px] leading-[14px] text-muted" numberOfLines={1}>
-              {studio ? `Estudio · ${section}` : section}
-              {mode !== "live" ? " · Demo" : ""}
-            </Text>
-          </View>
-          {canSwitch ? <Ionicons name="chevron-down" size={14} color={muted} /> : null}
-        </ScalePressable>
+        <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/55">
+          <Pressable className="flex-1" onPress={() => dismiss()} />
+        </Animated.View>
 
-        <ScalePressable
-          onPress={() => openOverlay({ type: "buscar" })}
-          scaleTo={0.95}
-          accessibilityLabel="Buscar"
-          className="h-9 w-9 items-center justify-center rounded-full"
+        {/* Panel flotante estilo Linear */}
+        <Animated.View
+          style={[
+            panelStyle,
+            {
+              maxHeight: "78%",
+              shadowColor: "#000",
+              shadowOpacity: theme === "dark" ? 0.58 : 0.22,
+              shadowRadius: 28,
+              shadowOffset: { width: 0, height: 12 },
+              elevation: 20,
+            },
+          ]}
+          className="overflow-hidden rounded-[28px] border border-border bg-surface"
         >
-          <Ionicons name="search-outline" size={19} color={muted} />
-        </ScalePressable>
-
-        {studio && portals.length > 1 ? (
-          <ScalePressable
-            onPress={() => openOverlay({ type: "todos" })}
-            scaleTo={0.95}
-            accessibilityLabel="Hoy en todos"
-            className="h-9 w-9 items-center justify-center rounded-full"
-          >
-            <Ionicons name="sunny-outline" size={19} color={muted} />
-          </ScalePressable>
-        ) : null}
-
-        <ScalePressable
-          onPress={() => openOverlay({ type: studio ? "revisar" : "novedades" })}
-          scaleTo={0.95}
-          accessibilityLabel={studio ? "Para revisar" : "Novedades"}
-          className="relative h-9 w-9 items-center justify-center rounded-full"
-        >
-          <Ionicons name="notifications-outline" size={19} color={muted} />
-          {unreadCount > 0 ? (
-            <View className="absolute right-0.5 top-0.5 min-w-[16px] items-center justify-center rounded-full bg-danger px-1 py-0.5">
-              <Text className="text-[9px] font-bold leading-[11px] text-white">
-                {unreadCount > 9 ? "9+" : unreadCount}
+          {/* Cabecera del espacio de trabajo */}
+          <View className="flex-row items-center gap-3 px-4 pb-3 pt-3.5">
+            <PortalLogo client={activeEntry?.client} size={38} />
+            <View className="min-w-0 flex-1">
+              <View className="flex-row items-center gap-1.5">
+                <Text
+                  className="text-[15.5px] font-bold tracking-tight text-foreground"
+                  numberOfLines={1}
+                >
+                  {activeEntry?.client.name || "Schwarck"}
+                </Text>
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  color={studio ? "accent" : "default"}
+                  className="px-2 py-0.5"
+                >
+                  <Chip.Label className="text-[10px] font-semibold">
+                    {studio ? "Estudio" : "Cliente"}
+                    {mode !== "live" ? " · Demo" : ""}
+                  </Chip.Label>
+                </Chip>
+              </View>
+              <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
+                {userName || activeEntry?.member.email || "Sesión activa"}
               </Text>
             </View>
-          ) : null}
-        </ScalePressable>
 
-        <ScalePressable
-          onPress={() => openOverlay({ type: "cuenta" })}
-          scaleTo={0.95}
-          accessibilityLabel="Tu cuenta y ajustes"
-          style={{ backgroundColor: hexWithAlpha(accent, 0.18) }}
-          className="h-8 w-8 items-center justify-center rounded-full"
+            <View className="flex-row items-center gap-1.5">
+              {canSwitch ? (
+                <ScalePressable
+                  onPress={() => openAfterClose({ type: "portales" })}
+                  scaleTo={0.94}
+                  accessibilityLabel="Cambiar portal"
+                  className="flex-row items-center gap-1 rounded-full border border-border bg-surface-secondary px-2.5 py-1.5"
+                >
+                  <PortalIcon name="arrows-opposite-to-dots" size={13} color={fg} />
+                  <Text className="text-[11px] font-semibold text-foreground">Cambiar</Text>
+                </ScalePressable>
+              ) : null}
+              {studio && canSwitch ? (
+                <ScalePressable
+                  onPress={() => openAfterClose({ type: "todos" })}
+                  scaleTo={0.94}
+                  accessibilityLabel="Hoy en todos los portales"
+                  className="h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-secondary"
+                >
+                  <PortalIcon name="sun" size={14} color={fg} />
+                </ScalePressable>
+              ) : null}
+            </View>
+          </View>
+
+          <Separator />
+
+          {/* Contenido con ScrollShadow nativo de HeroUI */}
+          <ScrollShadow size={28} color={surfaceColor} className="shrink">
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ padding: 12, gap: 12 }}
+            >
+              {/* Fila de 4 comandos rápidos estilo Linear */}
+              <View className="flex-row gap-2">
+                <ScalePressable
+                  onPress={() => openAfterClose({ type: "chat" })}
+                  scaleTo={0.96}
+                  className="relative flex-1 items-center gap-1.5 rounded-[18px] border border-border bg-surface-secondary py-3"
+                >
+                  <PortalIcon
+                    name={chatCount > 0 ? "comments-dot" : "comments"}
+                    size={18}
+                    color={accent}
+                  />
+                  <Text className="text-[11px] font-semibold text-foreground">Chat</Text>
+                  {chatCount > 0 ? (
+                    <View
+                      style={{ backgroundColor: hexWithAlpha(accent, 0.16) }}
+                      className="absolute right-2 top-2 rounded-full px-1.5 py-0.5"
+                    >
+                      <Text style={{ color: accent }} className="text-[9px] font-bold">
+                        {chatCount > 99 ? "99+" : chatCount}
+                      </Text>
+                    </View>
+                  ) : null}
+                </ScalePressable>
+
+                <ScalePressable
+                  onPress={() => openAfterClose({ type: "buscar" })}
+                  scaleTo={0.96}
+                  className="flex-1 items-center gap-1.5 rounded-[18px] border border-border bg-surface-secondary py-3"
+                >
+                  <PortalIcon name="magnifier" size={18} color={fg} />
+                  <Text className="text-[11px] font-semibold text-foreground">Buscar</Text>
+                </ScalePressable>
+
+                <ScalePressable
+                  onPress={() => openAfterClose({ type: studio ? "revisar" : "novedades" })}
+                  scaleTo={0.96}
+                  className="relative flex-1 items-center gap-1.5 rounded-[18px] border border-border bg-surface-secondary py-3"
+                >
+                  <PortalIcon name="bell" size={18} color={unreadCount > 0 ? danger : fg} />
+                  <Text className="text-[11px] font-semibold text-foreground" numberOfLines={1}>
+                    {studio ? "Revisar" : "Avisos"}
+                  </Text>
+                  {unreadCount > 0 ? (
+                    <View className="absolute right-2 top-2 min-w-[16px] items-center justify-center rounded-full bg-danger px-1 py-0.5">
+                      <Text className="text-[9px] font-bold leading-[11px] text-white">
+                        {unreadCount > 9 ? "9+" : unreadCount}
+                      </Text>
+                    </View>
+                  ) : null}
+                </ScalePressable>
+
+                <ScalePressable
+                  onPress={() => {
+                    void hapticTap();
+                    dismiss(() => router.push("/perfil"));
+                  }}
+                  scaleTo={0.96}
+                  className="flex-1 items-center gap-1.5 rounded-[18px] border border-border bg-surface-secondary py-3"
+                >
+                  <PortalIcon name="person" size={18} color={fg} />
+                  <Text className="text-[11px] font-semibold text-foreground">Perfil</Text>
+                </ScalePressable>
+              </View>
+
+              {/* Módulos y herramientas del portal con HeroUI Native ListGroup */}
+              <View className="gap-1.5">
+                <Text className="px-1.5 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted">
+                  Espacio de trabajo
+                </Text>
+                <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "proyecto" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="sparkles" size={17} color={accent} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">Proyecto</ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        {primaryProject
+                          ? `${primaryProject.name}${projectPct != null ? ` · ${projectPct}%` : ""}`
+                          : "Etapas, hitos y horas del mes"}
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
+
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "reuniones" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="video" size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">Reuniones</ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        Agenda, salas y solicitudes
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix>
+                      {meetingsCount > 0 ? (
+                        <Chip size="sm" variant="soft" color="accent" className="px-2 py-0.5">
+                          <Chip.Label className="text-[10.5px] font-bold">
+                            {meetingsCount}
+                          </Chip.Label>
+                        </Chip>
+                      ) : (
+                        <PortalIcon name="chevron-right" size={14} color={muted} />
+                      )}
+                    </ListGroup.ItemSuffix>
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
+
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "informe" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="chart-line" size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        Informe del mes
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        Resumen ejecutivo y compartir
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
+
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "personalizar-inicio" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="sliders-vertical" size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        Personalizar Inicio
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        Activa y ordena tus bloques
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
+
+                  <ListGroup.Item
+                    onPress={() =>
+                      openAfterClose(
+                        studio ? { type: "crear-menu" } : { type: "enviar", taskId: null },
+                      )
+                    }
+                  >
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon
+                        name={studio ? "circle-plus" : "paper-plane"}
+                        size={17}
+                        color={accent}
+                      />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        {studio ? "Crear en el portal" : "Enviar a Schwarck"}
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        {studio
+                          ? "Aviso, trabajo, pieza, petición o reunión"
+                          : "Comparte archivos, enlaces o notas"}
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+                </ListGroup>
+              </View>
+
+              {/* Controles rápidos de interfaz y sesión */}
+              <View className="gap-1.5">
+                <Text className="px-1.5 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted">
+                  Preferencias rápidas
+                </Text>
+                <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+                  <ListGroup.Item
+                    onPress={() => {
+                      void hapticTap();
+                      void setThemePref(theme === "dark" ? "light" : "dark");
+                    }}
+                  >
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name={theme === "dark" ? "moon" : "sun"} size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        Tema oscuro
+                      </ListGroup.ItemTitle>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix>
+                      <HeroSwitch
+                        isSelected={theme === "dark"}
+                        onSelectedChange={(next) => {
+                          void hapticTap();
+                          void setThemePref(next ? "dark" : "light");
+                        }}
+                      />
+                    </ListGroup.ItemSuffix>
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
+
+                  <ListGroup.Item
+                    onPress={() => {
+                      void hapticTap();
+                      void setDockShowLabels(!dockShowLabels);
+                    }}
+                  >
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="layout-cells-large" size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        Etiquetas en barra
+                      </ListGroup.ItemTitle>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix>
+                      <HeroSwitch
+                        isSelected={dockShowLabels}
+                        onSelectedChange={(next) => {
+                          void hapticTap();
+                          void setDockShowLabels(next);
+                        }}
+                      />
+                    </ListGroup.ItemSuffix>
+                  </ListGroup.Item>
+
+                  {mode !== "live" ? (
+                    <>
+                      <Separator className="mx-3.5" />
+                      <ListGroup.Item
+                        onPress={() => {
+                          void hapticTap();
+                          dismiss(() => {
+                            void enterDemo(!studio);
+                          });
+                        }}
+                      >
+                        <ListGroup.ItemPrefix>
+                          <PortalIcon name="arrows-opposite-to-dots" size={17} color={accent} />
+                        </ListGroup.ItemPrefix>
+                        <ListGroup.ItemContent>
+                          <ListGroup.ItemTitle className="text-[13.5px]">
+                            Cambiar a vista {studio ? "Cliente" : "Estudio"}
+                          </ListGroup.ItemTitle>
+                          <ListGroup.ItemDescription className="text-[11.5px]">
+                            Modo demostración interactivo
+                          </ListGroup.ItemDescription>
+                        </ListGroup.ItemContent>
+                        <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                      </ListGroup.Item>
+                    </>
+                  ) : null}
+                </ListGroup>
+              </View>
+
+              {/* Acciones utilitarias al pie */}
+              <View className="flex-row items-center gap-2 pt-0.5">
+                <ScalePressable
+                  onPress={() => {
+                    void hapticTap();
+                    void refresh();
+                    dismiss();
+                  }}
+                  scaleTo={0.96}
+                  className="flex-1 flex-row items-center justify-center gap-1.5 rounded-full border border-border bg-surface-secondary py-2.5"
+                >
+                  <PortalIcon name="arrows-rotate-right" size={14} color={fg} />
+                  <Text className="text-[12px] font-semibold text-foreground">Sincronizar</Text>
+                </ScalePressable>
+
+                <ScalePressable
+                  onPress={() => {
+                    void hapticTap();
+                    dismiss(() => router.push("/perfil"));
+                  }}
+                  scaleTo={0.96}
+                  className="flex-1 flex-row items-center justify-center gap-1.5 rounded-full border border-border bg-surface-secondary py-2.5"
+                >
+                  <PortalIcon name="gear" size={14} color={fg} />
+                  <Text className="text-[12px] font-semibold text-foreground">Ajustes</Text>
+                </ScalePressable>
+
+                <ScalePressable
+                  onPress={() => {
+                    void hapticTap();
+                    confirmAction({
+                      title: "Cerrar sesión",
+                      message: "Tendrás que volver a iniciar sesión para acceder al portal.",
+                      confirmLabel: "Salir",
+                      destructive: true,
+                      onConfirm: () => {
+                        dismiss(() => {
+                          void signOut();
+                        });
+                      },
+                    });
+                  }}
+                  scaleTo={0.96}
+                  className="flex-row items-center justify-center gap-1.5 rounded-full bg-danger/12 px-3.5 py-2.5"
+                >
+                  <PortalIcon name="arrow-right-from-square" size={14} color={danger} />
+                  <Text className="text-[12px] font-semibold text-danger">Salir</Text>
+                </ScalePressable>
+              </View>
+            </ScrollView>
+          </ScrollShadow>
+        </Animated.View>
+
+        {/* Barra inferior espejada con botón de cierre × estilo Linear para colapsar o saltar de sección */}
+        <View
+          style={{
+            backgroundColor: dockBg,
+            shadowColor: "#000",
+            shadowOpacity: theme === "dark" ? 0.52 : 0.18,
+            shadowRadius: 18,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 14,
+          }}
+          className="mt-2.5 flex-row items-center gap-1.5 rounded-full border border-border p-1.5"
         >
-          <Text style={{ color: accent }} className="text-[13px] font-bold">
-            {userLetter}
-          </Text>
-        </ScalePressable>
+          <ScalePressable
+            onPress={() => {
+              void hapticTap();
+              dismiss();
+            }}
+            scaleTo={0.94}
+            accessibilityLabel="Cerrar menú"
+            className="h-10 flex-row items-center gap-1.5 rounded-full bg-foreground px-3.5"
+          >
+            <PortalIcon name="xmark" size={14} color={surfaceColor} />
+            <Text style={{ color: surfaceColor }} className="text-[12px] font-semibold">
+              Cerrar
+            </Text>
+          </ScalePressable>
+
+          <View className="flex-1 flex-row items-center justify-around">
+            {TAB_ITEMS.map((item) => {
+              const active = item.name === activeRouteName;
+              return (
+                <ScalePressable
+                  key={item.name}
+                  onPress={() => {
+                    void hapticTap();
+                    dismiss(() => onSelectTab(item.name));
+                  }}
+                  scaleTo={0.92}
+                  accessibilityLabel={item.label}
+                  className={`h-9 w-9 items-center justify-center rounded-full ${
+                    active ? "bg-surface-secondary" : ""
+                  }`}
+                >
+                  <PortalIcon
+                    name={active ? item.iconActive : item.icon}
+                    size={17}
+                    color={active ? accent : muted}
+                  />
+                </ScalePressable>
+              );
+            })}
+          </View>
+        </View>
       </View>
-    </Animated.View>
+    </Modal>
   );
 }
 
-/** Dock inferior flotante con píldora activa deslizante (Reanimated spring) + botón cian. */
+/** Dock flotante inferior estilo Linear con despliegue ascendente del centro de mando + iconos Gravity UI. */
 export function FloatingBottomDock({
   state,
   navigateToTab,
@@ -238,13 +689,14 @@ export function FloatingBottomDock({
 }): JSX.Element {
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
-  const { data, studio, unreadCount, dockShowLabels, openOverlay } = usePortal();
+  const { activeEntry, data, studio, unreadCount, dockShowLabels, openOverlay } = usePortal();
 
   const bg = useThemeColor("background");
   const muted = useThemeColor("muted");
   const accentFg = useThemeColor("accent-foreground");
 
-  const [pillWidth, setPillWidth] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tabsTrackW, setTabsTrackW] = useState(0);
   const activeRouteName = state.routes[state.index]?.name ?? "index";
   const activeTabIdx = Math.max(
     0,
@@ -252,7 +704,7 @@ export function FloatingBottomDock({
   );
 
   const indicatorX = useSharedValue(0);
-  const tabSlotW = pillWidth > 0 ? (pillWidth - 8) / TAB_ITEMS.length : 0;
+  const tabSlotW = tabsTrackW > 0 ? tabsTrackW / TAB_ITEMS.length : 0;
 
   useEffect(() => {
     if (tabSlotW <= 0) return;
@@ -276,123 +728,170 @@ export function FloatingBottomDock({
     : (data?.tasks ?? []).filter((t) => t.status === "pending").length;
 
   const badges: Record<string, number> = {
-    index: unreadCount,
     marketing: marketingBadge,
     peticiones: tasksBadge,
   };
 
-  const glassBg = theme === "dark" ? "rgba(23, 23, 26, 0.94)" : "rgba(255, 255, 255, 0.95)";
+  const glassBg = theme === "dark" ? "rgba(22, 22, 26, 0.94)" : "rgba(255, 255, 255, 0.96)";
+
+  function handleSelectTabByName(tabName: string): void {
+    const route = state.routes.find((r) => r.name === tabName);
+    if (!route) return;
+    if (tabName === activeRouteName) {
+      emitTabReselect(tabName);
+    } else {
+      navigateToTab(route.key);
+    }
+  }
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        bottom: 0,
-        paddingBottom: Math.max(22, insets.bottom + 14),
-        paddingHorizontal: 12,
-      }}
-      className="flex-row items-center justify-center gap-2.5"
-    >
+    <>
       <View
-        onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
+        pointerEvents="box-none"
         style={{
-          backgroundColor: glassBg,
-          shadowColor: "#000",
-          shadowOpacity: theme === "dark" ? 0.5 : 0.16,
-          shadowRadius: 18,
-          shadowOffset: { width: 0, height: 8 },
-          elevation: 12,
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          paddingBottom: Math.max(18, insets.bottom + 10),
+          paddingHorizontal: 10,
         }}
-        className="relative flex-1 flex-row items-center rounded-full border border-border p-1"
+        className="flex-row items-center justify-center gap-2"
       >
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            indicatorStyle,
-            {
-              position: "absolute",
-              top: 4,
-              bottom: 4,
-              left: 4,
-            },
-          ]}
-          className="rounded-full bg-foreground"
-        />
-
-        {TAB_ITEMS.map((item, idx) => {
-          const routeIdx = state.routes.findIndex((r) => r.name === item.name);
-          const route = routeIdx >= 0 ? state.routes[routeIdx] : null;
-          const isFocused = idx === activeTabIdx;
-          const badge = badges[item.name] || 0;
-
-          return (
-            <ScalePressable
-              key={item.name}
-              scaleTo={0.95}
-              accessibilityLabel={item.label}
-              onPress={() => {
-                if (!route) return;
-                void hapticTap();
-                if (isFocused) {
-                  emitTabReselect(item.name);
-                } else {
-                  navigateToTab(route.key);
-                }
-              }}
-              className={`relative z-10 flex-1 items-center justify-center rounded-full ${
-                dockShowLabels ? "gap-0.5 py-2" : "py-3"
-              }`}
-            >
-              <Ionicons
-                name={isFocused ? item.iconActive : item.icon}
-                size={dockShowLabels ? (isFocused ? 19 : 18) : isFocused ? 22 : 21}
-                color={isFocused ? bg : muted}
-              />
-              {dockShowLabels ? (
-                <Text
-                  numberOfLines={1}
-                  style={{ color: isFocused ? bg : muted }}
-                  className="text-[9.5px] font-semibold tracking-[-0.2px]"
-                >
-                  {item.label}
+        <View
+          style={{
+            backgroundColor: glassBg,
+            shadowColor: "#000",
+            shadowOpacity: theme === "dark" ? 0.52 : 0.16,
+            shadowRadius: 20,
+            shadowOffset: { width: 0, height: 8 },
+            elevation: 12,
+          }}
+          className="flex-1 flex-row items-center rounded-full border border-border p-1"
+        >
+          {/* Disparador del menú expandible Linear (avatar del espacio + indicador) */}
+          <ScalePressable
+            onPress={() => {
+              void hapticTap();
+              setMenuOpen(true);
+            }}
+            scaleTo={0.94}
+            accessibilityLabel="Abrir menú del portal y ajustes"
+            className="relative flex-row items-center gap-1 rounded-full py-0.5 pl-0.5 pr-1.5"
+          >
+            <PortalLogo client={activeEntry?.client} size={34} />
+            <PortalIcon name="chevron-up" size={11} color={muted} />
+            {unreadCount > 0 ? (
+              <View className="absolute -top-0.5 left-6 min-w-[15px] items-center justify-center rounded-full bg-danger px-1">
+                <Text className="text-[8.5px] font-bold leading-[13px] text-white">
+                  {unreadCount > 9 ? "9+" : unreadCount}
                 </Text>
-              ) : null}
-              {badge > 0 && !isFocused ? (
-                <View
-                  className={`absolute min-w-[15px] items-center justify-center rounded-full bg-danger px-1 ${
-                    dockShowLabels ? "right-[10%] top-1" : "right-[16%] top-1.5"
+              </View>
+            ) : null}
+          </ScalePressable>
+
+          <Separator orientation="vertical" className="mx-0.5 h-5" />
+
+          {/* Pista de las 5 secciones principales con píldora deslizante */}
+          <View
+            onLayout={(e) => setTabsTrackW(e.nativeEvent.layout.width)}
+            className="relative flex-1 flex-row items-center"
+          >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                indicatorStyle,
+                {
+                  position: "absolute",
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                },
+              ]}
+              className="rounded-full bg-foreground"
+            />
+
+            {TAB_ITEMS.map((item, idx) => {
+              const route = state.routes.find((r) => r.name === item.name);
+              const isFocused = idx === activeTabIdx;
+              const badge = badges[item.name] || 0;
+
+              return (
+                <ScalePressable
+                  key={item.name}
+                  scaleTo={0.95}
+                  accessibilityLabel={item.label}
+                  onPress={() => {
+                    if (!route) return;
+                    void hapticTap();
+                    if (isFocused) {
+                      emitTabReselect(item.name);
+                    } else {
+                      navigateToTab(route.key);
+                    }
+                  }}
+                  className={`relative z-10 flex-1 items-center justify-center rounded-full ${
+                    dockShowLabels ? "gap-0.5 py-2" : "py-2.5"
                   }`}
                 >
-                  <Text className="text-[8.5px] font-bold leading-[13px] text-white">
-                    {badge > 9 ? "9+" : badge}
-                  </Text>
-                </View>
-              ) : null}
-            </ScalePressable>
-          );
-        })}
+                  <PortalIcon
+                    name={isFocused ? item.iconActive : item.icon}
+                    size={dockShowLabels ? 17 : 19}
+                    color={isFocused ? bg : muted}
+                  />
+                  {dockShowLabels ? (
+                    <Text
+                      numberOfLines={1}
+                      style={{ color: isFocused ? bg : muted }}
+                      className="text-[9px] font-semibold tracking-[-0.2px]"
+                    >
+                      {item.label}
+                    </Text>
+                  ) : null}
+                  {badge > 0 && !isFocused ? (
+                    <View
+                      className={`absolute min-w-[14px] items-center justify-center rounded-full bg-danger px-1 ${
+                        dockShowLabels ? "right-[8%] top-0.5" : "right-[14%] top-1"
+                      }`}
+                    >
+                      <Text className="text-[8px] font-bold leading-[12px] text-white">
+                        {badge > 9 ? "9+" : badge}
+                      </Text>
+                    </View>
+                  ) : null}
+                </ScalePressable>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Botón rápido circular: Crear (Estudio) o Chat/Enviar (Cliente) */}
+        <ScalePressable
+          onPress={() => {
+            void hapticTap();
+            openOverlay(studio ? { type: "crear-menu" } : { type: "chat" });
+          }}
+          scaleTo={0.94}
+          accessibilityLabel={studio ? "Crear en el portal" : "Abrir chat con Schwarck"}
+          style={{
+            shadowColor: "#000",
+            shadowOpacity: 0.34,
+            shadowRadius: 14,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 12,
+          }}
+          className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent"
+        >
+          <PortalIcon name={studio ? "plus" : "comments"} size={19} color={accentFg} />
+        </ScalePressable>
       </View>
 
-      <ScalePressable
-        onPress={() =>
-          openOverlay(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null })
-        }
-        scaleTo={0.95}
-        accessibilityLabel={studio ? "Crear en el portal" : "Enviar a Schwarck"}
-        style={{
-          shadowColor: "#000",
-          shadowOpacity: 0.35,
-          shadowRadius: 14,
-          shadowOffset: { width: 0, height: 6 },
-          elevation: 12,
-        }}
-        className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent"
-      >
-        <Ionicons name={studio ? "add" : "paper-plane-outline"} size={22} color={accentFg} />
-      </ScalePressable>
-    </View>
+      <LinearCommandPanel
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        activeRouteName={activeRouteName}
+        onSelectTab={handleSelectTabByName}
+      />
+    </>
   );
 }

@@ -1,5 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { ComponentRef, JSX } from "react";
 import { useRef, useState } from "react";
 import {
@@ -14,7 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Bubble, PillButton, ScalePressable, Widget } from "@/components/PortalUI";
+import { Bubble, PillButton, PortalIcon, ScalePressable, Widget } from "@/components/PortalUI";
 import { usePortal } from "@/lib/portal-store";
 
 const BRAND_ICON = require("../../assets/images/icon.png");
@@ -53,17 +52,18 @@ export default function LoginScreen(): JSX.Element {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       className="flex-1 bg-background"
     >
-      <ScrollView
-        contentContainerStyle={{
-          flexGrow: 1,
-          justifyContent: "center",
-          paddingTop: insets.top + 24,
-          paddingBottom: insets.bottom + 28,
-          paddingHorizontal: 18,
-        }}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollShadow size={36} className="flex-1">
+        <ScrollView
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: "center",
+            paddingTop: insets.top + 24,
+            paddingBottom: insets.bottom + 28,
+            paddingHorizontal: 18,
+          }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
         <View className="mx-auto w-full max-w-[396px] gap-4">
           <Widget bodyClassName="p-5 gap-5">
             <View className="flex-row items-center gap-3.5">
@@ -89,7 +89,7 @@ export default function LoginScreen(): JSX.Element {
 
             {err ? (
               <View className="flex-row items-center gap-2 rounded-2xl bg-danger/15 px-3.5 py-2.5">
-                <Ionicons name="alert-circle-outline" size={16} color="#ff3b30" />
+                <PortalIcon name="circle-exclamation" size={16} color="#ff3b30" />
                 <Text className="flex-1 text-[12.5px] font-medium text-danger">{err}</Text>
               </View>
             ) : null}
@@ -98,7 +98,7 @@ export default function LoginScreen(): JSX.Element {
               <View className="gap-1.5">
                 <Text className="text-[12px] font-semibold text-foreground">Correo</Text>
                 <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-field px-3.5">
-                  <Ionicons name="mail-outline" size={17} color={muted} />
+                  <PortalIcon name="envelope" size={16} color={muted} />
                   <TextInput
                     value={email}
                     onChangeText={(v) => {
@@ -121,7 +121,7 @@ export default function LoginScreen(): JSX.Element {
               <View className="gap-1.5">
                 <Text className="text-[12px] font-semibold text-foreground">Contraseña</Text>
                 <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-field pl-3.5 pr-1.5">
-                  <Ionicons name="lock-closed-outline" size={17} color={muted} />
+                  <PortalIcon name="lock" size={16} color={muted} />
                   <TextInput
                     ref={passwordRef}
                     value={password}
@@ -143,9 +143,9 @@ export default function LoginScreen(): JSX.Element {
                     accessibilityLabel={showPassword ? "Ocultar contraseña" : "Ver contraseña"}
                     className="h-9 w-9 items-center justify-center rounded-full"
                   >
-                    <Ionicons
-                      name={showPassword ? "eye-off-outline" : "eye-outline"}
-                      size={18}
+                    <PortalIcon
+                      name={showPassword ? "eye-slash" : "eye"}
+                      size={17}
                       color={muted}
                     />
                   </Pressable>
@@ -204,7 +204,8 @@ export default function LoginScreen(): JSX.Element {
             Schwarck Dev · Portal móvil v1.0
           </Text>
         </View>
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </KeyboardAvoidingView>
   );
 }

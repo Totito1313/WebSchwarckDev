@@ -1,9 +1,8 @@
-import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, ScrollView, Share, Text, View } from "react-native";
+import { Linking, Share, Text, View } from "react-native";
 
 import {
   Bubble,
@@ -17,8 +16,10 @@ import {
   FormSection,
   HeroSlider,
   Hoja,
+  HorizontalScrollShadow,
   NumberStepper,
   PillButton,
+  PortalIcon,
   ScalePressable,
   Segment,
   StatusStepper,
@@ -973,7 +974,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
                   style={{ backgroundColor: hexWithAlpha(st.color, 0.16) }}
                   className="h-7 w-7 items-center justify-center rounded-full"
                 >
-                  <Ionicons name={st.icon} size={14} color={st.color} />
+                  <PortalIcon name={st.icon} size={13.5} color={st.color} />
                 </View>
                 <Text className="min-w-0 flex-1 text-[13px] text-foreground" numberOfLines={1}>
                   {w.title}
@@ -1015,7 +1016,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
                     hitSlop={6}
                     className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                   >
-                    <Ionicons name="close" size={14} color={muted} />
+                    <PortalIcon name="xmark" size={13} color={muted} />
                   </ScalePressable>
                 </View>
               </View>
@@ -1419,7 +1420,7 @@ function ContentFormHoja({
               </ScalePressable>
             ) : null}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <HorizontalScrollShadow surface="surface" size={24}>
             <View className="flex-row gap-1.5">
               {[...customContentTpls, ...BUILTIN_CONTENT_TEMPLATES].map((tpl) => (
                 <View key={tpl.id} className="flex-row items-center">
@@ -1434,13 +1435,13 @@ function ContentFormHoja({
                       hitSlop={6}
                       className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
                     >
-                      <Ionicons name="close" size={11} color="#8e8e93" />
+                      <PortalIcon name="xmark" size={10} color="#8e8e93" />
                     </ScalePressable>
                   ) : null}
                 </View>
               ))}
             </View>
-          </ScrollView>
+          </HorizontalScrollShadow>
         </View>
       ) : null}
 
@@ -1608,7 +1609,7 @@ function ContentFormHoja({
                         onPress={() => setSlides((prev) => prev.filter((_, j) => j !== idx))}
                         className="mt-2 h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                       >
-                        <Ionicons name="close" size={14} color={muted} />
+                        <PortalIcon name="xmark" size={13} color={muted} />
                       </ScalePressable>
                     </View>
                   ))}
@@ -1698,7 +1699,7 @@ function ContentFormHoja({
                   key={`${r.url}-${i}`}
                   className="flex-row items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2"
                 >
-                  <Ionicons name="link-outline" size={14} color={muted} />
+                  <PortalIcon name="link" size={13.5} color={muted} />
                   <Text className="min-w-0 flex-1 text-[12.5px] text-foreground" numberOfLines={1}>
                     {r.label}
                   </Text>
@@ -1706,7 +1707,7 @@ function ContentFormHoja({
                     onPress={() => setRefs((prev) => prev.filter((_, j) => j !== i))}
                     className="h-6 w-6 items-center justify-center rounded-full bg-surface"
                   >
-                    <Ionicons name="close" size={13} color={muted} />
+                    <PortalIcon name="xmark" size={12.5} color={muted} />
                   </ScalePressable>
                 </View>
               ))}
@@ -1924,7 +1925,7 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
               </ScalePressable>
             ) : null}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <HorizontalScrollShadow surface="surface" size={24}>
             <View className="flex-row gap-1.5">
               {[...customTaskTpls, ...BUILTIN_TASK_TEMPLATES].map((tpl) => (
                 <View key={tpl.id} className="flex-row items-center">
@@ -1939,13 +1940,13 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
                       hitSlop={6}
                       className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
                     >
-                      <Ionicons name="close" size={11} color="#8e8e93" />
+                      <PortalIcon name="xmark" size={10} color="#8e8e93" />
                     </ScalePressable>
                   ) : null}
                 </View>
               ))}
             </View>
-          </ScrollView>
+          </HorizontalScrollShadow>
         </View>
       ) : null}
 
@@ -2486,7 +2487,7 @@ function MeetingLinkCard({
           className="gap-2.5 rounded-2xl border p-3"
         >
           <View className="flex-row items-center gap-2">
-            <Ionicons name="videocam" size={16} color={accent} />
+            <PortalIcon name="video" size={15} color={accent} />
             <Text className="text-[11px] font-bold uppercase tracking-[0.7px] text-accent">
               Sala generada automáticamente
             </Text>
@@ -2792,7 +2793,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
             }}
             className="flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-2.5"
           >
-            <Ionicons name="time-outline" size={18} color={accent} />
+            <PortalIcon name="clock" size={16} color={accent} />
             <View className="min-w-0 flex-1">
               <Text className="text-[10.5px] font-bold uppercase tracking-[0.7px] text-accent">
                 Periodo asignado
@@ -2835,7 +2836,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                       hitSlop={6}
                       className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                     >
-                      <Ionicons name="close" size={14} color={muted} />
+                      <PortalIcon name="xmark" size={13} color={muted} />
                     </ScalePressable>
                   ) : null}
                 </View>
@@ -3038,11 +3039,11 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
                   active ? "" : "border-border bg-surface"
                 }`}
               >
-                <Ionicons name="time-outline" size={16} color={active ? accent : muted} />
+                <PortalIcon name="clock" size={15} color={active ? accent : muted} />
                 <Text className="flex-1 text-[13px] font-semibold text-foreground">
                   {formatIsoRange(iso, duration)}
                 </Text>
-                {active ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
+                {active ? <PortalIcon name="circle-check-fill" size={17} color={accent} /> : null}
               </ScalePressable>
             );
           })}
@@ -3061,11 +3062,11 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
               pick === "otra" ? "" : "border-border bg-surface"
             }`}
           >
-            <Ionicons name="calendar-outline" size={16} color={pick === "otra" ? accent : muted} />
+            <PortalIcon name="calendar" size={15} color={pick === "otra" ? accent : muted} />
             <Text className="flex-1 text-[13px] font-semibold text-foreground">
               Proponer otro día y hora
             </Text>
-            {pick === "otra" ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
+            {pick === "otra" ? <PortalIcon name="circle-check-fill" size={17} color={accent} /> : null}
           </ScalePressable>
         </View>
 
@@ -3195,7 +3196,7 @@ export function ReunionesListHoja(): JSX.Element {
 
                 {m.starts_at ? (
                   <View className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-2">
-                    <Ionicons name="calendar-outline" size={14} color={muted} />
+                    <PortalIcon name="calendar" size={13.5} color={muted} />
                     <Text className="text-[12.5px] font-semibold text-foreground">
                       {formatIsoRange(m.starts_at, dur)}
                     </Text>
@@ -3210,7 +3211,7 @@ export function ReunionesListHoja(): JSX.Element {
                         key={opt}
                         className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-1.5"
                       >
-                        <Ionicons name="time-outline" size={13} color={muted} />
+                        <PortalIcon name="clock" size={12.5} color={muted} />
                         <Text className="text-[12px] font-medium text-foreground">
                           {formatIsoRange(opt, dur)}
                         </Text>
@@ -3223,7 +3224,7 @@ export function ReunionesListHoja(): JSX.Element {
 
                 {m.place ? (
                   <View className="flex-row items-center gap-1.5">
-                    <Ionicons name="location-outline" size={13} color={muted} />
+                    <PortalIcon name="map-pin" size={12.5} color={muted} />
                     <Text className="text-[12px] text-muted">{m.place}</Text>
                   </View>
                 ) : null}
@@ -3384,7 +3385,9 @@ export function ImportCalendarHoja(): JSX.Element {
       }
     >
       <View className="flex-row items-start gap-2.5 rounded-2xl bg-surface-secondary p-3">
-        <Ionicons name="sparkles-outline" size={18} color={accent} style={{ marginTop: 2 }} />
+        <View className="mt-0.5">
+          <PortalIcon name="sparkles" size={16} color={accent} />
+        </View>
         <Text className="flex-1 text-[12px] leading-[18px] text-muted">
           Toca <Text className="font-semibold text-foreground">Prompt</Text> para compartir o copiar
           las instrucciones exactas para Claude, y luego pega aquí el bloque JSON que te devuelva.

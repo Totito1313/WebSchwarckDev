@@ -1,7 +1,6 @@
-import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
-import { useThemeColor, useToast } from "heroui-native";
+import { Chip, ListGroup, Separator, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Share, Text, View } from "react-native";
@@ -14,14 +13,19 @@ import {
   ReunionesListHoja,
 } from "@/components/PortalCreationDrawers";
 import {
+  ApprovalCard,
   Bubble,
+  ChatMessage,
+  ChatThread,
   DropdownSelect,
   EmptyCard,
   FieldBox,
   FormCard,
   Hoja,
+  HorizontalScrollShadow,
   KpiGrid,
   PillButton,
+  PortalIcon,
   PortalLogo,
   ProgressRing,
   ScalePressable,
@@ -231,7 +235,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               }}
               className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
             >
-              <Ionicons name="share-outline" size={12} color={accent} />
+              <PortalIcon name="share-outline" size={12} color={accent} />
               <Text className="text-[11px] font-semibold text-accent">Compartir copy</Text>
             </ScalePressable>
           </View>
@@ -333,11 +337,11 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               onPress={() => void openResourceUrl(r.url)}
               className="flex-row items-center gap-2 rounded-xl bg-surface px-3 py-2"
             >
-              <Ionicons name="link-outline" size={14} color={accent} />
+              <PortalIcon name="link" size={14} color={accent} />
               <Text className="flex-1 text-[12.5px] font-medium text-accent" numberOfLines={1}>
                 {r.label || r.url}
               </Text>
-              <Ionicons name="open-outline" size={13} color={muted} />
+              <PortalIcon name="open-outline" size={13} color={muted} />
             </ScalePressable>
           ))}
         </View>
@@ -452,62 +456,80 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
       ) : null}
 
       {!studio ? (
-        <View className="rounded-[22px] border border-border bg-surface-secondary p-3.5 gap-3">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-[13px] font-semibold text-foreground">Tu visto bueno</Text>
-            {item.client_verdict && !changing ? (
+        <ApprovalCard
+          media={
+            <Bubble
+              icon="sparkles"
+              color={CHANNEL_META[channels[0] || ""]?.color || accent}
+              size={40}
+            />
+          }
+          title="Tu visto bueno"
+          subtitle={
+            item.client_verdict && !changing
+              ? `Decisión actual: ${verdict?.label || item.client_verdict}`
+              : "Revisa la pieza y aprueba, pide cambios o descártala."
+          }
+          details={[
+            ["Formato", item.format || "Publicación"],
+            ["Canal", channels.map((ch) => CHANNEL_META[ch]?.label || ch).join(", ") || "General"],
+            ...(item.date ? ([["Fecha", formatShortDate(item.date)]] as [string, string][]) : []),
+            ...(item.pillar ? ([["Pilar", item.pillar]] as [string, string][]) : []),
+          ]}
+          status={
+            !changing &&
+            (item.client_verdict === "approved" ||
+              item.client_verdict === "rejected" ||
+              item.client_verdict === "changes")
+              ? item.client_verdict
+              : null
+          }
+          note={
+            item.client_note
+              ? { label: `Nota: «${item.client_note}»`, tone: "warning" }
+              : undefined
+          }
+          approveLabel="Aprobar"
+          rejectLabel="Descartar"
+          isBusy={busy}
+          onApprove={
+            canDecide && (!item.client_verdict || changing)
+              ? () => void decide("approved")
+              : undefined
+          }
+          onReject={
+            canDecide && (!item.client_verdict || changing)
+              ? () => void decide("rejected")
+              : undefined
+          }
+          middle={
+            canDecide && (!item.client_verdict || changing)
+              ? { label: "Pedir cambios", onPress: () => void decide("changes") }
+              : undefined
+          }
+        >
+          {canDecide && (!item.client_verdict || changing) ? (
+            <FieldBox
+              value={note}
+              onChangeText={setNote}
+              placeholder="Comentario opcional si pides ajustes…"
+            />
+          ) : item.client_verdict && !changing ? (
+            <View className="flex-row items-center justify-between">
+              <Text className="text-[12px] text-muted">¿Quieres actualizar tu decisión?</Text>
               <PillButton
                 label="Cambiar"
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 onPress={() => setChanging(true)}
               />
-            ) : null}
-          </View>
-
-          {item.client_note ? (
-            <Text className="text-[12px] text-muted">Nota anterior: «{item.client_note}»</Text>
-          ) : null}
-
-          {canDecide && (!item.client_verdict || changing) ? (
-            <>
-              <FieldBox
-                value={note}
-                onChangeText={setNote}
-                placeholder="Comentario opcional si pides ajustes…"
-              />
-              <View className="flex-row gap-2">
-                <PillButton
-                  label="Aprobar"
-                  icon="checkmark-circle-outline"
-                  variant="primary"
-                  disabled={busy}
-                  className="flex-1"
-                  onPress={() => void decide("approved")}
-                />
-                <PillButton
-                  label="Cambios"
-                  icon="create-outline"
-                  variant="secondary"
-                  disabled={busy}
-                  className="flex-1"
-                  onPress={() => void decide("changes")}
-                />
-              </View>
-              <PillButton
-                label="Descartar esta idea"
-                variant="danger-soft"
-                size="sm"
-                disabled={busy}
-                onPress={() => void decide("rejected")}
-              />
-            </>
+            </View>
           ) : (
             <Text className="text-[12px] text-muted">
-              {verdict ? `Estado actual: ${verdict.label}.` : "El estudio está preparando esta pieza."}
+              El estudio está preparando esta pieza.
             </Text>
           )}
-        </View>
+        </ApprovalCard>
       ) : null}
 
       <View className="gap-2.5 pt-1">
@@ -517,37 +539,21 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         {comments.length === 0 ? (
           <Text className="text-[12px] text-muted">Todavía no hay comentarios en esta pieza.</Text>
         ) : (
-          <View className="gap-2">
+          <ChatThread>
             {comments.map((c) => {
               const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
               return (
-                <View
+                <ChatMessage
                   key={c.id}
-                  style={
-                    mine
-                      ? {
-                          backgroundColor: hexWithAlpha(accent, 0.14),
-                          borderColor: hexWithAlpha(accent, 0.3),
-                        }
-                      : undefined
-                  }
-                  className={`max-w-[88%] rounded-[20px] border px-3.5 py-2.5 ${
-                    mine
-                      ? "self-end rounded-br-md"
-                      : "self-start rounded-bl-md border-border bg-surface-secondary"
-                  }`}
-                >
-                  <View className="flex-row items-center justify-between gap-3">
-                    <Text className="text-[11px] font-semibold text-foreground">
-                      {mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                    </Text>
-                    <Text className="text-[10px] text-muted">{formatAgo(c.created_at)}</Text>
-                  </View>
-                  <Text className="mt-1 text-[13px] leading-[19px] text-foreground">{c.body}</Text>
-                </View>
+                  mine={mine}
+                  author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
+                  time={formatAgo(c.created_at)}
+                  text={c.body}
+                  accentColor={accent}
+                />
               );
             })}
-          </View>
+          </ChatThread>
         )}
 
         <View className="flex-row items-center gap-2 pt-1">
@@ -561,7 +567,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
             />
           </View>
           <PillButton
-            icon="send"
+            icon="paper-plane"
             variant="primary"
             disabled={busy || !comment.trim()}
             onPress={() => void sendComment()}
@@ -661,7 +667,7 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
               Pide una reunión con los horarios que te vienen bien
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={16} color={muted} />
+          <PortalIcon name="chevron-right" size={15} color={muted} />
         </Pressable>
       ) : null}
 
@@ -1020,24 +1026,28 @@ function BuscarHoja(): JSX.Element {
     for (const cm of data.comments) {
       if (match(`${cm.body} ${cm.author || ""}`)) {
         const targetTitle =
-          cm.target === "content"
-            ? data.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
-            : cm.target === "post"
-              ? data.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
-              : cm.target === "task"
-                ? data.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
-                : "Hilo";
+          cm.target === "portal"
+            ? `Chat directo · ${data.client.name}`
+            : cm.target === "content"
+              ? data.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
+              : cm.target === "post"
+                ? data.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
+                : cm.target === "task"
+                  ? data.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
+                  : "Hilo";
         out.push({
           id: `cm-${cm.id}`,
           group: "Conversaciones",
           title: cm.body,
           sub: `${cm.from_studio ? "Schwarck" : cm.author || "Cliente"} en «${targetTitle}»`,
-          icon: "chatbubbles-outline",
+          icon: "comments",
           color: accent,
           at: cm.created_at || "",
           onPress: () => {
             rememberSearch(q);
-            if (cm.target === "content") {
+            if (cm.target === "portal") {
+              openOverlay({ type: "chat" });
+            } else if (cm.target === "content") {
               openOverlay({ type: "pieza", id: cm.target_id });
             } else {
               openOverlay({ type: "hilo", target: cm.target, id: cm.target_id, title: targetTitle });
@@ -1100,7 +1110,7 @@ function BuscarHoja(): JSX.Element {
                     scaleTo={0.96}
                     className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5"
                   >
-                    <Ionicons name="time-outline" size={13} color={muted} />
+                    <PortalIcon name="clock" size={12.5} color={muted} />
                     <Text className="text-[12.5px] font-medium text-foreground">{term}</Text>
                   </ScalePressable>
                 ))}
@@ -1159,7 +1169,7 @@ function BuscarHoja(): JSX.Element {
                   onPress={item.onPress}
                   className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-2"
                 >
-                  <Ionicons name={item.icon} size={14} color={muted} />
+                  <PortalIcon name={item.icon} size={13.5} color={muted} />
                   <Text className="text-[12.5px] font-semibold text-foreground">{item.label}</Text>
                 </ScalePressable>
               ))}
@@ -1188,21 +1198,23 @@ function BuscarHoja(): JSX.Element {
           </View>
 
           {grouped.length > 1 ? (
-            <View className="flex-row flex-wrap gap-1.5">
-              <TagPill
-                label={`Todos · ${hits.length}`}
-                active={effectiveFilter === "todos"}
-                onPress={() => setGroupFilter("todos")}
-              />
-              {grouped.map(([grp, list]) => (
+            <HorizontalScrollShadow surface="surface" size={24}>
+              <View className="flex-row gap-1.5">
                 <TagPill
-                  key={grp}
-                  label={`${grp} · ${list.length}`}
-                  active={effectiveFilter === grp}
-                  onPress={() => setGroupFilter(grp)}
+                  label={`Todos · ${hits.length}`}
+                  active={effectiveFilter === "todos"}
+                  onPress={() => setGroupFilter("todos")}
                 />
-              ))}
-            </View>
+                {grouped.map(([grp, list]) => (
+                  <TagPill
+                    key={grp}
+                    label={`${grp} · ${list.length}`}
+                    active={effectiveFilter === grp}
+                    onPress={() => setGroupFilter(grp)}
+                  />
+                ))}
+              </View>
+            </HorizontalScrollShadow>
           ) : null}
 
           <View className="gap-3.5">
@@ -1230,7 +1242,7 @@ function BuscarHoja(): JSX.Element {
                         <MarkedText text={h.sub} words={words} highlightBg={highlightBg} />
                       </Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={16} color={muted} />
+                    <PortalIcon name="chevron-right" size={14} color={muted} />
                   </ScalePressable>
                 ))}
                 {list.length > 8 ? (
@@ -1455,7 +1467,7 @@ function RevisarHoja(): JSX.Element {
                       scaleTo={0.96}
                       className="flex-row items-center gap-1"
                     >
-                      <Ionicons name="open-outline" size={12} color={accent} />
+                      <PortalIcon name="open-outline" size={12} color={accent} />
                       <Text className="text-[11.5px] font-semibold text-accent">Abrir enlace</Text>
                     </ScalePressable>
                   ) : null}
@@ -1657,41 +1669,360 @@ function HiloHoja({
     >
       {comments.length === 0 ? (
         <EmptyCard
-          icon="chatbubbles-outline"
+          icon="comments"
           title="Empieza la conversación"
           description="Lo que escribas aquí le llegará al equipo enseguida."
         />
       ) : (
-        <View className="gap-2.5">
+        <ChatThread>
           {comments.map((c) => {
             const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
             return (
-              <View
+              <ChatMessage
                 key={c.id}
-                style={
-                  mine
-                    ? {
-                        backgroundColor: hexWithAlpha(accent, 0.14),
-                        borderColor: hexWithAlpha(accent, 0.3),
-                      }
-                    : undefined
-                }
-                className={`max-w-[88%] rounded-[20px] border px-3.5 py-2.5 ${
-                  mine
-                    ? "self-end rounded-br-md"
-                    : "self-start rounded-bl-md border-border bg-surface-secondary"
-                }`}
-              >
-                <View className="flex-row items-center justify-between gap-3">
-                  <Text className="text-[11.5px] font-semibold text-foreground">
-                    {mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                  </Text>
-                  <Text className="text-[10.5px] text-muted">{formatAgo(c.created_at)}</Text>
-                </View>
-                <Text className="mt-1 text-[13.5px] leading-5 text-foreground">{c.body}</Text>
+                mine={mine}
+                author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
+                time={formatAgo(c.created_at)}
+                text={c.body}
+                accentColor={accent}
+              />
+            );
+          })}
+        </ChatThread>
+      )}
+    </Hoja>
+  );
+}
+
+const CHAT_QUICK_PROMPTS_CLIENT = [
+  "¿Cómo vamos esta semana?",
+  "Ya revisé el calendario",
+  "¿Podemos agendar una llamada?",
+  "Te comparto un detalle nuevo",
+];
+
+const CHAT_QUICK_PROMPTS_STUDIO = [
+  "Subimos piezas nuevas para tu visto bueno",
+  "Ya quedó listo el avance de hoy",
+  "¿Confirmamos la reunión de esta semana?",
+];
+
+/** Centro unificado de Chat del portal (HeroUI Pro ChatMessage/ChatThread + hilos activos). */
+function ChatHoja({
+  initialTarget,
+  initialTargetId,
+}: {
+  initialTarget?: string;
+  initialTargetId?: string;
+}): JSX.Element {
+  const { data, studio, closeOverlay, openOverlay, addComment } = usePortal();
+  const { toast } = useToast();
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+
+  const clientId = data?.client.id || "portal";
+  const [view, setView] = useState<"chat" | "threads">("chat");
+  const [activeKey, setActiveKey] = useState<string>(
+    initialTarget && initialTargetId ? `${initialTarget}:${initialTargetId}` : `portal:${clientId}`,
+  );
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const threads = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        target: string;
+        targetId: string;
+        title: string;
+        subtitle: string;
+        icon: IoniconName;
+        color: string;
+        count: number;
+        lastAt: string;
+        lastBody: string;
+      }
+    >();
+
+    const directKey = `portal:${clientId}`;
+    const directComments = (data?.comments ?? []).filter(
+      (c) => c.target === "portal" && c.target_id === clientId,
+    );
+    const lastDirect = directComments[directComments.length - 1];
+    map.set(directKey, {
+      key: directKey,
+      target: "portal",
+      targetId: clientId,
+      title: studio ? `Directo · ${data?.client.name || "Cliente"}` : "Equipo Schwarck",
+      subtitle: "Canal directo del portal",
+      icon: "comments",
+      color: data?.client.accent || accent,
+      count: directComments.length,
+      lastAt: lastDirect?.created_at || "",
+      lastBody: lastDirect?.body || "Inicia una conversación directa",
+    });
+
+    for (const c of data?.comments ?? []) {
+      if (c.target === "portal" && c.target_id === clientId) continue;
+      const key = `${c.target}:${c.target_id}`;
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+        if (c.created_at >= prev.lastAt) {
+          prev.lastAt = c.created_at;
+          prev.lastBody = c.body;
+        }
+        continue;
+      }
+      const meta =
+        c.target === "content"
+          ? {
+              title: data?.content.find((x) => x.id === c.target_id)?.title || "Publicación",
+              subtitle: "Publicación de Marketing",
+              icon: "sparkles" as IoniconName,
+              color: "#00b8d4",
+            }
+          : c.target === "task"
+            ? {
+                title: data?.tasks.find((x) => x.id === c.target_id)?.title || "Petición",
+                subtitle: "Petición",
+                icon: "tray" as IoniconName,
+                color: "#ff9800",
+              }
+            : {
+                title: data?.posts.find((x) => x.id === c.target_id)?.title || "Anuncio",
+                subtitle: "Cronología",
+                icon: "megaphone" as IoniconName,
+                color: "#9c27b0",
+              };
+      map.set(key, {
+        key,
+        target: c.target,
+        targetId: c.target_id,
+        ...meta,
+        count: 1,
+        lastAt: c.created_at,
+        lastBody: c.body,
+      });
+    }
+
+    const list = Array.from(map.values());
+    const direct = list.shift();
+    list.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+    return direct ? [direct, ...list] : list;
+  }, [data, clientId, studio, accent]);
+
+  const activeThread = threads.find((t) => t.key === activeKey) ?? threads[0];
+  const messages = useMemo(() => {
+    if (!activeThread) return [];
+    return (data?.comments ?? [])
+      .filter((c) => c.target === activeThread.target && c.target_id === activeThread.targetId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  }, [data?.comments, activeThread]);
+
+  async function sendMessage(override?: string): Promise<void> {
+    const body = (override ?? draft).trim();
+    if (!body || !activeThread) return;
+    setBusy(true);
+    try {
+      await addComment(activeThread.target, activeThread.targetId, body);
+      if (!override) setDraft("");
+    } catch (e) {
+      toast.show({
+        label: e instanceof Error ? e.message : "No se pudo enviar el mensaje",
+        variant: "danger",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const quickPrompts = studio ? CHAT_QUICK_PROMPTS_STUDIO : CHAT_QUICK_PROMPTS_CLIENT;
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow={activeThread?.subtitle || "Mensajería del portal"}
+      title={view === "threads" ? "Hilos del proyecto" : activeThread?.title || "Chat"}
+      subtitle={
+        view === "threads"
+          ? `${threads.length} ${threads.length === 1 ? "conversación" : "conversaciones"}`
+          : `${messages.length} ${messages.length === 1 ? "mensaje" : "mensajes"} · en tiempo real`
+      }
+      footer={
+        view === "chat" ? (
+          <View className="w-full flex-row items-center gap-2">
+            {!studio ? (
+              <PillButton
+                icon="paperclip"
+                variant="secondary"
+                size="sm"
+                onPress={() => openOverlay({ type: "enviar", taskId: null })}
+              />
+            ) : null}
+            <View className="flex-1">
+              <FieldBox
+                value={draft}
+                onChangeText={setDraft}
+                placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
+                returnKeyType="send"
+                onSubmitEditing={() => void sendMessage()}
+              />
+            </View>
+            <PillButton
+              icon="paper-plane"
+              disabled={busy || !draft.trim()}
+              onPress={() => void sendMessage()}
+            />
+          </View>
+        ) : undefined
+      }
+    >
+      {/* Selector de vista Directo / Hilos */}
+      {threads.length > 1 ? (
+        <Segment
+          items={[
+            { id: "chat", label: "Conversación" },
+            { id: "threads", label: `Hilos (${threads.length})` },
+          ]}
+          value={view}
+          onChange={(v) => setView(v as "chat" | "threads")}
+        />
+      ) : null}
+
+      {view === "threads" ? (
+        <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+          {threads.map((t, idx) => {
+            const isCurrent = t.key === activeThread?.key;
+            return (
+              <View key={t.key}>
+                {idx > 0 ? <Separator className="mx-3.5" /> : null}
+                <ListGroup.Item
+                  onPress={() => {
+                    setActiveKey(t.key);
+                    setView("chat");
+                  }}
+                >
+                  <ListGroup.ItemPrefix>
+                    <Bubble icon={t.icon} color={t.color} size={36} />
+                  </ListGroup.ItemPrefix>
+                  <ListGroup.ItemContent>
+                    <View className="flex-row items-center justify-between gap-2">
+                      <ListGroup.ItemTitle className="flex-1 text-[13.5px]" numberOfLines={1}>
+                        {t.title}
+                      </ListGroup.ItemTitle>
+                      {t.lastAt ? (
+                        <Text className="text-[10.5px] text-muted">{formatAgo(t.lastAt)}</Text>
+                      ) : null}
+                    </View>
+                    <ListGroup.ItemDescription className="text-[12px]" numberOfLines={1}>
+                      {t.lastBody}
+                    </ListGroup.ItemDescription>
+                  </ListGroup.ItemContent>
+                  <ListGroup.ItemSuffix>
+                    {isCurrent ? (
+                      <Chip size="sm" variant="soft" color="accent">
+                        <Chip.Label className="text-[10px] font-bold">Activo</Chip.Label>
+                      </Chip>
+                    ) : t.count > 0 ? (
+                      <Chip size="sm" variant="soft" color="default">
+                        <Chip.Label className="text-[10px] font-bold">{t.count}</Chip.Label>
+                      </Chip>
+                    ) : (
+                      <PortalIcon name="chevron-right" size={14} color={muted} />
+                    )}
+                  </ListGroup.ItemSuffix>
+                </ListGroup.Item>
               </View>
             );
           })}
+        </ListGroup>
+      ) : (
+        <View className="gap-3.5">
+          {/* Selector horizontal rápido de hilos si hay más de uno */}
+          {threads.length > 1 ? (
+            <HorizontalScrollShadow surface="surface" size={24}>
+              <View className="flex-row gap-1.5">
+                {threads.map((t) => (
+                  <TagPill
+                    key={t.key}
+                    label={t.target === "portal" ? "Directo" : t.title.slice(0, 22)}
+                    active={t.key === activeThread?.key}
+                    onPress={() => setActiveKey(t.key)}
+                  />
+                ))}
+              </View>
+            </HorizontalScrollShadow>
+          ) : null}
+
+          {/* Acceso directo a la pieza cuando el hilo es de Marketing */}
+          {activeThread && activeThread.target === "content" ? (
+            <ScalePressable
+              onPress={() => openOverlay({ type: "pieza", id: activeThread.targetId })}
+              scaleTo={0.98}
+              className="flex-row items-center justify-between gap-2 rounded-2xl border border-border bg-surface-secondary px-3 py-2"
+            >
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <PortalIcon name="sparkles" size={14} color={accent} />
+                <Text className="flex-1 text-[12px] font-semibold text-foreground" numberOfLines={1}>
+                  Ver ficha completa de «{activeThread.title}»
+                </Text>
+              </View>
+              <PortalIcon name="chevron-right" size={14} color={muted} />
+            </ScalePressable>
+          ) : null}
+
+          {messages.length === 0 ? (
+            <EmptyCard
+              icon="comments"
+              title="Empieza la conversación"
+              description={
+                studio
+                  ? `Escribe directo a ${data?.client.name || "tu cliente"}. Todo queda guardado en el portal.`
+                  : "Habla directo con el equipo de Schwarck. Te responderemos aquí mismo."
+              }
+            />
+          ) : (
+            <ChatThread>
+              {messages.map((c) => {
+                const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+                return (
+                  <ChatMessage
+                    key={c.id}
+                    mine={mine}
+                    author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : data?.client.name || "Cliente")}
+                    time={formatAgo(c.created_at)}
+                    text={c.body}
+                    accentColor={accent}
+                  />
+                );
+              })}
+            </ChatThread>
+          )}
+
+          {/* Respuestas rápidas */}
+          <View className="gap-1.5 pt-1">
+            <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Mensajes rápidos
+            </Text>
+            <HorizontalScrollShadow surface="surface" size={24}>
+              <View className="flex-row gap-1.5">
+                {quickPrompts.map((prompt) => (
+                  <ScalePressable
+                    key={prompt}
+                    disabled={busy}
+                    onPress={() => void sendMessage(prompt)}
+                    scaleTo={0.96}
+                    className="rounded-full border border-border bg-surface-secondary px-3 py-1.5"
+                  >
+                    <Text className="text-[12px] font-medium text-foreground">{prompt}</Text>
+                  </ScalePressable>
+                ))}
+              </View>
+            </HorizontalScrollShadow>
+          </View>
         </View>
       )}
     </Hoja>
@@ -1767,9 +2098,9 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
         <View className="flex-row items-center justify-center gap-3">
           {[1, 2, 3, 4, 5].map((n) => (
             <ScalePressable key={n} onPress={() => setScore(n)} scaleTo={0.93} className="p-1">
-              <Ionicons
-                name={n <= score ? "star" : "star-outline"}
-                size={36}
+              <PortalIcon
+                name={n <= score ? "star-fill" : "star"}
+                size={34}
                 color={n <= score ? "#ffca28" : "#8e8e93"}
               />
             </ScalePressable>
@@ -1852,50 +2183,46 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
         </>
       }
     >
-      <View className="flex-row flex-wrap items-center gap-2">
-        <Tone label={stMeta.label} tone={stMeta.tone} />
-        {doc.due_date && pending > 0 ? (
-          <Tone
-            label={due.text}
-            tone={due.tone === "late" ? "danger" : due.tone === "soon" ? "warning" : "default"}
-          />
-        ) : null}
-      </View>
-
-      {doc.type === "invoice" && total > 0 ? (
-        <View className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-[12px] font-semibold text-foreground">Progreso de pago</Text>
-            <Text className="text-[12px] font-bold text-success">{paidPct}%</Text>
-          </View>
-          <View className="h-2.5 overflow-hidden rounded-full bg-default">
-            <View
-              style={{ width: `${paidPct}%` }}
-              className={`h-full rounded-full ${paidPct >= 100 ? "bg-success" : "bg-accent"}`}
-            />
-          </View>
-        </View>
-      ) : null}
-
-      <KpiGrid
-        items={[
-          { label: "Total", value: formatMoney(total, doc.currency || "USD") },
-          {
-            label: "Pagado",
-            value: formatMoney(paid, doc.currency || "USD"),
-            tone: paid > 0 ? "success" : "default",
-          },
-          {
-            label: "Pendiente",
-            value: formatMoney(pending, doc.currency || "USD"),
-            tone: pending > 0 ? "warning" : "success",
-          },
-          {
-            label: "Vencimiento",
-            value: doc.due_date ? formatShortDate(doc.due_date) : "Sin fecha",
-          },
+      <ApprovalCard
+        media={<Bubble icon="file-text" color={typeMeta.color} size={42} />}
+        title={doc.title || `${typeMeta.label} ${doc.number || ""}`}
+        subtitle={`${typeMeta.label}${doc.number ? ` · ${doc.number}` : ""}`}
+        status={doc.status === "paid" || doc.status === "accepted" ? "approved" : null}
+        details={[
+          ["Estado", stMeta.label],
+          ["Emisión", doc.issue_date ? formatShortDate(doc.issue_date) : "—"],
+          ["Vencimiento", doc.due_date ? formatShortDate(doc.due_date) : "Sin fecha"],
+          ["Moneda", doc.currency || "USD"],
         ]}
-      />
+        lines={[
+          ["Subtotal / Total", formatMoney(total, doc.currency || "USD")],
+          ["Pagado", formatMoney(paid, doc.currency || "USD")],
+        ]}
+        total={["Saldo pendiente", formatMoney(pending, doc.currency || "USD")]}
+        note={
+          doc.due_date && pending > 0
+            ? {
+                label: due.text,
+                tone: due.tone === "late" ? "danger" : due.tone === "soon" ? "warning" : "default",
+              }
+            : undefined
+        }
+      >
+        {doc.type === "invoice" && total > 0 ? (
+          <View className="gap-1.5 rounded-2xl bg-surface-secondary p-3">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-[12px] font-semibold text-foreground">Progreso de pago</Text>
+              <Text className="text-[12px] font-bold text-success">{paidPct}%</Text>
+            </View>
+            <View className="h-2 overflow-hidden rounded-full bg-default">
+              <View
+                style={{ width: `${paidPct}%` }}
+                className={`h-full rounded-full ${paidPct >= 100 ? "bg-success" : "bg-accent"}`}
+              />
+            </View>
+          </View>
+        ) : null}
+      </ApprovalCard>
     </Hoja>
   );
 }
@@ -2011,7 +2338,7 @@ function MetricasHoja(): JSX.Element {
             onPress={() => pickPeriod(shiftMonthYm(month, -1), channel)}
             className="h-9 w-9 items-center justify-center rounded-full bg-surface-secondary"
           >
-            <Ionicons name="chevron-back" size={16} color={fg} />
+            <PortalIcon name="chevron-left" size={15} color={fg} />
           </ScalePressable>
           <View className="items-center">
             <Text className="text-[14px] font-bold capitalize text-foreground">
@@ -2023,7 +2350,7 @@ function MetricasHoja(): JSX.Element {
             onPress={() => pickPeriod(shiftMonthYm(month, 1), channel)}
             className="h-9 w-9 items-center justify-center rounded-full bg-surface-secondary"
           >
-            <Ionicons name="chevron-forward" size={16} color={fg} />
+            <PortalIcon name="chevron-right" size={15} color={fg} />
           </ScalePressable>
         </View>
 
@@ -2243,7 +2570,7 @@ function PersonalizarInicioHoja(): JSX.Element {
                 key={s.id}
                 className="flex-row items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2"
               >
-                <Ionicons name={s.icon} size={15} color={s.color} />
+                <PortalIcon name={s.icon} size={14.5} color={s.color} />
                 <Text className="flex-1 text-[12.5px] font-semibold text-foreground">{s.label}</Text>
                 <ScalePressable
                   disabled={idx === 0}
@@ -2252,7 +2579,7 @@ function PersonalizarInicioHoja(): JSX.Element {
                     idx === 0 ? "opacity-30" : ""
                   }`}
                 >
-                  <Ionicons name="arrow-up" size={13} color={fg} />
+                  <PortalIcon name="arrow-up" size={12.5} color={fg} />
                 </ScalePressable>
                 <ScalePressable
                   disabled={idx === activeShortcutDefs.length - 1}
@@ -2261,7 +2588,7 @@ function PersonalizarInicioHoja(): JSX.Element {
                     idx === activeShortcutDefs.length - 1 ? "opacity-30" : ""
                   }`}
                 >
-                  <Ionicons name="arrow-down" size={13} color={fg} />
+                  <PortalIcon name="arrow-down" size={12.5} color={fg} />
                 </ScalePressable>
               </View>
             ))}
@@ -2296,7 +2623,7 @@ function PersonalizarInicioHoja(): JSX.Element {
                   idx === 0 ? "opacity-30" : ""
                 }`}
               >
-                <Ionicons name="arrow-up" size={14} color={fg} />
+                <PortalIcon name="arrow-up" size={13.5} color={fg} />
               </ScalePressable>
               <ScalePressable
                 disabled={idx === activeDefs.length - 1}
@@ -2306,14 +2633,14 @@ function PersonalizarInicioHoja(): JSX.Element {
                   idx === activeDefs.length - 1 ? "opacity-30" : ""
                 }`}
               >
-                <Ionicons name="arrow-down" size={14} color={fg} />
+                <PortalIcon name="arrow-down" size={13.5} color={fg} />
               </ScalePressable>
               <ScalePressable
                 onPress={() => removeWidget(w.id)}
                 scaleTo={0.95}
                 className="h-8 w-8 items-center justify-center rounded-full bg-danger/15"
               >
-                <Ionicons name="close" size={15} color="#ff3b30" />
+                <PortalIcon name="xmark" size={13.5} color="#ff3b30" />
               </ScalePressable>
             </View>
           </View>
@@ -2339,7 +2666,7 @@ function PersonalizarInicioHoja(): JSX.Element {
                   {w.description}
                 </Text>
               </View>
-              <Ionicons name="add-circle" size={22} color={accent} />
+              <PortalIcon name="circle-plus-fill" size={20} color={accent} />
             </ScalePressable>
           ))}
         </View>
@@ -2477,7 +2804,7 @@ function ProyectoHoja(): JSX.Element {
                           }`}
                         >
                           {s.done ? (
-                            <Ionicons name="checkmark" size={14} color="#ffffff" />
+                            <PortalIcon name="check" size={13} color="#ffffff" />
                           ) : isCurrent ? (
                             <View
                               style={{ backgroundColor: accent }}
@@ -2595,7 +2922,7 @@ function ProyectoHoja(): JSX.Element {
                           {meta.label} · {formatAgo(m.occurred_at)}
                         </Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={14} color={muted} />
+                      <PortalIcon name="chevron-right" size={13} color={muted} />
                     </ScalePressable>
                   );
                 })}
@@ -2790,7 +3117,7 @@ function InformeHoja(): JSX.Element {
           onPress={() => setMonth((m) => shiftMonthYm(m, -1))}
           className="h-9 w-9 items-center justify-center rounded-full bg-surface"
         >
-          <Ionicons name="chevron-back" size={16} color={fg} />
+          <PortalIcon name="chevron-left" size={15} color={fg} />
         </ScalePressable>
         <View className="flex-row items-center gap-2.5">
           <PortalLogo client={data?.client} size={26} />
@@ -2813,7 +3140,7 @@ function InformeHoja(): JSX.Element {
             month >= maxYm ? "opacity-30" : ""
           }`}
         >
-          <Ionicons name="chevron-forward" size={16} color={fg} />
+          <PortalIcon name="chevron-right" size={15} color={fg} />
         </ScalePressable>
       </View>
 
@@ -2914,7 +3241,7 @@ function InformeHoja(): JSX.Element {
               <View className="gap-1.5 rounded-2xl bg-surface-secondary p-3">
                 {workDone.slice(0, 6).map((w) => (
                   <View key={w.id} className="flex-row items-center gap-2">
-                    <Ionicons name="checkmark-circle" size={14} color="#34c759" />
+                    <PortalIcon name="circle-check-fill" size={14} color="#34c759" />
                     <Text className="flex-1 text-[12.5px] text-foreground" numberOfLines={1}>
                       {w.title}
                     </Text>
@@ -2963,7 +3290,7 @@ function InformeHoja(): JSX.Element {
                       <Text className="text-[11px] text-muted">
                         {[c.format, formatShortDate(c.date)].filter(Boolean).join(" · ")}
                       </Text>
-                      <Ionicons name="chevron-forward" size={13} color={muted} />
+                      <PortalIcon name="chevron-right" size={13} color={muted} />
                     </ScalePressable>
                   );
                 })}
@@ -2986,7 +3313,7 @@ function InformeHoja(): JSX.Element {
                     scaleTo={0.98}
                     className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
                   >
-                    <Ionicons name="trophy-outline" size={15} color="#9c27b0" />
+                    <PortalIcon name="cup" size={14} color="#9c27b0" />
                     <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={1}>
                       {m.title}
                     </Text>
@@ -3002,7 +3329,7 @@ function InformeHoja(): JSX.Element {
                     scaleTo={0.98}
                     className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
                   >
-                    <Ionicons name="videocam-outline" size={15} color="#34c759" />
+                    <PortalIcon name="video" size={14} color="#34c759" />
                     <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={1}>
                       {mt.topic}
                     </Text>
@@ -3051,6 +3378,9 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "buscar") return <BuscarHoja />;
   if (overlay.type === "novedades") return <NovedadesHoja />;
   if (overlay.type === "revisar") return <RevisarHoja />;
+  if (overlay.type === "chat") {
+    return <ChatHoja initialTarget={overlay.target} initialTargetId={overlay.targetId} />;
+  }
   if (overlay.type === "hilo") {
     return <HiloHoja target={overlay.target} id={overlay.id} title={overlay.title} />;
   }
@@ -3141,7 +3471,7 @@ export function PortalOverlays(): JSX.Element | null {
                 {entry.alerts ? (
                   <Tone label={`${entry.alerts} pend.`} tone="warning" />
                 ) : active ? (
-                  <Ionicons name="checkmark-circle" size={20} color={accent} />
+                  <PortalIcon name="circle-check-fill" size={19} color={accent} />
                 ) : (
                   <Tone label="Al día" tone="success" />
                 )}
@@ -3254,7 +3584,7 @@ export function PortalOverlays(): JSX.Element | null {
                 <Text className="text-[14px] font-semibold text-foreground">{row.title}</Text>
                 <Text className="text-[11.5px] text-muted">{row.sub}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={muted} />
+              <PortalIcon name="chevron-right" size={15} color={muted} />
             </ScalePressable>
           ))}
 
@@ -3397,7 +3727,7 @@ export function PortalOverlays(): JSX.Element | null {
                 <Text className="text-[14px] font-semibold text-foreground">{o.label}</Text>
                 <Text className="text-[11.5px] text-muted">{o.sub}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={muted} />
+              <PortalIcon name="chevron-right" size={15} color={muted} />
             </ScalePressable>
           ))}
         </View>

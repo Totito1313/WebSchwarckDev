@@ -1,10 +1,9 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
+import { useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   CollapsibleSection,
@@ -13,6 +12,7 @@ import {
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   PrioritySlider,
   ScalePressable,
   SearchBar,
@@ -49,7 +49,7 @@ function phaseOf(
 }
 
 export default function PeticionesScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("peticiones");
+  const { topPadding, scrollRef } = useHideOnScroll("peticiones");
   const {
     data,
     refreshing,
@@ -119,28 +119,25 @@ export default function PeticionesScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Peticiones" headerHidden={headerHidden} />
-
-      <ScrollView
-        ref={scrollRef}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={{
-          paddingHorizontal: 14,
-          paddingTop: topPadding + 4,
-          paddingBottom: 118,
-          gap: 14,
-        }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void refresh()}
-            tintColor={accent}
-            progressViewOffset={topPadding}
-          />
-        }
-      >
+      <ScrollShadow size={42} className="flex-1">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: topPadding + 4,
+            paddingBottom: 118,
+            gap: 14,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              tintColor={accent}
+              progressViewOffset={topPadding}
+            />
+          }
+        >
         <PageHeader
           title="Peticiones"
           description={
@@ -389,7 +386,7 @@ export default function PeticionesScreen(): JSX.Element {
                               className="min-w-0 flex-1 flex-row items-center gap-1.5"
                             >
                               {s.url ? (
-                                <Ionicons name="open-outline" size={13} color={accent} />
+                                <PortalIcon name="open-outline" size={12.5} color={accent} />
                               ) : null}
                               <Text
                                 className={`flex-1 text-[12.5px] ${
@@ -426,7 +423,7 @@ export default function PeticionesScreen(): JSX.Element {
                         scaleTo={0.96}
                         className="flex-row items-center gap-1 py-1"
                       >
-                        <Ionicons name="chatbubble-outline" size={14} color={accent} />
+                        <PortalIcon name="comment" size={13.5} color={accent} />
                         <Text className="text-[12.5px] font-semibold text-accent">
                           {commentCount ? `${commentCount} comentarios` : "Comentar"}
                         </Text>
@@ -508,7 +505,7 @@ export default function PeticionesScreen(): JSX.Element {
                       scaleTo={0.95}
                       className="p-2"
                     >
-                      <Ionicons name="open-outline" size={17} color={accent} />
+                      <PortalIcon name="open-outline" size={16} color={accent} />
                     </ScalePressable>
                   ) : null}
                   {s.seen_at ? (
@@ -539,7 +536,7 @@ export default function PeticionesScreen(): JSX.Element {
                       scaleTo={0.95}
                       className="p-2"
                     >
-                      <Ionicons name="trash-outline" size={16} color={muted} />
+                      <PortalIcon name="trash-bin" size={15} color={muted} />
                     </ScalePressable>
                   )}
                 </View>
@@ -547,7 +544,8 @@ export default function PeticionesScreen(): JSX.Element {
             </View>
           </Widget>
         ) : null}
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </View>
   );
 }

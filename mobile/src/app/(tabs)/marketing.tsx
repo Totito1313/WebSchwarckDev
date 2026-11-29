@@ -1,20 +1,21 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
-import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
+import { useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   DonutChartSvg,
   EmptyCard,
+  HorizontalScrollShadow,
   KpiGrid,
   MiniBarChart,
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   ScalePressable,
   SearchBar,
   Segment,
@@ -106,7 +107,7 @@ const NEXT_LEAD_STAGE: Record<string, { next: string; label: string }> = {
 };
 
 export default function MarketingScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("marketing");
+  const { topPadding, scrollRef } = useHideOnScroll("marketing");
   const { data, refreshing, offline, refresh, studio, openOverlay, saveLead } = usePortal();
   const { toast } = useToast();
 
@@ -256,28 +257,25 @@ export default function MarketingScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Marketing" headerHidden={headerHidden} />
-
-      <ScrollView
-        ref={scrollRef}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={{
-          paddingHorizontal: 14,
-          paddingTop: topPadding + 4,
-          paddingBottom: 118,
-          gap: 14,
-        }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void refresh()}
-            tintColor={accent}
-            progressViewOffset={topPadding}
-          />
-        }
-      >
+      <ScrollShadow size={42} className="flex-1">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: topPadding + 4,
+            paddingBottom: 118,
+            gap: 14,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              tintColor={accent}
+              progressViewOffset={topPadding}
+            />
+          }
+        >
         <PageHeader
           title="Marketing"
           description="Calendario de publicaciones, resultados y embudo de leads."
@@ -357,12 +355,12 @@ export default function MarketingScreen(): JSX.Element {
                 </View>
                 <View className="flex-row items-center gap-1 rounded-full bg-accent px-3 py-1.5">
                   <Text className="text-[11.5px] font-bold text-accent-foreground">Revisar</Text>
-                  <Ionicons name="arrow-forward" size={12} color="#050a0e" />
+                  <PortalIcon name="arrow-right" size={12} color="#050a0e" />
                 </View>
               </ScalePressable>
             ) : null}
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <HorizontalScrollShadow surface="background" size={24}>
               <View className="flex-row gap-1.5">
                 <TagPill
                   label={`Todas · ${rawContent.length}`}
@@ -392,7 +390,7 @@ export default function MarketingScreen(): JSX.Element {
                   );
                 })}
               </View>
-            </ScrollView>
+            </HorizontalScrollShadow>
 
             <Widget
               title={calTitle}
@@ -403,7 +401,7 @@ export default function MarketingScreen(): JSX.Element {
                     scaleTo={0.95}
                     className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                   >
-                    <Ionicons name="chevron-back" size={16} color={fg} />
+                    <PortalIcon name="chevron-left" size={15} color={fg} />
                   </ScalePressable>
                   <ScalePressable
                     onPress={() => setAnchor(todayIso())}
@@ -417,7 +415,7 @@ export default function MarketingScreen(): JSX.Element {
                     scaleTo={0.95}
                     className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                   >
-                    <Ionicons name="chevron-forward" size={16} color={fg} />
+                    <PortalIcon name="chevron-right" size={15} color={fg} />
                   </ScalePressable>
                 </View>
               }
@@ -803,7 +801,7 @@ export default function MarketingScreen(): JSX.Element {
                             safeMetricIdx >= metrics.length - 1 ? "opacity-35" : ""
                           }`}
                         >
-                          <Ionicons name="chevron-back" size={15} color={fg} />
+                          <PortalIcon name="chevron-left" size={14} color={fg} />
                         </ScalePressable>
                         <ScalePressable
                           disabled={safeMetricIdx <= 0}
@@ -813,7 +811,7 @@ export default function MarketingScreen(): JSX.Element {
                             safeMetricIdx <= 0 ? "opacity-35" : ""
                           }`}
                         >
-                          <Ionicons name="chevron-forward" size={15} color={fg} />
+                          <PortalIcon name="chevron-right" size={14} color={fg} />
                         </ScalePressable>
                       </View>
                     ) : undefined
@@ -1105,7 +1103,7 @@ export default function MarketingScreen(): JSX.Element {
                                 active ? "" : "border-transparent bg-surface-secondary"
                               }`}
                             >
-                              <Ionicons
+                              <PortalIcon
                                 name={sourceIcon(src)}
                                 size={12}
                                 color={active ? chCol : CHANNEL_META[src]?.color || muted}
@@ -1222,13 +1220,13 @@ export default function MarketingScreen(): JSX.Element {
                                 scaleTo={0.96}
                                 className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
                               >
-                                <Ionicons
+                                <PortalIcon
                                   name={
                                     contactAct.kind === "whatsapp"
                                       ? "logo-whatsapp"
                                       : contactAct.kind === "instagram"
                                         ? "logo-instagram"
-                                        : "mail-outline"
+                                        : "envelope"
                                   }
                                   size={12}
                                   color={
@@ -1274,7 +1272,7 @@ export default function MarketingScreen(): JSX.Element {
                                 <Text className="text-[11px] font-semibold text-accent">
                                   Pasar a {nextStep.label}
                                 </Text>
-                                <Ionicons name="arrow-forward" size={11} color={accent} />
+                                <PortalIcon name="arrow-right" size={11} color={accent} />
                               </ScalePressable>
                             ) : null}
                           </View>
@@ -1287,7 +1285,8 @@ export default function MarketingScreen(): JSX.Element {
             )}
           </Animated.View>
         ) : null}
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </View>
   );
 }

@@ -43,6 +43,7 @@ const DOCK_LABELS_KEY = "schwarck:mobile:dock-labels";
 
 export const DEFAULT_CLIENT_WIDGETS = [
   "valoracion",
+  "chat",
   "informe",
   "resumen",
   "hoy",
@@ -59,6 +60,7 @@ export const DEFAULT_CLIENT_WIDGETS = [
 
 export const DEFAULT_STUDIO_WIDGETS = [
   "atencion",
+  "chat",
   "resumen",
   "crear",
   "trabajo",
@@ -68,7 +70,7 @@ export const DEFAULT_STUDIO_WIDGETS = [
   "accesos",
 ];
 
-export const DEFAULT_SHORTCUTS = ["proyecto", "recursos", "reuniones", "informe"];
+export const DEFAULT_SHORTCUTS = ["chat", "proyecto", "recursos", "reuniones", "informe"];
 
 const CORE_TABLES: [keyof PortalDataset, string, boolean][] = [
   ["posts", "occurred_at", false],

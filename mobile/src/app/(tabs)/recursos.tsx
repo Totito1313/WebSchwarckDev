@@ -1,16 +1,17 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, Share, Text, View } from "react-native";
 
-import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
+import { useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   EmptyCard,
+  HorizontalScrollShadow,
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   ScalePressable,
   SearchBar,
   TagPill,
@@ -46,7 +47,7 @@ function docIcon(type?: string): IoniconName {
 }
 
 export default function RecursosScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("recursos");
+  const { topPadding, scrollRef } = useHideOnScroll("recursos");
   const { data, refreshing, offline, refresh, studio, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
@@ -111,28 +112,25 @@ export default function RecursosScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Recursos" headerHidden={headerHidden} />
-
-      <ScrollView
-        ref={scrollRef}
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={{
-          paddingHorizontal: 14,
-          paddingTop: topPadding + 4,
-          paddingBottom: 118,
-          gap: 16,
-        }}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void refresh()}
-            tintColor={accent}
-            progressViewOffset={topPadding}
-          />
-        }
-      >
+      <ScrollShadow size={42} className="flex-1">
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: topPadding + 4,
+            paddingBottom: 118,
+            gap: 16,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              tintColor={accent}
+              progressViewOffset={topPadding}
+            />
+          }
+        >
         <PageHeader
           title="Recursos"
           description="Guías, manuales, fotos, vídeos, enlaces y tus documentos."
@@ -203,7 +201,7 @@ export default function RecursosScreen(): JSX.Element {
           />
 
           {categories.length > 0 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <HorizontalScrollShadow surface="background" size={24}>
               <View className="flex-row gap-1.5">
                 <TagPill
                   label={`Todas · ${allResources.length}`}
@@ -219,11 +217,11 @@ export default function RecursosScreen(): JSX.Element {
                   />
                 ))}
               </View>
-            </ScrollView>
+            </HorizontalScrollShadow>
           ) : null}
 
           {kinds.length > 1 ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <HorizontalScrollShadow surface="background" size={24}>
               <View className="flex-row gap-1.5">
                 <TagPill
                   label="Todos los tipos"
@@ -239,7 +237,7 @@ export default function RecursosScreen(): JSX.Element {
                   />
                 ))}
               </View>
-            </ScrollView>
+            </HorizontalScrollShadow>
           ) : null}
         </View>
 
@@ -288,7 +286,7 @@ export default function RecursosScreen(): JSX.Element {
                       style={{ backgroundColor: hexWithAlpha(meta.color, 0.15) }}
                       className="h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
                     >
-                      <Ionicons name={resourceIcon(r.kind)} size={22} color={meta.color} />
+                      <PortalIcon name={resourceIcon(r.kind)} size={20} color={meta.color} />
                     </View>
 
                     <View className="min-w-0 flex-1 gap-1">
@@ -335,8 +333,8 @@ export default function RecursosScreen(): JSX.Element {
                               ? `Abrir en ${host}`
                               : "Abrir enlace"}
                         </Text>
-                        <Ionicons
-                          name={r.storage_path ? "download-outline" : "open-outline"}
+                        <PortalIcon
+                          name={r.storage_path ? "arrow-down-to-line" : "open-outline"}
                           size={13}
                           color={accent}
                         />
@@ -358,7 +356,7 @@ export default function RecursosScreen(): JSX.Element {
                           hitSlop={6}
                           className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
                         >
-                          <Ionicons name="share-social-outline" size={12} color={muted} />
+                          <PortalIcon name="arrow-shape-turn-up-right" size={11.5} color={muted} />
                           <Text className="text-[11px] font-semibold text-muted">Compartir</Text>
                         </ScalePressable>
                       ) : null}
@@ -371,7 +369,7 @@ export default function RecursosScreen(): JSX.Element {
                           hitSlop={6}
                           className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
                         >
-                          <Ionicons name="create-outline" size={12} color={muted} />
+                          <PortalIcon name="pencil" size={11.5} color={muted} />
                           <Text className="text-[11px] font-semibold text-muted">Editar</Text>
                         </ScalePressable>
                       ) : null}
@@ -382,7 +380,8 @@ export default function RecursosScreen(): JSX.Element {
             })}
           </View>
         )}
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </View>
   );
 }

@@ -1,6 +1,5 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { Linking, ScrollView, Text, View } from "react-native";
@@ -12,6 +11,7 @@ import {
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   PortalLogo,
   ScalePressable,
   SwitchRow,
@@ -121,23 +121,24 @@ export default function PerfilScreen(): JSX.Element {
           onPress={() => router.back()}
           className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5"
         >
-          <Ionicons name="chevron-back" size={16} color={fg} />
+          <PortalIcon name="chevron-left" size={15} color={fg} />
           <Text className="text-[13px] font-semibold text-foreground">Volver</Text>
         </ScalePressable>
         <Text className="text-[13px] font-semibold text-muted">Perfil y ajustes</Text>
         <View className="w-16" />
       </View>
 
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: 14,
-          paddingTop: 8,
-          paddingBottom: insets.bottom + 36,
-          gap: 16,
-        }}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollShadow size={38} className="flex-1">
+        <ScrollView
+          contentContainerStyle={{
+            paddingHorizontal: 14,
+            paddingTop: 8,
+            paddingBottom: insets.bottom + 36,
+            gap: 16,
+          }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
         <PageHeader
           title="Tu perfil"
           description="Cuenta, datos del negocio, apariencia y seguridad del dispositivo."
@@ -186,7 +187,7 @@ export default function PerfilScreen(): JSX.Element {
                     Alterna de vista al instante sin cerrar sesión
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={15} color={muted} />
+                <PortalIcon name="chevron-right" size={14} color={muted} />
               </ScalePressable>
             ) : null}
           </View>
@@ -286,11 +287,11 @@ export default function PerfilScreen(): JSX.Element {
                       onPress={() => void openResourceUrl(client.website)}
                       className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
                     >
-                      <Ionicons name="globe-outline" size={16} color={accent} />
+                      <PortalIcon name="globe" size={15} color={accent} />
                       <Text className="flex-1 text-[13px] font-medium text-accent" numberOfLines={1}>
                         {client.website}
                       </Text>
-                      <Ionicons name="open-outline" size={14} color={muted} />
+                      <PortalIcon name="open-outline" size={13.5} color={muted} />
                     </ScalePressable>
                   ) : null}
                   {client.instagram ? (
@@ -301,11 +302,11 @@ export default function PerfilScreen(): JSX.Element {
                       }}
                       className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
                     >
-                      <Ionicons name="logo-instagram" size={16} color="#e1306c" />
+                      <PortalIcon name="logo-instagram" size={15} color="#e1306c" />
                       <Text className="flex-1 text-[13px] font-medium text-foreground">
                         {client.instagram}
                       </Text>
-                      <Ionicons name="open-outline" size={14} color={muted} />
+                      <PortalIcon name="open-outline" size={13.5} color={muted} />
                     </ScalePressable>
                   ) : null}
                   {client.phone ? (
@@ -316,22 +317,22 @@ export default function PerfilScreen(): JSX.Element {
                       }}
                       className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
                     >
-                      <Ionicons name="call-outline" size={16} color="#34c759" />
+                      <PortalIcon name="handset" size={15} color="#34c759" />
                       <Text className="flex-1 text-[13px] font-medium text-foreground">
                         {client.phone}
                       </Text>
-                      <Ionicons name="open-outline" size={14} color={muted} />
+                      <PortalIcon name="open-outline" size={13.5} color={muted} />
                     </ScalePressable>
                   ) : null}
                   {client.hours ? (
                     <View className="flex-row items-center gap-2.5 px-1">
-                      <Ionicons name="time-outline" size={15} color={muted} />
+                      <PortalIcon name="clock" size={14} color={muted} />
                       <Text className="flex-1 text-[12.5px] text-muted">{client.hours}</Text>
                     </View>
                   ) : null}
                   {client.address ? (
                     <View className="flex-row items-center gap-2.5 px-1">
-                      <Ionicons name="location-outline" size={15} color={muted} />
+                      <PortalIcon name="map-pin" size={14} color={muted} />
                       <Text className="flex-1 text-[12.5px] text-muted">{client.address}</Text>
                     </View>
                   ) : null}
@@ -368,7 +369,7 @@ export default function PerfilScreen(): JSX.Element {
                       active ? "" : "border-border bg-surface-secondary"
                     }`}
                   >
-                    <Ionicons name={opt.icon} size={20} color={active ? accent : muted} />
+                    <PortalIcon name={opt.icon} size={19} color={active ? accent : muted} />
                     <Text
                       style={active ? { color: accent } : undefined}
                       className={`text-[12.5px] font-semibold ${active ? "" : "text-foreground"}`}
@@ -417,7 +418,7 @@ export default function PerfilScreen(): JSX.Element {
                         active ? "" : "border-border bg-surface-secondary"
                       }`}
                     >
-                      <Ionicons name={opt.icon} size={18} color={active ? accent : muted} />
+                      <PortalIcon name={opt.icon} size={17} color={active ? accent : muted} />
                       <View className="min-w-0 flex-1">
                         <Text
                           style={active ? { color: accent } : undefined}
@@ -500,9 +501,9 @@ export default function PerfilScreen(): JSX.Element {
                     {entry.alerts ? (
                       <Tone label={`${entry.alerts} pend.`} tone="warning" />
                     ) : active ? (
-                      <Ionicons name="checkmark-circle" size={19} color={accent} />
+                      <PortalIcon name="circle-check-fill" size={18} color={accent} />
                     ) : (
-                      <Ionicons name="chevron-forward" size={16} color={muted} />
+                      <PortalIcon name="chevron-right" size={15} color={muted} />
                     )}
                   </ScalePressable>
                 );
@@ -532,7 +533,8 @@ export default function PerfilScreen(): JSX.Element {
         <Text className="text-center text-[11px] text-muted">
           Schwarck Dev · Portal móvil v1.0
         </Text>
-      </ScrollView>
+        </ScrollView>
+      </ScrollShadow>
     </View>
   );
 }

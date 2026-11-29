@@ -286,6 +286,7 @@ export type ActiveOverlay =
   | { type: "novedades" }
   | { type: "revisar" }
   | { type: "todos" }
+  | { type: "chat"; target?: string; targetId?: string }
   | { type: "hilo"; target: string; id: string; title: string }
   | { type: "portales" }
   | { type: "cuenta" }

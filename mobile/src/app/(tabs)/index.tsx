@@ -1,10 +1,9 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useThemeColor } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
+import { useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   EmptyCard,
@@ -12,6 +11,7 @@ import {
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalIcon,
   PortalSkeleton,
   ProgressRing,
   ScalePressable,
@@ -44,7 +44,7 @@ import { usePortal } from "@/lib/portal-store";
 
 export default function InicioScreen(): JSX.Element {
   const router = useRouter();
-  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("index");
+  const { topPadding, scrollRef } = useHideOnScroll("index");
   const {
     data,
     loadingData,
@@ -145,7 +145,8 @@ export default function InicioScreen(): JSX.Element {
   ];
 
   function runShortcut(id: string): void {
-    if (id === "proyecto") openOverlay({ type: "proyecto" });
+    if (id === "chat") openOverlay({ type: "chat" });
+    else if (id === "proyecto") openOverlay({ type: "proyecto" });
     else if (id === "reuniones") openOverlay({ type: "reuniones" });
     else if (id === "informe") openOverlay({ type: "informe" });
     else if (id === "enviar") openOverlay(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null });
@@ -154,6 +155,40 @@ export default function InicioScreen(): JSX.Element {
     else if (id === "calendario") router.push("/(tabs)/marketing");
     else if (id === "peticiones") router.push("/(tabs)/peticiones");
     else if (id === "cronologia") router.push("/(tabs)/cronologia");
+  }
+
+  function renderChatWidget(): ReactNode {
+    if (!data) return null;
+    const directMsgs = data.comments
+      .filter((c) => c.target === "portal" && c.target_id === data.client.id)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const latest = directMsgs[0] ?? [...data.comments].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+    return (
+      <ScalePressable
+        key="chat"
+        onPress={() => openOverlay({ type: "chat" })}
+        scaleTo={0.98}
+        className="flex-row items-center gap-3 rounded-[24px] border border-border bg-surface p-3.5"
+      >
+        <Bubble icon={latest ? "comments-dot" : "comments"} color={accent} size={42} />
+        <View className="min-w-0 flex-1">
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-[13.5px] font-bold text-foreground" numberOfLines={1}>
+              {studio ? `Chat con ${data.client.name}` : "Chat con Schwarck"}
+            </Text>
+            {latest ? (
+              <Text className="text-[10.5px] text-muted">{formatAgo(latest.created_at)}</Text>
+            ) : null}
+          </View>
+          <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+            {latest
+              ? `${latest.author || (latest.from_studio ? "Schwarck" : "Cliente")}: ${latest.body}`
+              : "Abre la conversación directa o revisa hilos activos."}
+          </Text>
+        </View>
+        <PortalIcon name="chevron-right" size={14} color={muted} />
+      </ScalePressable>
+    );
   }
 
   function renderShortcutsWidget(): ReactNode {
@@ -189,7 +224,7 @@ export default function InicioScreen(): JSX.Element {
                 scaleTo={0.96}
                 className="flex-row items-center gap-2 rounded-full border border-border bg-surface-secondary px-3.5 py-2"
               >
-                <Ionicons name={s.icon} size={15} color={s.color} />
+                <PortalIcon name={s.icon} size={14} color={s.color} />
                 <Text className="text-[12.5px] font-semibold text-foreground">{s.label}</Text>
               </ScalePressable>
             ))}
@@ -231,7 +266,7 @@ export default function InicioScreen(): JSX.Element {
                 <Text className="text-[11px] font-bold text-white">{unreadCount}</Text>
               </View>
             ) : null}
-            <Ionicons name="chevron-forward" size={16} color={muted} />
+            <PortalIcon name="chevron-right" size={14} color={muted} />
           </ScalePressable>
 
           {portals.length > 1 ? (
@@ -245,7 +280,7 @@ export default function InicioScreen(): JSX.Element {
                 <Text className="text-[14.5px] font-semibold text-foreground">Hoy en todos</Text>
                 <Text className="text-[12px] text-muted">{portals.length} portales activos</Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={muted} />
+              <PortalIcon name="chevron-right" size={14} color={muted} />
             </ScalePressable>
           ) : null}
         </View>
@@ -304,7 +339,7 @@ export default function InicioScreen(): JSX.Element {
                     style={{ backgroundColor: hexWithAlpha(q.color, 0.16) }}
                     className="h-8 w-8 items-center justify-center rounded-xl"
                   >
-                    <Ionicons name={q.icon} size={16} color={q.color} />
+                    <PortalIcon name={q.icon} size={15} color={q.color} />
                   </View>
                   <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
                     {q.label}
@@ -359,15 +394,15 @@ export default function InicioScreen(): JSX.Element {
                     scaleTo={0.98}
                     className="flex-1 flex-row items-center gap-2.5 rounded-2xl px-2 py-2"
                   >
-                    <Ionicons
+                    <PortalIcon
                       name={
                         w.status === "done"
-                          ? "checkmark-circle"
+                          ? "circle-check-fill"
                           : w.status === "doing"
-                            ? "flash"
-                            : "ellipse-outline"
+                            ? "thunderbolt-fill"
+                            : "circle"
                       }
-                      size={19}
+                      size={17}
                       color={
                         w.status === "done"
                           ? "#34c759"
@@ -392,7 +427,7 @@ export default function InicioScreen(): JSX.Element {
                     hitSlop={6}
                     className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                   >
-                    <Ionicons name="create-outline" size={14} color={muted} />
+                    <PortalIcon name="pencil" size={13} color={muted} />
                   </ScalePressable>
                 </View>
               ))}
@@ -470,10 +505,10 @@ export default function InicioScreen(): JSX.Element {
               </Text>
               <View className="flex-row items-center gap-1">
                 {[1, 2, 3, 4, 5].map((n) => (
-                  <Ionicons
+                  <PortalIcon
                     key={n}
-                    name={n <= Math.round(avgRating) ? "star" : "star-outline"}
-                    size={18}
+                    name={n <= Math.round(avgRating) ? "star-fill" : "star"}
+                    size={16.5}
                     color={n <= Math.round(avgRating) ? "#ffca28" : muted}
                   />
                 ))}
@@ -507,7 +542,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Ver</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -520,6 +555,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
+    if (id === "chat") return renderChatWidget();
     if (id === "accesos") return renderShortcutsWidget();
     return null;
   }
@@ -542,7 +578,7 @@ export default function InicioScreen(): JSX.Element {
                 scaleTo={0.95}
                 className="h-11 w-11 items-center justify-center rounded-full bg-surface-secondary"
               >
-                <Ionicons name="star-outline" size={22} color="#ffca28" />
+                <PortalIcon name="star" size={20} color="#ffca28" />
               </ScalePressable>
             ))}
           </View>
@@ -576,7 +612,7 @@ export default function InicioScreen(): JSX.Element {
                 .join(" · ") || "Trabajo, publicaciones y resultados del mes"}
             </Text>
           </View>
-          <Ionicons name="chevron-forward" size={16} color={muted} />
+          <PortalIcon name="chevron-right" size={14} color={muted} />
         </ScalePressable>
       );
     }
@@ -639,7 +675,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Reportes</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -664,7 +700,7 @@ export default function InicioScreen(): JSX.Element {
                 key={w.id}
                 className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
               >
-                <Ionicons name="flash" size={16} color="#ff9800" />
+                <PortalIcon name="thunderbolt-fill" size={15} color="#ff9800" />
                 <Text className="flex-1 text-[13.5px] font-medium text-foreground" numberOfLines={1}>
                   {w.title}
                 </Text>
@@ -676,7 +712,7 @@ export default function InicioScreen(): JSX.Element {
               <View className="gap-2">
                 {doneToday.slice(0, 4).map((w) => (
                   <View key={w.id} className="flex-row items-center gap-2.5">
-                    <Ionicons name="checkmark-circle" size={17} color="#34c759" />
+                    <PortalIcon name="circle-check-fill" size={16} color="#34c759" />
                     <Text className="flex-1 text-[13.5px] text-foreground" numberOfLines={1}>
                       {w.title}
                     </Text>
@@ -796,7 +832,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Todas</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -946,7 +982,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Ver</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -996,7 +1032,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Calendario</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -1047,7 +1083,7 @@ export default function InicioScreen(): JSX.Element {
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Cronología</Text>
-              <Ionicons name="arrow-forward" size={13} color={accent} />
+              <PortalIcon name="arrow-right" size={12.5} color={accent} />
             </Pressable>
           }
         >
@@ -1084,14 +1120,13 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
+    if (id === "chat") return renderChatWidget();
     if (id === "accesos") return renderShortcutsWidget();
     return null;
   }
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Inicio" headerHidden={headerHidden} />
-
       {loadingData && !data ? (
         <PortalSkeleton topPadding={topPadding} />
       ) : !data ? (
@@ -1105,26 +1140,25 @@ export default function InicioScreen(): JSX.Element {
           </Widget>
         </View>
       ) : (
-        <ScrollView
-          ref={scrollRef}
-          onScroll={onScroll}
-          scrollEventThrottle={16}
-          contentContainerStyle={{
-            paddingHorizontal: 14,
-            paddingTop: topPadding + 4,
-            paddingBottom: 118,
-            gap: 16,
-          }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={() => void refresh()}
-              tintColor={accent}
-              progressViewOffset={topPadding}
-            />
-          }
-        >
+        <ScrollShadow size={42} className="flex-1">
+          <ScrollView
+            ref={scrollRef}
+            contentContainerStyle={{
+              paddingHorizontal: 14,
+              paddingTop: topPadding + 4,
+              paddingBottom: 118,
+              gap: 16,
+            }}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => void refresh()}
+                tintColor={accent}
+                progressViewOffset={topPadding}
+              />
+            }
+          >
           <PageHeader
             eyebrow={studio ? `Estudio · ${formatLongToday()}` : formatLongToday()}
             title={studio ? data.client.name : greeting(userName)}
@@ -1180,7 +1214,7 @@ export default function InicioScreen(): JSX.Element {
                     : `${asks.length} ${asks.length === 1 ? "petición pendiente" : "peticiones pendientes"} del equipo`}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={16} color={muted} />
+              <PortalIcon name="chevron-right" size={14} color={muted} />
             </ScalePressable>
           ) : null}
 
@@ -1196,7 +1230,9 @@ export default function InicioScreen(): JSX.Element {
               }}
               className="flex-row items-start gap-3 rounded-[22px] border p-3.5"
             >
-              <Ionicons name="information-circle" size={20} color={accent} />
+              <View className="mt-0.5">
+                <PortalIcon name="circle-info" size={18} color={accent} />
+              </View>
               <View className="min-w-0 flex-1">
                 <Text className="text-[13.5px] font-semibold text-foreground">{pinned.title}</Text>
                 {pinned.body ? (
@@ -1205,14 +1241,17 @@ export default function InicioScreen(): JSX.Element {
                   </Text>
                 ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={16} color={accent} style={{ marginTop: 2 }} />
+              <View className="mt-0.5">
+                <PortalIcon name="chevron-right" size={14} color={accent} />
+              </View>
             </ScalePressable>
           ) : null}
 
           {homeWidgets.map((wid) =>
             studio ? renderStudioWidget(wid) : renderClientWidget(wid),
           )}
-        </ScrollView>
+          </ScrollView>
+        </ScrollShadow>
       )}
     </View>
   );

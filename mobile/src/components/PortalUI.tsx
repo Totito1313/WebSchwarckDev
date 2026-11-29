@@ -1,6 +1,17 @@
-import { Ionicons } from "@expo/vector-icons";
-import { Slider, useThemeColor } from "heroui-native";
-import type { ComponentProps, JSX, ReactNode } from "react";
+import {
+  Alert as HeroAlert,
+  Avatar,
+  Button,
+  Card,
+  Chip,
+  ScrollShadow,
+  Separator,
+  Slider,
+  Surface,
+  Switch as HeroSwitch,
+  useThemeColor,
+} from "heroui-native";
+import type { JSX, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -9,7 +20,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Switch,
+  Share,
   Text,
   TextInput,
   View,
@@ -32,6 +43,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { useUniwind } from "uniwind";
 
+import { PortalIcon } from "@/components/PortalIcon";
+import type { PortalIconName } from "@/components/PortalIcon";
 import {
   addDaysIso,
   contrastText,
@@ -46,7 +59,42 @@ import type { SemanticTone } from "@/lib/format";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
-export type IoniconName = ComponentProps<typeof Ionicons>["name"];
+export { PortalIcon };
+export type { PortalIconName };
+export type IoniconName = PortalIconName;
+
+/** ScrollShadow horizontal con color acoplado automáticamente a la superficie contenedora. */
+export function HorizontalScrollShadow({
+  children,
+  surface = "background",
+  size = 26,
+  contentContainerClassName,
+  className,
+}: {
+  children: ReactNode;
+  surface?: "background" | "surface" | "surface-secondary";
+  size?: number;
+  contentContainerClassName?: string;
+  className?: string;
+}): JSX.Element {
+  const shadowColor = useThemeColor(surface);
+  return (
+    <ScrollShadow
+      orientation="horizontal"
+      size={size}
+      color={shadowColor}
+      className={className}
+    >
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerClassName={contentContainerClassName}
+      >
+        {children}
+      </ScrollView>
+    </ScrollShadow>
+  );
+}
 
 export const TIMING_FAST = { duration: 140, easing: Easing.out(Easing.cubic) };
 export const TIMING_SMOOTH = { duration: 210, easing: Easing.out(Easing.cubic) };
@@ -268,6 +316,41 @@ export function SparklineSvg({
   );
 }
 
+/** Ficha de variación porcentual idéntica a TrendChip de HeroUI Pro / Negocios. */
+export function TrendChip({
+  value,
+  upIsGood = true,
+  label,
+}: {
+  value: number | null | undefined;
+  upIsGood?: boolean;
+  label?: string;
+}): JSX.Element | null {
+  if (value == null || !Number.isFinite(value)) return null;
+  const flat = Math.abs(value) < 0.005;
+  const up = value > 0;
+  const good = !flat && up === upIsGood;
+  const chipColor = flat ? "default" : good ? "success" : "danger";
+  const iconColor = flat ? "#8e8e93" : good ? "#34c759" : "#ff3b30";
+  const iconName: PortalIconName = flat ? "minus" : up ? "arrow-up" : "arrow-down";
+  const pct = Math.round(Math.abs(value) * 100);
+  const text = `${flat ? "" : up ? "+" : "−"}${pct}%`;
+
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <Chip size="sm" variant="soft" color={chipColor} className="px-2 py-0.5">
+        <PortalIcon name={iconName} size={10} color={iconColor} />
+        <Chip.Label className="text-[10.5px] font-semibold">{text}</Chip.Label>
+      </Chip>
+      {label ? (
+        <Text className="text-[11px] text-muted" numberOfLines={1}>
+          {label}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export interface KpiItem {
   label: string;
   value: string | number;
@@ -302,21 +385,12 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
                 : "#00b8d4";
 
         const content = (
-          <View className="rounded-[18px] bg-surface-secondary p-3">
+          <Surface variant="secondary" className="rounded-[18px] p-3">
             <View className="flex-row items-center justify-between gap-1">
-              <Text className="text-[11px] font-medium text-muted" numberOfLines={1}>
+              <Text className="flex-1 text-[11px] font-medium text-muted" numberOfLines={1}>
                 {item.label}
               </Text>
-              {typeof item.delta === "number" ? (
-                <Text
-                  className={`text-[10.5px] font-semibold ${
-                    item.delta >= 0 ? "text-success" : "text-danger"
-                  }`}
-                >
-                  {item.delta >= 0 ? "+" : ""}
-                  {Math.round(item.delta * 100)}%
-                </Text>
-              ) : null}
+              {typeof item.delta === "number" ? <TrendChip value={item.delta} /> : null}
             </View>
             <View className="mt-1 flex-row items-end justify-between gap-2">
               <Text className={`text-[22px] font-bold tracking-tight ${valueColor}`}>
@@ -331,7 +405,7 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
                 {item.sub}
               </Text>
             ) : null}
-          </View>
+          </Surface>
         );
 
         return item.onPress ? (
@@ -438,9 +512,9 @@ export function Segment({
 
   if (scrollable) {
     return (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <HorizontalScrollShadow surface="background" size={24}>
         {track}
-      </ScrollView>
+      </HorizontalScrollShadow>
     );
   }
   return track;
@@ -574,12 +648,12 @@ export function CollapsibleSection({
         className="flex-row items-center justify-between gap-2"
       >
         <View className="flex-row items-center gap-2">
-          {icon ? <Ionicons name={icon} size={17} color={muted} /> : null}
+          {icon ? <PortalIcon name={icon} size={16} color={muted} /> : null}
           <Text className="text-[13.5px] font-semibold text-foreground">{title}</Text>
           {badge}
         </View>
         <Animated.View style={chevStyle}>
-          <Ionicons name="chevron-down" size={16} color={muted} />
+          <PortalIcon name="chevron-down" size={15} color={muted} />
         </Animated.View>
       </Pressable>
       {open ? (
@@ -640,12 +714,12 @@ export function Bubble({
       style={{
         width: size,
         height: size,
-        borderRadius: Math.round(size * 0.44),
-        backgroundColor: hexWithAlpha(color, 0.16),
+        borderRadius: Math.round(size * 0.42),
+        backgroundColor: hexWithAlpha(color, 0.14),
       }}
       className="shrink-0 items-center justify-center"
     >
-      <Ionicons name={icon} size={Math.round(size * 0.46)} color={color} />
+      <PortalIcon name={icon} size={Math.round(size * 0.46)} color={color} />
     </View>
   );
 }
@@ -660,7 +734,15 @@ const TONE_HEX: Record<SemanticTone, string> = {
   blue: "#387aff",
 };
 
-/** Etiqueta de estado suave con punto de color idéntica a Tone en /cliente-nuevo/. */
+const CHIP_SEMANTIC: Partial<Record<SemanticTone, "default" | "accent" | "success" | "warning" | "danger">> = {
+  default: "default",
+  accent: "accent",
+  success: "success",
+  warning: "warning",
+  danger: "danger",
+};
+
+/** Etiqueta de estado suave con HeroUI Native Chip + punto de color (idéntica a Tone de /cliente-nuevo/). */
 export function Tone({
   label,
   tone = "default",
@@ -669,20 +751,32 @@ export function Tone({
   tone?: SemanticTone;
 }): JSX.Element {
   const hex = TONE_HEX[tone] || TONE_HEX.default;
+  const semantic = CHIP_SEMANTIC[tone];
+  if (semantic) {
+    return (
+      <Chip size="sm" variant="soft" color={semantic} className="self-start">
+        <View style={{ backgroundColor: hex }} className="h-1.5 w-1.5 rounded-full" />
+        <Chip.Label className="text-[11px] font-semibold">{label}</Chip.Label>
+      </Chip>
+    );
+  }
   return (
-    <View
-      style={{ backgroundColor: hexWithAlpha(hex, 0.16) }}
-      className="flex-row items-center gap-1.5 self-start rounded-full px-2.5 py-1"
+    <Chip
+      size="sm"
+      variant="soft"
+      color="default"
+      style={{ backgroundColor: hexWithAlpha(hex, 0.15) }}
+      className="self-start"
     >
       <View style={{ backgroundColor: hex }} className="h-1.5 w-1.5 rounded-full" />
-      <Text style={{ color: hex }} className="text-[11px] font-semibold leading-[14px]">
+      <Chip.Label style={{ color: hex }} className="text-[11px] font-semibold">
         {label}
-      </Text>
-    </View>
+      </Chip.Label>
+    </Chip>
   );
 }
 
-/** Logo redondo de cliente idéntico a PortalLogo en /cliente-nuevo/. */
+/** Logo redondo de cliente con HeroUI Native Avatar (imagen o inicial con contraste legible). */
 export function PortalLogo({
   client,
   size = 34,
@@ -693,24 +787,30 @@ export function PortalLogo({
   const bg = client?.accent || "#00b8d4";
   const fg = contrastText(bg);
   const letter = (client?.name || "S").trim().slice(0, 1).toUpperCase();
+  const logoUri =
+    client?.logo_url && /^https?:\/\//i.test(client.logo_url) ? client.logo_url : null;
+
   return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        backgroundColor: bg,
-      }}
-      className="shrink-0 items-center justify-center"
+    <Avatar
+      alt={client?.name || "Schwarck"}
+      animation="disable-all"
+      style={{ width: size, height: size, borderRadius: size / 2 }}
+      className="shrink-0 overflow-hidden"
     >
-      <Text style={{ color: fg, fontSize: Math.round(size * 0.42) }} className="font-bold">
-        {letter}
-      </Text>
-    </View>
+      {logoUri ? <Avatar.Image source={{ uri: logoUri }} /> : null}
+      <Avatar.Fallback
+        style={{ backgroundColor: bg }}
+        className="items-center justify-center"
+      >
+        <Text style={{ color: fg, fontSize: Math.round(size * 0.42) }} className="font-bold">
+          {letter}
+        </Text>
+      </Avatar.Fallback>
+    </Avatar>
   );
 }
 
-/** Botón píldora HeroUI Schwarck con animación táctil de resorte. */
+/** Botón píldora nativo de HeroUI Native con iconos Gravity UI y feedback táctil sin rebote. */
 export function PillButton({
   label,
   icon,
@@ -732,30 +832,6 @@ export function PillButton({
   const accentFg = useThemeColor("accent-foreground");
   const danger = useThemeColor("danger");
 
-  const pad =
-    size === "sm" ? "px-3 py-1.5" : size === "lg" ? "px-5 py-3.5" : "px-4 py-2.5";
-  const textSize = size === "sm" ? "text-[12px]" : size === "lg" ? "text-[14.5px]" : "text-[13px]";
-
-  const bgClass =
-    variant === "primary"
-      ? "bg-accent"
-      : variant === "secondary"
-        ? "bg-surface-secondary border border-border"
-        : variant === "danger"
-          ? "bg-danger"
-          : variant === "danger-soft"
-            ? "bg-danger/15"
-            : "bg-transparent";
-
-  const txtClass =
-    variant === "primary"
-      ? "text-accent-foreground"
-      : variant === "danger"
-        ? "text-white"
-        : variant === "danger-soft"
-          ? "text-danger"
-          : "text-foreground";
-
   const iconColor =
     variant === "primary"
       ? accentFg
@@ -765,18 +841,37 @@ export function PillButton({
           ? danger
           : fg;
 
+  const isIconOnly = !label && Boolean(icon);
+
   return (
-    <ScalePressable
+    <Button
+      variant={variant}
+      size={size}
+      isIconOnly={isIconOnly}
+      isDisabled={disabled}
+      feedbackVariant="scale"
+      animation={{
+        scale: {
+          value: 0.97,
+          timingConfig: { duration: 100 },
+        },
+      }}
       onPress={onPress}
-      disabled={disabled}
-      scaleTo={0.97}
-      className={`flex-row items-center justify-center gap-1.5 rounded-full ${pad} ${bgClass} ${
-        disabled ? "opacity-45" : ""
+      className={`rounded-full ${
+        variant === "secondary" ? "border border-border" : ""
       } ${className}`}
     >
-      {icon ? <Ionicons name={icon} size={size === "sm" ? 14 : 16} color={iconColor} /> : null}
-      {label ? <Text className={`font-semibold ${textSize} ${txtClass}`}>{label}</Text> : null}
-    </ScalePressable>
+      {icon ? <PortalIcon name={icon} size={size === "sm" ? 13.5 : 15.5} color={iconColor} /> : null}
+      {label ? (
+        <Button.Label
+          className={`font-semibold ${
+            size === "sm" ? "text-[12px]" : size === "lg" ? "text-[14.5px]" : "text-[13px]"
+          }`}
+        >
+          {label}
+        </Button.Label>
+      ) : null}
+    </Button>
   );
 }
 
@@ -819,7 +914,7 @@ export function FormSection({ title }: { title: string }): JSX.Element {
   );
 }
 
-/** Interruptor limpio estilo HeroUI para opciones booleanas de formularios. */
+/** Interruptor limpio nativo de HeroUI Native para opciones booleanas. */
 export function SwitchRow({
   label,
   description,
@@ -831,11 +926,12 @@ export function SwitchRow({
   value: boolean;
   onChange: (next: boolean) => void;
 }): JSX.Element {
-  const accent = useThemeColor("accent");
-  const trackOff = useThemeColor("default");
   return (
     <Pressable
-      onPress={() => onChange(!value)}
+      onPress={() => {
+        void hapticTap();
+        onChange(!value);
+      }}
       className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface-secondary px-3.5 py-2.5"
     >
       <View className="min-w-0 flex-1">
@@ -844,11 +940,12 @@ export function SwitchRow({
           <Text className="mt-0.5 text-[11.5px] text-muted">{description}</Text>
         ) : null}
       </View>
-      <Switch
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ false: trackOff, true: hexWithAlpha(accent, 0.55) }}
-        thumbColor={value ? accent : "#f4f4f5"}
+      <HeroSwitch
+        isSelected={value}
+        onSelectedChange={(next) => {
+          void hapticTap();
+          onChange(next);
+        }}
       />
     </Pressable>
   );
@@ -919,7 +1016,7 @@ export function ChipGroup({
                 <View style={{ backgroundColor: opt.color }} className="h-2 w-2 rounded-full" />
               ) : null}
               {opt.icon ? (
-                <Ionicons name={opt.icon} size={13} color={active ? col : muted} />
+                <PortalIcon name={opt.icon} size={13} color={active ? col : muted} />
               ) : null}
               <Text
                 style={active ? { color: col } : undefined}
@@ -954,7 +1051,7 @@ export function FormCard({
       {title ? (
         <View className="flex-row items-center justify-between gap-2">
           <View className="flex-row items-center gap-2">
-            {icon ? <Ionicons name={icon} size={15} color={accent} /> : null}
+            {icon ? <PortalIcon name={icon} size={14} color={accent} /> : null}
             <Text className="text-[11px] font-bold uppercase tracking-[0.85px] text-accent">
               {title}
             </Text>
@@ -1019,9 +1116,9 @@ export function DropdownSelect({
           />
         ) : null}
         {selected?.icon ? (
-          <Ionicons
+          <PortalIcon
             name={selected.icon}
-            size={16}
+            size={15}
             color={selected.color || accent}
           />
         ) : null}
@@ -1041,9 +1138,9 @@ export function DropdownSelect({
           ) : null}
         </View>
         <View className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary">
-          <Ionicons
+          <PortalIcon
             name={open ? "chevron-up" : "chevron-down"}
-            size={15}
+            size={14}
             color={open ? accent : muted}
           />
         </View>
@@ -1068,7 +1165,7 @@ export function DropdownSelect({
               }`}
             >
               <Text className="flex-1 text-[13px] font-medium text-muted">{emptyLabel}</Text>
-              {!value ? <Ionicons name="checkmark" size={16} color={accent} /> : null}
+              {!value ? <PortalIcon name="check" size={15} color={accent} /> : null}
             </ScalePressable>
           ) : null}
           {options.map((opt) => {
@@ -1091,7 +1188,7 @@ export function DropdownSelect({
                     style={{ backgroundColor: hexWithAlpha(col, 0.16) }}
                     className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
                   >
-                    <Ionicons name={opt.icon} size={14} color={col} />
+                    <PortalIcon name={opt.icon} size={13.5} color={col} />
                   </View>
                 ) : opt.color ? (
                   <View
@@ -1113,7 +1210,7 @@ export function DropdownSelect({
                     </Text>
                   ) : null}
                 </View>
-                {active ? <Ionicons name="checkmark-circle" size={18} color={col} /> : null}
+                {active ? <PortalIcon name="circle-check-fill" size={17} color={col} /> : null}
               </ScalePressable>
             );
           })}
@@ -1188,10 +1285,10 @@ export function StatusStepper({
                 } ${done || active ? "" : "bg-surface"}`}
               >
                 {done ? (
-                  <Ionicons name="checkmark" size={compact ? 12 : 14} color="#ffffff" />
+                  <PortalIcon name="check" size={compact ? 11.5 : 13.5} color="#ffffff" />
                 ) : active ? (
                   s.icon ? (
-                    <Ionicons name={s.icon} size={compact ? 11 : 14} color={col} />
+                    <PortalIcon name={s.icon} size={compact ? 11 : 13.5} color={col} />
                   ) : (
                     <View
                       style={{ backgroundColor: col }}
@@ -1199,7 +1296,7 @@ export function StatusStepper({
                     />
                   )
                 ) : s.icon ? (
-                  <Ionicons name={s.icon} size={compact ? 10 : 13} color={muted} />
+                  <PortalIcon name={s.icon} size={compact ? 10 : 12.5} color={muted} />
                 ) : (
                   <View
                     style={{ backgroundColor: border }}
@@ -1249,9 +1346,9 @@ export function StatusStepper({
         </View>
       ) : null}
       {scrollable ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <HorizontalScrollShadow surface="surface" size={24}>
           {content}
-        </ScrollView>
+        </HorizontalScrollShadow>
       ) : (
         content
       )}
@@ -1393,7 +1490,7 @@ export function NumberStepper({
             isSm ? "h-7 w-7" : "h-8 w-8"
           } ${canDec ? "" : "opacity-35"}`}
         >
-          <Ionicons name="remove" size={isSm ? 14 : 16} color={fg} />
+          <PortalIcon name="minus" size={isSm ? 13 : 15} color={fg} />
         </ScalePressable>
         <Text
           className={`px-3 text-center font-bold text-foreground ${
@@ -1413,7 +1510,7 @@ export function NumberStepper({
             isSm ? "h-7 w-7" : "h-8 w-8"
           } ${canInc ? "" : "opacity-35"}`}
         >
-          <Ionicons name="add" size={isSm ? 14 : 16} color={fg} />
+          <PortalIcon name="plus" size={isSm ? 13 : 15} color={fg} />
         </ScalePressable>
       </View>
     </View>
@@ -1486,19 +1583,19 @@ export function DateQuickPicker({
             calOpen ? "" : "border-border bg-field"
           }`}
         >
-          <Ionicons name="calendar-outline" size={13} color={accent} />
+          <PortalIcon name="calendar" size={13} color={accent} />
           <Text className="text-[12px] font-semibold text-foreground">
             {value ? formatFullDay(value) : "Sin fecha"}
           </Text>
-          <Ionicons
+          <PortalIcon
             name={calOpen ? "chevron-up" : "chevron-down"}
-            size={13}
+            size={12.5}
             color={calOpen ? accent : muted}
           />
         </ScalePressable>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <HorizontalScrollShadow surface="surface" size={24}>
         <View className="flex-row gap-1.5">
           {quick.map((p) => (
             <TagPill
@@ -1512,7 +1609,7 @@ export function DateQuickPicker({
             <TagPill label="Sin fecha" active={!value} onPress={() => pickDay("")} />
           ) : null}
         </View>
-      </ScrollView>
+      </HorizontalScrollShadow>
 
       {calOpen ? (
         <Animated.View
@@ -1528,7 +1625,7 @@ export function DateQuickPicker({
               scaleTo={0.92}
               className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
             >
-              <Ionicons name="chevron-back" size={16} color={fg} />
+              <PortalIcon name="chevron-left" size={15} color={fg} />
             </ScalePressable>
 
             <ScalePressable
@@ -1552,7 +1649,7 @@ export function DateQuickPicker({
               scaleTo={0.92}
               className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
             >
-              <Ionicons name="chevron-forward" size={16} color={fg} />
+              <PortalIcon name="chevron-right" size={15} color={fg} />
             </ScalePressable>
           </View>
 
@@ -1651,10 +1748,10 @@ export function TimeQuickPicker({
             hitSlop={6}
             className="h-7 w-7 items-center justify-center rounded-full bg-surface"
           >
-            <Ionicons name="remove" size={14} color={fg} />
+            <PortalIcon name="minus" size={13} color={fg} />
           </ScalePressable>
           <View className="flex-row items-center gap-1 px-2.5">
-            <Ionicons name="time-outline" size={13} color={accent} />
+            <PortalIcon name="clock" size={12.5} color={accent} />
             <Text className="min-w-[44px] text-center text-[13px] font-bold text-foreground">
               {value || "10:00"}
             </Text>
@@ -1665,12 +1762,12 @@ export function TimeQuickPicker({
             hitSlop={6}
             className="h-7 w-7 items-center justify-center rounded-full bg-surface"
           >
-            <Ionicons name="add" size={14} color={fg} />
+            <PortalIcon name="plus" size={13} color={fg} />
           </ScalePressable>
         </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <HorizontalScrollShadow surface="surface" size={24}>
         <View className="flex-row gap-1.5">
           {presets.map((t) => (
             <TagPill
@@ -1684,7 +1781,7 @@ export function TimeQuickPicker({
             />
           ))}
         </View>
-      </ScrollView>
+      </HorizontalScrollShadow>
     </View>
   );
 }
@@ -1953,6 +2050,7 @@ export function Hoja({
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
   const fg = useThemeColor("foreground");
+  const surfaceColor = useThemeColor("surface");
 
   const translateY = useSharedValue(360);
   const backdrop = useSharedValue(0);
@@ -2097,27 +2195,32 @@ export function Hoja({
                       accessibilityLabel="Cerrar"
                       className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                     >
-                      <Ionicons name="close" size={18} color={fg} />
+                      <PortalIcon name="xmark" size={16} color={fg} />
                     </ScalePressable>
                   </View>
                 ) : null}
               </View>
             </GestureDetector>
 
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ padding: 15, gap: 13 }}
-            >
-              <Animated.View entering={FadeIn.duration(170)} className="gap-3.5">
-                {children}
-              </Animated.View>
-            </ScrollView>
+            <ScrollShadow size={36} color={surfaceColor} className="shrink">
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ padding: 15, gap: 13 }}
+              >
+                <Animated.View entering={FadeIn.duration(170)} className="gap-3.5">
+                  {children}
+                </Animated.View>
+              </ScrollView>
+            </ScrollShadow>
 
             {footer ? (
-              <View className="flex-row items-center justify-end gap-2 border-t border-border/80 bg-surface-secondary/50 px-4 py-3">
-                {footer}
-              </View>
+              <>
+                <Separator />
+                <View className="flex-row items-center justify-end gap-2 bg-surface-secondary/50 px-4 py-3">
+                  {footer}
+                </View>
+              </>
             ) : null}
           </Animated.View>
         </KeyboardAvoidingView>
@@ -2141,7 +2244,7 @@ export function EmptyCard({
   return (
     <View className="items-center justify-center gap-2 py-6">
       <View className="h-11 w-11 items-center justify-center rounded-2xl bg-surface-secondary">
-        <Ionicons name={icon} size={22} color={muted} />
+        <PortalIcon name={icon} size={20} color={muted} />
       </View>
       <Text className="text-center text-[14px] font-semibold text-foreground">{title}</Text>
       {description ? (
@@ -2162,7 +2265,7 @@ export function BiometricLockScreen(): JSX.Element {
     <View className="flex-1 items-center justify-center bg-background px-6">
       <Widget className="w-full max-w-[360px]" bodyClassName="items-center gap-5 py-7">
         <View className="h-16 w-16 items-center justify-center rounded-3xl bg-surface-secondary">
-          <Ionicons name="finger-print-outline" size={34} color={accent} />
+          <PortalIcon name="fingerprint" size={32} color={accent} />
         </View>
         <View className="items-center gap-1">
           <Text className="text-xl font-bold text-foreground">Portal bloqueado</Text>
@@ -2209,7 +2312,7 @@ export function confirmAction({
   ]);
 }
 
-/** Barra de búsqueda unificada con área táctil amplia para limpiar. */
+/** Barra de búsqueda unificada con icono Gravity UI y botón para limpiar. */
 export function SearchBar({
   value,
   onChangeText,
@@ -2224,7 +2327,7 @@ export function SearchBar({
 
   return (
     <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface pl-3.5 pr-1.5">
-      <Ionicons name="search-outline" size={18} color={muted} />
+      <PortalIcon name="magnifier" size={16} color={muted} />
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -2240,14 +2343,14 @@ export function SearchBar({
           accessibilityLabel="Limpiar búsqueda"
           className="h-9 w-9 items-center justify-center rounded-full"
         >
-          <Ionicons name="close-circle" size={18} color={muted} />
+          <PortalIcon name="circle-xmark-fill" size={16} color={muted} />
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-/** Banner compacto de modo sin conexión con reintento en un toque. */
+/** Banner compacto de modo sin conexión con HeroUI Native Alert. */
 export function OfflineBanner({
   offline,
   onRetry,
@@ -2257,21 +2360,272 @@ export function OfflineBanner({
 }): JSX.Element | null {
   if (!offline) return null;
   return (
-    <View
-      style={{
-        backgroundColor: hexWithAlpha("#ff9800", 0.14),
-        borderColor: hexWithAlpha("#ff9800", 0.34),
-      }}
-      className="flex-row items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5"
-    >
-      <View className="min-w-0 flex-1 flex-row items-center gap-2">
-        <Ionicons name="cloud-offline-outline" size={16} color="#ff9800" />
-        <Text className="flex-1 text-[12px] font-medium text-foreground">
-          Sin conexión · mostrando la última copia guardada
-        </Text>
-      </View>
+    <HeroAlert status="warning" className="rounded-2xl border border-warning/35 bg-warning/10">
+      <HeroAlert.Indicator>
+        <PortalIcon name="cloud-slash" size={16} color="#ff9800" />
+      </HeroAlert.Indicator>
+      <HeroAlert.Content>
+        <HeroAlert.Title className="text-[12.5px]">Sin conexión</HeroAlert.Title>
+        <HeroAlert.Description className="text-[11.5px]">
+          Mostrando la última copia guardada
+        </HeroAlert.Description>
+      </HeroAlert.Content>
       <PillButton label="Reintentar" size="sm" variant="secondary" onPress={onRetry} />
+    </HeroAlert>
+  );
+}
+
+/** Mensaje de conversación inspirado en ChatMessage de HeroUI Pro / Negocios. */
+export function ChatMessage({
+  mine = false,
+  author,
+  time,
+  text,
+  accentColor,
+  onCopy,
+}: {
+  mine?: boolean;
+  author?: string | null;
+  time?: string;
+  text: string;
+  accentColor?: string;
+  onCopy?: () => void;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+  const initials = (author || "S")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join("")
+    .toUpperCase();
+
+  const handleCopyOrShare = () => {
+    void hapticTap();
+    if (onCopy) {
+      onCopy();
+      return;
+    }
+    void Share.share({ message: text });
+  };
+
+  if (mine) {
+    return (
+      <View className="items-end gap-1">
+        {time ? <Text className="px-1 text-[10.5px] text-muted">{time}</Text> : null}
+        <View
+          style={{
+            backgroundColor: hexWithAlpha(accentColor || accent, 0.14),
+            borderColor: hexWithAlpha(accentColor || accent, 0.28),
+          }}
+          className="max-w-[84%] rounded-[20px] rounded-br-[6px] border px-3.5 py-2.5"
+        >
+          <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
+        </View>
+        <View className="flex-row items-center gap-1 pr-1">
+          <ScalePressable
+            onPress={handleCopyOrShare}
+            scaleTo={0.92}
+            hitSlop={6}
+            accessibilityLabel="Compartir mensaje"
+            className="flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
+          >
+            <PortalIcon name="copy" size={11} color={muted} />
+            <Text className="text-[10px] text-muted">Compartir</Text>
+          </ScalePressable>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View className="flex-row items-start gap-2.5">
+      <Avatar
+        alt={author || "Equipo"}
+        size="sm"
+        variant="soft"
+        color="default"
+        animation="disable-all"
+        className="mt-0.5 h-8 w-8 shrink-0"
+      >
+        <Avatar.Fallback>
+          <Text className="text-[11px] font-bold text-foreground">{initials || "S"}</Text>
+        </Avatar.Fallback>
+      </Avatar>
+      <View className="min-w-0 flex-1 items-start gap-1">
+        <View className="flex-row items-baseline gap-2">
+          <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
+            {author || "Equipo"}
+          </Text>
+          {time ? <Text className="text-[10.5px] text-muted">{time}</Text> : null}
+        </View>
+        <View className="max-w-[92%] rounded-[20px] rounded-tl-[6px] border border-border bg-surface-secondary px-3.5 py-2.5">
+          <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
+        </View>
+        <ScalePressable
+          onPress={handleCopyOrShare}
+          scaleTo={0.92}
+          hitSlop={6}
+          accessibilityLabel="Compartir mensaje"
+          className="flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
+        >
+          <PortalIcon name="copy" size={11} color={muted} />
+          <Text className="text-[10px] text-muted">Compartir</Text>
+        </ScalePressable>
+      </View>
     </View>
+  );
+}
+
+/** Contenedor de conversación con espaciado uniforme (HeroUI Pro ChatThread). */
+export function ChatThread({ children }: { children: ReactNode }): JSX.Element {
+  return <View className="gap-3.5">{children}</View>;
+}
+
+/** Tarjeta de decisión / aprobación inspirada en ApprovalCard de HeroUI Pro / Negocios. */
+export function ApprovalCard({
+  media,
+  title,
+  subtitle,
+  details = [],
+  lines = [],
+  total,
+  note,
+  children,
+  approveLabel = "Aprobar",
+  rejectLabel = "Rechazar",
+  onApprove,
+  onReject,
+  middle,
+  status,
+  isBusy = false,
+}: {
+  media?: ReactNode;
+  title: string;
+  subtitle?: string;
+  details?: [string, string][];
+  lines?: [string, string][];
+  total?: [string, string];
+  note?: { label: string; tone?: "success" | "warning" | "danger" | "accent" | "default" };
+  children?: ReactNode;
+  approveLabel?: string;
+  rejectLabel?: string;
+  onApprove?: () => void;
+  onReject?: () => void;
+  middle?: { label: string; onPress: () => void };
+  status?: "approved" | "rejected" | "changes" | null;
+  isBusy?: boolean;
+}): JSX.Element {
+  const decided = status === "approved" || status === "rejected";
+  return (
+    <Card variant="default" className="gap-3.5 rounded-[24px] border border-border p-4">
+      <Card.Header className="flex-row items-start gap-3">
+        {media ? <View className="shrink-0">{media}</View> : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Card.Title className="text-[15.5px] font-bold leading-[20px] text-foreground">
+            {title}
+          </Card.Title>
+          {subtitle ? (
+            <Card.Description className="text-[12.5px] text-muted">{subtitle}</Card.Description>
+          ) : null}
+        </View>
+        {status === "approved" ? (
+          <Chip size="sm" variant="soft" color="success">
+            <Chip.Label className="text-[11px] font-semibold">Aprobada</Chip.Label>
+          </Chip>
+        ) : status === "rejected" ? (
+          <Chip size="sm" variant="soft" color="danger">
+            <Chip.Label className="text-[11px] font-semibold">Rechazada</Chip.Label>
+          </Chip>
+        ) : status === "changes" ? (
+          <Chip size="sm" variant="soft" color="warning">
+            <Chip.Label className="text-[11px] font-semibold">Cambios</Chip.Label>
+          </Chip>
+        ) : null}
+      </Card.Header>
+
+      {details.length > 0 ? (
+        <View className="flex-row flex-wrap gap-x-4 gap-y-2.5">
+          {details.map(([k, v]) => (
+            <View key={k} className="min-w-[44%] flex-1">
+              <Text className="text-[10.5px] font-medium uppercase tracking-[0.5px] text-muted">
+                {k}
+              </Text>
+              <Text className="mt-0.5 text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                {v}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {lines.length > 0 || total ? (
+        <>
+          <Separator />
+          <View className="gap-1.5">
+            {lines.map(([k, v]) => (
+              <View key={k} className="flex-row items-center justify-between gap-2">
+                <Text className="text-[12.5px] text-muted">{k}</Text>
+                <Text className="text-[12.5px] font-medium text-foreground">{v}</Text>
+              </View>
+            ))}
+            {total ? (
+              <View className="mt-0.5 flex-row items-center justify-between gap-2">
+                <Text className="text-[13.5px] font-bold text-foreground">{total[0]}</Text>
+                <Text className="text-[14px] font-bold text-foreground">{total[1]}</Text>
+              </View>
+            ) : null}
+          </View>
+        </>
+      ) : null}
+
+      {children}
+
+      {note ? (
+        <Chip size="sm" variant="soft" color={note.tone || "accent"} className="self-start">
+          <Chip.Label className="text-[11.5px] font-semibold">{note.label}</Chip.Label>
+        </Chip>
+      ) : null}
+
+      {!decided && (onApprove || onReject || middle) ? (
+        <>
+          <Separator />
+          <Card.Footer className="flex-row flex-wrap items-center justify-end gap-2">
+            {onReject ? (
+              <PillButton
+                label={rejectLabel}
+                icon="xmark"
+                size="sm"
+                variant="danger-soft"
+                disabled={isBusy}
+                onPress={onReject}
+              />
+            ) : null}
+            {middle ? (
+              <PillButton
+                label={middle.label}
+                icon="pencil"
+                size="sm"
+                variant="secondary"
+                disabled={isBusy}
+                onPress={middle.onPress}
+              />
+            ) : null}
+            {onApprove ? (
+              <PillButton
+                label={approveLabel}
+                icon="check"
+                size="sm"
+                variant="primary"
+                disabled={isBusy}
+                onPress={onApprove}
+              />
+            ) : null}
+          </Card.Footer>
+        </>
+      ) : null}
+    </Card>
   );
 }
 
