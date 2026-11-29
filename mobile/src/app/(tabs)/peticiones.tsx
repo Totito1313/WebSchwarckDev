@@ -15,13 +15,14 @@ import {
   PillButton,
   PrioritySlider,
   ScalePressable,
+  SearchBar,
   Segment,
   TagPill,
   Tone,
   Widget,
   confirmAction,
 } from "@/components/PortalUI";
-import { addDaysIso, dueInfo, formatAgo, hostOf, todayIso } from "@/lib/format";
+import { addDaysIso, dueInfo, foldText, formatAgo, hostOf, todayIso } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalTask } from "@/lib/types";
 
@@ -57,6 +58,7 @@ export default function PeticionesScreen(): JSX.Element {
     studio,
     openOverlay,
     markTaskSubmitted,
+    markSubmissionSeen,
     removeSubmission,
     openResourceUrl,
   } = usePortal();
@@ -65,6 +67,7 @@ export default function PeticionesScreen(): JSX.Element {
   const muted = useThemeColor("muted");
 
   const [tab, setTab] = useState<"pending" | "submitted" | "done">("pending");
+  const [query, setQuery] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expectFilter, setExpectFilter] = useState<string[]>([]);
   const [dueFilter, setDueFilter] = useState<"todas" | "tarde" | "semana" | "sinfecha">("todas");
@@ -81,6 +84,7 @@ export default function PeticionesScreen(): JSX.Element {
   const urgentCount = all.filter((t) => t.status === "pending" && t.priority === "high").length;
 
   const list = useMemo(() => {
+    const q = foldText(query.trim());
     return all
       .filter((t) => t.status === tab)
       .filter((t) => expectFilter.length === 0 || expectFilter.includes(t.expects || "none"))
@@ -93,14 +97,19 @@ export default function PeticionesScreen(): JSX.Element {
         if (dueFilter === "sinfecha") return !t.due_date;
         return true;
       })
+      .filter((t) => {
+        if (!q) return true;
+        return foldText(`${t.title} ${t.description || ""} ${t.client_note || ""}`).includes(q);
+      })
       .sort(
         (a, b) =>
           (PRIO_LEVEL[b.priority || "normal"] ?? 1) - (PRIO_LEVEL[a.priority || "normal"] ?? 1) ||
           (a.due_date || "9999").localeCompare(b.due_date || "9999"),
       );
-  }, [all, tab, expectFilter, prioFilter, dueFilter, today, weekEnd]);
+  }, [all, tab, query, expectFilter, prioFilter, dueFilter, today, weekEnd]);
 
-  const hasFilters = expectFilter.length > 0 || dueFilter !== "todas" || prioFilter > 0;
+  const hasFilters =
+    Boolean(query.trim()) || expectFilter.length > 0 || dueFilter !== "todas" || prioFilter > 0;
   const subs = useMemo(() => data?.submissions ?? [], [data?.submissions]);
   const looseSubs = subs.filter((s) => !s.task_id);
 
@@ -206,6 +215,12 @@ export default function PeticionesScreen(): JSX.Element {
           </View>
         </Widget>
 
+        <SearchBar
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar petición por título o detalle…"
+        />
+
         <Segment
           items={[
             { id: "pending", label: `Por hacer · ${count("pending")}` },
@@ -273,6 +288,7 @@ export default function PeticionesScreen(): JSX.Element {
                 size="sm"
                 variant="secondary"
                 onPress={() => {
+                  setQuery("");
                   setExpectFilter([]);
                   setDueFilter("todas");
                   setPrioFilter(0);
@@ -299,6 +315,7 @@ export default function PeticionesScreen(): JSX.Element {
                     size="sm"
                     variant="secondary"
                     onPress={() => {
+                      setQuery("");
                       setExpectFilter([]);
                       setDueFilter("todas");
                       setPrioFilter(0);
@@ -363,10 +380,39 @@ export default function PeticionesScreen(): JSX.Element {
                         </Text>
                         {taskSubs.map((s) => (
                           <View key={s.id} className="flex-row items-center justify-between gap-2">
-                            <Text className="flex-1 text-[12.5px] text-foreground" numberOfLines={1}>
-                              {s.file_name || s.url || s.body}
-                            </Text>
-                            {s.seen_at ? <Tone label="Visto" tone="success" /> : null}
+                            <ScalePressable
+                              disabled={!s.url}
+                              onPress={() => {
+                                if (s.url) void openResourceUrl(s.url);
+                              }}
+                              scaleTo={0.98}
+                              className="min-w-0 flex-1 flex-row items-center gap-1.5"
+                            >
+                              {s.url ? (
+                                <Ionicons name="open-outline" size={13} color={accent} />
+                              ) : null}
+                              <Text
+                                className={`flex-1 text-[12.5px] ${
+                                  s.url ? "font-medium text-accent" : "text-foreground"
+                                }`}
+                                numberOfLines={1}
+                              >
+                                {s.file_name || (s.url ? hostOf(s.url) : "") || s.body}
+                              </Text>
+                            </ScalePressable>
+                            {s.seen_at ? (
+                              <Tone label="Visto" tone="success" />
+                            ) : studio ? (
+                              <PillButton
+                                label="Visto"
+                                size="sm"
+                                variant="secondary"
+                                onPress={async () => {
+                                  await markSubmissionSeen(s.id);
+                                  toast.show({ label: "Entrega marcada como vista", variant: "success" });
+                                }}
+                              />
+                            ) : null}
                           </View>
                         ))}
                       </View>
@@ -467,6 +513,16 @@ export default function PeticionesScreen(): JSX.Element {
                   ) : null}
                   {s.seen_at ? (
                     <Tone label="Visto" tone="success" />
+                  ) : studio ? (
+                    <PillButton
+                      label="Visto"
+                      size="sm"
+                      variant="secondary"
+                      onPress={async () => {
+                        await markSubmissionSeen(s.id);
+                        toast.show({ label: "Envío marcado como visto", variant: "success" });
+                      }}
+                    />
                   ) : (
                     <ScalePressable
                       onPress={() =>

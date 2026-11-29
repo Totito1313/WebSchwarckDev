@@ -256,7 +256,7 @@ export function FloatingBottomDock({
 
   useEffect(() => {
     if (tabSlotW <= 0) return;
-    indicatorX.value = withTiming(activeTabIdx * tabSlotW, TIMING_SMOOTH);
+    indicatorX.set(withTiming(activeTabIdx * tabSlotW, TIMING_SMOOTH));
   }, [activeTabIdx, tabSlotW, indicatorX]);
 
   const indicatorStyle = useAnimatedStyle(() => ({
@@ -265,15 +265,20 @@ export function FloatingBottomDock({
     opacity: tabSlotW > 0 ? 1 : 0,
   }));
 
-  const pendingReview = (data?.content ?? []).filter(
-    (c) => c.status === "review" && !c.client_verdict,
-  ).length;
-  const pendingTasks = (data?.tasks ?? []).filter((t) => t.status === "pending").length;
+  const marketingBadge = studio
+    ? (data?.content ?? []).filter(
+        (c) => c.client_verdict === "changes" || c.client_verdict === "rejected",
+      ).length
+    : (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict).length;
+  const tasksBadge = studio
+    ? (data?.tasks ?? []).filter((t) => t.status === "submitted").length +
+      (data?.submissions ?? []).filter((s) => !s.seen_at && !s.task_id).length
+    : (data?.tasks ?? []).filter((t) => t.status === "pending").length;
 
   const badges: Record<string, number> = {
     index: unreadCount,
-    marketing: pendingReview,
-    peticiones: pendingTasks,
+    marketing: marketingBadge,
+    peticiones: tasksBadge,
   };
 
   const glassBg = theme === "dark" ? "rgba(23, 23, 26, 0.94)" : "rgba(255, 255, 255, 0.95)";

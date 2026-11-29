@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { RefreshControl, ScrollView, Share, Text, View } from "react-native";
 
 import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
@@ -277,7 +277,7 @@ export default function RecursosScreen(): JSX.Element {
               return (
                 <View
                   key={r.id}
-                  className="rounded-[22px] border border-border bg-surface p-3.5"
+                  className="gap-2.5 rounded-[22px] border border-border bg-surface p-3.5"
                 >
                   <ScalePressable
                     onPress={() => void handleOpenResource(r.url, r.storage_path)}
@@ -318,42 +318,65 @@ export default function RecursosScreen(): JSX.Element {
                           {r.description}
                         </Text>
                       ) : null}
-
-                      <View className="mt-1.5 flex-row items-center justify-between gap-2">
-                        {r.url || r.storage_path ? (
-                          <View className="flex-row items-center gap-1">
-                            <Text className="text-[12.5px] font-semibold text-accent">
-                              {r.storage_path
-                                ? "Descargar archivo"
-                                : host
-                                  ? `Abrir en ${host}`
-                                  : "Abrir enlace"}
-                            </Text>
-                            <Ionicons
-                              name={r.storage_path ? "download-outline" : "open-outline"}
-                              size={13}
-                              color={accent}
-                            />
-                          </View>
-                        ) : (
-                          <View />
-                        )}
-
-                        {studio ? (
-                          <ScalePressable
-                            onPress={() =>
-                              openOverlay({ type: "crear", kind: "resource", resource: r })
-                            }
-                            scaleTo={0.95}
-                            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
-                          >
-                            <Ionicons name="create-outline" size={12} color={muted} />
-                            <Text className="text-[11px] font-semibold text-muted">Editar</Text>
-                          </ScalePressable>
-                        ) : null}
-                      </View>
                     </View>
                   </ScalePressable>
+
+                  <View className="flex-row items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                    {r.url || r.storage_path ? (
+                      <ScalePressable
+                        onPress={() => void handleOpenResource(r.url, r.storage_path)}
+                        scaleTo={0.96}
+                        className="flex-row items-center gap-1"
+                      >
+                        <Text className="text-[12.5px] font-semibold text-accent">
+                          {r.storage_path
+                            ? "Descargar archivo"
+                            : host
+                              ? `Abrir en ${host}`
+                              : "Abrir enlace"}
+                        </Text>
+                        <Ionicons
+                          name={r.storage_path ? "download-outline" : "open-outline"}
+                          size={13}
+                          color={accent}
+                        />
+                      </ScalePressable>
+                    ) : (
+                      <View />
+                    )}
+
+                    <View className="flex-row items-center gap-1.5">
+                      {r.url ? (
+                        <ScalePressable
+                          onPress={() =>
+                            void Share.share({
+                              title: r.title,
+                              message: `${r.title}\n${r.url}`,
+                            }).catch(() => {})
+                          }
+                          scaleTo={0.95}
+                          hitSlop={6}
+                          className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+                        >
+                          <Ionicons name="share-social-outline" size={12} color={muted} />
+                          <Text className="text-[11px] font-semibold text-muted">Compartir</Text>
+                        </ScalePressable>
+                      ) : null}
+                      {studio ? (
+                        <ScalePressable
+                          onPress={() =>
+                            openOverlay({ type: "crear", kind: "resource", resource: r })
+                          }
+                          scaleTo={0.95}
+                          hitSlop={6}
+                          className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+                        >
+                          <Ionicons name="create-outline" size={12} color={muted} />
+                          <Text className="text-[11px] font-semibold text-muted">Editar</Text>
+                        </ScalePressable>
+                      ) : null}
+                    </View>
+                  </View>
                 </View>
               );
             })}

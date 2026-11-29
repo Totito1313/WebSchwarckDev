@@ -118,6 +118,7 @@ export default function MarketingScreen(): JSX.Element {
   const [calFilter, setCalFilter] = useState<string>("todas");
   const [metricIdx, setMetricIdx] = useState(0);
   const [leadStageFilter, setLeadStageFilter] = useState("todos");
+  const [leadSourceFilter, setLeadSourceFilter] = useState("todos");
   const [leadQuery, setLeadQuery] = useState("");
 
   const accent = useThemeColor("accent");
@@ -132,10 +133,11 @@ export default function MarketingScreen(): JSX.Element {
       ),
     [data?.content],
   );
-  const pendingApprovalCount = useMemo(
-    () => rawContent.filter((c) => c.status === "review" && !c.client_verdict).length,
+  const pendingApprovalItems = useMemo(
+    () => rawContent.filter((c) => c.status === "review" && !c.client_verdict),
     [rawContent],
   );
+  const pendingApprovalCount = pendingApprovalItems.length;
   const allContent = useMemo(() => {
     if (calFilter === "todas") return rawContent;
     if (calFilter === "review") return rawContent.filter((c) => c.status === "review" && !c.client_verdict);
@@ -194,18 +196,25 @@ export default function MarketingScreen(): JSX.Element {
   const delta = (a?: number | null, b?: number | null) =>
     b && b > 0 ? ((a || 0) - b) / b : null;
 
-  const channelParts = useMemo(() => {
+  const channelRows = useMemo(() => {
     if (!nowM) return [];
-    const raw = (data?.metrics ?? []).filter(
-      (m) => m.month === nowM.month && m.channel !== "total" && (m.reach || 0) > 0,
-    );
-    return raw.map((m) => ({
-      key: m.channel,
-      label: CHANNEL_META[m.channel]?.label || m.channel,
-      value: m.reach || 0,
-      color: CHANNEL_META[m.channel]?.color || "#00b8d4",
-    }));
+    return (data?.metrics ?? [])
+      .filter((m) => m.month === nowM.month && m.channel !== "total")
+      .sort((a, b) => (b.reach || 0) - (a.reach || 0));
   }, [data?.metrics, nowM]);
+
+  const channelParts = useMemo(
+    () =>
+      channelRows
+        .filter((m) => (m.reach || 0) > 0)
+        .map((m) => ({
+          key: m.channel,
+          label: CHANNEL_META[m.channel]?.label || m.channel,
+          value: m.reach || 0,
+          color: CHANNEL_META[m.channel]?.color || "#00b8d4",
+        })),
+    [channelRows],
+  );
 
   const engagementRate =
     nowM && nowM.reach ? ((nowM.engagement || 0) / nowM.reach) * 100 : 0;
@@ -223,10 +232,11 @@ export default function MarketingScreen(): JSX.Element {
     const q = foldText(leadQuery.trim());
     return allLeads.filter((l) => {
       if (leadStageFilter !== "todos" && l.stage !== leadStageFilter) return false;
+      if (leadSourceFilter !== "todos" && (l.source || "otro") !== leadSourceFilter) return false;
       if (!q) return true;
       return foldText(`${l.name} ${l.contact || ""} ${l.campaign || ""} ${l.source || ""} ${l.notes || ""}`).includes(q);
     });
-  }, [allLeads, leadStageFilter, leadQuery]);
+  }, [allLeads, leadStageFilter, leadSourceFilter, leadQuery]);
 
   const won = allLeads.filter((l) => l.stage === "ganado");
   const closed = allLeads.filter((l) => l.stage === "ganado" || l.stage === "perdido");
@@ -313,6 +323,34 @@ export default function MarketingScreen(): JSX.Element {
 
         {tab === "calendario" ? (
           <Animated.View key="tab-cal" entering={FadeInDown.duration(180)} className="gap-3.5">
+            {!studio && pendingApprovalCount > 0 ? (
+              <ScalePressable
+                onPress={() => openOverlay({ type: "pieza", id: pendingApprovalItems[0].id })}
+                scaleTo={0.98}
+                style={{
+                  backgroundColor: hexWithAlpha(accent, 0.12),
+                  borderColor: hexWithAlpha(accent, 0.35),
+                }}
+                className="flex-row items-center gap-3 rounded-[22px] border px-3.5 py-3"
+              >
+                <Bubble icon="sparkles-outline" color={accent} size={38} />
+                <View className="min-w-0 flex-1">
+                  <Text className="text-[13.5px] font-bold text-foreground">
+                    {pendingApprovalCount === 1
+                      ? "1 pieza lista para aprobar"
+                      : `${pendingApprovalCount} piezas listas para aprobar`}
+                  </Text>
+                  <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
+                    Revísalas seguidas sin salir: «{pendingApprovalItems[0].title}»
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1 rounded-full bg-accent px-3 py-1.5">
+                  <Text className="text-[11.5px] font-bold text-accent-foreground">Revisar</Text>
+                  <Ionicons name="arrow-forward" size={12} color="#050a0e" />
+                </View>
+              </ScalePressable>
+            ) : null}
+
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View className="flex-row gap-1.5">
                 <TagPill
@@ -821,7 +859,56 @@ export default function MarketingScreen(): JSX.Element {
 
                 {channelParts.length > 0 ? (
                   <Widget title="Alcance por red" description={formatMonthFull(nowM.month)}>
-                    <DonutChartSvg parts={channelParts} totalLabel="Alcance" />
+                    <View className="gap-4">
+                      <DonutChartSvg parts={channelParts} totalLabel="Alcance" />
+                      {channelRows.length > 0 ? (
+                        <View className="gap-2 border-t border-border pt-3">
+                          <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
+                            Comparativa por red
+                          </Text>
+                          {channelRows.map((ch) => {
+                            const meta = CHANNEL_META[ch.channel] || {
+                              label: ch.channel,
+                              color: accent,
+                            };
+                            const chEng = ch.reach
+                              ? (((ch.engagement || 0) / ch.reach) * 100).toFixed(1)
+                              : null;
+                            return (
+                              <View
+                                key={ch.channel}
+                                className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                              >
+                                <View
+                                  style={{ backgroundColor: meta.color }}
+                                  className="h-8 w-1 rounded-full"
+                                />
+                                <View className="min-w-0 flex-1">
+                                  <Text className="text-[13px] font-semibold text-foreground">
+                                    {meta.label}
+                                  </Text>
+                                  <Text className="text-[11px] text-muted">
+                                    {[
+                                      chEng ? `${chEng}% eng.` : null,
+                                      ch.clicks ? `${formatCompact(ch.clicks)} clics` : null,
+                                      ch.leads ? `${ch.leads} leads` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ") || "Actividad registrada"}
+                                  </Text>
+                                </View>
+                                <View className="items-end">
+                                  <Text className="text-[13.5px] font-bold text-foreground">
+                                    {formatCompact(ch.reach)}
+                                  </Text>
+                                  <Text className="text-[10.5px] text-muted">alcance</Text>
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </View>
                   </Widget>
                 ) : null}
 
@@ -984,24 +1071,45 @@ export default function MarketingScreen(): JSX.Element {
                   {sourcesSummary.length > 0 ? (
                     <View className="border-t border-border pt-2.5">
                       <Text className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
-                        Origen de contactos
+                        Origen de contactos (toca para filtrar)
                       </Text>
                       <View className="flex-row flex-wrap gap-2">
-                        {sourcesSummary.map(([src, n]) => (
-                          <View
-                            key={src}
-                            className="flex-row items-center gap-1.5 rounded-full bg-surface-secondary px-2.5 py-1"
-                          >
-                            <Ionicons
-                              name={sourceIcon(src)}
-                              size={12}
-                              color={CHANNEL_META[src]?.color || muted}
-                            />
-                            <Text className="text-[11.5px] font-medium text-foreground">
-                              {CHANNEL_META[src]?.label || src} · {n}
-                            </Text>
-                          </View>
-                        ))}
+                        {sourcesSummary.map(([src, n]) => {
+                          const active = leadSourceFilter === src;
+                          const chCol = CHANNEL_META[src]?.color || accent;
+                          return (
+                            <ScalePressable
+                              key={src}
+                              onPress={() => setLeadSourceFilter((cur) => (cur === src ? "todos" : src))}
+                              scaleTo={0.96}
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: hexWithAlpha(chCol, 0.16),
+                                      borderColor: hexWithAlpha(chCol, 0.45),
+                                    }
+                                  : undefined
+                              }
+                              className={`flex-row items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+                                active ? "" : "border-transparent bg-surface-secondary"
+                              }`}
+                            >
+                              <Ionicons
+                                name={sourceIcon(src)}
+                                size={12}
+                                color={active ? chCol : CHANNEL_META[src]?.color || muted}
+                              />
+                              <Text
+                                style={active ? { color: chCol } : undefined}
+                                className={`text-[11.5px] font-semibold ${
+                                  active ? "" : "text-foreground"
+                                }`}
+                              >
+                                {CHANNEL_META[src]?.label || src} · {n}
+                              </Text>
+                            </ScalePressable>
+                          );
+                        })}
                       </View>
                     </View>
                   ) : null}
@@ -1024,8 +1132,22 @@ export default function MarketingScreen(): JSX.Element {
                   title={allLeads.length ? "Sin coincidencias" : "Todavía no hay leads"}
                   description={
                     allLeads.length
-                      ? "Cambia de etapa o borra el texto del buscador."
+                      ? "Cambia de etapa, canal o borra el texto del buscador."
                       : "Las personas interesadas que lleguen por tus redes aparecerán aquí."
+                  }
+                  action={
+                    allLeads.length ? (
+                      <PillButton
+                        label="Limpiar filtros"
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => {
+                          setLeadStageFilter("todos");
+                          setLeadSourceFilter("todos");
+                          setLeadQuery("");
+                        }}
+                      />
+                    ) : undefined
                   }
                 />
               </Widget>

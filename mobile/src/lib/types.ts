@@ -211,6 +211,7 @@ export interface PortalProject {
   due_date?: string | null;
   description?: string | null;
   upcoming?: { title: string; due?: string; status?: string }[] | null;
+  hidden?: boolean | null;
   updated_at?: string | null;
 }
 

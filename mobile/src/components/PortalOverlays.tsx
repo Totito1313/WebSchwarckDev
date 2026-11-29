@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
@@ -20,6 +21,7 @@ import {
   KpiGrid,
   PillButton,
   PortalLogo,
+  ProgressRing,
   ScalePressable,
   SearchBar,
   Segment,
@@ -82,6 +84,20 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const comments = useMemo(
     () => (data?.comments ?? []).filter((c) => c.target === "content" && c.target_id === id),
     [data?.comments, id],
+  );
+
+  const pendingQueue = useMemo(
+    () =>
+      (data?.content ?? [])
+        .filter((c) => c.status === "review" && !c.client_verdict)
+        .sort((a, b) =>
+          `${a.date || ""}${a.time || ""}`.localeCompare(`${b.date || ""}${b.time || ""}`),
+        ),
+    [data?.content],
+  );
+  const nextPending = useMemo(
+    () => pendingQueue.find((c) => c.id !== id) ?? null,
+    [pendingQueue, id],
   );
 
   if (!item) return null;
@@ -163,6 +179,24 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
       ]
         .filter(Boolean)
         .join(" · ")}
+      footer={
+        !studio && nextPending ? (
+          <View className="w-full flex-row items-center justify-between gap-2">
+            <Text className="flex-1 text-[12px] text-muted" numberOfLines={1}>
+              {pendingQueue.length === 1 && current.client_verdict
+                ? "1 pieza más por aprobar"
+                : `Siguiente: ${nextPending.title}`}
+            </Text>
+            <PillButton
+              label={`Siguiente (${pendingQueue.filter((c) => c.id !== id).length})`}
+              icon="arrow-forward"
+              size="sm"
+              variant={current.client_verdict ? "primary" : "secondary"}
+              onPress={() => openOverlay({ type: "pieza", id: nextPending.id })}
+            />
+          </View>
+        ) : undefined
+      }
     >
       <View className="flex-row flex-wrap gap-1.5">
         <Tone label={st.label} tone={st.tone} />
@@ -671,14 +705,93 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
   );
 }
 
+const RECENT_SEARCH_KEY = "schwarck_portal_search_recent_v1";
+
+function MarkedText({
+  text,
+  words,
+  highlightBg,
+}: {
+  text: string;
+  words: string[];
+  highlightBg: string;
+}): JSX.Element {
+  const raw = String(text ?? "");
+  if (!words.length || !raw) return <>{raw}</>;
+  const folded = foldText(raw);
+  const spans: [number, number][] = [];
+  for (const w of words) {
+    if (!w) continue;
+    let i = folded.indexOf(w);
+    while (i >= 0 && spans.length < 8) {
+      spans.push([i, i + w.length]);
+      i = folded.indexOf(w, i + w.length);
+    }
+  }
+  if (!spans.length) return <>{raw}</>;
+  spans.sort((a, b) => a[0] - b[0]);
+  const parts: JSX.Element[] = [];
+  let cursor = 0;
+  spans.forEach(([start, end], idx) => {
+    if (start < cursor) return;
+    if (start > cursor) {
+      parts.push(<Text key={`p-${idx}`}>{raw.slice(cursor, start)}</Text>);
+    }
+    parts.push(
+      <Text key={`m-${idx}`} style={{ backgroundColor: highlightBg }} className="font-bold text-foreground">
+        {raw.slice(start, end)}
+      </Text>,
+    );
+    cursor = end;
+  });
+  if (cursor < raw.length) {
+    parts.push(<Text key="tail">{raw.slice(cursor)}</Text>);
+  }
+  return <>{parts}</>;
+}
+
 function BuscarHoja(): JSX.Element {
   const router = useRouter();
-  const { data, closeOverlay, openOverlay } = usePortal();
+  const { data, studio, closeOverlay, openOverlay, openResourceUrl } = usePortal();
   const [q, setQ] = useState("");
+  const [recent, setRecent] = useState<string[]>([]);
+  const [groupFilter, setGroupFilter] = useState<string>("todos");
   const muted = useThemeColor("muted");
+  const accent = useThemeColor("accent");
+  const highlightBg = hexWithAlpha("#ff9800", 0.28);
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(RECENT_SEARCH_KEY)
+      .then((raw) => {
+        if (!active || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecent(parsed.slice(0, 6));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function rememberSearch(termRaw: string): void {
+    const term = termRaw.trim();
+    if (!term) return;
+    setRecent((prev) => {
+      const next = [term, ...prev.filter((x) => foldText(x) !== foldText(term))].slice(0, 6);
+      void AsyncStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }
+
+  function clearRecent(): void {
+    setRecent([]);
+    void AsyncStorage.removeItem(RECENT_SEARCH_KEY).catch(() => {});
+  }
+
+  const words = useMemo(() => foldText(q.trim()).split(/\s+/).filter(Boolean), [q]);
 
   const hits = useMemo(() => {
-    const words = foldText(q.trim()).split(/\s+/).filter(Boolean);
     if (!words.length || !data) return [];
     const out: {
       id: string;
@@ -687,6 +800,7 @@ function BuscarHoja(): JSX.Element {
       sub: string;
       icon: IoniconName;
       color: string;
+      at: string;
       onPress: () => void;
     }[] = [];
     const match = (s: string) => {
@@ -695,68 +809,135 @@ function BuscarHoja(): JSX.Element {
     };
 
     for (const c of data.content) {
-      if (match(`${c.title} ${c.caption || ""} ${c.pillar || ""} ${c.format || ""}`)) {
+      const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
+      if (
+        match(
+          `${c.title} ${c.caption || ""} ${c.hashtags || ""} ${c.pillar || ""} ${c.format || ""} ${c.campaign || ""} ${chs.map((k) => CHANNEL_META[k]?.label || k).join(" ")}`,
+        )
+      ) {
         out.push({
           id: `c-${c.id}`,
           group: "Publicaciones",
           title: c.title,
-          sub: `${CONTENT_STATUS_META[c.status]?.label || c.status} · ${formatShortDate(c.date)}`,
+          sub: [CONTENT_STATUS_META[c.status]?.label || c.status, c.format, formatShortDate(c.date)]
+            .filter(Boolean)
+            .join(" · "),
           icon: "sparkles-outline",
-          color: CHANNEL_META[c.channel || ""]?.color || "#00b8d4",
-          onPress: () => openOverlay({ type: "pieza", id: c.id }),
+          color: CHANNEL_META[chs[0] || ""]?.color || "#00b8d4",
+          at: c.date || "",
+          onPress: () => {
+            rememberSearch(q);
+            openOverlay({ type: "pieza", id: c.id });
+          },
         });
       }
     }
+
     for (const w of data.work) {
-      if (match(`${w.title} ${w.category || ""}`)) {
+      if (match(`${w.title} ${w.category || ""} ${w.description || ""}`)) {
         out.push({
           id: `w-${w.id}`,
           group: "Trabajo",
           title: w.title,
-          sub: `${formatShortDate(w.day)} ${w.category ? `· ${w.category}` : ""}`,
+          sub: [formatShortDate(w.day), w.category, w.minutes ? formatMinutes(w.minutes) : null]
+            .filter(Boolean)
+            .join(" · "),
           icon: "checkmark-done-outline",
           color: "#34c759",
+          at: w.day || "",
           onPress: () => {
-            closeOverlay();
-            router.push("/(tabs)/cronologia");
+            rememberSearch(q);
+            if (studio) {
+              openOverlay({ type: "crear", kind: "work", work: w });
+            } else {
+              closeOverlay();
+              router.push("/(tabs)/cronologia");
+            }
           },
         });
       }
     }
+
+    for (const p of data.posts) {
+      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+      if (match(`${p.title} ${p.body || ""} ${p.author || ""} ${meta.label}`)) {
+        out.push({
+          id: `p-${p.id}`,
+          group: "Anuncios y avances",
+          title: p.title,
+          sub: `${meta.label} · ${formatShortDate(p.occurred_at)}`,
+          icon:
+            p.kind === "delivery"
+              ? "gift-outline"
+              : p.kind === "milestone"
+                ? "trophy-outline"
+                : "megaphone-outline",
+          color: meta.color,
+          at: p.occurred_at || "",
+          onPress: () => {
+            rememberSearch(q);
+            openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title });
+          },
+        });
+      }
+    }
+
     for (const t of data.tasks) {
-      if (match(`${t.title} ${t.description || ""}`)) {
+      if (match(`${t.title} ${t.description || ""} ${t.client_note || ""}`)) {
         out.push({
           id: `t-${t.id}`,
           group: "Peticiones",
           title: t.title,
-          sub: t.status === "done" ? "Revisada" : t.status === "submitted" ? "En revisión" : "Por hacer",
+          sub:
+            t.status === "done"
+              ? "Revisada"
+              : t.status === "submitted"
+                ? "En revisión"
+                : t.due_date
+                  ? `Por hacer · ${formatShortDate(t.due_date)}`
+                  : "Por hacer",
           icon: "file-tray-outline",
           color: "#ff9800",
+          at: t.due_date || t.created_at || "",
           onPress: () => {
-            closeOverlay();
-            router.push("/(tabs)/peticiones");
+            rememberSearch(q);
+            if (studio) {
+              openOverlay({ type: "crear", kind: "task", task: t });
+            } else if (t.status === "pending") {
+              openOverlay({ type: "enviar", taskId: t.id });
+            } else {
+              openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title });
+            }
           },
         });
       }
     }
+
     for (const r of data.resources) {
-      if (match(`${r.title} ${r.description || ""} ${r.category || ""}`)) {
+      if (match(`${r.title} ${r.description || ""} ${r.category || ""} ${r.url || ""}`)) {
         out.push({
           id: `r-${r.id}`,
           group: "Recursos",
           title: r.title,
-          sub: r.category || "Recurso",
+          sub: [RESOURCE_KIND_META[r.kind || "link"]?.label, r.category].filter(Boolean).join(" · "),
           icon: "folder-outline",
           color: RESOURCE_KIND_META[r.kind || "link"]?.color || "#387aff",
+          at: r.created_at || "",
           onPress: () => {
-            closeOverlay();
-            router.push("/(tabs)/recursos");
+            rememberSearch(q);
+            if (r.url || r.storage_path) {
+              void openResourceUrl(r.url, r.storage_path);
+            } else {
+              closeOverlay();
+              router.push("/(tabs)/recursos");
+            }
           },
         });
       }
     }
+
     for (const d of data.documents) {
-      if (match(`${d.title || ""} ${d.number || ""}`)) {
+      if (match(`${d.title || ""} ${d.number || ""} ${DOC_TYPE_META[d.type]?.label || ""}`)) {
         out.push({
           id: `d-${d.id}`,
           group: "Documentos",
@@ -764,31 +945,114 @@ function BuscarHoja(): JSX.Element {
           sub: `${DOC_TYPE_META[d.type]?.label || d.type} · ${formatMoney(d.total, d.currency || "USD")}`,
           icon: "document-text-outline",
           color: DOC_TYPE_META[d.type]?.color || "#387aff",
+          at: d.issue_date || "",
           onPress: () => {
-            closeOverlay();
-            router.push("/(tabs)/recursos");
+            rememberSearch(q);
+            openOverlay({ type: "documento", id: d.id });
           },
         });
       }
     }
+
     for (const l of data.leads) {
-      if (match(`${l.name} ${l.contact || ""} ${l.notes || ""}`)) {
+      if (match(`${l.name} ${l.contact || ""} ${l.campaign || ""} ${l.source || ""} ${l.notes || ""}`)) {
         out.push({
           id: `l-${l.id}`,
           group: "Leads",
           title: l.name,
-          sub: LEAD_STAGE_META[l.stage]?.label || l.stage,
+          sub: [LEAD_STAGE_META[l.stage]?.label || l.stage, l.campaign, l.value ? formatMoney(l.value) : null]
+            .filter(Boolean)
+            .join(" · "),
           icon: "people-outline",
           color: "#9c27b0",
+          at: l.date || "",
           onPress: () => {
-            closeOverlay();
-            router.push("/(tabs)/marketing");
+            rememberSearch(q);
+            openOverlay({ type: "crear", kind: "lead", lead: l });
           },
         });
       }
     }
-    return out;
-  }, [q, data, openOverlay, closeOverlay, router]);
+
+    for (const m of data.meetings) {
+      if (match(`${m.topic} ${m.notes || ""} ${m.studio_note || ""}`)) {
+        out.push({
+          id: `mt-${m.id}`,
+          group: "Reuniones",
+          title: m.topic,
+          sub: [
+            m.status === "confirmed"
+              ? "Confirmada"
+              : m.status === "requested"
+                ? "Por confirmar"
+                : m.status === "done"
+                  ? "Hecha"
+                  : "Cancelada",
+            m.starts_at ? formatShortDate(m.starts_at) : null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          icon: "videocam-outline",
+          color: "#34c759",
+          at: m.starts_at || m.created_at || "",
+          onPress: () => {
+            rememberSearch(q);
+            if (m.status === "requested") {
+              openOverlay({ type: "confirmar-reunion", id: m.id });
+            } else {
+              openOverlay({ type: "reuniones" });
+            }
+          },
+        });
+      }
+    }
+
+    for (const cm of data.comments) {
+      if (match(`${cm.body} ${cm.author || ""}`)) {
+        const targetTitle =
+          cm.target === "content"
+            ? data.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
+            : cm.target === "post"
+              ? data.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
+              : cm.target === "task"
+                ? data.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
+                : "Hilo";
+        out.push({
+          id: `cm-${cm.id}`,
+          group: "Conversaciones",
+          title: cm.body,
+          sub: `${cm.from_studio ? "Schwarck" : cm.author || "Cliente"} en «${targetTitle}»`,
+          icon: "chatbubbles-outline",
+          color: accent,
+          at: cm.created_at || "",
+          onPress: () => {
+            rememberSearch(q);
+            if (cm.target === "content") {
+              openOverlay({ type: "pieza", id: cm.target_id });
+            } else {
+              openOverlay({ type: "hilo", target: cm.target, id: cm.target_id, title: targetTitle });
+            }
+          },
+        });
+      }
+    }
+
+    return out.sort((a, b) => b.at.localeCompare(a.at));
+  }, [words, q, data, studio, accent, openOverlay, closeOverlay, openResourceUrl, router]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, typeof hits>();
+    for (const h of hits) {
+      if (!map.has(h.group)) map.set(h.group, []);
+      map.get(h.group)?.push(h);
+    }
+    return Array.from(map.entries());
+  }, [hits]);
+
+  const effectiveFilter =
+    groupFilter !== "todos" && grouped.some(([g]) => g === groupFilter) ? groupFilter : "todos";
+  const visibleGroups =
+    effectiveFilter === "todos" ? grouped : grouped.filter(([g]) => g === effectiveFilter);
 
   return (
     <Hoja
@@ -799,103 +1063,174 @@ function BuscarHoja(): JSX.Element {
     >
       <SearchBar
         value={q}
-        onChangeText={setQ}
-        placeholder="Publicaciones, trabajo, recursos, documentos, leads…"
+        onChangeText={(next) => {
+          setQ(next);
+          if (!next.trim()) setGroupFilter("todos");
+        }}
+        placeholder="Publicaciones, trabajo, leads, reuniones, chats…"
       />
 
       {!q.trim() ? (
-        <View className="gap-3">
-          <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-            Accesos rápidos
-          </Text>
-          <View className="flex-row flex-wrap gap-2">
-            {[
-              {
-                label: "Reuniones",
-                icon: "videocam-outline" as IoniconName,
-                onPress: () => openOverlay({ type: "reuniones" }),
-              },
-              {
-                label: "Informe del mes",
-                icon: "stats-chart-outline" as IoniconName,
-                onPress: () => openOverlay({ type: "informe" }),
-              },
-              {
-                label: "Proyecto",
-                icon: "cube-outline" as IoniconName,
-                onPress: () => openOverlay({ type: "proyecto" }),
-              },
-              {
-                label: "Calendario",
-                icon: "calendar-outline" as IoniconName,
-                onPress: () => {
-                  closeOverlay();
-                  router.push("/(tabs)/marketing");
+        <View className="gap-3.5">
+          {recent.length > 0 ? (
+            <View className="gap-2">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  Búsquedas recientes
+                </Text>
+                <ScalePressable onPress={clearRecent} scaleTo={0.95}>
+                  <Text className="text-[11.5px] font-semibold text-accent">Limpiar</Text>
+                </ScalePressable>
+              </View>
+              <View className="flex-row flex-wrap gap-1.5">
+                {recent.map((term) => (
+                  <ScalePressable
+                    key={term}
+                    onPress={() => setQ(term)}
+                    scaleTo={0.96}
+                    className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5"
+                  >
+                    <Ionicons name="time-outline" size={13} color={muted} />
+                    <Text className="text-[12.5px] font-medium text-foreground">{term}</Text>
+                  </ScalePressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          <View className="gap-2">
+            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Accesos rápidos
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              {[
+                {
+                  label: "Reuniones",
+                  icon: "videocam-outline" as IoniconName,
+                  onPress: () => openOverlay({ type: "reuniones" }),
                 },
-              },
-              {
-                label: "Peticiones",
-                icon: "file-tray-outline" as IoniconName,
-                onPress: () => {
-                  closeOverlay();
-                  router.push("/(tabs)/peticiones");
+                {
+                  label: "Informe del mes",
+                  icon: "stats-chart-outline" as IoniconName,
+                  onPress: () => openOverlay({ type: "informe" }),
                 },
-              },
-              {
-                label: "Recursos",
-                icon: "folder-outline" as IoniconName,
-                onPress: () => {
-                  closeOverlay();
-                  router.push("/(tabs)/recursos");
+                {
+                  label: "Proyecto",
+                  icon: "cube-outline" as IoniconName,
+                  onPress: () => openOverlay({ type: "proyecto" }),
                 },
-              },
-            ].map((item) => (
-              <ScalePressable
-                key={item.label}
-                onPress={item.onPress}
-                className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-2"
-              >
-                <Ionicons name={item.icon} size={14} color={muted} />
-                <Text className="text-[12.5px] font-semibold text-foreground">{item.label}</Text>
-              </ScalePressable>
-            ))}
+                {
+                  label: "Calendario",
+                  icon: "calendar-outline" as IoniconName,
+                  onPress: () => {
+                    closeOverlay();
+                    router.push("/(tabs)/marketing");
+                  },
+                },
+                {
+                  label: "Peticiones",
+                  icon: "file-tray-outline" as IoniconName,
+                  onPress: () => {
+                    closeOverlay();
+                    router.push("/(tabs)/peticiones");
+                  },
+                },
+                {
+                  label: "Recursos",
+                  icon: "folder-outline" as IoniconName,
+                  onPress: () => {
+                    closeOverlay();
+                    router.push("/(tabs)/recursos");
+                  },
+                },
+              ].map((item) => (
+                <ScalePressable
+                  key={item.label}
+                  onPress={item.onPress}
+                  className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-2"
+                >
+                  <Ionicons name={item.icon} size={14} color={muted} />
+                  <Text className="text-[12.5px] font-semibold text-foreground">{item.label}</Text>
+                </ScalePressable>
+              ))}
+            </View>
           </View>
+
           <EmptyCard
             icon="search-outline"
             title="Busca en todo el proyecto"
-            description="Escribe cualquier palabra para encontrar publicaciones, tareas, documentos o recursos."
+            description="Publicaciones, trabajo, anuncios, peticiones, recursos, documentos, leads, reuniones y conversaciones."
           />
         </View>
       ) : hits.length === 0 ? (
         <EmptyCard
           icon="search-outline"
           title="Sin resultados"
-          description={`Nada coincide con «${q.trim()}».`}
+          description={`Nada coincide con «${q.trim()}». Prueba con otra palabra.`}
         />
       ) : (
-        <View className="gap-2">
-          <Text className="text-[11.5px] text-muted">
-            {hits.length} {hits.length === 1 ? "resultado" : "resultados"}
-          </Text>
-          {hits.slice(0, 20).map((h) => (
-            <Pressable
-              key={h.id}
-              onPress={h.onPress}
-              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5 active:opacity-80"
-            >
-              <Bubble icon={h.icon} color={h.color} size={36} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-[10.5px] font-semibold text-muted">{h.group}</Text>
-                <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
-                  {h.title}
+        <View className="gap-3">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[11.5px] text-muted">
+              {hits.length} {hits.length === 1 ? "resultado" : "resultados"} en {grouped.length}{" "}
+              {grouped.length === 1 ? "sección" : "secciones"}
+            </Text>
+          </View>
+
+          {grouped.length > 1 ? (
+            <View className="flex-row flex-wrap gap-1.5">
+              <TagPill
+                label={`Todos · ${hits.length}`}
+                active={effectiveFilter === "todos"}
+                onPress={() => setGroupFilter("todos")}
+              />
+              {grouped.map(([grp, list]) => (
+                <TagPill
+                  key={grp}
+                  label={`${grp} · ${list.length}`}
+                  active={effectiveFilter === grp}
+                  onPress={() => setGroupFilter(grp)}
+                />
+              ))}
+            </View>
+          ) : null}
+
+          <View className="gap-3.5">
+            {visibleGroups.map(([grp, list]) => (
+              <View key={grp} className="gap-1.5">
+                <Text className="px-1 text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  {grp} · {list.length}
                 </Text>
-                <Text className="text-[11.5px] text-muted" numberOfLines={1}>
-                  {h.sub}
-                </Text>
+                {list.slice(0, 8).map((h) => (
+                  <ScalePressable
+                    key={h.id}
+                    onPress={h.onPress}
+                    scaleTo={0.98}
+                    className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                  >
+                    <Bubble icon={h.icon} color={h.color} size={36} />
+                    <View className="min-w-0 flex-1">
+                      <Text
+                        className="text-[13.5px] font-semibold text-foreground"
+                        numberOfLines={1}
+                      >
+                        <MarkedText text={h.title} words={words} highlightBg={highlightBg} />
+                      </Text>
+                      <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                        <MarkedText text={h.sub} words={words} highlightBg={highlightBg} />
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={muted} />
+                  </ScalePressable>
+                ))}
+                {list.length > 8 ? (
+                  <Text className="px-2 text-[11px] text-muted">
+                    y {list.length - 8} más en {grp}: afina tu búsqueda
+                  </Text>
+                ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={16} color={muted} />
-            </Pressable>
-          ))}
+            ))}
+          </View>
         </View>
       )}
     </Hoja>
@@ -1859,6 +2194,678 @@ function PersonalizarInicioHoja(): JSX.Element {
   );
 }
 
+const PROJECT_STATUS_META: Record<
+  string,
+  { label: string; tone: "default" | "accent" | "warning" | "success" }
+> = {
+  pending: { label: "Por empezar", tone: "default" },
+  active: { label: "En curso", tone: "accent" },
+  paused: { label: "En pausa", tone: "warning" },
+  completed: { label: "Completado", tone: "success" },
+};
+
+const UPCOMING_STATUS_META: Record<string, { label: string; color: string }> = {
+  request: { label: "Solicitud", color: "#8e8e93" },
+  todo: { label: "Por hacer", color: "#8e8e93" },
+  doing: { label: "En curso", color: "#ff9800" },
+  review: { label: "En revisión", color: "#00b8d4" },
+};
+
+function ProyectoHoja(): JSX.Element {
+  const { data, closeOverlay, openOverlay } = usePortal();
+  const accent = useThemeColor("accent");
+  const border = useThemeColor("border");
+  const muted = useThemeColor("muted");
+
+  const visibleProjects = useMemo(
+    () => (data?.projects ?? []).filter((x) => !x.hidden),
+    [data?.projects],
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const p =
+    visibleProjects.find((x) => x.id === selectedId) ?? visibleProjects[0] ?? data?.projects[0];
+  const others = visibleProjects.filter((x) => x.id !== p?.id);
+
+  const progressPct = p?.tasks_total
+    ? Math.min(100, Math.round(((p.tasks_done || 0) / p.tasks_total) * 100))
+    : 0;
+  const stMeta = PROJECT_STATUS_META[p?.status || "active"] || PROJECT_STATUS_META.active;
+  const stages = p?.stages ?? [];
+  const currentStageIdx = stages.findIndex((s) => !s.done);
+  const milestones = useMemo(
+    () =>
+      (data?.posts ?? [])
+        .filter((x) => x.kind === "milestone" || x.kind === "delivery")
+        .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
+        .slice(0, 6),
+    [data?.posts],
+  );
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow={p?.code || "Proyecto"}
+      title={p?.name || "Tu proyecto"}
+      subtitle={p?.description || undefined}
+    >
+      {!p ? (
+        <EmptyCard
+          icon="cube-outline"
+          title="Sin proyecto vinculado"
+          description="Cuando el estudio enlace el proyecto de Negocio aparecerá aquí."
+        />
+      ) : (
+        <>
+          <View className="flex-row items-center gap-4 rounded-2xl bg-surface-secondary p-4">
+            <ProgressRing percent={progressPct} size={72} stroke={6.5} color={accent} />
+            <View className="min-w-0 flex-1 gap-1">
+              <View className="flex-row items-center gap-2">
+                <Tone label={stMeta.label} tone={stMeta.tone} />
+              </View>
+              <Text className="text-[14.5px] font-bold text-foreground">
+                {p.tasks_done ?? 0} de {p.tasks_total ?? 0} tareas hechas
+              </Text>
+              <Text className="text-[12px] text-muted">
+                {[
+                  p.minutes_total ? `${formatMinutes(p.minutes_total)} en total` : null,
+                  p.minutes_month ? `${formatMinutes(p.minutes_month)} este mes` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "Sin horas apuntadas aún"}
+              </Text>
+            </View>
+          </View>
+
+          {p.start_date || p.due_date ? (
+            <View className="flex-row gap-2.5">
+              {p.start_date ? (
+                <View className="flex-1 rounded-2xl bg-surface-secondary px-3.5 py-2.5">
+                  <Text className="text-[11px] text-muted">Empezó</Text>
+                  <Text className="mt-0.5 text-[13.5px] font-semibold text-foreground">
+                    {formatShortDate(p.start_date)}
+                  </Text>
+                </View>
+              ) : null}
+              {p.due_date ? (
+                <View className="flex-1 rounded-2xl bg-surface-secondary px-3.5 py-2.5">
+                  <Text className="text-[11px] text-muted">Entrega estimada</Text>
+                  <Text className="mt-0.5 text-[13.5px] font-semibold text-foreground">
+                    {formatShortDate(p.due_date)}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {stages.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Etapas del proyecto ({stages.filter((s) => s.done).length}/{stages.length})
+              </Text>
+              <View className="rounded-2xl bg-surface-secondary p-3.5">
+                {stages.map((s, idx) => {
+                  const isCurrent = idx === currentStageIdx;
+                  const isLast = idx === stages.length - 1;
+                  return (
+                    <View key={`${s.name}-${idx}`} className="flex-row gap-3">
+                      <View className="items-center">
+                        <View
+                          style={
+                            s.done
+                              ? { backgroundColor: "#34c759" }
+                              : isCurrent
+                                ? { backgroundColor: hexWithAlpha(accent, 0.2), borderColor: accent }
+                                : { borderColor: border }
+                          }
+                          className={`h-6 w-6 items-center justify-center rounded-full ${
+                            s.done ? "" : "border-2"
+                          }`}
+                        >
+                          {s.done ? (
+                            <Ionicons name="checkmark" size={14} color="#ffffff" />
+                          ) : isCurrent ? (
+                            <View
+                              style={{ backgroundColor: accent }}
+                              className="h-2 w-2 rounded-full"
+                            />
+                          ) : null}
+                        </View>
+                        {!isLast ? (
+                          <View
+                            style={{ backgroundColor: s.done ? "#34c759" : border }}
+                            className="my-1 w-[2px] flex-1 min-h-[18px]"
+                          />
+                        ) : null}
+                      </View>
+                      <View className={`min-w-0 flex-1 ${isLast ? "" : "pb-3"}`}>
+                        <View className="flex-row items-center justify-between gap-2">
+                          <Text
+                            className={`flex-1 text-[13.5px] ${
+                              s.done || isCurrent
+                                ? "font-semibold text-foreground"
+                                : "font-medium text-muted"
+                            }`}
+                          >
+                            {s.name}
+                          </Text>
+                          {isCurrent ? <Tone label="Ahora" tone="accent" /> : null}
+                        </View>
+                        {s.done && s.done_at ? (
+                          <Text className="mt-0.5 text-[11px] text-muted">
+                            Hecha el {formatShortDate(s.done_at)}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {p.upcoming?.length ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Lo próximo ({p.upcoming.length})
+              </Text>
+              <View className="gap-1.5">
+                {p.upcoming.map((u, idx) => {
+                  const uMeta = UPCOMING_STATUS_META[u.status || "todo"] || UPCOMING_STATUS_META.todo;
+                  const due = u.due ? dueInfo(u.due) : null;
+                  return (
+                    <View
+                      key={`${u.title}-${idx}`}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3.5 py-2.5"
+                    >
+                      <View
+                        style={{ backgroundColor: uMeta.color }}
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      />
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          className="text-[13px] font-semibold text-foreground"
+                          numberOfLines={2}
+                        >
+                          {u.title}
+                        </Text>
+                        <Text
+                          className={`mt-0.5 text-[11.5px] ${
+                            due?.tone === "late"
+                              ? "font-medium text-danger"
+                              : due?.tone === "soon"
+                                ? "font-medium text-warning"
+                                : "text-muted"
+                          }`}
+                        >
+                          {[uMeta.label, due?.text].filter(Boolean).join(" · ")}
+                        </Text>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {milestones.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Hitos y entregas
+              </Text>
+              <View className="gap-1.5">
+                {milestones.map((m) => {
+                  const meta = POST_KIND_META[m.kind || "milestone"] || POST_KIND_META.milestone;
+                  return (
+                    <ScalePressable
+                      key={m.id}
+                      onPress={() =>
+                        openOverlay({ type: "hilo", target: "post", id: m.id, title: m.title })
+                      }
+                      scaleTo={0.98}
+                      className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Bubble
+                        icon={m.kind === "delivery" ? "gift-outline" : "trophy-outline"}
+                        color={meta.color}
+                        size={34}
+                      />
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          className="text-[13px] font-semibold text-foreground"
+                          numberOfLines={1}
+                        >
+                          {m.title}
+                        </Text>
+                        <Text className="text-[11px] text-muted">
+                          {meta.label} · {formatAgo(m.occurred_at)}
+                        </Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={14} color={muted} />
+                    </ScalePressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {others.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Otros proyectos ({others.length})
+              </Text>
+              <View className="gap-1.5">
+                {others.map((o) => {
+                  const oSt = PROJECT_STATUS_META[o.status || "active"] || PROJECT_STATUS_META.active;
+                  return (
+                    <ScalePressable
+                      key={o.id}
+                      onPress={() => setSelectedId(o.id)}
+                      scaleTo={0.98}
+                      className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Bubble icon="flag-outline" color={accent} size={34} />
+                      <View className="min-w-0 flex-1">
+                        <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                          {o.name}
+                        </Text>
+                        <Text className="text-[11.5px] text-muted">
+                          {o.tasks_done ?? 0} de {o.tasks_total ?? 0} tareas
+                        </Text>
+                      </View>
+                      <Tone label={oSt.label} tone={oSt.tone} />
+                    </ScalePressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+        </>
+      )}
+    </Hoja>
+  );
+}
+
+function InformeHoja(): JSX.Element {
+  const router = useRouter();
+  const { data, closeOverlay, openOverlay } = usePortal();
+  const { toast } = useToast();
+  const fg = useThemeColor("foreground");
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+
+  const totals = useMemo(
+    () =>
+      [...(data?.metrics ?? [])]
+        .filter((x) => x.channel === "total")
+        .sort((a, b) => b.month.localeCompare(a.month)),
+    [data?.metrics],
+  );
+  const currentYm = todayIso().slice(0, 7);
+  const maxYm = totals[0] && totals[0].month.slice(0, 7) > currentYm
+    ? totals[0].month.slice(0, 7)
+    : currentYm;
+  const [month, setMonth] = useState<string>(totals[0]?.month.slice(0, 7) || currentYm);
+  const prevYm = shiftMonthYm(month, -1);
+
+  const curMetric = totals.find((x) => x.month.slice(0, 7) === month);
+  const prevMetric = totals.find((x) => x.month.slice(0, 7) === prevYm);
+
+  const workDone = useMemo(
+    () =>
+      (data?.work ?? [])
+        .filter((w) => w.status === "done" && (w.day || "").slice(0, 7) === month)
+        .sort((a, b) => b.day.localeCompare(a.day)),
+    [data?.work, month],
+  );
+  const workMins = workDone.reduce((s, w) => s + (w.minutes || 0), 0);
+  const catBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const w of workDone) {
+      const cat = w.category || "General";
+      map.set(cat, (map.get(cat) || 0) + (w.minutes || 30));
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [workDone]);
+  const topCatVal = Math.max(1, ...catBreakdown.map(([, v]) => v));
+
+  const published = useMemo(
+    () =>
+      (data?.content ?? [])
+        .filter((c) => c.status === "published" && (c.date || "").slice(0, 7) === month)
+        .sort((a, b) => (a.date || "").localeCompare(b.date || "")),
+    [data?.content, month],
+  );
+  const leadsMonth = useMemo(
+    () => (data?.leads ?? []).filter((l) => (l.date || "").slice(0, 7) === month),
+    [data?.leads, month],
+  );
+  const wonLeads = leadsMonth.filter((l) => l.stage === "ganado");
+  const milestonesMonth = useMemo(
+    () =>
+      (data?.posts ?? []).filter(
+        (p) =>
+          ["milestone", "delivery", "report"].includes(p.kind || "") &&
+          (p.occurred_at || "").slice(0, 7) === month,
+      ),
+    [data?.posts, month],
+  );
+  const meetingsMonth = useMemo(
+    () =>
+      (data?.meetings ?? []).filter(
+        (m) =>
+          ["confirmed", "done"].includes(m.status) &&
+          (m.starts_at || "").slice(0, 7) === month,
+      ),
+    [data?.meetings, month],
+  );
+
+  const pctDelta = (a?: number | null, b?: number | null) =>
+    b && b > 0 ? ((a || 0) - b) / b : null;
+  const engRate =
+    curMetric && curMetric.reach
+      ? (((curMetric.engagement || 0) / curMetric.reach) * 100).toFixed(1)
+      : null;
+  const cpl = curMetric && curMetric.leads ? formatMoney((curMetric.spend || 0) / curMetric.leads) : null;
+  const isEmpty =
+    !curMetric &&
+    workDone.length === 0 &&
+    published.length === 0 &&
+    leadsMonth.length === 0 &&
+    milestonesMonth.length === 0 &&
+    meetingsMonth.length === 0;
+
+  async function shareReport(): Promise<void> {
+    const lines = [
+      `📊 Informe de ${formatMonthFull(month)} · ${data?.client.name || "Schwarck"}`,
+      workDone.length
+        ? `✅ ${workDone.length} tareas completadas${workMins ? ` (${formatMinutes(workMins)})` : ""}`
+        : null,
+      published.length ? `📣 ${published.length} publicaciones` : null,
+      curMetric?.reach ? `👀 ${formatCompact(curMetric.reach)} de alcance` : null,
+      curMetric?.engagement ? `💬 ${formatCompact(curMetric.engagement)} interacciones` : null,
+      curMetric?.leads || leadsMonth.length
+        ? `🎯 ${curMetric?.leads ?? leadsMonth.length} leads${wonLeads.length ? ` (${wonLeads.length} ganados)` : ""}`
+        : null,
+      curMetric?.sales ? `💰 Ventas: ${formatMoney(curMetric.sales)}` : null,
+      meetingsMonth.length ? `📅 ${meetingsMonth.length} reuniones` : null,
+      "Preparado con Schwarck Portal",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await Share.share({ title: `Informe ${formatMonthFull(month)}`, message: lines });
+    } catch {
+      toast.show({ label: "No se pudo compartir", variant: "warning" });
+    }
+  }
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow="Resumen ejecutivo"
+      title={`Informe · ${formatMonthFull(month)}`}
+      subtitle={
+        curMetric && prevMetric
+          ? `${data?.client.name || "Portal"} · comparado con ${formatMonthFull(prevYm)}`
+          : data?.client.name || "Schwarck Developer"
+      }
+      footer={
+        <>
+          <PillButton
+            label="Compartir"
+            icon="share-social-outline"
+            variant="secondary"
+            disabled={isEmpty}
+            onPress={() => void shareReport()}
+          />
+          <PillButton
+            label="Ver gráficas"
+            icon="bar-chart-outline"
+            onPress={() => {
+              closeOverlay();
+              router.push("/(tabs)/marketing");
+            }}
+          />
+        </>
+      }
+    >
+      <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface-secondary px-2 py-2">
+        <ScalePressable
+          onPress={() => setMonth((m) => shiftMonthYm(m, -1))}
+          className="h-9 w-9 items-center justify-center rounded-full bg-surface"
+        >
+          <Ionicons name="chevron-back" size={16} color={fg} />
+        </ScalePressable>
+        <View className="flex-row items-center gap-2.5">
+          <PortalLogo client={data?.client} size={26} />
+          <View>
+            <Text className="text-[13.5px] font-bold capitalize text-foreground">
+              {formatMonthFull(month)}
+            </Text>
+            <Text className="text-[10.5px] text-muted">
+              {meetingsMonth.length
+                ? `${meetingsMonth.length} ${meetingsMonth.length === 1 ? "reunión" : "reuniones"} · `
+                : ""}
+              Schwarck Developer
+            </Text>
+          </View>
+        </View>
+        <ScalePressable
+          disabled={month >= maxYm}
+          onPress={() => setMonth((m) => shiftMonthYm(m, 1))}
+          className={`h-9 w-9 items-center justify-center rounded-full bg-surface ${
+            month >= maxYm ? "opacity-30" : ""
+          }`}
+        >
+          <Ionicons name="chevron-forward" size={16} color={fg} />
+        </ScalePressable>
+      </View>
+
+      {isEmpty ? (
+        <EmptyCard
+          icon="stats-chart-outline"
+          title="Nada registrado este mes"
+          description={`No hay trabajo, publicaciones ni métricas cargadas en ${formatMonthFull(month)}. Usa las flechas para revisar meses anteriores.`}
+        />
+      ) : (
+        <>
+          <KpiGrid
+            items={[
+              {
+                label: "Tareas hechas",
+                value: workDone.length,
+                sub: workMins ? formatMinutes(workMins) : "En el mes",
+                tone: workDone.length ? "success" : "default",
+              },
+              {
+                label: "Publicaciones",
+                value: curMetric?.posts ?? published.length,
+                sub: published.length ? `${published.length} en calendario` : undefined,
+              },
+              ...(curMetric
+                ? [
+                    {
+                      label: "Alcance",
+                      value: formatCompact(curMetric.reach),
+                      delta: pctDelta(curMetric.reach, prevMetric?.reach),
+                      tone: "accent" as const,
+                    },
+                    {
+                      label: "Interacciones",
+                      value: formatCompact(curMetric.engagement),
+                      delta: pctDelta(curMetric.engagement, prevMetric?.engagement),
+                      sub: engRate ? `Engagement ${engRate}%` : undefined,
+                    },
+                    {
+                      label: "Leads",
+                      value: curMetric.leads ?? leadsMonth.length,
+                      delta: pctDelta(curMetric.leads, prevMetric?.leads),
+                      sub: wonLeads.length
+                        ? `${wonLeads.length} ${wonLeads.length === 1 ? "ganado" : "ganados"}`
+                        : curMetric.sales
+                          ? formatMoney(curMetric.sales)
+                          : undefined,
+                      tone: "success" as const,
+                    },
+                    {
+                      label: "Coste por lead",
+                      value: cpl || "—",
+                      sub: curMetric.spend ? `Inversión ${formatMoney(curMetric.spend)}` : undefined,
+                    },
+                  ]
+                : leadsMonth.length > 0
+                  ? [
+                      {
+                        label: "Leads",
+                        value: leadsMonth.length,
+                        sub: wonLeads.length ? `${wonLeads.length} ganados` : "Registrados",
+                        tone: "accent" as const,
+                      },
+                    ]
+                  : []),
+            ]}
+          />
+
+          {workDone.length > 0 ? (
+            <View className="gap-2">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Trabajo por área ({workDone.length})
+              </Text>
+              {catBreakdown.length > 0 ? (
+                <View className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
+                  {catBreakdown.map(([cat, mins]) => (
+                    <View key={cat} className="gap-1">
+                      <View className="flex-row items-center justify-between">
+                        <Text className="text-[12px] font-medium text-foreground">{cat}</Text>
+                        <Text className="text-[11.5px] font-semibold text-muted">
+                          {formatMinutes(mins)}
+                        </Text>
+                      </View>
+                      <View className="h-1.5 overflow-hidden rounded-full bg-default">
+                        <View
+                          style={{
+                            width: `${Math.max(8, Math.round((mins / topCatVal) * 100))}%`,
+                            backgroundColor: accent,
+                          }}
+                          className="h-full rounded-full"
+                        />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
+              <View className="gap-1.5 rounded-2xl bg-surface-secondary p-3">
+                {workDone.slice(0, 6).map((w) => (
+                  <View key={w.id} className="flex-row items-center gap-2">
+                    <Ionicons name="checkmark-circle" size={14} color="#34c759" />
+                    <Text className="flex-1 text-[12.5px] text-foreground" numberOfLines={1}>
+                      {w.title}
+                    </Text>
+                    <Text className="text-[11px] text-muted">{formatShortDate(w.day)}</Text>
+                  </View>
+                ))}
+                {workDone.length > 6 ? (
+                  <Text className="pt-1 text-[11px] text-muted">
+                    y {workDone.length - 6} tareas más en Cronología
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
+
+          {published.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Lo que se publicó ({published.length})
+              </Text>
+              <View className="gap-1.5">
+                {published.slice(0, 8).map((c) => {
+                  const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
+                  return (
+                    <ScalePressable
+                      key={c.id}
+                      onPress={() => openOverlay({ type: "pieza", id: c.id })}
+                      scaleTo={0.98}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <View className="flex-row gap-1">
+                        {chs.slice(0, 2).map((ch) => (
+                          <View
+                            key={ch}
+                            style={{ backgroundColor: CHANNEL_META[ch]?.color || accent }}
+                            className="h-2.5 w-2.5 rounded-full"
+                          />
+                        ))}
+                      </View>
+                      <Text
+                        className="min-w-0 flex-1 text-[13px] font-medium text-foreground"
+                        numberOfLines={1}
+                      >
+                        {c.title}
+                      </Text>
+                      <Text className="text-[11px] text-muted">
+                        {[c.format, formatShortDate(c.date)].filter(Boolean).join(" · ")}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={13} color={muted} />
+                    </ScalePressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {milestonesMonth.length > 0 || meetingsMonth.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Hitos y reuniones
+              </Text>
+              <View className="gap-1.5">
+                {milestonesMonth.map((m) => (
+                  <ScalePressable
+                    key={m.id}
+                    onPress={() =>
+                      openOverlay({ type: "hilo", target: "post", id: m.id, title: m.title })
+                    }
+                    scaleTo={0.98}
+                    className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                  >
+                    <Ionicons name="trophy-outline" size={15} color="#9c27b0" />
+                    <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={1}>
+                      {m.title}
+                    </Text>
+                    <Text className="text-[11px] text-muted">
+                      {formatShortDate(m.occurred_at)}
+                    </Text>
+                  </ScalePressable>
+                ))}
+                {meetingsMonth.map((mt) => (
+                  <ScalePressable
+                    key={mt.id}
+                    onPress={() => openOverlay({ type: "reuniones" })}
+                    scaleTo={0.98}
+                    className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                  >
+                    <Ionicons name="videocam-outline" size={15} color="#34c759" />
+                    <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={1}>
+                      {mt.topic}
+                    </Text>
+                    <Text className="text-[11px] text-muted">
+                      {formatShortDate(mt.starts_at)}
+                    </Text>
+                  </ScalePressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+        </>
+      )}
+    </Hoja>
+  );
+}
+
 export function PortalOverlays(): JSX.Element | null {
   const router = useRouter();
   const { theme } = useUniwind();
@@ -1883,7 +2890,7 @@ export function PortalOverlays(): JSX.Element | null {
 
   if (!overlay) return null;
 
-  if (overlay.type === "pieza") return <PiezaHoja id={overlay.id} />;
+  if (overlay.type === "pieza") return <PiezaHoja key={overlay.id} id={overlay.id} />;
   if (overlay.type === "enviar") return <EnviarHoja initialTaskId={overlay.taskId} />;
   if (overlay.type === "buscar") return <BuscarHoja />;
   if (overlay.type === "novedades") return <NovedadesHoja />;
@@ -2147,193 +3154,8 @@ export function PortalOverlays(): JSX.Element | null {
     );
   }
 
-  if (overlay.type === "proyecto") {
-    const p = data?.projects[0];
-    const progressPct = p?.tasks_total
-      ? Math.min(100, Math.round(((p.tasks_done || 0) / p.tasks_total) * 100))
-      : 0;
-    return (
-      <Hoja
-        open
-        onClose={closeOverlay}
-        eyebrow={p?.code || "Proyecto"}
-        title={p?.name || "Tu proyecto"}
-        subtitle={p?.description || undefined}
-      >
-        {!p ? (
-          <EmptyCard
-            icon="cube-outline"
-            title="Sin proyecto vinculado"
-            description="Cuando el estudio enlace el proyecto de Negocio aparecerá aquí."
-          />
-        ) : (
-          <>
-            <View className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-[12px] font-semibold text-foreground">Avance general</Text>
-                <Text className="text-[12.5px] font-bold text-accent">{progressPct}%</Text>
-              </View>
-              <View className="h-2.5 overflow-hidden rounded-full bg-default">
-                <View
-                  style={{ width: `${progressPct}%` }}
-                  className="h-full rounded-full bg-accent"
-                />
-              </View>
-              {p.start_date || p.due_date ? (
-                <Text className="text-[11.5px] text-muted">
-                  {[
-                    p.start_date ? `Inicio ${formatShortDate(p.start_date)}` : null,
-                    p.due_date ? `Entrega ${formatShortDate(p.due_date)}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
-              ) : null}
-            </View>
-
-            <KpiGrid
-              items={[
-                { label: "Tareas hechas", value: `${p.tasks_done ?? 0}/${p.tasks_total ?? 0}`, tone: "accent" },
-                { label: "Este mes", value: formatMinutes(p.minutes_month) || "—", tone: "success" },
-                { label: "Total invertido", value: formatMinutes(p.minutes_total) || "—" },
-                { label: "Entrega", value: formatShortDate(p.due_date) || "En curso" },
-              ]}
-            />
-
-            {p.stages?.length ? (
-              <View className="gap-2">
-                <Text className="text-[12px] font-semibold text-foreground">Etapas</Text>
-                {p.stages.map((s) => (
-                  <View
-                    key={s.name}
-                    className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
-                  >
-                    <Ionicons
-                      name={s.done ? "checkmark-circle" : "ellipse-outline"}
-                      size={18}
-                      color={s.done ? "#34c759" : muted}
-                    />
-                    <Text className="flex-1 text-[13.5px] font-medium text-foreground">{s.name}</Text>
-                    {s.done_at ? (
-                      <Text className="text-[11px] text-muted">{formatShortDate(s.done_at)}</Text>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ) : null}
-
-            {p.upcoming?.length ? (
-              <View className="gap-2">
-                <Text className="text-[12px] font-semibold text-foreground">
-                  Próximos entregables
-                </Text>
-                {p.upcoming.map((u, idx) => (
-                  <View
-                    key={`${u.title}-${idx}`}
-                    className="flex-row items-center justify-between gap-2 rounded-2xl bg-surface-secondary px-3 py-2.5"
-                  >
-                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                      <Ionicons name="flag-outline" size={15} color={accent} />
-                      <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={2}>
-                        {u.title}
-                      </Text>
-                    </View>
-                    {u.due ? (
-                      <Text className="text-[11.5px] font-semibold text-muted">
-                        {formatShortDate(u.due)}
-                      </Text>
-                    ) : null}
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </>
-        )}
-      </Hoja>
-    );
-  }
-
-  if (overlay.type === "informe") {
-    const totals = [...(data?.metrics ?? [])]
-      .filter((x) => x.channel === "total")
-      .sort((a, b) => b.month.localeCompare(a.month));
-    const m = totals[0];
-    const prev = totals[1];
-    const pctDelta = (a?: number | null, b?: number | null) =>
-      b && b > 0 ? ((a || 0) - b) / b : null;
-    const engRate = m && m.reach ? (((m.engagement || 0) / m.reach) * 100).toFixed(1) : null;
-    const cpl = m && m.leads ? formatMoney((m.spend || 0) / m.leads) : null;
-
-    return (
-      <Hoja
-        open
-        onClose={closeOverlay}
-        eyebrow="Resumen ejecutivo"
-        title={m ? `Informe · ${formatMonthFull(m.month)}` : "Informe del mes"}
-        subtitle={
-          m && prev
-            ? `${data?.client.name} · comparado con ${formatMonthFull(prev.month)}`
-            : data?.client.name
-        }
-        footer={
-          <PillButton
-            label="Ver gráficas en Marketing"
-            icon="bar-chart-outline"
-            onPress={() => {
-              closeOverlay();
-              router.push("/(tabs)/marketing");
-            }}
-          />
-        }
-      >
-        {!m ? (
-          <EmptyCard
-            icon="stats-chart-outline"
-            title="Aún sin informe cerrado"
-            description="El estudio carga el informe al cierre de cada mes."
-          />
-        ) : (
-          <>
-            <KpiGrid
-              items={[
-                {
-                  label: "Alcance",
-                  value: formatCompact(m.reach),
-                  delta: pctDelta(m.reach, prev?.reach),
-                  tone: "accent",
-                },
-                {
-                  label: "Interacciones",
-                  value: formatCompact(m.engagement),
-                  delta: pctDelta(m.engagement, prev?.engagement),
-                  sub: engRate ? `Engagement ${engRate}%` : undefined,
-                },
-                {
-                  label: "Seguidores",
-                  value: formatCompact(m.followers),
-                  delta: pctDelta(m.followers, prev?.followers),
-                  sub: m.new_followers ? `+${m.new_followers} nuevos` : undefined,
-                  tone: "success",
-                },
-                {
-                  label: "Leads",
-                  value: m.leads ?? 0,
-                  delta: pctDelta(m.leads, prev?.leads),
-                  sub: m.sales ? formatMoney(m.sales) : undefined,
-                },
-                { label: "Publicaciones", value: m.posts ?? 0 },
-                {
-                  label: "Coste por lead",
-                  value: cpl || "—",
-                  sub: m.spend ? `Inversión ${formatMoney(m.spend)}` : undefined,
-                },
-              ]}
-            />
-          </>
-        )}
-      </Hoja>
-    );
-  }
+  if (overlay.type === "proyecto") return <ProyectoHoja />;
+  if (overlay.type === "informe") return <InformeHoja />;
 
   return null;
 }

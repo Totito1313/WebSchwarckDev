@@ -212,7 +212,7 @@ export default function CronologiaScreen(): JSX.Element {
   const border = useThemeColor("border");
   const muted = useThemeColor("muted");
 
-  const days = useMemo(() => {
+  const allEvents = useMemo(() => {
     if (!data) return [];
     const events: TimelineEvent[] = [];
 
@@ -311,8 +311,24 @@ export default function CronologiaScreen(): JSX.Element {
       });
     }
 
+    return events;
+  }, [data]);
+
+  const filterItems = useMemo(
+    () =>
+      FILTERS.map((f) => {
+        const n =
+          f.id === "todo"
+            ? allEvents.length
+            : allEvents.filter((e) => e.group === f.id).length;
+        return { id: f.id, label: n > 0 ? `${f.label} · ${n}` : f.label };
+      }),
+    [allEvents],
+  );
+
+  const days = useMemo(() => {
     const q = foldText(query.trim());
-    const filtered = events.filter((e) => {
+    const filtered = allEvents.filter((e) => {
       if (filter !== "todo" && e.group !== filter) return false;
       if (!q) return true;
       const workTitles = (e.report?.work ?? []).map((w) => w.title).join(" ");
@@ -325,7 +341,8 @@ export default function CronologiaScreen(): JSX.Element {
     }
 
     return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  }, [data, filter, query]);
+  }, [allEvents, filter, query]);
+  const hasFilters = filter !== "todo" || Boolean(query.trim());
 
   return (
     <View className="flex-1 bg-background">
@@ -391,14 +408,31 @@ export default function CronologiaScreen(): JSX.Element {
           placeholder="Buscar reportes, anuncios o avances…"
         />
 
-        <Segment items={FILTERS} value={filter} onChange={setFilter} scrollable />
+        <Segment items={filterItems} value={filter} onChange={setFilter} scrollable />
 
         {days.length === 0 ? (
           <Widget>
             <EmptyCard
               icon="time-outline"
-              title="Nada por aquí todavía"
-              description="Lo que vaya pasando en tu proyecto aparecerá ordenado día por día."
+              title={hasFilters ? "Sin coincidencias" : "Nada por aquí todavía"}
+              description={
+                hasFilters
+                  ? "Prueba con otra palabra o vuelve a ver toda la cronología."
+                  : "Lo que vaya pasando en tu proyecto aparecerá ordenado día por día."
+              }
+              action={
+                hasFilters ? (
+                  <PillButton
+                    label="Ver todo"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setFilter("todo");
+                      setQuery("");
+                    }}
+                  />
+                ) : undefined
+              }
             />
           </Widget>
         ) : (
