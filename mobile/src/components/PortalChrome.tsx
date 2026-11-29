@@ -238,7 +238,7 @@ export function FloatingBottomDock({
 }): JSX.Element {
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
-  const { data, studio, unreadCount, openOverlay } = usePortal();
+  const { data, studio, unreadCount, dockShowLabels, openOverlay } = usePortal();
 
   const bg = useThemeColor("background");
   const muted = useThemeColor("muted");
@@ -332,6 +332,7 @@ export function FloatingBottomDock({
             <ScalePressable
               key={item.name}
               scaleTo={0.95}
+              accessibilityLabel={item.label}
               onPress={() => {
                 if (!route) return;
                 void hapticTap();
@@ -341,22 +342,30 @@ export function FloatingBottomDock({
                   navigateToTab(route.key);
                 }
               }}
-              className="relative z-10 flex-1 items-center justify-center gap-0.5 rounded-full py-2"
+              className={`relative z-10 flex-1 items-center justify-center rounded-full ${
+                dockShowLabels ? "gap-0.5 py-2" : "py-3"
+              }`}
             >
               <Ionicons
                 name={isFocused ? item.iconActive : item.icon}
-                size={isFocused ? 19 : 18}
+                size={dockShowLabels ? (isFocused ? 19 : 18) : isFocused ? 22 : 21}
                 color={isFocused ? bg : muted}
               />
-              <Text
-                numberOfLines={1}
-                style={{ color: isFocused ? bg : muted }}
-                className="text-[9.5px] font-semibold tracking-[-0.2px]"
-              >
-                {item.label}
-              </Text>
+              {dockShowLabels ? (
+                <Text
+                  numberOfLines={1}
+                  style={{ color: isFocused ? bg : muted }}
+                  className="text-[9.5px] font-semibold tracking-[-0.2px]"
+                >
+                  {item.label}
+                </Text>
+              ) : null}
               {badge > 0 && !isFocused ? (
-                <View className="absolute right-[10%] top-1 min-w-[15px] items-center justify-center rounded-full bg-danger px-1">
+                <View
+                  className={`absolute min-w-[15px] items-center justify-center rounded-full bg-danger px-1 ${
+                    dockShowLabels ? "right-[10%] top-1" : "right-[16%] top-1.5"
+                  }`}
+                >
                   <Text className="text-[8.5px] font-bold leading-[13px] text-white">
                     {badge > 9 ? "9+" : badge}
                   </Text>

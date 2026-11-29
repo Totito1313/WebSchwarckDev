@@ -15,9 +15,10 @@ import {
 } from "@/components/PortalCreationDrawers";
 import {
   Bubble,
-  ChipGroup,
+  DropdownSelect,
   EmptyCard,
   FieldBox,
+  FormCard,
   Hoja,
   KpiGrid,
   PillButton,
@@ -26,6 +27,8 @@ import {
   ScalePressable,
   SearchBar,
   Segment,
+  StatusStepper,
+  SwitchRow,
   TagPill,
   Tone,
   confirmAction,
@@ -350,21 +353,20 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
       ) : null}
 
       {studio ? (
-        <View className="gap-3 rounded-[22px] border border-border bg-surface-secondary p-3.5">
-          <Text className="text-[12px] font-semibold text-foreground">Acciones de estudio</Text>
-          <ChipGroup
-            label="Estado"
-            options={[
-              { id: "idea", label: "Idea", color: "#8e8e93" },
-              { id: "production", label: "Producción", color: "#ff9800" },
-              { id: "review", label: "Para revisar", color: "#00b8d4" },
-              { id: "approved", label: "Aprobado", color: "#34c759" },
-              { id: "scheduled", label: "Programado", color: "#387aff" },
-              { id: "published", label: "Publicado", color: "#9c27b0" },
+        <FormCard title="Acciones de estudio" icon="git-branch-outline">
+          <StatusStepper
+            scrollable
+            label="Etapa actual"
+            steps={[
+              { id: "idea", label: "Idea", color: "#8e8e93", icon: "bulb-outline" },
+              { id: "production", label: "Producción", color: "#ff9800", icon: "color-palette-outline" },
+              { id: "review", label: "Revisión", color: "#00b8d4", icon: "eye-outline" },
+              { id: "approved", label: "Aprobado", color: "#34c759", icon: "checkmark" },
+              { id: "scheduled", label: "Programado", color: "#387aff", icon: "calendar-outline" },
+              { id: "published", label: "Publicado", color: "#9c27b0", icon: "rocket-outline" },
             ]}
             value={current.status}
-            onChange={async (v) => {
-              const nextSt = String(v);
+            onChange={async (nextSt) => {
               if (nextSt === current.status) return;
               await updateContent(current.id, {
                 status: nextSt,
@@ -446,7 +448,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               }
             />
           </View>
-        </View>
+        </FormCard>
       ) : null}
 
       {!studio ? (
@@ -1898,12 +1900,18 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
   );
 }
 
-const METRIC_CHANNELS = [
-  { id: "total", label: "Total", color: "#00b8d4" },
-  { id: "instagram", label: "Instagram", color: "#e1306c" },
-  { id: "tiktok", label: "TikTok", color: "#25c2d9" },
-  { id: "facebook", label: "Facebook", color: "#1877f2" },
-  { id: "web", label: "Web", color: "#387aff" },
+const METRIC_CHANNELS: {
+  id: string;
+  label: string;
+  description: string;
+  color: string;
+  icon: IoniconName;
+}[] = [
+  { id: "total", label: "Total mensual", description: "Resumen consolidado de todos los canales", color: "#00b8d4", icon: "stats-chart-outline" },
+  { id: "instagram", label: "Instagram", description: "Alcance, interacciones y perfil IG", color: "#e1306c", icon: "logo-instagram" },
+  { id: "tiktok", label: "TikTok", description: "Reproducciones y tráfico TikTok", color: "#25c2d9", icon: "musical-notes-outline" },
+  { id: "facebook", label: "Facebook", description: "Página y pauta en Facebook", color: "#1877f2", icon: "logo-facebook" },
+  { id: "web", label: "Web / Landing", description: "Visitas, clics y conversiones web", color: "#387aff", icon: "globe-outline" },
 ];
 
 function MetricasHoja(): JSX.Element {
@@ -1997,104 +2005,111 @@ function MetricasHoja(): JSX.Element {
         </>
       }
     >
-      <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface-secondary px-2 py-2">
-        <ScalePressable
-          onPress={() => pickPeriod(shiftMonthYm(month, -1), channel)}
-          className="h-9 w-9 items-center justify-center rounded-full bg-surface"
-        >
-          <Ionicons name="chevron-back" size={16} color={fg} />
-        </ScalePressable>
-        <View className="items-center">
-          <Text className="text-[14px] font-bold capitalize text-foreground">
-            {formatMonthFull(month)}
-          </Text>
-          <Text className="text-[11px] text-muted">{month}</Text>
+      <FormCard title="Periodo y canal" icon="calendar-outline">
+        <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface px-2 py-2">
+          <ScalePressable
+            onPress={() => pickPeriod(shiftMonthYm(month, -1), channel)}
+            className="h-9 w-9 items-center justify-center rounded-full bg-surface-secondary"
+          >
+            <Ionicons name="chevron-back" size={16} color={fg} />
+          </ScalePressable>
+          <View className="items-center">
+            <Text className="text-[14px] font-bold capitalize text-foreground">
+              {formatMonthFull(month)}
+            </Text>
+            <Text className="text-[11px] text-muted">{month}</Text>
+          </View>
+          <ScalePressable
+            onPress={() => pickPeriod(shiftMonthYm(month, 1), channel)}
+            className="h-9 w-9 items-center justify-center rounded-full bg-surface-secondary"
+          >
+            <Ionicons name="chevron-forward" size={16} color={fg} />
+          </ScalePressable>
         </View>
-        <ScalePressable
-          onPress={() => pickPeriod(shiftMonthYm(month, 1), channel)}
-          className="h-9 w-9 items-center justify-center rounded-full bg-surface"
-        >
-          <Ionicons name="chevron-forward" size={16} color={fg} />
-        </ScalePressable>
-      </View>
 
-      <ChipGroup
-        label="Canal"
-        options={METRIC_CHANNELS}
-        value={channel}
-        onChange={(v) => pickPeriod(month, String(v))}
-      />
+        <DropdownSelect
+          label="Canal"
+          options={METRIC_CHANNELS}
+          value={channel}
+          onChange={(v) => pickPeriod(month, v)}
+        />
+      </FormCard>
 
-      <View className="flex-row gap-2.5">
-        <View className="flex-1">
-          <FieldBox label="Alcance" value={reach} onChangeText={setReach} keyboardType="numeric" />
+      <FormCard title="Alcance y audiencia" icon="eye-outline">
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <FieldBox label="Alcance" value={reach} onChangeText={setReach} keyboardType="numeric" />
+          </View>
+          <View className="flex-1">
+            <FieldBox
+              label="Impresiones"
+              value={impressions}
+              onChangeText={setImpressions}
+              keyboardType="numeric"
+            />
+          </View>
         </View>
-        <View className="flex-1">
-          <FieldBox
-            label="Impresiones"
-            value={impressions}
-            onChangeText={setImpressions}
-            keyboardType="numeric"
-          />
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <FieldBox
+              label="Interacciones"
+              value={engagement}
+              onChangeText={setEngagement}
+              keyboardType="numeric"
+            />
+          </View>
+          <View className="flex-1">
+            <FieldBox label="Clics" value={clicks} onChangeText={setClicks} keyboardType="numeric" />
+          </View>
         </View>
-      </View>
-      <View className="flex-row gap-2.5">
-        <View className="flex-1">
-          <FieldBox
-            label="Interacciones"
-            value={engagement}
-            onChangeText={setEngagement}
-            keyboardType="numeric"
-          />
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <FieldBox
+              label="Seguidores"
+              value={followers}
+              onChangeText={setFollowers}
+              keyboardType="numeric"
+            />
+          </View>
+          <View className="flex-1">
+            <FieldBox
+              label="Seguidores nuevos"
+              value={newFollowers}
+              onChangeText={setNewFollowers}
+              keyboardType="numeric"
+            />
+          </View>
         </View>
-        <View className="flex-1">
-          <FieldBox label="Clics" value={clicks} onChangeText={setClicks} keyboardType="numeric" />
+      </FormCard>
+
+      <FormCard title="Resultados comerciales" icon="cash-outline">
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <FieldBox label="Leads" value={leads} onChangeText={setLeads} keyboardType="numeric" />
+          </View>
+          <View className="flex-1">
+            <FieldBox
+              label="Publicaciones"
+              value={posts}
+              onChangeText={setPosts}
+              keyboardType="numeric"
+            />
+          </View>
         </View>
-      </View>
-      <View className="flex-row gap-2.5">
-        <View className="flex-1">
-          <FieldBox
-            label="Seguidores"
-            value={followers}
-            onChangeText={setFollowers}
-            keyboardType="numeric"
-          />
+        <View className="flex-row gap-2.5">
+          <View className="flex-1">
+            <FieldBox label="Ventas (USD)" value={sales} onChangeText={setSales} keyboardType="numeric" />
+          </View>
+          <View className="flex-1">
+            <FieldBox
+              label="Inversión (USD)"
+              value={spend}
+              onChangeText={setSpend}
+              keyboardType="numeric"
+            />
+          </View>
         </View>
-        <View className="flex-1">
-          <FieldBox
-            label="Seguidores nuevos"
-            value={newFollowers}
-            onChangeText={setNewFollowers}
-            keyboardType="numeric"
-          />
-        </View>
-      </View>
-      <View className="flex-row gap-2.5">
-        <View className="flex-1">
-          <FieldBox label="Leads" value={leads} onChangeText={setLeads} keyboardType="numeric" />
-        </View>
-        <View className="flex-1">
-          <FieldBox
-            label="Publicaciones"
-            value={posts}
-            onChangeText={setPosts}
-            keyboardType="numeric"
-          />
-        </View>
-      </View>
-      <View className="flex-row gap-2.5">
-        <View className="flex-1">
-          <FieldBox label="Ventas (USD)" value={sales} onChangeText={setSales} keyboardType="numeric" />
-        </View>
-        <View className="flex-1">
-          <FieldBox
-            label="Inversión (USD)"
-            value={spend}
-            onChangeText={setSpend}
-            keyboardType="numeric"
-          />
-        </View>
-      </View>
+      </FormCard>
     </Hoja>
   );
 }
@@ -2104,8 +2119,10 @@ function PersonalizarInicioHoja(): JSX.Element {
     studio,
     homeWidgets,
     homeShortcuts,
+    dockShowLabels,
     setHomeWidgets,
     setHomeShortcuts,
+    setDockShowLabels,
     resetHomeConfig,
     closeOverlay,
   } = usePortal();
@@ -2191,6 +2208,17 @@ function PersonalizarInicioHoja(): JSX.Element {
         </>
       }
     >
+      <SwitchRow
+        label="Etiquetas en la barra inferior"
+        description={
+          dockShowLabels
+            ? "Muestra icono y nombre en cada pestaña"
+            : "Modo minimalista: solo iconos en el dock"
+        }
+        value={dockShowLabels}
+        onChange={(v) => void setDockShowLabels(v)}
+      />
+
       <View className="gap-2">
         <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
           Accesos directos ({homeShortcuts.length})
@@ -3008,6 +3036,8 @@ export function PortalOverlays(): JSX.Element | null {
     userEmail,
     enterDemo,
     selectPortal,
+    dockShowLabels,
+    setDockShowLabels,
     setThemePref,
     signOut,
   } = usePortal();
@@ -3167,6 +3197,17 @@ export function PortalOverlays(): JSX.Element | null {
         onPress: () => {
           void setThemePref(isDark ? "light" : "dark");
           closeOverlay();
+        },
+      },
+      {
+        icon: dockShowLabels ? ("apps-outline" as IoniconName) : ("albums-outline" as IoniconName),
+        color: "#00b8d4",
+        title: dockShowLabels ? "Barra inferior: solo iconos" : "Barra inferior: con etiquetas",
+        sub: dockShowLabels
+          ? "Ocultar nombres para un dock más limpio"
+          : "Mostrar icono + nombre en cada pestaña",
+        onPress: () => {
+          void setDockShowLabels(!dockShowLabels);
         },
       },
       {

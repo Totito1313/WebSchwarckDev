@@ -39,6 +39,7 @@ const BIOMETRIC_KEY = "schwarck_mobile_biometric_lock";
 const CACHE_PREFIX = "schwarck:mobile:cache:";
 const HOME_LAYOUT_PREFIX = "schwarck:mobile:home-layout:";
 const HOME_SHORTCUTS_KEY = "schwarck:mobile:home-shortcuts";
+const DOCK_LABELS_KEY = "schwarck:mobile:dock-labels";
 
 export const DEFAULT_CLIENT_WIDGETS = [
   "valoracion",
@@ -113,8 +114,10 @@ interface PortalContextValue {
   unreadCount: number;
   homeWidgets: string[];
   homeShortcuts: string[];
+  dockShowLabels: boolean;
   setHomeWidgets: (next: string[]) => Promise<void>;
   setHomeShortcuts: (next: string[]) => Promise<void>;
+  setDockShowLabels: (show: boolean) => Promise<void>;
   resetHomeConfig: () => Promise<void>;
   openOverlay: (next: ActiveOverlay) => void;
   closeOverlay: () => void;
@@ -336,6 +339,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const [clientWidgets, setClientWidgets] = useState<string[]>(DEFAULT_CLIENT_WIDGETS);
   const [studioWidgets, setStudioWidgets] = useState<string[]>(DEFAULT_STUDIO_WIDGETS);
   const [homeShortcuts, setHomeShortcutsState] = useState<string[]>(DEFAULT_SHORTCUTS);
+  const [dockShowLabels, setDockShowLabelsState] = useState<boolean>(true);
 
   const demoStoreRef = useRef<Record<string, PortalDataset>>({});
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -531,10 +535,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           Uniwind.setTheme(savedTheme);
         }
 
-        const [savedClientW, savedStudioW, savedShortcuts] = await Promise.all([
+        const [savedClientW, savedStudioW, savedShortcuts, savedDockLabels] = await Promise.all([
           AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => null),
           AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => null),
           AsyncStorage.getItem(HOME_SHORTCUTS_KEY).catch(() => null),
+          AsyncStorage.getItem(DOCK_LABELS_KEY).catch(() => null),
         ]);
         if (mounted) {
           try {
@@ -549,6 +554,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             if (savedShortcuts) {
               const parsed = JSON.parse(savedShortcuts);
               if (Array.isArray(parsed)) setHomeShortcutsState(parsed);
+            }
+            if (savedDockLabels === "0" || savedDockLabels === "1") {
+              setDockShowLabelsState(savedDockLabels === "1");
             }
           } catch {
             // ignore corrupted storage
@@ -734,6 +742,12 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     setThemePrefState(pref);
     Uniwind.setTheme(pref);
     await AsyncStorage.setItem(THEME_STORAGE_KEY, pref).catch(() => {});
+  }, []);
+
+  const setDockShowLabels = useCallback(async (show: boolean): Promise<void> => {
+    await hapticTap();
+    setDockShowLabelsState(show);
+    await AsyncStorage.setItem(DOCK_LABELS_KEY, show ? "1" : "0").catch(() => {});
   }, []);
 
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
@@ -2097,8 +2111,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       unreadCount,
       homeWidgets,
       homeShortcuts,
+      dockShowLabels,
       setHomeWidgets,
       setHomeShortcuts,
+      setDockShowLabels,
       resetHomeConfig,
       openOverlay,
       closeOverlay,
@@ -2165,8 +2181,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       unreadCount,
       homeWidgets,
       homeShortcuts,
+      dockShowLabels,
       setHomeWidgets,
       setHomeShortcuts,
+      setDockShowLabels,
       resetHomeConfig,
       openOverlay,
       closeOverlay,

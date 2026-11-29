@@ -50,9 +50,11 @@ export default function PerfilScreen(): JSX.Element {
     offline,
     refreshing,
     themePref,
+    dockShowLabels,
     biometricAvailable,
     biometricEnabled,
     setThemePref,
+    setDockShowLabels,
     setBiometricEnabled,
     selectPortal,
     enterDemo,
@@ -345,37 +347,91 @@ export default function PerfilScreen(): JSX.Element {
           </Widget>
         ) : null}
 
-        <Widget title="Apariencia" description="Elige cómo prefieres ver tu portal">
-          <View className="flex-row gap-2">
-            {THEME_OPTIONS.map((opt) => {
-              const active = themePref === opt.id;
-              return (
-                <ScalePressable
-                  key={opt.id}
-                  onPress={() => void setThemePref(opt.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: hexWithAlpha(accent, 0.14),
-                          borderColor: hexWithAlpha(accent, 0.5),
-                        }
-                      : undefined
-                  }
-                  className={`flex-1 items-center gap-1.5 rounded-2xl border py-3 ${
-                    active ? "" : "border-border bg-surface-secondary"
-                  }`}
-                >
-                  <Ionicons name={opt.icon} size={20} color={active ? accent : muted} />
-                  <Text
-                    style={active ? { color: accent } : undefined}
-                    className={`text-[12.5px] font-semibold ${active ? "" : "text-foreground"}`}
+        <Widget title="Apariencia y navegación" description="Personaliza tema y estilo de barra inferior">
+          <View className="gap-3.5">
+            <View className="flex-row gap-2">
+              {THEME_OPTIONS.map((opt) => {
+                const active = themePref === opt.id;
+                return (
+                  <ScalePressable
+                    key={opt.id}
+                    onPress={() => void setThemePref(opt.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: hexWithAlpha(accent, 0.14),
+                            borderColor: hexWithAlpha(accent, 0.5),
+                          }
+                        : undefined
+                    }
+                    className={`flex-1 items-center gap-1.5 rounded-2xl border py-3 ${
+                      active ? "" : "border-border bg-surface-secondary"
+                    }`}
                   >
-                    {opt.label}
-                  </Text>
-                  <Text className="text-[10.5px] text-muted">{opt.sub}</Text>
-                </ScalePressable>
-              );
-            })}
+                    <Ionicons name={opt.icon} size={20} color={active ? accent : muted} />
+                    <Text
+                      style={active ? { color: accent } : undefined}
+                      className={`text-[12.5px] font-semibold ${active ? "" : "text-foreground"}`}
+                    >
+                      {opt.label}
+                    </Text>
+                    <Text className="text-[10.5px] text-muted">{opt.sub}</Text>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+
+            <View className="gap-1.5 border-t border-border pt-3">
+              <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Barra de navegación inferior
+              </Text>
+              <View className="flex-row gap-2">
+                {[
+                  {
+                    show: true,
+                    title: "Con etiquetas",
+                    sub: "Icono + nombre",
+                    icon: "albums-outline" as const,
+                  },
+                  {
+                    show: false,
+                    title: "Solo iconos",
+                    sub: "Minimalista",
+                    icon: "apps-outline" as const,
+                  },
+                ].map((opt) => {
+                  const active = dockShowLabels === opt.show;
+                  return (
+                    <ScalePressable
+                      key={opt.title}
+                      onPress={() => void setDockShowLabels(opt.show)}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: hexWithAlpha(accent, 0.14),
+                              borderColor: hexWithAlpha(accent, 0.5),
+                            }
+                          : undefined
+                      }
+                      className={`flex-1 flex-row items-center gap-2.5 rounded-2xl border px-3 py-2.5 ${
+                        active ? "" : "border-border bg-surface-secondary"
+                      }`}
+                    >
+                      <Ionicons name={opt.icon} size={18} color={active ? accent : muted} />
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          style={active ? { color: accent } : undefined}
+                          className={`text-[12.5px] font-semibold ${active ? "" : "text-foreground"}`}
+                        >
+                          {opt.title}
+                        </Text>
+                        <Text className="text-[10.5px] text-muted">{opt.sub}</Text>
+                      </View>
+                    </ScalePressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
         </Widget>
 

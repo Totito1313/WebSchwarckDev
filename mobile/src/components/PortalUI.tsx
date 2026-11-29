@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor } from "heroui-native";
+import { Slider, useThemeColor } from "heroui-native";
 import type { ComponentProps, JSX, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -30,10 +30,20 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
+import { useUniwind } from "uniwind";
 
-import { addDaysIso, contrastText, formatCompact, formatWeekDay, todayIso } from "@/lib/format";
+import {
+  addDaysIso,
+  contrastText,
+  formatCompact,
+  formatFullDay,
+  formatMonthFull,
+  mondayOfIso,
+  shiftMonthYm,
+  todayIso,
+} from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
-import { usePortal } from "@/lib/portal-store";
+import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
 export type IoniconName = ComponentProps<typeof Ionicons>["name"];
@@ -926,36 +936,568 @@ export function ChipGroup({
   );
 }
 
-/** Selector rápido de fecha con accesos directos + fecha manual AAAA-MM-DD. */
+/** Tarjeta visual para agrupar bloques dentro de un cajón sin saturar la vista. */
+export function FormCard({
+  title,
+  icon,
+  badge,
+  children,
+}: {
+  title?: string;
+  icon?: IoniconName;
+  badge?: ReactNode;
+  children: ReactNode;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  return (
+    <View className="gap-3 rounded-[22px] border border-border/80 bg-surface-secondary/70 p-3.5">
+      {title ? (
+        <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row items-center gap-2">
+            {icon ? <Ionicons name={icon} size={15} color={accent} /> : null}
+            <Text className="text-[11px] font-bold uppercase tracking-[0.85px] text-accent">
+              {title}
+            </Text>
+          </View>
+          {badge}
+        </View>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+/** Selector desplegable estilo HeroUI Select con iconos, colores y descripciones. */
+export function DropdownSelect({
+  label,
+  placeholder = "Seleccionar…",
+  options,
+  value,
+  onChange,
+  allowEmpty = false,
+  emptyLabel = "Sin elegir",
+}: {
+  label?: string;
+  placeholder?: string;
+  options: {
+    id: string;
+    label: string;
+    description?: string;
+    color?: string;
+    icon?: IoniconName;
+  }[];
+  value: string;
+  onChange: (id: string) => void;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+  const selected = options.find((o) => o.id === value) ?? null;
+
+  return (
+    <View className="gap-1.5">
+      {label ? <Text className="text-[12px] font-semibold text-foreground">{label}</Text> : null}
+      <ScalePressable
+        onPress={() => {
+          void hapticTap();
+          setOpen((v) => !v);
+        }}
+        scaleTo={0.985}
+        style={
+          open
+            ? { borderColor: hexWithAlpha(accent, 0.55) }
+            : undefined
+        }
+        className="flex-row items-center gap-2.5 rounded-2xl border border-border bg-field px-3.5 py-2.5"
+      >
+        {selected?.color ? (
+          <View
+            style={{ backgroundColor: selected.color }}
+            className="h-2.5 w-2.5 shrink-0 rounded-full"
+          />
+        ) : null}
+        {selected?.icon ? (
+          <Ionicons
+            name={selected.icon}
+            size={16}
+            color={selected.color || accent}
+          />
+        ) : null}
+        <View className="min-w-0 flex-1">
+          <Text
+            className={`text-[13.5px] font-semibold ${
+              selected ? "text-foreground" : "text-muted"
+            }`}
+            numberOfLines={1}
+          >
+            {selected ? selected.label : placeholder}
+          </Text>
+          {selected?.description ? (
+            <Text className="text-[11px] text-muted" numberOfLines={1}>
+              {selected.description}
+            </Text>
+          ) : null}
+        </View>
+        <View className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary">
+          <Ionicons
+            name={open ? "chevron-up" : "chevron-down"}
+            size={15}
+            color={open ? accent : muted}
+          />
+        </View>
+      </ScalePressable>
+
+      {open ? (
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          layout={LinearTransition.duration(180)}
+          className="gap-1 rounded-2xl border border-border bg-surface p-1.5"
+        >
+          {allowEmpty ? (
+            <ScalePressable
+              onPress={() => {
+                void hapticTap();
+                onChange("");
+                setOpen(false);
+              }}
+              scaleTo={0.98}
+              className={`flex-row items-center gap-2.5 rounded-xl px-3 py-2.5 ${
+                !value ? "bg-surface-secondary" : ""
+              }`}
+            >
+              <Text className="flex-1 text-[13px] font-medium text-muted">{emptyLabel}</Text>
+              {!value ? <Ionicons name="checkmark" size={16} color={accent} /> : null}
+            </ScalePressable>
+          ) : null}
+          {options.map((opt) => {
+            const active = opt.id === value;
+            const col = opt.color || accent;
+            return (
+              <ScalePressable
+                key={opt.id}
+                onPress={() => {
+                  void hapticTap();
+                  onChange(opt.id);
+                  setOpen(false);
+                }}
+                scaleTo={0.98}
+                style={active ? { backgroundColor: hexWithAlpha(col, 0.14) } : undefined}
+                className="flex-row items-center gap-2.5 rounded-xl px-3 py-2.5"
+              >
+                {opt.icon ? (
+                  <View
+                    style={{ backgroundColor: hexWithAlpha(col, 0.16) }}
+                    className="h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                  >
+                    <Ionicons name={opt.icon} size={14} color={col} />
+                  </View>
+                ) : opt.color ? (
+                  <View
+                    style={{ backgroundColor: opt.color }}
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  />
+                ) : null}
+                <View className="min-w-0 flex-1">
+                  <Text
+                    style={active ? { color: col } : undefined}
+                    className={`text-[13px] font-semibold ${active ? "" : "text-foreground"}`}
+                    numberOfLines={1}
+                  >
+                    {opt.label}
+                  </Text>
+                  {opt.description ? (
+                    <Text className="text-[11px] text-muted" numberOfLines={1}>
+                      {opt.description}
+                    </Text>
+                  ) : null}
+                </View>
+                {active ? <Ionicons name="checkmark-circle" size={18} color={col} /> : null}
+              </ScalePressable>
+            );
+          })}
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Stepper visual interactivo estilo HeroUI Pro / Negocios (nodos conectados con avance). */
+export function StatusStepper({
+  label,
+  steps,
+  value,
+  onChange,
+  scrollable = false,
+  compact = false,
+}: {
+  label?: string;
+  steps: { id: string; label: string; color?: string; icon?: IoniconName }[];
+  value: string;
+  onChange: (id: string) => void;
+  scrollable?: boolean;
+  compact?: boolean;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+  const border = useThemeColor("border");
+  const activeIdx = Math.max(
+    0,
+    steps.findIndex((s) => s.id === value),
+  );
+  const activeColor = steps[activeIdx]?.color || accent;
+
+  const content = (
+    <View className={`flex-row items-start ${scrollable ? "gap-1 px-0.5" : "w-full"}`}>
+      {steps.map((s, idx) => {
+        const done = idx < activeIdx;
+        const active = idx === activeIdx;
+        const isLast = idx === steps.length - 1;
+        const col = s.color || activeColor;
+
+        return (
+          <View
+            key={s.id}
+            style={scrollable ? { width: compact ? 64 : 78 } : { flex: 1 }}
+            className="items-center"
+          >
+            <View className="w-full flex-row items-center">
+              <View
+                style={{
+                  backgroundColor: idx === 0 ? "transparent" : idx <= activeIdx ? activeColor : border,
+                }}
+                className="h-[2.5px] flex-1 rounded-full"
+              />
+              <ScalePressable
+                onPress={() => {
+                  void hapticTap();
+                  onChange(s.id);
+                }}
+                scaleTo={0.92}
+                hitSlop={6}
+                style={
+                  done
+                    ? { backgroundColor: col, borderColor: col }
+                    : active
+                      ? { backgroundColor: hexWithAlpha(col, 0.18), borderColor: col }
+                      : { borderColor: border }
+                }
+                className={`items-center justify-center rounded-full border-2 ${
+                  compact ? "h-6 w-6" : "h-8 w-8"
+                } ${done || active ? "" : "bg-surface"}`}
+              >
+                {done ? (
+                  <Ionicons name="checkmark" size={compact ? 12 : 14} color="#ffffff" />
+                ) : active ? (
+                  s.icon ? (
+                    <Ionicons name={s.icon} size={compact ? 11 : 14} color={col} />
+                  ) : (
+                    <View
+                      style={{ backgroundColor: col }}
+                      className={compact ? "h-2 w-2 rounded-full" : "h-2.5 w-2.5 rounded-full"}
+                    />
+                  )
+                ) : s.icon ? (
+                  <Ionicons name={s.icon} size={compact ? 10 : 13} color={muted} />
+                ) : (
+                  <View
+                    style={{ backgroundColor: border }}
+                    className="h-1.5 w-1.5 rounded-full"
+                  />
+                )}
+              </ScalePressable>
+              <View
+                style={{
+                  backgroundColor: isLast ? "transparent" : idx < activeIdx ? activeColor : border,
+                }}
+                className="h-[2.5px] flex-1 rounded-full"
+              />
+            </View>
+            <ScalePressable
+              onPress={() => {
+                void hapticTap();
+                onChange(s.id);
+              }}
+              scaleTo={0.96}
+              className="mt-1 px-0.5"
+            >
+              <Text
+                numberOfLines={1}
+                style={active ? { color: col } : undefined}
+                className={`text-center ${
+                  compact ? "text-[10px]" : "text-[11px]"
+                } ${active ? "font-bold" : done ? "font-semibold text-foreground" : "font-medium text-muted"}`}
+              >
+                {s.label}
+              </Text>
+            </ScalePressable>
+          </View>
+        );
+      })}
+    </View>
+  );
+
+  return (
+    <View className={compact ? "gap-1" : "gap-2"}>
+      {label ? (
+        <View className="flex-row items-center justify-between">
+          <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+          <Text style={{ color: activeColor }} className="text-[11.5px] font-bold">
+            {steps[activeIdx]?.label}
+          </Text>
+        </View>
+      ) : null}
+      {scrollable ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          {content}
+        </ScrollView>
+      ) : (
+        content
+      )}
+    </View>
+  );
+}
+
+/** Slider nativo de HeroUI Native con etiqueta de valor en vivo y marcas rápidas. */
+export function HeroSlider({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+  step = 1,
+  formatValue,
+  ticks,
+  color,
+}: {
+  label: string;
+  value: number;
+  onChange: (next: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  formatValue?: (v: number) => string;
+  ticks?: { value: number; label: string }[];
+  color?: string;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const col = color || accent;
+  const clamped = Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
+  const formatted = formatValue ? formatValue(clamped) : String(clamped);
+
+  return (
+    <View className="gap-2">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+        <View
+          style={{ backgroundColor: hexWithAlpha(col, 0.16) }}
+          className="rounded-full px-2.5 py-0.5"
+        >
+          <Text style={{ color: col }} className="text-[12px] font-bold">
+            {formatted}
+          </Text>
+        </View>
+      </View>
+
+      <View className="px-1">
+        <Slider
+          value={clamped}
+          minValue={min}
+          maxValue={max}
+          step={step}
+          onChange={(v) => {
+            const next = Array.isArray(v) ? v[0] : v;
+            if (typeof next === "number" && !Number.isNaN(next)) onChange(next);
+          }}
+        >
+          <Slider.Track className="h-2.5 rounded-full bg-default">
+            <Slider.Fill style={{ backgroundColor: col }} className="rounded-full" />
+            <Slider.Thumb />
+          </Slider.Track>
+        </Slider>
+      </View>
+
+      {ticks?.length ? (
+        <View className="flex-row items-center justify-between">
+          {ticks.map((t) => {
+            const active = clamped === t.value;
+            return (
+              <ScalePressable
+                key={t.value}
+                onPress={() => {
+                  void hapticTap();
+                  onChange(t.value);
+                }}
+                scaleTo={0.94}
+                hitSlop={6}
+                className="px-1 py-0.5"
+              >
+                <Text
+                  style={active ? { color: col } : undefined}
+                  className={`text-[11px] ${active ? "font-bold" : "font-medium text-muted"}`}
+                >
+                  {t.label}
+                </Text>
+              </ScalePressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** NumberStepper estilo HeroUI Pro / Negocios (píldora con botones − y +). */
+export function NumberStepper({
+  label,
+  value,
+  onChange,
+  min = 0,
+  max = 999999,
+  step = 1,
+  formatValue,
+  size = "md",
+}: {
+  label?: string;
+  value: number;
+  onChange: (n: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  formatValue?: (n: number) => string;
+  size?: "sm" | "md";
+}): JSX.Element {
+  const fg = useThemeColor("foreground");
+  const safe = Number.isFinite(value) ? value : min;
+  const canDec = safe > min;
+  const canInc = safe < max;
+  const isSm = size === "sm";
+
+  return (
+    <View className="gap-1.5">
+      {label ? <Text className="text-[12px] font-semibold text-foreground">{label}</Text> : null}
+      <View
+        className={`flex-row items-center self-start rounded-full bg-default p-0.5 ${
+          isSm ? "h-8" : "h-10"
+        }`}
+      >
+        <ScalePressable
+          disabled={!canDec}
+          onPress={() => {
+            void hapticTap();
+            onChange(Math.max(min, safe - step));
+          }}
+          scaleTo={0.9}
+          className={`items-center justify-center rounded-full bg-surface ${
+            isSm ? "h-7 w-7" : "h-8 w-8"
+          } ${canDec ? "" : "opacity-35"}`}
+        >
+          <Ionicons name="remove" size={isSm ? 14 : 16} color={fg} />
+        </ScalePressable>
+        <Text
+          className={`px-3 text-center font-bold text-foreground ${
+            isSm ? "min-w-[54px] text-[12px]" : "min-w-[74px] text-[13.5px]"
+          }`}
+        >
+          {formatValue ? formatValue(safe) : String(safe)}
+        </Text>
+        <ScalePressable
+          disabled={!canInc}
+          onPress={() => {
+            void hapticTap();
+            onChange(Math.min(max, safe + step));
+          }}
+          scaleTo={0.9}
+          className={`items-center justify-center rounded-full bg-surface ${
+            isSm ? "h-7 w-7" : "h-8 w-8"
+          } ${canInc ? "" : "opacity-35"}`}
+        >
+          <Ionicons name="add" size={isSm ? 14 : 16} color={fg} />
+        </ScalePressable>
+      </View>
+    </View>
+  );
+}
+
+const CAL_WEEK_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
+
+/** Selector de fecha con calendario visual mensual estilo HeroUI + accesos rápidos. */
 export function DateQuickPicker({
   label,
   value,
   onChange,
   presets,
   allowEmpty = false,
+  defaultOpen = false,
 }: {
   label: string;
   value: string;
   onChange: (iso: string) => void;
   presets?: { label: string; iso: string }[];
   allowEmpty?: boolean;
+  defaultOpen?: boolean;
 }): JSX.Element {
+  const accent = useThemeColor("accent");
+  const fg = useThemeColor("foreground");
+  const muted = useThemeColor("muted");
   const today = todayIso();
+  const [calOpen, setCalOpen] = useState(defaultOpen);
+  const [viewYm, setViewYm] = useState<string>(
+    /^\d{4}-\d{2}/.test(value) ? value.slice(0, 7) : today.slice(0, 7),
+  );
+
   const quick = presets ?? [
     { label: "Hoy", iso: today },
     { label: "Mañana", iso: addDaysIso(today, 1) },
     { label: "+3 días", iso: addDaysIso(today, 3) },
-    { label: "1 semana", iso: addDaysIso(today, 7) },
+    { label: "1 sem", iso: addDaysIso(today, 7) },
   ];
 
+  const monthCells = useMemo(() => {
+    const start = mondayOfIso(`${viewYm}-01`);
+    return Array.from({ length: 42 }, (_, i) => addDaysIso(start, i)).filter(
+      (d, i) => i < 35 || d.slice(0, 7) === viewYm,
+    );
+  }, [viewYm]);
+
+  function pickDay(iso: string): void {
+    void hapticTap();
+    onChange(iso);
+    if (iso && /^\d{4}-\d{2}/.test(iso)) setViewYm(iso.slice(0, 7));
+  }
+
   return (
-    <View className="gap-1.5">
-      <View className="flex-row items-center justify-between">
+    <View className="gap-2">
+      <View className="flex-row items-center justify-between gap-2">
         <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
-        {value ? (
-          <Text className="text-[11.5px] font-medium text-accent">{formatWeekDay(value)}</Text>
-        ) : null}
+        <ScalePressable
+          onPress={() => {
+            void hapticTap();
+            if (!calOpen && /^\d{4}-\d{2}/.test(value)) setViewYm(value.slice(0, 7));
+            setCalOpen((v) => !v);
+          }}
+          scaleTo={0.96}
+          style={{
+            backgroundColor: calOpen ? hexWithAlpha(accent, 0.16) : undefined,
+            borderColor: calOpen ? hexWithAlpha(accent, 0.45) : undefined,
+          }}
+          className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1 ${
+            calOpen ? "" : "border-border bg-field"
+          }`}
+        >
+          <Ionicons name="calendar-outline" size={13} color={accent} />
+          <Text className="text-[12px] font-semibold text-foreground">
+            {value ? formatFullDay(value) : "Sin fecha"}
+          </Text>
+          <Ionicons
+            name={calOpen ? "chevron-up" : "chevron-down"}
+            size={13}
+            color={calOpen ? accent : muted}
+          />
+        </ScalePressable>
       </View>
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="flex-row gap-1.5">
           {quick.map((p) => (
@@ -963,25 +1505,117 @@ export function DateQuickPicker({
               key={`${p.label}-${p.iso}`}
               label={p.label}
               active={value === p.iso}
-              onPress={() => onChange(p.iso)}
+              onPress={() => pickDay(p.iso)}
             />
           ))}
           {allowEmpty ? (
-            <TagPill label="Sin fecha" active={!value} onPress={() => onChange("")} />
+            <TagPill label="Sin fecha" active={!value} onPress={() => pickDay("")} />
           ) : null}
         </View>
       </ScrollView>
-      <FieldBox
-        value={value}
-        onChangeText={onChange}
-        placeholder="AAAA-MM-DD"
-        autoCapitalize="none"
-      />
+
+      {calOpen ? (
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          className="gap-2.5 rounded-2xl border border-border bg-surface p-3"
+        >
+          <View className="flex-row items-center justify-between">
+            <ScalePressable
+              onPress={() => {
+                void hapticTap();
+                setViewYm((m) => shiftMonthYm(m, -1));
+              }}
+              scaleTo={0.92}
+              className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
+            >
+              <Ionicons name="chevron-back" size={16} color={fg} />
+            </ScalePressable>
+
+            <ScalePressable
+              onPress={() => {
+                void hapticTap();
+                setViewYm(today.slice(0, 7));
+              }}
+              scaleTo={0.96}
+              className="px-2 py-1"
+            >
+              <Text className="text-[13.5px] font-bold capitalize text-foreground">
+                {formatMonthFull(viewYm)}
+              </Text>
+            </ScalePressable>
+
+            <ScalePressable
+              onPress={() => {
+                void hapticTap();
+                setViewYm((m) => shiftMonthYm(m, 1));
+              }}
+              scaleTo={0.92}
+              className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
+            >
+              <Ionicons name="chevron-forward" size={16} color={fg} />
+            </ScalePressable>
+          </View>
+
+          <View className="flex-row">
+            {CAL_WEEK_LETTERS.map((l) => (
+              <Text
+                key={l}
+                className="flex-1 text-center text-[10.5px] font-bold uppercase text-muted"
+              >
+                {l}
+              </Text>
+            ))}
+          </View>
+
+          <View className="flex-row flex-wrap">
+            {monthCells.map((dayIso) => {
+              const inMonth = dayIso.slice(0, 7) === viewYm;
+              const isSelected = value === dayIso;
+              const isToday = dayIso === today;
+              const dayNum = Number(dayIso.slice(8, 10));
+              return (
+                <View key={dayIso} style={{ width: "14.2857%" }} className="items-center py-0.5">
+                  <ScalePressable
+                    onPress={() => {
+                      pickDay(dayIso);
+                      if (!defaultOpen) setCalOpen(false);
+                    }}
+                    scaleTo={0.9}
+                    style={
+                      isSelected
+                        ? { backgroundColor: accent }
+                        : isToday
+                          ? { borderColor: accent, borderWidth: 1.5 }
+                          : undefined
+                    }
+                    className={`h-9 w-9 items-center justify-center rounded-full ${
+                      isSelected ? "" : inMonth ? "" : "opacity-30"
+                    }`}
+                  >
+                    <Text
+                      style={isSelected ? { color: contrastText(accent) } : undefined}
+                      className={`text-[13px] ${
+                        isSelected
+                          ? "font-bold"
+                          : isToday
+                            ? "font-bold text-accent"
+                            : "font-medium text-foreground"
+                      }`}
+                    >
+                      {dayNum}
+                    </Text>
+                  </ScalePressable>
+                </View>
+              );
+            })}
+          </View>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
 
-/** Selector rápido de hora con bloques frecuentes + entrada HH:MM. */
+/** Selector visual de hora con ajuste rápido −15/+15 min y parrilla de horarios. */
 export function TimeQuickPicker({
   label,
   value,
@@ -993,23 +1627,64 @@ export function TimeQuickPicker({
   onChange: (hhmm: string) => void;
   presets?: string[];
 }): JSX.Element {
+  const accent = useThemeColor("accent");
+  const fg = useThemeColor("foreground");
+
+  function nudge(deltaMins: number): void {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+    const base = match ? Number(match[1]) * 60 + Number(match[2]) : 10 * 60;
+    const next = (base + deltaMins + 24 * 60) % (24 * 60);
+    const hh = String(Math.floor(next / 60)).padStart(2, "0");
+    const mm = String(next % 60).padStart(2, "0");
+    void hapticTap();
+    onChange(`${hh}:${mm}`);
+  }
+
   return (
-    <View className="gap-1.5">
-      <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+    <View className="gap-2">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+        <View className="flex-row items-center rounded-full bg-default p-0.5">
+          <ScalePressable
+            onPress={() => nudge(-15)}
+            scaleTo={0.9}
+            hitSlop={6}
+            className="h-7 w-7 items-center justify-center rounded-full bg-surface"
+          >
+            <Ionicons name="remove" size={14} color={fg} />
+          </ScalePressable>
+          <View className="flex-row items-center gap-1 px-2.5">
+            <Ionicons name="time-outline" size={13} color={accent} />
+            <Text className="min-w-[44px] text-center text-[13px] font-bold text-foreground">
+              {value || "10:00"}
+            </Text>
+          </View>
+          <ScalePressable
+            onPress={() => nudge(15)}
+            scaleTo={0.9}
+            hitSlop={6}
+            className="h-7 w-7 items-center justify-center rounded-full bg-surface"
+          >
+            <Ionicons name="add" size={14} color={fg} />
+          </ScalePressable>
+        </View>
+      </View>
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View className="flex-row gap-1.5">
           {presets.map((t) => (
-            <TagPill key={t} label={t} active={value === t} onPress={() => onChange(t)} />
+            <TagPill
+              key={t}
+              label={t}
+              active={value === t}
+              onPress={() => {
+                void hapticTap();
+                onChange(t);
+              }}
+            />
           ))}
         </View>
       </ScrollView>
-      <FieldBox
-        value={value}
-        onChangeText={onChange}
-        placeholder="18:00"
-        keyboardType="numbers-and-punctuation"
-        autoCapitalize="none"
-      />
     </View>
   );
 }
@@ -1257,7 +1932,7 @@ export function DonutChartSvg({
   );
 }
 
-/** Hoja inferior con animación Reanimated de expansión/cierre y gesto swipe-down. */
+/** Hoja flotante estilo iPhone (4 esquinas redondeadas + margen perimetral + swipe-down). */
 export function Hoja({
   open,
   onClose,
@@ -1276,21 +1951,22 @@ export function Hoja({
   footer?: ReactNode;
 }): JSX.Element | null {
   const insets = useSafeAreaInsets();
+  const { theme } = useUniwind();
   const fg = useThemeColor("foreground");
 
-  const translateY = useSharedValue(420);
+  const translateY = useSharedValue(360);
   const backdrop = useSharedValue(0);
-  const scale = useSharedValue(0.985);
+  const scale = useSharedValue(0.95);
   const isClosing = useSharedValue(0);
 
   const dismissAnimated = () => {
     if (isClosing.get() === 1) return;
     isClosing.set(1);
     backdrop.set(withTiming(0, { duration: 160 }));
-    scale.set(withTiming(0.985, { duration: 160 }));
+    scale.set(withTiming(0.95, { duration: 170, easing: Easing.out(Easing.cubic) }));
     translateY.set(
       withTiming(
-        420,
+        360,
         { duration: 200, easing: Easing.out(Easing.cubic) },
         (finished) => {
           if (finished) runOnJS(onClose)();
@@ -1302,10 +1978,10 @@ export function Hoja({
   useEffect(() => {
     if (open) {
       isClosing.set(0);
-      translateY.set(420);
+      translateY.set(360);
       backdrop.set(0);
-      scale.set(0.985);
-      backdrop.set(withTiming(1, { duration: 200 }));
+      scale.set(0.95);
+      backdrop.set(withTiming(1, { duration: 190 }));
       scale.set(withTiming(1, TIMING_SHEET));
       translateY.set(withTiming(0, TIMING_SHEET));
     }
@@ -1317,17 +1993,17 @@ export function Hoja({
     .onUpdate((e) => {
       if (e.translationY > 0) {
         translateY.set(e.translationY);
-        backdrop.set(Math.max(0.2, 1 - e.translationY / 360));
+        backdrop.set(Math.max(0.2, 1 - e.translationY / 340));
       }
     })
     .onEnd((e) => {
       if (e.translationY > 85 || e.velocityY > 600) {
         isClosing.set(1);
         backdrop.set(withTiming(0, { duration: 160 }));
-        scale.set(withTiming(0.985, { duration: 160 }));
+        scale.set(withTiming(0.95, { duration: 170 }));
         translateY.set(
           withTiming(
-            420,
+            360,
             { duration: 200, easing: Easing.out(Easing.cubic) },
             (finished) => {
               if (finished) runOnJS(onClose)();
@@ -1361,9 +2037,14 @@ export function Hoja({
       <GestureHandlerRootView className="flex-1">
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{
+            paddingHorizontal: 10,
+            paddingTop: Math.max(24, insets.top + 10),
+            paddingBottom: Math.max(12, insets.bottom + 8),
+          }}
           className="flex-1 justify-end"
         >
-          <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/65">
+          <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/60">
             <Pressable className="flex-1" onPress={dismissAnimated} />
           </Animated.View>
 
@@ -1371,11 +2052,15 @@ export function Hoja({
             style={[
               sheetStyle,
               {
-                maxHeight: "92%",
-                paddingBottom: footer ? 0 : Math.max(16, insets.bottom + 8),
+                maxHeight: "90%",
+                shadowColor: "#000",
+                shadowOpacity: theme === "dark" ? 0.6 : 0.24,
+                shadowRadius: 26,
+                shadowOffset: { width: 0, height: 12 },
+                elevation: 18,
               },
             ]}
-            className="overflow-hidden rounded-t-[28px] border-t border-border bg-surface"
+            className="overflow-hidden rounded-[30px] border border-border bg-surface"
           >
             <GestureDetector gesture={panGesture}>
               <View>
@@ -1384,30 +2069,31 @@ export function Hoja({
                 </View>
 
                 {title || eyebrow ? (
-                  <View className="flex-row items-start justify-between gap-3 border-b border-border px-4 pb-3 pt-1">
+                  <View className="flex-row items-start justify-between gap-3 border-b border-border/80 px-4 pb-3 pt-1">
                     <View className="min-w-0 flex-1">
                       {eyebrow ? (
-                        <Text className="text-[10.5px] font-semibold uppercase tracking-[0.8px] text-accent">
+                        <Text className="text-[10.5px] font-bold uppercase tracking-[0.85px] text-accent">
                           {eyebrow}
                         </Text>
                       ) : null}
                       {title ? (
                         <Text
-                          className="text-[18px] font-bold tracking-tight text-foreground"
+                          className="text-[18.5px] font-bold tracking-tight text-foreground"
                           numberOfLines={2}
                         >
                           {title}
                         </Text>
                       ) : null}
                       {subtitle ? (
-                        <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+                        <Text className="mt-0.5 text-[12px] leading-[17px] text-muted" numberOfLines={2}>
                           {subtitle}
                         </Text>
                       ) : null}
                     </View>
                     <ScalePressable
                       onPress={dismissAnimated}
-                      scaleTo={0.95}
+                      scaleTo={0.94}
+                      hitSlop={6}
                       accessibilityLabel="Cerrar"
                       className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                     >
@@ -1421,18 +2107,15 @@ export function Hoja({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ padding: 16, gap: 14 }}
+              contentContainerStyle={{ padding: 15, gap: 13 }}
             >
-              <Animated.View entering={FadeIn.duration(180)} className="gap-3.5">
+              <Animated.View entering={FadeIn.duration(170)} className="gap-3.5">
                 {children}
               </Animated.View>
             </ScrollView>
 
             {footer ? (
-              <View
-                style={{ paddingBottom: Math.max(14, insets.bottom + 8) }}
-                className="flex-row items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3"
-              >
+              <View className="flex-row items-center justify-end gap-2 border-t border-border/80 bg-surface-secondary/50 px-4 py-3">
                 {footer}
               </View>
             ) : null}

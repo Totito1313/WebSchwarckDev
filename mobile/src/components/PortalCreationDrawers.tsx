@@ -10,13 +10,18 @@ import {
   ChipGroup,
   CollapsibleSection,
   DateQuickPicker,
+  DropdownSelect,
   EmptyCard,
   FieldBox,
+  FormCard,
   FormSection,
+  HeroSlider,
   Hoja,
+  NumberStepper,
   PillButton,
   ScalePressable,
   Segment,
+  StatusStepper,
   SwitchRow,
   TagPill,
   TimeQuickPicker,
@@ -239,12 +244,26 @@ function useCustomTemplates<T>(kind: "task" | "content"): {
   return { custom, saveCustom, removeCustom };
 }
 
-const DURATIONS = [15, 30, 45, 60, 90];
-
 function durLabel(mins: number): string {
   if (mins < 60) return `${mins} min`;
-  if (mins === 60) return "1 h";
-  return `1 h ${mins - 60}`;
+  const h = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem === 0 ? `${h} h` : `${h} h ${rem}`;
+}
+
+function generateMeetingLink(clientName?: string | null, topic?: string | null): string {
+  const slug = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 16);
+  const c = slug(clientName || "schwarck") || "schwarck";
+  const t = slug(topic || "sesion") || "sesion";
+  const code = Math.random().toString(36).slice(2, 6);
+  return `https://meet.jit.si/schwarck-${c}-${t}-${code}`;
 }
 
 function nextWorkdays(count: number): { label: string; iso: string }[] {
@@ -321,12 +340,48 @@ function isValidUrl(raw: string): boolean {
 
 /* ── 1. Anuncio / Avance (portal_posts) ─────────────────────────────────── */
 
-const POST_KIND_OPTIONS: { id: string; label: string; color: string }[] = [
-  { id: "announcement", label: "Anuncio", color: "#ff9800" },
-  { id: "update", label: "Avance", color: "#00b8d4" },
-  { id: "milestone", label: "Hito", color: "#9c27b0" },
-  { id: "delivery", label: "Entrega", color: "#34c759" },
-  { id: "report", label: "Informe", color: "#387aff" },
+const POST_KIND_OPTIONS: {
+  id: string;
+  label: string;
+  description: string;
+  color: string;
+  icon: IoniconName;
+}[] = [
+  {
+    id: "announcement",
+    label: "Anuncio",
+    description: "Aviso importante para el tablón e Inicio",
+    color: "#ff9800",
+    icon: "megaphone-outline",
+  },
+  {
+    id: "update",
+    label: "Avance",
+    description: "Progreso reciente del equipo en el proyecto",
+    color: "#00b8d4",
+    icon: "sparkles-outline",
+  },
+  {
+    id: "milestone",
+    label: "Hito",
+    description: "Logro clave o cierre de etapa",
+    color: "#9c27b0",
+    icon: "trophy-outline",
+  },
+  {
+    id: "delivery",
+    label: "Entrega",
+    description: "Entregable listo para descargar o revisar",
+    color: "#34c759",
+    icon: "gift-outline",
+  },
+  {
+    id: "report",
+    label: "Informe",
+    description: "Resumen periódico de resultados",
+    color: "#387aff",
+    icon: "stats-chart-outline",
+  },
 ];
 
 function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
@@ -440,37 +495,40 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
         </>
       }
     >
-      {studio ? (
-        <ChipGroup
-          label="Tipo"
-          options={POST_KIND_OPTIONS}
-          value={kind}
-          onChange={(v) => setKind(String(v))}
+      <FormCard title="Contenido" icon="megaphone-outline">
+        {studio ? (
+          <DropdownSelect
+            label="Tipo de publicación"
+            options={POST_KIND_OPTIONS}
+            value={kind}
+            onChange={setKind}
+          />
+        ) : null}
+        <FieldBox
+          label="Título"
+          value={title}
+          onChangeText={setTitle}
+          placeholder={studio ? "Arrancamos la campaña de diciembre" : "El sábado cerramos a las 15:00"}
         />
-      ) : null}
-      <FieldBox
-        label="Título"
-        value={title}
-        onChangeText={setTitle}
-        placeholder={studio ? "Arrancamos la campaña de diciembre" : "El sábado cerramos a las 15:00"}
-      />
-      <FieldBox
-        label="Texto"
-        value={body}
-        onChangeText={setBody}
-        multiline
-        placeholder="Qué pasó, qué sigue, qué necesitas comunicar…"
-      />
-      <FieldBox
-        label="Enlace (opcional)"
-        value={link}
-        onChangeText={setLink}
-        placeholder="https://…"
-        autoCapitalize="none"
-        keyboardType="url"
-      />
+        <FieldBox
+          label="Texto"
+          value={body}
+          onChangeText={setBody}
+          multiline
+          placeholder="Qué pasó, qué sigue, qué necesitas comunicar…"
+        />
+        <FieldBox
+          label="Enlace (opcional)"
+          value={link}
+          onChangeText={setLink}
+          placeholder="https://…"
+          autoCapitalize="none"
+          keyboardType="url"
+        />
+      </FormCard>
+
       {studio ? (
-        <>
+        <FormCard title="Fecha y difusión" icon="calendar-outline">
           <DateQuickPicker
             label="Fecha en cronología"
             value={day}
@@ -494,7 +552,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
             value={notify}
             onChange={setNotify}
           />
-        </>
+        </FormCard>
       ) : null}
     </Hoja>
   );
@@ -502,26 +560,23 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
 
 /* ── 2. Trabajo individual del estudio (portal_work) ────────────────────── */
 
-const WORK_CATS = [
-  "Diseño",
-  "Contenido",
-  "Vídeo",
-  "Redes",
-  "Fotografía",
-  "Comunidad",
-  "Análisis",
-  "Web",
-  "Publicidad",
-  "Reunión",
+const WORK_CAT_OPTIONS: { id: string; label: string; icon: IoniconName; color: string }[] = [
+  { id: "Diseño", label: "Diseño", icon: "color-palette-outline", color: "#e1306c" },
+  { id: "Contenido", label: "Contenido", icon: "sparkles-outline", color: "#00b8d4" },
+  { id: "Vídeo", label: "Vídeo", icon: "videocam-outline", color: "#ff3b30" },
+  { id: "Redes", label: "Redes", icon: "share-social-outline", color: "#387aff" },
+  { id: "Fotografía", label: "Fotografía", icon: "camera-outline", color: "#9c27b0" },
+  { id: "Comunidad", label: "Comunidad", icon: "chatbubbles-outline", color: "#34c759" },
+  { id: "Análisis", label: "Análisis", icon: "bar-chart-outline", color: "#ff9800" },
+  { id: "Web", label: "Web", icon: "globe-outline", color: "#00b8d4" },
+  { id: "Publicidad", label: "Publicidad", icon: "megaphone-outline", color: "#ff9800" },
+  { id: "Reunión", label: "Reunión", icon: "people-outline", color: "#387aff" },
 ];
 
-const WORK_MINUTE_PRESETS = [
-  { id: "15", label: "15 min" },
-  { id: "30", label: "30 min" },
-  { id: "45", label: "45 min" },
-  { id: "60", label: "1 h" },
-  { id: "90", label: "1h 30" },
-  { id: "120", label: "2 h" },
+const WORK_STATUS_STEPS: { id: string; label: string; color: string; icon: IoniconName }[] = [
+  { id: "planned", label: "Planificada", color: "#8e8e93", icon: "time-outline" },
+  { id: "doing", label: "En curso", color: "#ff9800", icon: "flash" },
+  { id: "done", label: "Hecha", color: "#34c759", icon: "checkmark" },
 ];
 
 function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
@@ -531,7 +586,7 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
   const [title, setTitle] = useState(work?.title || "");
   const [status, setStatus] = useState(work?.status || "done");
   const [day, setDay] = useState((work?.day || todayIso()).slice(0, 10));
-  const [minutes, setMinutes] = useState(work ? String(work.minutes ?? "") : "45");
+  const [minutes, setMinutes] = useState<number>(work?.minutes ?? 45);
   const [category, setCategory] = useState(work ? work.category || "" : "Diseño");
   const [description, setDescription] = useState(work?.description || "");
   const [link, setLink] = useState(work?.link || "");
@@ -554,7 +609,7 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
         title,
         status,
         day,
-        minutes: Number(minutes) || undefined,
+        minutes: minutes || undefined,
         category: category || undefined,
         description: description.trim() || undefined,
         link: link.trim() || undefined,
@@ -615,75 +670,82 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
         </>
       }
     >
-      <FieldBox
-        label="Qué hiciste"
-        value={title}
-        onChangeText={setTitle}
-        placeholder="Diseñar la plantilla de historias"
-      />
-      <View className="gap-1.5">
-        <Text className="text-[12px] font-semibold text-foreground">Estado</Text>
-        <Segment
-          items={[
-            { id: "done", label: "Hecha" },
-            { id: "doing", label: "En curso" },
-            { id: "planned", label: "Planificada" },
-          ]}
+      <FormCard title="Actividad y estado" icon="flash-outline">
+        <FieldBox
+          label="Qué hiciste"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Diseñar la plantilla de historias"
+        />
+        <StatusStepper
+          label="Estado de la tarea"
+          steps={WORK_STATUS_STEPS}
           value={status}
           onChange={setStatus}
         />
-      </View>
-      <DateQuickPicker
-        label="Día"
-        value={day}
-        onChange={setDay}
-        presets={[
-          { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-          { label: "Hoy", iso: todayIso() },
-          { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-        ]}
-      />
-      <ChipGroup
-        label="Tiempo invertido"
-        options={WORK_MINUTE_PRESETS}
-        value={minutes}
-        onChange={(v) => setMinutes(String(v))}
-      />
-      <FieldBox
-        label="Minutos exactos"
-        value={minutes}
-        onChangeText={setMinutes}
-        placeholder="45"
-        keyboardType="numeric"
-      />
-      <ChipGroup
-        label="Categoría"
-        allowEmpty
-        options={WORK_CATS.map((c) => ({ id: c, label: c }))}
-        value={category}
-        onChange={(v) => setCategory(String(v))}
-      />
-      <FieldBox
-        label="Detalles (opcional)"
-        value={description}
-        onChangeText={setDescription}
-        multiline
-        placeholder="Resumen de entregables o contexto…"
-      />
-      <FieldBox
-        label="Enlace de avance (opcional)"
-        value={link}
-        onChangeText={setLink}
-        placeholder="https://figma.com/… o Drive"
-        autoCapitalize="none"
-        keyboardType="url"
-      />
-      <SwitchRow
-        label="Avisar al teléfono"
-        description="Un solo aviso por día, que se va actualizando."
-        value={notify}
-        onChange={setNotify}
-      />
+        <DropdownSelect
+          label="Categoría"
+          allowEmpty
+          emptyLabel="Sin categoría"
+          options={WORK_CAT_OPTIONS}
+          value={category}
+          onChange={setCategory}
+        />
+      </FormCard>
+
+      <FormCard title="Fecha y tiempo" icon="time-outline">
+        <DateQuickPicker
+          label="Día"
+          value={day}
+          onChange={setDay}
+          presets={[
+            { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+            { label: "Hoy", iso: todayIso() },
+            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+          ]}
+        />
+        <HeroSlider
+          label="Tiempo invertido"
+          value={minutes}
+          onChange={setMinutes}
+          min={0}
+          max={240}
+          step={15}
+          formatValue={(m) => (m === 0 ? "Sin tiempo" : durLabel(m))}
+          ticks={[
+            { value: 15, label: "15m" },
+            { value: 45, label: "45m" },
+            { value: 60, label: "1h" },
+            { value: 120, label: "2h" },
+            { value: 180, label: "3h" },
+            { value: 240, label: "4h" },
+          ]}
+        />
+      </FormCard>
+
+      <FormCard title="Detalles y entrega" icon="document-text-outline">
+        <FieldBox
+          label="Detalles (opcional)"
+          value={description}
+          onChangeText={setDescription}
+          multiline
+          placeholder="Resumen de entregables o contexto…"
+        />
+        <FieldBox
+          label="Enlace de avance (opcional)"
+          value={link}
+          onChangeText={setLink}
+          placeholder="https://figma.com/… o Drive"
+          autoCapitalize="none"
+          keyboardType="url"
+        />
+        <SwitchRow
+          label="Avisar al teléfono"
+          description="Un solo aviso por día, que se va actualizando."
+          value={notify}
+          onChange={setNotify}
+        />
+      </FormCard>
     </Hoja>
   );
 }
@@ -696,12 +758,6 @@ interface ReportLineDraft {
   status: "done" | "doing" | "planned";
   minutes: string;
 }
-
-const NEXT_WORK_STATUS: Record<ReportLineDraft["status"], ReportLineDraft["status"]> = {
-  done: "doing",
-  doing: "planned",
-  planned: "done",
-};
 
 const WORK_STATUS_STYLE: Record<
   ReportLineDraft["status"],
@@ -929,59 +985,61 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
         </View>
       ) : null}
 
-      <FormSection title="Líneas nuevas" />
-      <View className="gap-2.5">
-        {lines.map((l, idx) => {
-          const st = WORK_STATUS_STYLE[l.status];
-          return (
+      <FormCard
+        title="Líneas nuevas"
+        icon="list-outline"
+        badge={<Tone label={`${lines.length}`} tone="accent" />}
+      >
+        <View className="gap-3">
+          {lines.map((l, idx) => (
             <View
               key={l.id}
-              className="gap-2 rounded-2xl border border-border bg-surface-secondary p-2.5"
+              className="gap-2.5 rounded-2xl border border-border bg-surface p-3"
             >
-              <View className="flex-row items-center gap-2">
-                <ScalePressable
-                  onPress={() => updateLine(l.id, { status: NEXT_WORK_STATUS[l.status] })}
-                  style={{ backgroundColor: hexWithAlpha(st.color, 0.18) }}
-                  className="flex-row items-center gap-1 rounded-full px-2.5 py-1.5"
-                >
-                  <Ionicons name={st.icon} size={13} color={st.color} />
-                  <Text style={{ color: st.color }} className="text-[11px] font-semibold">
-                    {st.label}
-                  </Text>
-                </ScalePressable>
-                <Text className="flex-1 text-[11px] text-muted">Línea {idx + 1}</Text>
-                <ScalePressable
-                  onPress={() => removeLine(l.id)}
-                  className="h-7 w-7 items-center justify-center rounded-full bg-surface"
-                >
-                  <Ionicons name="close" size={14} color={muted} />
-                </ScalePressable>
-              </View>
-              <View className="flex-row items-center gap-2">
-                <View className="flex-1">
-                  <FieldBox
-                    value={l.title}
-                    onChangeText={(v) => updateLine(l.id, { title: v })}
-                    placeholder="Qué hiciste…"
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-[11.5px] font-bold uppercase tracking-[0.6px] text-muted">
+                  Tarea {idx + 1}
+                </Text>
+                <View className="flex-row items-center gap-2">
+                  <NumberStepper
+                    value={Number(l.minutes) || 0}
+                    onChange={(n) => updateLine(l.id, { minutes: n ? String(n) : "" })}
+                    min={0}
+                    max={300}
+                    step={15}
+                    size="sm"
+                    formatValue={(n) => (n === 0 ? "—" : durLabel(n))}
                   />
-                </View>
-                <View className="w-[74px]">
-                  <FieldBox
-                    value={l.minutes}
-                    onChangeText={(v) => updateLine(l.id, { minutes: v })}
-                    placeholder="min"
-                    keyboardType="numeric"
-                  />
+                  <ScalePressable
+                    onPress={() => removeLine(l.id)}
+                    hitSlop={6}
+                    className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
+                  >
+                    <Ionicons name="close" size={14} color={muted} />
+                  </ScalePressable>
                 </View>
               </View>
+              <FieldBox
+                value={l.title}
+                onChangeText={(v) => updateLine(l.id, { title: v })}
+                placeholder="Qué hiciste…"
+              />
+              <StatusStepper
+                compact
+                steps={WORK_STATUS_STEPS}
+                value={l.status}
+                onChange={(next) =>
+                  updateLine(l.id, { status: next as ReportLineDraft["status"] })
+                }
+              />
             </View>
-          );
-        })}
+          ))}
 
-        <View className="self-start">
-          <PillButton label="Otra línea" icon="add" size="sm" variant="secondary" onPress={addLine} />
+          <View className="self-start">
+            <PillButton label="Añadir otra línea" icon="add" size="sm" variant="secondary" onPress={addLine} />
+          </View>
         </View>
-      </View>
+      </FormCard>
 
       <CollapsibleSection
         open={notesOpen}
@@ -1035,30 +1093,42 @@ const CHANNEL_OPTIONS = [
   { id: "email", label: "Correo", color: "#ff9800" },
 ];
 
-const FORMAT_OPTIONS = [
-  { id: "reel", label: "Reel" },
-  { id: "post", label: "Post" },
-  { id: "carrusel", label: "Carrusel" },
-  { id: "historia", label: "Historia" },
-  { id: "video", label: "Vídeo" },
-  { id: "articulo", label: "Artículo" },
-  { id: "otro", label: "Otro" },
+const FORMAT_OPTIONS: {
+  id: string;
+  label: string;
+  description: string;
+  icon: IoniconName;
+  color: string;
+}[] = [
+  { id: "reel", label: "Reel", description: "Vídeo vertical corto (9:16)", icon: "videocam-outline", color: "#e1306c" },
+  { id: "post", label: "Post estático", description: "Diseño gráfico o fotografía", icon: "image-outline", color: "#00b8d4" },
+  { id: "carrusel", label: "Carrusel", description: "Varias diapositivas deslizables", icon: "albums-outline", color: "#387aff" },
+  { id: "historia", label: "Historia", description: "Secuencia rápida de 24 h", icon: "sparkles-outline", color: "#ff9800" },
+  { id: "video", label: "Vídeo largo", description: "YouTube o formato horizontal", icon: "play-circle-outline", color: "#ff3b30" },
+  { id: "articulo", label: "Artículo / Blog", description: "Contenido escrito con SEO", icon: "document-text-outline", color: "#34c759" },
+  { id: "otro", label: "Otro formato", description: "Formato especial o campaña", icon: "ellipsis-horizontal-circle-outline", color: "#8e8e93" },
 ];
 
-const CONTENT_STATUS_OPTIONS = [
-  { id: "idea", label: "Idea", color: "#8e8e93" },
-  { id: "production", label: "En producción", color: "#ff9800" },
-  { id: "review", label: "Para revisar", color: "#00b8d4" },
-  { id: "approved", label: "Aprobado", color: "#34c759" },
-  { id: "scheduled", label: "Programado", color: "#387aff" },
-  { id: "published", label: "Publicado", color: "#9c27b0" },
+const CONTENT_STATUS_STEPS: { id: string; label: string; color: string; icon: IoniconName }[] = [
+  { id: "idea", label: "Idea", color: "#8e8e93", icon: "bulb-outline" },
+  { id: "production", label: "Producción", color: "#ff9800", icon: "color-palette-outline" },
+  { id: "review", label: "Revisión", color: "#00b8d4", icon: "eye-outline" },
+  { id: "approved", label: "Aprobado", color: "#34c759", icon: "checkmark" },
+  { id: "scheduled", label: "Programado", color: "#387aff", icon: "calendar-outline" },
+  { id: "published", label: "Publicado", color: "#9c27b0", icon: "rocket-outline" },
 ];
 
-const FUNNEL_OPTIONS = [
-  { id: "atraccion", label: "Atracción", color: "#22c9a6" },
-  { id: "autoridad", label: "Autoridad", color: "#387aff" },
-  { id: "conversion", label: "Conversión", color: "#ff9800" },
-  { id: "comunidad", label: "Comunidad", color: "#9c27b0" },
+const FUNNEL_OPTIONS: {
+  id: string;
+  label: string;
+  description: string;
+  color: string;
+  icon: IoniconName;
+}[] = [
+  { id: "atraccion", label: "Atracción", description: "Llevar audiencia nueva al perfil", color: "#22c9a6", icon: "magnet-outline" },
+  { id: "autoridad", label: "Autoridad", description: "Educar y demostrar experiencia", color: "#387aff", icon: "ribbon-outline" },
+  { id: "conversion", label: "Conversión", description: "Generar mensajes, leads o ventas", color: "#ff9800", icon: "cash-outline" },
+  { id: "comunidad", label: "Comunidad", description: "Fidelizar y conversar con clientes", color: "#9c27b0", icon: "heart-outline" },
 ];
 
 const VIDEO_DURATIONS = ["15 s", "20 s", "30 s", "45 s", "60 s", "90 s"];
@@ -1374,70 +1444,77 @@ function ContentFormHoja({
         </View>
       ) : null}
 
-      <FormSection title="Lo básico" />
-      <FieldBox
-        label="Título"
-        value={title}
-        onChangeText={setTitle}
-        placeholder="Reel: así preparamos tu pedido"
-      />
-      <DateQuickPicker
-        label={studio ? "Día de publicación" : "¿Para cuándo te gustaría?"}
-        value={date}
-        onChange={setDate}
-        presets={[
-          { label: "Hoy", iso: todayIso() },
-          { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-          { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
-          { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
-        ]}
-      />
-      <TimeQuickPicker
-        label="Hora de publicación"
-        value={time}
-        onChange={setTime}
-        presets={["09:00", "12:00", "15:00", "18:00", "20:00", "21:00"]}
-      />
-      <ChipGroup
-        label="Redes"
-        description="Puedes elegir varias redes para la misma pieza."
-        multiple
-        options={studio ? CHANNEL_OPTIONS : CHANNEL_OPTIONS.slice(0, 5)}
-        value={channels}
-        onChange={(v) => setChannels(Array.isArray(v) ? v : [v])}
-      />
-      <ChipGroup
-        label="Formato"
-        options={FORMAT_OPTIONS}
-        value={format}
-        onChange={(v) => setFormat(String(v))}
-      />
+      <FormCard title="Lo básico y programación" icon="calendar-outline">
+        <FieldBox
+          label="Título"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Reel: así preparamos tu pedido"
+        />
+        <DateQuickPicker
+          label={studio ? "Día de publicación" : "¿Para cuándo te gustaría?"}
+          value={date}
+          onChange={setDate}
+          presets={[
+            { label: "Hoy", iso: todayIso() },
+            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+            { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
+            { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
+          ]}
+        />
+        <TimeQuickPicker
+          label="Hora de publicación"
+          value={time}
+          onChange={setTime}
+          presets={["09:00", "12:00", "15:00", "18:00", "20:00", "21:00"]}
+        />
+        <ChipGroup
+          label="Redes"
+          description="Puedes elegir varias redes para la misma pieza."
+          multiple
+          options={studio ? CHANNEL_OPTIONS : CHANNEL_OPTIONS.slice(0, 5)}
+          value={channels}
+          onChange={(v) => setChannels(Array.isArray(v) ? v : [v])}
+        />
+        <DropdownSelect
+          label="Formato"
+          options={FORMAT_OPTIONS}
+          value={format}
+          onChange={setFormat}
+        />
+      </FormCard>
 
       {studio ? (
         <>
-          <ChipGroup
-            label="Estado"
-            description="En «Para revisar», el cliente puede aprobarla o pedir cambios."
-            options={CONTENT_STATUS_OPTIONS}
-            value={status}
-            onChange={(v) => setStatus(String(v))}
-          />
+          <FormCard title="Etapa de producción" icon="git-branch-outline">
+            <StatusStepper
+              scrollable
+              label="Estado actual"
+              steps={CONTENT_STATUS_STEPS}
+              value={status}
+              onChange={setStatus}
+            />
+            <Text className="text-[11px] text-muted">
+              En «Revisión», el cliente recibe el botón para aprobarla o pedir cambios.
+            </Text>
+          </FormCard>
 
-          <FormSection title="Texto" />
-          <FieldBox
-            label="Copy / Caption"
-            value={caption}
-            onChangeText={setCaption}
-            multiline
-            placeholder="El texto que acompaña la publicación…"
-            hint={`${caption.length}/2200 caracteres`}
-          />
-          <FieldBox
-            label="Hashtags"
-            value={hashtags}
-            onChangeText={setHashtags}
-            placeholder="#marca #novedad #consejo"
-          />
+          <FormCard title="Copy y hashtags" icon="create-outline">
+            <FieldBox
+              label="Copy / Caption"
+              value={caption}
+              onChangeText={setCaption}
+              multiline
+              placeholder="El texto que acompaña la publicación…"
+              hint={`${caption.length}/2200 caracteres`}
+            />
+            <FieldBox
+              label="Hashtags"
+              value={hashtags}
+              onChangeText={setHashtags}
+              placeholder="#marca #novedad #consejo"
+            />
+          </FormCard>
 
           <CollapsibleSection
             open={strategyOpen}
@@ -1446,12 +1523,13 @@ function ContentFormHoja({
             icon="compass-outline"
           >
             <View className="gap-3">
-              <ChipGroup
+              <DropdownSelect
                 label="Embudo"
                 allowEmpty
+                emptyLabel="Sin embudo"
                 options={FUNNEL_OPTIONS}
                 value={funnel}
-                onChange={(v) => setFunnel(String(v))}
+                onChange={setFunnel}
               />
               <FieldBox
                 label="Pilar de contenido"
@@ -1687,18 +1765,31 @@ function ContentFormHoja({
 
 /* ── 5. Petición al cliente (portal_tasks) ──────────────────────────────── */
 
-const EXPECTS_OPTIONS: { id: string; label: string; icon: IoniconName }[] = [
-  { id: "file", label: "Un archivo", icon: "document-attach-outline" },
-  { id: "link", label: "Un enlace", icon: "link-outline" },
-  { id: "text", label: "Un mensaje", icon: "chatbubble-outline" },
-  { id: "none", label: "Solo márcala", icon: "checkmark-circle-outline" },
-  { id: "any", label: "Lo que tengas", icon: "sparkles-outline" },
+const EXPECTS_OPTIONS: {
+  id: string;
+  label: string;
+  description: string;
+  icon: IoniconName;
+  color: string;
+}[] = [
+  { id: "file", label: "Un archivo", description: "Logo, PDF, foto o vídeo", icon: "document-attach-outline", color: "#387aff" },
+  { id: "link", label: "Un enlace", description: "Carpeta de Drive, Canva o web", icon: "link-outline", color: "#00b8d4" },
+  { id: "text", label: "Un mensaje", description: "Dato, acceso o respuesta escrita", icon: "chatbubble-outline", color: "#9c27b0" },
+  { id: "none", label: "Solo márcala", description: "Confirmación rápida sin adjuntos", icon: "checkmark-circle-outline", color: "#34c759" },
+  { id: "any", label: "Lo que tengas", description: "Mensaje, enlace o archivo", icon: "sparkles-outline", color: "#ff9800" },
 ];
 
-const PRIORITY_OPTIONS = [
-  { id: "low", label: "Sin prisa", color: "#8e8e93" },
-  { id: "normal", label: "Normal", color: "#387aff" },
-  { id: "high", label: "Urgente", color: "#ff3b30" },
+const PRIORITY_SLIDER_IDS = ["low", "normal", "high"] as const;
+const PRIORITY_META: Record<string, { idx: number; label: string; color: string }> = {
+  low: { idx: 0, label: "Sin prisa", color: "#8e8e93" },
+  normal: { idx: 1, label: "Normal", color: "#387aff" },
+  high: { idx: 2, label: "Urgente", color: "#ff3b30" },
+};
+
+const TASK_STATUS_STEPS: { id: string; label: string; color: string; icon: IoniconName }[] = [
+  { id: "pending", label: "Por hacer", color: "#ff9800", icon: "time-outline" },
+  { id: "submitted", label: "En revisión", color: "#00b8d4", icon: "paper-plane-outline" },
+  { id: "done", label: "Revisada", color: "#34c759", icon: "checkmark" },
 ];
 
 function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
@@ -1858,57 +1949,66 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
         </View>
       ) : null}
 
-      <FieldBox
-        label="Qué necesitas"
-        value={title}
-        onChangeText={setTitle}
-        placeholder="Mándanos el logo en vectorial"
-      />
-      <FieldBox
-        label="Detalles e instrucciones"
-        value={description}
-        onChangeText={setDescription}
-        multiline
-        placeholder="Formato exacto, resolución, ejemplos o dónde encontrarlo…"
-      />
-      <DateQuickPicker
-        label="Para cuándo"
-        value={dueDate}
-        onChange={setDueDate}
-        allowEmpty
-        presets={[
-          { label: "Hoy", iso: todayIso() },
-          { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-          { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
-          { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
-        ]}
-      />
-      <ChipGroup
-        label="Cómo te lo manda"
-        options={EXPECTS_OPTIONS}
-        value={expects}
-        onChange={(v) => setExpects(String(v))}
-      />
-      <ChipGroup
-        label="Prioridad"
-        options={PRIORITY_OPTIONS}
-        value={priority}
-        onChange={(v) => setPriority(String(v))}
-      />
-      {task ? (
-        <View className="gap-1.5">
-          <Text className="text-[12px] font-semibold text-foreground">Estado</Text>
-          <Segment
-            items={[
-              { id: "pending", label: "Por hacer" },
-              { id: "submitted", label: "Enviada" },
-              { id: "done", label: "Revisada" },
-            ]}
+      <FormCard title="Solicitud" icon="file-tray-outline">
+        <FieldBox
+          label="Qué necesitas"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Mándanos el logo en vectorial"
+        />
+        <FieldBox
+          label="Detalles e instrucciones"
+          value={description}
+          onChangeText={setDescription}
+          multiline
+          placeholder="Formato exacto, resolución, ejemplos o dónde encontrarlo…"
+        />
+        <DropdownSelect
+          label="Cómo te lo manda"
+          options={EXPECTS_OPTIONS}
+          value={expects}
+          onChange={setExpects}
+        />
+      </FormCard>
+
+      <FormCard title="Plazo y prioridad" icon="flame-outline">
+        <DateQuickPicker
+          label="Para cuándo"
+          value={dueDate}
+          onChange={setDueDate}
+          allowEmpty
+          presets={[
+            { label: "Hoy", iso: todayIso() },
+            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+            { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
+            { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
+          ]}
+        />
+        <HeroSlider
+          label="Prioridad"
+          value={PRIORITY_META[priority]?.idx ?? 1}
+          onChange={(idx) => setPriority(PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal")}
+          min={0}
+          max={2}
+          step={1}
+          color={PRIORITY_META[priority]?.color || "#387aff"}
+          formatValue={(idx) => PRIORITY_META[PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal"].label}
+          ticks={[
+            { value: 0, label: "Sin prisa" },
+            { value: 1, label: "Normal" },
+            { value: 2, label: "Urgente" },
+          ]}
+        />
+        {task ? (
+          <StatusStepper
+            label="Estado"
+            steps={TASK_STATUS_STEPS}
             value={status}
             onChange={setStatus}
           />
-        </View>
-      ) : null}
+        ) : null}
+      </FormCard>
+
       <SwitchRow
         label="Avisar al teléfono"
         description="Y un recordatorio la mañana en que vence."
@@ -1921,24 +2021,30 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
 
 /* ── 6. Recurso (portal_resources) ──────────────────────────────────────── */
 
-const RESOURCE_KIND_OPTIONS = [
-  { id: "link", label: "Enlace", color: "#387aff" },
-  { id: "doc", label: "Documento", color: "#ff9800" },
-  { id: "video", label: "Vídeo", color: "#ff3b30" },
-  { id: "image", label: "Imágenes", color: "#9c27b0" },
-  { id: "file", label: "Archivo", color: "#34c759" },
+const RESOURCE_KIND_OPTIONS: {
+  id: string;
+  label: string;
+  description: string;
+  color: string;
+  icon: IoniconName;
+}[] = [
+  { id: "link", label: "Enlace", description: "Web, carpeta Drive, Canva o Notion", color: "#387aff", icon: "link-outline" },
+  { id: "doc", label: "Documento", description: "PDF, manual de marca o presentación", color: "#ff9800", icon: "document-text-outline" },
+  { id: "video", label: "Vídeo", description: "YouTube, Vimeo, Loom o reel", color: "#ff3b30", icon: "play-circle-outline" },
+  { id: "image", label: "Imágenes", description: "Galería de fotos o recursos gráficos", color: "#9c27b0", icon: "image-outline" },
+  { id: "file", label: "Archivo", description: "Plantilla, ZIP o descargable", color: "#34c759", icon: "attach-outline" },
 ];
 
-const RESOURCE_CAT_PRESETS = [
-  "Marca",
-  "Guías",
-  "Diseño",
-  "Fotos",
-  "Vídeos",
-  "Accesos",
-  "Contratos",
-  "Web",
-  "General",
+const RESOURCE_CAT_OPTIONS: { id: string; label: string; icon: IoniconName; color: string }[] = [
+  { id: "Marca", label: "Marca", icon: "color-palette-outline", color: "#e1306c" },
+  { id: "Guías", label: "Guías", icon: "book-outline", color: "#00b8d4" },
+  { id: "Diseño", label: "Diseño", icon: "brush-outline", color: "#9c27b0" },
+  { id: "Fotos", label: "Fotos", icon: "camera-outline", color: "#ff9800" },
+  { id: "Vídeos", label: "Vídeos", icon: "videocam-outline", color: "#ff3b30" },
+  { id: "Accesos", label: "Accesos", icon: "key-outline", color: "#34c759" },
+  { id: "Contratos", label: "Contratos", icon: "document-outline", color: "#387aff" },
+  { id: "Web", label: "Web", icon: "globe-outline", color: "#00b8d4" },
+  { id: "General", label: "General", icon: "folder-outline", color: "#8e8e93" },
 ];
 
 function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): JSX.Element {
@@ -2032,78 +2138,89 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
         </>
       }
     >
-      <FieldBox
-        label="Enlace (URL)"
-        value={url}
-        onChangeText={onUrlChange}
-        placeholder="https://drive.google.com/…"
-        autoCapitalize="none"
-        keyboardType="url"
-        hint="Detecta automáticamente si es Vídeo, Documento o Imagen."
-      />
-      <FieldBox
-        label="Título"
-        value={title}
-        onChangeText={setTitle}
-        placeholder="Manual de marca, carpeta de fotos…"
-      />
-      <ChipGroup
-        label="Tipo"
-        options={RESOURCE_KIND_OPTIONS}
-        value={kind}
-        onChange={(v) => setKind(String(v))}
-      />
-      <ChipGroup
-        label="Categoría"
-        options={RESOURCE_CAT_PRESETS.map((c) => ({ id: c, label: c }))}
-        value={category}
-        onChange={(v) => setCategory(String(v))}
-      />
-      <FieldBox
-        label="O escribe otra categoría"
-        value={category}
-        onChangeText={setCategory}
-        placeholder="Marca, Guías, Accesos…"
-      />
-      <FieldBox
-        label="Descripción (opcional)"
-        value={description}
-        onChangeText={setDescription}
-        multiline
-        placeholder="Qué contiene o instrucciones para usarlo…"
-      />
-      {studio ? (
-        <SwitchRow
-          label="Avisar al teléfono"
-          description="Notifica al cliente que tiene un nuevo recurso disponible."
-          value={notify}
-          onChange={setNotify}
+      <FormCard title="Enlace y clasificación" icon="folder-outline">
+        <FieldBox
+          label="Enlace (URL)"
+          value={url}
+          onChangeText={onUrlChange}
+          placeholder="https://drive.google.com/…"
+          autoCapitalize="none"
+          keyboardType="url"
+          hint="Detecta automáticamente si es Vídeo, Documento o Imagen."
         />
-      ) : null}
+        <FieldBox
+          label="Título"
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Manual de marca, carpeta de fotos…"
+        />
+        <DropdownSelect
+          label="Tipo de recurso"
+          options={RESOURCE_KIND_OPTIONS}
+          value={kind}
+          onChange={setKind}
+        />
+        <DropdownSelect
+          label="Categoría"
+          options={RESOURCE_CAT_OPTIONS}
+          value={
+            RESOURCE_CAT_OPTIONS.some((c) => c.id === category) ? category : "General"
+          }
+          onChange={setCategory}
+        />
+        <FieldBox
+          label="Etiqueta personalizada (opcional)"
+          value={category}
+          onChangeText={setCategory}
+          placeholder="Marca, Guías, Accesos…"
+        />
+      </FormCard>
+
+      <FormCard title="Descripción y aviso" icon="document-text-outline">
+        <FieldBox
+          label="Descripción (opcional)"
+          value={description}
+          onChangeText={setDescription}
+          multiline
+          placeholder="Qué contiene o instrucciones para usarlo…"
+        />
+        {studio ? (
+          <SwitchRow
+            label="Avisar al teléfono"
+            description="Notifica al cliente que tiene un nuevo recurso disponible."
+            value={notify}
+            onChange={setNotify}
+          />
+        ) : null}
+      </FormCard>
     </Hoja>
   );
 }
 
 /* ── 7. Lead (portal_leads) ─────────────────────────────────────────────── */
 
-const LEAD_SOURCE_OPTIONS = [
-  { id: "instagram", label: "Instagram" },
-  { id: "facebook", label: "Facebook" },
-  { id: "tiktok", label: "TikTok" },
-  { id: "whatsapp", label: "WhatsApp" },
-  { id: "web", label: "Web" },
-  { id: "google", label: "Google" },
-  { id: "referido", label: "Referido" },
-  { id: "otro", label: "Otro" },
+const LEAD_SOURCE_OPTIONS: {
+  id: string;
+  label: string;
+  icon: IoniconName;
+  color: string;
+}[] = [
+  { id: "instagram", label: "Instagram", icon: "logo-instagram", color: "#e1306c" },
+  { id: "whatsapp", label: "WhatsApp", icon: "logo-whatsapp", color: "#34c759" },
+  { id: "facebook", label: "Facebook", icon: "logo-facebook", color: "#1877f2" },
+  { id: "tiktok", label: "TikTok", icon: "musical-notes-outline", color: "#25c2d9" },
+  { id: "web", label: "Web", icon: "globe-outline", color: "#00b8d4" },
+  { id: "google", label: "Google", icon: "search-outline", color: "#387aff" },
+  { id: "referido", label: "Referido", icon: "people-outline", color: "#9c27b0" },
+  { id: "otro", label: "Otro", icon: "ellipsis-horizontal-outline", color: "#8e8e93" },
 ];
 
-const LEAD_STAGE_OPTIONS = [
-  { id: "nuevo", label: "Nuevo", color: "#387aff" },
-  { id: "contactado", label: "Contactado", color: "#22c9a6" },
-  { id: "calificado", label: "Calificado", color: "#9c27b0" },
-  { id: "propuesta", label: "Propuesta", color: "#ff9800" },
-  { id: "ganado", label: "Ganado", color: "#34c759" },
-  { id: "perdido", label: "Perdido", color: "#ff3b30" },
+const LEAD_PIPELINE_STEPS: { id: string; label: string; color: string; icon: IoniconName }[] = [
+  { id: "nuevo", label: "Nuevo", color: "#387aff", icon: "sparkles-outline" },
+  { id: "contactado", label: "Contactado", color: "#22c9a6", icon: "chatbubble-outline" },
+  { id: "calificado", label: "Calificado", color: "#9c27b0", icon: "star-outline" },
+  { id: "propuesta", label: "Propuesta", color: "#ff9800", icon: "document-text-outline" },
+  { id: "ganado", label: "Ganado", color: "#34c759", icon: "trophy-outline" },
 ];
 
 function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
@@ -2195,83 +2312,122 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
         </>
       }
     >
-      <FieldBox
-        label="Quién (nombre o empresa)"
-        value={name}
-        onChangeText={setName}
-        placeholder="Ej. María Gómez · Estudio Norte"
-      />
-      <FieldBox
-        label="Contacto"
-        value={contact}
-        onChangeText={setContact}
-        placeholder="Teléfono, WhatsApp, correo o @usuario"
-        autoCapitalize="none"
-      />
-      {parseContactAction(contact) ? (
-        <View className="self-start">
-          <PillButton
-            label={`Abrir en ${parseContactAction(contact)!.label}`}
-            icon={
-              parseContactAction(contact)!.kind === "whatsapp"
-                ? "logo-whatsapp"
-                : parseContactAction(contact)!.kind === "instagram"
-                  ? "logo-instagram"
-                  : "mail-outline"
-            }
-            size="sm"
-            variant="secondary"
-            onPress={() => void Linking.openURL(parseContactAction(contact)!.url).catch(() => {})}
+      <FormCard title="Contacto y origen" icon="person-outline">
+        <FieldBox
+          label="Quién (nombre o empresa)"
+          value={name}
+          onChangeText={setName}
+          placeholder="Ej. María Gómez · Estudio Norte"
+        />
+        <FieldBox
+          label="Contacto"
+          value={contact}
+          onChangeText={setContact}
+          placeholder="Teléfono, WhatsApp, correo o @usuario"
+          autoCapitalize="none"
+        />
+        {parseContactAction(contact) ? (
+          <View className="self-start">
+            <PillButton
+              label={`Abrir en ${parseContactAction(contact)!.label}`}
+              icon={
+                parseContactAction(contact)!.kind === "whatsapp"
+                  ? "logo-whatsapp"
+                  : parseContactAction(contact)!.kind === "instagram"
+                    ? "logo-instagram"
+                    : "mail-outline"
+              }
+              size="sm"
+              variant="secondary"
+              onPress={() => void Linking.openURL(parseContactAction(contact)!.url).catch(() => {})}
+            />
+          </View>
+        ) : null}
+        <DropdownSelect
+          label="Llegó por (origen)"
+          options={LEAD_SOURCE_OPTIONS}
+          value={source}
+          onChange={setSource}
+        />
+      </FormCard>
+
+      <FormCard
+        title="Embudo y valor"
+        icon="funnel-outline"
+        badge={stage === "perdido" ? <Tone label="Perdido" tone="danger" /> : undefined}
+      >
+        <StatusStepper
+          scrollable
+          label="Etapa del embudo"
+          steps={LEAD_PIPELINE_STEPS}
+          value={stage === "perdido" ? "nuevo" : stage}
+          onChange={setStage}
+        />
+        <View className="flex-row items-center justify-between pt-0.5">
+          <Text className="text-[11.5px] text-muted">¿Se cayó esta oportunidad?</Text>
+          <TagPill
+            label={stage === "perdido" ? "Marcado como perdido" : "Marcar perdido"}
+            active={stage === "perdido"}
+            onPress={() => setStage((s) => (s === "perdido" ? "nuevo" : "perdido"))}
           />
         </View>
-      ) : null}
-      <ChipGroup
-        label="Llegó por (origen)"
-        options={LEAD_SOURCE_OPTIONS}
-        value={source}
-        onChange={(v) => setSource(String(v))}
-      />
-      <ChipGroup
-        label="Etapa del embudo"
-        options={LEAD_STAGE_OPTIONS}
-        value={stage}
-        onChange={(v) => setStage(String(v))}
-      />
-      <FieldBox
-        label="Valor estimado (USD)"
-        value={value}
-        onChangeText={setValue}
-        placeholder="850"
-        keyboardType="numeric"
-      />
-      <DateQuickPicker
-        label="Fecha"
-        value={date}
-        onChange={setDate}
-        presets={[
-          { label: "Hoy", iso: todayIso() },
-          { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-          { label: "Hace 3 días", iso: addDaysIso(todayIso(), -3) },
-        ]}
-      />
-      <FieldBox
-        label="Campaña (opcional)"
-        value={campaign}
-        onChangeText={setCampaign}
-        placeholder="Reel de ofertas, Meta Ads Noviembre…"
-      />
-      <FieldBox
-        label="Notas"
-        value={notes}
-        onChangeText={setNotes}
-        multiline
-        placeholder="Qué busca, presupuesto, próximo paso…"
-      />
+
+        <HeroSlider
+          label="Valor estimado (USD)"
+          value={Math.min(5000, Number(value) || 0)}
+          onChange={(v) => setValue(v > 0 ? String(v) : "")}
+          min={0}
+          max={5000}
+          step={50}
+          color="#34c759"
+          formatValue={(v) => (v === 0 ? "Sin monto" : `$${v.toLocaleString("es-ES")}`)}
+          ticks={[
+            { value: 0, label: "$0" },
+            { value: 500, label: "$500" },
+            { value: 1500, label: "$1.5k" },
+            { value: 3000, label: "$3k" },
+            { value: 5000, label: "$5k+" },
+          ]}
+        />
+        <FieldBox
+          label="Monto exacto (USD)"
+          value={value}
+          onChangeText={setValue}
+          placeholder="850"
+          keyboardType="numeric"
+        />
+      </FormCard>
+
+      <FormCard title="Fecha y seguimiento" icon="calendar-outline">
+        <DateQuickPicker
+          label="Fecha"
+          value={date}
+          onChange={setDate}
+          presets={[
+            { label: "Hoy", iso: todayIso() },
+            { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+            { label: "Hace 3 días", iso: addDaysIso(todayIso(), -3) },
+          ]}
+        />
+        <FieldBox
+          label="Campaña (opcional)"
+          value={campaign}
+          onChangeText={setCampaign}
+          placeholder="Reel de ofertas, Meta Ads Noviembre…"
+        />
+        <FieldBox
+          label="Notas"
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+          placeholder="Qué busca, presupuesto, próximo paso…"
+        />
+      </FormCard>
     </Hoja>
   );
 }
 
-/* ── 8. Reunión completa (Pedir cliente con 1–3 ventanas / Agendar estudio) ── */
+/* ── 8. Reunión completa (Pedir cliente / Agendar estudio + enlace automático) ── */
 
 interface SlotDraft {
   id: number;
@@ -2281,8 +2437,119 @@ interface SlotDraft {
 
 const MEETING_TIME_PRESETS = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00", "18:00"];
 
+function MeetingLinkCard({
+  link,
+  onChangeLink,
+  clientName,
+  topic,
+}: {
+  link: string;
+  onChangeLink: (next: string) => void;
+  clientName?: string | null;
+  topic?: string | null;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const isAutoUrl = /^https:\/\/meet\.jit\.si\/schwarck-/i.test(link.trim());
+  const [linkMode, setLinkMode] = useState<"auto" | "custom">(
+    link.trim() && !isAutoUrl ? "custom" : "auto",
+  );
+
+  function regenerate(): void {
+    const fresh = generateMeetingLink(clientName, topic);
+    onChangeLink(fresh);
+    setLinkMode("auto");
+  }
+
+  return (
+    <View className="gap-2.5">
+      <Segment
+        items={[
+          { id: "auto", label: "Sala automática" },
+          { id: "custom", label: "Enlace propio" },
+        ]}
+        value={linkMode}
+        onChange={(m) => {
+          const nextMode = m as "auto" | "custom";
+          setLinkMode(nextMode);
+          if (nextMode === "auto" && !isAutoUrl) {
+            onChangeLink(generateMeetingLink(clientName, topic));
+          }
+        }}
+      />
+
+      {linkMode === "auto" ? (
+        <View
+          style={{
+            backgroundColor: hexWithAlpha(accent, 0.1),
+            borderColor: hexWithAlpha(accent, 0.3),
+          }}
+          className="gap-2.5 rounded-2xl border p-3"
+        >
+          <View className="flex-row items-center gap-2">
+            <Ionicons name="videocam" size={16} color={accent} />
+            <Text className="text-[11px] font-bold uppercase tracking-[0.7px] text-accent">
+              Sala generada automáticamente
+            </Text>
+          </View>
+          <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={2}>
+            {link || generateMeetingLink(clientName, topic)}
+          </Text>
+          <Text className="text-[11px] text-muted">
+            Funciona al instante desde móvil o navegador sin iniciar sesión.
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            <PillButton
+              label="Regenerar"
+              icon="refresh-outline"
+              size="sm"
+              variant="secondary"
+              onPress={regenerate}
+            />
+            {link ? (
+              <PillButton
+                label="Probar sala"
+                icon="open-outline"
+                size="sm"
+                variant="secondary"
+                onPress={() => void Linking.openURL(link).catch(() => {})}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : (
+        <View className="gap-2">
+          <FieldBox
+            label="Enlace personalizado (Meet, Zoom, Teams…)"
+            value={link}
+            onChangeText={onChangeLink}
+            placeholder="https://meet.google.com/…"
+            autoCapitalize="none"
+            keyboardType="url"
+          />
+          <View className="flex-row flex-wrap gap-2">
+            <PillButton
+              label="Crear en Google Meet"
+              icon="open-outline"
+              size="sm"
+              variant="secondary"
+              onPress={() => void Linking.openURL("https://meet.google.com/new").catch(() => {})}
+            />
+            <PillButton
+              label="Usar sala automática"
+              icon="sparkles-outline"
+              size="sm"
+              variant="ghost"
+              onPress={regenerate}
+            />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.Element {
-  const { closeOverlay, createMeeting, removeMeeting, studio } = usePortal();
+  const { data, closeOverlay, createMeeting, removeMeeting, studio } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -2299,20 +2566,12 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
     { id: 1, day: workdays[0]?.iso || addDaysIso(todayIso(), 1), time: "10:00" },
     { id: 2, day: workdays[1]?.iso || addDaysIso(todayIso(), 2), time: "16:00" },
   ]);
-  const [link, setLink] = useState(meeting?.link || "");
+  const [link, setLink] = useState<string>(
+    () => meeting?.link || generateMeetingLink(data?.client.name, meeting?.topic),
+  );
   const [place, setPlace] = useState(meeting?.place || "");
   const [notes, setNotes] = useState(meeting?.notes || "");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (studio && !meeting?.link) {
-      AsyncStorage.getItem(MEET_LINK_STORAGE_KEY)
-        .then((saved) => {
-          if (saved) setLink(saved);
-        })
-        .catch(() => {});
-    }
-  }, [studio, meeting?.link]);
 
   function updateSlot(id: number, patch: Partial<SlotDraft>): void {
     setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -2335,23 +2594,26 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
       return;
     }
 
+    const finalLink =
+      mode === "in_person"
+        ? undefined
+        : link.trim() || generateMeetingLink(data?.client.name, topic);
+
+    if (finalLink && !isValidUrl(finalLink)) {
+      toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
+      return;
+    }
+
     if (studio) {
       const startsAt = buildIsoFromDateAndTime(day, time);
       if (!startsAt) {
-        toast.show({
-          label: "Revisa la fecha (AAAA-MM-DD) y la hora (HH:MM).",
-          variant: "warning",
-        });
-        return;
-      }
-      if (mode !== "in_person" && link.trim() && !isValidUrl(link)) {
-        toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
+        toast.show({ label: "Elige una fecha y hora válidas.", variant: "warning" });
         return;
       }
       setBusy(true);
       try {
-        if (link.trim()) {
-          await AsyncStorage.setItem(MEET_LINK_STORAGE_KEY, link.trim()).catch(() => {});
+        if (finalLink && !/^https:\/\/meet\.jit\.si\/schwarck-/i.test(finalLink)) {
+          await AsyncStorage.setItem(MEET_LINK_STORAGE_KEY, finalLink).catch(() => {});
         }
         await createMeeting({
           id: meeting?.id,
@@ -2359,13 +2621,13 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
           mode,
           duration,
           starts_at: startsAt,
-          link: mode === "in_person" ? undefined : link.trim() || undefined,
+          link: finalLink,
           place: mode === "in_person" ? place.trim() || undefined : undefined,
           notes,
           status: meeting?.status || "confirmed",
         });
         toast.show({
-          label: meeting ? "Reunión actualizada" : "Reunión agendada",
+          label: meeting ? "Reunión actualizada" : "Reunión agendada con sala lista",
           variant: "success",
         });
         closeOverlay();
@@ -2377,7 +2639,6 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
       return;
     }
 
-    // Modo Cliente: validar las ventanas propuestas (1 a 3 opciones)
     const optionIsos = [
       ...new Set(
         slots
@@ -2388,7 +2649,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
 
     if (optionIsos.length === 0) {
       toast.show({
-        label: "Propón al menos un horario válido (fecha y hora).",
+        label: "Propón al menos un horario válido en el calendario.",
         variant: "warning",
       });
       return;
@@ -2401,12 +2662,13 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
         mode,
         duration,
         options: optionIsos,
+        link: finalLink,
         place: mode === "in_person" ? place.trim() || undefined : undefined,
         notes,
         status: "requested",
       });
       toast.show({
-        label: "Reunión solicitada · Te confirmamos el horario pronto",
+        label: "Reunión solicitada · Sala lista para confirmar",
         variant: "success",
       });
       closeOverlay();
@@ -2425,8 +2687,8 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
       title={meeting ? "Editar reunión" : studio ? "Agendar reunión" : "Pedir una reunión"}
       subtitle={
         studio
-          ? "Asigna fecha, hora de ingreso, duración y enlace."
-          : "Propón hasta 3 periodos en los que puedes ingresar; confirmamos uno y te avisamos."
+          ? "Asigna fecha, duración y sala automática o enlace propio."
+          : "Propón hasta 3 horarios con el calendario; la sala se genera automáticamente."
       }
       footer={
         <>
@@ -2469,36 +2731,48 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
         </>
       }
     >
-      <FieldBox
-        label="Tema"
-        value={topic}
-        onChangeText={setTopic}
-        placeholder="Revisión del calendario de diciembre"
-      />
-
-      <View className="gap-1.5">
-        <Text className="text-[12px] font-semibold text-foreground">Modalidad</Text>
-        <Segment
-          items={[
-            { id: "video", label: "Videollamada" },
-            { id: "call", label: "Llamada" },
-            { id: "in_person", label: "Presencial" },
-          ]}
-          value={mode}
-          onChange={setMode}
+      <FormCard title="Tema y formato" icon="videocam-outline">
+        <FieldBox
+          label="Tema"
+          value={topic}
+          onChangeText={setTopic}
+          placeholder="Revisión del calendario de diciembre"
         />
-      </View>
 
-      <ChipGroup
-        label="Duración"
-        options={DURATIONS.map((n) => ({ id: String(n), label: durLabel(n) }))}
-        value={String(duration)}
-        onChange={(v) => setDuration(Number(v) || 45)}
-      />
+        <View className="gap-1.5">
+          <Text className="text-[12px] font-semibold text-foreground">Modalidad</Text>
+          <Segment
+            items={[
+              { id: "video", label: "Videollamada" },
+              { id: "call", label: "Llamada" },
+              { id: "in_person", label: "Presencial" },
+            ]}
+            value={mode}
+            onChange={setMode}
+          />
+        </View>
+
+        <HeroSlider
+          label="Duración"
+          value={duration}
+          onChange={setDuration}
+          min={15}
+          max={120}
+          step={15}
+          formatValue={durLabel}
+          ticks={[
+            { value: 15, label: "15m" },
+            { value: 30, label: "30m" },
+            { value: 45, label: "45m" },
+            { value: 60, label: "1h" },
+            { value: 90, label: "1h 30" },
+            { value: 120, label: "2h" },
+          ]}
+        />
+      </FormCard>
 
       {studio ? (
-        <>
-          <FormSection title="Fecha y horario de ingreso" />
+        <FormCard title="Fecha y horario de ingreso" icon="calendar-outline">
           <DateQuickPicker
             label="Día"
             value={day}
@@ -2520,7 +2794,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
           >
             <Ionicons name="time-outline" size={18} color={accent} />
             <View className="min-w-0 flex-1">
-              <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-accent">
+              <Text className="text-[10.5px] font-bold uppercase tracking-[0.7px] text-accent">
                 Periodo asignado
               </Text>
               <Text className="text-[13.5px] font-semibold text-foreground">
@@ -2528,34 +2802,18 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
               </Text>
             </View>
           </View>
-
-          {mode === "in_person" ? (
-            <FieldBox
-              label="Dónde (dirección o lugar)"
-              value={place}
-              onChangeText={setPlace}
-              placeholder="Oficina, café o dirección exacta"
-            />
-          ) : (
-            <FieldBox
-              label="Enlace de la reunión"
-              value={link}
-              onChangeText={setLink}
-              placeholder="https://meet.google.com/…"
-              autoCapitalize="none"
-              keyboardType="url"
-              hint="Se recuerda automáticamente para tu próxima reunión."
-            />
-          )}
-        </>
+        </FormCard>
       ) : (
-        <>
-          <FormSection title="Horarios en los que puedes ingresar" />
+        <FormCard
+          title="Horarios disponibles"
+          icon="calendar-outline"
+          badge={<Tone label={`${slots.length}/3`} tone="accent" />}
+        >
           <View className="gap-3">
             {slots.map((slot, idx) => (
               <View
                 key={slot.id}
-                className="gap-2.5 rounded-2xl border border-border bg-surface-secondary p-3"
+                className="gap-2.5 rounded-2xl border border-border bg-surface p-3"
               >
                 <View className="flex-row items-center justify-between gap-2">
                   <View className="flex-row items-center gap-2">
@@ -2574,59 +2832,26 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                   {slots.length > 1 ? (
                     <ScalePressable
                       onPress={() => removeSlot(slot.id)}
-                      className="h-7 w-7 items-center justify-center rounded-full bg-surface"
+                      hitSlop={6}
+                      className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                     >
                       <Ionicons name="close" size={14} color={muted} />
                     </ScalePressable>
                   ) : null}
                 </View>
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View className="flex-row gap-1.5">
-                    {workdays.map((wd) => (
-                      <TagPill
-                        key={`${slot.id}-${wd.iso}`}
-                        label={wd.label}
-                        active={slot.day === wd.iso}
-                        onPress={() => updateSlot(slot.id, { day: wd.iso })}
-                      />
-                    ))}
-                  </View>
-                </ScrollView>
-
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View className="flex-row gap-1.5">
-                    {MEETING_TIME_PRESETS.map((t) => (
-                      <TagPill
-                        key={`${slot.id}-${t}`}
-                        label={t}
-                        active={slot.time === t}
-                        onPress={() => updateSlot(slot.id, { time: t })}
-                      />
-                    ))}
-                  </View>
-                </ScrollView>
-
-                <View className="flex-row gap-2">
-                  <View className="flex-1">
-                    <FieldBox
-                      label="Fecha"
-                      value={slot.day}
-                      onChangeText={(v) => updateSlot(slot.id, { day: v })}
-                      placeholder="AAAA-MM-DD"
-                      autoCapitalize="none"
-                    />
-                  </View>
-                  <View className="w-[104px]">
-                    <FieldBox
-                      label="Hora inicio"
-                      value={slot.time}
-                      onChangeText={(v) => updateSlot(slot.id, { time: v })}
-                      placeholder="10:00"
-                      autoCapitalize="none"
-                    />
-                  </View>
-                </View>
+                <DateQuickPicker
+                  label="Día"
+                  value={slot.day}
+                  onChange={(d) => updateSlot(slot.id, { day: d })}
+                  presets={workdays.slice(0, 4)}
+                />
+                <TimeQuickPicker
+                  label="Hora de ingreso"
+                  value={slot.time}
+                  onChange={(t) => updateSlot(slot.id, { time: t })}
+                  presets={MEETING_TIME_PRESETS}
+                />
               </View>
             ))}
 
@@ -2642,25 +2867,39 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
               </View>
             ) : null}
           </View>
-
-          {mode === "in_person" ? (
-            <FieldBox
-              label="Lugar sugerido (opcional)"
-              value={place}
-              onChangeText={setPlace}
-              placeholder="Dirección o referencia"
-            />
-          ) : null}
-        </>
+        </FormCard>
       )}
 
-      <FieldBox
-        label="Notas / agenda (opcional)"
-        value={notes}
-        onChangeText={setNotes}
-        multiline
-        placeholder="De qué quieres hablar, puntos clave o enlaces previos…"
-      />
+      <FormCard
+        title={mode === "in_person" ? "Ubicación" : "Enlace de sala"}
+        icon={mode === "in_person" ? "location-outline" : "link-outline"}
+      >
+        {mode === "in_person" ? (
+          <FieldBox
+            label={studio ? "Dónde (dirección o lugar)" : "Lugar sugerido (opcional)"}
+            value={place}
+            onChangeText={setPlace}
+            placeholder="Oficina, café o dirección exacta"
+          />
+        ) : (
+          <MeetingLinkCard
+            link={link}
+            onChangeLink={setLink}
+            clientName={data?.client.name}
+            topic={topic}
+          />
+        )}
+      </FormCard>
+
+      <FormCard title="Agenda y notas" icon="document-text-outline">
+        <FieldBox
+          label="Notas / agenda (opcional)"
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+          placeholder="De qué quieres hablar, puntos clave o enlaces previos…"
+        />
+      </FormCard>
     </Hoja>
   );
 }
@@ -2680,20 +2919,12 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
   const [pick, setPick] = useState<string>(options[0] || "otra");
   const [otherDay, setOtherDay] = useState(workdays[0]?.iso || addDaysIso(todayIso(), 1));
   const [otherTime, setOtherTime] = useState("10:00");
-  const [link, setLink] = useState(m?.link || "");
+  const [link, setLink] = useState<string>(
+    () => m?.link || generateMeetingLink(data?.client.name, m?.topic),
+  );
   const [place, setPlace] = useState(m?.place || "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!m?.link) {
-      AsyncStorage.getItem(MEET_LINK_STORAGE_KEY)
-        .then((saved) => {
-          if (saved) setLink(saved);
-        })
-        .catch(() => {});
-    }
-  }, [m?.link]);
 
   if (!m) return null;
   const target = m;
@@ -2706,23 +2937,27 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
       toast.show({ label: "Elige un horario válido.", variant: "warning" });
       return;
     }
-    if (target.mode !== "in_person" && link.trim() && !isValidUrl(link)) {
+    const finalLink =
+      target.mode === "in_person"
+        ? null
+        : link.trim() || generateMeetingLink(data?.client.name, target.topic);
+    if (finalLink && !isValidUrl(finalLink)) {
       toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
       return;
     }
     setBusy(true);
     try {
-      if (link.trim()) {
-        await AsyncStorage.setItem(MEET_LINK_STORAGE_KEY, link.trim()).catch(() => {});
+      if (finalLink && !/^https:\/\/meet\.jit\.si\/schwarck-/i.test(finalLink)) {
+        await AsyncStorage.setItem(MEET_LINK_STORAGE_KEY, finalLink).catch(() => {});
       }
       await updateMeeting(target.id, {
         status: "confirmed",
         starts_at: startsAt,
-        link: target.mode === "in_person" ? null : link.trim() || null,
+        link: finalLink,
         place: target.mode === "in_person" ? place.trim() || null : null,
         studio_note: note.trim() || null,
       });
-      toast.show({ label: "Reunión confirmada · Le llega el aviso", variant: "success" });
+      toast.show({ label: "Reunión confirmada · Sala enviada", variant: "success" });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se confirmó", variant: "danger" });
@@ -2778,108 +3013,110 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
       }
     >
       {m.notes ? (
-        <View className="rounded-2xl bg-surface-secondary p-3">
-          <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
-            Notas del cliente
-          </Text>
-          <Text className="mt-1 text-[13px] text-foreground">{m.notes}</Text>
-        </View>
+        <FormCard title="Notas del cliente" icon="chatbubble-outline">
+          <Text className="text-[13px] leading-5 text-foreground">{m.notes}</Text>
+        </FormCard>
       ) : null}
 
-      <FormSection title="Elige el horario confirmado" />
-      <View className="gap-2">
-        {options.map((iso) => {
-          const active = pick === iso;
-          return (
-            <ScalePressable
-              key={iso}
-              onPress={() => setPick(iso)}
-              style={
-                active
-                  ? {
-                      backgroundColor: hexWithAlpha(accent, 0.14),
-                      borderColor: hexWithAlpha(accent, 0.48),
-                    }
-                  : undefined
-              }
-              className={`flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-3 ${
-                active ? "" : "border-border bg-surface-secondary"
-              }`}
-            >
-              <Ionicons name="time-outline" size={16} color={active ? accent : muted} />
-              <Text className="flex-1 text-[13px] font-semibold text-foreground">
-                {formatIsoRange(iso, duration)}
-              </Text>
-              {active ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
-            </ScalePressable>
-          );
-        })}
-
-        <ScalePressable
-          onPress={() => setPick("otra")}
-          style={
-            pick === "otra"
-              ? {
-                  backgroundColor: hexWithAlpha(accent, 0.14),
-                  borderColor: hexWithAlpha(accent, 0.48),
+      <FormCard title="Horario confirmado" icon="calendar-outline">
+        <View className="gap-2">
+          {options.map((iso) => {
+            const active = pick === iso;
+            return (
+              <ScalePressable
+                key={iso}
+                onPress={() => setPick(iso)}
+                style={
+                  active
+                    ? {
+                        backgroundColor: hexWithAlpha(accent, 0.14),
+                        borderColor: hexWithAlpha(accent, 0.48),
+                      }
+                    : undefined
                 }
-              : undefined
-          }
-          className={`flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-3 ${
-            pick === "otra" ? "" : "border-border bg-surface-secondary"
-          }`}
-        >
-          <Ionicons name="calendar-outline" size={16} color={pick === "otra" ? accent : muted} />
-          <Text className="flex-1 text-[13px] font-semibold text-foreground">
-            Proponer otro día y hora
-          </Text>
-          {pick === "otra" ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
-        </ScalePressable>
-      </View>
+                className={`flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-3 ${
+                  active ? "" : "border-border bg-surface"
+                }`}
+              >
+                <Ionicons name="time-outline" size={16} color={active ? accent : muted} />
+                <Text className="flex-1 text-[13px] font-semibold text-foreground">
+                  {formatIsoRange(iso, duration)}
+                </Text>
+                {active ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
+              </ScalePressable>
+            );
+          })}
 
-      {pick === "otra" ? (
-        <View className="gap-3 rounded-2xl border border-border bg-surface-secondary p-3">
-          <DateQuickPicker
-            label="Día"
-            value={otherDay}
-            onChange={setOtherDay}
-            presets={[{ label: "Hoy", iso: todayIso() }, ...workdays]}
-          />
-          <TimeQuickPicker
-            label="Hora de inicio"
-            value={otherTime}
-            onChange={setOtherTime}
-            presets={MEETING_TIME_PRESETS}
-          />
+          <ScalePressable
+            onPress={() => setPick("otra")}
+            style={
+              pick === "otra"
+                ? {
+                    backgroundColor: hexWithAlpha(accent, 0.14),
+                    borderColor: hexWithAlpha(accent, 0.48),
+                  }
+                : undefined
+            }
+            className={`flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-3 ${
+              pick === "otra" ? "" : "border-border bg-surface"
+            }`}
+          >
+            <Ionicons name="calendar-outline" size={16} color={pick === "otra" ? accent : muted} />
+            <Text className="flex-1 text-[13px] font-semibold text-foreground">
+              Proponer otro día y hora
+            </Text>
+            {pick === "otra" ? <Ionicons name="checkmark-circle" size={18} color={accent} /> : null}
+          </ScalePressable>
         </View>
-      ) : null}
 
-      {m.mode === "in_person" ? (
-        <FieldBox
-          label="Dónde"
-          value={place}
-          onChangeText={setPlace}
-          placeholder="Dirección exacta"
-        />
-      ) : (
-        <FieldBox
-          label="Enlace de la reunión"
-          value={link}
-          onChangeText={setLink}
-          placeholder="https://meet.google.com/…"
-          autoCapitalize="none"
-          keyboardType="url"
-          hint="Se recuerda para tu próxima reunión."
-        />
-      )}
+        {pick === "otra" ? (
+          <View className="gap-3 rounded-2xl border border-border bg-surface p-3">
+            <DateQuickPicker
+              label="Día"
+              value={otherDay}
+              onChange={setOtherDay}
+              presets={[{ label: "Hoy", iso: todayIso() }, ...workdays]}
+            />
+            <TimeQuickPicker
+              label="Hora de inicio"
+              value={otherTime}
+              onChange={setOtherTime}
+              presets={MEETING_TIME_PRESETS}
+            />
+          </View>
+        ) : null}
+      </FormCard>
 
-      <FieldBox
-        label="Mensaje para el cliente"
-        value={note}
-        onChangeText={setNote}
-        multiline
-        placeholder="Opcional al confirmar; obligatorio si pulsas «No puedo»"
-      />
+      <FormCard
+        title={m.mode === "in_person" ? "Ubicación" : "Enlace de sala"}
+        icon={m.mode === "in_person" ? "location-outline" : "videocam-outline"}
+      >
+        {m.mode === "in_person" ? (
+          <FieldBox
+            label="Dónde"
+            value={place}
+            onChangeText={setPlace}
+            placeholder="Dirección exacta"
+          />
+        ) : (
+          <MeetingLinkCard
+            link={link}
+            onChangeLink={setLink}
+            clientName={data?.client.name}
+            topic={m.topic}
+          />
+        )}
+      </FormCard>
+
+      <FormCard title="Respuesta al cliente" icon="chatbubble-ellipses-outline">
+        <FieldBox
+          label="Mensaje para el cliente"
+          value={note}
+          onChangeText={setNote}
+          multiline
+          placeholder="Opcional al confirmar; obligatorio si pulsas «No puedo»"
+        />
+      </FormCard>
     </Hoja>
   );
 }
