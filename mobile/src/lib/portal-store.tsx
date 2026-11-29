@@ -36,6 +36,35 @@ import type {
 const THEME_STORAGE_KEY = "schwarck:mobile:theme";
 const BIOMETRIC_KEY = "schwarck_mobile_biometric_lock";
 const CACHE_PREFIX = "schwarck:mobile:cache:";
+const HOME_LAYOUT_PREFIX = "schwarck:mobile:home-layout:";
+const HOME_SHORTCUTS_KEY = "schwarck:mobile:home-shortcuts";
+
+export const DEFAULT_CLIENT_WIDGETS = [
+  "valoracion",
+  "resumen",
+  "hoy",
+  "tablon",
+  "aprobar",
+  "pedimos",
+  "documentos",
+  "reunion",
+  "proyecto",
+  "calendario",
+  "ultimo",
+  "accesos",
+];
+
+export const DEFAULT_STUDIO_WIDGETS = [
+  "atencion",
+  "resumen",
+  "crear",
+  "trabajo",
+  "reunion",
+  "proyecto",
+  "accesos",
+];
+
+export const DEFAULT_SHORTCUTS = ["proyecto", "recursos", "reuniones", "informe"];
 
 const CORE_TABLES: [keyof PortalDataset, string, boolean][] = [
   ["posts", "occurred_at", false],
@@ -79,6 +108,11 @@ interface PortalContextValue {
   locked: boolean;
   overlay: ActiveOverlay;
   unreadCount: number;
+  homeWidgets: string[];
+  homeShortcuts: string[];
+  setHomeWidgets: (next: string[]) => Promise<void>;
+  setHomeShortcuts: (next: string[]) => Promise<void>;
+  resetHomeConfig: () => Promise<void>;
   openOverlay: (next: ActiveOverlay) => void;
   closeOverlay: () => void;
   signIn: (email: string, password: string) => Promise<void>;
@@ -149,6 +183,19 @@ interface PortalContextValue {
     campaign?: string;
     notes?: string;
   }) => Promise<void>;
+  removeLead: (leadId: string) => Promise<void>;
+  upsertMetrics: (params: {
+    month: string;
+    reach?: number;
+    impressions?: number;
+    engagement?: number;
+    followers?: number;
+    clicks?: number;
+    leads?: number;
+    sales?: number;
+    spend?: number;
+    posts?: number;
+  }) => Promise<void>;
   createMeeting: (params: {
     topic: string;
     mode?: string;
@@ -192,6 +239,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const [biometricEnabled, setBiometricEnabledState] = useState(false);
   const [locked, setLocked] = useState(false);
   const [overlay, setOverlay] = useState<ActiveOverlay>(null);
+  const [clientWidgets, setClientWidgets] = useState<string[]>(DEFAULT_CLIENT_WIDGETS);
+  const [studioWidgets, setStudioWidgets] = useState<string[]>(DEFAULT_STUDIO_WIDGETS);
+  const [homeShortcuts, setHomeShortcutsState] = useState<string[]>(DEFAULT_SHORTCUTS);
 
   const demoStoreRef = useRef<Record<string, PortalDataset>>({});
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -200,6 +250,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const studio =
     mode === "demo-studio" || (mode === "live" && user?.app_metadata?.role === "admin");
   const authenticated = isDemo || Boolean(user);
+  const homeWidgets = studio ? studioWidgets : clientWidgets;
 
   const activeEntry = useMemo(
     () => portals.find((p) => p.client.id === activeClientId) ?? portals[0] ?? null,
@@ -381,6 +432,30 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         if (savedTheme && ["system", "light", "dark"].includes(savedTheme)) {
           if (mounted) setThemePrefState(savedTheme);
           Uniwind.setTheme(savedTheme);
+        }
+
+        const [savedClientW, savedStudioW, savedShortcuts] = await Promise.all([
+          AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => null),
+          AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => null),
+          AsyncStorage.getItem(HOME_SHORTCUTS_KEY).catch(() => null),
+        ]);
+        if (mounted) {
+          try {
+            if (savedClientW) {
+              const parsed = JSON.parse(savedClientW);
+              if (Array.isArray(parsed) && parsed.length > 0) setClientWidgets(parsed);
+            }
+            if (savedStudioW) {
+              const parsed = JSON.parse(savedStudioW);
+              if (Array.isArray(parsed) && parsed.length > 0) setStudioWidgets(parsed);
+            }
+            if (savedShortcuts) {
+              const parsed = JSON.parse(savedShortcuts);
+              if (Array.isArray(parsed)) setHomeShortcutsState(parsed);
+            }
+          } catch {
+            // ignore corrupted storage
+          }
         }
 
         if (Platform.OS !== "web") {
@@ -1163,6 +1238,116 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [data, mode, mutateDemo, fetchLiveDataset],
   );
 
+  const removeLead = useCallback(
+    async (leadId: string): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          leads: prev.leads.filter((l) => l.id !== leadId),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_leads").delete().eq("id", leadId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
+  const upsertMetrics = useCallback(
+    async (params: {
+      month: string;
+      reach?: number;
+      impressions?: number;
+      engagement?: number;
+      followers?: number;
+      clicks?: number;
+      leads?: number;
+      sales?: number;
+      spend?: number;
+      posts?: number;
+    }): Promise<void> => {
+      if (!data) return;
+      const month = params.month.length === 7 ? `${params.month}-01` : params.month;
+      const row = {
+        client_id: data.client.id,
+        month,
+        channel: "total",
+        reach: params.reach ?? 0,
+        impressions: params.impressions ?? 0,
+        engagement: params.engagement ?? 0,
+        followers: params.followers ?? 0,
+        clicks: params.clicks ?? 0,
+        leads: params.leads ?? 0,
+        sales: params.sales ?? 0,
+        spend: params.spend ?? 0,
+        posts: params.posts ?? 0,
+      };
+      if (mode !== "live") {
+        mutateDemo((prev) => {
+          const exists = prev.metrics.some((m) => m.month === month && m.channel === "total");
+          return {
+            ...prev,
+            metrics: exists
+              ? prev.metrics.map((m) =>
+                  m.month === month && m.channel === "total" ? { ...m, ...row } : m,
+                )
+              : [{ id: `met-${Date.now()}`, ...row }, ...prev.metrics],
+          };
+        });
+        await hapticSuccess();
+        return;
+      }
+      const { error: err } = await supabase
+        .from("portal_metrics")
+        .upsert(row, { onConflict: "client_id,month,channel" });
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticSuccess();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
+  const setHomeWidgets = useCallback(
+    async (next: string[]): Promise<void> => {
+      await hapticTap();
+      if (studio) {
+        setStudioWidgets(next);
+        await AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}studio`, JSON.stringify(next)).catch(
+          () => {},
+        );
+      } else {
+        setClientWidgets(next);
+        await AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}client`, JSON.stringify(next)).catch(
+          () => {},
+        );
+      }
+    },
+    [studio],
+  );
+
+  const setHomeShortcuts = useCallback(async (next: string[]): Promise<void> => {
+    await hapticTap();
+    setHomeShortcutsState(next);
+    await AsyncStorage.setItem(HOME_SHORTCUTS_KEY, JSON.stringify(next)).catch(() => {});
+  }, []);
+
+  const resetHomeConfig = useCallback(async (): Promise<void> => {
+    await hapticSuccess();
+    if (studio) {
+      setStudioWidgets(DEFAULT_STUDIO_WIDGETS);
+      await AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => {});
+    } else {
+      setClientWidgets(DEFAULT_CLIENT_WIDGETS);
+      await AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => {});
+    }
+    setHomeShortcutsState(DEFAULT_SHORTCUTS);
+    await AsyncStorage.removeItem(HOME_SHORTCUTS_KEY).catch(() => {});
+  }, [studio]);
+
   const createMeeting = useCallback(
     async ({ topic, mode: m = "video", notes }: { topic: string; mode?: string; notes?: string }): Promise<void> => {
       if (!data) return;
@@ -1262,6 +1447,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       locked,
       overlay,
       unreadCount,
+      homeWidgets,
+      homeShortcuts,
+      setHomeWidgets,
+      setHomeShortcuts,
+      resetHomeConfig,
       openOverlay,
       closeOverlay,
       signIn,
@@ -1288,6 +1478,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createTask,
       createResource,
       saveLead,
+      removeLead,
+      upsertMetrics,
       createMeeting,
       saveRating,
       openResourceUrl,
@@ -1312,6 +1504,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       locked,
       overlay,
       unreadCount,
+      homeWidgets,
+      homeShortcuts,
+      setHomeWidgets,
+      setHomeShortcuts,
+      resetHomeConfig,
       openOverlay,
       closeOverlay,
       signIn,
@@ -1338,6 +1535,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createTask,
       createResource,
       saveLead,
+      removeLead,
+      upsertMetrics,
       createMeeting,
       saveRating,
       openResourceUrl,

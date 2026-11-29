@@ -1,9 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor } from "heroui-native";
 import type { ComponentProps, JSX, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -13,16 +12,31 @@ import {
   TextInput,
   View,
 } from "react-native";
-import type { TextInputProps } from "react-native";
+import type { GestureResponderEvent, LayoutChangeEvent, StyleProp, TextInputProps, ViewStyle } from "react-native";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  LinearTransition,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, G, Rect, Text as SvgText } from "react-native-svg";
+import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
-import { contrastText } from "@/lib/format";
+import { contrastText, formatCompact } from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
 export type IoniconName = ComponentProps<typeof Ionicons>["name"];
+
+export const SPRING_SNAPPY = { damping: 20, stiffness: 320, mass: 0.7 };
+export const SPRING_SHEET = { damping: 24, stiffness: 280, mass: 0.85 };
 
 export function hexWithAlpha(hex: string, alpha: number): string {
   const clean = hex.replace("#", "").trim();
@@ -39,6 +53,82 @@ export function hexWithAlpha(hex: string, alpha: number): string {
   const b = parseInt(full.slice(4, 6), 16);
   if ([r, g, b].some((x) => Number.isNaN(x))) return `rgba(0,184,212,${alpha})`;
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function extractOuterLayoutStyle(cls: string): { outer?: ViewStyle; overrideFlex: boolean } {
+  if (!cls) return { overrideFlex: false };
+  const tokens = cls.split(/\s+/);
+  const hasFlex1 = tokens.includes("flex-1");
+  const hasMinW0 = tokens.includes("min-w-0");
+  const hasWFull = tokens.includes("w-full");
+  const hasShrink0 = tokens.includes("shrink-0");
+  const hasSelfStretch = tokens.includes("self-stretch");
+  const hasSelfStart = tokens.includes("self-start");
+  const hasZ10 = tokens.includes("z-10");
+
+  if (!hasFlex1 && !hasMinW0 && !hasWFull && !hasShrink0 && !hasSelfStretch && !hasSelfStart && !hasZ10) {
+    return { overrideFlex: false };
+  }
+
+  return {
+    overrideFlex: hasFlex1,
+    outer: {
+      ...(hasFlex1 ? { flex: 1 } : null),
+      ...(hasMinW0 ? { minWidth: 0 } : null),
+      ...(hasWFull ? { width: "100%" as const } : null),
+      ...(hasShrink0 ? { flexShrink: 0 } : null),
+      ...(hasSelfStretch ? { alignSelf: "stretch" as const } : null),
+      ...(hasSelfStart ? { alignSelf: "flex-start" as const } : null),
+      ...(hasZ10 ? { zIndex: 10 } : null),
+    },
+  };
+}
+
+/** Pressable con micro-animación de resorte (Reanimated en hilo UI). */
+export function ScalePressable({
+  children,
+  onPress,
+  disabled = false,
+  scaleTo = 0.96,
+  className = "",
+  style,
+  accessibilityLabel,
+}: {
+  children: ReactNode;
+  onPress?: () => void;
+  disabled?: boolean;
+  scaleTo?: number;
+  className?: string;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}): JSX.Element {
+  const scale = useSharedValue(1);
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+  const { outer, overrideFlex } = extractOuterLayoutStyle(className);
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
+      style={outer}
+      onPressIn={() => {
+        if (!disabled) scale.set(withSpring(scaleTo, SPRING_SNAPPY));
+      }}
+      onPressOut={() => {
+        scale.set(withSpring(1, SPRING_SNAPPY));
+      }}
+    >
+      <Animated.View
+        style={[animStyle, overrideFlex ? { flex: 0, width: "100%" } : undefined, style]}
+        className={className}
+      >
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
 }
 
 /** Cabecera de pantalla idéntica a PageHeader de /cliente-nuevo/. */
@@ -73,7 +163,7 @@ export function PageHeader({
   );
 }
 
-/** Tarjeta enmarcada estilo HeroUI Pro / Schwarck (/cliente-nuevo/ y /admin/negocio/). */
+/** Tarjeta enmarcada estilo HeroUI Pro / Schwarck con transición de layout suave. */
 export function Widget({
   title,
   description,
@@ -92,7 +182,8 @@ export function Widget({
   bodyClassName?: string;
 }): JSX.Element {
   return (
-    <View
+    <Animated.View
+      layout={LinearTransition.springify().damping(22).stiffness(220)}
       className={`rounded-[26px] border border-border bg-surface-secondary p-1.5 ${className}`}
     >
       {title || action ? (
@@ -117,7 +208,45 @@ export function Widget({
       >
         {children}
       </View>
-    </View>
+    </Animated.View>
+  );
+}
+
+/** Mini sparkline SVG para tendencias en KPIs de Rendimiento. */
+export function SparklineSvg({
+  values,
+  color = "#00b8d4",
+  width = 52,
+  height = 22,
+}: {
+  values: number[];
+  color?: string;
+  width?: number;
+  height?: number;
+}): JSX.Element | null {
+  if (values.length < 2) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = Math.max(1, max - min);
+  const pts = values
+    .map((v, i) => {
+      const x = (i / (values.length - 1)) * (width - 4) + 2;
+      const y = height - 3 - ((v - min) / span) * (height - 6);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(" ");
+
+  return (
+    <Svg width={width} height={height}>
+      <Polyline
+        points={pts}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
 }
 
@@ -126,6 +255,7 @@ export interface KpiItem {
   value: string | number;
   sub?: string;
   delta?: number | null;
+  trend?: number[];
   tone?: "default" | "accent" | "success" | "warning" | "danger";
   onPress?: () => void;
 }
@@ -144,6 +274,15 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
                 : item.tone === "danger"
                   ? "text-danger"
                   : "text-foreground";
+        const sparkColor =
+          item.tone === "success"
+            ? "#34c759"
+            : item.tone === "warning"
+              ? "#ff9800"
+              : item.tone === "danger"
+                ? "#ff3b30"
+                : "#00b8d4";
+
         const content = (
           <View className="rounded-[18px] bg-surface-secondary p-3">
             <View className="flex-row items-center justify-between gap-1">
@@ -161,9 +300,14 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
                 </Text>
               ) : null}
             </View>
-            <Text className={`mt-1 text-[22px] font-bold tracking-tight ${valueColor}`}>
-              {item.value}
-            </Text>
+            <View className="mt-1 flex-row items-end justify-between gap-2">
+              <Text className={`text-[22px] font-bold tracking-tight ${valueColor}`}>
+                {item.value}
+              </Text>
+              {item.trend && item.trend.length >= 2 ? (
+                <SparklineSvg values={item.trend} color={sparkColor} />
+              ) : null}
+            </View>
             {item.sub ? (
               <Text className="mt-0.5 text-[11px] text-muted" numberOfLines={1}>
                 {item.sub}
@@ -173,13 +317,11 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
         );
 
         return item.onPress ? (
-          <Pressable
-            key={item.label}
-            onPress={item.onPress}
-            className="min-w-[47%] flex-1 active:opacity-80"
-          >
-            {content}
-          </Pressable>
+          <View key={item.label} className="min-w-[47%] flex-1">
+            <ScalePressable onPress={item.onPress} scaleTo={0.97}>
+              {content}
+            </ScalePressable>
+          </View>
         ) : (
           <View key={item.label} className="min-w-[47%] flex-1">
             {content}
@@ -190,7 +332,7 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
   );
 }
 
-/** Selector de píldoras horizontal idéntico a Segment en /cliente-nuevo/. */
+/** Selector de pestañas con píldora deslizante animada (Reanimated spring). */
 export function Segment({
   items,
   value,
@@ -202,28 +344,67 @@ export function Segment({
   onChange: (id: string) => void;
   scrollable?: boolean;
 }): JSX.Element {
-  const inner = (
-    <View className="flex-row items-center gap-1 rounded-full border border-border bg-surface-secondary p-1">
+  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const indX = useSharedValue(0);
+  const indW = useSharedValue(0);
+  const ready = useSharedValue(0);
+
+  const activeLayout = layouts[value];
+  useEffect(() => {
+    if (!activeLayout) return;
+    if (ready.value === 0) {
+      indX.value = activeLayout.x;
+      indW.value = activeLayout.width;
+      ready.value = 1;
+    } else {
+      indX.value = withSpring(activeLayout.x, SPRING_SNAPPY);
+      indW.value = withSpring(activeLayout.width, SPRING_SNAPPY);
+    }
+  }, [activeLayout, indX, indW, ready]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    opacity: ready.value,
+    width: indW.value,
+    transform: [{ translateX: indX.value }],
+  }));
+
+  const onItemLayout = (id: string) => (e: LayoutChangeEvent) => {
+    const { x, width } = e.nativeEvent.layout;
+    setLayouts((prev) => {
+      const cur = prev[id];
+      if (cur && Math.abs(cur.x - x) < 0.5 && Math.abs(cur.width - width) < 0.5) return prev;
+      return { ...prev, [id]: { x, width } };
+    });
+  };
+
+  const track = (
+    <View className="relative flex-row items-center rounded-full border border-border bg-surface-secondary p-1">
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          indicatorStyle,
+          {
+            position: "absolute",
+            top: 4,
+            bottom: 4,
+            left: 0,
+            shadowColor: "#000",
+            shadowOpacity: 0.16,
+            shadowRadius: 5,
+            shadowOffset: { width: 0, height: 1 },
+            elevation: 2,
+          },
+        ]}
+        className="rounded-full bg-segment"
+      />
       {items.map((it) => {
         const active = it.id === value;
         return (
           <Pressable
             key={it.id}
+            onLayout={onItemLayout(it.id)}
             onPress={() => onChange(it.id)}
-            className={`${scrollable ? "px-3.5" : "flex-1 px-2.5"} items-center justify-center rounded-full py-2 ${
-              active ? "bg-segment" : ""
-            }`}
-            style={
-              active
-                ? {
-                    shadowColor: "#000",
-                    shadowOpacity: 0.14,
-                    shadowRadius: 4,
-                    shadowOffset: { width: 0, height: 1 },
-                    elevation: 2,
-                  }
-                : undefined
-            }
+            className={`${scrollable ? "px-3.5" : "flex-1 px-2.5"} z-10 items-center justify-center rounded-full py-2`}
           >
             <Text
               numberOfLines={1}
@@ -240,14 +421,159 @@ export function Segment({
   if (scrollable) {
     return (
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        {inner}
+        {track}
       </ScrollView>
     );
   }
-  return inner;
+  return track;
 }
 
-/** Píldora de categoría/filtro idéntica a TagGroup en /cliente-nuevo/ (ej. «Todas · 4»). */
+/** Slider animado interactivo con pasos discretos (para filtros de Prioridad, etc.). */
+export function PrioritySlider({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: string[];
+  value: number;
+  onChange: (idx: number) => void;
+}): JSX.Element {
+  const [trackW, setTrackW] = useState(0);
+  const progress = useSharedValue(0);
+  const maxIdx = Math.max(1, options.length - 1);
+
+  useEffect(() => {
+    progress.value = withSpring(value / maxIdx, SPRING_SNAPPY);
+  }, [value, maxIdx, progress]);
+
+  const fillStyle = useAnimatedStyle(() => ({
+    width: Math.max(12, progress.value * Math.max(0, trackW)),
+  }));
+
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: progress.value * Math.max(0, trackW - 22) }],
+  }));
+
+  function handleTouch(e: GestureResponderEvent): void {
+    if (trackW <= 0) return;
+    const x = Math.max(0, Math.min(trackW, e.nativeEvent.locationX));
+    const idx = Math.round((x / trackW) * maxIdx);
+    if (idx !== value) onChange(idx);
+  }
+
+  return (
+    <View className="gap-2">
+      <View className="flex-row items-center justify-between">
+        <Text className="text-[11.5px] font-semibold text-muted">{label}</Text>
+        <Text className="text-[12px] font-semibold text-accent">{options[value] || ""}</Text>
+      </View>
+
+      <View
+        onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderGrant={handleTouch}
+        onResponderMove={handleTouch}
+        className="h-8 justify-center"
+      >
+        <View className="h-2 overflow-hidden rounded-full bg-default">
+          <Animated.View style={fillStyle} className="h-full rounded-full bg-accent" />
+        </View>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            thumbStyle,
+            {
+              position: "absolute",
+              left: 0,
+              width: 22,
+              height: 22,
+              borderRadius: 11,
+              shadowColor: "#000",
+              shadowOpacity: 0.25,
+              shadowRadius: 4,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 4,
+            },
+          ]}
+          className="border-2 border-accent bg-surface"
+        />
+      </View>
+
+      <View className="flex-row justify-between">
+        {options.map((opt, idx) => (
+          <Pressable key={opt} onPress={() => onChange(idx)}>
+            <Text
+              className={`text-[10.5px] font-medium ${
+                idx === value ? "text-foreground" : "text-muted"
+              }`}
+            >
+              {opt}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** Sección desplegable animada (chevron rotatorio + FadeInDown). */
+export function CollapsibleSection({
+  open,
+  onToggle,
+  title,
+  icon,
+  badge,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  title: string;
+  icon?: IoniconName;
+  badge?: ReactNode;
+  children: ReactNode;
+}): JSX.Element {
+  const muted = useThemeColor("muted");
+  const rot = useSharedValue(open ? 180 : 0);
+
+  useEffect(() => {
+    rot.value = withTiming(open ? 180 : 0, { duration: 200 });
+  }, [open, rot]);
+
+  const chevStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rot.value}deg` }],
+  }));
+
+  return (
+    <Animated.View
+      layout={LinearTransition.springify().damping(22).stiffness(240)}
+      className="rounded-[22px] border border-border bg-surface p-3.5"
+    >
+      <Pressable
+        onPress={onToggle}
+        className="flex-row items-center justify-between gap-2"
+      >
+        <View className="flex-row items-center gap-2">
+          {icon ? <Ionicons name={icon} size={17} color={muted} /> : null}
+          <Text className="text-[13.5px] font-semibold text-foreground">{title}</Text>
+          {badge}
+        </View>
+        <Animated.View style={chevStyle}>
+          <Ionicons name="chevron-down" size={16} color={muted} />
+        </Animated.View>
+      </Pressable>
+      {open ? (
+        <Animated.View entering={FadeInDown.duration(180)} className="mt-3 border-t border-border pt-3">
+          {children}
+        </Animated.View>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+/** Píldora de categoría/filtro con animación de resorte. */
 export function TagPill({
   label,
   active,
@@ -259,26 +585,25 @@ export function TagPill({
 }): JSX.Element {
   const accent = useThemeColor("accent");
   return (
-    <Pressable
+    <ScalePressable
       onPress={onPress}
+      scaleTo={0.94}
       style={
         active
           ? {
               backgroundColor: hexWithAlpha(accent, 0.16),
-              borderColor: hexWithAlpha(accent, 0.35),
+              borderColor: hexWithAlpha(accent, 0.38),
             }
           : undefined
       }
-      className={`rounded-full border px-3 py-1.5 active:opacity-80 ${
+      className={`rounded-full border px-3 py-1.5 ${
         active ? "" : "border-border bg-surface"
       }`}
     >
-      <Text
-        className={`text-[12px] font-semibold ${active ? "text-accent" : "text-foreground"}`}
-      >
+      <Text className={`text-[12px] font-semibold ${active ? "text-accent" : "text-foreground"}`}>
         {label}
       </Text>
-    </Pressable>
+    </ScalePressable>
   );
 }
 
@@ -367,7 +692,7 @@ export function PortalLogo({
   );
 }
 
-/** Botón píldora HeroUI Schwarck (100% consistente, nunca aspecto nativo plano). */
+/** Botón píldora HeroUI Schwarck con animación táctil de resorte. */
 export function PillButton({
   label,
   icon,
@@ -390,11 +715,7 @@ export function PillButton({
   const danger = useThemeColor("danger");
 
   const pad =
-    size === "sm"
-      ? "px-3 py-1.5"
-      : size === "lg"
-        ? "px-5 py-3.5"
-        : "px-4 py-2.5";
+    size === "sm" ? "px-3 py-1.5" : size === "lg" ? "px-5 py-3.5" : "px-4 py-2.5";
   const textSize = size === "sm" ? "text-[12px]" : size === "lg" ? "text-[14.5px]" : "text-[13px]";
 
   const bgClass =
@@ -427,16 +748,17 @@ export function PillButton({
           : fg;
 
   return (
-    <Pressable
+    <ScalePressable
       onPress={onPress}
       disabled={disabled}
+      scaleTo={0.94}
       className={`flex-row items-center justify-center gap-1.5 rounded-full ${pad} ${bgClass} ${
-        disabled ? "opacity-45" : "active:opacity-80"
+        disabled ? "opacity-45" : ""
       } ${className}`}
     >
       {icon ? <Ionicons name={icon} size={size === "sm" ? 14 : 16} color={iconColor} /> : null}
       {label ? <Text className={`font-semibold ${textSize} ${txtClass}`}>{label}</Text> : null}
-    </Pressable>
+    </ScalePressable>
   );
 }
 
@@ -513,74 +835,203 @@ export function ProgressRing({
   );
 }
 
-/** Gráfico de barras SVG para Marketing › Rendimiento (últimos 6 meses). */
+/** Gráfico de barras SVG interactivo con leyenda y selección táctil por mes. */
 export function MiniBarChart({
   data,
   color = "#0097b2",
   secondaryColor,
+  primaryLabel,
+  secondaryLabel,
 }: {
   data: { label: string; value: number; secondary?: number }[];
   color?: string;
   secondaryColor?: string;
+  primaryLabel?: string;
+  secondaryLabel?: string;
 }): JSX.Element {
   const muted = useThemeColor("muted");
-  const maxVal = Math.max(
-    1,
-    ...data.map((d) => Math.max(d.value || 0, d.secondary || 0)),
-  );
+  const [selectedIdx, setSelectedIdx] = useState<number>(Math.max(0, data.length - 1));
+  const safeIdx = Math.min(selectedIdx, Math.max(0, data.length - 1));
+  const active = data[safeIdx];
+
+  const maxVal = Math.max(1, ...data.map((d) => Math.max(d.value || 0, d.secondary || 0)));
   const w = 310;
-  const h = 136;
+  const h = 140;
   const chartH = 104;
   const colW = w / Math.max(1, data.length);
 
   return (
-    <View className="items-center pt-1">
-      <Svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
-        {data.map((d, i) => {
-          const cx = i * colW + colW / 2;
-          const h1 = Math.max(4, (d.value / maxVal) * chartH);
-          const hasSecond = secondaryColor && typeof d.secondary === "number";
-          const h2 = hasSecond ? Math.max(4, ((d.secondary || 0) / maxVal) * chartH) : 0;
-          const barW = hasSecond ? Math.min(14, colW * 0.3) : Math.min(24, colW * 0.5);
+    <View className="gap-2">
+      {active ? (
+        <View className="flex-row flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface-secondary px-3 py-2">
+          <Text className="text-[12px] font-semibold capitalize text-foreground">
+            {active.label}
+          </Text>
+          <View className="flex-row items-center gap-3">
+            <View className="flex-row items-center gap-1.5">
+              <View style={{ backgroundColor: color }} className="h-2 w-2 rounded-full" />
+              <Text className="text-[12px] font-semibold text-foreground">
+                {primaryLabel ? `${primaryLabel}: ` : ""}
+                {formatCompact(active.value)}
+              </Text>
+            </View>
+            {secondaryColor && typeof active.secondary === "number" ? (
+              <View className="flex-row items-center gap-1.5">
+                <View style={{ backgroundColor: secondaryColor }} className="h-2 w-2 rounded-full" />
+                <Text className="text-[12px] text-muted">
+                  {secondaryLabel ? `${secondaryLabel}: ` : ""}
+                  {formatCompact(active.secondary)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
 
-          return (
-            <G key={d.label}>
-              <Rect
-                x={hasSecond ? cx - barW - 2 : cx - barW / 2}
-                y={chartH - h1 + 6}
-                width={barW}
-                height={h1}
-                rx={5}
-                fill={color}
-              />
-              {hasSecond ? (
+      <View className="items-center pt-1">
+        <Svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+          {data.map((d, i) => {
+            const cx = i * colW + colW / 2;
+            const h1 = Math.max(5, (d.value / maxVal) * chartH);
+            const hasSecond = Boolean(secondaryColor && typeof d.secondary === "number");
+            const h2 = hasSecond ? Math.max(5, ((d.secondary || 0) / maxVal) * chartH) : 0;
+            const barW = hasSecond ? Math.min(14, colW * 0.3) : Math.min(24, colW * 0.5);
+            const isSel = i === safeIdx;
+
+            return (
+              <G key={`${d.label}-${i}`} onPress={() => setSelectedIdx(i)}>
                 <Rect
-                  x={cx + 2}
-                  y={chartH - h2 + 6}
+                  x={hasSecond ? cx - barW - 2 : cx - barW / 2}
+                  y={chartH - h1 + 8}
                   width={barW}
-                  height={h2}
+                  height={h1}
                   rx={5}
-                  fill={secondaryColor}
+                  fill={color}
+                  opacity={isSel ? 1 : 0.45}
                 />
-              ) : null}
-              <SvgText
-                x={cx}
-                y={h - 6}
-                fontSize={10}
-                fill={muted}
-                textAnchor="middle"
-              >
-                {d.label}
-              </SvgText>
-            </G>
-          );
-        })}
-      </Svg>
+                {hasSecond ? (
+                  <Rect
+                    x={cx + 2}
+                    y={chartH - h2 + 8}
+                    width={barW}
+                    height={h2}
+                    rx={5}
+                    fill={secondaryColor}
+                    opacity={isSel ? 1 : 0.45}
+                  />
+                ) : null}
+                <SvgText
+                  x={cx}
+                  y={h - 6}
+                  fontSize={10.5}
+                  fontWeight={isSel ? "700" : "500"}
+                  fill={isSel ? color : muted}
+                  textAnchor="middle"
+                >
+                  {d.label}
+                </SvgText>
+              </G>
+            );
+          })}
+        </Svg>
+      </View>
+
+      <View className="flex-row justify-between px-1">
+        {data.map((d, i) => (
+          <Pressable
+            key={`btn-${d.label}-${i}`}
+            onPress={() => setSelectedIdx(i)}
+            className="flex-1 items-center py-0.5"
+          >
+            <View
+              style={{ backgroundColor: i === safeIdx ? color : "transparent" }}
+              className="h-1 w-4 rounded-full"
+            />
+          </Pressable>
+        ))}
+      </View>
     </View>
   );
 }
 
-/** Hoja inferior animada 100% fiable (reemplaza TrueSheet nativo). */
+/** Gráfico Donut SVG para «Alcance por red» en Rendimiento. */
+export function DonutChartSvg({
+  parts,
+  totalLabel = "Total",
+}: {
+  parts: { key: string; label: string; value: number; color: string }[];
+  totalLabel?: string;
+}): JSX.Element {
+  const total = Math.max(1, parts.reduce((s, p) => s + (p.value || 0), 0));
+  const size = 132;
+  const stroke = 16;
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+
+  const segments = useMemo(() => {
+    const out: {
+      key: string;
+      label: string;
+      value: number;
+      color: string;
+      dash: number;
+      rot: number;
+      pct: number;
+    }[] = [];
+    let running = 0;
+    for (const p of parts) {
+      const ratio = p.value / total;
+      const dash = ratio * circ;
+      const rot = (running / total) * 360 - 90;
+      running += p.value;
+      out.push({ ...p, dash, rot, pct: Math.round(ratio * 100) });
+    }
+    return out;
+  }, [parts, total, circ]);
+
+  return (
+    <View className="flex-row items-center gap-4">
+      <View style={{ width: size, height: size }} className="items-center justify-center">
+        <Svg width={size} height={size}>
+          {segments.map((s) => (
+            <Circle
+              key={s.key}
+              cx={size / 2}
+              cy={size / 2}
+              r={r}
+              stroke={s.color}
+              strokeWidth={stroke}
+              strokeDasharray={`${Math.max(2, s.dash - 2)} ${circ}`}
+              fill="none"
+              rotation={s.rot}
+              origin={`${size / 2}, ${size / 2}`}
+            />
+          ))}
+        </Svg>
+        <View className="absolute items-center">
+          <Text className="text-[16px] font-bold text-foreground">{formatCompact(total)}</Text>
+          <Text className="text-[10px] text-muted">{totalLabel}</Text>
+        </View>
+      </View>
+
+      <View className="min-w-0 flex-1 gap-2">
+        {segments.map((s) => (
+          <View key={s.key} className="flex-row items-center justify-between gap-2">
+            <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <View style={{ backgroundColor: s.color }} className="h-2.5 w-2.5 rounded-full" />
+              <Text className="text-[12.5px] font-medium text-foreground" numberOfLines={1}>
+                {s.label}
+              </Text>
+            </View>
+            <Text className="text-[12px] font-semibold text-muted">{s.pct}%</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/** Hoja inferior con animación Reanimated de expansión/cierre y gesto swipe-down. */
 export function Hoja({
   open,
   onClose,
@@ -600,19 +1051,74 @@ export function Hoja({
 }): JSX.Element | null {
   const insets = useSafeAreaInsets();
   const fg = useThemeColor("foreground");
-  const [slide] = useState(() => new Animated.Value(40));
-  const [fade] = useState(() => new Animated.Value(0));
+
+  const translateY = useSharedValue(420);
+  const backdrop = useSharedValue(0);
+  const scale = useSharedValue(0.96);
+  const isClosing = useSharedValue(0);
+
+  const dismissAnimated = () => {
+    if (isClosing.get() === 1) return;
+    isClosing.set(1);
+    backdrop.set(withTiming(0, { duration: 170 }));
+    scale.set(withTiming(0.96, { duration: 170 }));
+    translateY.set(
+      withTiming(
+        420,
+        { duration: 200, easing: Easing.out(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(onClose)();
+        },
+      ),
+    );
+  };
 
   useEffect(() => {
     if (open) {
-      slide.setValue(40);
-      fade.setValue(0);
-      Animated.parallel([
-        Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }),
-        Animated.spring(slide, { toValue: 0, damping: 24, stiffness: 280, useNativeDriver: true }),
-      ]).start();
+      isClosing.set(0);
+      translateY.set(420);
+      backdrop.set(0);
+      scale.set(0.96);
+      backdrop.set(withTiming(1, { duration: 200 }));
+      scale.set(withSpring(1, SPRING_SHEET));
+      translateY.set(withSpring(0, SPRING_SHEET));
     }
-  }, [open, fade, slide]);
+  }, [open, translateY, backdrop, scale, isClosing]);
+
+  const panGesture = Gesture.Pan()
+    .onUpdate((e) => {
+      if (e.translationY > 0) {
+        translateY.set(e.translationY);
+        backdrop.set(Math.max(0.2, 1 - e.translationY / 360));
+      }
+    })
+    .onEnd((e) => {
+      if (e.translationY > 85 || e.velocityY > 600) {
+        isClosing.set(1);
+        backdrop.set(withTiming(0, { duration: 170 }));
+        scale.set(withTiming(0.96, { duration: 170 }));
+        translateY.set(
+          withTiming(
+            420,
+            { duration: 200, easing: Easing.out(Easing.cubic) },
+            (finished) => {
+              if (finished) runOnJS(onClose)();
+            },
+          ),
+        );
+      } else {
+        translateY.set(withSpring(0, SPRING_SHEET));
+        backdrop.set(withTiming(1, { duration: 160 }));
+      }
+    });
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: backdrop.value,
+  }));
+
+  const sheetStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }, { scale: scale.value }],
+  }));
 
   if (!open) return null;
 
@@ -622,81 +1128,89 @@ export function Hoja({
       transparent
       statusBarTranslucent
       animationType="none"
-      onRequestClose={onClose}
+      onRequestClose={dismissAnimated}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        className="flex-1 justify-end"
-      >
-        <Animated.View
-          style={{ opacity: fade }}
-          className="absolute inset-0 bg-black/65"
+      <GestureHandlerRootView className="flex-1">
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          className="flex-1 justify-end"
         >
-          <Pressable className="flex-1" onPress={onClose} />
-        </Animated.View>
+          <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/65">
+            <Pressable className="flex-1" onPress={dismissAnimated} />
+          </Animated.View>
 
-        <Animated.View
-          style={{
-            transform: [{ translateY: slide }],
-            maxHeight: "92%",
-            paddingBottom: footer ? 0 : Math.max(16, insets.bottom + 8),
-          }}
-          className="overflow-hidden rounded-t-[28px] border-t border-border bg-surface"
-        >
-          <View className="items-center pb-1 pt-2.5">
-            <View className="h-1 w-10 rounded-full bg-default" />
-          </View>
+          <Animated.View
+            style={[
+              sheetStyle,
+              {
+                maxHeight: "92%",
+                paddingBottom: footer ? 0 : Math.max(16, insets.bottom + 8),
+              },
+            ]}
+            className="overflow-hidden rounded-t-[28px] border-t border-border bg-surface"
+          >
+            <GestureDetector gesture={panGesture}>
+              <View>
+                <View className="items-center pb-1.5 pt-3">
+                  <View className="h-1.5 w-11 rounded-full bg-default" />
+                </View>
 
-          {title || eyebrow ? (
-            <View className="flex-row items-start justify-between gap-3 border-b border-border px-4 pb-3 pt-1">
-              <View className="min-w-0 flex-1">
-                {eyebrow ? (
-                  <Text className="text-[10.5px] font-semibold uppercase tracking-[0.8px] text-accent">
-                    {eyebrow}
-                  </Text>
-                ) : null}
-                {title ? (
-                  <Text
-                    className="text-[18px] font-bold tracking-tight text-foreground"
-                    numberOfLines={2}
-                  >
-                    {title}
-                  </Text>
-                ) : null}
-                {subtitle ? (
-                  <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
-                    {subtitle}
-                  </Text>
+                {title || eyebrow ? (
+                  <View className="flex-row items-start justify-between gap-3 border-b border-border px-4 pb-3 pt-1">
+                    <View className="min-w-0 flex-1">
+                      {eyebrow ? (
+                        <Text className="text-[10.5px] font-semibold uppercase tracking-[0.8px] text-accent">
+                          {eyebrow}
+                        </Text>
+                      ) : null}
+                      {title ? (
+                        <Text
+                          className="text-[18px] font-bold tracking-tight text-foreground"
+                          numberOfLines={2}
+                        >
+                          {title}
+                        </Text>
+                      ) : null}
+                      {subtitle ? (
+                        <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+                          {subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <ScalePressable
+                      onPress={dismissAnimated}
+                      scaleTo={0.88}
+                      accessibilityLabel="Cerrar"
+                      className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
+                    >
+                      <Ionicons name="close" size={18} color={fg} />
+                    </ScalePressable>
+                  </View>
                 ) : null}
               </View>
-              <Pressable
-                onPress={onClose}
-                accessibilityLabel="Cerrar"
-                className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary active:opacity-75"
-              >
-                <Ionicons name="close" size={18} color={fg} />
-              </Pressable>
-            </View>
-          ) : null}
+            </GestureDetector>
 
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ padding: 16, gap: 14 }}
-          >
-            {children}
-          </ScrollView>
-
-          {footer ? (
-            <View
-              style={{ paddingBottom: Math.max(14, insets.bottom + 8) }}
-              className="flex-row items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3"
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ padding: 16, gap: 14 }}
             >
-              {footer}
-            </View>
-          ) : null}
-        </Animated.View>
-      </KeyboardAvoidingView>
+              <Animated.View entering={FadeIn.duration(180)} className="gap-3.5">
+                {children}
+              </Animated.View>
+            </ScrollView>
+
+            {footer ? (
+              <View
+                style={{ paddingBottom: Math.max(14, insets.bottom + 8) }}
+                className="flex-row items-center justify-end gap-2 border-t border-border bg-surface px-4 pt-3"
+              >
+                {footer}
+              </View>
+            ) : null}
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

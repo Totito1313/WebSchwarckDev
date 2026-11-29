@@ -2,33 +2,40 @@ import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { FloatingTopBar } from "@/components/PortalChrome";
+import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
+  CollapsibleSection,
   EmptyCard,
   KpiGrid,
   PageHeader,
   PillButton,
+  PrioritySlider,
+  ScalePressable,
   Segment,
   TagPill,
   Tone,
   Widget,
 } from "@/components/PortalUI";
-import {
-  addDaysIso,
-  dueInfo,
-  formatAgo,
-  hostOf,
-  todayIso,
-} from "@/lib/format";
+import { addDaysIso, dueInfo, formatAgo, hostOf, todayIso } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalTask } from "@/lib/types";
 
 const PRIO_LEVEL: Record<string, number> = { low: 0, normal: 1, high: 2 };
+const PRIO_LABELS = ["Todas", "Normal o más", "Solo urgentes"];
 
-function phaseOf(t: PortalTask): { label: string; tone: "success" | "accent" | "danger" | "warning" | "default" } {
+const EXPECTS_LIST: [string, string][] = [
+  ["file", "Archivo"],
+  ["text", "Texto"],
+  ["link", "Enlace"],
+  ["none", "Sin archivo"],
+];
+
+function phaseOf(
+  t: PortalTask,
+): { label: string; tone: "success" | "accent" | "danger" | "warning" | "default" } {
   if (t.status === "done") return { label: "Revisada", tone: "success" };
   if (t.status === "submitted") return { label: "En revisión", tone: "accent" };
   if (!t.due_date) return { label: "Por hacer", tone: "default" };
@@ -39,6 +46,7 @@ function phaseOf(t: PortalTask): { label: string; tone: "success" | "accent" | "
 }
 
 export default function PeticionesScreen(): JSX.Element {
+  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
   const {
     data,
     refreshing,
@@ -55,6 +63,7 @@ export default function PeticionesScreen(): JSX.Element {
 
   const [tab, setTab] = useState<"pending" | "submitted" | "done">("pending");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [expectFilter, setExpectFilter] = useState<string[]>([]);
   const [dueFilter, setDueFilter] = useState<"todas" | "tarde" | "semana" | "sinfecha">("todas");
   const [prioFilter, setPrioFilter] = useState<number>(0);
 
@@ -63,16 +72,21 @@ export default function PeticionesScreen(): JSX.Element {
   const weekEnd = addDaysIso(today, 7);
 
   const count = (st: string) => all.filter((t) => t.status === st).length;
-  const lateCount = all.filter((t) => t.status === "pending" && t.due_date && t.due_date < today).length;
+  const lateCount = all.filter(
+    (t) => t.status === "pending" && t.due_date && t.due_date < today,
+  ).length;
   const urgentCount = all.filter((t) => t.status === "pending" && t.priority === "high").length;
 
   const list = useMemo(() => {
     return all
       .filter((t) => t.status === tab)
+      .filter((t) => expectFilter.length === 0 || expectFilter.includes(t.expects || "none"))
       .filter((t) => (PRIO_LEVEL[t.priority || "normal"] ?? 1) >= prioFilter)
       .filter((t) => {
         if (dueFilter === "tarde") return Boolean(t.due_date && t.due_date < today);
-        if (dueFilter === "semana") return Boolean(t.due_date && t.due_date >= today && t.due_date <= weekEnd);
+        if (dueFilter === "semana") {
+          return Boolean(t.due_date && t.due_date >= today && t.due_date <= weekEnd);
+        }
         if (dueFilter === "sinfecha") return !t.due_date;
         return true;
       })
@@ -81,24 +95,36 @@ export default function PeticionesScreen(): JSX.Element {
           (PRIO_LEVEL[b.priority || "normal"] ?? 1) - (PRIO_LEVEL[a.priority || "normal"] ?? 1) ||
           (a.due_date || "9999").localeCompare(b.due_date || "9999"),
       );
-  }, [all, tab, prioFilter, dueFilter, today, weekEnd]);
+  }, [all, tab, expectFilter, prioFilter, dueFilter, today, weekEnd]);
 
-  const hasFilters = dueFilter !== "todas" || prioFilter > 0;
+  const hasFilters = expectFilter.length > 0 || dueFilter !== "todas" || prioFilter > 0;
   const subs = useMemo(() => data?.submissions ?? [], [data?.submissions]);
   const looseSubs = subs.filter((s) => !s.task_id);
 
+  function toggleExpect(k: string): void {
+    setExpectFilter((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+  }
+
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Peticiones" />
+      <FloatingTopBar section="Peticiones" headerHidden={headerHidden} />
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 14 }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{
+          paddingHorizontal: 14,
+          paddingTop: topPadding + 4,
+          paddingBottom: 118,
+          gap: 14,
+        }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             tintColor={accent}
+            progressViewOffset={topPadding}
           />
         }
       >
@@ -165,64 +191,71 @@ export default function PeticionesScreen(): JSX.Element {
           onChange={(v) => setTab(v as "pending" | "submitted" | "done")}
         />
 
-        <View className="rounded-[22px] border border-border bg-surface p-3.5">
-          <Pressable
-            onPress={() => setFiltersOpen((v) => !v)}
-            className="flex-row items-center justify-between gap-2"
-          >
-            <View className="flex-row items-center gap-2">
-              <Ionicons name="options-outline" size={17} color={muted} />
-              <Text className="text-[13.5px] font-semibold text-foreground">Filtros</Text>
-              {hasFilters ? <Tone label="Activos" tone="accent" /> : null}
-            </View>
-            <Ionicons
-              name={filtersOpen ? "chevron-up" : "chevron-down"}
-              size={16}
-              color={muted}
-            />
-          </Pressable>
-
-          {filtersOpen ? (
-            <View className="mt-3 gap-3 border-t border-border pt-3">
-              <View className="gap-1.5">
-                <Text className="text-[11.5px] font-semibold text-muted">Plazo</Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {[
-                    ["todas", "Cualquier fecha"],
-                    ["tarde", "Atrasadas"],
-                    ["semana", "Esta semana"],
-                    ["sinfecha", "Sin fecha"],
-                  ].map(([k, lbl]) => (
+        <CollapsibleSection
+          open={filtersOpen}
+          onToggle={() => setFiltersOpen((v) => !v)}
+          title="Filtros"
+          icon="options-outline"
+          badge={hasFilters ? <Tone label="Activos" tone="accent" /> : undefined}
+        >
+          <View className="gap-4">
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold text-muted">Qué piden</Text>
+              <View className="flex-row flex-wrap gap-1.5">
+                {EXPECTS_LIST.map(([k, lbl]) => {
+                  const n = all.filter((t) => (t.expects || "none") === k).length;
+                  return (
                     <TagPill
                       key={k}
-                      label={lbl}
-                      active={dueFilter === k}
-                      onPress={() => setDueFilter(k as "todas" | "tarde" | "semana" | "sinfecha")}
+                      label={`${lbl} · ${n}`}
+                      active={expectFilter.includes(k)}
+                      onPress={() => toggleExpect(k)}
                     />
-                  ))}
-                </View>
-              </View>
-
-              <View className="gap-1.5">
-                <Text className="text-[11.5px] font-semibold text-muted">Prioridad</Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {[
-                    [0, "Todas"],
-                    [1, "Normal o más"],
-                    [2, "Solo urgentes"],
-                  ].map(([lvl, lbl]) => (
-                    <TagPill
-                      key={String(lvl)}
-                      label={String(lbl)}
-                      active={prioFilter === lvl}
-                      onPress={() => setPrioFilter(Number(lvl))}
-                    />
-                  ))}
-                </View>
+                  );
+                })}
               </View>
             </View>
-          ) : null}
-        </View>
+
+            <View className="gap-1.5">
+              <Text className="text-[11.5px] font-semibold text-muted">Plazo</Text>
+              <View className="flex-row flex-wrap gap-1.5">
+                {[
+                  ["todas", "Cualquier fecha"],
+                  ["tarde", "Atrasadas"],
+                  ["semana", "Esta semana"],
+                  ["sinfecha", "Sin fecha"],
+                ].map(([k, lbl]) => (
+                  <TagPill
+                    key={k}
+                    label={lbl}
+                    active={dueFilter === k}
+                    onPress={() => setDueFilter(k as "todas" | "tarde" | "semana" | "sinfecha")}
+                  />
+                ))}
+              </View>
+            </View>
+
+            <PrioritySlider
+              label="Prioridad"
+              options={PRIO_LABELS}
+              value={prioFilter}
+              onChange={setPrioFilter}
+            />
+
+            {hasFilters ? (
+              <PillButton
+                label="Limpiar filtros"
+                size="sm"
+                variant="secondary"
+                onPress={() => {
+                  setExpectFilter([]);
+                  setDueFilter("todas");
+                  setPrioFilter(0);
+                }}
+              />
+            ) : null}
+          </View>
+        </CollapsibleSection>
 
         {list.length === 0 ? (
           <Widget>
@@ -241,6 +274,7 @@ export default function PeticionesScreen(): JSX.Element {
                     size="sm"
                     variant="secondary"
                     onPress={() => {
+                      setExpectFilter([]);
                       setDueFilter("todas");
                       setPrioFilter(0);
                     }}
@@ -314,17 +348,18 @@ export default function PeticionesScreen(): JSX.Element {
                     ) : null}
 
                     <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
-                      <Pressable
+                      <ScalePressable
                         onPress={() =>
                           openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title })
                         }
-                        className="flex-row items-center gap-1 py-1 active:opacity-75"
+                        scaleTo={0.94}
+                        className="flex-row items-center gap-1 py-1"
                       >
                         <Ionicons name="chatbubble-outline" size={14} color={accent} />
                         <Text className="text-[12.5px] font-semibold text-accent">
                           {commentCount ? `${commentCount} comentarios` : "Comentar"}
                         </Text>
-                      </Pressable>
+                      </ScalePressable>
 
                       <View className="flex-row items-center gap-2">
                         {t.status === "pending" && !studio ? (
@@ -371,17 +406,10 @@ export default function PeticionesScreen(): JSX.Element {
         )}
 
         {looseSubs.length > 0 ? (
-          <Widget
-            title="Lo que nos has enviado"
-            description="Mensajes y enlaces sueltos"
-            flush
-          >
+          <Widget title="Lo que nos has enviado" description="Mensajes y enlaces sueltos" flush>
             <View className="gap-1">
               {looseSubs.map((s) => (
-                <View
-                  key={s.id}
-                  className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
-                >
+                <View key={s.id} className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5">
                   <Bubble
                     icon={s.kind === "link" ? "link-outline" : "paper-plane-outline"}
                     color="#00b8d4"
@@ -394,25 +422,27 @@ export default function PeticionesScreen(): JSX.Element {
                     <Text className="text-[11.5px] text-muted">{formatAgo(s.created_at)}</Text>
                   </View>
                   {s.url ? (
-                    <Pressable
+                    <ScalePressable
                       onPress={() => void openResourceUrl(s.url)}
-                      className="p-2 active:opacity-70"
+                      scaleTo={0.88}
+                      className="p-2"
                     >
                       <Ionicons name="open-outline" size={17} color={accent} />
-                    </Pressable>
+                    </ScalePressable>
                   ) : null}
                   {s.seen_at ? (
                     <Tone label="Visto" tone="success" />
                   ) : (
-                    <Pressable
+                    <ScalePressable
                       onPress={async () => {
                         await removeSubmission(s.id);
                         toast.show({ label: "Envío borrado", variant: "default" });
                       }}
-                      className="p-2 active:opacity-70"
+                      scaleTo={0.88}
+                      className="p-2"
                     >
                       <Ionicons name="trash-outline" size={16} color={muted} />
-                    </Pressable>
+                    </ScalePressable>
                   )}
                 </View>
               ))}

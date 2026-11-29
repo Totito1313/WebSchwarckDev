@@ -3,26 +3,29 @@ import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 
-import { FloatingTopBar } from "@/components/PortalChrome";
+import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
   EmptyCard,
   PageHeader,
   PillButton,
+  ScalePressable,
   Segment,
   Tone,
   Widget,
   hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
-import {
-  POST_KIND_META,
-  formatAgo,
-  formatDayHeading,
-  formatMinutes,
-} from "@/lib/format";
+import { POST_KIND_META, formatAgo, formatDayHeading, formatMinutes } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
-import type { PortalContent, PortalPost, PortalReport, PortalSubmission, PortalWork } from "@/lib/types";
+import type {
+  PortalContent,
+  PortalPost,
+  PortalReport,
+  PortalSubmission,
+  PortalWork,
+} from "@/lib/types";
 
 const FILTERS = [
   { id: "todo", label: "Todo" },
@@ -117,9 +120,10 @@ function DayReportCard({
 
       {meta && (meta.author || meta.blockers || meta.notes) ? (
         <View className="border-t border-border pt-2">
-          <Pressable
+          <ScalePressable
             onPress={() => setNotesOpen((v) => !v)}
-            className="flex-row items-center gap-1.5"
+            scaleTo={0.97}
+            className="flex-row items-center gap-1.5 self-start"
           >
             <Text className="text-[12px] font-semibold text-accent">Notas del día</Text>
             <Ionicons
@@ -127,9 +131,9 @@ function DayReportCard({
               size={14}
               color="#00b8d4"
             />
-          </Pressable>
+          </ScalePressable>
           {notesOpen ? (
-            <View className="mt-2 gap-1">
+            <Animated.View entering={FadeInDown.duration(180)} className="mt-2 gap-1">
               {meta.author ? (
                 <Text className="text-[12px] text-muted">
                   Lo mandó {meta.author}
@@ -148,7 +152,7 @@ function DayReportCard({
                   {meta.notes}
                 </Text>
               ) : null}
-            </View>
+            </Animated.View>
           ) : null}
         </View>
       ) : null}
@@ -157,6 +161,7 @@ function DayReportCard({
 }
 
 export default function CronologiaScreen(): JSX.Element {
+  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
   const { data, refreshing, refresh, studio, openOverlay, removePost } = usePortal();
   const { toast } = useToast();
   const [filter, setFilter] = useState("todo");
@@ -168,7 +173,6 @@ export default function CronologiaScreen(): JSX.Element {
     if (!data) return [];
     const events: TimelineEvent[] = [];
 
-    // Agrupar trabajo diario en reportes por día
     const workByDay = new Map<string, PortalWork[]>();
     for (const w of data.work) {
       const d = (w.day || "").slice(0, 10);
@@ -195,7 +199,6 @@ export default function CronologiaScreen(): JSX.Element {
       });
     }
 
-    // Posts (anuncios, entregas, hitos, resultados)
     for (const p of data.posts) {
       const day = (p.occurred_at || "").slice(0, 10);
       if (!day) continue;
@@ -227,7 +230,6 @@ export default function CronologiaScreen(): JSX.Element {
       });
     }
 
-    // Publicaciones de marketing en revisión / publicadas
     for (const c of data.content) {
       if (!c.date || !["review", "published", "approved"].includes(c.status)) continue;
       const day = c.date.slice(0, 10);
@@ -239,13 +241,17 @@ export default function CronologiaScreen(): JSX.Element {
         icon: "sparkles-outline",
         color: "#00b8d4",
         title: c.title,
-        label: c.status === "review" ? "Por aprobar" : c.status === "published" ? "Publicada" : "Aprobada",
+        label:
+          c.status === "review"
+            ? "Por aprobar"
+            : c.status === "published"
+              ? "Publicada"
+              : "Aprobada",
         body: c.caption,
         content: c,
       });
     }
 
-    // Envíos del cliente
     for (const s of data.submissions as PortalSubmission[]) {
       const day = (s.created_at || "").slice(0, 10);
       if (!day) continue;
@@ -274,16 +280,24 @@ export default function CronologiaScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Cronología" />
+      <FloatingTopBar section="Cronología" headerHidden={headerHidden} />
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 14 }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{
+          paddingHorizontal: 14,
+          paddingTop: topPadding + 4,
+          paddingBottom: 118,
+          gap: 14,
+        }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             tintColor={accent}
+            progressViewOffset={topPadding}
           />
         }
       >
@@ -392,7 +406,10 @@ export default function CronologiaScreen(): JSX.Element {
                         </Pressable>
 
                         {ev.body ? (
-                          <Text className="mt-1 text-[13px] leading-[18px] text-muted" numberOfLines={4}>
+                          <Text
+                            className="mt-1 text-[13px] leading-[18px] text-muted"
+                            numberOfLines={4}
+                          >
                             {ev.body}
                           </Text>
                         ) : null}
@@ -403,7 +420,7 @@ export default function CronologiaScreen(): JSX.Element {
 
                         {ev.post ? (
                           <View className="mt-2 flex-row items-center gap-4">
-                            <Pressable
+                            <ScalePressable
                               onPress={() =>
                                 openOverlay({
                                   type: "hilo",
@@ -412,7 +429,8 @@ export default function CronologiaScreen(): JSX.Element {
                                   title: ev.post!.title,
                                 })
                               }
-                              className="flex-row items-center gap-1 active:opacity-75"
+                              scaleTo={0.94}
+                              className="flex-row items-center gap-1"
                             >
                               <Ionicons name="chatbubble-outline" size={13} color={accent} />
                               <Text className="text-[12px] font-semibold text-accent">
@@ -420,33 +438,38 @@ export default function CronologiaScreen(): JSX.Element {
                                   ? `${commentCount} ${commentCount === 1 ? "comentario" : "comentarios"}`
                                   : "Comentar"}
                               </Text>
-                            </Pressable>
+                            </ScalePressable>
 
                             {studio ? (
-                              <Pressable
+                              <ScalePressable
                                 onPress={async () => {
                                   await removePost(ev.post!.id);
-                                  toast.show({ label: "Eliminado de la cronología", variant: "default" });
+                                  toast.show({
+                                    label: "Eliminado de la cronología",
+                                    variant: "default",
+                                  });
                                 }}
-                                className="flex-row items-center gap-1 active:opacity-75"
+                                scaleTo={0.94}
+                                className="flex-row items-center gap-1"
                               >
                                 <Ionicons name="trash-outline" size={13} color={muted} />
                                 <Text className="text-[12px] text-muted">Borrar</Text>
-                              </Pressable>
+                              </ScalePressable>
                             ) : null}
                           </View>
                         ) : null}
 
                         {ev.content ? (
-                          <Pressable
+                          <ScalePressable
                             onPress={() => openOverlay({ type: "pieza", id: ev.content!.id })}
-                            className="mt-2 flex-row items-center gap-1 self-start active:opacity-75"
+                            scaleTo={0.95}
+                            className="mt-2 flex-row items-center gap-1 self-start"
                           >
                             <Text className="text-[12px] font-semibold text-accent">
                               Abrir pieza y aprobar
                             </Text>
                             <Ionicons name="arrow-forward" size={12} color={accent} />
-                          </Pressable>
+                          </ScalePressable>
                         ) : null}
                       </View>
                     </View>

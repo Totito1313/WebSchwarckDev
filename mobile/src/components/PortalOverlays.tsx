@@ -14,6 +14,7 @@ import {
   KpiGrid,
   PillButton,
   PortalLogo,
+  ScalePressable,
   Segment,
   TagPill,
   Tone,
@@ -22,6 +23,7 @@ import type { IoniconName } from "@/components/PortalUI";
 import {
   CHANNEL_META,
   CONTENT_STATUS_META,
+  DOC_STATUS_META,
   DOC_TYPE_META,
   LEAD_STAGE_META,
   POST_KIND_META,
@@ -37,6 +39,11 @@ import {
   formatShortDate,
   todayIso,
 } from "@/lib/format";
+import {
+  CLIENT_WIDGET_CATALOG,
+  SHORTCUT_CATALOG,
+  STUDIO_WIDGET_CATALOG,
+} from "@/lib/home-catalog";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalLead } from "@/lib/types";
 
@@ -940,6 +947,7 @@ function CreateFormHoja({
     createTask,
     createResource,
     saveLead,
+    removeLead,
     createMeeting,
   } = usePortal();
   const { toast } = useToast();
@@ -1045,6 +1053,28 @@ function CreateFormHoja({
       title={titles[kind]}
       footer={
         <>
+          {kind === "lead" && lead?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={async () => {
+                setBusy(true);
+                try {
+                  await removeLead(lead.id);
+                  toast.show({ label: "Lead eliminado", variant: "default" });
+                  closeOverlay();
+                } catch (e) {
+                  toast.show({
+                    label: e instanceof Error ? e.message : "No se pudo borrar",
+                    variant: "danger",
+                  });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
@@ -1277,6 +1307,326 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
   );
 }
 
+function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
+  const { data, closeOverlay, openResourceUrl } = usePortal();
+  const doc = (data?.documents ?? []).find((d) => d.id === id);
+  if (!doc) return null;
+
+  const typeMeta = DOC_TYPE_META[doc.type] || DOC_TYPE_META.invoice;
+  const stMeta =
+    doc.type === "receipt"
+      ? { label: "Recibido", tone: "success" as const }
+      : DOC_STATUS_META[doc.status || "open"] || DOC_STATUS_META.open;
+  const pending = Math.max(0, (doc.total || 0) - (doc.paid || 0));
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow={`${typeMeta.label} ${doc.number || ""}`.trim()}
+      title={doc.title || `${typeMeta.label} ${doc.number || ""}`}
+      subtitle={doc.issue_date ? `Emitido el ${formatShortDate(doc.issue_date)}` : undefined}
+      footer={
+        doc.url ? (
+          <PillButton
+            label="Abrir documento"
+            icon="open-outline"
+            onPress={() => void openResourceUrl(doc.url)}
+          />
+        ) : (
+          <PillButton label="Cerrar" variant="secondary" onPress={closeOverlay} />
+        )
+      }
+    >
+      <Tone label={stMeta.label} tone={stMeta.tone} />
+      <KpiGrid
+        items={[
+          { label: "Total", value: formatMoney(doc.total, doc.currency || "USD") },
+          {
+            label: "Pagado",
+            value: formatMoney(doc.paid, doc.currency || "USD"),
+            tone: (doc.paid || 0) > 0 ? "success" : "default",
+          },
+          {
+            label: "Pendiente",
+            value: formatMoney(pending, doc.currency || "USD"),
+            tone: pending > 0 ? "warning" : "success",
+          },
+          {
+            label: "Vencimiento",
+            value: doc.due_date ? formatShortDate(doc.due_date) : "Sin fecha",
+          },
+        ]}
+      />
+    </Hoja>
+  );
+}
+
+function MetricasHoja(): JSX.Element {
+  const { data, closeOverlay, upsertMetrics } = usePortal();
+  const { toast } = useToast();
+  const latest = (data?.metrics ?? []).find((m) => m.channel === "total");
+
+  const [month, setMonth] = useState(latest?.month.slice(0, 7) || todayIso().slice(0, 7));
+  const [reach, setReach] = useState(String(latest?.reach ?? ""));
+  const [engagement, setEngagement] = useState(String(latest?.engagement ?? ""));
+  const [followers, setFollowers] = useState(String(latest?.followers ?? ""));
+  const [leads, setLeads] = useState(String(latest?.leads ?? ""));
+  const [sales, setSales] = useState(String(latest?.sales ?? ""));
+  const [spend, setSpend] = useState(String(latest?.spend ?? ""));
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow="Rendimiento mensual"
+      title="Subir cifras del mes"
+      subtitle="Se reflejan al instante en las gráficas y KPIs."
+      footer={
+        <>
+          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton
+            label={busy ? "Guardando…" : "Guardar cifras"}
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              try {
+                await upsertMetrics({
+                  month,
+                  reach: Number(reach) || 0,
+                  impressions: Math.round((Number(reach) || 0) * 2.1),
+                  engagement: Number(engagement) || 0,
+                  followers: Number(followers) || 0,
+                  leads: Number(leads) || 0,
+                  sales: Number(sales) || 0,
+                  spend: Number(spend) || 0,
+                });
+                toast.show({ label: "Cifras del mes guardadas", variant: "success" });
+                closeOverlay();
+              } catch (e) {
+                toast.show({ label: e instanceof Error ? e.message : "Error", variant: "danger" });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        </>
+      }
+    >
+      <FieldBox label="Mes (AAAA-MM)" value={month} onChangeText={setMonth} placeholder="2026-11" />
+      <View className="flex-row gap-2.5">
+        <View className="flex-1">
+          <FieldBox label="Alcance" value={reach} onChangeText={setReach} keyboardType="numeric" />
+        </View>
+        <View className="flex-1">
+          <FieldBox
+            label="Interacciones"
+            value={engagement}
+            onChangeText={setEngagement}
+            keyboardType="numeric"
+          />
+        </View>
+      </View>
+      <View className="flex-row gap-2.5">
+        <View className="flex-1">
+          <FieldBox
+            label="Seguidores"
+            value={followers}
+            onChangeText={setFollowers}
+            keyboardType="numeric"
+          />
+        </View>
+        <View className="flex-1">
+          <FieldBox label="Leads" value={leads} onChangeText={setLeads} keyboardType="numeric" />
+        </View>
+      </View>
+      <View className="flex-row gap-2.5">
+        <View className="flex-1">
+          <FieldBox label="Ventas (USD)" value={sales} onChangeText={setSales} keyboardType="numeric" />
+        </View>
+        <View className="flex-1">
+          <FieldBox
+            label="Inversión (USD)"
+            value={spend}
+            onChangeText={setSpend}
+            keyboardType="numeric"
+          />
+        </View>
+      </View>
+    </Hoja>
+  );
+}
+
+function PersonalizarInicioHoja(): JSX.Element {
+  const {
+    studio,
+    homeWidgets,
+    homeShortcuts,
+    setHomeWidgets,
+    setHomeShortcuts,
+    resetHomeConfig,
+    closeOverlay,
+  } = usePortal();
+  const { toast } = useToast();
+  const fg = useThemeColor("foreground");
+  const accent = useThemeColor("accent");
+
+  const catalog = studio ? STUDIO_WIDGET_CATALOG : CLIENT_WIDGET_CATALOG;
+  const activeSet = new Set(homeWidgets);
+  const activeDefs = homeWidgets
+    .map((id) => catalog.find((w) => w.id === id))
+    .filter((x): x is (typeof catalog)[number] => Boolean(x));
+  const inactiveDefs = catalog.filter((w) => !activeSet.has(w.id));
+
+  function moveWidget(index: number, delta: -1 | 1): void {
+    const target = index + delta;
+    if (target < 0 || target >= homeWidgets.length) return;
+    const next = [...homeWidgets];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    void setHomeWidgets(next);
+  }
+
+  function removeWidget(id: string): void {
+    if (homeWidgets.length <= 1) {
+      toast.show({ label: "Deja al menos un widget en Inicio.", variant: "warning" });
+      return;
+    }
+    void setHomeWidgets(homeWidgets.filter((x) => x !== id));
+  }
+
+  function addWidget(id: string): void {
+    if (activeSet.has(id)) return;
+    void setHomeWidgets([...homeWidgets, id]);
+  }
+
+  function toggleShortcut(id: string): void {
+    const exists = homeShortcuts.includes(id);
+    const next = exists ? homeShortcuts.filter((x) => x !== id) : [...homeShortcuts, id];
+    void setHomeShortcuts(next);
+  }
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow="Inicio a medida"
+      title="Personalizar Inicio"
+      subtitle="Activa, oculta o reordena los widgets y gestiona tus accesos directos."
+      footer={
+        <>
+          <PillButton
+            label="Restaurar"
+            icon="refresh-outline"
+            variant="secondary"
+            onPress={async () => {
+              await resetHomeConfig();
+              toast.show({ label: "Inicio restaurado", variant: "success" });
+            }}
+          />
+          <PillButton label="Listo" icon="checkmark" onPress={closeOverlay} />
+        </>
+      }
+    >
+      <View className="gap-2">
+        <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+          Accesos directos ({homeShortcuts.length})
+        </Text>
+        <Text className="text-[12px] text-muted">
+          Toca para añadir o quitar atajos rápidos en Inicio (Reuniones, Recursos, Informe, Proyecto…).
+        </Text>
+        <View className="flex-row flex-wrap gap-1.5 pt-1">
+          {SHORTCUT_CATALOG.map((s) => (
+            <TagPill
+              key={s.id}
+              label={s.label}
+              active={homeShortcuts.includes(s.id)}
+              onPress={() => toggleShortcut(s.id)}
+            />
+          ))}
+        </View>
+      </View>
+
+      <View className="gap-2 pt-2">
+        <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+          Widgets activos ({activeDefs.length})
+        </Text>
+        {activeDefs.map((w, idx) => (
+          <View
+            key={w.id}
+            className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary p-2.5"
+          >
+            <Bubble icon={w.icon} color={w.color} size={34} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                {w.title}
+              </Text>
+              <Text className="text-[11px] text-muted" numberOfLines={1}>
+                {w.description}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-1">
+              <ScalePressable
+                disabled={idx === 0}
+                onPress={() => moveWidget(idx, -1)}
+                scaleTo={0.86}
+                className={`h-8 w-8 items-center justify-center rounded-full bg-surface ${
+                  idx === 0 ? "opacity-30" : ""
+                }`}
+              >
+                <Ionicons name="arrow-up" size={14} color={fg} />
+              </ScalePressable>
+              <ScalePressable
+                disabled={idx === activeDefs.length - 1}
+                onPress={() => moveWidget(idx, 1)}
+                scaleTo={0.86}
+                className={`h-8 w-8 items-center justify-center rounded-full bg-surface ${
+                  idx === activeDefs.length - 1 ? "opacity-30" : ""
+                }`}
+              >
+                <Ionicons name="arrow-down" size={14} color={fg} />
+              </ScalePressable>
+              <ScalePressable
+                onPress={() => removeWidget(w.id)}
+                scaleTo={0.86}
+                className="h-8 w-8 items-center justify-center rounded-full bg-danger/15"
+              >
+                <Ionicons name="close" size={15} color="#ff3b30" />
+              </ScalePressable>
+            </View>
+          </View>
+        ))}
+      </View>
+
+      {inactiveDefs.length > 0 ? (
+        <View className="gap-2 pt-2">
+          <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+            Widgets ocultos (toca para añadir)
+          </Text>
+          {inactiveDefs.map((w) => (
+            <ScalePressable
+              key={w.id}
+              onPress={() => addWidget(w.id)}
+              scaleTo={0.97}
+              className="flex-row items-center gap-2.5 rounded-2xl border border-dashed border-border bg-background p-2.5"
+            >
+              <Bubble icon={w.icon} color={w.color} size={34} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[13.5px] font-semibold text-foreground">{w.title}</Text>
+                <Text className="text-[11px] text-muted" numberOfLines={1}>
+                  {w.description}
+                </Text>
+              </View>
+              <Ionicons name="add-circle" size={22} color={accent} />
+            </ScalePressable>
+          ))}
+        </View>
+      ) : null}
+    </Hoja>
+  );
+}
+
 export function PortalOverlays(): JSX.Element | null {
   const router = useRouter();
   const { theme } = useUniwind();
@@ -1319,6 +1669,9 @@ export function PortalOverlays(): JSX.Element | null {
     );
   }
   if (overlay.type === "valorar") return <ValorarHoja preset={overlay.preset} />;
+  if (overlay.type === "documento") return <DocumentoHoja id={overlay.id} />;
+  if (overlay.type === "personalizar-inicio") return <PersonalizarInicioHoja />;
+  if (overlay.type === "metricas") return <MetricasHoja />;
 
   if (overlay.type === "portales" || overlay.type === "todos") {
     return (

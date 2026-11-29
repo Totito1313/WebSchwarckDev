@@ -284,6 +284,9 @@ export type ActiveOverlay =
   | { type: "reuniones" }
   | { type: "informe" }
   | { type: "valorar"; preset?: number }
+  | { type: "documento"; id: string }
+  | { type: "personalizar-inicio" }
+  | { type: "metricas" }
   | { type: "crear-menu" }
   | {
       type: "crear";

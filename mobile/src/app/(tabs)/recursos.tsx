@@ -4,12 +4,13 @@ import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 
-import { FloatingTopBar } from "@/components/PortalChrome";
+import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   EmptyCard,
   PageHeader,
   PillButton,
+  ScalePressable,
   TagPill,
   Tone,
   Widget,
@@ -43,6 +44,7 @@ function docIcon(type?: string): IoniconName {
 }
 
 export default function RecursosScreen(): JSX.Element {
+  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
   const { data, refreshing, refresh, studio, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
@@ -81,9 +83,9 @@ export default function RecursosScreen(): JSX.Element {
     .filter((d) => d.type === "invoice" && ["open", "partial", "viewed"].includes(d.status || ""))
     .reduce((s, d) => s + Math.max(0, (d.total || 0) - (d.paid || 0)), 0);
 
-  async function handleOpen(url?: string | null, storagePath?: string | null): Promise<void> {
+  async function handleOpenResource(url?: string | null, storagePath?: string | null): Promise<void> {
     if (!url && !storagePath) {
-      toast.show({ label: "Este documento no tiene enlace público todavía.", variant: "default" });
+      toast.show({ label: "Este recurso no tiene enlace adjunto.", variant: "default" });
       return;
     }
     try {
@@ -98,16 +100,24 @@ export default function RecursosScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <FloatingTopBar section="Recursos" />
+      <FloatingTopBar section="Recursos" headerHidden={headerHidden} />
 
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 16 }}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={{
+          paddingHorizontal: 14,
+          paddingTop: topPadding + 4,
+          paddingBottom: 118,
+          gap: 16,
+        }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             tintColor={accent}
+            progressViewOffset={topPadding}
           />
         }
       >
@@ -115,14 +125,13 @@ export default function RecursosScreen(): JSX.Element {
           title="Recursos"
           description="Guías, manuales, fotos, vídeos, enlaces y tus documentos."
           actions={
-            studio ? (
-              <PillButton
-                label="Añadir"
-                icon="add"
-                size="sm"
-                onPress={() => openOverlay({ type: "crear", kind: "resource" })}
-              />
-            ) : undefined
+            <PillButton
+              label={studio ? "Añadir" : "Subir"}
+              icon="add"
+              size="sm"
+              variant={studio ? "primary" : "secondary"}
+              onPress={() => openOverlay({ type: "crear", kind: "resource" })}
+            />
           }
         />
 
@@ -140,10 +149,11 @@ export default function RecursosScreen(): JSX.Element {
                     ? { label: "Recibido", tone: "success" as const }
                     : DOC_STATUS_META[d.status || "open"] || DOC_STATUS_META.open;
                 return (
-                  <Pressable
+                  <ScalePressable
                     key={d.id}
-                    onPress={() => void handleOpen(d.url)}
-                    className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                    onPress={() => openOverlay({ type: "documento", id: d.id })}
+                    scaleTo={0.98}
+                    className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
                   >
                     <Bubble icon={docIcon(d.type)} color={typeMeta.color} size={40} />
                     <View className="min-w-0 flex-1 gap-1">
@@ -164,7 +174,7 @@ export default function RecursosScreen(): JSX.Element {
                       </Text>
                       <Tone label={stMeta.label} tone={stMeta.tone} />
                     </View>
-                  </Pressable>
+                  </ScalePressable>
                 );
               })}
             </View>
@@ -226,10 +236,11 @@ export default function RecursosScreen(): JSX.Element {
               const meta = RESOURCE_KIND_META[r.kind || "link"] || RESOURCE_KIND_META.file;
               const host = hostOf(r.url);
               return (
-                <Pressable
+                <ScalePressable
                   key={r.id}
-                  onPress={() => void handleOpen(r.url, r.storage_path)}
-                  className="overflow-hidden rounded-[24px] border border-border bg-surface active:opacity-85"
+                  onPress={() => void handleOpenResource(r.url, r.storage_path)}
+                  scaleTo={0.98}
+                  className="overflow-hidden rounded-[24px] border border-border bg-surface"
                 >
                   <View
                     style={{ backgroundColor: hexWithAlpha(meta.color, 0.14) }}
@@ -247,14 +258,21 @@ export default function RecursosScreen(): JSX.Element {
                       {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
                     </Text>
                     {r.description ? (
-                      <Text className="mt-0.5 text-[13px] leading-[18px] text-muted" numberOfLines={2}>
+                      <Text
+                        className="mt-0.5 text-[13px] leading-[18px] text-muted"
+                        numberOfLines={2}
+                      >
                         {r.description}
                       </Text>
                     ) : null}
                     {r.url || r.storage_path ? (
                       <View className="mt-2 flex-row items-center gap-1">
                         <Text className="text-[13px] font-semibold text-accent">
-                          {r.storage_path ? "Descargar archivo" : host ? `Abrir en ${host}` : "Abrir enlace"}
+                          {r.storage_path
+                            ? "Descargar archivo"
+                            : host
+                              ? `Abrir en ${host}`
+                              : "Abrir enlace"}
                         </Text>
                         <Ionicons
                           name={r.storage_path ? "download-outline" : "open-outline"}
@@ -264,7 +282,7 @@ export default function RecursosScreen(): JSX.Element {
                       </View>
                     ) : null}
                   </View>
-                </Pressable>
+                </ScalePressable>
               );
             })}
           </View>

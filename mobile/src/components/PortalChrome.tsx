@@ -1,10 +1,21 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Text, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import type { SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useUniwind } from "uniwind";
 
-import { PortalLogo, hexWithAlpha } from "@/components/PortalUI";
+import { PortalLogo, SPRING_SNAPPY, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import { usePortal } from "@/lib/portal-store";
 
@@ -21,9 +32,46 @@ const TAB_ITEMS: {
   { name: "peticiones", label: "Peticiones", icon: "file-tray-outline", iconActive: "file-tray" },
 ];
 
-/** Cabecera flotante en cápsula idéntica a /cliente-nuevo/. */
-export function FloatingTopBar({ section }: { section: string }): JSX.Element {
+/** Hook de visibilidad al hacer scroll: oculta la barra flotante al bajar y la devuelve al subir. */
+export function useHideOnScroll(): {
+  headerHidden: SharedValue<number>;
+  onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  topPadding: number;
+} {
   const insets = useSafeAreaInsets();
+  const headerHidden = useSharedValue(0);
+  const lastY = useRef(0);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    const dy = y - lastY.current;
+    if (y < 44) {
+      if (headerHidden.value !== 0) headerHidden.value = 0;
+    } else if (dy > 7) {
+      if (headerHidden.value !== 1) headerHidden.value = 1;
+    } else if (dy < -7) {
+      if (headerHidden.value !== 0) headerHidden.value = 0;
+    }
+    lastY.current = y;
+  };
+
+  return {
+    headerHidden,
+    onScroll,
+    topPadding: insets.top + 68,
+  };
+}
+
+/** Cabecera verdaderamente flotante sobre el contenido, con animación hide-on-scroll. */
+export function FloatingTopBar({
+  section,
+  headerHidden,
+}: {
+  section: string;
+  headerHidden?: SharedValue<number>;
+}): JSX.Element {
+  const insets = useSafeAreaInsets();
+  const { theme } = useUniwind();
   const {
     activeEntry,
     portals,
@@ -38,27 +86,58 @@ export function FloatingTopBar({ section }: { section: string }): JSX.Element {
   const accent = useThemeColor("accent");
   const canSwitch = portals.length > 1;
   const userLetter = (userName || "U").trim().slice(0, 1).toUpperCase();
+  const fallbackHidden = useSharedValue(0);
+  const hiddenVal = headerHidden ?? fallbackHidden;
+
+  const animatedBarStyle = useAnimatedStyle(() => {
+    const isHidden = hiddenVal.value > 0.5;
+    return {
+      transform: [
+        {
+          translateY: isHidden
+            ? withTiming(-130, { duration: 240, easing: Easing.out(Easing.cubic) })
+            : withSpring(0, { damping: 22, stiffness: 280 }),
+        },
+      ],
+      opacity: isHidden ? withTiming(0, { duration: 180 }) : withTiming(1, { duration: 180 }),
+    };
+  });
+
+  const glassBg = theme === "dark" ? "rgba(23, 23, 26, 0.92)" : "rgba(255, 255, 255, 0.94)";
 
   return (
-    <View
-      style={{ paddingTop: insets.top + 8 }}
-      className="z-20 bg-background px-3 pb-2"
+    <Animated.View
+      pointerEvents="box-none"
+      style={[
+        animatedBarStyle,
+        {
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          paddingTop: insets.top + 8,
+          paddingHorizontal: 12,
+          zIndex: 30,
+        },
+      ]}
     >
       <View
         style={{
+          backgroundColor: glassBg,
           shadowColor: "#000",
-          shadowOpacity: 0.22,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 4 },
-          elevation: 6,
+          shadowOpacity: theme === "dark" ? 0.45 : 0.14,
+          shadowRadius: 16,
+          shadowOffset: { width: 0, height: 6 },
+          elevation: 8,
         }}
-        className="flex-row items-center gap-1 rounded-full border border-border bg-surface p-1.5"
+        className="flex-row items-center gap-1 rounded-full border border-border p-1.5"
       >
-        <Pressable
+        <ScalePressable
           onPress={() => {
             if (canSwitch) openOverlay({ type: "portales" });
           }}
-          className="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-full py-0.5 pl-0.5 pr-2 active:opacity-80"
+          scaleTo={0.97}
+          className="min-w-0 flex-1 flex-row items-center gap-2.5 rounded-full py-0.5 pl-0.5 pr-2"
         >
           <PortalLogo client={activeEntry?.client} size={34} />
           <View className="min-w-0 flex-1">
@@ -74,30 +153,33 @@ export function FloatingTopBar({ section }: { section: string }): JSX.Element {
             </Text>
           </View>
           {canSwitch ? <Ionicons name="chevron-down" size={14} color={muted} /> : null}
-        </Pressable>
+        </ScalePressable>
 
-        <Pressable
+        <ScalePressable
           onPress={() => openOverlay({ type: "buscar" })}
+          scaleTo={0.88}
           accessibilityLabel="Buscar"
-          className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-secondary"
+          className="h-9 w-9 items-center justify-center rounded-full"
         >
           <Ionicons name="search-outline" size={19} color={muted} />
-        </Pressable>
+        </ScalePressable>
 
         {studio && portals.length > 1 ? (
-          <Pressable
+          <ScalePressable
             onPress={() => openOverlay({ type: "todos" })}
+            scaleTo={0.88}
             accessibilityLabel="Hoy en todos"
-            className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-secondary"
+            className="h-9 w-9 items-center justify-center rounded-full"
           >
             <Ionicons name="sunny-outline" size={19} color={muted} />
-          </Pressable>
+          </ScalePressable>
         ) : null}
 
-        <Pressable
+        <ScalePressable
           onPress={() => openOverlay({ type: studio ? "revisar" : "novedades" })}
+          scaleTo={0.88}
           accessibilityLabel={studio ? "Para revisar" : "Novedades"}
-          className="relative h-9 w-9 items-center justify-center rounded-full active:bg-surface-secondary"
+          className="relative h-9 w-9 items-center justify-center rounded-full"
         >
           <Ionicons name="notifications-outline" size={19} color={muted} />
           {unreadCount > 0 ? (
@@ -107,26 +189,25 @@ export function FloatingTopBar({ section }: { section: string }): JSX.Element {
               </Text>
             </View>
           ) : null}
-        </Pressable>
+        </ScalePressable>
 
-        <Pressable
+        <ScalePressable
           onPress={() => openOverlay({ type: "cuenta" })}
+          scaleTo={0.88}
           accessibilityLabel="Tu cuenta y ajustes"
           style={{ backgroundColor: hexWithAlpha(accent, 0.18) }}
-          className="h-8 w-8 items-center justify-center rounded-full active:opacity-80"
+          className="h-8 w-8 items-center justify-center rounded-full"
         >
           <Text style={{ color: accent }} className="text-[13px] font-bold">
             {userLetter}
           </Text>
-        </Pressable>
+        </ScalePressable>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
-/** Dock inferior flotante idéntico al de /cliente-nuevo/:
- *  cápsula con pestaña activa en píldora sólida (blanca en oscuro / negra en claro)
- *  + botón circular cian de Enviar (cliente) o + Crear (estudio). */
+/** Dock inferior flotante con píldora activa deslizante (Reanimated spring) + botón cian. */
 export function FloatingBottomDock({
   state,
   navigateToTab,
@@ -135,11 +216,33 @@ export function FloatingBottomDock({
   navigateToTab: (routeKey: string) => void;
 }): JSX.Element {
   const insets = useSafeAreaInsets();
+  const { theme } = useUniwind();
   const { data, studio, unreadCount, openOverlay } = usePortal();
 
   const bg = useThemeColor("background");
   const muted = useThemeColor("muted");
   const accentFg = useThemeColor("accent-foreground");
+
+  const [pillWidth, setPillWidth] = useState(0);
+  const activeRouteName = state.routes[state.index]?.name ?? "index";
+  const activeTabIdx = Math.max(
+    0,
+    TAB_ITEMS.findIndex((t) => t.name === activeRouteName),
+  );
+
+  const indicatorX = useSharedValue(0);
+  const tabSlotW = pillWidth > 0 ? (pillWidth - 8) / TAB_ITEMS.length : 0;
+
+  useEffect(() => {
+    if (tabSlotW <= 0) return;
+    indicatorX.value = withSpring(activeTabIdx * tabSlotW, SPRING_SNAPPY);
+  }, [activeTabIdx, tabSlotW, indicatorX]);
+
+  const indicatorStyle = useAnimatedStyle(() => ({
+    width: tabSlotW,
+    transform: [{ translateX: indicatorX.value }],
+    opacity: tabSlotW > 0 ? 1 : 0,
+  }));
 
   const pendingReview = (data?.content ?? []).filter(
     (c) => c.status === "review" && !c.client_verdict,
@@ -152,6 +255,8 @@ export function FloatingBottomDock({
     peticiones: pendingTasks,
   };
 
+  const glassBg = theme === "dark" ? "rgba(23, 23, 26, 0.94)" : "rgba(255, 255, 255, 0.95)";
+
   return (
     <View
       pointerEvents="box-none"
@@ -160,42 +265,57 @@ export function FloatingBottomDock({
         left: 0,
         right: 0,
         bottom: 0,
-        paddingBottom: Math.max(10, insets.bottom + 6),
-        paddingHorizontal: 10,
+        paddingBottom: Math.max(22, insets.bottom + 14),
+        paddingHorizontal: 12,
       }}
-      className="flex-row items-center justify-center gap-2"
+      className="flex-row items-center justify-center gap-2.5"
     >
       <View
+        onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
         style={{
+          backgroundColor: glassBg,
           shadowColor: "#000",
-          shadowOpacity: 0.3,
-          shadowRadius: 14,
-          shadowOffset: { width: 0, height: 6 },
-          elevation: 10,
+          shadowOpacity: theme === "dark" ? 0.5 : 0.16,
+          shadowRadius: 18,
+          shadowOffset: { width: 0, height: 8 },
+          elevation: 12,
         }}
-        className="flex-1 flex-row items-center rounded-full border border-border bg-surface p-1"
+        className="relative flex-1 flex-row items-center rounded-full border border-border p-1"
       >
-        {TAB_ITEMS.map((item) => {
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            indicatorStyle,
+            {
+              position: "absolute",
+              top: 4,
+              bottom: 4,
+              left: 4,
+            },
+          ]}
+          className="rounded-full bg-foreground"
+        />
+
+        {TAB_ITEMS.map((item, idx) => {
           const routeIdx = state.routes.findIndex((r) => r.name === item.name);
           const route = routeIdx >= 0 ? state.routes[routeIdx] : null;
-          const isFocused = routeIdx === state.index;
+          const isFocused = idx === activeTabIdx;
           const badge = badges[item.name] || 0;
 
           return (
-            <Pressable
+            <ScalePressable
               key={item.name}
+              scaleTo={0.9}
               onPress={() => {
                 if (route && !isFocused) {
                   navigateToTab(route.key);
                 }
               }}
-              className={`relative flex-1 items-center justify-center gap-0.5 rounded-full py-1.5 ${
-                isFocused ? "bg-foreground" : ""
-              }`}
+              className="relative z-10 flex-1 items-center justify-center gap-0.5 rounded-full py-2"
             >
               <Ionicons
                 name={isFocused ? item.iconActive : item.icon}
-                size={18}
+                size={isFocused ? 19 : 18}
                 color={isFocused ? bg : muted}
               />
               <Text
@@ -206,33 +326,34 @@ export function FloatingBottomDock({
                 {item.label}
               </Text>
               {badge > 0 && !isFocused ? (
-                <View className="absolute right-[10%] top-0.5 min-w-[15px] items-center justify-center rounded-full bg-danger px-1">
+                <View className="absolute right-[10%] top-1 min-w-[15px] items-center justify-center rounded-full bg-danger px-1">
                   <Text className="text-[8.5px] font-bold leading-[13px] text-white">
                     {badge > 9 ? "9+" : badge}
                   </Text>
                 </View>
               ) : null}
-            </Pressable>
+            </ScalePressable>
           );
         })}
       </View>
 
-      <Pressable
+      <ScalePressable
         onPress={() =>
           openOverlay(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null })
         }
+        scaleTo={0.9}
         accessibilityLabel={studio ? "Crear en el portal" : "Enviar a Schwarck"}
         style={{
           shadowColor: "#000",
-          shadowOpacity: 0.3,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 5 },
-          elevation: 10,
+          shadowOpacity: 0.35,
+          shadowRadius: 14,
+          shadowOffset: { width: 0, height: 6 },
+          elevation: 12,
         }}
-        className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent active:scale-95"
+        className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent"
       >
         <Ionicons name={studio ? "add" : "paper-plane-outline"} size={22} color={accentFg} />
-      </Pressable>
+      </ScalePressable>
     </View>
   );
 }
