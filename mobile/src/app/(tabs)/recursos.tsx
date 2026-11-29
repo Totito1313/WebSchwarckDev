@@ -2,15 +2,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
   Bubble,
   EmptyCard,
+  OfflineBanner,
   PageHeader,
   PillButton,
   ScalePressable,
+  SearchBar,
   TagPill,
   Tone,
   Widget,
@@ -45,14 +47,14 @@ function docIcon(type?: string): IoniconName {
 
 export default function RecursosScreen(): JSX.Element {
   const { headerHidden, onScroll, topPadding } = useHideOnScroll();
-  const { data, refreshing, refresh, studio, openOverlay, openResourceUrl } = usePortal();
+  const { data, refreshing, offline, refresh, studio, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
-  const fg = useThemeColor("foreground");
   const muted = useThemeColor("muted");
 
   const [query, setQuery] = useState("");
   const [selectedCat, setSelectedCat] = useState("todas");
+  const [selectedKind, setSelectedKind] = useState("todos");
 
   const allResources = useMemo(() => data?.resources ?? [], [data?.resources]);
   const categories = useMemo(() => {
@@ -62,15 +64,24 @@ export default function RecursosScreen(): JSX.Element {
     }
     return Array.from(set);
   }, [allResources]);
+  const kinds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allResources) {
+      set.add(r.kind || "link");
+    }
+    return Array.from(set);
+  }, [allResources]);
 
   const filteredResources = useMemo(() => {
     const q = foldText(query.trim());
     return allResources.filter((r) => {
       if (selectedCat !== "todas" && r.category !== selectedCat) return false;
+      if (selectedKind !== "todos" && (r.kind || "link") !== selectedKind) return false;
       if (!q) return true;
       return foldText(`${r.title} ${r.description || ""} ${r.category || ""}`).includes(q);
     });
-  }, [allResources, query, selectedCat]);
+  }, [allResources, query, selectedCat, selectedKind]);
+  const hasFilters = Boolean(query.trim()) || selectedCat !== "todas" || selectedKind !== "todos";
 
   const docs = useMemo(
     () =>
@@ -135,6 +146,8 @@ export default function RecursosScreen(): JSX.Element {
           }
         />
 
+        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
         {docs.length > 0 ? (
           <Widget
             title="Facturas y documentos"
@@ -181,40 +194,51 @@ export default function RecursosScreen(): JSX.Element {
           </Widget>
         ) : null}
 
-        <View className="gap-3">
-          <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5">
-            <Ionicons name="search-outline" size={18} color={muted} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Buscar un recurso…"
-              placeholderTextColor={muted}
-              style={{ color: fg }}
-              className="flex-1 text-[14px]"
-            />
-            {query ? (
-              <Pressable onPress={() => setQuery("")}>
-                <Ionicons name="close-circle" size={18} color={muted} />
-              </Pressable>
-            ) : null}
-          </View>
+        <View className="gap-2.5">
+          <SearchBar
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Buscar recurso, guía o categoría…"
+          />
 
           {categories.length > 0 ? (
-            <View className="flex-row flex-wrap gap-2">
-              <TagPill
-                label={`Todas · ${allResources.length}`}
-                active={selectedCat === "todas"}
-                onPress={() => setSelectedCat("todas")}
-              />
-              {categories.map((cat) => (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-1.5">
                 <TagPill
-                  key={cat}
-                  label={`${cat} · ${allResources.filter((r) => r.category === cat).length}`}
-                  active={selectedCat === cat}
-                  onPress={() => setSelectedCat(cat)}
+                  label={`Todas · ${allResources.length}`}
+                  active={selectedCat === "todas"}
+                  onPress={() => setSelectedCat("todas")}
                 />
-              ))}
-            </View>
+                {categories.map((cat) => (
+                  <TagPill
+                    key={cat}
+                    label={`${cat} · ${allResources.filter((r) => r.category === cat).length}`}
+                    active={selectedCat === cat}
+                    onPress={() => setSelectedCat(cat)}
+                  />
+                ))}
+              </View>
+            </ScrollView>
+          ) : null}
+
+          {kinds.length > 1 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-1.5">
+                <TagPill
+                  label="Todos los tipos"
+                  active={selectedKind === "todos"}
+                  onPress={() => setSelectedKind("todos")}
+                />
+                {kinds.map((k) => (
+                  <TagPill
+                    key={k}
+                    label={RESOURCE_KIND_META[k]?.label || k}
+                    active={selectedKind === k}
+                    onPress={() => setSelectedKind(k)}
+                  />
+                ))}
+              </View>
+            </ScrollView>
           ) : null}
         </View>
 
@@ -225,64 +249,111 @@ export default function RecursosScreen(): JSX.Element {
               title={allResources.length ? "Nada coincide" : "Todavía no hay recursos"}
               description={
                 allResources.length
-                  ? "Prueba con otra palabra o categoría."
+                  ? "Prueba con otra palabra, tipo o categoría."
                   : "Lo que el estudio comparta contigo aparecerá aquí."
+              }
+              action={
+                hasFilters ? (
+                  <PillButton
+                    label="Limpiar filtros"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => {
+                      setQuery("");
+                      setSelectedCat("todas");
+                      setSelectedKind("todos");
+                    }}
+                  />
+                ) : undefined
               }
             />
           </Widget>
         ) : (
-          <View className="gap-3">
+          <View className="gap-2.5">
             {filteredResources.map((r) => {
               const meta = RESOURCE_KIND_META[r.kind || "link"] || RESOURCE_KIND_META.file;
               const host = hostOf(r.url);
               return (
-                <ScalePressable
+                <View
                   key={r.id}
-                  onPress={() => void handleOpenResource(r.url, r.storage_path)}
-                  scaleTo={0.98}
-                  className="overflow-hidden rounded-[24px] border border-border bg-surface"
+                  className="rounded-[22px] border border-border bg-surface p-3.5"
                 >
-                  <View
-                    style={{ backgroundColor: hexWithAlpha(meta.color, 0.14) }}
-                    className="relative h-24 items-center justify-center"
+                  <ScalePressable
+                    onPress={() => void handleOpenResource(r.url, r.storage_path)}
+                    scaleTo={0.98}
+                    className="flex-row items-start gap-3"
                   >
-                    <Bubble icon={resourceIcon(r.kind)} color={meta.color} size={46} />
-                    <View className="absolute left-2.5 top-2.5 rounded-full bg-surface/90 px-2.5 py-0.5">
-                      <Text className="text-[11px] font-semibold text-foreground">{meta.label}</Text>
+                    <View
+                      style={{ backgroundColor: hexWithAlpha(meta.color, 0.15) }}
+                      className="h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                    >
+                      <Ionicons name={resourceIcon(r.kind)} size={22} color={meta.color} />
                     </View>
-                  </View>
 
-                  <View className="gap-1 p-4">
-                    <Text className="text-[15px] font-semibold text-foreground">{r.title}</Text>
-                    <Text className="text-[11.5px] text-muted">
-                      {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
-                    </Text>
-                    {r.description ? (
-                      <Text
-                        className="mt-0.5 text-[13px] leading-[18px] text-muted"
-                        numberOfLines={2}
-                      >
-                        {r.description}
-                      </Text>
-                    ) : null}
-                    {r.url || r.storage_path ? (
-                      <View className="mt-2 flex-row items-center gap-1">
-                        <Text className="text-[13px] font-semibold text-accent">
-                          {r.storage_path
-                            ? "Descargar archivo"
-                            : host
-                              ? `Abrir en ${host}`
-                              : "Abrir enlace"}
+                    <View className="min-w-0 flex-1 gap-1">
+                      <View className="flex-row items-start justify-between gap-2">
+                        <Text
+                          className="min-w-0 flex-1 text-[14.5px] font-semibold leading-[19px] text-foreground"
+                          numberOfLines={2}
+                        >
+                          {r.title}
                         </Text>
-                        <Ionicons
-                          name={r.storage_path ? "download-outline" : "open-outline"}
-                          size={14}
-                          color={accent}
-                        />
+                        <View className="rounded-full bg-surface-secondary px-2 py-0.5">
+                          <Text className="text-[10.5px] font-semibold text-muted">
+                            {meta.label}
+                          </Text>
+                        </View>
                       </View>
-                    ) : null}
-                  </View>
-                </ScalePressable>
+
+                      <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                        {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
+                      </Text>
+
+                      {r.description ? (
+                        <Text
+                          className="mt-0.5 text-[12.5px] leading-[18px] text-muted"
+                          numberOfLines={2}
+                        >
+                          {r.description}
+                        </Text>
+                      ) : null}
+
+                      <View className="mt-1.5 flex-row items-center justify-between gap-2">
+                        {r.url || r.storage_path ? (
+                          <View className="flex-row items-center gap-1">
+                            <Text className="text-[12.5px] font-semibold text-accent">
+                              {r.storage_path
+                                ? "Descargar archivo"
+                                : host
+                                  ? `Abrir en ${host}`
+                                  : "Abrir enlace"}
+                            </Text>
+                            <Ionicons
+                              name={r.storage_path ? "download-outline" : "open-outline"}
+                              size={13}
+                              color={accent}
+                            />
+                          </View>
+                        ) : (
+                          <View />
+                        )}
+
+                        {studio ? (
+                          <ScalePressable
+                            onPress={() =>
+                              openOverlay({ type: "crear", kind: "resource", resource: r })
+                            }
+                            scaleTo={0.95}
+                            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+                          >
+                            <Ionicons name="create-outline" size={12} color={muted} />
+                            <Text className="text-[11px] font-semibold text-muted">Editar</Text>
+                          </ScalePressable>
+                        ) : null}
+                      </View>
+                    </View>
+                  </ScalePressable>
+                </View>
               );
             })}
           </View>

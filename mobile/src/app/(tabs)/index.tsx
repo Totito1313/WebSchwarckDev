@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { Spinner, useThemeColor } from "heroui-native";
+import { useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
@@ -9,8 +9,10 @@ import {
   Bubble,
   EmptyCard,
   KpiGrid,
+  OfflineBanner,
   PageHeader,
   PillButton,
+  PortalSkeleton,
   ProgressRing,
   ScalePressable,
   Tone,
@@ -45,6 +47,7 @@ export default function InicioScreen(): JSX.Element {
     data,
     loadingData,
     refreshing,
+    offline,
     refresh,
     studio,
     portals,
@@ -79,6 +82,8 @@ export default function InicioScreen(): JSX.Element {
     ["open", "sent", "viewed", "partial", "overdue"].includes(d.status || ""),
   );
   const nextMeeting = (data?.meetings ?? []).find((m) => m.status === "confirmed");
+  const requestedMeeting = (data?.meetings ?? []).find((m) => m.status === "requested");
+  const activeMeeting = nextMeeting || requestedMeeting;
   const project = data?.projects[0];
   const stagesDone = (project?.stages ?? []).filter((s) => s.done).length;
   const upcoming = (data?.content ?? [])
@@ -146,7 +151,7 @@ export default function InicioScreen(): JSX.Element {
               <ScalePressable
                 key={s.id}
                 onPress={() => runShortcut(s.id)}
-                scaleTo={0.94}
+                scaleTo={0.96}
                 className="flex-row items-center gap-2 rounded-full border border-border bg-surface-secondary px-3.5 py-2"
               >
                 <Ionicons name={s.icon} size={15} color={s.color} />
@@ -344,12 +349,26 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "reunion" && nextMeeting) {
+    if (id === "reunion" && activeMeeting) {
+      const isReq = activeMeeting.status === "requested";
+      const durText = activeMeeting.duration
+        ? activeMeeting.duration < 60
+          ? `${activeMeeting.duration} min`
+          : activeMeeting.duration === 60
+            ? "1 h"
+            : `1 h ${activeMeeting.duration - 60}`
+        : "";
       return (
         <Widget
           key="reunion"
-          title="Próxima reunión"
-          description={formatDateTime(nextMeeting.starts_at)}
+          title={isReq ? "Reunión solicitada" : "Próxima reunión"}
+          description={
+            activeMeeting.starts_at
+              ? `${formatDateTime(activeMeeting.starts_at)}${durText ? ` · ${durText}` : ""}`
+              : activeMeeting.options?.length
+                ? `${activeMeeting.options.length} ${activeMeeting.options.length === 1 ? "horario propuesto" : "horarios propuestos"}`
+                : "Esperando confirmación de horario"
+          }
           action={
             <Pressable onPress={() => openOverlay({ type: "reuniones" })}>
               <Text className="text-[12px] font-semibold text-accent">Todas</Text>
@@ -357,14 +376,26 @@ export default function InicioScreen(): JSX.Element {
           }
         >
           <View className="gap-2.5">
-            <Text className="text-[14px] font-semibold text-foreground">{nextMeeting.topic}</Text>
-            {nextMeeting.link ? (
+            <View className="flex-row items-start justify-between gap-2">
+              <Text className="flex-1 text-[14px] font-semibold text-foreground">
+                {activeMeeting.topic}
+              </Text>
+              <Tone label={isReq ? "Por confirmar" : "Confirmada"} tone={isReq ? "warning" : "success"} />
+            </View>
+            {isReq ? (
+              <PillButton
+                label="Responder y confirmar"
+                icon="checkmark-circle-outline"
+                size="sm"
+                onPress={() => openOverlay({ type: "confirmar-reunion", id: activeMeeting.id })}
+              />
+            ) : activeMeeting.link ? (
               <PillButton
                 label="Abrir videollamada"
                 icon="videocam-outline"
                 size="sm"
                 variant="secondary"
-                onPress={() => void openResourceUrl(nextMeeting.link)}
+                onPress={() => void openResourceUrl(activeMeeting.link)}
               />
             ) : null}
           </View>
@@ -416,7 +447,7 @@ export default function InicioScreen(): JSX.Element {
               <ScalePressable
                 key={n}
                 onPress={() => openOverlay({ type: "valorar", preset: n })}
-                scaleTo={0.85}
+                scaleTo={0.95}
                 className="h-11 w-11 items-center justify-center rounded-full bg-surface-secondary"
               >
                 <Ionicons name="star-outline" size={22} color="#ffca28" />
@@ -718,12 +749,26 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "reunion" && nextMeeting) {
+    if (id === "reunion" && activeMeeting) {
+      const isReq = activeMeeting.status === "requested";
+      const durText = activeMeeting.duration
+        ? activeMeeting.duration < 60
+          ? `${activeMeeting.duration} min`
+          : activeMeeting.duration === 60
+            ? "1 h"
+            : `1 h ${activeMeeting.duration - 60}`
+        : "";
       return (
         <Widget
           key="reunion"
-          title="Próxima reunión"
-          description={formatDateTime(nextMeeting.starts_at)}
+          title={isReq ? "Pediste una reunión" : "Próxima reunión"}
+          description={
+            activeMeeting.starts_at
+              ? `${formatDateTime(activeMeeting.starts_at)}${durText ? ` · ${durText}` : ""}`
+              : activeMeeting.options?.length
+                ? `Propusiste ${activeMeeting.options.length} ${activeMeeting.options.length === 1 ? "horario" : "horarios"} · esperando confirmación`
+                : "Esperando confirmación de horario"
+          }
           action={
             <Pressable onPress={() => openOverlay({ type: "reuniones" })}>
               <Text className="text-[12px] font-semibold text-accent">Todas</Text>
@@ -731,21 +776,36 @@ export default function InicioScreen(): JSX.Element {
           }
         >
           <View className="gap-3">
-            <View>
-              <Text className="text-[14px] font-semibold text-foreground">{nextMeeting.topic}</Text>
-              {nextMeeting.notes ? (
-                <Text className="mt-1 text-[12.5px] leading-5 text-muted">{nextMeeting.notes}</Text>
-              ) : null}
+            <View className="flex-row items-start justify-between gap-2">
+              <View className="min-w-0 flex-1">
+                <Text className="text-[14px] font-semibold text-foreground">
+                  {activeMeeting.topic}
+                </Text>
+                {activeMeeting.notes ? (
+                  <Text className="mt-1 text-[12.5px] leading-5 text-muted">
+                    {activeMeeting.notes}
+                  </Text>
+                ) : null}
+              </View>
+              <Tone label={isReq ? "Solicitada" : "Confirmada"} tone={isReq ? "warning" : "success"} />
             </View>
-            {nextMeeting.link ? (
+            {!isReq && activeMeeting.link ? (
               <PillButton
-                label="Abrir videollamada"
+                label="Unirse a la reunión"
                 icon="videocam-outline"
                 size="sm"
                 variant="secondary"
-                onPress={() => void openResourceUrl(nextMeeting.link)}
+                onPress={() => void openResourceUrl(activeMeeting.link)}
               />
-            ) : null}
+            ) : (
+              <PillButton
+                label="Ver detalles y horarios"
+                icon="calendar-outline"
+                size="sm"
+                variant="secondary"
+                onPress={() => openOverlay({ type: "reuniones" })}
+              />
+            )}
           </View>
         </Widget>
       );
@@ -910,10 +970,7 @@ export default function InicioScreen(): JSX.Element {
       <FloatingTopBar section="Inicio" headerHidden={headerHidden} />
 
       {loadingData && !data ? (
-        <View className="flex-1 items-center justify-center gap-3">
-          <Spinner size="lg" />
-          <Text className="text-xs text-muted">Cargando tu portal…</Text>
-        </View>
+        <PortalSkeleton topPadding={topPadding} />
       ) : !data ? (
         <View className="flex-1 justify-center px-5">
           <Widget>
@@ -962,6 +1019,46 @@ export default function InicioScreen(): JSX.Element {
               />
             }
           />
+
+          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
+          {!studio && (toReview.length > 0 || asks.length > 0) ? (
+            <ScalePressable
+              onPress={() =>
+                toReview.length > 0
+                  ? openOverlay({ type: "pieza", id: toReview[0].id })
+                  : openOverlay({ type: "enviar", taskId: asks[0].id })
+              }
+              scaleTo={0.98}
+              style={{
+                backgroundColor: hexWithAlpha(toReview.length > 0 ? accent : "#ff9800", 0.12),
+                borderColor: hexWithAlpha(toReview.length > 0 ? accent : "#ff9800", 0.32),
+              }}
+              className="flex-row items-center gap-3 rounded-[22px] border p-3.5"
+            >
+              <Bubble
+                icon={toReview.length > 0 ? "sparkles-outline" : "file-tray-outline"}
+                color={toReview.length > 0 ? accent : "#ff9800"}
+                size={40}
+              />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[11px] font-bold uppercase tracking-[0.7px] text-accent">
+                  Siguiente acción sugerida
+                </Text>
+                <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                  {toReview.length > 0
+                    ? `Revisar «${toReview[0].title}»`
+                    : `Entregar «${asks[0].title}»`}
+                </Text>
+                <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                  {toReview.length > 0
+                    ? `${toReview.length} ${toReview.length === 1 ? "publicación lista" : "publicaciones listas"} para tu visto bueno`
+                    : `${asks.length} ${asks.length === 1 ? "petición pendiente" : "peticiones pendientes"} del equipo`}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={muted} />
+            </ScalePressable>
+          ) : null}
 
           {!studio && pinned ? (
             <View

@@ -8,16 +8,19 @@ import Animated, { FadeInDown } from "react-native-reanimated";
 import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
 import {
   EmptyCard,
+  OfflineBanner,
   PageHeader,
   PillButton,
   ScalePressable,
+  SearchBar,
   Segment,
   Tone,
   Widget,
+  confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
-import { POST_KIND_META, formatAgo, formatDayHeading, formatMinutes } from "@/lib/format";
+import { POST_KIND_META, foldText, formatAgo, formatDayHeading, formatMinutes } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type {
   PortalContent,
@@ -162,9 +165,11 @@ function DayReportCard({
 
 export default function CronologiaScreen(): JSX.Element {
   const { headerHidden, onScroll, topPadding } = useHideOnScroll();
-  const { data, refreshing, refresh, studio, openOverlay, removePost } = usePortal();
+  const { data, refreshing, offline, refresh, studio, openOverlay, removePost, openResourceUrl } =
+    usePortal();
   const { toast } = useToast();
   const [filter, setFilter] = useState("todo");
+  const [query, setQuery] = useState("");
   const accent = useThemeColor("accent");
   const border = useThemeColor("border");
   const muted = useThemeColor("muted");
@@ -268,7 +273,13 @@ export default function CronologiaScreen(): JSX.Element {
       });
     }
 
-    const filtered = events.filter((e) => filter === "todo" || e.group === filter);
+    const q = foldText(query.trim());
+    const filtered = events.filter((e) => {
+      if (filter !== "todo" && e.group !== filter) return false;
+      if (!q) return true;
+      const workTitles = (e.report?.work ?? []).map((w) => w.title).join(" ");
+      return foldText(`${e.title} ${e.body || ""} ${e.label || ""} ${workTitles}`).includes(q);
+    });
     const byDay = new Map<string, TimelineEvent[]>();
     for (const ev of filtered) {
       if (!byDay.has(ev.day)) byDay.set(ev.day, []);
@@ -276,7 +287,7 @@ export default function CronologiaScreen(): JSX.Element {
     }
 
     return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  }, [data, filter]);
+  }, [data, filter, query]);
 
   return (
     <View className="flex-1 bg-background">
@@ -331,6 +342,14 @@ export default function CronologiaScreen(): JSX.Element {
               />
             )
           }
+        />
+
+        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
+        <SearchBar
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar reportes, anuncios o avances…"
         />
 
         <Segment items={FILTERS} value={filter} onChange={setFilter} scrollable />
@@ -419,7 +438,7 @@ export default function CronologiaScreen(): JSX.Element {
                         ) : null}
 
                         {ev.post ? (
-                          <View className="mt-2 flex-row items-center gap-4">
+                          <View className="mt-2 flex-row flex-wrap items-center gap-4">
                             <ScalePressable
                               onPress={() =>
                                 openOverlay({
@@ -429,7 +448,7 @@ export default function CronologiaScreen(): JSX.Element {
                                   title: ev.post!.title,
                                 })
                               }
-                              scaleTo={0.94}
+                              scaleTo={0.96}
                               className="flex-row items-center gap-1"
                             >
                               <Ionicons name="chatbubble-outline" size={13} color={accent} />
@@ -440,16 +459,36 @@ export default function CronologiaScreen(): JSX.Element {
                               </Text>
                             </ScalePressable>
 
+                            {ev.post.link ? (
+                              <ScalePressable
+                                onPress={() => void openResourceUrl(ev.post!.link)}
+                                scaleTo={0.96}
+                                className="flex-row items-center gap-1"
+                              >
+                                <Ionicons name="open-outline" size={13} color={accent} />
+                                <Text className="text-[12px] font-semibold text-accent">
+                                  Abrir enlace
+                                </Text>
+                              </ScalePressable>
+                            ) : null}
+
                             {studio ? (
                               <ScalePressable
-                                onPress={async () => {
-                                  await removePost(ev.post!.id);
-                                  toast.show({
-                                    label: "Eliminado de la cronología",
-                                    variant: "default",
-                                  });
-                                }}
-                                scaleTo={0.94}
+                                onPress={() =>
+                                  confirmAction({
+                                    title: "¿Eliminar de la cronología?",
+                                    message: `Se borrará «${ev.post!.title}» del portal.`,
+                                    confirmLabel: "Borrar",
+                                    onConfirm: async () => {
+                                      await removePost(ev.post!.id);
+                                      toast.show({
+                                        label: "Eliminado de la cronología",
+                                        variant: "default",
+                                      });
+                                    },
+                                  })
+                                }
+                                scaleTo={0.96}
                                 className="flex-row items-center gap-1"
                               >
                                 <Ionicons name="trash-outline" size={13} color={muted} />

@@ -302,5 +302,8 @@ export type ActiveOverlay =
       kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
       lead?: PortalLead | null;
       meeting?: PortalMeeting | null;
+      content?: PortalContent | null;
+      task?: PortalTask | null;
+      resource?: PortalResource | null;
       date?: string;
     };

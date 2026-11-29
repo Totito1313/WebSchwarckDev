@@ -21,6 +21,7 @@ import {
   TagPill,
   TimeQuickPicker,
   Tone,
+  confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
@@ -31,7 +32,13 @@ import {
   todayIso,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
-import type { PortalLead, PortalMeeting } from "@/lib/types";
+import type {
+  PortalContent,
+  PortalLead,
+  PortalMeeting,
+  PortalResource,
+  PortalTask,
+} from "@/lib/types";
 
 const MEET_LINK_STORAGE_KEY = "schwarck_portal_last_meet_link_v1";
 
@@ -714,46 +721,81 @@ const FUNNEL_OPTIONS = [
 
 const VIDEO_DURATIONS = ["15 s", "20 s", "30 s", "45 s", "60 s", "90 s"];
 
-function ContentFormHoja({ preDate }: { preDate?: string }): JSX.Element {
-  const { closeOverlay, createContent, studio } = usePortal();
+function ContentFormHoja({
+  content,
+  preDate,
+}: {
+  content?: PortalContent | null;
+  preDate?: string;
+}): JSX.Element {
+  const { closeOverlay, createContent, removeContent, studio } = usePortal();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
 
-  const [title, setTitle] = useState("");
-  const [date, setDate] = useState(preDate || addDaysIso(todayIso(), studio ? 1 : 3));
-  const [time, setTime] = useState("18:00");
-  const [channels, setChannels] = useState<string[]>(["instagram"]);
-  const [format, setFormat] = useState(studio ? "reel" : "post");
-  const [status, setStatus] = useState(studio ? "review" : "idea");
+  const prod0 = (content?.production || {}) as {
+    headline?: string;
+    design_notes?: string;
+    slides?: string[];
+    frames?: string[];
+    outline?: string;
+    keyword?: string;
+  };
+  const initialChannels = content?.channels?.length
+    ? content.channels
+    : content?.channel
+      ? [content.channel]
+      : ["instagram"];
+
+  const [title, setTitle] = useState(content?.title || "");
+  const [date, setDate] = useState(
+    content?.date || preDate || addDaysIso(todayIso(), studio ? 1 : 3),
+  );
+  const [time, setTime] = useState(content?.time?.slice(0, 5) || "18:00");
+  const [channels, setChannels] = useState<string[]>(initialChannels);
+  const [format, setFormat] = useState(content?.format || (studio ? "reel" : "post"));
+  const [status, setStatus] = useState(content?.status || (studio ? "review" : "idea"));
 
   // Estrategia
-  const [strategyOpen, setStrategyOpen] = useState(false);
-  const [funnel, setFunnel] = useState("");
-  const [pillar, setPillar] = useState("");
-  const [campaign, setCampaign] = useState("");
-  const [objective, setObjective] = useState("");
-  const [cta, setCta] = useState("");
+  const [strategyOpen, setStrategyOpen] = useState(
+    Boolean(content?.funnel || content?.pillar || content?.campaign || content?.objective || content?.cta),
+  );
+  const [funnel, setFunnel] = useState(content?.funnel || "");
+  const [pillar, setPillar] = useState(content?.pillar || "");
+  const [campaign, setCampaign] = useState(content?.campaign || "");
+  const [objective, setObjective] = useState(content?.objective || "");
+  const [cta, setCta] = useState(content?.cta || "");
 
   // Texto
-  const [caption, setCaption] = useState("");
-  const [hashtags, setHashtags] = useState("");
+  const [caption, setCaption] = useState(content?.caption || "");
+  const [hashtags, setHashtags] = useState(content?.hashtags || "");
 
   // Producción dinámica según formato
-  const [prodOpen, setProdOpen] = useState(false);
-  const [headline, setHeadline] = useState("");
-  const [designNotes, setDesignNotes] = useState("");
-  const [slides, setSlides] = useState<string[]>([]);
-  const [script, setScript] = useState("");
-  const [duration, setDuration] = useState("");
-  const [outline, setOutline] = useState("");
-  const [keyword, setKeyword] = useState("");
-  const [notes, setNotes] = useState("");
+  const [prodOpen, setProdOpen] = useState(
+    Boolean(
+      content?.script ||
+        prod0.headline ||
+        prod0.design_notes ||
+        prod0.slides?.length ||
+        prod0.frames?.length ||
+        prod0.outline,
+    ),
+  );
+  const [headline, setHeadline] = useState(prod0.headline || "");
+  const [designNotes, setDesignNotes] = useState(prod0.design_notes || "");
+  const [slides, setSlides] = useState<string[]>(prod0.slides || prod0.frames || []);
+  const [script, setScript] = useState(content?.script || "");
+  const [duration, setDuration] = useState(content?.duration || "");
+  const [outline, setOutline] = useState(prod0.outline || "");
+  const [keyword, setKeyword] = useState(prod0.keyword || "");
+  const [notes, setNotes] = useState(content?.notes || "");
 
   // Material y referencias
-  const [refs, setRefs] = useState<{ url: string; label: string }[]>([]);
+  const [refs, setRefs] = useState<{ url: string; label: string }[]>(
+    (content?.refs ?? []).map((r) => ({ url: r.url, label: r.label || hostOfUrl(r.url) })),
+  );
   const [refInput, setRefInput] = useState("");
-  const [link, setLink] = useState("");
-  const [notify, setNotify] = useState(studio);
+  const [link, setLink] = useState(content?.link || "");
+  const [notify, setNotify] = useState(studio && !content);
   const [busy, setBusy] = useState(false);
 
   const isVideo = format === "reel" || format === "video";
@@ -801,6 +843,7 @@ function ContentFormHoja({ preDate }: { preDate?: string }): JSX.Element {
       }
 
       await createContent({
+        id: content?.id,
         title,
         date: date || todayIso(),
         time,
@@ -824,7 +867,11 @@ function ContentFormHoja({ preDate }: { preDate?: string }): JSX.Element {
         notify: studio ? notify : false,
       });
       toast.show({
-        label: studio ? "Publicación añadida al calendario" : "Idea enviada al estudio",
+        label: content
+          ? "Publicación actualizada"
+          : studio
+            ? "Publicación añadida al calendario"
+            : "Idea enviada al estudio",
         variant: "success",
       });
       closeOverlay();
@@ -840,7 +887,7 @@ function ContentFormHoja({ preDate }: { preDate?: string }): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Calendario de contenido"
-      title={studio ? "Nueva publicación" : "Proponer publicación"}
+      title={content ? "Editar publicación" : studio ? "Nueva publicación" : "Proponer publicación"}
       subtitle={
         studio
           ? "Ficha completa para el calendario del cliente."
@@ -848,9 +895,33 @@ function ContentFormHoja({ preDate }: { preDate?: string }): JSX.Element {
       }
       footer={
         <>
+          {studio && content?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Borrar esta publicación?",
+                  message: `«${content.title}» se eliminará del calendario.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeContent(content.id);
+                      toast.show({ label: "Publicación borrada", variant: "default" });
+                      closeOverlay();
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
-            label={busy ? "Guardando…" : studio ? "Añadir" : "Proponer"}
+            label={busy ? "Guardando…" : content ? "Guardar" : studio ? "Añadir" : "Proponer"}
             icon="calendar-outline"
             disabled={busy}
             onPress={() => void save()}
@@ -1185,16 +1256,17 @@ const PRIORITY_OPTIONS = [
   { id: "high", label: "Urgente", color: "#ff3b30" },
 ];
 
-function TaskFormHoja(): JSX.Element {
-  const { closeOverlay, createTask } = usePortal();
+function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
+  const { closeOverlay, createTask, removeTask } = usePortal();
   const { toast } = useToast();
 
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 3));
-  const [expects, setExpects] = useState("file");
-  const [priority, setPriority] = useState("normal");
-  const [notify, setNotify] = useState(true);
+  const [title, setTitle] = useState(task?.title || "");
+  const [description, setDescription] = useState(task?.description || "");
+  const [dueDate, setDueDate] = useState(task ? task.due_date || "" : addDaysIso(todayIso(), 3));
+  const [expects, setExpects] = useState(task?.expects || "file");
+  const [priority, setPriority] = useState(task?.priority || "normal");
+  const [status, setStatus] = useState(task?.status || "pending");
+  const [notify, setNotify] = useState(!task);
   const [busy, setBusy] = useState(false);
 
   async function save(): Promise<void> {
@@ -1205,14 +1277,19 @@ function TaskFormHoja(): JSX.Element {
     setBusy(true);
     try {
       await createTask({
+        id: task?.id,
         title,
         description,
         due_date: dueDate || undefined,
         expects,
         priority,
+        status,
         notify,
       });
-      toast.show({ label: notify ? "Petición creada y avisada" : "Petición creada", variant: "success" });
+      toast.show({
+        label: task ? "Petición actualizada" : notify ? "Petición creada y avisada" : "Petición creada",
+        variant: "success",
+      });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
@@ -1226,13 +1303,37 @@ function TaskFormHoja(): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Peticiones"
-      title="Pedirle algo al cliente"
+      title={task ? "Editar petición" : "Pedirle algo al cliente"}
       subtitle="Le aparecerá en su lista de Peticiones con recordatorio."
       footer={
         <>
+          {task?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Borrar esta petición?",
+                  message: `«${task.title}» dejará de aparecer en el portal.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeTask(task.id);
+                      toast.show({ label: "Petición borrada", variant: "default" });
+                      closeOverlay();
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
-            label={busy ? "Enviando…" : "Pedir"}
+            label={busy ? "Guardando…" : task ? "Guardar" : "Pedir"}
             icon="file-tray-outline"
             disabled={busy}
             onPress={() => void save()}
@@ -1277,6 +1378,20 @@ function TaskFormHoja(): JSX.Element {
         value={priority}
         onChange={(v) => setPriority(String(v))}
       />
+      {task ? (
+        <View className="gap-1.5">
+          <Text className="text-[12px] font-semibold text-foreground">Estado</Text>
+          <Segment
+            items={[
+              { id: "pending", label: "Por hacer" },
+              { id: "submitted", label: "Enviada" },
+              { id: "done", label: "Revisada" },
+            ]}
+            value={status}
+            onChange={setStatus}
+          />
+        </View>
+      ) : null}
       <SwitchRow
         label="Avisar al teléfono"
         description="Y un recordatorio la mañana en que vence."
@@ -1309,16 +1424,18 @@ const RESOURCE_CAT_PRESETS = [
   "General",
 ];
 
-function ResourceFormHoja(): JSX.Element {
-  const { closeOverlay, createResource, studio } = usePortal();
+function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): JSX.Element {
+  const { closeOverlay, createResource, removeResource, studio } = usePortal();
   const { toast } = useToast();
 
-  const [url, setUrl] = useState("");
-  const [title, setTitle] = useState("");
-  const [kind, setKind] = useState("link");
-  const [category, setCategory] = useState(studio ? "Marca" : "Del cliente");
-  const [description, setDescription] = useState("");
-  const [notify, setNotify] = useState(studio);
+  const [url, setUrl] = useState(resource?.url || "");
+  const [title, setTitle] = useState(resource?.title || "");
+  const [kind, setKind] = useState(resource?.kind || "link");
+  const [category, setCategory] = useState(
+    resource?.category || (studio ? "Marca" : "Del cliente"),
+  );
+  const [description, setDescription] = useState(resource?.description || "");
+  const [notify, setNotify] = useState(studio && !resource);
   const [busy, setBusy] = useState(false);
 
   function onUrlChange(next: string): void {
@@ -1330,22 +1447,23 @@ function ResourceFormHoja(): JSX.Element {
 
   async function save(): Promise<void> {
     const cleanUrl = url.trim();
-    if (!cleanUrl || !isValidUrl(cleanUrl)) {
+    if (!resource?.storage_path && (!cleanUrl || !isValidUrl(cleanUrl))) {
       toast.show({ label: "Pega un enlace válido que empiece por https://", variant: "warning" });
       return;
     }
-    const finalTitle = title.trim() || hostOfUrl(cleanUrl);
+    const finalTitle = title.trim() || (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso");
     setBusy(true);
     try {
       await createResource({
+        id: resource?.id,
         title: finalTitle,
         kind,
         category: category.trim() || "General",
-        url: cleanUrl,
+        url: cleanUrl || undefined,
         description: description.trim() || undefined,
         notify,
       });
-      toast.show({ label: "Recurso añadido", variant: "success" });
+      toast.show({ label: resource ? "Recurso actualizado" : "Recurso añadido", variant: "success" });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
@@ -1359,10 +1477,34 @@ function ResourceFormHoja(): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Recursos y docs"
-      title="Añadir recurso"
+      title={resource ? "Editar recurso" : "Añadir recurso"}
       subtitle="Carpetas de Drive, guías de marca, documentos o enlaces útiles."
       footer={
         <>
+          {studio && resource?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Borrar este recurso?",
+                  message: `«${resource.title}» dejará de aparecer en Recursos.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeResource(resource.id);
+                      toast.show({ label: "Recurso borrado", variant: "default" });
+                      closeOverlay();
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
@@ -1502,21 +1644,28 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
               label="Borrar"
               variant="danger-soft"
               disabled={busy}
-              onPress={async () => {
-                setBusy(true);
-                try {
-                  await removeLead(lead.id);
-                  toast.show({ label: "Lead eliminado", variant: "default" });
-                  closeOverlay();
-                } catch (e) {
-                  toast.show({
-                    label: e instanceof Error ? e.message : "No se pudo borrar",
-                    variant: "danger",
-                  });
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Eliminar este lead?",
+                  message: `«${lead.name}» se eliminará del embudo.`,
+                  confirmLabel: "Eliminar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeLead(lead.id);
+                      toast.show({ label: "Lead eliminado", variant: "default" });
+                      closeOverlay();
+                    } catch (e) {
+                      toast.show({
+                        label: e instanceof Error ? e.message : "No se pudo borrar",
+                        variant: "danger",
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
             />
           ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
@@ -1752,21 +1901,28 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
               label="Borrar"
               variant="danger-soft"
               disabled={busy}
-              onPress={async () => {
-                setBusy(true);
-                try {
-                  await removeMeeting(meeting.id);
-                  toast.show({ label: "Reunión eliminada", variant: "default" });
-                  closeOverlay();
-                } catch (e) {
-                  toast.show({
-                    label: e instanceof Error ? e.message : "No se pudo borrar",
-                    variant: "danger",
-                  });
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Eliminar esta reunión?",
+                  message: `«${meeting.topic}» dejará de aparecer en el portal.`,
+                  confirmLabel: "Eliminar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeMeeting(meeting.id);
+                      toast.show({ label: "Reunión eliminada", variant: "default" });
+                      closeOverlay();
+                    } catch (e) {
+                      toast.show({
+                        label: e instanceof Error ? e.message : "No se pudo borrar",
+                        variant: "danger",
+                      });
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
             />
           ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
@@ -2356,10 +2512,17 @@ export function ReunionesListHoja(): JSX.Element {
                       label="Cancelar"
                       size="sm"
                       variant="danger-soft"
-                      onPress={async () => {
-                        await updateMeeting(m.id, { status: "cancelled" });
-                        toast.show({ label: "Reunión cancelada", variant: "default" });
-                      }}
+                      onPress={() =>
+                        confirmAction({
+                          title: "¿Cancelar la reunión?",
+                          message: `Se cancelará «${m.topic}» y se avisará al equipo.`,
+                          confirmLabel: "Cancelar reunión",
+                          onConfirm: async () => {
+                            await updateMeeting(m.id, { status: "cancelled" });
+                            toast.show({ label: "Reunión cancelada", variant: "default" });
+                          },
+                        })
+                      }
                     />
                   ) : null}
                 </View>
@@ -2378,19 +2541,25 @@ export function CreateEntityHoja({
   kind,
   lead,
   meeting,
+  content,
+  task,
+  resource,
   date,
 }: {
   kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
   lead?: PortalLead | null;
   meeting?: PortalMeeting | null;
+  content?: PortalContent | null;
+  task?: PortalTask | null;
+  resource?: PortalResource | null;
   date?: string;
 }): JSX.Element {
   if (kind === "post") return <PostFormHoja />;
   if (kind === "work") return <WorkFormHoja />;
   if (kind === "report") return <ReportDayFormHoja />;
-  if (kind === "content") return <ContentFormHoja preDate={date} />;
-  if (kind === "task") return <TaskFormHoja />;
-  if (kind === "resource") return <ResourceFormHoja />;
+  if (kind === "content") return <ContentFormHoja content={content} preDate={date} />;
+  if (kind === "task") return <TaskFormHoja task={task} />;
+  if (kind === "resource") return <ResourceFormHoja resource={resource} />;
   if (kind === "lead") return <LeadFormHoja lead={lead} />;
   return <MeetingFormHoja meeting={meeting} />;
 }

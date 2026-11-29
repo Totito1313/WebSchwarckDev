@@ -170,6 +170,7 @@ interface PortalContextValue {
     notify?: boolean;
   }) => Promise<void>;
   createContent: (params: {
+    id?: string;
     title: string;
     date: string;
     time?: string;
@@ -192,15 +193,31 @@ interface PortalContextValue {
     status?: string;
     notify?: boolean;
   }) => Promise<void>;
+  updateContent: (
+    contentId: string,
+    patch: {
+      status?: string;
+      date?: string;
+      client_verdict?: string | null;
+      client_note?: string | null;
+      client_verdict_at?: string | null;
+    },
+  ) => Promise<void>;
+  duplicateContent: (contentId: string) => Promise<void>;
+  removeContent: (contentId: string) => Promise<void>;
   createTask: (params: {
+    id?: string;
     title: string;
     description?: string;
     due_date?: string;
     priority?: string;
     expects?: string;
+    status?: string;
     notify?: boolean;
   }) => Promise<void>;
+  removeTask: (taskId: string) => Promise<void>;
   createResource: (params: {
+    id?: string;
     title: string;
     kind?: string;
     category?: string;
@@ -208,6 +225,7 @@ interface PortalContextValue {
     url?: string;
     notify?: boolean;
   }) => Promise<void>;
+  removeResource: (resourceId: string) => Promise<void>;
   saveLead: (params: {
     id?: string;
     name: string;
@@ -1216,6 +1234,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
 
   const createContent = useCallback(
     async ({
+      id,
       title,
       date,
       time = "18:00",
@@ -1238,6 +1257,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       status,
       notify = true,
     }: {
+      id?: string;
       title: string;
       date: string;
       time?: string;
@@ -1262,7 +1282,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     }): Promise<void> => {
       if (!data) return;
       const chList = channels && channels.length > 0 ? channels : [channel];
-      const row = {
+      const baseRow = {
         client_id: data.client.id,
         title: title.trim(),
         date: date || todayIso(),
@@ -1284,19 +1304,33 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         refs: refs && refs.length > 0 ? refs : [],
         production: production && Object.keys(production).length > 0 ? production : {},
         status: status || (studio ? "review" : "idea"),
-        origin: studio ? "studio" : "client",
         notify,
-        created_at: new Date().toISOString(),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
           ...prev,
-          content: [{ id: `cnt-${Date.now()}`, ...row }, ...prev.content],
+          content: id
+            ? prev.content.map((c) => (c.id === id ? { ...c, ...baseRow } : c))
+            : [
+                {
+                  id: `cnt-${Date.now()}`,
+                  ...baseRow,
+                  origin: studio ? "studio" : "client",
+                  created_at: new Date().toISOString(),
+                },
+                ...prev.content,
+              ],
         }));
         await hapticSuccess();
         return;
       }
-      const { error: err } = await supabase.from("portal_content").insert(row);
+      const { error: err } = id
+        ? await supabase.from("portal_content").update(baseRow).eq("id", id)
+        : await supabase.from("portal_content").insert({
+            ...baseRow,
+            origin: studio ? "studio" : "client",
+            created_at: new Date().toISOString(),
+          });
       if (err) throw new Error(friendlyError(err.message));
       await hapticSuccess();
       await fetchLiveDataset(data.client.id, false);
@@ -1304,24 +1338,124 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [data, mode, studio, mutateDemo, fetchLiveDataset],
   );
 
+  const updateContent = useCallback(
+    async (
+      contentId: string,
+      patch: {
+        status?: string;
+        date?: string;
+        client_verdict?: string | null;
+        client_note?: string | null;
+        client_verdict_at?: string | null;
+      },
+    ): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          content: prev.content.map((c) => (c.id === contentId ? { ...c, ...patch } : c)),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase
+        .from("portal_content")
+        .update(patch)
+        .eq("id", contentId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
+  const duplicateContent = useCallback(
+    async (contentId: string): Promise<void> => {
+      if (!data) return;
+      const orig = data.content.find((c) => c.id === contentId);
+      if (!orig) return;
+      const copyRow = {
+        client_id: data.client.id,
+        title: `${orig.title} (copia)`.slice(0, 180),
+        date: orig.date || todayIso(),
+        time: orig.time || null,
+        channel: orig.channel || "instagram",
+        channels: orig.channels || (orig.channel ? [orig.channel] : ["instagram"]),
+        format: orig.format || "post",
+        funnel: orig.funnel || null,
+        pillar: orig.pillar || null,
+        campaign: orig.campaign || null,
+        objective: orig.objective || null,
+        cta: orig.cta || null,
+        caption: orig.caption || null,
+        hashtags: orig.hashtags || null,
+        script: orig.script || null,
+        duration: orig.duration || null,
+        notes: orig.notes || null,
+        refs: orig.refs || [],
+        production: orig.production || {},
+        status: "idea",
+        origin: studio ? "studio" : "client",
+        notify: false,
+        created_at: new Date().toISOString(),
+      };
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          content: [{ id: `cnt-${Date.now()}`, ...copyRow }, ...prev.content],
+        }));
+        await hapticSuccess();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_content").insert(copyRow);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticSuccess();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, studio, mutateDemo, fetchLiveDataset],
+  );
+
+  const removeContent = useCallback(
+    async (contentId: string): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          content: prev.content.filter((c) => c.id !== contentId),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_content").delete().eq("id", contentId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
   const createTask = useCallback(
     async ({
+      id,
       title,
       description,
       due_date,
       priority = "normal",
       expects = "file",
+      status,
       notify = true,
     }: {
+      id?: string;
       title: string;
       description?: string;
       due_date?: string;
       priority?: string;
       expects?: string;
+      status?: string;
       notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
-      const row = {
+      const baseRow = {
         client_id: data.client.id,
         title: title.trim(),
         description: description?.trim() || null,
@@ -1329,18 +1463,21 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         priority,
         expects,
         notify,
-        status: "pending",
-        created_at: new Date().toISOString(),
+        status: status || "pending",
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
           ...prev,
-          tasks: [{ id: `task-${Date.now()}`, ...row }, ...prev.tasks],
+          tasks: id
+            ? prev.tasks.map((t) => (t.id === id ? { ...t, ...baseRow } : t))
+            : [{ id: `task-${Date.now()}`, ...baseRow, created_at: new Date().toISOString() }, ...prev.tasks],
         }));
         await hapticSuccess();
         return;
       }
-      const { error: err } = await supabase.from("portal_tasks").insert(row);
+      const { error: err } = id
+        ? await supabase.from("portal_tasks").update(baseRow).eq("id", id)
+        : await supabase.from("portal_tasks").insert({ ...baseRow, created_at: new Date().toISOString() });
       if (err) throw new Error(friendlyError(err.message));
       await hapticSuccess();
       await fetchLiveDataset(data.client.id, false);
@@ -1348,8 +1485,28 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [data, mode, mutateDemo, fetchLiveDataset],
   );
 
+  const removeTask = useCallback(
+    async (taskId: string): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          tasks: prev.tasks.filter((t) => t.id !== taskId),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_tasks").delete().eq("id", taskId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
   const createResource = useCallback(
     async ({
+      id,
       title,
       kind = "link",
       category,
@@ -1357,6 +1514,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       url,
       notify = true,
     }: {
+      id?: string;
       title: string;
       kind?: string;
       category?: string;
@@ -1365,7 +1523,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
-      const row = {
+      const baseRow = {
         client_id: data.client.id,
         title: title.trim(),
         kind,
@@ -1373,23 +1531,56 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         description: description?.trim() || null,
         url: url?.trim() || null,
         notify,
-        origin: studio ? "studio" : "client",
-        created_at: new Date().toISOString(),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
           ...prev,
-          resources: [{ id: `res-${Date.now()}`, ...row }, ...prev.resources],
+          resources: id
+            ? prev.resources.map((r) => (r.id === id ? { ...r, ...baseRow } : r))
+            : [
+                {
+                  id: `res-${Date.now()}`,
+                  ...baseRow,
+                  origin: studio ? "studio" : "client",
+                  created_at: new Date().toISOString(),
+                },
+                ...prev.resources,
+              ],
         }));
         await hapticSuccess();
         return;
       }
-      const { error: err } = await supabase.from("portal_resources").insert(row);
+      const { error: err } = id
+        ? await supabase.from("portal_resources").update(baseRow).eq("id", id)
+        : await supabase.from("portal_resources").insert({
+            ...baseRow,
+            origin: studio ? "studio" : "client",
+            created_at: new Date().toISOString(),
+          });
       if (err) throw new Error(friendlyError(err.message));
       await hapticSuccess();
       await fetchLiveDataset(data.client.id, false);
     },
     [data, mode, studio, mutateDemo, fetchLiveDataset],
+  );
+
+  const removeResource = useCallback(
+    async (resourceId: string): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          resources: prev.resources.filter((r) => r.id !== resourceId),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_resources").delete().eq("id", resourceId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
   );
 
   const saveLead = useCallback(
@@ -1783,8 +1974,13 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createWork,
       saveReportDay,
       createContent,
+      updateContent,
+      duplicateContent,
+      removeContent,
       createTask,
+      removeTask,
       createResource,
+      removeResource,
       saveLead,
       removeLead,
       upsertMetrics,
@@ -1843,8 +2039,13 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createWork,
       saveReportDay,
       createContent,
+      updateContent,
+      duplicateContent,
+      removeContent,
       createTask,
+      removeTask,
       createResource,
+      removeResource,
       saveLead,
       removeLead,
       upsertMetrics,

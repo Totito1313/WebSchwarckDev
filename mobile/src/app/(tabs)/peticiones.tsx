@@ -10,6 +10,7 @@ import {
   CollapsibleSection,
   EmptyCard,
   KpiGrid,
+  OfflineBanner,
   PageHeader,
   PillButton,
   PrioritySlider,
@@ -18,6 +19,7 @@ import {
   TagPill,
   Tone,
   Widget,
+  confirmAction,
 } from "@/components/PortalUI";
 import { addDaysIso, dueInfo, formatAgo, hostOf, todayIso } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
@@ -50,6 +52,7 @@ export default function PeticionesScreen(): JSX.Element {
   const {
     data,
     refreshing,
+    offline,
     refresh,
     studio,
     openOverlay,
@@ -147,38 +150,59 @@ export default function PeticionesScreen(): JSX.Element {
           }
         />
 
-        <Widget title="En resumen">
-          <KpiGrid
-            items={[
-              {
-                label: "Por hacer",
-                value: count("pending"),
-                sub: lateCount ? `${lateCount} atrasadas` : "Nada atrasado",
-                tone: lateCount ? "danger" : "default",
-                onPress: () => setTab("pending"),
-              },
-              {
-                label: "En revisión",
-                value: count("submitted"),
-                sub: "El estudio las mira",
-                tone: count("submitted") ? "accent" : "default",
-                onPress: () => setTab("submitted"),
-              },
-              {
-                label: "Revisadas",
-                value: count("done"),
-                sub: "Listas",
-                tone: "success",
-                onPress: () => setTab("done"),
-              },
-              {
-                label: "Urgentes",
-                value: urgentCount,
-                sub: "Con prisa",
-                tone: urgentCount ? "warning" : "default",
-              },
-            ]}
-          />
+        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
+        <Widget
+          title="En resumen"
+          description={
+            all.length > 0
+              ? `${count("done")} de ${all.length} completadas (${Math.round((count("done") / all.length) * 100)}%)`
+              : undefined
+          }
+        >
+          <View className="gap-3">
+            {all.length > 0 ? (
+              <View className="h-2 overflow-hidden rounded-full bg-default">
+                <View
+                  style={{
+                    width: `${Math.round(((count("done") + count("submitted") * 0.5) / all.length) * 100)}%`,
+                  }}
+                  className="h-full rounded-full bg-success"
+                />
+              </View>
+            ) : null}
+            <KpiGrid
+              items={[
+                {
+                  label: "Por hacer",
+                  value: count("pending"),
+                  sub: lateCount ? `${lateCount} atrasadas` : "Nada atrasado",
+                  tone: lateCount ? "danger" : "default",
+                  onPress: () => setTab("pending"),
+                },
+                {
+                  label: "En revisión",
+                  value: count("submitted"),
+                  sub: "El estudio las mira",
+                  tone: count("submitted") ? "accent" : "default",
+                  onPress: () => setTab("submitted"),
+                },
+                {
+                  label: "Revisadas",
+                  value: count("done"),
+                  sub: "Listas",
+                  tone: "success",
+                  onPress: () => setTab("done"),
+                },
+                {
+                  label: "Urgentes",
+                  value: urgentCount,
+                  sub: "Con prisa",
+                  tone: urgentCount ? "warning" : "default",
+                },
+              ]}
+            />
+          </View>
         </Widget>
 
         <Segment
@@ -352,7 +376,7 @@ export default function PeticionesScreen(): JSX.Element {
                         onPress={() =>
                           openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title })
                         }
-                        scaleTo={0.94}
+                        scaleTo={0.96}
                         className="flex-row items-center gap-1 py-1"
                       >
                         <Ionicons name="chatbubble-outline" size={14} color={accent} />
@@ -383,6 +407,16 @@ export default function PeticionesScreen(): JSX.Element {
                               onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
                             />
                           </>
+                        ) : null}
+
+                        {studio ? (
+                          <PillButton
+                            label="Editar"
+                            icon="create-outline"
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => openOverlay({ type: "crear", kind: "task", task: t })}
+                          />
                         ) : null}
 
                         {studio && t.status !== "done" ? (
@@ -424,7 +458,7 @@ export default function PeticionesScreen(): JSX.Element {
                   {s.url ? (
                     <ScalePressable
                       onPress={() => void openResourceUrl(s.url)}
-                      scaleTo={0.88}
+                      scaleTo={0.95}
                       className="p-2"
                     >
                       <Ionicons name="open-outline" size={17} color={accent} />
@@ -434,11 +468,18 @@ export default function PeticionesScreen(): JSX.Element {
                     <Tone label="Visto" tone="success" />
                   ) : (
                     <ScalePressable
-                      onPress={async () => {
-                        await removeSubmission(s.id);
-                        toast.show({ label: "Envío borrado", variant: "default" });
-                      }}
-                      scaleTo={0.88}
+                      onPress={() =>
+                        confirmAction({
+                          title: "¿Borrar este envío?",
+                          message: "El estudio ya no podrá verlo.",
+                          confirmLabel: "Borrar",
+                          onConfirm: async () => {
+                            await removeSubmission(s.id);
+                            toast.show({ label: "Envío borrado", variant: "default" });
+                          },
+                        })
+                      }
+                      scaleTo={0.95}
                       className="p-2"
                     >
                       <Ionicons name="trash-outline" size={16} color={muted} />

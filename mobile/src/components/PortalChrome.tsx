@@ -15,7 +15,7 @@ import { useUniwind } from "uniwind";
 
 import { PortalLogo, ScalePressable, TIMING_SMOOTH, hexWithAlpha } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
-import { usePortal } from "@/lib/portal-store";
+import { hapticTap, usePortal } from "@/lib/portal-store";
 
 const TAB_ITEMS: {
   name: string;
@@ -306,6 +306,7 @@ export function FloatingBottomDock({
               scaleTo={0.95}
               onPress={() => {
                 if (route && !isFocused) {
+                  void hapticTap();
                   navigateToTab(route.key);
                 }
               }}

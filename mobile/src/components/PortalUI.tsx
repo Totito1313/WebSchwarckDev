@@ -3,6 +3,7 @@ import { useThemeColor } from "heroui-native";
 import type { ComponentProps, JSX, ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -23,6 +24,8 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -1488,5 +1491,167 @@ export function BiometricLockScreen(): JSX.Element {
         <PillButton label="Cambiar cuenta" variant="ghost" size="sm" onPress={() => void signOut()} />
       </Widget>
     </View>
+  );
+}
+
+/** Diálogo nativo de confirmación para evitar borrados o cancelaciones accidentales. */
+export function confirmAction({
+  title,
+  message,
+  confirmLabel = "Eliminar",
+  destructive = true,
+  onConfirm,
+}: {
+  title: string;
+  message?: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+  onConfirm: () => void | Promise<void>;
+}): void {
+  Alert.alert(title, message, [
+    { text: "Cancelar", style: "cancel" },
+    {
+      text: confirmLabel,
+      style: destructive ? "destructive" : "default",
+      onPress: () => {
+        void onConfirm();
+      },
+    },
+  ]);
+}
+
+/** Barra de búsqueda unificada con área táctil amplia para limpiar. */
+export function SearchBar({
+  value,
+  onChangeText,
+  placeholder = "Buscar…",
+}: {
+  value: string;
+  onChangeText: (text: string) => void;
+  placeholder?: string;
+}): JSX.Element {
+  const fg = useThemeColor("foreground");
+  const muted = useThemeColor("muted");
+
+  return (
+    <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface pl-3.5 pr-1.5">
+      <Ionicons name="search-outline" size={18} color={muted} />
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={muted}
+        style={{ color: fg }}
+        className="flex-1 py-2.5 text-[14px]"
+        returnKeyType="search"
+      />
+      {value ? (
+        <Pressable
+          onPress={() => onChangeText("")}
+          accessibilityLabel="Limpiar búsqueda"
+          className="h-9 w-9 items-center justify-center rounded-full"
+        >
+          <Ionicons name="close-circle" size={18} color={muted} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** Banner compacto de modo sin conexión con reintento en un toque. */
+export function OfflineBanner({
+  offline,
+  onRetry,
+}: {
+  offline: boolean;
+  onRetry: () => void;
+}): JSX.Element | null {
+  if (!offline) return null;
+  return (
+    <View
+      style={{
+        backgroundColor: hexWithAlpha("#ff9800", 0.14),
+        borderColor: hexWithAlpha("#ff9800", 0.34),
+      }}
+      className="flex-row items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5"
+    >
+      <View className="min-w-0 flex-1 flex-row items-center gap-2">
+        <Ionicons name="cloud-offline-outline" size={16} color="#ff9800" />
+        <Text className="flex-1 text-[12px] font-medium text-foreground">
+          Sin conexión · mostrando la última copia guardada
+        </Text>
+      </View>
+      <PillButton label="Reintentar" size="sm" variant="secondary" onPress={onRetry} />
+    </View>
+  );
+}
+
+/** Esqueleto animado suave (pulso lento, sin rebote) para carga inicial del portal. */
+export function PortalSkeleton({ topPadding = 84 }: { topPadding?: number }): JSX.Element {
+  const opacity = useSharedValue(0.45);
+
+  useEffect(() => {
+    opacity.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.85, { duration: 750, easing: Easing.inOut(Easing.quad) }),
+          withTiming(0.4, { duration: 750, easing: Easing.inOut(Easing.quad) }),
+        ),
+        -1,
+        false,
+      ),
+    );
+  }, [opacity]);
+
+  const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
+
+  return (
+    <ScrollView
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={{
+        paddingHorizontal: 14,
+        paddingTop: topPadding + 8,
+        paddingBottom: 110,
+        gap: 16,
+      }}
+    >
+      <Animated.View style={pulse} className="gap-2">
+        <View className="h-3 w-28 rounded-full bg-surface-secondary" />
+        <View className="h-7 w-52 rounded-xl bg-surface-secondary" />
+        <View className="h-4 w-64 rounded-full bg-surface-secondary" />
+      </Animated.View>
+
+      <Animated.View
+        style={pulse}
+        className="rounded-[26px] border border-border bg-surface-secondary p-3.5 gap-3"
+      >
+        <View className="h-4 w-32 rounded-full bg-surface" />
+        <View className="flex-row flex-wrap gap-2">
+          {[1, 2, 3, 4].map((k) => (
+            <View key={k} className="min-w-[46%] flex-1 rounded-[18px] bg-surface p-3 gap-2">
+              <View className="h-3 w-16 rounded-full bg-surface-secondary" />
+              <View className="h-6 w-12 rounded-lg bg-surface-secondary" />
+              <View className="h-2.5 w-24 rounded-full bg-surface-secondary" />
+            </View>
+          ))}
+        </View>
+      </Animated.View>
+
+      <Animated.View
+        style={pulse}
+        className="rounded-[26px] border border-border bg-surface-secondary p-3.5 gap-3"
+      >
+        <View className="h-4 w-40 rounded-full bg-surface" />
+        {[1, 2, 3].map((k) => (
+          <View key={k} className="flex-row items-center gap-3 rounded-2xl bg-surface p-3">
+            <View className="h-10 w-10 rounded-2xl bg-surface-secondary" />
+            <View className="flex-1 gap-1.5">
+              <View className="h-3.5 w-3/4 rounded-full bg-surface-secondary" />
+              <View className="h-2.5 w-1/2 rounded-full bg-surface-secondary" />
+            </View>
+          </View>
+        ))}
+      </Animated.View>
+    </ScrollView>
   );
 }

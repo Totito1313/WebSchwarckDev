@@ -13,6 +13,7 @@ import {
 } from "@/components/PortalCreationDrawers";
 import {
   Bubble,
+  ChipGroup,
   EmptyCard,
   FieldBox,
   Hoja,
@@ -20,9 +21,11 @@ import {
   PillButton,
   PortalLogo,
   ScalePressable,
+  SearchBar,
   Segment,
   TagPill,
   Tone,
+  confirmAction,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import {
@@ -34,6 +37,7 @@ import {
   POST_KIND_META,
   RESOURCE_KIND_META,
   VERDICT_META,
+  addDaysIso,
   foldText,
   formatAgo,
   formatCompact,
@@ -51,8 +55,21 @@ import {
 import { usePortal } from "@/lib/portal-store";
 
 function PiezaHoja({ id }: { id: string }): JSX.Element | null {
-  const { data, studio, closeOverlay, verdictContent, addComment, openResourceUrl } = usePortal();
+  const {
+    data,
+    studio,
+    closeOverlay,
+    openOverlay,
+    verdictContent,
+    updateContent,
+    duplicateContent,
+    removeContent,
+    addComment,
+    openResourceUrl,
+  } = usePortal();
   const { toast } = useToast();
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
   const [note, setNote] = useState("");
   const [comment, setComment] = useState("");
   const [changing, setChanging] = useState(false);
@@ -65,11 +82,29 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   );
 
   if (!item) return null;
+  const current = item;
 
-  const st = CONTENT_STATUS_META[item.status] ?? { label: item.status, tone: "default" as const };
-  const verdict = item.client_verdict ? VERDICT_META[item.client_verdict] : null;
-  const channels = item.channels?.length ? item.channels : item.channel ? [item.channel] : [];
-  const canDecide = !studio && (item.status === "review" || !item.client_verdict || changing);
+  const st = CONTENT_STATUS_META[current.status] ?? {
+    label: current.status,
+    tone: "default" as const,
+  };
+  const verdict = current.client_verdict ? VERDICT_META[current.client_verdict] : null;
+  const channels = current.channels?.length
+    ? current.channels
+    : current.channel
+      ? [current.channel]
+      : [];
+  const canDecide = !studio && (current.status === "review" || !current.client_verdict || changing);
+  const prod = (current.production || {}) as {
+    headline?: string;
+    design_notes?: string;
+    slides?: string[];
+    frames?: string[];
+    outline?: string;
+    keyword?: string;
+  };
+  const prodSlides = prod.slides?.length ? prod.slides : prod.frames?.length ? prod.frames : [];
+  const refs = current.refs ?? [];
 
   async function decide(v: "approved" | "changes" | "rejected"): Promise<void> {
     setBusy(true);
@@ -183,6 +218,77 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         </View>
       ) : null}
 
+      {prod.headline || prodSlides.length > 0 || prod.design_notes || prod.outline || prod.keyword ? (
+        <View className="gap-2.5 rounded-2xl bg-surface-secondary p-3.5">
+          <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+            Producción y diseño
+          </Text>
+          {prod.headline ? (
+            <View>
+              <Text className="text-[11px] font-semibold text-muted">Titular en la pieza</Text>
+              <Text className="mt-0.5 text-[13.5px] font-semibold text-foreground">
+                {prod.headline}
+              </Text>
+            </View>
+          ) : null}
+          {prodSlides.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11px] font-semibold text-muted">
+                {prod.slides?.length ? "Diapositivas" : "Pantallas"} ({prodSlides.length})
+              </Text>
+              {prodSlides.map((slide, i) => (
+                <View key={i} className="flex-row items-start gap-2 rounded-xl bg-surface p-2.5">
+                  <View className="h-5 w-5 items-center justify-center rounded-full bg-surface-secondary">
+                    <Text className="text-[10.5px] font-bold text-muted">{i + 1}</Text>
+                  </View>
+                  <Text className="flex-1 text-[12.5px] leading-[18px] text-foreground">
+                    {slide}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {prod.design_notes ? (
+            <View>
+              <Text className="text-[11px] font-semibold text-muted">Indicaciones de diseño</Text>
+              <Text className="mt-0.5 text-[13px] leading-5 text-foreground">
+                {prod.design_notes}
+              </Text>
+            </View>
+          ) : null}
+          {prod.outline ? (
+            <View>
+              <Text className="text-[11px] font-semibold text-muted">Esquema</Text>
+              <Text className="mt-0.5 text-[13px] leading-5 text-foreground">{prod.outline}</Text>
+            </View>
+          ) : null}
+          {prod.keyword ? (
+            <Text className="text-[12px] text-accent">SEO: {prod.keyword}</Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {refs.length > 0 ? (
+        <View className="gap-1.5 rounded-2xl bg-surface-secondary p-3.5">
+          <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+            Referencias ({refs.length})
+          </Text>
+          {refs.map((r, i) => (
+            <ScalePressable
+              key={`${r.url}-${i}`}
+              onPress={() => void openResourceUrl(r.url)}
+              className="flex-row items-center gap-2 rounded-xl bg-surface px-3 py-2"
+            >
+              <Ionicons name="link-outline" size={14} color={accent} />
+              <Text className="flex-1 text-[12.5px] font-medium text-accent" numberOfLines={1}>
+                {r.label || r.url}
+              </Text>
+              <Ionicons name="open-outline" size={13} color={muted} />
+            </ScalePressable>
+          ))}
+        </View>
+      ) : null}
+
       {item.link ? (
         <PillButton
           label="Abrir enlace de la pieza"
@@ -190,6 +296,100 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
           variant="secondary"
           onPress={() => void openResourceUrl(item.link)}
         />
+      ) : null}
+
+      {studio ? (
+        <View className="gap-3 rounded-[22px] border border-border bg-surface-secondary p-3.5">
+          <Text className="text-[12px] font-semibold text-foreground">Acciones de estudio</Text>
+          <ChipGroup
+            label="Estado"
+            options={[
+              { id: "idea", label: "Idea", color: "#8e8e93" },
+              { id: "production", label: "Producción", color: "#ff9800" },
+              { id: "review", label: "Para revisar", color: "#00b8d4" },
+              { id: "approved", label: "Aprobado", color: "#34c759" },
+              { id: "scheduled", label: "Programado", color: "#387aff" },
+              { id: "published", label: "Publicado", color: "#9c27b0" },
+            ]}
+            value={current.status}
+            onChange={async (v) => {
+              const nextSt = String(v);
+              if (nextSt === current.status) return;
+              await updateContent(current.id, {
+                status: nextSt,
+                ...(nextSt === "review"
+                  ? { client_verdict: null, client_note: null, client_verdict_at: null }
+                  : null),
+              });
+              toast.show({
+                label: `Estado: ${CONTENT_STATUS_META[nextSt]?.label || nextSt}`,
+                variant: "success",
+              });
+            }}
+          />
+
+          <View className="gap-1.5">
+            <Text className="text-[11.5px] font-semibold text-muted">Mover de día</Text>
+            <View className="flex-row flex-wrap gap-1.5">
+              {[
+                { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+                { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
+                { label: "+1 semana", iso: addDaysIso(todayIso(), 7) },
+              ].map((opt) => (
+                <TagPill
+                  key={opt.label}
+                  label={opt.label}
+                  active={current.date === opt.iso}
+                  onPress={async () => {
+                    await updateContent(current.id, { date: opt.iso });
+                    toast.show({
+                      label: `Movida al ${formatShortDate(opt.iso)}`,
+                      variant: "success",
+                    });
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+
+          <View className="flex-row flex-wrap gap-2 pt-1">
+            <PillButton
+              label="Editar"
+              icon="create-outline"
+              size="sm"
+              variant="secondary"
+              onPress={() => openOverlay({ type: "crear", kind: "content", content: current })}
+            />
+            <PillButton
+              label="Duplicar"
+              icon="copy-outline"
+              size="sm"
+              variant="secondary"
+              onPress={async () => {
+                await duplicateContent(current.id);
+                toast.show({ label: "Duplicada como idea", variant: "success" });
+              }}
+            />
+            <PillButton
+              label="Borrar"
+              icon="trash-outline"
+              size="sm"
+              variant="danger-soft"
+              onPress={() =>
+                confirmAction({
+                  title: "¿Borrar esta publicación?",
+                  message: `«${current.title}» dejará de aparecer en el calendario.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    await removeContent(current.id);
+                    toast.show({ label: "Publicación borrada", variant: "default" });
+                    closeOverlay();
+                  },
+                })
+              }
+            />
+          </View>
+        </View>
       ) : null}
 
       {!studio ? (
@@ -567,19 +767,75 @@ function BuscarHoja(): JSX.Element {
       title="Buscar"
       subtitle={`En ${data?.client.name || "tu proyecto"}`}
     >
-      <FieldBox
+      <SearchBar
         value={q}
         onChangeText={setQ}
         placeholder="Publicaciones, trabajo, recursos, documentos, leads…"
-        autoFocus
       />
 
       {!q.trim() ? (
-        <EmptyCard
-          icon="search-outline"
-          title="Busca en todo el proyecto"
-          description="Escribe cualquier palabra para encontrar publicaciones, tareas, documentos o recursos."
-        />
+        <View className="gap-3">
+          <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+            Accesos rápidos
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {[
+              {
+                label: "Reuniones",
+                icon: "videocam-outline" as IoniconName,
+                onPress: () => openOverlay({ type: "reuniones" }),
+              },
+              {
+                label: "Informe del mes",
+                icon: "stats-chart-outline" as IoniconName,
+                onPress: () => openOverlay({ type: "informe" }),
+              },
+              {
+                label: "Proyecto",
+                icon: "cube-outline" as IoniconName,
+                onPress: () => openOverlay({ type: "proyecto" }),
+              },
+              {
+                label: "Calendario",
+                icon: "calendar-outline" as IoniconName,
+                onPress: () => {
+                  closeOverlay();
+                  router.push("/(tabs)/marketing");
+                },
+              },
+              {
+                label: "Peticiones",
+                icon: "file-tray-outline" as IoniconName,
+                onPress: () => {
+                  closeOverlay();
+                  router.push("/(tabs)/peticiones");
+                },
+              },
+              {
+                label: "Recursos",
+                icon: "folder-outline" as IoniconName,
+                onPress: () => {
+                  closeOverlay();
+                  router.push("/(tabs)/recursos");
+                },
+              },
+            ].map((item) => (
+              <ScalePressable
+                key={item.label}
+                onPress={item.onPress}
+                className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-2"
+              >
+                <Ionicons name={item.icon} size={14} color={muted} />
+                <Text className="text-[12.5px] font-semibold text-foreground">{item.label}</Text>
+              </ScalePressable>
+            ))}
+          </View>
+          <EmptyCard
+            icon="search-outline"
+            title="Busca en todo el proyecto"
+            description="Escribe cualquier palabra para encontrar publicaciones, tareas, documentos o recursos."
+          />
+        </View>
       ) : hits.length === 0 ? (
         <EmptyCard
           icon="search-outline"
@@ -1344,10 +1600,13 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "crear") {
     return (
       <CreateEntityHoja
-        key={`${overlay.kind}-${overlay.lead?.id || overlay.meeting?.id || overlay.date || "new"}`}
+        key={`${overlay.kind}-${overlay.lead?.id || overlay.meeting?.id || overlay.content?.id || overlay.task?.id || overlay.resource?.id || overlay.date || "new"}`}
         kind={overlay.kind}
         lead={overlay.lead}
         meeting={overlay.meeting}
+        content={overlay.content}
+        task={overlay.task}
+        resource={overlay.resource}
         date={overlay.date}
       />
     );

@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useThemeColor } from "heroui-native";
+import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
@@ -12,9 +12,11 @@ import {
   EmptyCard,
   KpiGrid,
   MiniBarChart,
+  OfflineBanner,
   PageHeader,
   PillButton,
   ScalePressable,
+  SearchBar,
   Segment,
   TagPill,
   Tone,
@@ -95,14 +97,24 @@ function PieceRow({ item }: { item: PortalContent }): JSX.Element {
   );
 }
 
+const NEXT_LEAD_STAGE: Record<string, { next: string; label: string }> = {
+  nuevo: { next: "contactado", label: "Contactado" },
+  contactado: { next: "calificado", label: "Calificado" },
+  calificado: { next: "propuesta", label: "Propuesta" },
+  propuesta: { next: "ganado", label: "Ganado" },
+};
+
 export default function MarketingScreen(): JSX.Element {
   const { headerHidden, onScroll, topPadding } = useHideOnScroll();
-  const { data, refreshing, refresh, studio, openOverlay } = usePortal();
+  const { data, refreshing, offline, refresh, studio, openOverlay, saveLead } = usePortal();
+  const { toast } = useToast();
 
   const [tab, setTab] = useState("calendario");
   const [calView, setCalView] = useState<"dia" | "semana" | "mes">("mes");
   const [anchor, setAnchor] = useState(todayIso());
+  const [monthScope, setMonthScope] = useState<"all" | "day">("all");
   const [weekScope, setWeekScope] = useState<"day" | "all">("all");
+  const [calFilter, setCalFilter] = useState<string>("todas");
   const [metricIdx, setMetricIdx] = useState(0);
   const [leadStageFilter, setLeadStageFilter] = useState("todos");
   const [leadQuery, setLeadQuery] = useState("");
@@ -112,13 +124,25 @@ export default function MarketingScreen(): JSX.Element {
   const muted = useThemeColor("muted");
 
   const ym = anchor.slice(0, 7);
-  const allContent = useMemo(
+  const rawContent = useMemo(
     () =>
       [...(data?.content ?? [])].sort((a, b) =>
         `${a.date || ""}${a.time || ""}`.localeCompare(`${b.date || ""}${b.time || ""}`),
       ),
     [data?.content],
   );
+  const pendingApprovalCount = useMemo(
+    () => rawContent.filter((c) => c.status === "review" && !c.client_verdict).length,
+    [rawContent],
+  );
+  const allContent = useMemo(() => {
+    if (calFilter === "todas") return rawContent;
+    if (calFilter === "review") return rawContent.filter((c) => c.status === "review" && !c.client_verdict);
+    return rawContent.filter((c) => {
+      const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
+      return chs.includes(calFilter);
+    });
+  }, [rawContent, calFilter]);
   const monthItems = useMemo(
     () => allContent.filter((c) => (c.date || "").slice(0, 7) === ym),
     [allContent, ym],
@@ -273,6 +297,8 @@ export default function MarketingScreen(): JSX.Element {
           }
         />
 
+        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
         <Segment
           items={[
             { id: "calendario", label: "Calendario" },
@@ -284,28 +310,60 @@ export default function MarketingScreen(): JSX.Element {
         />
 
         {tab === "calendario" ? (
-          <Animated.View key="tab-cal" entering={FadeInDown.duration(200)} className="gap-3.5">
+          <Animated.View key="tab-cal" entering={FadeInDown.duration(180)} className="gap-3.5">
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View className="flex-row gap-1.5">
+                <TagPill
+                  label={`Todas · ${rawContent.length}`}
+                  active={calFilter === "todas"}
+                  onPress={() => setCalFilter("todas")}
+                />
+                {pendingApprovalCount > 0 ? (
+                  <TagPill
+                    label={`Por aprobar · ${pendingApprovalCount}`}
+                    active={calFilter === "review"}
+                    onPress={() => setCalFilter("review")}
+                  />
+                ) : null}
+                {(["instagram", "tiktok", "facebook", "youtube", "linkedin"] as const).map((net) => {
+                  const n = rawContent.filter((c) => {
+                    const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
+                    return chs.includes(net);
+                  }).length;
+                  if (!n && calFilter !== net) return null;
+                  return (
+                    <TagPill
+                      key={net}
+                      label={`${CHANNEL_META[net]?.label || net} · ${n}`}
+                      active={calFilter === net}
+                      onPress={() => setCalFilter(net)}
+                    />
+                  );
+                })}
+              </View>
+            </ScrollView>
+
             <Widget
               title={calTitle}
               action={
                 <View className="flex-row items-center gap-1">
                   <ScalePressable
                     onPress={() => stepCalendar(-1)}
-                    scaleTo={0.86}
+                    scaleTo={0.95}
                     className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                   >
                     <Ionicons name="chevron-back" size={16} color={fg} />
                   </ScalePressable>
                   <ScalePressable
                     onPress={() => setAnchor(todayIso())}
-                    scaleTo={0.92}
+                    scaleTo={0.96}
                     className="rounded-full px-2.5 py-1"
                   >
                     <Text className="text-[12px] font-semibold text-foreground">Hoy</Text>
                   </ScalePressable>
                   <ScalePressable
                     onPress={() => stepCalendar(1)}
-                    scaleTo={0.86}
+                    scaleTo={0.95}
                     className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                   >
                     <Ionicons name="chevron-forward" size={16} color={fg} />
@@ -356,11 +414,7 @@ export default function MarketingScreen(): JSX.Element {
                             key={day}
                             onPress={() => {
                               setAnchor(day);
-                              if (list.length === 1) {
-                                openOverlay({ type: "pieza", id: list[0].id });
-                              } else {
-                                setCalView("dia");
-                              }
+                              setMonthScope("day");
                             }}
                             style={{ width: "14.285%" }}
                             className="p-0.5"
@@ -405,16 +459,60 @@ export default function MarketingScreen(): JSX.Element {
                       })}
                     </View>
 
-                    {monthItems.length > 0 ? (
-                      <View className="mt-2 gap-2">
-                        <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
-                          Piezas de {formatMonthFull(ym)}
-                        </Text>
+                    <View className="mt-2 flex-row flex-wrap items-center gap-1.5">
+                      <TagPill
+                        label={`Todo el mes (${monthItems.length})`}
+                        active={monthScope === "all"}
+                        onPress={() => setMonthScope("all")}
+                      />
+                      <TagPill
+                        label={`${formatWeekDay(anchor)} (${byDay(anchor).length})`}
+                        active={monthScope === "day"}
+                        onPress={() => setMonthScope("day")}
+                      />
+                    </View>
+
+                    {monthScope === "day" ? (
+                      byDay(anchor).length > 0 ? (
+                        <View className="mt-1 gap-2">
+                          {byDay(anchor).map((c) => (
+                            <PieceRow key={c.id} item={c} />
+                          ))}
+                        </View>
+                      ) : (
+                        <EmptyCard
+                          icon="calendar-outline"
+                          title={`Sin piezas el ${formatWeekDay(anchor)}`}
+                          description="Toca otro día del mes o programa una publicación."
+                          action={
+                            <PillButton
+                              label={studio ? "Añadir para este día" : "Proponer para este día"}
+                              icon="add"
+                              size="sm"
+                              onPress={() =>
+                                openOverlay({ type: "crear", kind: "content", date: anchor })
+                              }
+                            />
+                          }
+                        />
+                      )
+                    ) : monthItems.length > 0 ? (
+                      <View className="mt-1 gap-2">
                         {monthItems.map((c) => (
                           <PieceRow key={c.id} item={c} />
                         ))}
                       </View>
-                    ) : null}
+                    ) : (
+                      <EmptyCard
+                        icon="calendar-outline"
+                        title="Sin piezas en este mes"
+                        description={
+                          calFilter !== "todas"
+                            ? "Prueba quitando el filtro activo arriba."
+                            : "Añade una publicación para empezar el calendario."
+                        }
+                      />
+                    )}
                   </View>
                 ) : null}
 
@@ -433,7 +531,7 @@ export default function MarketingScreen(): JSX.Element {
                                 setAnchor(day);
                                 setWeekScope("day");
                               }}
-                              scaleTo={0.93}
+                              scaleTo={0.96}
                               style={
                                 isSelected
                                   ? {
@@ -649,7 +747,7 @@ export default function MarketingScreen(): JSX.Element {
                         <ScalePressable
                           disabled={safeMetricIdx >= metrics.length - 1}
                           onPress={() => setMetricIdx((i) => Math.min(metrics.length - 1, i + 1))}
-                          scaleTo={0.86}
+                          scaleTo={0.95}
                           className={`h-8 w-8 items-center justify-center rounded-full bg-surface-secondary ${
                             safeMetricIdx >= metrics.length - 1 ? "opacity-35" : ""
                           }`}
@@ -659,7 +757,7 @@ export default function MarketingScreen(): JSX.Element {
                         <ScalePressable
                           disabled={safeMetricIdx <= 0}
                           onPress={() => setMetricIdx((i) => Math.max(0, i - 1))}
-                          scaleTo={0.86}
+                          scaleTo={0.95}
                           className={`h-8 w-8 items-center justify-center rounded-full bg-surface-secondary ${
                             safeMetricIdx <= 0 ? "opacity-35" : ""
                           }`}
@@ -910,22 +1008,11 @@ export default function MarketingScreen(): JSX.Element {
             ) : null}
 
             {allLeads.length > 0 ? (
-              <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5">
-                <Ionicons name="search-outline" size={18} color={muted} />
-                <TextInput
-                  value={leadQuery}
-                  onChangeText={setLeadQuery}
-                  placeholder="Buscar lead por nombre, campaña o canal…"
-                  placeholderTextColor={muted}
-                  style={{ color: fg }}
-                  className="flex-1 text-[14px]"
-                />
-                {leadQuery ? (
-                  <Pressable onPress={() => setLeadQuery("")}>
-                    <Ionicons name="close-circle" size={18} color={muted} />
-                  </Pressable>
-                ) : null}
-              </View>
+              <SearchBar
+                value={leadQuery}
+                onChangeText={setLeadQuery}
+                placeholder="Buscar lead por nombre, campaña o canal…"
+              />
             ) : null}
 
             {filteredLeads.length === 0 ? (
@@ -943,49 +1030,88 @@ export default function MarketingScreen(): JSX.Element {
             ) : (
               <Widget
                 title="Listado"
-                description={`${filteredLeads.length} ${filteredLeads.length === 1 ? "contacto" : "contactos"} · toca para editar etapa o valor`}
+                description={`${filteredLeads.length} ${filteredLeads.length === 1 ? "contacto" : "contactos"} · toca para editar o avanza de etapa`}
                 flush
               >
-                <View className="gap-1">
+                <View className="gap-1.5">
                   {filteredLeads.map((l) => {
                     const st = LEAD_STAGE_META[l.stage] || {
                       label: l.stage,
                       tone: "default" as const,
                     };
+                    const nextStep = NEXT_LEAD_STAGE[l.stage];
                     return (
-                      <ScalePressable
+                      <View
                         key={l.id}
-                        onPress={() => openOverlay({ type: "crear", kind: "lead", lead: l })}
-                        scaleTo={0.98}
-                        className="flex-row items-center gap-3 rounded-2xl px-2.5 py-2.5"
+                        className="rounded-2xl border border-border bg-surface-secondary/50 p-2.5 gap-2"
                       >
-                        <Bubble
-                          icon={sourceIcon(l.source)}
-                          color={CHANNEL_META[l.source || ""]?.color || "#9c27b0"}
-                          size={36}
-                        />
-                        <View className="min-w-0 flex-1">
-                          <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
-                            {l.name}
-                          </Text>
-                          <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
-                            {[
-                              CHANNEL_META[l.source || ""]?.label || l.source || "Otro",
-                              l.campaign,
-                              l.value ? formatMoney(l.value) : null,
-                              formatShortDate(l.date),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </Text>
-                          {l.notes ? (
-                            <Text className="mt-0.5 text-[11px] text-muted" numberOfLines={1}>
-                              {l.notes}
+                        <ScalePressable
+                          onPress={() => openOverlay({ type: "crear", kind: "lead", lead: l })}
+                          scaleTo={0.98}
+                          className="flex-row items-center gap-3"
+                        >
+                          <Bubble
+                            icon={sourceIcon(l.source)}
+                            color={CHANNEL_META[l.source || ""]?.color || "#9c27b0"}
+                            size={36}
+                          />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {l.name}
                             </Text>
-                          ) : null}
-                        </View>
-                        <Tone label={st.label} tone={st.tone} />
-                      </ScalePressable>
+                            <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
+                              {[
+                                CHANNEL_META[l.source || ""]?.label || l.source || "Otro",
+                                l.campaign,
+                                l.value ? formatMoney(l.value) : null,
+                                formatShortDate(l.date),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </Text>
+                            {l.notes ? (
+                              <Text className="mt-0.5 text-[11px] text-muted" numberOfLines={1}>
+                                {l.notes}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Tone label={st.label} tone={st.tone} />
+                        </ScalePressable>
+
+                        {nextStep ? (
+                          <View className="flex-row items-center justify-between border-t border-border/70 pt-2">
+                            <Text className="text-[11px] text-muted" numberOfLines={1}>
+                              {l.contact || "Sin contacto registrado"}
+                            </Text>
+                            <ScalePressable
+                              onPress={async () => {
+                                await saveLead({
+                                  id: l.id,
+                                  name: l.name,
+                                  contact: l.contact || undefined,
+                                  source: l.source || "instagram",
+                                  stage: nextStep.next,
+                                  value: l.value || undefined,
+                                  date: l.date || undefined,
+                                  campaign: l.campaign || undefined,
+                                  notes: l.notes || undefined,
+                                });
+                                toast.show({
+                                  label: `${l.name} → ${nextStep.label}`,
+                                  variant: nextStep.next === "ganado" ? "success" : "default",
+                                });
+                              }}
+                              scaleTo={0.96}
+                              className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
+                            >
+                              <Text className="text-[11px] font-semibold text-accent">
+                                Pasar a {nextStep.label}
+                              </Text>
+                              <Ionicons name="arrow-forward" size={11} color={accent} />
+                            </ScalePressable>
+                          </View>
+                        ) : null}
+                      </View>
                     );
                   })}
                 </View>
