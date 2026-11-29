@@ -28,10 +28,12 @@ import {
   POST_KIND_META,
   dueInfo,
   formatAgo,
+  formatCompact,
   formatDateTime,
   formatLongToday,
   formatMinutes,
   formatMoney,
+  formatMonthFull,
   formatMonthShort,
   formatShortDate,
   greeting,
@@ -92,6 +94,39 @@ export default function InicioScreen(): JSX.Element {
   const latestPosts = (data?.posts ?? []).slice(0, 5);
   const thisMonth = `${today.slice(0, 7)}-01`;
   const ratedThisMonth = (data?.ratings ?? []).some((r) => r.month === thisMonth);
+  const latestTotalMetric = [...(data?.metrics ?? [])]
+    .filter((m) => m.channel === "total")
+    .sort((a, b) => b.month.localeCompare(a.month))[0];
+  const latestRatingMonth = [...(data?.ratings ?? [])]
+    .map((r) => r.month)
+    .sort()
+    .at(-1);
+  const latestRatings = latestRatingMonth
+    ? (data?.ratings ?? []).filter((r) => r.month === latestRatingMonth)
+    : [];
+  const avgRating = latestRatings.length
+    ? latestRatings.reduce((s, r) => s + r.score, 0) / latestRatings.length
+    : 0;
+
+  const studioAttentionPreview = [
+    ...(data?.meetings ?? [])
+      .filter((m) => m.status === "requested")
+      .map((m) => `Pide reunión: ${m.topic}`),
+    ...(data?.tasks ?? [])
+      .filter((t) => t.status === "submitted")
+      .map((t) => `Entregada: ${t.title}`),
+    ...(data?.content ?? [])
+      .filter((c) => c.client_verdict === "changes" || c.client_verdict === "rejected")
+      .map((c) => `Cambios: ${c.title}`),
+    ...(data?.content ?? [])
+      .filter((c) => c.origin === "client" && c.status === "idea")
+      .map((c) => `Idea: ${c.title}`),
+    ...(data?.submissions ?? [])
+      .filter((s) => !s.seen_at)
+      .map((s) => `${s.author || "Cliente"} envió ${s.kind === "link" ? "un enlace" : "algo"}`),
+  ]
+    .slice(0, 2)
+    .join(" · ");
 
   const quickStudio: {
     kind: "report" | "post" | "task" | "content" | "resource" | "lead" | "meeting" | "work";
@@ -187,7 +222,7 @@ export default function InicioScreen(): JSX.Element {
               </Text>
               <Text className="text-[12px] text-muted" numberOfLines={1}>
                 {unreadCount
-                  ? "Entregas, peticiones o comentarios nuevos"
+                  ? studioAttentionPreview || "Entregas, peticiones o comentarios nuevos"
                   : `Nada pendiente de ${data.client.name}.`}
               </Text>
             </View>
@@ -293,13 +328,22 @@ export default function InicioScreen(): JSX.Element {
               : "Lo que hagas hoy forma su reporte diario"
           }
           action={
-            <PillButton
-              label="Reporte"
-              icon="add"
-              size="sm"
-              variant="secondary"
-              onPress={() => openOverlay({ type: "crear", kind: "report" })}
-            />
+            <View className="flex-row items-center gap-1.5">
+              <PillButton
+                label="Nexus"
+                icon="copy-outline"
+                size="sm"
+                variant="ghost"
+                onPress={() => openOverlay({ type: "crear", kind: "report", nexus: true })}
+              />
+              <PillButton
+                label="Reporte"
+                icon="add"
+                size="sm"
+                variant="secondary"
+                onPress={() => openOverlay({ type: "crear", kind: "report" })}
+              />
+            </View>
           }
         >
           {workToday.length === 0 ? (
@@ -412,6 +456,45 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
+    if (id === "valoracion" && latestRatings.length > 0 && latestRatingMonth) {
+      return (
+        <Widget
+          key="valoracion"
+          title={`Valoración · ${formatMonthFull(latestRatingMonth.slice(0, 7))}`}
+          description={`${latestRatings.length} ${latestRatings.length === 1 ? "respuesta del cliente" : "respuestas del cliente"}`}
+        >
+          <View className="gap-2.5">
+            <View className="flex-row items-center gap-3">
+              <Text className="text-[28px] font-bold tracking-tight text-foreground">
+                {avgRating.toFixed(1).replace(".", ",")}
+              </Text>
+              <View className="flex-row items-center gap-1">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Ionicons
+                    key={n}
+                    name={n <= Math.round(avgRating) ? "star" : "star-outline"}
+                    size={18}
+                    color={n <= Math.round(avgRating) ? "#ffca28" : muted}
+                  />
+                ))}
+              </View>
+            </View>
+            {latestRatings
+              .filter((r) => r.comment)
+              .slice(0, 2)
+              .map((r, i) => (
+                <View key={`${r.user_id || i}`} className="rounded-2xl bg-surface-secondary px-3 py-2">
+                  <Text className="text-[12.5px] leading-[18px] text-foreground">«{r.comment}»</Text>
+                  <Text className="mt-0.5 text-[11px] text-muted">
+                    — {r.author || "Equipo del cliente"}
+                  </Text>
+                </View>
+              ))}
+          </View>
+        </Widget>
+      );
+    }
+
     if (id === "proyecto" && project) {
       return (
         <Widget
@@ -464,6 +547,37 @@ export default function InicioScreen(): JSX.Element {
             ))}
           </View>
         </Widget>
+      );
+    }
+
+    if (id === "informe" && latestTotalMetric) {
+      return (
+        <ScalePressable
+          key="informe"
+          onPress={() => openOverlay({ type: "informe" })}
+          scaleTo={0.98}
+          className="flex-row items-center gap-3 rounded-[24px] border border-border bg-surface p-4"
+        >
+          <Bubble icon="stats-chart-outline" color={accent} size={42} />
+          <View className="min-w-0 flex-1">
+            <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-accent">
+              Informe disponible
+            </Text>
+            <Text className="mt-0.5 text-[14.5px] font-bold capitalize text-foreground">
+              Resumen de {formatMonthFull(latestTotalMetric.month)}
+            </Text>
+            <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={1}>
+              {[
+                latestTotalMetric.reach ? `${formatCompact(latestTotalMetric.reach)} alcance` : null,
+                latestTotalMetric.leads ? `${latestTotalMetric.leads} leads` : null,
+                latestTotalMetric.posts ? `${latestTotalMetric.posts} posts` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Trabajo, publicaciones y resultados del mes"}
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={muted} />
+        </ScalePressable>
       );
     }
 
@@ -1071,7 +1185,11 @@ export default function InicioScreen(): JSX.Element {
           ) : null}
 
           {!studio && pinned ? (
-            <View
+            <ScalePressable
+              onPress={() =>
+                openOverlay({ type: "hilo", target: "post", id: pinned.id, title: pinned.title })
+              }
+              scaleTo={0.98}
               style={{
                 backgroundColor: hexWithAlpha(accent, 0.12),
                 borderColor: hexWithAlpha(accent, 0.28),
@@ -1082,12 +1200,13 @@ export default function InicioScreen(): JSX.Element {
               <View className="min-w-0 flex-1">
                 <Text className="text-[13.5px] font-semibold text-foreground">{pinned.title}</Text>
                 {pinned.body ? (
-                  <Text className="mt-0.5 text-[12.5px] leading-[18px] text-muted">
+                  <Text className="mt-0.5 text-[12.5px] leading-[18px] text-muted" numberOfLines={3}>
                     {pinned.body}
                   </Text>
                 ) : null}
               </View>
-            </View>
+              <Ionicons name="chevron-forward" size={16} color={accent} style={{ marginTop: 2 }} />
+            </ScalePressable>
           ) : null}
 
           {homeWidgets.map((wid) =>

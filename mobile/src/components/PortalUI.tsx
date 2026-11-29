@@ -118,6 +118,7 @@ export function ScalePressable({
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={accessibilityLabel}
       hitSlop={hitSlop}
       style={outer}
@@ -1311,6 +1312,8 @@ export function Hoja({
   }, [open, translateY, backdrop, scale, isClosing]);
 
   const panGesture = Gesture.Pan()
+    .activeOffsetY(10)
+    .failOffsetX([-18, 18])
     .onUpdate((e) => {
       if (e.translationY > 0) {
         translateY.set(e.translationY);

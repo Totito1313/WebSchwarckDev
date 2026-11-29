@@ -80,6 +80,13 @@ export const CLIENT_WIDGET_CATALOG: WidgetDef[] = [
     color: "#ffca28",
   },
   {
+    id: "informe",
+    title: "Informe del mes",
+    description: "Acceso directo al resumen ejecutivo de resultados y trabajo.",
+    icon: "stats-chart-outline",
+    color: "#00b8d4",
+  },
+  {
     id: "ultimo",
     title: "Lo último",
     description: "Actividad y entregas más recientes.",
@@ -130,6 +137,13 @@ export const STUDIO_WIDGET_CATALOG: WidgetDef[] = [
     description: "Sesión confirmada o pendiente con el cliente.",
     icon: "videocam-outline",
     color: "#387aff",
+  },
+  {
+    id: "valoracion",
+    title: "Valoración del cliente",
+    description: "Puntuación mensual y comentarios que dejó el cliente.",
+    icon: "star-outline",
+    color: "#ffca28",
   },
   {
     id: "proyecto",

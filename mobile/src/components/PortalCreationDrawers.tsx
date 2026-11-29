@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, ScrollView, Text, View } from "react-native";
+import { Linking, ScrollView, Share, Text, View } from "react-native";
 
 import {
   Bubble,
@@ -26,12 +26,15 @@ import {
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import {
+  CHANNEL_META,
   addDaysIso,
   formatDateTime,
+  formatShortDate,
   formatWeekDay,
   parseContactAction,
   todayIso,
 } from "@/lib/format";
+import { claudeInstructions, parseCalendar, parseNexusReport } from "@/lib/importers";
 import { usePortal } from "@/lib/portal-store";
 import type {
   PortalContent,
@@ -44,6 +47,197 @@ import type {
 } from "@/lib/types";
 
 const MEET_LINK_STORAGE_KEY = "schwarck_portal_last_meet_link_v1";
+const TEMPLATES_STORAGE_KEY = "schwarck_portal_templates_v1";
+
+interface SavedTemplate<T = unknown> {
+  id: string;
+  kind: "task" | "content";
+  name: string;
+  data: T;
+  builtin?: boolean;
+}
+
+const BUILTIN_TASK_TEMPLATES: SavedTemplate<{
+  title: string;
+  description: string;
+  expects: string;
+  priority: string;
+}>[] = [
+  {
+    id: "bt-logo",
+    kind: "task",
+    name: "Logo vectorial",
+    builtin: true,
+    data: {
+      title: "Logo oficial en alta calidad (SVG / PDF / PNG)",
+      description: "Envíanos las versiones principal y monocromática para piezas y portadas.",
+      expects: "file",
+      priority: "normal",
+    },
+  },
+  {
+    id: "bt-photos",
+    kind: "task",
+    name: "Fotos del local",
+    builtin: true,
+    data: {
+      title: "Fotos o vídeos recientes del equipo / producto",
+      description: "En vertical (9:16) y con buena luz natural para los Reels del mes.",
+      expects: "link",
+      priority: "normal",
+    },
+  },
+  {
+    id: "bt-meta",
+    kind: "task",
+    name: "Accesos Meta",
+    builtin: true,
+    data: {
+      title: "Confirmar acceso a Business Manager / Instagram",
+      description: "Necesitamos permisos de publicación y métricas para programar el mes.",
+      expects: "text",
+      priority: "high",
+    },
+  },
+  {
+    id: "bt-promos",
+    kind: "task",
+    name: "Promos del mes",
+    builtin: true,
+    data: {
+      title: "Promociones, fechas clave o lanzamientos del mes",
+      description: "Cuéntanos precios especiales, feriados o eventos para incluirlos en el calendario.",
+      expects: "text",
+      priority: "normal",
+    },
+  },
+];
+
+const BUILTIN_CONTENT_TEMPLATES: SavedTemplate<{
+  title: string;
+  channels: string[];
+  format: string;
+  funnel: string;
+  duration?: string;
+  script?: string;
+  slides?: string[];
+  cta?: string;
+}>[] = [
+  {
+    id: "bc-reel",
+    kind: "content",
+    name: "Reel tendencia",
+    builtin: true,
+    data: {
+      title: "Reel: ",
+      channels: ["instagram", "tiktok"],
+      format: "reel",
+      funnel: "atraccion",
+      duration: "30 s",
+      script: "0–3 s: Gancho visual o pregunta directa\n3–20 s: Demostración ágil del valor\n20–30 s: Cierre con llamada a la acción",
+      cta: "Guárdalo y escríbenos por DM",
+    },
+  },
+  {
+    id: "bc-carrusel",
+    kind: "content",
+    name: "Carrusel educativo",
+    builtin: true,
+    data: {
+      title: "Carrusel: 3 claves sobre ",
+      channels: ["instagram"],
+      format: "carrusel",
+      funnel: "autoridad",
+      slides: [
+        "Portada: Titular llamativo con beneficio claro",
+        "Clave 1: El error más común y cómo evitarlo",
+        "Clave 2: Paso práctico que puedes aplicar hoy",
+        "Clave 3: Resultado esperado",
+        "Cierre: Guarda este post o envíanos mensaje",
+      ],
+      cta: "Guarda este carrusel para consultarlo luego",
+    },
+  },
+  {
+    id: "bc-historia",
+    kind: "content",
+    name: "Secuencia historias",
+    builtin: true,
+    data: {
+      title: "Historias: Detrás de cámaras + encuesta",
+      channels: ["instagram"],
+      format: "historia",
+      funnel: "comunidad",
+      slides: [
+        "Pantalla 1: Contexto rápido con foto real",
+        "Pantalla 2: Encuesta interactiva para la audiencia",
+        "Pantalla 3: Invitación a escribir por DM o enlace",
+      ],
+    },
+  },
+  {
+    id: "bc-oferta",
+    kind: "content",
+    name: "Post conversión",
+    builtin: true,
+    data: {
+      title: "Post: Oferta / Testimonio destacado",
+      channels: ["instagram", "facebook"],
+      format: "post",
+      funnel: "conversion",
+      cta: "Escríbenos por WhatsApp para reservar",
+    },
+  },
+];
+
+function useCustomTemplates<T>(kind: "task" | "content"): {
+  custom: SavedTemplate<T>[];
+  saveCustom: (name: string, data: T) => Promise<void>;
+  removeCustom: (id: string) => Promise<void>;
+} {
+  const [all, setAll] = useState<SavedTemplate[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(TEMPLATES_STORAGE_KEY)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setAll(parsed);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const custom = useMemo(
+    () => all.filter((t) => t.kind === kind) as SavedTemplate<T>[],
+    [all, kind],
+  );
+
+  async function saveCustom(name: string, data: T): Promise<void> {
+    const clean = name.trim().slice(0, 60);
+    if (!clean) return;
+    const item: SavedTemplate<T> = {
+      id: `tpl-${Date.now()}`,
+      kind,
+      name: clean,
+      data,
+    };
+    const next = [item, ...all.filter((x) => !(x.kind === kind && x.name === clean))].slice(0, 30);
+    setAll(next);
+    await AsyncStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  }
+
+  async function removeCustom(id: string): Promise<void> {
+    const next = all.filter((x) => x.id !== id);
+    setAll(next);
+    await AsyncStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  }
+
+  return { custom, saveCustom, removeCustom };
+}
 
 const DURATIONS = [15, 30, 45, 60, 90];
 
@@ -518,7 +712,7 @@ const WORK_STATUS_STYLE: Record<
   planned: { label: "Plan", color: "#8e8e93", icon: "time-outline" },
 };
 
-function ReportDayFormHoja(): JSX.Element {
+function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean }): JSX.Element {
   const { data, closeOverlay, saveReportDay, cycleWorkStatus } = usePortal();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -528,6 +722,8 @@ function ReportDayFormHoja(): JSX.Element {
     { id: 1, title: "", status: "done", minutes: "30" },
   ]);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [nexusOpen, setNexusOpen] = useState(initialNexus);
+  const [nexusText, setNexusText] = useState("");
 
   const prevReport = useMemo(
     () => (data?.reports ?? []).find((r) => r.day === day),
@@ -543,6 +739,53 @@ function ReportDayFormHoja(): JSX.Element {
   const [notes, setNotes] = useState(prevReport?.notes || "");
   const [notify, setNotify] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  function importFromNexus(): void {
+    const raw = nexusText.trim();
+    if (!raw) {
+      toast.show({ label: "Pega primero el texto del reporte de Nexus.", variant: "warning" });
+      return;
+    }
+    const parsed = parseNexusReport(raw);
+    const totalTasks = parsed.done.length + parsed.doing.length;
+    if (totalTasks === 0 && !parsed.blockers && !parsed.notes) {
+      toast.show({
+        label: "No encontré tareas en el texto. Verifica que tenga «Tareas realizadas:».",
+        variant: "warning",
+      });
+      return;
+    }
+    if (parsed.day) setDay(parsed.day);
+    if (parsed.author) setAuthor(parsed.author);
+    if (parsed.blockers) setBlockers(parsed.blockers);
+    if (parsed.notes) setNotes(parsed.notes);
+    if (parsed.author || parsed.blockers || parsed.notes) setNotesOpen(true);
+
+    if (totalTasks > 0) {
+      const baseId = Date.now();
+      const importedLines: ReportLineDraft[] = [
+        ...parsed.done.map((t, i) => ({
+          id: baseId + i,
+          title: t,
+          status: "done" as const,
+          minutes: "",
+        })),
+        ...parsed.doing.map((t, i) => ({
+          id: baseId + 1000 + i,
+          title: t,
+          status: "doing" as const,
+          minutes: "",
+        })),
+      ];
+      setLines(importedLines);
+    }
+    setNexusText("");
+    setNexusOpen(false);
+    toast.show({
+      label: `Nexus cargado: ${parsed.done.length} hechas${parsed.doing.length ? ` · ${parsed.doing.length} en curso` : ""}`,
+      variant: "success",
+    });
+  }
 
   function updateLine(id: number, patch: Partial<ReportLineDraft>): void {
     setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -618,6 +861,32 @@ function ReportDayFormHoja(): JSX.Element {
         </>
       }
     >
+      <CollapsibleSection
+        open={nexusOpen}
+        onToggle={() => setNexusOpen((v) => !v)}
+        title="Pegar reporte de Nexus"
+        icon="clipboard-outline"
+        badge={<Tone label="Auto" tone="accent" />}
+      >
+        <View className="gap-2.5">
+          <FieldBox
+            label="Texto copiado de Nexus"
+            value={nexusText}
+            onChangeText={setNexusText}
+            multiline
+            placeholder={"Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"}
+          />
+          <View className="self-start">
+            <PillButton
+              label="Analizar y cargar líneas"
+              icon="sparkles-outline"
+              size="sm"
+              onPress={importFromNexus}
+            />
+          </View>
+        </View>
+      </CollapsibleSection>
+
       <DateQuickPicker
         label="Día del reporte"
         value={day}
@@ -871,6 +1140,54 @@ function ContentFormHoja({
   const [notify, setNotify] = useState(studio && !content);
   const [busy, setBusy] = useState(false);
 
+  const {
+    custom: customContentTpls,
+    saveCustom: saveContentTpl,
+    removeCustom: removeContentTpl,
+  } = useCustomTemplates<{
+    title: string;
+    channels: string[];
+    format: string;
+    funnel: string;
+    duration?: string;
+    script?: string;
+    slides?: string[];
+    cta?: string;
+  }>("content");
+
+  function applyContentTemplate(tpl: {
+    title: string;
+    channels: string[];
+    format: string;
+    funnel: string;
+    duration?: string;
+    script?: string;
+    slides?: string[];
+    cta?: string;
+  }): void {
+    setTitle(tpl.title);
+    if (tpl.channels?.length) setChannels(tpl.channels);
+    if (tpl.format) setFormat(tpl.format);
+    if (tpl.funnel) {
+      setFunnel(tpl.funnel);
+      setStrategyOpen(true);
+    }
+    if (tpl.cta) {
+      setCta(tpl.cta);
+      setStrategyOpen(true);
+    }
+    if (tpl.duration) setDuration(tpl.duration);
+    if (tpl.script) {
+      setScript(tpl.script);
+      setProdOpen(true);
+    }
+    if (tpl.slides?.length) {
+      setSlides(tpl.slides);
+      setProdOpen(true);
+    }
+    toast.show({ label: "Plantilla aplicada", variant: "default" });
+  }
+
   const isVideo = format === "reel" || format === "video";
   const isSlides = format === "carrusel" || format === "historia";
   const isDesign = format === "post";
@@ -1002,6 +1319,61 @@ function ContentFormHoja({
         </>
       }
     >
+      {studio && !content ? (
+        <View className="gap-1.5">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Plantillas rápidas
+            </Text>
+            {title.trim() ? (
+              <ScalePressable
+                onPress={async () => {
+                  const cleanName = title
+                    .trim()
+                    .replace(/^(reel|post|carrusel|historia|v[ií]deo)\s*:\s*/i, "");
+                  await saveContentTpl(cleanName || title.trim(), {
+                    title: title.trim(),
+                    channels,
+                    format,
+                    funnel,
+                    duration: duration || undefined,
+                    script: script.trim() || undefined,
+                    slides: slides.filter((s) => s.trim()),
+                    cta: cta.trim() || undefined,
+                  });
+                  toast.show({ label: "Plantilla guardada", variant: "success" });
+                }}
+                scaleTo={0.96}
+              >
+                <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
+              </ScalePressable>
+            ) : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View className="flex-row gap-1.5">
+              {[...customContentTpls, ...BUILTIN_CONTENT_TEMPLATES].map((tpl) => (
+                <View key={tpl.id} className="flex-row items-center">
+                  <TagPill
+                    label={tpl.name}
+                    active={title === tpl.data.title}
+                    onPress={() => applyContentTemplate(tpl.data)}
+                  />
+                  {!tpl.builtin ? (
+                    <ScalePressable
+                      onPress={() => void removeContentTpl(tpl.id)}
+                      hitSlop={6}
+                      className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
+                    >
+                      <Ionicons name="close" size={11} color="#8e8e93" />
+                    </ScalePressable>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      ) : null}
+
       <FormSection title="Lo básico" />
       <FieldBox
         label="Título"
@@ -1342,6 +1714,30 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
   const [notify, setNotify] = useState(!task);
   const [busy, setBusy] = useState(false);
 
+  const {
+    custom: customTaskTpls,
+    saveCustom: saveTaskTpl,
+    removeCustom: removeTaskTpl,
+  } = useCustomTemplates<{
+    title: string;
+    description: string;
+    expects: string;
+    priority: string;
+  }>("task");
+
+  function applyTaskTemplate(tpl: {
+    title: string;
+    description: string;
+    expects: string;
+    priority: string;
+  }): void {
+    setTitle(tpl.title);
+    setDescription(tpl.description || "");
+    setExpects(tpl.expects || "file");
+    setPriority(tpl.priority || "normal");
+    toast.show({ label: "Plantilla aplicada", variant: "default" });
+  }
+
   async function save(): Promise<void> {
     if (!title.trim()) {
       toast.show({ label: "Escribe qué necesitas del cliente.", variant: "warning" });
@@ -1414,6 +1810,54 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
         </>
       }
     >
+      {!task ? (
+        <View className="gap-1.5">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Plantillas rápidas
+            </Text>
+            {title.trim() ? (
+              <ScalePressable
+                onPress={async () => {
+                  await saveTaskTpl(title.trim(), {
+                    title: title.trim(),
+                    description: description.trim(),
+                    expects,
+                    priority,
+                  });
+                  toast.show({ label: "Plantilla guardada", variant: "success" });
+                }}
+                scaleTo={0.96}
+              >
+                <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
+              </ScalePressable>
+            ) : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View className="flex-row gap-1.5">
+              {[...customTaskTpls, ...BUILTIN_TASK_TEMPLATES].map((tpl) => (
+                <View key={tpl.id} className="flex-row items-center">
+                  <TagPill
+                    label={tpl.name}
+                    active={title === tpl.data.title}
+                    onPress={() => applyTaskTemplate(tpl.data)}
+                  />
+                  {!tpl.builtin ? (
+                    <ScalePressable
+                      onPress={() => void removeTaskTpl(tpl.id)}
+                      hitSlop={6}
+                      className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
+                    >
+                      <Ionicons name="close" size={11} color="#8e8e93" />
+                    </ScalePressable>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      ) : null}
+
       <FieldBox
         label="Qué necesitas"
         value={title}
@@ -2625,6 +3069,169 @@ export function ReunionesListHoja(): JSX.Element {
   );
 }
 
+/* ── Importar calendario JSON desde Claude ──────────────────────────────── */
+
+export function ImportCalendarHoja(): JSX.Element {
+  const { data, closeOverlay, bulkCreateContent } = usePortal();
+  const { toast } = useToast();
+  const accent = useThemeColor("accent");
+  const [raw, setRaw] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const preview = useMemo(() => {
+    if (!raw.trim()) return null;
+    try {
+      return { ok: true as const, ...parseCalendar(raw) };
+    } catch (e) {
+      return {
+        ok: false as const,
+        message: e instanceof Error ? e.message : "JSON no válido",
+      };
+    }
+  }, [raw]);
+
+  async function doImport(): Promise<void> {
+    if (!preview || !preview.ok || preview.rows.length === 0) {
+      toast.show({ label: "Pega un bloque JSON válido con publicaciones.", variant: "warning" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const count = await bulkCreateContent(preview.rows);
+      toast.show({
+        label: `${count} ${count === 1 ? "publicación importada" : "publicaciones importadas"}`,
+        variant: "success",
+      });
+      closeOverlay();
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se importó", variant: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Hoja
+      open
+      onClose={closeOverlay}
+      eyebrow="Calendario en bloque"
+      title="Importar de Claude"
+      subtitle={`Pega el JSON del calendario para ${data?.client.name || "este cliente"}.`}
+      footer={
+        <>
+          <PillButton
+            label="Prompt"
+            icon="share-social-outline"
+            variant="secondary"
+            disabled={busy}
+            onPress={() =>
+              void Share.share({
+                title: "Instrucciones JSON para Claude",
+                message: claudeInstructions(data?.client.name || "el cliente"),
+              }).catch(() => {})
+            }
+          />
+          <PillButton
+            label={
+              busy
+                ? "Importando…"
+                : preview?.ok && preview.rows.length > 0
+                  ? `Importar (${preview.rows.length})`
+                  : "Importar"
+            }
+            icon="sparkles-outline"
+            disabled={busy || !preview?.ok || preview.rows.length === 0}
+            onPress={() => void doImport()}
+          />
+        </>
+      }
+    >
+      <View className="flex-row items-start gap-2.5 rounded-2xl bg-surface-secondary p-3">
+        <Ionicons name="sparkles-outline" size={18} color={accent} style={{ marginTop: 2 }} />
+        <Text className="flex-1 text-[12px] leading-[18px] text-muted">
+          Toca <Text className="font-semibold text-foreground">Prompt</Text> para compartir o copiar
+          las instrucciones exactas para Claude, y luego pega aquí el bloque JSON que te devuelva.
+        </Text>
+      </View>
+
+      <FieldBox
+        label="Bloque JSON de publicaciones"
+        value={raw}
+        onChangeText={setRaw}
+        multiline
+        autoCapitalize="none"
+        placeholder={'[\n  {\n    "titulo": "Reel: detrás de cámaras",\n    "fecha": "2026-12-03",\n    "redes": ["instagram", "tiktok"],\n    "formato": "reel"\n  }\n]'}
+      />
+
+      {preview && !preview.ok ? (
+        <View className="rounded-2xl border border-danger/40 bg-danger/10 p-3">
+          <Text className="text-[12.5px] font-semibold text-danger">{preview.message}</Text>
+        </View>
+      ) : null}
+
+      {preview?.ok ? (
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Vista previa ({preview.rows.length})
+            </Text>
+            {preview.errors.length > 0 ? (
+              <Tone label={`${preview.errors.length} avisos`} tone="warning" />
+            ) : (
+              <Tone label="Listo para importar" tone="success" />
+            )}
+          </View>
+
+          {preview.rows.slice(0, 8).map((r, i) => (
+            <View
+              key={`${r.title}-${i}`}
+              className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2"
+            >
+              <View
+                style={{ backgroundColor: CHANNEL_META[r.channel || ""]?.color || accent }}
+                className="h-6 w-1 rounded-full"
+              />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                  {r.title}
+                </Text>
+                <Text className="text-[11px] text-muted">
+                  {[
+                    formatShortDate(r.date),
+                    r.time,
+                    r.format,
+                    (r.channels ?? []).map((c) => CHANNEL_META[c]?.label || c).join(", "),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+            </View>
+          ))}
+          {preview.rows.length > 8 ? (
+            <Text className="px-1 text-[11.5px] text-muted">
+              y {preview.rows.length - 8} publicaciones más…
+            </Text>
+          ) : null}
+
+          {preview.errors.length > 0 ? (
+            <View className="gap-1 rounded-2xl border border-warning/40 bg-warning/10 p-3">
+              <Text className="text-[11.5px] font-semibold text-warning">
+                Filas omitidas ({preview.errors.length}):
+              </Text>
+              {preview.errors.slice(0, 4).map((err, i) => (
+                <Text key={i} className="text-[11.5px] text-muted">
+                  • {err}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </Hoja>
+  );
+}
+
 /* ── Despachador unificado de creación/edición ──────────────────────────── */
 
 export function CreateEntityHoja({
@@ -2637,6 +3244,7 @@ export function CreateEntityHoja({
   task,
   resource,
   date,
+  nexus,
 }: {
   kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
   post?: PortalPost | null;
@@ -2647,10 +3255,11 @@ export function CreateEntityHoja({
   task?: PortalTask | null;
   resource?: PortalResource | null;
   date?: string;
+  nexus?: boolean;
 }): JSX.Element {
   if (kind === "post") return <PostFormHoja post={post} />;
   if (kind === "work") return <WorkFormHoja work={work} />;
-  if (kind === "report") return <ReportDayFormHoja />;
+  if (kind === "report") return <ReportDayFormHoja initialNexus={nexus} />;
   if (kind === "content") return <ContentFormHoja content={content} preDate={date} />;
   if (kind === "task") return <TaskFormHoja task={task} />;
   if (kind === "resource") return <ResourceFormHoja resource={resource} />;

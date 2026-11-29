@@ -296,6 +296,7 @@ export type ActiveOverlay =
   | { type: "documento"; id: string }
   | { type: "personalizar-inicio" }
   | { type: "metricas" }
+  | { type: "importar-calendario" }
   | { type: "crear-menu" }
   | { type: "confirmar-reunion"; id: string }
   | {
@@ -309,4 +310,5 @@ export type ActiveOverlay =
       task?: PortalTask | null;
       resource?: PortalResource | null;
       date?: string;
+      nexus?: boolean;
     };

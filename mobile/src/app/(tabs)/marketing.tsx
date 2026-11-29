@@ -298,13 +298,24 @@ export default function MarketingScreen(): JSX.Element {
                 onPress={() => openOverlay({ type: "metricas" })}
               />
             ) : (
-              <PillButton
-                label={studio ? "Añadir" : "Proponer"}
-                icon="add"
-                size="sm"
-                variant={studio ? "primary" : "secondary"}
-                onPress={() => openOverlay({ type: "crear", kind: "content", date: anchor })}
-              />
+              <View className="flex-row items-center gap-1.5">
+                {studio ? (
+                  <PillButton
+                    label="Claude"
+                    icon="sparkles-outline"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => openOverlay({ type: "importar-calendario" })}
+                  />
+                ) : null}
+                <PillButton
+                  label={studio ? "Añadir" : "Proponer"}
+                  icon="add"
+                  size="sm"
+                  variant={studio ? "primary" : "secondary"}
+                  onPress={() => openOverlay({ type: "crear", kind: "content", date: anchor })}
+                />
+              </View>
             )
           }
         />

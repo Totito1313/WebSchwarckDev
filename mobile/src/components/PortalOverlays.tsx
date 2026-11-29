@@ -10,6 +10,7 @@ import { useUniwind } from "uniwind";
 import {
   ConfirmMeetingHoja,
   CreateEntityHoja,
+  ImportCalendarHoja,
   ReunionesListHoja,
 } from "@/components/PortalCreationDrawers";
 import {
@@ -45,6 +46,7 @@ import {
   foldText,
   formatAgo,
   formatCompact,
+  formatDateTime,
   formatMinutes,
   formatMoney,
   formatMonthFull,
@@ -381,8 +383,14 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
             <Text className="text-[11.5px] font-semibold text-muted">Mover de día</Text>
             <View className="flex-row flex-wrap gap-1.5">
               {[
+                ...(current.date
+                  ? [
+                      { label: "−1 día", iso: addDaysIso(current.date, -1) },
+                      { label: "+1 día", iso: addDaysIso(current.date, 1) },
+                    ]
+                  : []),
+                { label: "Hoy", iso: todayIso() },
                 { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-                { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
                 { label: "+1 semana", iso: addDaysIso(todayIso(), 7) },
               ].map((opt) => (
                 <TagPill
@@ -1238,12 +1246,12 @@ function BuscarHoja(): JSX.Element {
 }
 
 function NovedadesHoja(): JSX.Element {
-  const router = useRouter();
   const { data, closeOverlay, openOverlay, markPortalSeen } = usePortal();
   const { toast } = useToast();
 
   const review = (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict);
   const asks = (data?.tasks ?? []).filter((t) => t.status === "pending");
+  const meetings = (data?.meetings ?? []).filter((m) => m.status === "confirmed").slice(0, 2);
   const posts = (data?.posts ?? []).slice(0, 5);
 
   return (
@@ -1264,7 +1272,7 @@ function NovedadesHoja(): JSX.Element {
         />
       }
     >
-      {review.length === 0 && asks.length === 0 && posts.length === 0 ? (
+      {review.length === 0 && asks.length === 0 && meetings.length === 0 && posts.length === 0 ? (
         <EmptyCard
           icon="notifications-off-outline"
           title="Estás al día"
@@ -1272,11 +1280,33 @@ function NovedadesHoja(): JSX.Element {
         />
       ) : (
         <View className="gap-2.5">
+          {meetings.map((mt) => (
+            <ScalePressable
+              key={mt.id}
+              onPress={() => openOverlay({ type: "reuniones" })}
+              scaleTo={0.98}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
+            >
+              <Bubble icon="videocam-outline" color="#34c759" size={36} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[11px] font-semibold text-success">Reunión confirmada</Text>
+                <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                  {mt.topic}
+                </Text>
+                {mt.starts_at ? (
+                  <Text className="text-[11px] text-muted">{formatDateTime(mt.starts_at)}</Text>
+                ) : null}
+              </View>
+              <Tone label="Ver" tone="success" />
+            </ScalePressable>
+          ))}
+
           {review.map((c) => (
-            <Pressable
+            <ScalePressable
               key={c.id}
               onPress={() => openOverlay({ type: "pieza", id: c.id })}
-              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+              scaleTo={0.98}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon="sparkles-outline" color="#00b8d4" size={36} />
               <View className="min-w-0 flex-1">
@@ -1286,14 +1316,15 @@ function NovedadesHoja(): JSX.Element {
                 </Text>
               </View>
               <Tone label="Revisar" tone="accent" />
-            </Pressable>
+            </ScalePressable>
           ))}
 
           {asks.map((t) => (
-            <Pressable
+            <ScalePressable
               key={t.id}
               onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
-              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+              scaleTo={0.98}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon="file-tray-outline" color="#ff9800" size={36} />
               <View className="min-w-0 flex-1">
@@ -1303,19 +1334,19 @@ function NovedadesHoja(): JSX.Element {
                 </Text>
               </View>
               <Tone label="Entregar" tone="warning" />
-            </Pressable>
+            </ScalePressable>
           ))}
 
           {posts.map((p) => {
             const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
             return (
-              <Pressable
+              <ScalePressable
                 key={p.id}
-                onPress={() => {
-                  closeOverlay();
-                  router.push("/(tabs)/cronologia");
-                }}
-                className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+                onPress={() =>
+                  openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title })
+                }
+                scaleTo={0.98}
+                className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
               >
                 <Bubble icon="megaphone-outline" color={meta.color} size={36} />
                 <View className="min-w-0 flex-1">
@@ -1331,7 +1362,7 @@ function NovedadesHoja(): JSX.Element {
                     </Text>
                   ) : null}
                 </View>
-              </Pressable>
+              </ScalePressable>
             );
           })}
         </View>
@@ -1348,16 +1379,31 @@ function RevisarHoja(): JSX.Element {
     markSubmissionSeen,
     markAllSubmissionsSeen,
     markTaskSubmitted,
+    openResourceUrl,
   } = usePortal();
   const { toast } = useToast();
+  const accent = useThemeColor("accent");
 
   const unseenSubs = (data?.submissions ?? []).filter((s) => !s.seen_at);
   const submittedTasks = (data?.tasks ?? []).filter((t) => t.status === "submitted");
   const changedContent = (data?.content ?? []).filter(
     (c) => c.client_verdict === "changes" || c.client_verdict === "rejected",
   );
+  const clientIdeas = (data?.content ?? []).filter(
+    (c) => c.origin === "client" && c.status === "idea",
+  );
   const reqMeetings = (data?.meetings ?? []).filter((m) => m.status === "requested");
-  const total = unseenSubs.length + submittedTasks.length + changedContent.length + reqMeetings.length;
+  const clientComments = [...(data?.comments ?? [])]
+    .filter((c) => !c.from_studio)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 4);
+
+  const total =
+    unseenSubs.length +
+    submittedTasks.length +
+    changedContent.length +
+    clientIdeas.length +
+    reqMeetings.length;
 
   return (
     <Hoja
@@ -1379,7 +1425,7 @@ function RevisarHoja(): JSX.Element {
         ) : undefined
       }
     >
-      {total === 0 ? (
+      {total === 0 && clientComments.length === 0 ? (
         <EmptyCard
           icon="checkmark-circle-outline"
           title="Todo al día"
@@ -1397,9 +1443,21 @@ function RevisarHoja(): JSX.Element {
                 <Text className="text-[12px] font-semibold text-foreground">
                   {s.author || "El cliente"} envió {s.kind === "link" ? "un enlace" : "un mensaje"}
                 </Text>
-                <Text className="mt-0.5 text-[12.5px] text-muted">
+                <Text className="mt-0.5 text-[12.5px] text-muted" numberOfLines={3}>
                   {s.body || s.url || s.file_name}
                 </Text>
+                <View className="mt-1.5 flex-row items-center gap-2">
+                  {s.url ? (
+                    <ScalePressable
+                      onPress={() => void openResourceUrl(s.url)}
+                      scaleTo={0.96}
+                      className="flex-row items-center gap-1"
+                    >
+                      <Ionicons name="open-outline" size={12} color={accent} />
+                      <Text className="text-[11.5px] font-semibold text-accent">Abrir enlace</Text>
+                    </ScalePressable>
+                  ) : null}
+                </View>
               </View>
               <PillButton
                 label="Visto"
@@ -1432,10 +1490,11 @@ function RevisarHoja(): JSX.Element {
           ))}
 
           {changedContent.map((c) => (
-            <Pressable
+            <ScalePressable
               key={c.id}
               onPress={() => openOverlay({ type: "pieza", id: c.id })}
-              className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+              scaleTo={0.98}
+              className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon="create-outline" color="#ff9800" size={36} />
               <View className="min-w-0 flex-1">
@@ -1445,14 +1504,35 @@ function RevisarHoja(): JSX.Element {
                 </Text>
               </View>
               <Tone label="Abrir" tone="warning" />
-            </Pressable>
+            </ScalePressable>
+          ))}
+
+          {clientIdeas.map((c) => (
+            <ScalePressable
+              key={c.id}
+              onPress={() => openOverlay({ type: "pieza", id: c.id })}
+              scaleTo={0.98}
+              className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
+            >
+              <Bubble icon="sparkles-outline" color="#9c27b0" size={36} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[12px] font-semibold text-foreground">
+                  Propone una publicación
+                </Text>
+                <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+                  {c.title}
+                </Text>
+              </View>
+              <Tone label="Idea" tone="accent" />
+            </ScalePressable>
           ))}
 
           {reqMeetings.map((m) => (
-            <Pressable
+            <ScalePressable
               key={m.id}
               onPress={() => openOverlay({ type: "confirmar-reunion", id: m.id })}
-              className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+              scaleTo={0.98}
+              className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon="calendar-outline" color="#387aff" size={36} />
               <View className="min-w-0 flex-1">
@@ -1460,8 +1540,54 @@ function RevisarHoja(): JSX.Element {
                 <Text className="mt-0.5 text-[12px] text-muted">{m.topic}</Text>
               </View>
               <Tone label="Confirmar" tone="blue" />
-            </Pressable>
+            </ScalePressable>
           ))}
+
+          {clientComments.length > 0 ? (
+            <View className="gap-2 border-t border-border pt-2">
+              <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Comentarios recientes del cliente
+              </Text>
+              {clientComments.map((cm) => {
+                const targetTitle =
+                  cm.target === "content"
+                    ? data?.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
+                    : cm.target === "post"
+                      ? data?.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
+                      : cm.target === "task"
+                        ? data?.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
+                        : "Conversación";
+                return (
+                  <ScalePressable
+                    key={cm.id}
+                    onPress={() =>
+                      cm.target === "content"
+                        ? openOverlay({ type: "pieza", id: cm.target_id })
+                        : openOverlay({
+                            type: "hilo",
+                            target: cm.target,
+                            id: cm.target_id,
+                            title: targetTitle,
+                          })
+                    }
+                    scaleTo={0.98}
+                    className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
+                  >
+                    <Bubble icon="chatbubble-outline" color={accent} size={34} />
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-[11.5px] font-semibold text-foreground" numberOfLines={1}>
+                        {cm.author || "Cliente"} en «{targetTitle}»
+                      </Text>
+                      <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+                        {cm.body}
+                      </Text>
+                    </View>
+                    <Text className="text-[10.5px] text-muted">{formatAgo(cm.created_at)}</Text>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       )}
     </Hoja>
@@ -2901,7 +3027,7 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "crear") {
     return (
       <CreateEntityHoja
-        key={`${overlay.kind}-${overlay.post?.id || overlay.work?.id || overlay.lead?.id || overlay.meeting?.id || overlay.content?.id || overlay.task?.id || overlay.resource?.id || overlay.date || "new"}`}
+        key={`${overlay.kind}-${overlay.post?.id || overlay.work?.id || overlay.lead?.id || overlay.meeting?.id || overlay.content?.id || overlay.task?.id || overlay.resource?.id || overlay.date || (overlay.nexus ? "nexus" : "new")}`}
         kind={overlay.kind}
         post={overlay.post}
         work={overlay.work}
@@ -2911,9 +3037,11 @@ export function PortalOverlays(): JSX.Element | null {
         task={overlay.task}
         resource={overlay.resource}
         date={overlay.date}
+        nexus={overlay.nexus}
       />
     );
   }
+  if (overlay.type === "importar-calendario") return <ImportCalendarHoja />;
   if (overlay.type === "confirmar-reunion") {
     return <ConfirmMeetingHoja key={overlay.id} meetingId={overlay.id} />;
   }
@@ -3111,20 +3239,101 @@ export function PortalOverlays(): JSX.Element | null {
 
   if (overlay.type === "crear-menu") {
     const options: {
-      kind: "report" | "post" | "task" | "content" | "resource" | "lead" | "meeting" | "work";
+      key: string;
       label: string;
       sub: string;
       icon: IoniconName;
       color: string;
+      onPress: () => void;
     }[] = [
-      { kind: "report", label: "Reporte del día", sub: "Varias líneas + bloqueos y notas", icon: "clipboard-outline", color: "#34c759" },
-      { kind: "work", label: "Trabajo puntual", sub: "Tarea con categoría, tiempo y enlace", icon: "checkmark-done-outline", color: "#22c9a6" },
-      { kind: "post", label: "Anuncio o avance", sub: "En cronología, con fecha y fijado", icon: "megaphone-outline", color: "#ff9800" },
-      { kind: "content", label: "Publicación", sub: "Ficha completa en el calendario", icon: "calendar-outline", color: "#00b8d4" },
-      { kind: "task", label: "Petición", sub: "Pedir archivo, enlace o aprobación", icon: "file-tray-outline", color: "#ff3b30" },
-      { kind: "resource", label: "Recurso", sub: "Enlace, doc, vídeo o guía", icon: "folder-outline", color: "#387aff" },
-      { kind: "lead", label: "Lead", sub: "Contacto, origen, etapa y valor", icon: "people-outline", color: "#9c27b0" },
-      { kind: "meeting", label: "Reunión", sub: "Agendar fecha, hora y enlace", icon: "videocam-outline", color: "#387aff" },
+      {
+        key: "report",
+        label: "Reporte del día",
+        sub: "Varias líneas + bloqueos y notas",
+        icon: "clipboard-outline",
+        color: "#34c759",
+        onPress: () => openOverlay({ type: "crear", kind: "report" }),
+      },
+      {
+        key: "nexus",
+        label: "Pegar de Nexus",
+        sub: "Pega el reporte y lo divide tarea por tarea",
+        icon: "copy-outline",
+        color: "#22c9a6",
+        onPress: () => openOverlay({ type: "crear", kind: "report", nexus: true }),
+      },
+      {
+        key: "work",
+        label: "Trabajo puntual",
+        sub: "Tarea con categoría, tiempo y enlace",
+        icon: "checkmark-done-outline",
+        color: "#34c759",
+        onPress: () => openOverlay({ type: "crear", kind: "work" }),
+      },
+      {
+        key: "post",
+        label: "Anuncio o avance",
+        sub: "En cronología, con fecha y fijado",
+        icon: "megaphone-outline",
+        color: "#ff9800",
+        onPress: () => openOverlay({ type: "crear", kind: "post" }),
+      },
+      {
+        key: "content",
+        label: "Publicación",
+        sub: "Ficha completa en el calendario",
+        icon: "calendar-outline",
+        color: "#00b8d4",
+        onPress: () => openOverlay({ type: "crear", kind: "content" }),
+      },
+      {
+        key: "import",
+        label: "Importar de Claude",
+        sub: "Carga varias publicaciones desde JSON",
+        icon: "sparkles-outline",
+        color: "#00b8d4",
+        onPress: () => openOverlay({ type: "importar-calendario" }),
+      },
+      {
+        key: "task",
+        label: "Petición",
+        sub: "Pedir archivo, enlace o aprobación",
+        icon: "file-tray-outline",
+        color: "#ff3b30",
+        onPress: () => openOverlay({ type: "crear", kind: "task" }),
+      },
+      {
+        key: "resource",
+        label: "Recurso",
+        sub: "Enlace, doc, vídeo o guía",
+        icon: "folder-outline",
+        color: "#387aff",
+        onPress: () => openOverlay({ type: "crear", kind: "resource" }),
+      },
+      {
+        key: "lead",
+        label: "Lead",
+        sub: "Contacto, origen, etapa y valor",
+        icon: "people-outline",
+        color: "#9c27b0",
+        onPress: () => openOverlay({ type: "crear", kind: "lead" }),
+      },
+      {
+        key: "metrics",
+        label: "Cifras del mes",
+        sub: "Alcance, leads, ventas y canales",
+        icon: "bar-chart-outline",
+        color: "#00b8d4",
+        onPress: () => openOverlay({ type: "metricas" }),
+      },
+      {
+        key: "meeting",
+        label: "Reunión",
+        sub: "Agendar fecha, hora y enlace",
+        icon: "videocam-outline",
+        color: "#387aff",
+        onPress: () => openOverlay({ type: "crear", kind: "meeting" }),
+      },
     ];
     return (
       <Hoja
@@ -3136,10 +3345,11 @@ export function PortalOverlays(): JSX.Element | null {
       >
         <View className="gap-2">
           {options.map((o) => (
-            <Pressable
-              key={o.kind}
-              onPress={() => openOverlay({ type: "crear", kind: o.kind })}
-              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+            <ScalePressable
+              key={o.key}
+              onPress={o.onPress}
+              scaleTo={0.98}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon={o.icon} color={o.color} size={38} />
               <View className="min-w-0 flex-1">
@@ -3147,7 +3357,7 @@ export function PortalOverlays(): JSX.Element | null {
                 <Text className="text-[11.5px] text-muted">{o.sub}</Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={muted} />
-            </Pressable>
+            </ScalePressable>
           ))}
         </View>
       </Hoja>

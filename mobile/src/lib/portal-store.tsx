@@ -11,6 +11,7 @@ import { Uniwind } from "uniwind";
 
 import { buildDemoPortals } from "./demo";
 import { todayIso } from "./format";
+import type { ImportedContentRow } from "./importers";
 import { BUCKET, friendlyError, supabase } from "./supabase";
 import type {
   ActiveOverlay,
@@ -41,6 +42,7 @@ const HOME_SHORTCUTS_KEY = "schwarck:mobile:home-shortcuts";
 
 export const DEFAULT_CLIENT_WIDGETS = [
   "valoracion",
+  "informe",
   "resumen",
   "hoy",
   "tablon",
@@ -60,6 +62,7 @@ export const DEFAULT_STUDIO_WIDGETS = [
   "crear",
   "trabajo",
   "reunion",
+  "valoracion",
   "proyecto",
   "accesos",
 ];
@@ -216,6 +219,7 @@ interface PortalContextValue {
     },
   ) => Promise<void>;
   duplicateContent: (contentId: string) => Promise<void>;
+  bulkCreateContent: (rows: ImportedContentRow[]) => Promise<number>;
   removeContent: (contentId: string) => Promise<void>;
   createTask: (params: {
     id?: string;
@@ -361,7 +365,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       const unseenSubs = data.submissions.filter((s) => !s.seen_at).length;
       const submittedTasks = data.tasks.filter((t) => t.status === "submitted").length;
       const changes = data.content.filter(
-        (c) => c.client_verdict === "changes" || c.client_verdict === "rejected",
+        (c) =>
+          c.client_verdict === "changes" ||
+          c.client_verdict === "rejected" ||
+          (c.origin === "client" && c.status === "idea"),
       ).length;
       const reqMeetings = data.meetings.filter((m) => m.status === "requested").length;
       return unseenSubs + submittedTasks + changes + reqMeetings;
@@ -1502,6 +1509,58 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [data, mode, studio, mutateDemo, fetchLiveDataset],
   );
 
+  const bulkCreateContent = useCallback(
+    async (rows: ImportedContentRow[]): Promise<number> => {
+      if (!data || !rows.length) return 0;
+      const nowIso = new Date().toISOString();
+      const payload = rows.map((r) => ({
+        client_id: data.client.id,
+        title: r.title,
+        date: r.date || todayIso(),
+        time: r.time || null,
+        channel: r.channel || r.channels?.[0] || "instagram",
+        channels: r.channels?.length ? r.channels : [r.channel || "instagram"],
+        format: r.format || "post",
+        status: r.status || "idea",
+        funnel: r.funnel || null,
+        pillar: r.pillar || null,
+        objective: r.objective || null,
+        cta: r.cta || null,
+        campaign: r.campaign || null,
+        caption: r.caption || null,
+        hashtags: r.hashtags || null,
+        script: r.script || null,
+        duration: r.duration || null,
+        notes: r.notes || null,
+        refs: r.refs?.length ? r.refs : [],
+        production: r.production ?? {},
+        origin: r.origin || "claude",
+        notify: false,
+      }));
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          content: [
+            ...prev.content,
+            ...payload.map((p, i) => ({
+              ...p,
+              id: `cnt-imp-${Date.now()}-${i}`,
+              created_at: nowIso,
+            })),
+          ],
+        }));
+        await hapticSuccess();
+        return payload.length;
+      }
+      const { error: err } = await supabase.from("portal_content").insert(payload);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticSuccess();
+      await fetchLiveDataset(data.client.id, false);
+      return payload.length;
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
   const removeContent = useCallback(
     async (contentId: string): Promise<void> => {
       if (!data) return;
@@ -2069,6 +2128,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createContent,
       updateContent,
       duplicateContent,
+      bulkCreateContent,
       removeContent,
       createTask,
       removeTask,
@@ -2136,6 +2196,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createContent,
       updateContent,
       duplicateContent,
+      bulkCreateContent,
       removeContent,
       createTask,
       removeTask,
