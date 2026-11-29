@@ -61,7 +61,7 @@ function DayReportCard({
   work: PortalWork[];
   meta?: PortalReport;
 }): JSX.Element {
-  const { studio, cycleWorkStatus } = usePortal();
+  const { studio, cycleWorkStatus, openOverlay } = usePortal();
   const [notesOpen, setNotesOpen] = useState(false);
   const muted = useThemeColor("muted");
 
@@ -81,43 +81,81 @@ function DayReportCard({
 
       <View className="gap-1.5">
         {done.map((w) => (
-          <Pressable
-            key={w.id}
-            disabled={!studio}
-            onPress={() => void cycleWorkStatus(w.id)}
-            className="flex-row items-start gap-2"
-          >
-            <Ionicons name="checkmark-circle" size={16} color="#34c759" style={{ marginTop: 2 }} />
-            <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
-            {w.minutes ? (
-              <Text className="text-[11px] text-muted">{formatMinutes(w.minutes)}</Text>
+          <View key={w.id} className="flex-row items-start gap-2">
+            <Pressable
+              disabled={!studio}
+              onPress={() => void cycleWorkStatus(w.id)}
+              className="flex-1 flex-row items-start gap-2"
+            >
+              <Ionicons
+                name="checkmark-circle"
+                size={16}
+                color="#34c759"
+                style={{ marginTop: 2 }}
+              />
+              <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
+              {w.minutes ? (
+                <Text className="text-[11px] text-muted">{formatMinutes(w.minutes)}</Text>
+              ) : null}
+            </Pressable>
+            {studio ? (
+              <ScalePressable
+                onPress={() => openOverlay({ type: "crear", kind: "work", work: w })}
+                scaleTo={0.92}
+                hitSlop={6}
+                className="h-6 w-6 items-center justify-center rounded-full"
+              >
+                <Ionicons name="create-outline" size={14} color={muted} />
+              </ScalePressable>
             ) : null}
-          </Pressable>
+          </View>
         ))}
 
         {doing.map((w) => (
-          <Pressable
-            key={w.id}
-            disabled={!studio}
-            onPress={() => void cycleWorkStatus(w.id)}
-            className="flex-row items-start gap-2"
-          >
-            <Ionicons name="flash" size={16} color="#ff9800" style={{ marginTop: 2 }} />
-            <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
-            <Text className="text-[11px] text-warning">en curso</Text>
-          </Pressable>
+          <View key={w.id} className="flex-row items-start gap-2">
+            <Pressable
+              disabled={!studio}
+              onPress={() => void cycleWorkStatus(w.id)}
+              className="flex-1 flex-row items-start gap-2"
+            >
+              <Ionicons name="flash" size={16} color="#ff9800" style={{ marginTop: 2 }} />
+              <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
+              <Text className="text-[11px] text-warning">en curso</Text>
+            </Pressable>
+            {studio ? (
+              <ScalePressable
+                onPress={() => openOverlay({ type: "crear", kind: "work", work: w })}
+                scaleTo={0.92}
+                hitSlop={6}
+                className="h-6 w-6 items-center justify-center rounded-full"
+              >
+                <Ionicons name="create-outline" size={14} color={muted} />
+              </ScalePressable>
+            ) : null}
+          </View>
         ))}
 
         {planned.map((w) => (
-          <Pressable
-            key={w.id}
-            disabled={!studio}
-            onPress={() => void cycleWorkStatus(w.id)}
-            className="flex-row items-start gap-2"
-          >
-            <Ionicons name="ellipse-outline" size={16} color={muted} style={{ marginTop: 2 }} />
-            <Text className="flex-1 text-[13px] leading-[18px] text-muted">{w.title}</Text>
-          </Pressable>
+          <View key={w.id} className="flex-row items-start gap-2">
+            <Pressable
+              disabled={!studio}
+              onPress={() => void cycleWorkStatus(w.id)}
+              className="flex-1 flex-row items-start gap-2"
+            >
+              <Ionicons name="ellipse-outline" size={16} color={muted} style={{ marginTop: 2 }} />
+              <Text className="flex-1 text-[13px] leading-[18px] text-muted">{w.title}</Text>
+            </Pressable>
+            {studio ? (
+              <ScalePressable
+                onPress={() => openOverlay({ type: "crear", kind: "work", work: w })}
+                scaleTo={0.92}
+                hitSlop={6}
+                className="h-6 w-6 items-center justify-center rounded-full"
+              >
+                <Ionicons name="create-outline" size={14} color={muted} />
+              </ScalePressable>
+            ) : null}
+          </View>
         ))}
       </View>
 
@@ -474,27 +512,39 @@ export default function CronologiaScreen(): JSX.Element {
                             ) : null}
 
                             {studio ? (
-                              <ScalePressable
-                                onPress={() =>
-                                  confirmAction({
-                                    title: "¿Eliminar de la cronología?",
-                                    message: `Se borrará «${ev.post!.title}» del portal.`,
-                                    confirmLabel: "Borrar",
-                                    onConfirm: async () => {
-                                      await removePost(ev.post!.id);
-                                      toast.show({
-                                        label: "Eliminado de la cronología",
-                                        variant: "default",
-                                      });
-                                    },
-                                  })
-                                }
-                                scaleTo={0.96}
-                                className="flex-row items-center gap-1"
-                              >
-                                <Ionicons name="trash-outline" size={13} color={muted} />
-                                <Text className="text-[12px] text-muted">Borrar</Text>
-                              </ScalePressable>
+                              <>
+                                <ScalePressable
+                                  onPress={() =>
+                                    openOverlay({ type: "crear", kind: "post", post: ev.post })
+                                  }
+                                  scaleTo={0.96}
+                                  className="flex-row items-center gap-1"
+                                >
+                                  <Ionicons name="create-outline" size={13} color={muted} />
+                                  <Text className="text-[12px] text-muted">Editar</Text>
+                                </ScalePressable>
+                                <ScalePressable
+                                  onPress={() =>
+                                    confirmAction({
+                                      title: "¿Eliminar de la cronología?",
+                                      message: `Se borrará «${ev.post!.title}» del portal.`,
+                                      confirmLabel: "Borrar",
+                                      onConfirm: async () => {
+                                        await removePost(ev.post!.id);
+                                        toast.show({
+                                          label: "Eliminado de la cronología",
+                                          variant: "default",
+                                        });
+                                      },
+                                    })
+                                  }
+                                  scaleTo={0.96}
+                                  className="flex-row items-center gap-1"
+                                >
+                                  <Ionicons name="trash-outline" size={13} color={muted} />
+                                  <Text className="text-[12px] text-muted">Borrar</Text>
+                                </ScalePressable>
+                              </>
                             ) : null}
                           </View>
                         ) : null}

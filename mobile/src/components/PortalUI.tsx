@@ -97,6 +97,7 @@ export function ScalePressable({
   className = "",
   style,
   accessibilityLabel,
+  hitSlop,
 }: {
   children: ReactNode;
   onPress?: () => void;
@@ -105,6 +106,7 @@ export function ScalePressable({
   className?: string;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  hitSlop?: number;
 }): JSX.Element {
   const scale = useSharedValue(1);
   const animStyle = useAnimatedStyle(() => ({
@@ -117,6 +119,7 @@ export function ScalePressable({
       onPress={onPress}
       disabled={disabled}
       accessibilityLabel={accessibilityLabel}
+      hitSlop={hitSlop}
       style={outer}
       onPressIn={() => {
         if (!disabled) scale.set(withTiming(scaleTo, { duration: 95, easing: Easing.out(Easing.quad) }));

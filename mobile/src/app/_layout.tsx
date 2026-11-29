@@ -3,7 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { HeroUINativeProvider, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect } from "react";
-import { Text, View } from "react-native";
+import { Image, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useUniwind } from "uniwind";
 
@@ -12,6 +12,8 @@ import { PortalProvider, usePortal } from "@/lib/portal-store";
 import LoginScreen from "./login";
 
 import "../global.css";
+
+const BRAND_ICON = require("../../assets/images/icon.png");
 
 function AppShell(): JSX.Element {
   const { booting, authenticated, locked, unlockWithBiometrics } = usePortal();
@@ -28,9 +30,18 @@ function AppShell(): JSX.Element {
 
   if (booting) {
     return (
-      <View className="flex-1 items-center justify-center gap-3 bg-background">
-        <Spinner size="lg" />
-        <Text className="text-xs text-muted">Cargando tu portal…</Text>
+      <View className="flex-1 items-center justify-center gap-4 bg-background px-6">
+        <View className="h-16 w-16 overflow-hidden rounded-[22px] border border-border bg-[#050a0e]">
+          <Image
+            source={BRAND_ICON}
+            style={{ width: "100%", height: "100%" }}
+            resizeMode="cover"
+          />
+        </View>
+        <View className="items-center gap-1.5">
+          <Spinner size="sm" />
+          <Text className="text-[12px] font-medium text-muted">Preparando tu portal…</Text>
+        </View>
         <StatusBar style={barStyle} />
       </View>
     );

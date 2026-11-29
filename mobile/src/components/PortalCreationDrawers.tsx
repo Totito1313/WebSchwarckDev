@@ -37,8 +37,10 @@ import type {
   PortalContent,
   PortalLead,
   PortalMeeting,
+  PortalPost,
   PortalResource,
   PortalTask,
+  PortalWork,
 } from "@/lib/types";
 
 const MEET_LINK_STORAGE_KEY = "schwarck_portal_last_meet_link_v1";
@@ -133,20 +135,23 @@ const POST_KIND_OPTIONS: { id: string; label: string; color: string }[] = [
   { id: "report", label: "Informe", color: "#387aff" },
 ];
 
-function PostFormHoja(): JSX.Element {
-  const { closeOverlay, createPost, studio } = usePortal();
+function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
+  const { closeOverlay, createPost, removePost, studio } = usePortal();
   const { toast } = useToast();
   const now = new Date();
   const defaultTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const initDT = post?.occurred_at
+    ? isoToDayAndTime(post.occurred_at)
+    : { day: todayIso(), time: defaultTime };
 
-  const [kind, setKind] = useState("announcement");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [link, setLink] = useState("");
-  const [day, setDay] = useState(todayIso());
-  const [time, setTime] = useState(defaultTime);
-  const [pinned, setPinned] = useState(false);
-  const [notify, setNotify] = useState(true);
+  const [kind, setKind] = useState(post?.kind || "announcement");
+  const [title, setTitle] = useState(post?.title || "");
+  const [body, setBody] = useState(post?.body || "");
+  const [link, setLink] = useState(post?.link || "");
+  const [day, setDay] = useState(initDT.day);
+  const [time, setTime] = useState(initDT.time);
+  const [pinned, setPinned] = useState(Boolean(post?.pinned));
+  const [notify, setNotify] = useState(!post);
   const [busy, setBusy] = useState(false);
 
   async function save(): Promise<void> {
@@ -160,8 +165,10 @@ function PostFormHoja(): JSX.Element {
     }
     setBusy(true);
     try {
-      const occurredAt = buildIsoFromDateAndTime(day, time) || new Date().toISOString();
+      const occurredAt =
+        buildIsoFromDateAndTime(day, time) || post?.occurred_at || new Date().toISOString();
       await createPost({
+        id: post?.id,
         kind,
         title,
         body,
@@ -170,7 +177,14 @@ function PostFormHoja(): JSX.Element {
         pinned: studio ? pinned : false,
         notify,
       });
-      toast.show({ label: notify ? "Publicado y avisado" : "Publicado", variant: "success" });
+      toast.show({
+        label: post
+          ? "Publicación actualizada"
+          : notify
+            ? "Publicado y avisado"
+            : "Publicado",
+        variant: "success",
+      });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se publicó", variant: "danger" });
@@ -184,7 +198,13 @@ function PostFormHoja(): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Cronología"
-      title={studio ? "Publicar anuncio o avance" : "Publicar en el tablón"}
+      title={
+        post
+          ? "Editar publicación"
+          : studio
+            ? "Publicar anuncio o avance"
+            : "Publicar en el tablón"
+      }
       subtitle={
         studio
           ? "Aparecerá en la cronología y, si lo fijas, arriba en Inicio."
@@ -192,10 +212,34 @@ function PostFormHoja(): JSX.Element {
       }
       footer={
         <>
+          {studio && post?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Eliminar esta publicación?",
+                  message: `Se borrará «${post.title}» de la cronología.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removePost(post.id);
+                      toast.show({ label: "Publicación eliminada", variant: "default" });
+                      closeOverlay();
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
-            label={busy ? "Publicando…" : "Publicar"}
-            icon="paper-plane-outline"
+            label={busy ? (post ? "Guardando…" : "Publicando…") : post ? "Guardar" : "Publicar"}
+            icon={post ? "checkmark" : "paper-plane-outline"}
             disabled={busy}
             onPress={() => void save()}
           />
@@ -286,18 +330,18 @@ const WORK_MINUTE_PRESETS = [
   { id: "120", label: "2 h" },
 ];
 
-function WorkFormHoja(): JSX.Element {
-  const { closeOverlay, createWork } = usePortal();
+function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
+  const { closeOverlay, createWork, removeWork } = usePortal();
   const { toast } = useToast();
 
-  const [title, setTitle] = useState("");
-  const [status, setStatus] = useState("done");
-  const [day, setDay] = useState(todayIso());
-  const [minutes, setMinutes] = useState("45");
-  const [category, setCategory] = useState("Diseño");
-  const [description, setDescription] = useState("");
-  const [link, setLink] = useState("");
-  const [notify, setNotify] = useState(true);
+  const [title, setTitle] = useState(work?.title || "");
+  const [status, setStatus] = useState(work?.status || "done");
+  const [day, setDay] = useState((work?.day || todayIso()).slice(0, 10));
+  const [minutes, setMinutes] = useState(work ? String(work.minutes ?? "") : "45");
+  const [category, setCategory] = useState(work ? work.category || "" : "Diseño");
+  const [description, setDescription] = useState(work?.description || "");
+  const [link, setLink] = useState(work?.link || "");
+  const [notify, setNotify] = useState(!work);
   const [busy, setBusy] = useState(false);
 
   async function save(): Promise<void> {
@@ -312,6 +356,7 @@ function WorkFormHoja(): JSX.Element {
     setBusy(true);
     try {
       await createWork({
+        id: work?.id,
         title,
         status,
         day,
@@ -321,7 +366,10 @@ function WorkFormHoja(): JSX.Element {
         link: link.trim() || undefined,
         notify,
       });
-      toast.show({ label: "Añadido al reporte", variant: "success" });
+      toast.show({
+        label: work ? "Trabajo actualizado" : "Añadido al reporte",
+        variant: "success",
+      });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
@@ -335,10 +383,34 @@ function WorkFormHoja(): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Trabajo del estudio"
-      title="Añadir trabajo"
+      title={work ? "Editar trabajo" : "Añadir trabajo"}
       subtitle="Se suma al avance del día en la cronología del cliente."
       footer={
         <>
+          {work?.id ? (
+            <PillButton
+              label="Borrar"
+              variant="danger-soft"
+              disabled={busy}
+              onPress={() =>
+                confirmAction({
+                  title: "¿Borrar este trabajo?",
+                  message: `«${work.title}» se quitará del reporte del día.`,
+                  confirmLabel: "Borrar",
+                  onConfirm: async () => {
+                    setBusy(true);
+                    try {
+                      await removeWork(work.id);
+                      toast.show({ label: "Trabajo borrado", variant: "default" });
+                      closeOverlay();
+                    } finally {
+                      setBusy(false);
+                    }
+                  },
+                })
+              }
+            />
+          ) : null}
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
@@ -2557,6 +2629,8 @@ export function ReunionesListHoja(): JSX.Element {
 
 export function CreateEntityHoja({
   kind,
+  post,
+  work,
   lead,
   meeting,
   content,
@@ -2565,6 +2639,8 @@ export function CreateEntityHoja({
   date,
 }: {
   kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
+  post?: PortalPost | null;
+  work?: PortalWork | null;
   lead?: PortalLead | null;
   meeting?: PortalMeeting | null;
   content?: PortalContent | null;
@@ -2572,8 +2648,8 @@ export function CreateEntityHoja({
   resource?: PortalResource | null;
   date?: string;
 }): JSX.Element {
-  if (kind === "post") return <PostFormHoja />;
-  if (kind === "work") return <WorkFormHoja />;
+  if (kind === "post") return <PostFormHoja post={post} />;
+  if (kind === "work") return <WorkFormHoja work={work} />;
   if (kind === "report") return <ReportDayFormHoja />;
   if (kind === "content") return <ContentFormHoja content={content} preDate={date} />;
   if (kind === "task") return <TaskFormHoja task={task} />;

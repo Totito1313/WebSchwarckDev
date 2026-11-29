@@ -309,39 +309,48 @@ export default function InicioScreen(): JSX.Element {
           ) : (
             <View className="gap-1.5">
               {workToday.map((w) => (
-                <ScalePressable
-                  key={w.id}
-                  onPress={() => void cycleWorkStatus(w.id)}
-                  scaleTo={0.98}
-                  className="flex-row items-center gap-2.5 rounded-2xl px-2 py-2"
-                >
-                  <Ionicons
-                    name={
-                      w.status === "done"
-                        ? "checkmark-circle"
-                        : w.status === "doing"
-                          ? "flash"
-                          : "ellipse-outline"
-                    }
-                    size={19}
-                    color={
-                      w.status === "done"
-                        ? "#34c759"
-                        : w.status === "doing"
-                          ? "#ff9800"
-                          : muted
-                    }
-                  />
-                  <Text
-                    className="flex-1 text-[13.5px] font-medium text-foreground"
-                    numberOfLines={2}
+                <View key={w.id} className="flex-row items-center gap-1.5">
+                  <ScalePressable
+                    onPress={() => void cycleWorkStatus(w.id)}
+                    scaleTo={0.98}
+                    className="flex-1 flex-row items-center gap-2.5 rounded-2xl px-2 py-2"
                   >
-                    {w.title}
-                  </Text>
-                  {w.minutes ? (
-                    <Text className="text-[11.5px] text-muted">{formatMinutes(w.minutes)}</Text>
-                  ) : null}
-                </ScalePressable>
+                    <Ionicons
+                      name={
+                        w.status === "done"
+                          ? "checkmark-circle"
+                          : w.status === "doing"
+                            ? "flash"
+                            : "ellipse-outline"
+                      }
+                      size={19}
+                      color={
+                        w.status === "done"
+                          ? "#34c759"
+                          : w.status === "doing"
+                            ? "#ff9800"
+                            : muted
+                      }
+                    />
+                    <Text
+                      className="flex-1 text-[13.5px] font-medium text-foreground"
+                      numberOfLines={2}
+                    >
+                      {w.title}
+                    </Text>
+                    {w.minutes ? (
+                      <Text className="text-[11.5px] text-muted">{formatMinutes(w.minutes)}</Text>
+                    ) : null}
+                  </ScalePressable>
+                  <ScalePressable
+                    onPress={() => openOverlay({ type: "crear", kind: "work", work: w })}
+                    scaleTo={0.92}
+                    hitSlop={6}
+                    className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
+                  >
+                    <Ionicons name="create-outline" size={14} color={muted} />
+                  </ScalePressable>
+                </View>
               ))}
             </View>
           )}

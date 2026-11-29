@@ -300,6 +300,8 @@ export type ActiveOverlay =
   | {
       type: "crear";
       kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
+      post?: PortalPost | null;
+      work?: PortalWork | null;
       lead?: PortalLead | null;
       meeting?: PortalMeeting | null;
       content?: PortalContent | null;

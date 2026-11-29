@@ -26,6 +26,7 @@ import {
   TagPill,
   Tone,
   confirmAction,
+  hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import {
@@ -472,24 +473,37 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         {comments.length === 0 ? (
           <Text className="text-[12px] text-muted">Todavía no hay comentarios en esta pieza.</Text>
         ) : (
-          comments.map((c) => (
-            <View
-              key={c.id}
-              className={`rounded-2xl p-3 ${
-                c.from_studio
-                  ? "bg-surface-secondary"
-                  : "border border-border bg-background"
-              }`}
-            >
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-[11.5px] font-semibold text-foreground">
-                  {c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                </Text>
-                <Text className="text-[10.5px] text-muted">{formatAgo(c.created_at)}</Text>
-              </View>
-              <Text className="mt-1 text-[13px] leading-5 text-muted">{c.body}</Text>
-            </View>
-          ))
+          <View className="gap-2">
+            {comments.map((c) => {
+              const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+              return (
+                <View
+                  key={c.id}
+                  style={
+                    mine
+                      ? {
+                          backgroundColor: hexWithAlpha(accent, 0.14),
+                          borderColor: hexWithAlpha(accent, 0.3),
+                        }
+                      : undefined
+                  }
+                  className={`max-w-[88%] rounded-[20px] border px-3.5 py-2.5 ${
+                    mine
+                      ? "self-end rounded-br-md"
+                      : "self-start rounded-bl-md border-border bg-surface-secondary"
+                  }`}
+                >
+                  <View className="flex-row items-center justify-between gap-3">
+                    <Text className="text-[11px] font-semibold text-foreground">
+                      {mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
+                    </Text>
+                    <Text className="text-[10px] text-muted">{formatAgo(c.created_at)}</Text>
+                  </View>
+                  <Text className="mt-1 text-[13px] leading-[19px] text-foreground">{c.body}</Text>
+                </View>
+              );
+            })}
+          </View>
         )}
 
         <View className="flex-row items-center gap-2 pt-1">
@@ -498,6 +512,8 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               value={comment}
               onChangeText={setComment}
               placeholder="Escribe un comentario…"
+              returnKeyType="send"
+              onSubmitEditing={() => void sendComment()}
             />
           </View>
           <PillButton
@@ -1126,8 +1142,9 @@ function HiloHoja({
   id: string;
   title: string;
 }): JSX.Element {
-  const { data, closeOverlay, addComment } = usePortal();
+  const { data, studio, closeOverlay, addComment } = usePortal();
   const { toast } = useToast();
+  const accent = useThemeColor("accent");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -1163,6 +1180,8 @@ function HiloHoja({
               value={text}
               onChangeText={setText}
               placeholder="Escribe tu mensaje…"
+              returnKeyType="send"
+              onSubmitEditing={() => void send()}
             />
           </View>
           <PillButton
@@ -1181,34 +1200,69 @@ function HiloHoja({
         />
       ) : (
         <View className="gap-2.5">
-          {comments.map((c) => (
-            <View
-              key={c.id}
-              className={`rounded-2xl p-3.5 ${
-                c.from_studio ? "bg-surface-secondary" : "border border-border bg-background"
-              }`}
-            >
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-[12px] font-semibold text-foreground">
-                  {c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                </Text>
-                <Text className="text-[11px] text-muted">{formatAgo(c.created_at)}</Text>
+          {comments.map((c) => {
+            const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+            return (
+              <View
+                key={c.id}
+                style={
+                  mine
+                    ? {
+                        backgroundColor: hexWithAlpha(accent, 0.14),
+                        borderColor: hexWithAlpha(accent, 0.3),
+                      }
+                    : undefined
+                }
+                className={`max-w-[88%] rounded-[20px] border px-3.5 py-2.5 ${
+                  mine
+                    ? "self-end rounded-br-md"
+                    : "self-start rounded-bl-md border-border bg-surface-secondary"
+                }`}
+              >
+                <View className="flex-row items-center justify-between gap-3">
+                  <Text className="text-[11.5px] font-semibold text-foreground">
+                    {mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
+                  </Text>
+                  <Text className="text-[10.5px] text-muted">{formatAgo(c.created_at)}</Text>
+                </View>
+                <Text className="mt-1 text-[13.5px] leading-5 text-foreground">{c.body}</Text>
               </View>
-              <Text className="mt-1 text-[13.5px] leading-5 text-muted">{c.body}</Text>
-            </View>
-          ))}
+            );
+          })}
         </View>
       )}
     </Hoja>
   );
 }
 
+const SCORE_LABELS: Record<number, string> = {
+  1: "Necesitamos mejorar mucho",
+  2: "Regular, hay puntos por ajustar",
+  3: "Bien, con margen de mejora",
+  4: "Muy bien, gran ritmo",
+  5: "¡Excelente mes!",
+};
+
+const QUICK_PRAISE = [
+  "Comunicación",
+  "Diseño",
+  "Creatividad",
+  "Rapidez",
+  "Resultados",
+  "Organización",
+];
+
 function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
   const { closeOverlay, saveRating } = usePortal();
   const { toast } = useToast();
   const [score, setScore] = useState(preset);
+  const [tags, setTags] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+
+  function toggleTag(t: string): void {
+    setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  }
 
   return (
     <Hoja
@@ -1222,11 +1276,18 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
           <PillButton label="Ahora no" variant="secondary" onPress={closeOverlay} />
           <PillButton
             label={busy ? "Enviando…" : "Enviar valoración"}
+            icon="checkmark"
             disabled={busy}
             onPress={async () => {
               setBusy(true);
               try {
-                await saveRating({ score, comment });
+                const fullComment = [
+                  tags.length ? `Destacado: ${tags.join(", ")}` : "",
+                  comment.trim(),
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                await saveRating({ score, comment: fullComment || undefined });
                 toast.show({ label: "¡Gracias por tu valoración!", variant: "success" });
                 closeOverlay();
               } catch (e) {
@@ -1239,22 +1300,44 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
         </>
       }
     >
-      <View className="flex-row items-center justify-center gap-3 py-2">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <Pressable key={n} onPress={() => setScore(n)} className="p-1 active:scale-90">
-            <Ionicons
-              name={n <= score ? "star" : "star-outline"}
-              size={34}
-              color={n <= score ? "#ffca28" : "#8e8e93"}
-            />
-          </Pressable>
-        ))}
+      <View className="items-center gap-2 py-1">
+        <View className="flex-row items-center justify-center gap-3">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <ScalePressable key={n} onPress={() => setScore(n)} scaleTo={0.93} className="p-1">
+              <Ionicons
+                name={n <= score ? "star" : "star-outline"}
+                size={36}
+                color={n <= score ? "#ffca28" : "#8e8e93"}
+              />
+            </ScalePressable>
+          ))}
+        </View>
+        <Text className="text-[13px] font-semibold text-foreground">
+          {SCORE_LABELS[score] || ""}
+        </Text>
       </View>
+
+      <View className="gap-1.5">
+        <Text className="text-[12px] font-semibold text-foreground">
+          {score >= 4 ? "¿Qué te gustó más?" : "¿Dónde podemos mejorar?"}
+        </Text>
+        <View className="flex-row flex-wrap gap-1.5">
+          {QUICK_PRAISE.map((tag) => (
+            <TagPill
+              key={tag}
+              label={tag}
+              active={tags.includes(tag)}
+              onPress={() => toggleTag(tag)}
+            />
+          ))}
+        </View>
+      </View>
+
       <FieldBox
-        label="Comentario (opcional)"
+        label="Comentario adicional (opcional)"
         value={comment}
         onChangeText={setComment}
-        placeholder="¿Qué te gustó más o qué podemos mejorar?"
+        placeholder="Cuéntanos algún detalle o sugerencia…"
         multiline
       />
     </Hoja>
@@ -1811,8 +1894,10 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "crear") {
     return (
       <CreateEntityHoja
-        key={`${overlay.kind}-${overlay.lead?.id || overlay.meeting?.id || overlay.content?.id || overlay.task?.id || overlay.resource?.id || overlay.date || "new"}`}
+        key={`${overlay.kind}-${overlay.post?.id || overlay.work?.id || overlay.lead?.id || overlay.meeting?.id || overlay.content?.id || overlay.task?.id || overlay.resource?.id || overlay.date || "new"}`}
         kind={overlay.kind}
+        post={overlay.post}
+        work={overlay.work}
         lead={overlay.lead}
         meeting={overlay.meeting}
         content={overlay.content}
@@ -1832,21 +1917,50 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "metricas") return <MetricasHoja />;
 
   if (overlay.type === "portales" || overlay.type === "todos") {
+    const isTodos = overlay.type === "todos";
+    const totalAlerts = portals.reduce((s, e) => s + (e.alerts || 0), 0);
+    const withAlerts = portals.filter((e) => (e.alerts || 0) > 0).length;
+    const sortedPortals = isTodos
+      ? [...portals].sort((a, b) => (b.alerts || 0) - (a.alerts || 0))
+      : portals;
+
     return (
       <Hoja
         open
         onClose={closeOverlay}
-        title={overlay.type === "todos" ? "Hoy en todos tus clientes" : "Cambiar de proyecto"}
-        subtitle={`${portals.length} portales activos`}
+        eyebrow={isTodos ? "Resumen multi-cliente" : "Espacios de trabajo"}
+        title={isTodos ? "Hoy en todos tus clientes" : "Cambiar de proyecto"}
+        subtitle={
+          isTodos
+            ? totalAlerts
+              ? `${totalAlerts} pendientes repartidos en ${withAlerts} ${withAlerts === 1 ? "portal" : "portales"}`
+              : "Todos los portales están al día"
+            : `${portals.length} portales activos`
+        }
       >
+        {isTodos ? (
+          <KpiGrid
+            items={[
+              { label: "Portales", value: portals.length, sub: "Activos" },
+              {
+                label: "Pendientes",
+                value: totalAlerts,
+                sub: withAlerts ? `En ${withAlerts} clientes` : "Todo revisado",
+                tone: totalAlerts ? "warning" : "success",
+              },
+            ]}
+          />
+        ) : null}
+
         <View className="gap-2">
-          {portals.map((entry) => {
+          {sortedPortals.map((entry) => {
             const active = entry.client.id === activeEntry?.client.id;
             return (
-              <Pressable
+              <ScalePressable
                 key={entry.client.id}
                 onPress={() => void selectPortal(entry.client.id)}
-                className={`flex-row items-center gap-3 rounded-2xl border p-3 active:opacity-80 ${
+                scaleTo={0.98}
+                className={`flex-row items-center gap-3 rounded-2xl border p-3 ${
                   active ? "border-accent bg-surface-secondary" : "border-border bg-surface-secondary"
                 }`}
               >
@@ -1864,9 +1978,9 @@ export function PortalOverlays(): JSX.Element | null {
                 ) : active ? (
                   <Ionicons name="checkmark-circle" size={20} color={accent} />
                 ) : (
-                  <Ionicons name="chevron-forward" size={16} color={muted} />
+                  <Tone label="Al día" tone="success" />
                 )}
-              </Pressable>
+              </ScalePressable>
             );
           })}
         </View>

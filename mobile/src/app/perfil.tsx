@@ -2,21 +2,34 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useState } from "react";
+import { Linking, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
   Bubble,
+  FieldBox,
+  OfflineBanner,
   PageHeader,
   PillButton,
   PortalLogo,
-  Segment,
+  ScalePressable,
+  SwitchRow,
   Tone,
   Widget,
+  confirmAction,
+  hexWithAlpha,
 } from "@/components/PortalUI";
+import type { IoniconName } from "@/components/PortalUI";
 import { formatDateTime } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { ThemePref } from "@/lib/types";
+
+const THEME_OPTIONS: { id: ThemePref; label: string; sub: string; icon: IoniconName }[] = [
+  { id: "system", label: "Sistema", sub: "Automático", icon: "phone-portrait-outline" },
+  { id: "light", label: "Claro", sub: "Limpio", icon: "sunny-outline" },
+  { id: "dark", label: "Oscuro", sub: "AMOLED", icon: "moon-outline" },
+];
 
 export default function PerfilScreen(): JSX.Element {
   const insets = useSafeAreaInsets();
@@ -34,20 +47,61 @@ export default function PerfilScreen(): JSX.Element {
     userName,
     studio,
     mode,
+    offline,
+    refreshing,
     themePref,
     biometricAvailable,
     biometricEnabled,
     setThemePref,
     setBiometricEnabled,
     selectPortal,
+    enterDemo,
+    refresh,
+    updateClientInfo,
+    openResourceUrl,
     signOut,
   } = usePortal();
 
-  async function toggleBiometric(): Promise<void> {
-    const ok = await setBiometricEnabled(!biometricEnabled);
+  const client = data?.client ?? activeEntry?.client;
+  const [editingBiz, setEditingBiz] = useState(false);
+  const [industry, setIndustry] = useState(client?.industry || "");
+  const [website, setWebsite] = useState(client?.website || "");
+  const [instagram, setInstagram] = useState(client?.instagram || "");
+  const [phone, setPhone] = useState(client?.phone || "");
+  const [hours, setHours] = useState(client?.hours || "");
+  const [address, setAddress] = useState(client?.address || "");
+  const [description, setDescription] = useState(client?.description || "");
+  const [savingBiz, setSavingBiz] = useState(false);
+
+  function startEditBiz(): void {
+    setIndustry(client?.industry || "");
+    setWebsite(client?.website || "");
+    setInstagram(client?.instagram || "");
+    setPhone(client?.phone || "");
+    setHours(client?.hours || "");
+    setAddress(client?.address || "");
+    setDescription(client?.description || "");
+    setEditingBiz(true);
+  }
+
+  async function saveBiz(): Promise<void> {
+    setSavingBiz(true);
+    try {
+      await updateClientInfo({ industry, website, instagram, phone, hours, address, description });
+      toast.show({ label: "Datos del negocio actualizados", variant: "success" });
+      setEditingBiz(false);
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+    } finally {
+      setSavingBiz(false);
+    }
+  }
+
+  async function toggleBiometric(next: boolean): Promise<void> {
+    const ok = await setBiometricEnabled(next);
     if (ok) {
       toast.show({
-        label: !biometricEnabled ? "Bloqueo biométrico activado" : "Bloqueo desactivado",
+        label: next ? "Bloqueo biométrico activado" : "Bloqueo desactivado",
         variant: "success",
       });
     } else if (!biometricAvailable) {
@@ -61,14 +115,14 @@ export default function PerfilScreen(): JSX.Element {
         style={{ paddingTop: insets.top + 8 }}
         className="flex-row items-center justify-between px-4 pb-2"
       >
-        <Pressable
+        <ScalePressable
           onPress={() => router.back()}
-          className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 active:opacity-80"
+          className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5"
         >
           <Ionicons name="chevron-back" size={16} color={fg} />
           <Text className="text-[13px] font-semibold text-foreground">Volver</Text>
-        </Pressable>
-        <Text className="text-[13px] font-semibold text-muted">Ajustes</Text>
+        </ScalePressable>
+        <Text className="text-[13px] font-semibold text-muted">Perfil y ajustes</Text>
         <View className="w-16" />
       </View>
 
@@ -79,84 +133,286 @@ export default function PerfilScreen(): JSX.Element {
           paddingBottom: insets.bottom + 36,
           gap: 16,
         }}
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <PageHeader
           title="Tu perfil"
-          description="Cuenta, apariencia del portal y seguridad del dispositivo."
+          description="Cuenta, datos del negocio, apariencia y seguridad del dispositivo."
         />
 
+        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+
         <Widget title="Cuenta activa">
-          <View className="flex-row items-center gap-3.5">
-            <PortalLogo client={activeEntry?.client} size={46} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-[15.5px] font-bold text-foreground" numberOfLines={1}>
-                {userName}
-              </Text>
-              <Text className="text-[12px] text-muted" numberOfLines={1}>
-                {userEmail || "Sesión activa"}
-              </Text>
-              <View className="mt-1.5 flex-row flex-wrap gap-1.5">
-                <Tone
-                  label={studio ? "Estudio Schwarck" : activeEntry?.client.name || "Cliente"}
-                  tone="accent"
-                />
-                {mode !== "live" ? <Tone label="Modo demo" tone="warning" /> : null}
+          <View className="gap-3">
+            <View className="flex-row items-center gap-3.5">
+              <PortalLogo client={client} size={48} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[15.5px] font-bold text-foreground" numberOfLines={1}>
+                  {userName}
+                </Text>
+                <Text className="text-[12px] text-muted" numberOfLines={1}>
+                  {userEmail || "Sesión activa"}
+                </Text>
+                <View className="mt-1.5 flex-row flex-wrap gap-1.5">
+                  <Tone
+                    label={studio ? "Estudio Schwarck" : client?.name || "Cliente"}
+                    tone="accent"
+                  />
+                  {mode !== "live" ? <Tone label="Modo demo" tone="warning" /> : null}
+                </View>
               </View>
             </View>
+
+            {mode !== "live" ? (
+              <ScalePressable
+                onPress={() => {
+                  enterDemo(!studio);
+                  toast.show({
+                    label: !studio ? "Cambiado a Demo Estudio" : "Cambiado a Demo Cliente",
+                    variant: "success",
+                  });
+                }}
+                className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
+              >
+                <Bubble icon="swap-horizontal-outline" color="#9c27b0" size={34} />
+                <View className="min-w-0 flex-1">
+                  <Text className="text-[13px] font-semibold text-foreground">
+                    {studio ? "Cambiar a Demo Cliente" : "Cambiar a Demo Estudio"}
+                  </Text>
+                  <Text className="text-[11px] text-muted">
+                    Alterna de vista al instante sin cerrar sesión
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={15} color={muted} />
+              </ScalePressable>
+            ) : null}
           </View>
         </Widget>
 
-        <Widget title="Apariencia" description="Claro o negro puro AMOLED">
-          <Segment
-            items={[
-              { id: "system", label: "Sistema" },
-              { id: "light", label: "Claro" },
-              { id: "dark", label: "Oscuro" },
-            ]}
-            value={themePref}
-            onChange={(v) => void setThemePref(v as ThemePref)}
-          />
+        {client ? (
+          <Widget
+            title="Datos del negocio"
+            description={client.industry || "Información compartida con el estudio"}
+            action={
+              editingBiz ? undefined : (
+                <PillButton
+                  label="Editar"
+                  icon="create-outline"
+                  size="sm"
+                  variant="secondary"
+                  onPress={startEditBiz}
+                />
+              )
+            }
+          >
+            {editingBiz ? (
+              <View className="gap-3">
+                <FieldBox
+                  label="Rubro / Industria"
+                  value={industry}
+                  onChangeText={setIndustry}
+                  placeholder="Cafetería, Fitness, Tienda…"
+                />
+                <FieldBox
+                  label="Sitio web"
+                  value={website}
+                  onChangeText={setWebsite}
+                  placeholder="https://tunegocio.com"
+                  autoCapitalize="none"
+                  keyboardType="url"
+                />
+                <FieldBox
+                  label="Instagram"
+                  value={instagram}
+                  onChangeText={setInstagram}
+                  placeholder="@tunegocio"
+                  autoCapitalize="none"
+                />
+                <FieldBox
+                  label="Teléfono / WhatsApp"
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="+58 412…"
+                  keyboardType="phone-pad"
+                />
+                <FieldBox
+                  label="Horario"
+                  value={hours}
+                  onChangeText={setHours}
+                  placeholder="Lun–Sáb 9:00 a 19:00"
+                />
+                <FieldBox
+                  label="Dirección"
+                  value={address}
+                  onChangeText={setAddress}
+                  placeholder="Ciudad, zona o referencia"
+                />
+                <FieldBox
+                  label="Descripción"
+                  value={description}
+                  onChangeText={setDescription}
+                  multiline
+                  placeholder="Breve resumen del negocio y propuesta de valor…"
+                />
+                <View className="flex-row justify-end gap-2 pt-1">
+                  <PillButton
+                    label="Cancelar"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingBiz}
+                    onPress={() => setEditingBiz(false)}
+                  />
+                  <PillButton
+                    label={savingBiz ? "Guardando…" : "Guardar"}
+                    icon="checkmark"
+                    size="sm"
+                    disabled={savingBiz}
+                    onPress={() => void saveBiz()}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View className="gap-2.5">
+                {client.description ? (
+                  <Text className="text-[13px] leading-5 text-muted">{client.description}</Text>
+                ) : null}
+
+                <View className="gap-2">
+                  {client.website ? (
+                    <ScalePressable
+                      onPress={() => void openResourceUrl(client.website)}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Ionicons name="globe-outline" size={16} color={accent} />
+                      <Text className="flex-1 text-[13px] font-medium text-accent" numberOfLines={1}>
+                        {client.website}
+                      </Text>
+                      <Ionicons name="open-outline" size={14} color={muted} />
+                    </ScalePressable>
+                  ) : null}
+                  {client.instagram ? (
+                    <ScalePressable
+                      onPress={() => {
+                        const handle = client.instagram!.replace(/^@/, "").trim();
+                        void Linking.openURL(`https://instagram.com/${handle}`).catch(() => {});
+                      }}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Ionicons name="logo-instagram" size={16} color="#e1306c" />
+                      <Text className="flex-1 text-[13px] font-medium text-foreground">
+                        {client.instagram}
+                      </Text>
+                      <Ionicons name="open-outline" size={14} color={muted} />
+                    </ScalePressable>
+                  ) : null}
+                  {client.phone ? (
+                    <ScalePressable
+                      onPress={() => {
+                        const digits = client.phone!.replace(/\D/g, "");
+                        if (digits) void Linking.openURL(`https://wa.me/${digits}`).catch(() => {});
+                      }}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Ionicons name="call-outline" size={16} color="#34c759" />
+                      <Text className="flex-1 text-[13px] font-medium text-foreground">
+                        {client.phone}
+                      </Text>
+                      <Ionicons name="open-outline" size={14} color={muted} />
+                    </ScalePressable>
+                  ) : null}
+                  {client.hours ? (
+                    <View className="flex-row items-center gap-2.5 px-1">
+                      <Ionicons name="time-outline" size={15} color={muted} />
+                      <Text className="flex-1 text-[12.5px] text-muted">{client.hours}</Text>
+                    </View>
+                  ) : null}
+                  {client.address ? (
+                    <View className="flex-row items-center gap-2.5 px-1">
+                      <Ionicons name="location-outline" size={15} color={muted} />
+                      <Text className="flex-1 text-[12.5px] text-muted">{client.address}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {!client.website && !client.instagram && !client.phone && !client.description ? (
+                  <Text className="text-[12.5px] text-muted">
+                    Toca Editar para completar tu web, Instagram, teléfono u horarios.
+                  </Text>
+                ) : null}
+              </View>
+            )}
+          </Widget>
+        ) : null}
+
+        <Widget title="Apariencia" description="Elige cómo prefieres ver tu portal">
+          <View className="flex-row gap-2">
+            {THEME_OPTIONS.map((opt) => {
+              const active = themePref === opt.id;
+              return (
+                <ScalePressable
+                  key={opt.id}
+                  onPress={() => void setThemePref(opt.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: hexWithAlpha(accent, 0.14),
+                          borderColor: hexWithAlpha(accent, 0.5),
+                        }
+                      : undefined
+                  }
+                  className={`flex-1 items-center gap-1.5 rounded-2xl border py-3 ${
+                    active ? "" : "border-border bg-surface-secondary"
+                  }`}
+                >
+                  <Ionicons name={opt.icon} size={20} color={active ? accent : muted} />
+                  <Text
+                    style={active ? { color: accent } : undefined}
+                    className={`text-[12.5px] font-semibold ${active ? "" : "text-foreground"}`}
+                  >
+                    {opt.label}
+                  </Text>
+                  <Text className="text-[10.5px] text-muted">{opt.sub}</Text>
+                </ScalePressable>
+              );
+            })}
+          </View>
         </Widget>
 
         <Widget title="Seguridad y sincronización" description="Sesión cifrada en Keystore">
           <View className="gap-3">
-            <Pressable
-              onPress={() => void toggleBiometric()}
-              className="flex-row items-center justify-between gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
-            >
-              <View className="min-w-0 flex-1 flex-row items-center gap-3">
-                <Bubble icon="finger-print-outline" color="#00b8d4" size={36} />
-                <View className="min-w-0 flex-1">
-                  <Text className="text-[13.5px] font-semibold text-foreground">
-                    Bloqueo biométrico
-                  </Text>
-                  <Text className="text-[11.5px] text-muted">
-                    {biometricAvailable
-                      ? "Pedir huella o rostro al abrir la app"
-                      : "No hay biometría configurada en este equipo"}
-                  </Text>
-                </View>
-              </View>
-              <View
-                className={`h-7 w-12 justify-center rounded-full px-1 ${
-                  biometricEnabled ? "items-end bg-accent" : "items-start bg-default"
-                }`}
-              >
-                <View className="h-5 w-5 rounded-full bg-white" />
-              </View>
-            </Pressable>
+            <SwitchRow
+              label="Bloqueo biométrico"
+              description={
+                biometricAvailable
+                  ? "Pedir huella o rostro al abrir la app"
+                  : "No hay biometría configurada en este equipo"
+              }
+              value={biometricEnabled}
+              onChange={(next) => void toggleBiometric(next)}
+            />
 
-            <View className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3">
+            <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary p-3">
               <Bubble icon="cloud-done-outline" color="#34c759" size={36} />
               <View className="min-w-0 flex-1">
-                <Text className="text-[13.5px] font-semibold text-foreground">
+                <Text className="text-[13px] font-semibold text-foreground">
                   Última sincronización
                 </Text>
                 <Text className="text-[11.5px] text-muted">
-                  {data?.syncedAt ? formatDateTime(data.syncedAt) : "Pendiente"}
+                  {data?.syncedAt ? formatDateTime(data.syncedAt) : "Al día"}
                 </Text>
               </View>
+              <PillButton
+                label={refreshing ? "…" : "Sincronizar"}
+                icon="refresh-outline"
+                size="sm"
+                variant="secondary"
+                disabled={refreshing}
+                onPress={async () => {
+                  await refresh();
+                  toast.show({ label: "Portal actualizado", variant: "success" });
+                }}
+              />
             </View>
           </View>
         </Widget>
@@ -167,15 +423,16 @@ export default function PerfilScreen(): JSX.Element {
               {portals.map((entry) => {
                 const active = entry.client.id === activeEntry?.client.id;
                 return (
-                  <Pressable
+                  <ScalePressable
                     key={entry.client.id}
                     onPress={() => {
                       void selectPortal(entry.client.id);
                       router.back();
                     }}
-                    className="flex-row items-center gap-3 rounded-2xl px-2.5 py-2.5 active:bg-surface-secondary"
+                    scaleTo={0.98}
+                    className="flex-row items-center gap-3 rounded-2xl px-2.5 py-2.5"
                   >
-                    <PortalLogo client={entry.client} size={34} />
+                    <PortalLogo client={entry.client} size={36} />
                     <View className="min-w-0 flex-1">
                       <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
                         {entry.client.name}
@@ -184,12 +441,14 @@ export default function PerfilScreen(): JSX.Element {
                         {entry.client.industry || "Portal activo"}
                       </Text>
                     </View>
-                    {active ? (
+                    {entry.alerts ? (
+                      <Tone label={`${entry.alerts} pend.`} tone="warning" />
+                    ) : active ? (
                       <Ionicons name="checkmark-circle" size={19} color={accent} />
                     ) : (
                       <Ionicons name="chevron-forward" size={16} color={muted} />
                     )}
-                  </Pressable>
+                  </ScalePressable>
                 );
               })}
             </View>
@@ -201,11 +460,22 @@ export default function PerfilScreen(): JSX.Element {
           icon="log-out-outline"
           variant="danger-soft"
           size="lg"
-          onPress={() => {
-            router.back();
-            void signOut();
-          }}
+          onPress={() =>
+            confirmAction({
+              title: "¿Cerrar sesión?",
+              message: "Volverás a la pantalla de acceso.",
+              confirmLabel: "Cerrar sesión",
+              onConfirm: () => {
+                router.back();
+                return signOut();
+              },
+            })
+          }
         />
+
+        <Text className="text-center text-[11px] text-muted">
+          Schwarck Dev · Portal móvil v1.0
+        </Text>
       </ScrollView>
     </View>
   );
