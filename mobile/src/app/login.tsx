@@ -1,21 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import {
-  Alert,
-  Button,
-  FieldError,
-  Input,
-  Label,
-  Separator,
-  Spinner,
-  TextField,
-  useThemeColor,
-} from "heroui-native";
+import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Widget } from "@/components/PortalUI";
+import { FieldBox, PillButton, Widget } from "@/components/PortalUI";
 import { usePortal } from "@/lib/portal-store";
 
 export default function LoginScreen(): JSX.Element {
@@ -30,7 +20,7 @@ export default function LoginScreen(): JSX.Element {
 
   async function handleSubmit(): Promise<void> {
     if (!email.trim() || !password) {
-      setErr("Ingresa tu correo y contraseña.");
+      setErr("Escribe tu correo y contraseña.");
       return;
     }
     setErr(null);
@@ -55,106 +45,87 @@ export default function LoginScreen(): JSX.Element {
           justifyContent: "center",
           paddingTop: insets.top + 24,
           paddingBottom: insets.bottom + 28,
-          paddingHorizontal: 20,
+          paddingHorizontal: 18,
         }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View className="mx-auto w-full max-w-[400px] gap-6">
-          <View className="items-center gap-3">
-            <View className="h-14 w-14 items-center justify-center rounded-2xl bg-accent">
-              <Ionicons name="sparkles" size={26} color={accentFg} />
+        <View className="mx-auto w-full max-w-[390px] gap-5">
+          <Widget bodyClassName="p-5 gap-5">
+            <View className="flex-row items-center gap-3">
+              <View className="h-11 w-11 items-center justify-center rounded-2xl bg-accent">
+                <Ionicons name="sparkles" size={22} color={accentFg} />
+              </View>
+              <View>
+                <Text className="text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted">
+                  Portal de clientes
+                </Text>
+                <Text className="text-[22px] font-bold tracking-tight text-foreground">
+                  Tu proyecto
+                </Text>
+              </View>
             </View>
-            <View className="items-center gap-1">
-              <Text className="text-2xl font-bold tracking-tight text-foreground">
-                Schwarck · Mi proyecto
-              </Text>
-              <Text className="text-center text-xs leading-5 text-muted">
-                Avances diarios, aprobaciones de marketing, documentos y entregas en tiempo real.
-              </Text>
-            </View>
-          </View>
 
-          <Widget title="Iniciar sesión" subtitle="Usa la cuenta de tu portal o del estudio">
-            <View className="gap-4">
-              {err ? (
-                <Alert status="danger">
-                  <Alert.Indicator />
-                  <Alert.Content>
-                    <Alert.Title>No pudimos entrar</Alert.Title>
-                    <Alert.Description>{err}</Alert.Description>
-                  </Alert.Content>
-                </Alert>
-              ) : null}
+            <Text className="text-[13.5px] leading-5 text-muted">
+              Entra con el correo y la contraseña que te dio Schwarck.
+            </Text>
 
-              <TextField isRequired>
-                <Label>Correo electrónico</Label>
-                <Input
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="tu@negocio.com"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="emailAddress"
-                  returnKeyType="next"
-                />
-              </TextField>
+            {err ? (
+              <View className="rounded-2xl bg-danger/15 px-3.5 py-2.5">
+                <Text className="text-[12.5px] font-medium text-danger">{err}</Text>
+              </View>
+            ) : null}
 
-              <TextField isRequired isInvalid={Boolean(err)}>
-                <Label>Contraseña</Label>
-                <Input
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="••••••••"
-                  secureTextEntry
-                  autoCapitalize="none"
-                  textContentType="password"
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleSubmit()}
-                />
-                {err ? <FieldError>{err}</FieldError> : null}
-              </TextField>
-
-              <Button
-                variant="primary"
+            <View className="gap-3.5">
+              <FieldBox
+                label="Correo"
+                value={email}
+                onChangeText={setEmail}
+                placeholder="tu@correo.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <FieldBox
+                label="Contraseña"
+                value={password}
+                onChangeText={setPassword}
+                placeholder="••••••••"
+                secureTextEntry
+                autoCapitalize="none"
+                onSubmitEditing={() => void handleSubmit()}
+              />
+              <PillButton
+                label={submitting ? "Entrando…" : "Entrar"}
                 size="lg"
-                isDisabled={submitting}
-                onPress={() => void handleSubmit()}
+                disabled={submitting}
                 className="mt-1 w-full"
-              >
-                {submitting ? <Spinner size="sm" /> : null}
-                <Button.Label>{submitting ? "Entrando…" : "Entrar al portal"}</Button.Label>
-              </Button>
+                onPress={() => void handleSubmit()}
+              />
+            </View>
+
+            <View className="gap-2.5 border-t border-border pt-4">
+              <Text className="text-center text-[11.5px] text-muted">
+                ¿Quieres probarlo primero sin cuenta?
+              </Text>
+              <View className="flex-row gap-2">
+                <PillButton
+                  label="Demo cliente"
+                  variant="secondary"
+                  size="sm"
+                  className="flex-1"
+                  onPress={() => enterDemo(false)}
+                />
+                <PillButton
+                  label="Demo estudio"
+                  variant="secondary"
+                  size="sm"
+                  className="flex-1"
+                  onPress={() => enterDemo(true)}
+                />
+              </View>
             </View>
           </Widget>
-
-          <View className="gap-3">
-            <View className="flex-row items-center gap-3 px-2">
-              <Separator className="flex-1" />
-              <Text className="text-[11px] font-medium text-muted">Vista previa sin cuenta</Text>
-              <Separator className="flex-1" />
-            </View>
-
-            <View className="flex-row gap-2.5">
-              <Button
-                variant="secondary"
-                size="md"
-                className="flex-1"
-                onPress={() => enterDemo(false)}
-              >
-                <Button.Label>Demo cliente</Button.Label>
-              </Button>
-              <Button
-                variant="tertiary"
-                size="md"
-                className="flex-1"
-                onPress={() => enterDemo(true)}
-              >
-                <Button.Label>Demo estudio</Button.Label>
-              </Button>
-            </View>
-          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

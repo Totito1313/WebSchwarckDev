@@ -44,6 +44,7 @@ export interface PortalPost {
   pinned?: boolean;
   origin?: "studio" | "client" | string;
   author?: string | null;
+  created_by?: string | null;
   title: string;
   body?: string | null;
   occurred_at: string;
@@ -80,7 +81,7 @@ export interface PortalContent {
   channels?: string[] | null;
   format?: string | null;
   status: "idea" | "production" | "review" | "approved" | "scheduled" | "published" | string;
-  funnel?: string | null;
+  funnel?: "atraccion" | "autoridad" | "conversion" | "comunidad" | string | null;
   pillar?: string | null;
   objective?: string | null;
   cta?: string | null;
@@ -90,6 +91,7 @@ export interface PortalContent {
   duration?: string | null;
   campaign?: string | null;
   notes?: string | null;
+  link?: string | null;
   origin?: "studio" | "client" | string;
   client_verdict?: "approved" | "changes" | "rejected" | null | string;
   client_verdict_at?: string | null;
@@ -107,6 +109,8 @@ export interface PortalResource {
   description?: string | null;
   url?: string | null;
   storage_path?: string | null;
+  size?: number | null;
+  origin?: string | null;
   created_at?: string | null;
 }
 
@@ -116,7 +120,7 @@ export interface PortalTask {
   title: string;
   description?: string | null;
   due_date?: string | null;
-  expects?: "file" | "text" | "link" | "none" | string;
+  expects?: "file" | "text" | "link" | "none" | "any" | string;
   priority?: "high" | "normal" | "low" | string;
   status: "pending" | "submitted" | "done" | string;
   submitted_at?: string | null;
@@ -129,11 +133,12 @@ export interface PortalSubmission {
   id: string;
   client_id: string;
   task_id?: string | null;
-  kind: "message" | "link" | "file" | string;
+  kind: "message" | "link" | "file" | "video" | string;
   body?: string | null;
   url?: string | null;
   author?: string | null;
   file_name?: string | null;
+  size?: number | null;
   storage_path?: string | null;
   seen_at?: string | null;
   created_at: string;
@@ -200,6 +205,7 @@ export interface PortalProject {
   start_date?: string | null;
   due_date?: string | null;
   description?: string | null;
+  upcoming?: { title: string; due?: string; status?: string }[] | null;
   updated_at?: string | null;
 }
 
@@ -233,6 +239,16 @@ export interface PortalMeeting {
   created_at?: string | null;
 }
 
+export interface PortalRating {
+  client_id: string;
+  month: string;
+  user_id?: string;
+  author?: string | null;
+  score: number;
+  comment?: string | null;
+  created_at?: string | null;
+}
+
 export interface PortalDataset {
   client: PortalClient;
   members: PortalMember[];
@@ -249,5 +265,29 @@ export interface PortalDataset {
   projects: PortalProject[];
   documents: PortalDocument[];
   meetings: PortalMeeting[];
+  ratings: PortalRating[];
   syncedAt?: string;
 }
+
+export type ActiveOverlay =
+  | null
+  | { type: "pieza"; id: string }
+  | { type: "enviar"; taskId?: string | null }
+  | { type: "buscar" }
+  | { type: "novedades" }
+  | { type: "revisar" }
+  | { type: "todos" }
+  | { type: "hilo"; target: string; id: string; title: string }
+  | { type: "portales" }
+  | { type: "cuenta" }
+  | { type: "proyecto" }
+  | { type: "reuniones" }
+  | { type: "informe" }
+  | { type: "valorar"; preset?: number }
+  | { type: "crear-menu" }
+  | {
+      type: "crear";
+      kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
+      lead?: PortalLead | null;
+      date?: string;
+    };

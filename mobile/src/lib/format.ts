@@ -1,5 +1,3 @@
-import type { ChipColor } from "heroui-native";
-
 const MONTHS_SHORT = [
   "ene",
   "feb",
@@ -15,7 +13,32 @@ const MONTHS_SHORT = [
   "dic",
 ];
 
-const WEEKDAYS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const MONTHS_FULL = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+];
+
+const WEEKDAYS_FULL = [
+  "domingo",
+  "lunes",
+  "martes",
+  "miércoles",
+  "jueves",
+  "viernes",
+  "sábado",
+];
+
+const WEEKDAYS_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
 export function todayIso(): string {
   const now = new Date();
@@ -25,6 +48,39 @@ export function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function addDaysIso(dayIso: string, delta: number): string {
+  const d = new Date(`${dayIso.slice(0, 10)}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function mondayOfIso(dayIso: string): string {
+  const d = new Date(`${dayIso.slice(0, 10)}T12:00:00`);
+  const diff = (d.getDay() + 6) % 7;
+  return addDaysIso(dayIso, -diff);
+}
+
+export function shiftMonthYm(ym: string, delta: number): string {
+  const d = new Date(`${ym}-15T12:00:00`);
+  d.setMonth(d.getMonth() + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+export function formatLongToday(): string {
+  const d = new Date();
+  const wd = WEEKDAYS_FULL[d.getDay()];
+  return `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${d.getDate()} de ${MONTHS_FULL[d.getMonth()]}`;
+}
+
+export function greeting(name?: string | null): string {
+  const h = new Date().getHours();
+  const hello = h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
+  const first = String(name || "")
+    .trim()
+    .split(/\s+/)[0];
+  return first ? `${hello}, ${first}` : hello;
+}
+
 export function formatShortDate(iso?: string | null): string {
   if (!iso) return "";
   const d = iso.length === 10 ? new Date(`${iso}T12:00:00`) : new Date(iso);
@@ -32,16 +88,26 @@ export function formatShortDate(iso?: string | null): string {
   return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
 }
 
+export function formatWeekDay(dayIso: string): string {
+  const d = new Date(`${dayIso.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return dayIso;
+  return `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()}`;
+}
+
+export function formatFullDay(dayIso: string): string {
+  const d = new Date(`${dayIso.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return dayIso;
+  const wd = WEEKDAYS_FULL[d.getDay()];
+  return `${wd.charAt(0).toUpperCase()}${wd.slice(1)}, ${d.getDate()} de ${MONTHS_FULL[d.getMonth()]}`;
+}
+
 export function formatDayHeading(dayIso: string): string {
   const today = todayIso();
   if (dayIso === today) return "Hoy";
-  const d = new Date(`${dayIso}T12:00:00`);
+  if (dayIso === addDaysIso(today, -1)) return "Ayer";
+  const d = new Date(`${dayIso.slice(0, 10)}T12:00:00`);
   if (Number.isNaN(d.getTime())) return dayIso;
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yIso = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, "0")}-${String(yesterday.getDate()).padStart(2, "0")}`;
-  if (dayIso === yIso) return "Ayer";
-  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+  return `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
 }
 
 export function formatDateTime(iso?: string | null): string {
@@ -50,19 +116,54 @@ export function formatDateTime(iso?: string | null): string {
   if (Number.isNaN(d.getTime())) return iso;
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} · ${hh}:${mm}`;
+  return `${WEEKDAYS_SHORT[d.getDay()]} ${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} · ${hh}:${mm}`;
 }
 
-export function formatMonth(monthIso?: string | null): string {
-  if (!monthIso) return "";
-  const d = new Date(`${monthIso.slice(0, 7)}-01T12:00:00`);
-  if (Number.isNaN(d.getTime())) return monthIso;
-  const name = MONTHS_SHORT[d.getMonth()];
+export function formatMonthFull(ymOrIso?: string | null): string {
+  if (!ymOrIso) return "";
+  const d = new Date(`${ymOrIso.slice(0, 7)}-15T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ymOrIso;
+  const name = MONTHS_FULL[d.getMonth()];
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${d.getFullYear()}`;
 }
 
+export function formatMonthShort(ymOrIso?: string | null): string {
+  if (!ymOrIso) return "";
+  const d = new Date(`${ymOrIso.slice(0, 7)}-15T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ymOrIso;
+  return MONTHS_SHORT[d.getMonth()];
+}
+
+export function formatAgo(iso?: string | null): string {
+  if (!iso) return "";
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return "";
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  if (diffMin < 2) return "ahora";
+  if (diffMin < 60) return `hace ${diffMin} min`;
+  const diffH = Math.round(diffMin / 60);
+  if (diffH < 24) return `hace ${diffH} h`;
+  const diffD = Math.round(diffH / 24);
+  if (diffD === 1) return "ayer";
+  if (diffD < 30) return `hace ${diffD} d`;
+  return formatShortDate(iso);
+}
+
+export function dueInfo(dueDate?: string | null): { text: string; tone: "late" | "soon" | "ok" } {
+  if (!dueDate) return { text: "Sin fecha", tone: "ok" };
+  const today = todayIso();
+  const d1 = new Date(`${today}T12:00:00`).getTime();
+  const d2 = new Date(`${dueDate.slice(0, 10)}T12:00:00`).getTime();
+  const days = Math.round((d2 - d1) / 86_400_000);
+  if (days < 0) return { text: `Atrasada ${Math.abs(days)} d`, tone: "late" };
+  if (days === 0) return { text: "Para hoy", tone: "soon" };
+  if (days === 1) return { text: "Para mañana", tone: "soon" };
+  if (days <= 3) return { text: `En ${days} días`, tone: "soon" };
+  return { text: `Para el ${formatShortDate(dueDate)}`, tone: "ok" };
+}
+
 export function formatMinutes(mins?: number | null): string {
-  if (!mins || mins <= 0) return "—";
+  if (!mins || mins <= 0) return "";
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h === 0) return `${m} min`;
@@ -78,7 +179,7 @@ export function formatMoney(amount?: number | null, currency = "USD"): string {
   });
   if (currency === "VES" || currency === "BS") return `Bs. ${formatted}`;
   if (currency === "EUR") return `€${formatted}`;
-  return `$${formatted}`;
+  return `USD ${formatted}`;
 }
 
 export function formatCompact(n?: number | null): string {
@@ -88,7 +189,22 @@ export function formatCompact(n?: number | null): string {
   return String(v);
 }
 
-/** Calcula color de texto legible (#0b0b0c o #ffffff) sobre cualquier hex de marca. */
+export function hostOf(url?: string | null): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+export function foldText(s?: string | null): string {
+  return String(s ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 export function contrastText(hex?: string | null): "#0b0b0c" | "#ffffff" {
   const raw = String(hex || "").replace("#", "").trim();
   const full =
@@ -107,61 +223,78 @@ export function contrastText(hex?: string | null): "#0b0b0c" | "#ffffff" {
   return lum > 0.62 ? "#0b0b0c" : "#ffffff";
 }
 
-export const CONTENT_STATUS: Record<string, { label: string; color: ChipColor }> = {
-  idea: { label: "Idea", color: "default" },
-  production: { label: "En producción", color: "accent" },
-  review: { label: "Por aprobar", color: "warning" },
-  approved: { label: "Aprobada", color: "success" },
-  scheduled: { label: "Programada", color: "accent" },
-  published: { label: "Publicada", color: "success" },
+export type SemanticTone = "default" | "accent" | "success" | "warning" | "danger" | "purple" | "blue";
+
+export const CHANNEL_META: Record<string, { label: string; color: string }> = {
+  instagram: { label: "Instagram", color: "#e1306c" },
+  tiktok: { label: "TikTok", color: "#00b8d4" },
+  facebook: { label: "Facebook", color: "#387aff" },
+  youtube: { label: "YouTube", color: "#ff3b30" },
+  linkedin: { label: "LinkedIn", color: "#0a66c2" },
+  whatsapp: { label: "WhatsApp", color: "#34c759" },
+  web: { label: "Web", color: "#9c27b0" },
+  referido: { label: "Referido", color: "#ff9800" },
 };
 
-export const VERDICT_META: Record<string, { label: string; color: ChipColor }> = {
-  approved: { label: "Aprobada por ti", color: "success" },
-  changes: { label: "Cambios pedidos", color: "warning" },
-  rejected: { label: "Descartada", color: "danger" },
+export const FUNNEL_META: Record<string, { label: string; color: string }> = {
+  atraccion: { label: "Atracción", color: "#00b8d4" },
+  autoridad: { label: "Autoridad", color: "#387aff" },
+  conversion: { label: "Conversión", color: "#34c759" },
+  comunidad: { label: "Comunidad", color: "#9c27b0" },
 };
 
-export const DOC_STATUS: Record<string, { label: string; color: ChipColor }> = {
-  open: { label: "Pendiente", color: "warning" },
-  sent: { label: "Enviada", color: "accent" },
-  viewed: { label: "Vista", color: "accent" },
-  partial: { label: "Parcial", color: "warning" },
-  overdue: { label: "Vencida", color: "danger" },
-  paid: { label: "Pagada", color: "success" },
-  accepted: { label: "Aceptada", color: "success" },
+export const CONTENT_STATUS_META: Record<string, { label: string; tone: SemanticTone }> = {
+  idea: { label: "Idea", tone: "default" },
+  production: { label: "Producción", tone: "blue" },
+  review: { label: "Por aprobar", tone: "warning" },
+  approved: { label: "Aprobada", tone: "success" },
+  scheduled: { label: "Programada", tone: "accent" },
+  published: { label: "Publicada", tone: "success" },
 };
 
-export const DOC_TYPE: Record<string, string> = {
-  invoice: "Factura",
-  quote: "Cotización",
-  proposal: "Propuesta",
-  receipt: "Recibo",
+export const VERDICT_META: Record<string, { label: string; tone: SemanticTone }> = {
+  approved: { label: "Aprobada por ti", tone: "success" },
+  changes: { label: "Cambios pedidos", tone: "warning" },
+  rejected: { label: "Descartada", tone: "danger" },
 };
 
-export const LEAD_STAGE: Record<string, { label: string; color: ChipColor }> = {
-  nuevo: { label: "Nuevo", color: "accent" },
-  contactado: { label: "Contactado", color: "default" },
-  calificado: { label: "Calificado", color: "accent" },
-  propuesta: { label: "Propuesta", color: "warning" },
-  ganado: { label: "Ganado", color: "success" },
-  perdido: { label: "Perdido", color: "danger" },
+export const DOC_STATUS_META: Record<string, { label: string; tone: SemanticTone }> = {
+  open: { label: "Por pagar", tone: "warning" },
+  sent: { label: "Por responder", tone: "warning" },
+  viewed: { label: "Por responder", tone: "warning" },
+  partial: { label: "Pago parcial", tone: "warning" },
+  overdue: { label: "Vencida", tone: "danger" },
+  paid: { label: "Pagada", tone: "success" },
+  accepted: { label: "Aceptada", tone: "success" },
 };
 
-export const POST_KIND: Record<string, { label: string; color: ChipColor }> = {
-  announcement: { label: "Aviso", color: "accent" },
-  delivery: { label: "Entrega", color: "success" },
-  milestone: { label: "Hito", color: "success" },
-  report: { label: "Reporte", color: "warning" },
+export const DOC_TYPE_META: Record<string, { label: string; color: string }> = {
+  invoice: { label: "Factura", color: "#387aff" },
+  quote: { label: "Cotización", color: "#00b8d4" },
+  proposal: { label: "Propuesta", color: "#00b8d4" },
+  receipt: { label: "Recibo", color: "#34c759" },
 };
 
-export const CHANNEL_LABEL: Record<string, string> = {
-  instagram: "Instagram",
-  tiktok: "TikTok",
-  facebook: "Facebook",
-  youtube: "YouTube",
-  linkedin: "LinkedIn",
-  whatsapp: "WhatsApp",
-  web: "Web",
-  referido: "Referido",
+export const LEAD_STAGE_META: Record<string, { label: string; tone: SemanticTone }> = {
+  nuevo: { label: "Nuevo", tone: "accent" },
+  contactado: { label: "Contactado", tone: "blue" },
+  calificado: { label: "Calificado", tone: "purple" },
+  propuesta: { label: "Propuesta", tone: "warning" },
+  ganado: { label: "Ganado", tone: "success" },
+  perdido: { label: "Perdido", tone: "danger" },
+};
+
+export const POST_KIND_META: Record<string, { label: string; tone: SemanticTone; color: string }> = {
+  announcement: { label: "Aviso", tone: "accent", color: "#00b8d4" },
+  delivery: { label: "Entrega", tone: "success", color: "#34c759" },
+  milestone: { label: "Hito", tone: "purple", color: "#9c27b0" },
+  report: { label: "Resultados", tone: "warning", color: "#ff9800" },
+};
+
+export const RESOURCE_KIND_META: Record<string, { label: string; color: string }> = {
+  link: { label: "Enlace", color: "#00b8d4" },
+  doc: { label: "Documento", color: "#387aff" },
+  video: { label: "Vídeo", color: "#9c27b0" },
+  image: { label: "Fotos", color: "#34c759" },
+  file: { label: "Archivo", color: "#ff9800" },
 };

@@ -1,65 +1,283 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Separator, Tabs, useThemeColor } from "heroui-native";
+import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { EmptyCard, PortalHeader, StatusChip, Widget } from "@/components/PortalUI";
-import { POST_KIND, formatDayHeading, formatMinutes } from "@/lib/format";
+import { FloatingTopBar } from "@/components/PortalChrome";
+import {
+  EmptyCard,
+  PageHeader,
+  PillButton,
+  Segment,
+  Tone,
+  Widget,
+  hexWithAlpha,
+} from "@/components/PortalUI";
+import type { IoniconName } from "@/components/PortalUI";
+import {
+  POST_KIND_META,
+  formatAgo,
+  formatDayHeading,
+  formatMinutes,
+} from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
-import type { PortalPost, PortalReport, PortalWork } from "@/lib/types";
+import type { PortalContent, PortalPost, PortalReport, PortalSubmission, PortalWork } from "@/lib/types";
 
-interface DayGroup {
+const FILTERS = [
+  { id: "todo", label: "Todo" },
+  { id: "reportes", label: "Reportes" },
+  { id: "avances", label: "Avances" },
+  { id: "marketing", label: "Marketing" },
+  { id: "anuncios", label: "Anuncios" },
+  { id: "tuyo", label: "Lo tuyo" },
+];
+
+interface TimelineEvent {
+  id: string;
   day: string;
+  at: string;
+  group: string;
+  icon: IoniconName;
+  color: string;
+  title: string;
+  label?: string;
+  body?: string | null;
+  post?: PortalPost;
+  content?: PortalContent;
+  report?: { work: PortalWork[]; meta?: PortalReport };
+}
+
+function DayReportCard({
+  work,
+  meta,
+}: {
   work: PortalWork[];
-  posts: PortalPost[];
-  report?: PortalReport;
+  meta?: PortalReport;
+}): JSX.Element {
+  const { studio, cycleWorkStatus } = usePortal();
+  const [notesOpen, setNotesOpen] = useState(false);
+  const muted = useThemeColor("muted");
+
+  const done = work.filter((w) => w.status === "done");
+  const doing = work.filter((w) => w.status === "doing");
+  const planned = work.filter((w) => w.status === "planned");
+  const mins = done.reduce((s, w) => s + (w.minutes || 0), 0);
+
+  return (
+    <View className="mt-2 gap-2.5 rounded-2xl bg-surface-secondary p-3.5">
+      <View className="flex-row items-center justify-between gap-2">
+        <Text className="text-[12.5px] font-semibold text-foreground">Reporte diario</Text>
+        <Text className="text-[11.5px] text-muted">
+          {done.length} hechas{mins ? ` · ${formatMinutes(mins)}` : ""}
+        </Text>
+      </View>
+
+      <View className="gap-1.5">
+        {done.map((w) => (
+          <Pressable
+            key={w.id}
+            disabled={!studio}
+            onPress={() => void cycleWorkStatus(w.id)}
+            className="flex-row items-start gap-2"
+          >
+            <Ionicons name="checkmark-circle" size={16} color="#34c759" style={{ marginTop: 2 }} />
+            <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
+            {w.minutes ? (
+              <Text className="text-[11px] text-muted">{formatMinutes(w.minutes)}</Text>
+            ) : null}
+          </Pressable>
+        ))}
+
+        {doing.map((w) => (
+          <Pressable
+            key={w.id}
+            disabled={!studio}
+            onPress={() => void cycleWorkStatus(w.id)}
+            className="flex-row items-start gap-2"
+          >
+            <Ionicons name="flash" size={16} color="#ff9800" style={{ marginTop: 2 }} />
+            <Text className="flex-1 text-[13px] leading-[18px] text-foreground">{w.title}</Text>
+            <Text className="text-[11px] text-warning">en curso</Text>
+          </Pressable>
+        ))}
+
+        {planned.map((w) => (
+          <Pressable
+            key={w.id}
+            disabled={!studio}
+            onPress={() => void cycleWorkStatus(w.id)}
+            className="flex-row items-start gap-2"
+          >
+            <Ionicons name="ellipse-outline" size={16} color={muted} style={{ marginTop: 2 }} />
+            <Text className="flex-1 text-[13px] leading-[18px] text-muted">{w.title}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {meta && (meta.author || meta.blockers || meta.notes) ? (
+        <View className="border-t border-border pt-2">
+          <Pressable
+            onPress={() => setNotesOpen((v) => !v)}
+            className="flex-row items-center gap-1.5"
+          >
+            <Text className="text-[12px] font-semibold text-accent">Notas del día</Text>
+            <Ionicons
+              name={notesOpen ? "chevron-up" : "chevron-down"}
+              size={14}
+              color="#00b8d4"
+            />
+          </Pressable>
+          {notesOpen ? (
+            <View className="mt-2 gap-1">
+              {meta.author ? (
+                <Text className="text-[12px] text-muted">
+                  Lo mandó {meta.author}
+                  {meta.sent_at ? ` a las ${meta.sent_at.slice(0, 5)}` : ""}
+                </Text>
+              ) : null}
+              {meta.blockers ? (
+                <Text className="text-[12.5px] text-foreground">
+                  <Text className="font-semibold">Dificultades: </Text>
+                  {meta.blockers}
+                </Text>
+              ) : null}
+              {meta.notes ? (
+                <Text className="text-[12.5px] text-foreground">
+                  <Text className="font-semibold">Observaciones: </Text>
+                  {meta.notes}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export default function CronologiaScreen(): JSX.Element {
-  const { data, refreshing, refresh } = usePortal();
-  const [filter, setFilter] = useState("all");
+  const { data, refreshing, refresh, studio, openOverlay, removePost } = usePortal();
+  const { toast } = useToast();
+  const [filter, setFilter] = useState("todo");
   const accent = useThemeColor("accent");
+  const border = useThemeColor("border");
+  const muted = useThemeColor("muted");
 
-  const groups = useMemo<DayGroup[]>(() => {
-    const map = new Map<string, DayGroup>();
-    const ensure = (day: string): DayGroup => {
-      let g = map.get(day);
-      if (!g) {
-        g = { day, work: [], posts: [] };
-        map.set(day, g);
-      }
-      return g;
-    };
+  const days = useMemo(() => {
+    if (!data) return [];
+    const events: TimelineEvent[] = [];
 
-    if (filter === "all" || filter === "work") {
-      for (const w of data?.work ?? []) {
-        if (!w.day) continue;
-        ensure(w.day.slice(0, 10)).work.push(w);
-      }
-      for (const r of data?.reports ?? []) {
-        if (!r.day) continue;
-        ensure(r.day.slice(0, 10)).report = r;
-      }
+    // Agrupar trabajo diario en reportes por día
+    const workByDay = new Map<string, PortalWork[]>();
+    for (const w of data.work) {
+      const d = (w.day || "").slice(0, 10);
+      if (!d) continue;
+      if (!workByDay.has(d)) workByDay.set(d, []);
+      workByDay.get(d)?.push(w);
+    }
+    const reportByDay = new Map<string, PortalReport>();
+    for (const r of data.reports) {
+      reportByDay.set(r.day.slice(0, 10), r);
+    }
+    for (const [day, list] of workByDay) {
+      const done = list.filter((w) => w.status === "done");
+      events.push({
+        id: `rep-${day}`,
+        day,
+        at: `${day}T18:00:00`,
+        group: "reportes",
+        icon: "checkmark-done-outline",
+        color: "#34c759",
+        title: `Trabajo del día (${done.length}/${list.length})`,
+        label: "Reporte",
+        report: { work: list, meta: reportByDay.get(day) },
+      });
     }
 
-    if (filter === "all" || filter === "posts") {
-      for (const p of data?.posts ?? []) {
-        const day = (p.occurred_at || "").slice(0, 10);
-        if (!day) continue;
-        ensure(day).posts.push(p);
-      }
+    // Posts (anuncios, entregas, hitos, resultados)
+    for (const p of data.posts) {
+      const day = (p.occurred_at || "").slice(0, 10);
+      if (!day) continue;
+      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+      const grp =
+        p.origin === "client"
+          ? "tuyo"
+          : p.kind === "announcement"
+            ? "anuncios"
+            : "avances";
+      events.push({
+        id: `post-${p.id}`,
+        day,
+        at: p.occurred_at,
+        group: grp,
+        icon:
+          p.kind === "delivery"
+            ? "gift-outline"
+            : p.kind === "milestone"
+              ? "trophy-outline"
+              : p.kind === "report"
+                ? "stats-chart-outline"
+                : "megaphone-outline",
+        color: meta.color,
+        title: p.title,
+        label: p.origin === "client" ? p.author || "Tu equipo" : meta.label,
+        body: p.body,
+        post: p,
+      });
     }
 
-    return Array.from(map.values()).sort((a, b) => (a.day < b.day ? 1 : -1));
+    // Publicaciones de marketing en revisión / publicadas
+    for (const c of data.content) {
+      if (!c.date || !["review", "published", "approved"].includes(c.status)) continue;
+      const day = c.date.slice(0, 10);
+      events.push({
+        id: `cnt-${c.id}`,
+        day,
+        at: `${day}T${c.time || "12:00"}:00`,
+        group: "marketing",
+        icon: "sparkles-outline",
+        color: "#00b8d4",
+        title: c.title,
+        label: c.status === "review" ? "Por aprobar" : c.status === "published" ? "Publicada" : "Aprobada",
+        body: c.caption,
+        content: c,
+      });
+    }
+
+    // Envíos del cliente
+    for (const s of data.submissions as PortalSubmission[]) {
+      const day = (s.created_at || "").slice(0, 10);
+      if (!day) continue;
+      events.push({
+        id: `sub-${s.id}`,
+        day,
+        at: s.created_at,
+        group: "tuyo",
+        icon: "paper-plane-outline",
+        color: "#00b8d4",
+        title: s.file_name || s.url || "Envío al estudio",
+        label: "Lo tuyo",
+        body: s.body,
+      });
+    }
+
+    const filtered = events.filter((e) => filter === "todo" || e.group === filter);
+    const byDay = new Map<string, TimelineEvent[]>();
+    for (const ev of filtered) {
+      if (!byDay.has(ev.day)) byDay.set(ev.day, []);
+      byDay.get(ev.day)?.push(ev);
+    }
+
+    return Array.from(byDay.entries()).sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [data, filter]);
 
   return (
     <View className="flex-1 bg-background">
-      <PortalHeader title="Cronología" subtitle="Bitácora diaria de trabajo y avisos" />
+      <FloatingTopBar section="Cronología" />
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 14 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -69,104 +287,174 @@ export default function CronologiaScreen(): JSX.Element {
           />
         }
       >
-        <Tabs value={filter} onValueChange={setFilter}>
-          <Tabs.List className="w-full">
-            <Tabs.Indicator />
-            <Tabs.Trigger value="all" className="flex-1">
-              <Tabs.Label>Todo</Tabs.Label>
-            </Tabs.Trigger>
-            <Tabs.Trigger value="work" className="flex-1">
-              <Tabs.Label>Trabajo</Tabs.Label>
-            </Tabs.Trigger>
-            <Tabs.Trigger value="posts" className="flex-1">
-              <Tabs.Label>Avisos</Tabs.Label>
-            </Tabs.Trigger>
-          </Tabs.List>
-        </Tabs>
+        <PageHeader
+          title="Cronología"
+          description="Todo lo que pasó en tu proyecto, por días."
+          actions={
+            studio ? (
+              <>
+                <PillButton
+                  label="Reporte"
+                  icon="checkmark-done-outline"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => openOverlay({ type: "crear", kind: "report" })}
+                />
+                <PillButton
+                  label="Publicar"
+                  icon="add"
+                  size="sm"
+                  onPress={() => openOverlay({ type: "crear", kind: "post" })}
+                />
+              </>
+            ) : (
+              <PillButton
+                label="Aviso"
+                icon="add"
+                size="sm"
+                variant="secondary"
+                onPress={() => openOverlay({ type: "crear", kind: "post" })}
+              />
+            )
+          }
+        />
 
-        {groups.length === 0 ? (
+        <Segment items={FILTERS} value={filter} onChange={setFilter} scrollable />
+
+        {days.length === 0 ? (
           <Widget>
             <EmptyCard
               icon="time-outline"
-              title="Sin actividad en esta vista"
-              description="Cuando el estudio registre avances o avisos aparecerán ordenados por día."
+              title="Nada por aquí todavía"
+              description="Lo que vaya pasando en tu proyecto aparecerá ordenado día por día."
             />
           </Widget>
         ) : (
-          groups.map((group) => {
-            const totalMins = group.work.reduce((acc, w) => acc + (w.minutes || 0), 0);
-            return (
-              <Widget
-                key={group.day}
-                title={formatDayHeading(group.day)}
-                subtitle={totalMins > 0 ? `${formatMinutes(totalMins)} dedicados` : group.day}
-              >
-                <View className="gap-3">
-                  {group.posts.map((post, idx) => {
-                    const meta = POST_KIND[post.kind || "announcement"] ?? {
-                      label: "Aviso",
-                      color: "accent" as const,
-                    };
-                    return (
-                      <View key={post.id} className="gap-1.5">
-                        {idx > 0 ? <Separator className="mb-1.5" /> : null}
-                        <View className="flex-row items-center gap-2">
-                          <StatusChip label={meta.label} color={meta.color} />
-                          {post.author ? (
-                            <Text className="text-[11px] text-muted">{post.author}</Text>
-                          ) : null}
+          days.map(([day, list]) => (
+            <Widget
+              key={day}
+              title={formatDayHeading(day)}
+              action={
+                <Text className="text-[11.5px] text-muted">
+                  {list.length === 1 ? "1 evento" : `${list.length} eventos`}
+                </Text>
+              }
+            >
+              <View className="gap-4">
+                {list.map((ev, idx) => {
+                  const isLast = idx === list.length - 1;
+                  const commentCount = ev.post
+                    ? (data?.comments ?? []).filter(
+                        (c) => c.target === "post" && c.target_id === ev.post?.id,
+                      ).length
+                    : 0;
+
+                  return (
+                    <View key={ev.id} className="flex-row gap-3">
+                      <View className="items-center">
+                        <View
+                          style={{ backgroundColor: hexWithAlpha(ev.color, 0.16) }}
+                          className="h-8 w-8 items-center justify-center rounded-full"
+                        >
+                          <Ionicons name={ev.icon} size={15} color={ev.color} />
                         </View>
-                        <Text className="text-sm font-semibold text-foreground">{post.title}</Text>
-                        {post.body ? (
-                          <Text className="text-xs leading-5 text-muted">{post.body}</Text>
+                        {!isLast ? (
+                          <View
+                            style={{ backgroundColor: border }}
+                            className="mt-1.5 w-[1.5px] flex-1"
+                          />
                         ) : null}
                       </View>
-                    );
-                  })}
 
-                  {group.posts.length > 0 && group.work.length > 0 ? <Separator /> : null}
-
-                  {group.work.map((w, idx) => (
-                    <View key={w.id}>
-                      {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                      <View className="flex-row items-center gap-3">
-                        <Ionicons
-                          name={
-                            w.status === "done"
-                              ? "checkmark-circle"
-                              : w.status === "doing"
-                                ? "play-circle"
-                                : "ellipse-outline"
-                          }
-                          size={18}
-                          color={w.status === "done" ? "#34c759" : accent}
-                        />
-                        <View className="min-w-0 flex-1">
-                          <Text className="text-sm font-medium text-foreground">{w.title}</Text>
-                          <Text className="text-[11px] text-muted">
-                            {[w.category, w.minutes ? formatMinutes(w.minutes) : null]
-                              .filter(Boolean)
-                              .join(" · ") || "Tarea"}
-                          </Text>
+                      <View className="min-w-0 flex-1 pb-1">
+                        <View className="flex-row items-center justify-between gap-2">
+                          {ev.label ? <Tone label={ev.label} tone="default" /> : <View />}
+                          <Text className="text-[11px] text-muted">{formatAgo(ev.at)}</Text>
                         </View>
+
+                        <Pressable
+                          disabled={!ev.content && !ev.post}
+                          onPress={() => {
+                            if (ev.content) openOverlay({ type: "pieza", id: ev.content.id });
+                            else if (ev.post) {
+                              openOverlay({
+                                type: "hilo",
+                                target: "post",
+                                id: ev.post.id,
+                                title: ev.post.title,
+                              });
+                            }
+                          }}
+                        >
+                          <Text className="mt-1.5 text-[14px] font-semibold text-foreground">
+                            {ev.title}
+                          </Text>
+                        </Pressable>
+
+                        {ev.body ? (
+                          <Text className="mt-1 text-[13px] leading-[18px] text-muted" numberOfLines={4}>
+                            {ev.body}
+                          </Text>
+                        ) : null}
+
+                        {ev.report ? (
+                          <DayReportCard work={ev.report.work} meta={ev.report.meta} />
+                        ) : null}
+
+                        {ev.post ? (
+                          <View className="mt-2 flex-row items-center gap-4">
+                            <Pressable
+                              onPress={() =>
+                                openOverlay({
+                                  type: "hilo",
+                                  target: "post",
+                                  id: ev.post!.id,
+                                  title: ev.post!.title,
+                                })
+                              }
+                              className="flex-row items-center gap-1 active:opacity-75"
+                            >
+                              <Ionicons name="chatbubble-outline" size={13} color={accent} />
+                              <Text className="text-[12px] font-semibold text-accent">
+                                {commentCount
+                                  ? `${commentCount} ${commentCount === 1 ? "comentario" : "comentarios"}`
+                                  : "Comentar"}
+                              </Text>
+                            </Pressable>
+
+                            {studio ? (
+                              <Pressable
+                                onPress={async () => {
+                                  await removePost(ev.post!.id);
+                                  toast.show({ label: "Eliminado de la cronología", variant: "default" });
+                                }}
+                                className="flex-row items-center gap-1 active:opacity-75"
+                              >
+                                <Ionicons name="trash-outline" size={13} color={muted} />
+                                <Text className="text-[12px] text-muted">Borrar</Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        ) : null}
+
+                        {ev.content ? (
+                          <Pressable
+                            onPress={() => openOverlay({ type: "pieza", id: ev.content!.id })}
+                            className="mt-2 flex-row items-center gap-1 self-start active:opacity-75"
+                          >
+                            <Text className="text-[12px] font-semibold text-accent">
+                              Abrir pieza y aprobar
+                            </Text>
+                            <Ionicons name="arrow-forward" size={12} color={accent} />
+                          </Pressable>
+                        ) : null}
                       </View>
                     </View>
-                  ))}
-
-                  {group.report?.notes ? (
-                    <View className="rounded-2xl bg-surface-secondary p-3">
-                      <Text className="text-[11px] font-semibold text-foreground">
-                        Nota del cierre · {group.report.author || "Estudio"}
-                      </Text>
-                      <Text className="mt-1 text-xs leading-5 text-muted">
-                        {group.report.notes}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-              </Widget>
-            );
-          })
+                  );
+                })}
+              </View>
+            </Widget>
+          ))
         )}
       </ScrollView>
     </View>

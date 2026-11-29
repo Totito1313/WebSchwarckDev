@@ -1,117 +1,151 @@
 import { Ionicons } from "@expo/vector-icons";
-import {
-  BottomSheet,
-  Button,
-  Input,
-  Separator,
-  Tabs,
-  useThemeColor,
-  useToast,
-} from "heroui-native";
-import type { BottomSheetRef } from "heroui-native";
+import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
-import { EmptyCard, KpiGrid, PortalHeader, StatusChip, Widget } from "@/components/PortalUI";
+import { FloatingTopBar } from "@/components/PortalChrome";
 import {
-  CHANNEL_LABEL,
-  CONTENT_STATUS,
-  LEAD_STAGE,
-  VERDICT_META,
+  EmptyCard,
+  KpiGrid,
+  MiniBarChart,
+  PageHeader,
+  PillButton,
+  Segment,
+  Tone,
+  Widget,
+} from "@/components/PortalUI";
+import {
+  CHANNEL_META,
+  CONTENT_STATUS_META,
+  FUNNEL_META,
+  LEAD_STAGE_META,
+  addDaysIso,
   formatCompact,
-  formatMonth,
+  formatFullDay,
   formatMoney,
+  formatMonthFull,
+  formatMonthShort,
   formatShortDate,
+  formatWeekDay,
+  mondayOfIso,
+  shiftMonthYm,
+  todayIso,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalContent } from "@/lib/types";
 
+const WEEK_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
+
+function PieceRow({ item }: { item: PortalContent }): JSX.Element {
+  const { openOverlay } = usePortal();
+  const chColor = CHANNEL_META[item.channel || ""]?.color || "#00b8d4";
+  const st = CONTENT_STATUS_META[item.status] || { label: item.status, tone: "default" as const };
+  const channels = item.channels?.length ? item.channels : item.channel ? [item.channel] : [];
+
+  return (
+    <Pressable
+      onPress={() => openOverlay({ type: "pieza", id: item.id })}
+      className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface p-3 active:opacity-80"
+    >
+      <View style={{ backgroundColor: chColor }} className="h-9 w-1 rounded-full" />
+      <View className="min-w-0 flex-1">
+        <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+          {item.title}
+        </Text>
+        <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
+          {[
+            item.time?.slice(0, 5),
+            item.format || "Post",
+            channels.map((ch) => CHANNEL_META[ch]?.label || ch).join(", "),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Text>
+      </View>
+      <Tone label={st.label} tone={st.tone} />
+    </Pressable>
+  );
+}
+
 export default function MarketingScreen(): JSX.Element {
-  const { data, refreshing, refresh, verdictContent, addComment } = usePortal();
-  const { toast } = useToast();
+  const { data, refreshing, refresh, studio, openOverlay } = usePortal();
+  const [tab, setTab] = useState("calendario");
+  const [calView, setCalView] = useState<"dia" | "semana" | "mes">("mes");
+  const [anchor, setAnchor] = useState(todayIso());
   const accent = useThemeColor("accent");
-  const muted = useThemeColor("muted");
+  const fg = useThemeColor("foreground");
 
-  const [section, setSection] = useState("calendario");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [noteInput, setNoteInput] = useState("");
-  const [commentInput, setCommentInput] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const sheetRef = useRef<BottomSheetRef>(null);
-
-  const selectedItem = useMemo<PortalContent | null>(
-    () => (data?.content ?? []).find((c) => c.id === selectedId) ?? null,
-    [data?.content, selectedId],
-  );
-
-  const itemComments = useMemo(
+  const ym = anchor.slice(0, 7);
+  const allContent = useMemo(
     () =>
-      (data?.comments ?? []).filter(
-        (c) => c.target === "content" && c.target_id === selectedItem?.id,
+      [...(data?.content ?? [])].sort((a, b) =>
+        `${a.date || ""}${a.time || ""}`.localeCompare(`${b.date || ""}${b.time || ""}`),
       ),
-    [data?.comments, selectedItem?.id],
+    [data?.content],
   );
+  const monthItems = useMemo(
+    () => allContent.filter((c) => (c.date || "").slice(0, 7) === ym),
+    [allContent, ym],
+  );
+  const byDay = (day: string) => allContent.filter((c) => (c.date || "").slice(0, 10) === day);
 
-  const latestMetric = data?.metrics[0];
-  const prevMetric = data?.metrics[1];
+  const monday = mondayOfIso(anchor);
+  const monthCells = useMemo(() => {
+    const start = mondayOfIso(`${ym}-01`);
+    return Array.from({ length: 42 }, (_, i) => addDaysIso(start, i)).filter(
+      (d, i) => i < 35 || d.slice(0, 7) === ym,
+    );
+  }, [ym]);
 
-  const leads = data?.leads ?? [];
-  const wonLeads = leads.filter((l) => l.stage === "ganado");
-  const pipelineValue = leads
-    .filter((l) => l.stage !== "perdido")
-    .reduce((acc, l) => acc + (l.value || 0), 0);
+  const funnelTotal = Math.max(1, monthItems.filter((c) => c.funnel).length);
 
-  function openPiece(item: PortalContent): void {
-    setSelectedId(item.id);
-    setNoteInput("");
-    setCommentInput("");
-    sheetRef.current?.present();
-  }
-
-  async function handleVerdict(verdict: "approved" | "changes"): Promise<void> {
-    if (!selectedItem) return;
-    setBusy(true);
-    try {
-      await verdictContent(selectedItem.id, verdict, noteInput);
-      toast.show({
-        label: verdict === "approved" ? "Pieza aprobada" : "Solicitud de cambios enviada",
-        variant: verdict === "approved" ? "success" : "warning",
-      });
-      setNoteInput("");
-    } catch (e) {
-      toast.show({
-        label: e instanceof Error ? e.message : "No se pudo guardar",
-        variant: "danger",
-      });
-    } finally {
-      setBusy(false);
+  function stepCalendar(dir: -1 | 1): void {
+    if (calView === "mes") {
+      setAnchor(`${shiftMonthYm(ym, dir)}-01`);
+    } else if (calView === "semana") {
+      setAnchor(addDaysIso(anchor, dir * 7));
+    } else {
+      setAnchor(addDaysIso(anchor, dir));
     }
   }
 
-  async function handleSendComment(): Promise<void> {
-    if (!selectedItem || !commentInput.trim()) return;
-    setBusy(true);
-    try {
-      await addComment("content", selectedItem.id, commentInput);
-      setCommentInput("");
-    } catch (e) {
-      toast.show({
-        label: e instanceof Error ? e.message : "Error al comentar",
-        variant: "danger",
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
+  const calTitle =
+    calView === "mes"
+      ? formatMonthFull(ym)
+      : calView === "semana"
+        ? `Semana del ${formatWeekDay(monday)}`
+        : formatFullDay(anchor);
+
+  // Rendimiento
+  const metrics = useMemo(
+    () =>
+      [...(data?.metrics ?? [])]
+        .filter((m) => m.channel === "total")
+        .sort((a, b) => b.month.localeCompare(a.month)),
+    [data?.metrics],
+  );
+  const nowM = metrics[0];
+  const prevM = metrics[1];
+  const sixM = useMemo(() => metrics.slice(0, 6).reverse(), [metrics]);
+  const delta = (a?: number | null, b?: number | null) =>
+    b && b > 0 ? ((a || 0) - b) / b : null;
+
+  // Leads
+  const leads = useMemo(
+    () => [...(data?.leads ?? [])].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
+    [data?.leads],
+  );
+  const won = leads.filter((l) => l.stage === "ganado");
+  const closed = leads.filter((l) => l.stage === "ganado" || l.stage === "perdido");
+  const wonValue = won.reduce((s, l) => s + (l.value || 0), 0);
 
   return (
     <View className="flex-1 bg-background">
-      <PortalHeader title="Marketing" subtitle="Calendario, resultados y prospectos" />
+      <FloatingTopBar section="Marketing" />
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 14 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -121,364 +155,437 @@ export default function MarketingScreen(): JSX.Element {
           />
         }
       >
-        <Tabs value={section} onValueChange={setSection}>
-          <Tabs.List className="w-full">
-            <Tabs.Indicator />
-            <Tabs.Trigger value="calendario" className="flex-1">
-              <Tabs.Label>Calendario</Tabs.Label>
-            </Tabs.Trigger>
-            <Tabs.Trigger value="rendimiento" className="flex-1">
-              <Tabs.Label>Métricas</Tabs.Label>
-            </Tabs.Trigger>
-            <Tabs.Trigger value="leads" className="flex-1">
-              <Tabs.Label>Leads</Tabs.Label>
-            </Tabs.Trigger>
-          </Tabs.List>
-        </Tabs>
+        <PageHeader
+          title="Marketing"
+          description="Calendario de publicaciones, resultados y leads."
+          actions={
+            <PillButton
+              label={studio ? "Añadir" : "Proponer"}
+              icon="add"
+              size="sm"
+              variant={studio ? "primary" : "secondary"}
+              onPress={() => openOverlay({ type: "crear", kind: "content", date: anchor })}
+            />
+          }
+        />
 
-        {section === "calendario" ? (
-          (data?.content.length ?? 0) === 0 ? (
-            <Widget>
-              <EmptyCard
-                icon="calendar-outline"
-                title="Calendario vacío"
-                description="Las próximas publicaciones programadas aparecerán aquí."
-              />
-            </Widget>
-          ) : (
+        <Segment
+          items={[
+            { id: "calendario", label: "Calendario" },
+            { id: "rendimiento", label: "Rendimiento" },
+            { id: "leads", label: "Leads" },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+
+        {tab === "calendario" ? (
+          <>
             <Widget
-              title="Piezas del mes"
-              subtitle={`${data?.content.length ?? 0} publicaciones · toca para aprobar o comentar`}
+              title={calTitle}
+              action={
+                <View className="flex-row items-center gap-1">
+                  <Pressable
+                    onPress={() => stepCalendar(-1)}
+                    className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary active:opacity-75"
+                  >
+                    <Ionicons name="chevron-back" size={16} color={fg} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setAnchor(todayIso())}
+                    className="rounded-full px-2.5 py-1 active:bg-surface-secondary"
+                  >
+                    <Text className="text-[12px] font-semibold text-foreground">Hoy</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => stepCalendar(1)}
+                    className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary active:opacity-75"
+                  >
+                    <Ionicons name="chevron-forward" size={16} color={fg} />
+                  </Pressable>
+                </View>
+              }
             >
               <View className="gap-3">
-                {(data?.content ?? []).map((item, idx) => {
-                  const st = CONTENT_STATUS[item.status] ?? {
-                    label: item.status,
-                    color: "default" as const,
-                  };
-                  const verdict = item.client_verdict ? VERDICT_META[item.client_verdict] : null;
-                  return (
-                    <View key={item.id}>
-                      {idx > 0 ? <Separator className="mb-3" /> : null}
-                      <Pressable
-                        onPress={() => openPiece(item)}
-                        className="gap-2 active:opacity-75"
-                      >
-                        <View className="flex-row items-start justify-between gap-3">
-                          <View className="min-w-0 flex-1">
-                            <Text
-                              className="text-sm font-semibold text-foreground"
-                              numberOfLines={2}
-                            >
-                              {item.title}
-                            </Text>
-                            <Text className="mt-0.5 text-xs text-muted">
-                              {[
-                                item.format,
-                                CHANNEL_LABEL[item.channel || ""] || item.channel,
-                                formatShortDate(item.date),
-                                item.time,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </Text>
-                          </View>
-                          <Ionicons name="chevron-forward" size={16} color={muted} />
-                        </View>
-                        <View className="flex-row flex-wrap gap-1.5">
-                          <StatusChip label={st.label} color={st.color} />
-                          {verdict ? (
-                            <StatusChip label={verdict.label} color={verdict.color} />
-                          ) : null}
-                          {item.pillar ? <StatusChip label={item.pillar} color="default" /> : null}
-                        </View>
-                      </Pressable>
+                <View className="flex-row items-center justify-between gap-2">
+                  <View className="w-[210px]">
+                    <Segment
+                      items={[
+                        { id: "dia", label: "Día" },
+                        { id: "semana", label: "Semana" },
+                        { id: "mes", label: "Mes" },
+                      ]}
+                      value={calView}
+                      onChange={(v) => setCalView(v as "dia" | "semana" | "mes")}
+                    />
+                  </View>
+                  <Text className="text-[12px] text-muted">
+                    {monthItems.length} {monthItems.length === 1 ? "pieza" : "piezas"}
+                  </Text>
+                </View>
+
+                {calView === "mes" ? (
+                  <View className="gap-1.5">
+                    <View className="flex-row">
+                      {WEEK_LETTERS.map((l) => (
+                        <Text
+                          key={l}
+                          className="flex-1 text-center text-[11px] font-semibold text-muted"
+                        >
+                          {l}
+                        </Text>
+                      ))}
                     </View>
-                  );
-                })}
+                    <View className="flex-row flex-wrap">
+                      {monthCells.map((day) => {
+                        const list = byDay(day);
+                        const out = day.slice(0, 7) !== ym;
+                        const isToday = day === todayIso();
+                        const isSelected = day === anchor;
+                        return (
+                          <Pressable
+                            key={day}
+                            onPress={() => {
+                              setAnchor(day);
+                              if (list.length === 1) {
+                                openOverlay({ type: "pieza", id: list[0].id });
+                              } else {
+                                setCalView("dia");
+                              }
+                            }}
+                            style={{ width: "14.285%" }}
+                            className="p-0.5"
+                          >
+                            <View
+                              className={`min-h-[48px] items-center gap-1 rounded-xl py-1.5 ${
+                                isSelected
+                                  ? "border border-accent bg-surface-secondary"
+                                  : out
+                                    ? "opacity-35"
+                                    : "bg-surface-secondary"
+                              }`}
+                            >
+                              <View
+                                className={`h-6 w-6 items-center justify-center rounded-full ${
+                                  isToday ? "bg-accent" : ""
+                                }`}
+                              >
+                                <Text
+                                  className={`text-[11.5px] font-semibold ${
+                                    isToday ? "text-accent-foreground" : "text-foreground"
+                                  }`}
+                                >
+                                  {Number(day.slice(8, 10))}
+                                </Text>
+                              </View>
+                              <View className="flex-row flex-wrap justify-center gap-0.5 px-1">
+                                {list.slice(0, 4).map((c) => (
+                                  <View
+                                    key={c.id}
+                                    style={{
+                                      backgroundColor:
+                                        CHANNEL_META[c.channel || ""]?.color || "#00b8d4",
+                                    }}
+                                    className="h-1.5 w-1.5 rounded-full"
+                                  />
+                                ))}
+                              </View>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    {monthItems.length > 0 ? (
+                      <View className="mt-2 gap-2">
+                        <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                          Piezas de {formatMonthFull(ym)}
+                        </Text>
+                        {monthItems.map((c) => (
+                          <PieceRow key={c.id} item={c} />
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {calView === "semana" ? (
+                  <View className="gap-2">
+                    {Array.from({ length: 7 }, (_, i) => addDaysIso(monday, i)).map((day) => {
+                      const list = byDay(day);
+                      const isToday = day === todayIso();
+                      return (
+                        <View
+                          key={day}
+                          className={`gap-2 rounded-2xl p-2.5 ${
+                            isToday ? "border border-accent/40 bg-surface-secondary" : "bg-surface-secondary"
+                          }`}
+                        >
+                          <Pressable
+                            onPress={() => {
+                              setAnchor(day);
+                              setCalView("dia");
+                            }}
+                          >
+                            <Text className="text-[12px] font-semibold text-foreground">
+                              {formatWeekDay(day)}
+                            </Text>
+                          </Pressable>
+                          {list.length ? (
+                            <View className="gap-1.5">
+                              {list.map((c) => (
+                                <PieceRow key={c.id} item={c} />
+                              ))}
+                            </View>
+                          ) : (
+                            <Text className="text-[12px] text-muted">Nada programado</Text>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
+                {calView === "dia" ? (
+                  byDay(anchor).length ? (
+                    <View className="gap-2">
+                      {byDay(anchor).map((c) => (
+                        <PieceRow key={c.id} item={c} />
+                      ))}
+                    </View>
+                  ) : (
+                    <EmptyCard
+                      icon="calendar-outline"
+                      title="Nada este día"
+                      description="Cambia a Semana o Mes, o añade una nueva publicación."
+                      action={
+                        <PillButton
+                          label="Añadir publicación"
+                          icon="add"
+                          size="sm"
+                          onPress={() =>
+                            openOverlay({ type: "crear", kind: "content", date: anchor })
+                          }
+                        />
+                      }
+                    />
+                  )
+                ) : null}
               </View>
             </Widget>
-          )
-        ) : null}
 
-        {section === "rendimiento" ? (
-          !latestMetric ? (
-            <Widget>
-              <EmptyCard
-                icon="bar-chart-outline"
-                title="Sin métricas cargadas"
-                description="Cuando se cierre el mes verás aquí el alcance, interacción y ventas."
-              />
-            </Widget>
-          ) : (
-            <>
-              <Widget title="Mes más reciente" subtitle={formatMonth(latestMetric.month)}>
-                <KpiGrid
-                  items={[
-                    {
-                      label: "Alcance",
-                      value: formatCompact(latestMetric.reach),
-                      detail: prevMetric?.reach
-                        ? `Antes ${formatCompact(prevMetric.reach)}`
-                        : "Total mes",
-                      tone: "accent",
-                    },
-                    {
-                      label: "Interacciones",
-                      value: formatCompact(latestMetric.engagement),
-                      detail: `${latestMetric.posts ?? 0} publicaciones`,
-                    },
-                    {
-                      label: "Seguidores",
-                      value: formatCompact(latestMetric.followers),
-                      detail: latestMetric.new_followers
-                        ? `+${latestMetric.new_followers} nuevos`
-                        : undefined,
-                      tone: "success",
-                    },
-                    {
-                      label: "Leads / Ventas",
-                      value: `${latestMetric.leads ?? 0}`,
-                      detail: latestMetric.sales ? formatMoney(latestMetric.sales) : undefined,
-                    },
-                  ]}
-                />
-              </Widget>
-
-              <Widget title="Histórico mensual" subtitle="Evolución de alcance y leads">
-                <View className="gap-2.5">
-                  {(data?.metrics ?? []).map((m, idx) => (
-                    <View key={m.id}>
-                      {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                      <View className="flex-row items-center justify-between gap-2">
-                        <Text className="text-sm font-semibold text-foreground">
-                          {formatMonth(m.month)}
-                        </Text>
-                        <View className="flex-row items-center gap-3">
-                          <Text className="text-xs text-muted">
-                            {formatCompact(m.reach)} alc.
-                          </Text>
-                          <Text className="text-xs font-semibold text-accent">
-                            {m.leads ?? 0} leads
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              </Widget>
-            </>
-          )
-        ) : null}
-
-        {section === "leads" ? (
-          leads.length === 0 ? (
-            <Widget>
-              <EmptyCard
-                icon="people-outline"
-                title="Sin leads registrados"
-                description="Los clientes potenciales que llegan por tus campañas aparecerán aquí."
-              />
-            </Widget>
-          ) : (
-            <>
-              <Widget title="Resumen de prospectos">
-                <KpiGrid
-                  items={[
-                    { label: "Total leads", value: leads.length, tone: "accent" },
-                    { label: "Ganados", value: wonLeads.length, tone: "success" },
-                    {
-                      label: "Valor estimado",
-                      value: formatMoney(pipelineValue),
-                      detail: "Pipeline activo",
-                    },
-                  ]}
-                />
-              </Widget>
-
-              <Widget title="Listado de leads" subtitle={`${leads.length} registros`}>
-                <View className="gap-3">
-                  {leads.map((lead, idx) => {
-                    const st = LEAD_STAGE[lead.stage] ?? {
-                      label: lead.stage,
-                      color: "default" as const,
-                    };
+            {calView === "mes" && monthItems.some((c) => c.funnel) ? (
+              <Widget
+                title="Equilibrio del mes"
+                description="Distribución por objetivo de contenido"
+              >
+                <View className="flex-row flex-wrap gap-3">
+                  {Object.entries(FUNNEL_META).map(([k, meta]) => {
+                    const count = monthItems.filter((c) => c.funnel === k).length;
+                    const pct = Math.round((count / funnelTotal) * 100);
                     return (
-                      <View key={lead.id}>
-                        {idx > 0 ? <Separator className="mb-3" /> : null}
-                        <View className="flex-row items-start justify-between gap-3">
-                          <View className="min-w-0 flex-1">
-                            <Text className="text-sm font-semibold text-foreground">
-                              {lead.name}
-                            </Text>
-                            <Text className="mt-0.5 text-xs text-muted">
-                              {[
-                                CHANNEL_LABEL[lead.source || ""] || lead.source,
-                                lead.contact,
-                                formatShortDate(lead.date),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </Text>
-                            {lead.notes ? (
-                              <Text className="mt-1 text-xs text-muted">{lead.notes}</Text>
-                            ) : null}
-                          </View>
-                          <View className="items-end gap-1">
-                            <StatusChip label={st.label} color={st.color} />
-                            {lead.value ? (
-                              <Text className="text-xs font-bold text-foreground">
-                                {formatMoney(lead.value)}
-                              </Text>
-                            ) : null}
-                          </View>
+                      <View key={k} className="min-w-[45%] flex-1 gap-1.5">
+                        <View className="flex-row justify-between">
+                          <Text className="text-[12px] font-medium text-foreground">
+                            {meta.label}
+                          </Text>
+                          <Text className="text-[12px] font-semibold text-muted">{count}</Text>
+                        </View>
+                        <View className="h-2 overflow-hidden rounded-full bg-default">
+                          <View
+                            style={{ width: `${pct}%`, backgroundColor: meta.color }}
+                            className="h-full rounded-full"
+                          />
                         </View>
                       </View>
                     );
                   })}
                 </View>
               </Widget>
+            ) : null}
+          </>
+        ) : null}
+
+        {tab === "rendimiento" ? (
+          !nowM ? (
+            <Widget>
+              <EmptyCard
+                icon="bar-chart-outline"
+                title="Todavía no hay resultados"
+                description="El estudio carga las cifras del mes al cerrarlo."
+              />
+            </Widget>
+          ) : (
+            <>
+              <Widget
+                title={formatMonthFull(nowM.month)}
+                action={prevM ? <Text className="text-[11.5px] text-muted">vs. mes anterior</Text> : undefined}
+              >
+                <KpiGrid
+                  items={[
+                    {
+                      label: "Alcance",
+                      value: formatCompact(nowM.reach),
+                      delta: delta(nowM.reach, prevM?.reach),
+                      tone: "accent",
+                    },
+                    {
+                      label: "Seguidores",
+                      value: formatCompact(nowM.followers),
+                      delta: delta(nowM.followers, prevM?.followers),
+                    },
+                    {
+                      label: "Leads",
+                      value: nowM.leads ?? 0,
+                      delta: delta(nowM.leads, prevM?.leads),
+                      tone: "success",
+                    },
+                    {
+                      label: "Ventas",
+                      value: formatMoney(nowM.sales),
+                      delta: delta(nowM.sales, prevM?.sales),
+                    },
+                  ]}
+                />
+              </Widget>
+
+              <Widget title="Alcance e interacciones" description="Últimos 6 meses">
+                <MiniBarChart
+                  data={sixM.map((m) => ({
+                    label: formatMonthShort(m.month),
+                    value: m.reach || 0,
+                    secondary: m.engagement || 0,
+                  }))}
+                  color="#0097b2"
+                  secondaryColor="#7c7c81"
+                />
+              </Widget>
+
+              <Widget title="Leads por mes" description="Últimos 6 meses">
+                <MiniBarChart
+                  data={sixM.map((m) => ({
+                    label: formatMonthShort(m.month),
+                    value: m.leads || 0,
+                  }))}
+                  color="#34c759"
+                />
+              </Widget>
+
+              <Widget title="Este mes, en detalle">
+                <KpiGrid
+                  items={[
+                    {
+                      label: "Interacciones",
+                      value: formatCompact(nowM.engagement),
+                      delta: delta(nowM.engagement, prevM?.engagement),
+                    },
+                    {
+                      label: "Clics",
+                      value: formatCompact(nowM.clicks),
+                      delta: delta(nowM.clicks, prevM?.clicks),
+                    },
+                    { label: "Publicaciones", value: nowM.posts ?? 0 },
+                    {
+                      label: "Coste por lead",
+                      value: nowM.leads ? formatMoney((nowM.spend || 0) / nowM.leads) : "—",
+                      sub: `Inversión: ${formatMoney(nowM.spend)}`,
+                    },
+                  ]}
+                />
+              </Widget>
             </>
           )
         ) : null}
-      </ScrollView>
 
-      <BottomSheet ref={sheetRef} detents={[0.72, 0.94]}>
-        <BottomSheet.Content className="flex-1">
-          {selectedItem ? (
-            <>
-              <BottomSheet.Header isSticky>
-                <View className="flex-row items-start justify-between gap-2">
-                  <View className="min-w-0 flex-1">
-                    <BottomSheet.Title>{selectedItem.title}</BottomSheet.Title>
-                    <BottomSheet.Description>
-                      {[
-                        selectedItem.format,
-                        CHANNEL_LABEL[selectedItem.channel || ""] || selectedItem.channel,
-                        formatShortDate(selectedItem.date),
-                        selectedItem.time,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </BottomSheet.Description>
-                  </View>
-                  <BottomSheet.Close />
-                </View>
-              </BottomSheet.Header>
+        {tab === "leads" ? (
+          <>
+            <Widget
+              title="Resumen de leads"
+              action={
+                <PillButton
+                  label="Nuevo lead"
+                  icon="add"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => openOverlay({ type: "crear", kind: "lead", lead: null })}
+                />
+              }
+            >
+              <KpiGrid
+                items={[
+                  { label: "Leads", value: leads.length, sub: "Registrados" },
+                  {
+                    label: "Ganados",
+                    value: won.length,
+                    sub: wonValue ? formatMoney(wonValue) : "Cerrados con éxito",
+                    tone: won.length ? "success" : "default",
+                  },
+                  {
+                    label: "Conversión",
+                    value: closed.length ? `${Math.round((won.length / closed.length) * 100)}%` : "—",
+                    sub: closed.length ? `De ${closed.length} cerrados` : "Sin cerrados aún",
+                  },
+                  {
+                    label: "En curso",
+                    value: leads.length - closed.length,
+                    sub: "Activos en embudo",
+                    tone: "accent",
+                  },
+                ]}
+              />
+            </Widget>
 
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ gap: 14, paddingBottom: 24 }}
+            {leads.length === 0 ? (
+              <Widget>
+                <EmptyCard
+                  icon="people-outline"
+                  title="Todavía no hay leads"
+                  description="Las personas interesadas que lleguen por tus redes aparecerán aquí."
+                />
+              </Widget>
+            ) : (
+              <Widget
+                title="Listado"
+                description={`${leads.length} ${leads.length === 1 ? "contacto" : "contactos"} · toca para editar`}
+                flush
               >
-                <View className="flex-row flex-wrap gap-1.5">
-                  <StatusChip
-                    label={CONTENT_STATUS[selectedItem.status]?.label || selectedItem.status}
-                    color={CONTENT_STATUS[selectedItem.status]?.color || "default"}
-                  />
-                  {selectedItem.client_verdict && VERDICT_META[selectedItem.client_verdict] ? (
-                    <StatusChip
-                      label={VERDICT_META[selectedItem.client_verdict].label}
-                      color={VERDICT_META[selectedItem.client_verdict].color}
-                    />
-                  ) : null}
+                <View className="gap-1">
+                  {leads.map((l) => {
+                    const st = LEAD_STAGE_META[l.stage] || {
+                      label: l.stage,
+                      tone: "default" as const,
+                    };
+                    return (
+                      <Pressable
+                        key={l.id}
+                        onPress={() => openOverlay({ type: "crear", kind: "lead", lead: l })}
+                        className="flex-row items-center justify-between gap-3 rounded-2xl px-2.5 py-2.5 active:bg-surface-secondary"
+                      >
+                        <View className="min-w-0 flex-1">
+                          <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                            {l.name}
+                          </Text>
+                          <Text className="mt-0.5 text-[11.5px] text-muted" numberOfLines={1}>
+                            {[
+                              CHANNEL_META[l.source || ""]?.label || l.source || "Otro",
+                              l.campaign,
+                              l.value ? formatMoney(l.value) : null,
+                              formatShortDate(l.date),
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </Text>
+                        </View>
+                        <Tone label={st.label} tone={st.tone} />
+                      </Pressable>
+                    );
+                  })}
                 </View>
-
-                {selectedItem.caption ? (
-                  <View className="rounded-2xl bg-surface-secondary p-3.5">
-                    <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      Texto / Copy
-                    </Text>
-                    <Text className="mt-1.5 text-sm leading-5 text-foreground">
-                      {selectedItem.caption}
-                    </Text>
-                    {selectedItem.hashtags ? (
-                      <Text className="mt-2 text-xs text-accent">{selectedItem.hashtags}</Text>
-                    ) : null}
-                  </View>
-                ) : null}
-
-                {selectedItem.script ? (
-                  <View className="rounded-2xl bg-surface-secondary p-3.5">
-                    <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                      Guion {selectedItem.duration ? `· ${selectedItem.duration}` : ""}
-                    </Text>
-                    <Text className="mt-1.5 text-xs leading-5 text-foreground">
-                      {selectedItem.script}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <View className="gap-2.5">
-                  <Text className="text-xs font-semibold text-foreground">Tu decisión</Text>
-                  <Input
-                    value={noteInput}
-                    onChangeText={setNoteInput}
-                    placeholder="Nota opcional si pides algún cambio…"
-                  />
-                  <View className="flex-row gap-2.5">
-                    <Button
-                      variant="primary"
-                      size="md"
-                      className="flex-1"
-                      isDisabled={busy}
-                      onPress={() => void handleVerdict("approved")}
-                    >
-                      <Button.Label>Aprobar pieza</Button.Label>
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="md"
-                      className="flex-1"
-                      isDisabled={busy}
-                      onPress={() => void handleVerdict("changes")}
-                    >
-                      <Button.Label>Pedir cambios</Button.Label>
-                    </Button>
-                  </View>
-                </View>
-
-                <Separator />
-
-                <View className="gap-2.5">
-                  <Text className="text-xs font-semibold text-foreground">
-                    Comentarios ({itemComments.length})
-                  </Text>
-                  {itemComments.map((c) => (
-                    <View
-                      key={c.id}
-                      className={`rounded-2xl p-3 ${
-                        c.from_studio ? "bg-surface-secondary" : "border border-border bg-surface"
-                      }`}
-                    >
-                      <Text className="text-[11px] font-semibold text-foreground">
-                        {c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                      </Text>
-                      <Text className="mt-0.5 text-xs leading-5 text-muted">{c.body}</Text>
-                    </View>
-                  ))}
-                  <View className="flex-row items-center gap-2">
-                    <View className="flex-1">
-                      <Input
-                        value={commentInput}
-                        onChangeText={setCommentInput}
-                        placeholder="Escribe un comentario…"
-                      />
-                    </View>
-                    <Button
-                      size="md"
-                      variant="secondary"
-                      isDisabled={busy || !commentInput.trim()}
-                      onPress={() => void handleSendComment()}
-                    >
-                      <Button.Label>Enviar</Button.Label>
-                    </Button>
-                  </View>
-                </View>
-              </ScrollView>
-            </>
-          ) : null}
-        </BottomSheet.Content>
-      </BottomSheet>
+              </Widget>
+            )}
+          </>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }

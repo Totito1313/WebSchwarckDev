@@ -1,58 +1,96 @@
 import { Ionicons } from "@expo/vector-icons";
-import { SearchField, Separator, TagGroup, useThemeColor, useToast } from "heroui-native";
-import type { ComponentProps, JSX } from "react";
+import { useThemeColor, useToast } from "heroui-native";
+import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 
-import { EmptyCard, PortalHeader, StatusChip, Widget } from "@/components/PortalUI";
-import { DOC_STATUS, DOC_TYPE, formatMoney, formatShortDate } from "@/lib/format";
+import { FloatingTopBar } from "@/components/PortalChrome";
+import {
+  Bubble,
+  EmptyCard,
+  PageHeader,
+  PillButton,
+  TagPill,
+  Tone,
+  Widget,
+  hexWithAlpha,
+} from "@/components/PortalUI";
+import type { IoniconName } from "@/components/PortalUI";
+import {
+  DOC_STATUS_META,
+  DOC_TYPE_META,
+  RESOURCE_KIND_META,
+  foldText,
+  formatAgo,
+  formatMoney,
+  formatShortDate,
+  hostOf,
+} from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
-
-type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
 function resourceIcon(kind?: string): IoniconName {
   if (kind === "video") return "play-circle-outline";
   if (kind === "image") return "image-outline";
   if (kind === "doc") return "document-text-outline";
+  if (kind === "file") return "attach-outline";
   return "link-outline";
 }
 
+function docIcon(type?: string): IoniconName {
+  if (type === "proposal") return "paper-plane-outline";
+  if (type === "receipt") return "checkmark-circle-outline";
+  return "document-text-outline";
+}
+
 export default function RecursosScreen(): JSX.Element {
-  const { data, refreshing, refresh, openResourceUrl } = usePortal();
+  const { data, refreshing, refresh, studio, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
+  const fg = useThemeColor("foreground");
   const muted = useThemeColor("muted");
 
   const [query, setQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("Todas");
+  const [selectedCat, setSelectedCat] = useState("todas");
 
+  const allResources = useMemo(() => data?.resources ?? [], [data?.resources]);
   const categories = useMemo(() => {
-    const set = new Set<string>(["Todas"]);
-    for (const r of data?.resources ?? []) {
+    const set = new Set<string>();
+    for (const r of allResources) {
       if (r.category) set.add(r.category);
     }
     return Array.from(set);
-  }, [data?.resources]);
+  }, [allResources]);
 
   const filteredResources = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (data?.resources ?? []).filter((r) => {
-      if (selectedCategory !== "Todas" && r.category !== selectedCategory) return false;
+    const q = foldText(query.trim());
+    return allResources.filter((r) => {
+      if (selectedCat !== "todas" && r.category !== selectedCat) return false;
       if (!q) return true;
-      return `${r.title} ${r.description || ""} ${r.category || ""}`.toLowerCase().includes(q);
+      return foldText(`${r.title} ${r.description || ""} ${r.category || ""}`).includes(q);
     });
-  }, [data?.resources, query, selectedCategory]);
+  }, [allResources, query, selectedCat]);
+
+  const docs = useMemo(
+    () =>
+      [...(data?.documents ?? [])].sort((a, b) =>
+        (b.issue_date || "").localeCompare(a.issue_date || ""),
+      ),
+    [data?.documents],
+  );
+  const owed = docs
+    .filter((d) => d.type === "invoice" && ["open", "partial", "viewed"].includes(d.status || ""))
+    .reduce((s, d) => s + Math.max(0, (d.total || 0) - (d.paid || 0)), 0);
 
   async function handleOpen(url?: string | null, storagePath?: string | null): Promise<void> {
     if (!url && !storagePath) {
-      toast.show({ label: "Este elemento no tiene enlace público todavía.", variant: "default" });
+      toast.show({ label: "Este documento no tiene enlace público todavía.", variant: "default" });
       return;
     }
     try {
       await openResourceUrl(url, storagePath);
     } catch (e) {
       toast.show({
-        label: e instanceof Error ? e.message : "No se pudo abrir el recurso",
+        label: e instanceof Error ? e.message : "No se pudo abrir",
         variant: "danger",
       });
     }
@@ -60,10 +98,10 @@ export default function RecursosScreen(): JSX.Element {
 
   return (
     <View className="flex-1 bg-background">
-      <PortalHeader title="Recursos" subtitle="Documentos, archivos y accesos de marca" />
+      <FloatingTopBar section="Recursos" />
 
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 14 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 16 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -73,125 +111,164 @@ export default function RecursosScreen(): JSX.Element {
           />
         }
       >
-        {(data?.documents.length ?? 0) > 0 ? (
+        <PageHeader
+          title="Recursos"
+          description="Guías, manuales, fotos, vídeos, enlaces y tus documentos."
+          actions={
+            studio ? (
+              <PillButton
+                label="Añadir"
+                icon="add"
+                size="sm"
+                onPress={() => openOverlay({ type: "crear", kind: "resource" })}
+              />
+            ) : undefined
+          }
+        />
+
+        {docs.length > 0 ? (
           <Widget
-            title="Facturas y propuestas"
-            subtitle={`${data?.documents.length ?? 0} documentos`}
+            title="Facturas y documentos"
+            description={owed ? `Falta por pagar ${formatMoney(owed)}` : "Todo al día"}
+            flush
           >
-            <View className="gap-3">
-              {(data?.documents ?? []).map((doc, idx) => {
-                const st = DOC_STATUS[doc.status || "open"] ?? {
-                  label: doc.status || "Abierto",
-                  color: "default" as const,
-                };
+            <View className="gap-1">
+              {docs.map((d) => {
+                const typeMeta = DOC_TYPE_META[d.type] || DOC_TYPE_META.invoice;
+                const stMeta =
+                  d.type === "receipt"
+                    ? { label: "Recibido", tone: "success" as const }
+                    : DOC_STATUS_META[d.status || "open"] || DOC_STATUS_META.open;
                 return (
-                  <View key={doc.id}>
-                    {idx > 0 ? <Separator className="mb-3" /> : null}
-                    <Pressable
-                      onPress={() => void handleOpen(doc.url)}
-                      className="flex-row items-center justify-between gap-3 active:opacity-75"
-                    >
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-semibold text-foreground" numberOfLines={2}>
-                          {doc.title || doc.number || DOC_TYPE[doc.type] || "Documento"}
-                        </Text>
-                        <Text className="mt-0.5 text-xs text-muted">
-                          {[
-                            DOC_TYPE[doc.type],
-                            doc.number,
-                            doc.issue_date ? formatShortDate(doc.issue_date) : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </Text>
-                      </View>
-                      <View className="items-end gap-1">
-                        <Text className="text-sm font-bold text-foreground">
-                          {formatMoney(doc.total, doc.currency || "USD")}
-                        </Text>
-                        <StatusChip label={st.label} color={st.color} />
-                      </View>
-                    </Pressable>
-                  </View>
+                  <Pressable
+                    key={d.id}
+                    onPress={() => void handleOpen(d.url)}
+                    className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                  >
+                    <Bubble icon={docIcon(d.type)} color={typeMeta.color} size={40} />
+                    <View className="min-w-0 flex-1 gap-1">
+                      <Text
+                        className="text-[14px] font-semibold leading-[18px] text-foreground"
+                        numberOfLines={2}
+                      >
+                        {d.title || `${typeMeta.label} ${d.number}`}
+                      </Text>
+                      <Text className="text-[12px] text-muted">
+                        {[
+                          `${typeMeta.label} ${d.number || ""}`.trim(),
+                          formatShortDate(d.issue_date),
+                          formatMoney(d.total, d.currency || "USD"),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                      <Tone label={stMeta.label} tone={stMeta.tone} />
+                    </View>
+                  </Pressable>
                 );
               })}
             </View>
           </Widget>
         ) : null}
 
-        <SearchField value={query} onChange={setQuery}>
-          <SearchField.Group>
-            <SearchField.SearchIcon />
-            <SearchField.Input placeholder="Buscar archivos, guías o enlaces…" />
-            <SearchField.ClearButton />
-          </SearchField.Group>
-        </SearchField>
-
-        {categories.length > 1 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <TagGroup
-              selectionMode="single"
-              selectedKeys={new Set([selectedCategory])}
-              onSelectionChange={(keys) => {
-                const first = Array.from(keys)[0];
-                setSelectedCategory(first ? String(first) : "Todas");
-              }}
-            >
-              <TagGroup.List className="flex-row gap-2">
-                {categories.map((cat) => (
-                  <TagGroup.Item key={cat} id={cat}>
-                    <TagGroup.ItemLabel>{cat}</TagGroup.ItemLabel>
-                  </TagGroup.Item>
-                ))}
-              </TagGroup.List>
-            </TagGroup>
-          </ScrollView>
-        ) : null}
-
-        <Widget
-          title="Biblioteca de recursos"
-          subtitle={`${filteredResources.length} disponibles`}
-        >
-          {filteredResources.length === 0 ? (
-            <EmptyCard
-              icon="folder-open-outline"
-              title="No hay recursos que coincidan"
-              description="Prueba otro filtro o vuelve cuando el estudio comparta nuevos entregables."
+        <View className="gap-3">
+          <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5">
+            <Ionicons name="search-outline" size={18} color={muted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Buscar un recurso…"
+              placeholderTextColor={muted}
+              style={{ color: fg }}
+              className="flex-1 text-[14px]"
             />
-          ) : (
-            <View className="gap-3">
-              {filteredResources.map((res, idx) => (
-                <View key={res.id}>
-                  {idx > 0 ? <Separator className="mb-3" /> : null}
-                  <Pressable
-                    onPress={() => void handleOpen(res.url, res.storage_path)}
-                    className="flex-row items-center gap-3 active:opacity-75"
-                  >
-                    <View className="h-10 w-10 items-center justify-center rounded-2xl bg-surface-secondary">
-                      <Ionicons name={resourceIcon(res.kind)} size={20} color={accent} />
-                    </View>
-                    <View className="min-w-0 flex-1">
-                      <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
-                        {res.title}
-                      </Text>
-                      {res.description ? (
-                        <Text className="mt-0.5 text-xs text-muted" numberOfLines={2}>
-                          {res.description}
-                        </Text>
-                      ) : null}
-                      {res.category ? (
-                        <View className="mt-1.5 flex-row">
-                          <StatusChip label={res.category} color="default" />
-                        </View>
-                      ) : null}
-                    </View>
-                    <Ionicons name="open-outline" size={16} color={muted} />
-                  </Pressable>
-                </View>
+            {query ? (
+              <Pressable onPress={() => setQuery("")}>
+                <Ionicons name="close-circle" size={18} color={muted} />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {categories.length > 0 ? (
+            <View className="flex-row flex-wrap gap-2">
+              <TagPill
+                label={`Todas · ${allResources.length}`}
+                active={selectedCat === "todas"}
+                onPress={() => setSelectedCat("todas")}
+              />
+              {categories.map((cat) => (
+                <TagPill
+                  key={cat}
+                  label={`${cat} · ${allResources.filter((r) => r.category === cat).length}`}
+                  active={selectedCat === cat}
+                  onPress={() => setSelectedCat(cat)}
+                />
               ))}
             </View>
-          )}
-        </Widget>
+          ) : null}
+        </View>
+
+        {filteredResources.length === 0 ? (
+          <Widget>
+            <EmptyCard
+              icon="folder-open-outline"
+              title={allResources.length ? "Nada coincide" : "Todavía no hay recursos"}
+              description={
+                allResources.length
+                  ? "Prueba con otra palabra o categoría."
+                  : "Lo que el estudio comparta contigo aparecerá aquí."
+              }
+            />
+          </Widget>
+        ) : (
+          <View className="gap-3">
+            {filteredResources.map((r) => {
+              const meta = RESOURCE_KIND_META[r.kind || "link"] || RESOURCE_KIND_META.file;
+              const host = hostOf(r.url);
+              return (
+                <Pressable
+                  key={r.id}
+                  onPress={() => void handleOpen(r.url, r.storage_path)}
+                  className="overflow-hidden rounded-[24px] border border-border bg-surface active:opacity-85"
+                >
+                  <View
+                    style={{ backgroundColor: hexWithAlpha(meta.color, 0.14) }}
+                    className="relative h-24 items-center justify-center"
+                  >
+                    <Bubble icon={resourceIcon(r.kind)} color={meta.color} size={46} />
+                    <View className="absolute left-2.5 top-2.5 rounded-full bg-surface/90 px-2.5 py-0.5">
+                      <Text className="text-[11px] font-semibold text-foreground">{meta.label}</Text>
+                    </View>
+                  </View>
+
+                  <View className="gap-1 p-4">
+                    <Text className="text-[15px] font-semibold text-foreground">{r.title}</Text>
+                    <Text className="text-[11.5px] text-muted">
+                      {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
+                    </Text>
+                    {r.description ? (
+                      <Text className="mt-0.5 text-[13px] leading-[18px] text-muted" numberOfLines={2}>
+                        {r.description}
+                      </Text>
+                    ) : null}
+                    {r.url || r.storage_path ? (
+                      <View className="mt-2 flex-row items-center gap-1">
+                        <Text className="text-[13px] font-semibold text-accent">
+                          {r.storage_path ? "Descargar archivo" : host ? `Abrir en ${host}` : "Abrir enlace"}
+                        </Text>
+                        <Ionicons
+                          name={r.storage_path ? "download-outline" : "open-outline"}
+                          size={14}
+                          color={accent}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
     </View>
   );

@@ -1,26 +1,37 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { Button, Separator, Spinner, useThemeColor } from "heroui-native";
+import { Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
+import { FloatingTopBar } from "@/components/PortalChrome";
 import {
+  Bubble,
   EmptyCard,
   KpiGrid,
-  PortalAvatar,
-  PortalHeader,
-  StatusChip,
+  PageHeader,
+  PillButton,
+  ProgressRing,
+  Tone,
   Widget,
+  hexWithAlpha,
 } from "@/components/PortalUI";
+import type { IoniconName } from "@/components/PortalUI";
 import {
-  CHANNEL_LABEL,
-  DOC_STATUS,
-  DOC_TYPE,
-  POST_KIND,
+  CHANNEL_META,
+  CONTENT_STATUS_META,
+  DOC_STATUS_META,
+  DOC_TYPE_META,
+  POST_KIND_META,
+  dueInfo,
+  formatAgo,
   formatDateTime,
+  formatLongToday,
   formatMinutes,
   formatMoney,
+  formatMonthShort,
   formatShortDate,
+  greeting,
   todayIso,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
@@ -34,9 +45,11 @@ export default function InicioScreen(): JSX.Element {
     refresh,
     studio,
     portals,
-    selectPortal,
+    userName,
+    unreadCount,
+    openOverlay,
     openResourceUrl,
-    markSubmissionSeen,
+    cycleWorkStatus,
   } = usePortal();
 
   const accent = useThemeColor("accent");
@@ -44,30 +57,56 @@ export default function InicioScreen(): JSX.Element {
 
   const today = todayIso();
   const workToday = (data?.work ?? []).filter((w) => w.day === today);
+  const doneToday = workToday.filter((w) => w.status === "done");
+  const doingToday = workToday.filter((w) => w.status === "doing");
+  const minsToday = doneToday.reduce((s, w) => s + (w.minutes || 0), 0);
+  const pctToday = workToday.length ? Math.round((doneToday.length / workToday.length) * 100) : 0;
+
+  const pinned = (data?.posts ?? []).find((p) => p.pinned && p.kind === "announcement");
+  const board = (data?.posts ?? [])
+    .filter((p) => p.kind === "announcement" && !p.pinned)
+    .slice(0, 3);
   const toReview = (data?.content ?? []).filter(
     (c) => c.status === "review" && !c.client_verdict,
   );
-  const pendingTasks = (data?.tasks ?? []).filter((t) => t.status === "pending");
-  const submittedTasks = (data?.tasks ?? []).filter((t) => t.status === "submitted");
-  const unseenSubs = (data?.submissions ?? []).filter((s) => !s.seen_at);
+  const asks = (data?.tasks ?? []).filter((t) => t.status === "pending");
   const openDocs = (data?.documents ?? []).filter((d) =>
     ["open", "sent", "viewed", "partial", "overdue"].includes(d.status || ""),
   );
   const nextMeeting = (data?.meetings ?? []).find((m) => m.status === "confirmed");
-  const latestPosts = (data?.posts ?? []).slice(0, 3);
-  const totalMinsToday = workToday.reduce((acc, w) => acc + (w.minutes || 0), 0);
+  const project = data?.projects[0];
+  const stagesDone = (project?.stages ?? []).filter((s) => s.done).length;
+  const upcoming = (data?.content ?? [])
+    .filter((c) => (c.date || "") >= today && c.status !== "idea")
+    .slice(0, 4);
+  const latestPosts = (data?.posts ?? []).slice(0, 5);
+  const thisMonth = `${today.slice(0, 7)}-01`;
+  const ratedThisMonth = (data?.ratings ?? []).some((r) => r.month === thisMonth);
+
+  const quickStudio: {
+    kind: "report" | "post" | "task" | "content" | "resource" | "lead" | "meeting" | "work";
+    label: string;
+    icon: IoniconName;
+    color: string;
+  }[] = [
+    { kind: "report", label: "Reporte", icon: "checkmark-done-outline", color: "#34c759" },
+    { kind: "post", label: "Anuncio", icon: "megaphone-outline", color: "#ff9800" },
+    { kind: "task", label: "Petición", icon: "file-tray-outline", color: "#ff3b30" },
+    { kind: "content", label: "Publicación", icon: "calendar-outline", color: "#00b8d4" },
+    { kind: "resource", label: "Recurso", icon: "folder-outline", color: "#387aff" },
+    { kind: "lead", label: "Lead", icon: "funnel-outline", color: "#9c27b0" },
+    { kind: "meeting", label: "Reunión", icon: "videocam-outline", color: "#387aff" },
+    { kind: "work", label: "Trabajo", icon: "flash-outline", color: "#8e8e93" },
+  ];
 
   return (
     <View className="flex-1 bg-background">
-      <PortalHeader
-        title="Inicio"
-        subtitle={studio ? "Vista de estudio" : data?.client.industry || "Resumen del proyecto"}
-      />
+      <FloatingTopBar section="Inicio" />
 
       {loadingData && !data ? (
         <View className="flex-1 items-center justify-center gap-3">
           <Spinner size="lg" />
-          <Text className="text-xs text-muted">Sincronizando tu portal…</Text>
+          <Text className="text-xs text-muted">Cargando tu portal…</Text>
         </View>
       ) : !data ? (
         <View className="flex-1 justify-center px-5">
@@ -75,13 +114,13 @@ export default function InicioScreen(): JSX.Element {
             <EmptyCard
               icon="folder-open-outline"
               title="Sin portal asignado"
-              description="Tu cuenta todavía no tiene un portal activo vinculado."
+              description="Tu cuenta todavía no tiene un portal activo."
             />
           </Widget>
         </View>
       ) : (
         <ScrollView
-          contentContainerStyle={{ padding: 16, paddingBottom: 32, gap: 16 }}
+          contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 16 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -92,378 +131,697 @@ export default function InicioScreen(): JSX.Element {
           }
         >
           {studio ? (
-            <Widget
-              title="Resumen del estudio"
-              subtitle={`${portals.length} portales · ${data.client.name}`}
-            >
-              <KpiGrid
-                items={[
-                  {
-                    label: "Entregas nuevas",
-                    value: unseenSubs.length,
-                    detail: "Sin revisar",
-                    tone: unseenSubs.length > 0 ? "warning" : "default",
-                  },
-                  {
-                    label: "Tareas enviadas",
-                    value: submittedTasks.length,
-                    detail: "Por validar",
-                    tone: submittedTasks.length > 0 ? "accent" : "default",
-                  },
-                  {
-                    label: "Por aprobar",
-                    value: toReview.length,
-                    detail: "Contenido",
-                  },
-                  {
-                    label: "Hoy registrado",
-                    value: formatMinutes(totalMinsToday),
-                    detail: `${workToday.length} tareas`,
-                    tone: "success",
-                  },
-                ]}
+            <>
+              <PageHeader
+                eyebrow={`Estudio · ${formatLongToday()}`}
+                title={data.client.name}
+                description={`${data.client.industry || "Portal del cliente"} · lo que crees aquí le llega al momento.`}
               />
-            </Widget>
-          ) : (
-            <Widget
-              title="Tu resumen"
-              subtitle={data.client.welcome ? undefined : "Estado al día de tu proyecto"}
-            >
-              {data.client.welcome ? (
-                <Text className="mb-3 text-xs leading-5 text-muted">{data.client.welcome}</Text>
-              ) : null}
-              <KpiGrid
-                items={[
-                  {
-                    label: "Por aprobar",
-                    value: toReview.length,
-                    detail: toReview.length ? "Requiere tu visto bueno" : "Todo al día",
-                    tone: toReview.length > 0 ? "warning" : "success",
-                  },
-                  {
-                    label: "Te pedimos",
-                    value: pendingTasks.length,
-                    detail: pendingTasks.length ? "Pendientes tuyas" : "Sin pendientes",
-                    tone: pendingTasks.length > 0 ? "accent" : "default",
-                  },
-                  {
-                    label: "Avances hoy",
-                    value: workToday.length,
-                    detail: totalMinsToday ? formatMinutes(totalMinsToday) : "En marcha",
-                  },
-                  {
-                    label: "Documentos",
-                    value: openDocs.length,
-                    detail: openDocs.length ? "Por revisar / pagar" : "Al día",
-                  },
-                ]}
-              />
-            </Widget>
-          )}
 
-          {studio && unseenSubs.length > 0 ? (
-            <Widget title="Para revisar" subtitle="Enviado por el cliente">
-              <View className="gap-3">
-                {unseenSubs.slice(0, 4).map((sub, idx) => (
-                  <View key={sub.id} className="gap-2">
-                    {idx > 0 ? <Separator /> : null}
-                    <View className="flex-row items-start justify-between gap-3">
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-xs font-semibold text-foreground">
-                          {sub.author || "Cliente"} · {sub.kind === "link" ? "Enlace" : "Mensaje"}
-                        </Text>
-                        <Text className="mt-0.5 text-xs leading-5 text-muted">
-                          {sub.body || sub.url || sub.file_name || "Entrega recibida"}
-                        </Text>
-                      </View>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onPress={() => void markSubmissionSeen(sub.id)}
-                      >
-                        <Button.Label>Visto</Button.Label>
-                      </Button>
+              <View className="gap-2.5">
+                <Pressable
+                  onPress={() => openOverlay({ type: "revisar" })}
+                  className="flex-row items-center gap-3 rounded-[22px] border border-border bg-surface p-3.5 active:opacity-80"
+                >
+                  <Bubble
+                    icon={unreadCount ? "file-tray-outline" : "checkmark-circle-outline"}
+                    color={unreadCount ? "#ff9800" : "#34c759"}
+                    size={40}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[14.5px] font-semibold text-foreground">
+                      {unreadCount
+                        ? `${unreadCount} ${unreadCount === 1 ? "cosa" : "cosas"} para revisar`
+                        : "Todo revisado"}
+                    </Text>
+                    <Text className="text-[12px] text-muted" numberOfLines={1}>
+                      {unreadCount
+                        ? "Entregas, peticiones o comentarios nuevos"
+                        : `Nada pendiente de ${data.client.name}.`}
+                    </Text>
+                  </View>
+                  {unreadCount > 0 ? (
+                    <View className="min-w-[24px] items-center justify-center rounded-full bg-danger px-1.5 py-0.5">
+                      <Text className="text-[11px] font-bold text-white">{unreadCount}</Text>
                     </View>
-                  </View>
-                ))}
-              </View>
-            </Widget>
-          ) : null}
-
-          <Widget
-            title="Hoy en tu proyecto"
-            subtitle={workToday.length ? `${workToday.length} actividades` : "Sin registros hoy"}
-            action={
-              <Button size="sm" variant="ghost" onPress={() => router.push("/(tabs)/cronologia")}>
-                <Button.Label>Ver todo</Button.Label>
-              </Button>
-            }
-          >
-            {workToday.length === 0 ? (
-              <EmptyCard
-                icon="sparkles-outline"
-                title="Aún sin avances registrados hoy"
-                description="Cuando el equipo cargue avances del día, aparecerán aquí al instante."
-              />
-            ) : (
-              <View className="gap-2.5">
-                {workToday.map((item, idx) => (
-                  <View key={item.id}>
-                    {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                    <View className="flex-row items-center gap-3">
-                      <Ionicons
-                        name={
-                          item.status === "done"
-                            ? "checkmark-circle"
-                            : item.status === "doing"
-                              ? "play-circle"
-                              : "ellipse-outline"
-                        }
-                        size={19}
-                        color={item.status === "done" ? "#34c759" : accent}
-                      />
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-medium text-foreground" numberOfLines={2}>
-                          {item.title}
-                        </Text>
-                        <Text className="text-[11px] text-muted">
-                          {[item.category, item.minutes ? formatMinutes(item.minutes) : null]
-                            .filter(Boolean)
-                            .join(" · ") || "En progreso"}
-                        </Text>
-                      </View>
-                      <StatusChip
-                        label={
-                          item.status === "done"
-                            ? "Hecho"
-                            : item.status === "doing"
-                              ? "Ahora"
-                              : "Plan"
-                        }
-                        color={
-                          item.status === "done"
-                            ? "success"
-                            : item.status === "doing"
-                              ? "accent"
-                              : "default"
-                        }
-                      />
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-          </Widget>
-
-          {toReview.length > 0 ? (
-            <Widget
-              title="Para aprobar"
-              subtitle="Publicaciones listas para tu visto bueno"
-              action={
-                <Button size="sm" variant="ghost" onPress={() => router.push("/(tabs)/marketing")}>
-                  <Button.Label>Revisar</Button.Label>
-                </Button>
-              }
-            >
-              <View className="gap-2.5">
-                {toReview.slice(0, 3).map((item, idx) => (
-                  <View key={item.id}>
-                    {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                    <Pressable
-                      onPress={() => router.push("/(tabs)/marketing")}
-                      className="flex-row items-center justify-between gap-3 active:opacity-75"
-                    >
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-semibold text-foreground" numberOfLines={2}>
-                          {item.title}
-                        </Text>
-                        <Text className="mt-0.5 text-xs text-muted">
-                          {[
-                            item.format,
-                            CHANNEL_LABEL[item.channel || ""] || item.channel,
-                            formatShortDate(item.date),
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </Text>
-                      </View>
-                      <StatusChip label="Por aprobar" color="warning" />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            </Widget>
-          ) : null}
-
-          {pendingTasks.length > 0 ? (
-            <Widget
-              title="Te pedimos"
-              subtitle="Materiales o datos pendientes"
-              action={
-                <Button size="sm" variant="ghost" onPress={() => router.push("/(tabs)/peticiones")}>
-                  <Button.Label>Abrir</Button.Label>
-                </Button>
-              }
-            >
-              <View className="gap-2.5">
-                {pendingTasks.slice(0, 3).map((task, idx) => (
-                  <View key={task.id}>
-                    {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                    <Pressable
-                      onPress={() => router.push("/(tabs)/peticiones")}
-                      className="flex-row items-center justify-between gap-3 active:opacity-75"
-                    >
-                      <View className="min-w-0 flex-1">
-                        <Text className="text-sm font-semibold text-foreground" numberOfLines={2}>
-                          {task.title}
-                        </Text>
-                        {task.due_date ? (
-                          <Text className="mt-0.5 text-xs text-muted">
-                            Para el {formatShortDate(task.due_date)}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <StatusChip
-                        label={task.priority === "high" ? "Prioridad" : "Pendiente"}
-                        color={task.priority === "high" ? "danger" : "warning"}
-                      />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            </Widget>
-          ) : null}
-
-          {openDocs.length > 0 ? (
-            <Widget
-              title="Facturas y documentos"
-              subtitle="Pendientes de pago o revisión"
-              action={
-                <Button size="sm" variant="ghost" onPress={() => router.push("/(tabs)/recursos")}>
-                  <Button.Label>Ver todos</Button.Label>
-                </Button>
-              }
-            >
-              <View className="gap-2.5">
-                {openDocs.slice(0, 3).map((doc, idx) => {
-                  const st = DOC_STATUS[doc.status || "open"] ?? {
-                    label: "Pendiente",
-                    color: "warning" as const,
-                  };
-                  return (
-                    <View key={doc.id}>
-                      {idx > 0 ? <Separator className="mb-2.5" /> : null}
-                      <Pressable
-                        onPress={() => void openResourceUrl(doc.url)}
-                        className="flex-row items-center justify-between gap-3 active:opacity-75"
-                      >
-                        <View className="min-w-0 flex-1">
-                          <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
-                            {doc.title || doc.number || DOC_TYPE[doc.type] || "Documento"}
-                          </Text>
-                          <Text className="mt-0.5 text-xs text-muted">
-                            {[DOC_TYPE[doc.type], doc.number, formatShortDate(doc.due_date)]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </Text>
-                        </View>
-                        <View className="items-end gap-1">
-                          <Text className="text-sm font-bold text-foreground">
-                            {formatMoney(doc.total, doc.currency || "USD")}
-                          </Text>
-                          <StatusChip label={st.label} color={st.color} />
-                        </View>
-                      </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
-            </Widget>
-          ) : null}
-
-          {nextMeeting ? (
-            <Widget title="Próxima reunión" subtitle={formatDateTime(nextMeeting.starts_at)}>
-              <View className="gap-3">
-                <View>
-                  <Text className="text-sm font-semibold text-foreground">{nextMeeting.topic}</Text>
-                  {nextMeeting.notes ? (
-                    <Text className="mt-1 text-xs leading-5 text-muted">{nextMeeting.notes}</Text>
                   ) : null}
-                </View>
-                {nextMeeting.link ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => void openResourceUrl(nextMeeting.link)}
+                  <Ionicons name="chevron-forward" size={16} color={muted} />
+                </Pressable>
+
+                {portals.length > 1 ? (
+                  <Pressable
+                    onPress={() => openOverlay({ type: "todos" })}
+                    className="flex-row items-center gap-3 rounded-[22px] border border-border bg-surface p-3.5 active:opacity-80"
                   >
-                    <Ionicons name="videocam-outline" size={16} color={accent} />
-                    <Button.Label>Abrir enlace de reunión</Button.Label>
-                  </Button>
+                    <Bubble icon="sunny-outline" color="#ff9800" size={40} />
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-[14.5px] font-semibold text-foreground">
+                        Hoy en todos
+                      </Text>
+                      <Text className="text-[12px] text-muted">
+                        {portals.length} portales activos
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={muted} />
+                  </Pressable>
                 ) : null}
               </View>
-            </Widget>
-          ) : null}
 
-          {studio && portals.length > 1 ? (
-            <Widget title="Tus portales" subtitle="Toca para cambiar de cliente">
-              <View className="gap-2.5">
-                {portals.map((entry, idx) => (
-                  <View key={entry.client.id}>
-                    {idx > 0 ? <Separator className="mb-2.5" /> : null}
+              <Widget title="Resumen del portal">
+                <KpiGrid
+                  items={[
+                    {
+                      label: "Peticiones",
+                      value: asks.length,
+                      sub: "Esperando respuesta",
+                      tone: asks.length ? "warning" : "default",
+                      onPress: () => router.push("/(tabs)/peticiones"),
+                    },
+                    {
+                      label: "En revisión",
+                      value: toReview.length,
+                      sub: "Piezas por aprobar",
+                      tone: toReview.length ? "accent" : "default",
+                      onPress: () => router.push("/(tabs)/marketing"),
+                    },
+                    {
+                      label: "Publicaciones",
+                      value: data.content.length,
+                      sub: "En el calendario",
+                      onPress: () => router.push("/(tabs)/marketing"),
+                    },
+                    {
+                      label: "Leads",
+                      value: data.leads.length,
+                      sub: "Registrados",
+                      onPress: () => router.push("/(tabs)/marketing"),
+                    },
+                  ]}
+                />
+              </Widget>
+
+              <Widget title="Crear en el portal" description="Le llega al cliente al momento">
+                <View className="flex-row flex-wrap gap-2">
+                  {quickStudio.map((q) => (
                     <Pressable
-                      onPress={() => void selectPortal(entry.client.id)}
-                      className="flex-row items-center justify-between gap-3 active:opacity-75"
+                      key={q.kind}
+                      onPress={() => openOverlay({ type: "crear", kind: q.kind })}
+                      className="min-w-[46%] flex-1 flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-2.5 py-2.5 active:opacity-75"
                     >
-                      <View className="min-w-0 flex-1 flex-row items-center gap-3">
-                        <PortalAvatar client={entry.client} size={34} />
-                        <View className="min-w-0 flex-1">
-                          <Text className="text-sm font-semibold text-foreground" numberOfLines={1}>
-                            {entry.client.name}
-                          </Text>
-                          <Text className="text-xs text-muted" numberOfLines={1}>
-                            {entry.client.industry || "Cliente activo"}
-                          </Text>
-                        </View>
+                      <View
+                        style={{ backgroundColor: hexWithAlpha(q.color, 0.16) }}
+                        className="h-8 w-8 items-center justify-center rounded-xl"
+                      >
+                        <Ionicons name={q.icon} size={16} color={q.color} />
                       </View>
-                      {entry.alerts ? (
-                        <StatusChip label={`${entry.alerts} pend.`} color="warning" />
-                      ) : (
-                        <Ionicons name="chevron-forward" size={16} color={muted} />
-                      )}
+                      <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
+                        {q.label}
+                      </Text>
                     </Pressable>
+                  ))}
+                </View>
+              </Widget>
+
+              <Widget
+                title="Trabajo de hoy"
+                description={
+                  workToday.length
+                    ? `${doneToday.length} de ${workToday.length} hechas${minsToday ? ` · ${formatMinutes(minsToday)}` : ""}`
+                    : "Lo que hagas hoy forma su reporte diario"
+                }
+                action={
+                  <PillButton
+                    label="Reporte"
+                    icon="add"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => openOverlay({ type: "crear", kind: "report" })}
+                  />
+                }
+              >
+                {workToday.length === 0 ? (
+                  <Text className="text-[13px] text-muted">
+                    Sin trabajo hoy. Añade lo que vas haciendo: el cliente lo ve en su cronología.
+                  </Text>
+                ) : (
+                  <View className="gap-1.5">
+                    {workToday.map((w) => (
+                      <Pressable
+                        key={w.id}
+                        onPress={() => void cycleWorkStatus(w.id)}
+                        className="flex-row items-center gap-2.5 rounded-2xl px-2 py-2 active:bg-surface-secondary"
+                      >
+                        <Ionicons
+                          name={
+                            w.status === "done"
+                              ? "checkmark-circle"
+                              : w.status === "doing"
+                                ? "flash"
+                                : "ellipse-outline"
+                          }
+                          size={19}
+                          color={
+                            w.status === "done"
+                              ? "#34c759"
+                              : w.status === "doing"
+                                ? "#ff9800"
+                                : muted
+                          }
+                        />
+                        <Text
+                          className="flex-1 text-[13.5px] font-medium text-foreground"
+                          numberOfLines={2}
+                        >
+                          {w.title}
+                        </Text>
+                        {w.minutes ? (
+                          <Text className="text-[11.5px] text-muted">
+                            {formatMinutes(w.minutes)}
+                          </Text>
+                        ) : null}
+                      </Pressable>
+                    ))}
                   </View>
+                )}
+              </Widget>
+
+              <View className="flex-row flex-wrap gap-2">
+                {[
+                  { label: "Proyecto", icon: "cube-outline" as IoniconName, onPress: () => openOverlay({ type: "proyecto" }) },
+                  { label: "Recursos y docs", icon: "folder-outline" as IoniconName, onPress: () => router.push("/(tabs)/recursos") },
+                  { label: "Reuniones", icon: "calendar-outline" as IoniconName, onPress: () => openOverlay({ type: "reuniones" }) },
+                  { label: "Informe del mes", icon: "stats-chart-outline" as IoniconName, onPress: () => openOverlay({ type: "informe" }) },
+                ].map((chip) => (
+                  <Pressable
+                    key={chip.label}
+                    onPress={chip.onPress}
+                    className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 py-2 active:opacity-75"
+                  >
+                    <Ionicons name={chip.icon} size={15} color={muted} />
+                    <Text className="text-[12.5px] font-semibold text-foreground">{chip.label}</Text>
+                  </Pressable>
                 ))}
               </View>
-            </Widget>
-          ) : null}
+            </>
+          ) : (
+            <>
+              <PageHeader
+                eyebrow={formatLongToday()}
+                title={greeting(userName)}
+                description={data.client.welcome || undefined}
+              />
 
-          {latestPosts.length > 0 ? (
-            <Widget title="Lo último" subtitle="Avisos y entregas recientes">
-              <View className="gap-3">
-                {latestPosts.map((post, idx) => {
-                  const kindMeta = POST_KIND[post.kind || "announcement"] ?? {
-                    label: "Aviso",
-                    color: "accent" as const,
-                  };
-                  return (
-                    <View key={post.id} className="gap-1.5">
-                      {idx > 0 ? <Separator className="mb-1.5" /> : null}
-                      <View className="flex-row items-center justify-between gap-2">
-                        <StatusChip label={kindMeta.label} color={kindMeta.color} />
-                        <Text className="text-[11px] text-muted">
-                          {formatShortDate(post.occurred_at)}
+              {pinned ? (
+                <View
+                  style={{
+                    backgroundColor: hexWithAlpha(accent, 0.12),
+                    borderColor: hexWithAlpha(accent, 0.28),
+                  }}
+                  className="flex-row items-start gap-3 rounded-[22px] border p-3.5"
+                >
+                  <Ionicons name="information-circle" size={20} color={accent} />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[13.5px] font-semibold text-foreground">
+                      {pinned.title}
+                    </Text>
+                    {pinned.body ? (
+                      <Text className="mt-0.5 text-[12.5px] leading-[18px] text-muted">
+                        {pinned.body}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
+
+              {!ratedThisMonth ? (
+                <Widget
+                  title="¿Cómo te fue este mes?"
+                  description="Toca una estrella para valorar al equipo"
+                >
+                  <View className="flex-row items-center justify-between px-2 py-1">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <Pressable
+                        key={n}
+                        onPress={() => openOverlay({ type: "valorar", preset: n })}
+                        className="h-11 w-11 items-center justify-center rounded-full bg-surface-secondary active:scale-90"
+                      >
+                        <Ionicons name="star-outline" size={22} color="#ffca28" />
+                      </Pressable>
+                    ))}
+                  </View>
+                </Widget>
+              ) : null}
+
+              <Widget title="Tu resumen">
+                <KpiGrid
+                  items={[
+                    {
+                      label: "Hoy",
+                      value: `${doneToday.length}/${workToday.length}`,
+                      sub: minsToday ? formatMinutes(minsToday) : "Tareas del día",
+                      tone:
+                        doneToday.length > 0 && doneToday.length === workToday.length
+                          ? "success"
+                          : "default",
+                      onPress: () => router.push("/(tabs)/cronologia"),
+                    },
+                    {
+                      label: "Por aprobar",
+                      value: toReview.length,
+                      sub: toReview.length ? "Esperan tu visto bueno" : "Todo aprobado",
+                      tone: toReview.length ? "accent" : "default",
+                      onPress: () => router.push("/(tabs)/marketing"),
+                    },
+                    {
+                      label: "Te pedimos",
+                      value: asks.length,
+                      sub: asks.length ? "Pendientes de entrega" : "Nada pendiente",
+                      tone: asks.length ? "warning" : "default",
+                      onPress: () => router.push("/(tabs)/peticiones"),
+                    },
+                    {
+                      label: "Documentos",
+                      value: openDocs.length,
+                      sub: openDocs.length ? "Esperan algo de ti" : "Todo al día",
+                      tone: openDocs.length ? "warning" : "default",
+                      onPress: () => router.push("/(tabs)/recursos"),
+                    },
+                  ]}
+                />
+              </Widget>
+
+              <Widget
+                title="Hoy en tu proyecto"
+                description={
+                  doneToday.length
+                    ? `${doneToday.length} hechas${minsToday ? ` · ${formatMinutes(minsToday)}` : ""}`
+                    : "Actividad en vivo del estudio"
+                }
+                action={
+                  <Pressable
+                    onPress={() => router.push("/(tabs)/cronologia")}
+                    className="flex-row items-center gap-1"
+                  >
+                    <Text className="text-[12px] font-semibold text-accent">Reportes</Text>
+                    <Ionicons name="arrow-forward" size={13} color={accent} />
+                  </Pressable>
+                }
+              >
+                <View className="gap-3.5">
+                  <View className="flex-row items-center gap-4">
+                    <ProgressRing percent={pctToday} />
+                    <View className="min-w-0 flex-1">
+                      <Text className="text-[26px] font-bold tracking-tight text-foreground">
+                        {doneToday.length}
+                        <Text className="text-muted">/{workToday.length}</Text>
+                      </Text>
+                      <Text className="text-[12px] text-muted">
+                        {doneToday.length
+                          ? `tareas completadas${minsToday ? ` · ${formatMinutes(minsToday)}` : ""}`
+                          : "Todavía no hay tareas hechas hoy"}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {doingToday.map((w) => (
+                    <View
+                      key={w.id}
+                      className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                    >
+                      <Ionicons name="flash" size={16} color="#ff9800" />
+                      <Text className="flex-1 text-[13.5px] font-medium text-foreground" numberOfLines={1}>
+                        {w.title}
+                      </Text>
+                      <Tone label="Ahora" tone="warning" />
+                    </View>
+                  ))}
+
+                  {doneToday.length > 0 ? (
+                    <View className="gap-2">
+                      {doneToday.slice(0, 4).map((w) => (
+                        <View key={w.id} className="flex-row items-center gap-2.5">
+                          <Ionicons name="checkmark-circle" size={17} color="#34c759" />
+                          <Text className="flex-1 text-[13.5px] text-foreground" numberOfLines={1}>
+                            {w.title}
+                          </Text>
+                          {w.minutes ? (
+                            <Text className="text-[11.5px] text-muted">
+                              {formatMinutes(w.minutes)}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              </Widget>
+
+              <Widget
+                title="Tablón"
+                description="Avisos para tu equipo y para el estudio"
+                flush={board.length > 0}
+                action={
+                  <PillButton
+                    label="Publicar"
+                    icon="add"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => openOverlay({ type: "crear", kind: "post" })}
+                  />
+                }
+              >
+                {board.length === 0 ? (
+                  <Text className="text-[13px] text-muted">
+                    Comparte un aviso con tu equipo y con el estudio.
+                  </Text>
+                ) : (
+                  <View className="gap-1">
+                    {board.map((p) => {
+                      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+                      return (
+                        <Pressable
+                          key={p.id}
+                          onPress={() =>
+                            openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title })
+                          }
+                          className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                        >
+                          <Bubble icon="megaphone-outline" color={meta.color} size={38} />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {p.title}
+                            </Text>
+                            <Text className="text-[11.5px] text-muted">
+                              {p.origin === "client" ? p.author || "Tu equipo" : "Schwarck"} ·{" "}
+                              {formatAgo(p.occurred_at)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+              </Widget>
+
+              {toReview.length > 0 ? (
+                <Widget
+                  title="Para aprobar"
+                  description={`${toReview.length} ${toReview.length === 1 ? "publicación espera" : "publicaciones esperan"} tu visto bueno`}
+                  flush
+                >
+                  <View className="gap-1">
+                    {toReview.map((c) => (
+                      <Pressable
+                        key={c.id}
+                        onPress={() => openOverlay({ type: "pieza", id: c.id })}
+                        className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                      >
+                        <Bubble
+                          icon="sparkles-outline"
+                          color={CHANNEL_META[c.channel || ""]?.color || "#00b8d4"}
+                          size={38}
+                        />
+                        <View className="min-w-0 flex-1">
+                          <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                            {c.title}
+                          </Text>
+                          <Text className="text-[11.5px] text-muted">
+                            {formatShortDate(c.date)} {c.time ? `· ${c.time.slice(0, 5)}` : ""}
+                          </Text>
+                        </View>
+                        <Tone label="Revisar" tone="accent" />
+                      </Pressable>
+                    ))}
+                  </View>
+                </Widget>
+              ) : null}
+
+              {asks.length > 0 ? (
+                <Widget
+                  title="Te pedimos"
+                  description={`${asks.length} ${asks.length === 1 ? "petición pendiente" : "peticiones pendientes"}`}
+                  flush
+                  action={
+                    <Pressable
+                      onPress={() => router.push("/(tabs)/peticiones")}
+                      className="flex-row items-center gap-1"
+                    >
+                      <Text className="text-[12px] font-semibold text-accent">Todas</Text>
+                      <Ionicons name="arrow-forward" size={13} color={accent} />
+                    </Pressable>
+                  }
+                >
+                  <View className="gap-1">
+                    {asks.slice(0, 3).map((t) => {
+                      const d = dueInfo(t.due_date);
+                      return (
+                        <Pressable
+                          key={t.id}
+                          onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
+                          className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                        >
+                          <Bubble
+                            icon="file-tray-outline"
+                            color={t.priority === "high" ? "#ff3b30" : "#ff9800"}
+                            size={38}
+                          />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {t.title}
+                            </Text>
+                            <Text
+                              className={`text-[11.5px] ${
+                                d.tone === "late" ? "text-danger" : "text-muted"
+                              }`}
+                            >
+                              {d.text}
+                            </Text>
+                          </View>
+                          <Tone label="Entregar" tone={t.priority === "high" ? "danger" : "warning"} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </Widget>
+              ) : null}
+
+              {openDocs.length > 0 ? (
+                <Widget title="Facturas y documentos" description="Esperan algo de ti" flush>
+                  <View className="gap-1">
+                    {openDocs.map((d) => {
+                      const meta = DOC_TYPE_META[d.type] || DOC_TYPE_META.invoice;
+                      const st = DOC_STATUS_META[d.status || "open"] || DOC_STATUS_META.open;
+                      return (
+                        <Pressable
+                          key={d.id}
+                          onPress={() =>
+                            d.url ? void openResourceUrl(d.url) : router.push("/(tabs)/recursos")
+                          }
+                          className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                        >
+                          <Bubble
+                            icon={d.type === "proposal" ? "paper-plane-outline" : "document-text-outline"}
+                            color={meta.color}
+                            size={38}
+                          />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {d.title || `${meta.label} ${d.number}`}
+                            </Text>
+                            <Text className="text-[11.5px] text-muted">
+                              {formatMoney(Math.max(0, (d.total || 0) - (d.paid || 0)), d.currency || "USD")}
+                            </Text>
+                          </View>
+                          <Tone label={st.label} tone={st.tone} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </Widget>
+              ) : null}
+
+              {nextMeeting ? (
+                <Widget
+                  title="Próxima reunión"
+                  description={formatDateTime(nextMeeting.starts_at)}
+                  action={
+                    <Pressable onPress={() => openOverlay({ type: "reuniones" })}>
+                      <Text className="text-[12px] font-semibold text-accent">Todas</Text>
+                    </Pressable>
+                  }
+                >
+                  <View className="gap-3">
+                    <View>
+                      <Text className="text-[14px] font-semibold text-foreground">
+                        {nextMeeting.topic}
+                      </Text>
+                      {nextMeeting.notes ? (
+                        <Text className="mt-1 text-[12.5px] leading-5 text-muted">
+                          {nextMeeting.notes}
                         </Text>
-                      </View>
-                      <Text className="text-sm font-semibold text-foreground">{post.title}</Text>
-                      {post.body ? (
-                        <Text className="text-xs leading-5 text-muted">{post.body}</Text>
                       ) : null}
                     </View>
-                  );
-                })}
-              </View>
-            </Widget>
-          ) : null}
+                    {nextMeeting.link ? (
+                      <PillButton
+                        label="Abrir videollamada"
+                        icon="videocam-outline"
+                        size="sm"
+                        variant="secondary"
+                        onPress={() => void openResourceUrl(nextMeeting.link)}
+                      />
+                    ) : null}
+                  </View>
+                </Widget>
+              ) : null}
+
+              {project ? (
+                <Widget
+                  title={project.name}
+                  description={`${stagesDone} de ${(project.stages ?? []).length} etapas`}
+                  action={
+                    <Pressable
+                      onPress={() => openOverlay({ type: "proyecto" })}
+                      className="flex-row items-center gap-1"
+                    >
+                      <Text className="text-[12px] font-semibold text-accent">Ver</Text>
+                      <Ionicons name="arrow-forward" size={13} color={accent} />
+                    </Pressable>
+                  }
+                >
+                  <View className="gap-3">
+                    <View className="gap-1.5">
+                      <View className="flex-row justify-between">
+                        <Text className="text-[12.5px] text-foreground">Tareas hechas</Text>
+                        <Text className="text-[12.5px] font-semibold text-muted">
+                          {project.tasks_done ?? 0}/{project.tasks_total ?? 0}
+                        </Text>
+                      </View>
+                      <View className="h-2 overflow-hidden rounded-full bg-default">
+                        <View
+                          style={{
+                            width: `${
+                              project.tasks_total
+                                ? Math.min(
+                                    100,
+                                    Math.round(
+                                      ((project.tasks_done || 0) / project.tasks_total) * 100,
+                                    ),
+                                  )
+                                : 0
+                            }%`,
+                          }}
+                          className="h-full rounded-full bg-accent"
+                        />
+                      </View>
+                    </View>
+                    <View className="flex-row flex-wrap gap-1.5">
+                      {(project.stages ?? []).map((s) => (
+                        <Tone
+                          key={s.name}
+                          label={s.name}
+                          tone={s.done ? "success" : "default"}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                </Widget>
+              ) : null}
+
+              {upcoming.length > 0 ? (
+                <Widget
+                  title="Próximo en el calendario"
+                  flush
+                  action={
+                    <Pressable
+                      onPress={() => router.push("/(tabs)/marketing")}
+                      className="flex-row items-center gap-1"
+                    >
+                      <Text className="text-[12px] font-semibold text-accent">Calendario</Text>
+                      <Ionicons name="arrow-forward" size={13} color={accent} />
+                    </Pressable>
+                  }
+                >
+                  <View className="gap-1">
+                    {upcoming.map((c) => {
+                      const st = CONTENT_STATUS_META[c.status] || {
+                        label: c.status,
+                        tone: "default" as const,
+                      };
+                      const dayNum = c.date ? Number(c.date.slice(8, 10)) : "—";
+                      return (
+                        <Pressable
+                          key={c.id}
+                          onPress={() => openOverlay({ type: "pieza", id: c.id })}
+                          className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                        >
+                          <View className="w-10 items-center rounded-xl bg-surface-secondary py-1">
+                            <Text className="text-[9.5px] font-semibold uppercase text-muted">
+                              {formatMonthShort(c.date)}
+                            </Text>
+                            <Text className="text-[16px] font-bold text-foreground">{dayNum}</Text>
+                          </View>
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {c.title}
+                            </Text>
+                            <Text className="text-[11.5px] text-muted">
+                              {(c.time || "").slice(0, 5)}
+                            </Text>
+                          </View>
+                          <Tone label={st.label} tone={st.tone} />
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </Widget>
+              ) : null}
+
+              {latestPosts.length > 0 ? (
+                <Widget
+                  title="Lo último"
+                  flush
+                  action={
+                    <Pressable
+                      onPress={() => router.push("/(tabs)/cronologia")}
+                      className="flex-row items-center gap-1"
+                    >
+                      <Text className="text-[12px] font-semibold text-accent">Cronología</Text>
+                      <Ionicons name="arrow-forward" size={13} color={accent} />
+                    </Pressable>
+                  }
+                >
+                  <View className="gap-1">
+                    {latestPosts.map((p) => {
+                      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+                      return (
+                        <Pressable
+                          key={p.id}
+                          onPress={() =>
+                            openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title })
+                          }
+                          className="flex-row items-start gap-3 rounded-2xl px-2 py-2.5 active:bg-surface-secondary"
+                        >
+                          <Bubble icon="megaphone-outline" color={meta.color} size={38} />
+                          <View className="min-w-0 flex-1">
+                            <Text className="text-[11px] text-muted">{meta.label}</Text>
+                            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                              {p.title}
+                            </Text>
+                            {p.body ? (
+                              <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={2}>
+                                {p.body}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text className="text-[11px] text-muted">{formatAgo(p.occurred_at)}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </Widget>
+              ) : null}
+            </>
+          )}
         </ScrollView>
       )}
     </View>

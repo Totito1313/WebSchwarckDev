@@ -5,7 +5,7 @@
 // · /assets/* (con huella en el nombre) y los iconos: de la caché, para siempre.
 // · /api/ nunca se guarda: los datos y la sesión los lleva el Worker.
 
-const VERSION = 'negocio-v2';
+const VERSION = 'negocio-v3';
 const SHELL = ['/admin/negocio/', '/admin/negocio/manifest.webmanifest', '/cliente/icon-192.png', '/favicon.svg'];
 
 self.addEventListener('install', (event) => {
