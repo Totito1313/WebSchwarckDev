@@ -7,6 +7,11 @@ import { Pressable, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import {
+  ConfirmMeetingHoja,
+  CreateEntityHoja,
+  ReunionesListHoja,
+} from "@/components/PortalCreationDrawers";
+import {
   Bubble,
   EmptyCard,
   FieldBox,
@@ -32,7 +37,6 @@ import {
   foldText,
   formatAgo,
   formatCompact,
-  formatDateTime,
   formatMinutes,
   formatMoney,
   formatMonthFull,
@@ -45,7 +49,6 @@ import {
   STUDIO_WIDGET_CATALOG,
 } from "@/lib/home-catalog";
 import { usePortal } from "@/lib/portal-store";
-import type { PortalLead } from "@/lib/types";
 
 function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const { data, studio, closeOverlay, verdictContent, addComment, openResourceUrl } = usePortal();
@@ -827,7 +830,7 @@ function RevisarHoja(): JSX.Element {
           {reqMeetings.map((m) => (
             <Pressable
               key={m.id}
-              onPress={() => openOverlay({ type: "reuniones" })}
+              onPress={() => openOverlay({ type: "confirmar-reunion", id: m.id })}
               className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
             >
               <Bubble icon="calendar-outline" color="#387aff" size={36} />
@@ -835,7 +838,7 @@ function RevisarHoja(): JSX.Element {
                 <Text className="text-[12px] font-semibold text-foreground">Pide reunión</Text>
                 <Text className="mt-0.5 text-[12px] text-muted">{m.topic}</Text>
               </View>
-              <Tone label="Ver" tone="blue" />
+              <Tone label="Confirmar" tone="blue" />
             </Pressable>
           ))}
         </View>
@@ -926,325 +929,6 @@ function HiloHoja({
           ))}
         </View>
       )}
-    </Hoja>
-  );
-}
-
-function CreateFormHoja({
-  kind,
-  lead,
-  date,
-}: {
-  kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
-  lead?: PortalLead | null;
-  date?: string;
-}): JSX.Element {
-  const {
-    closeOverlay,
-    createPost,
-    createWork,
-    createContent,
-    createTask,
-    createResource,
-    saveLead,
-    removeLead,
-    createMeeting,
-  } = usePortal();
-  const { toast } = useToast();
-
-  const [title, setTitle] = useState(lead?.name || "");
-  const [body, setBody] = useState(lead?.notes || "");
-  const [extra1, setExtra1] = useState(lead?.contact || date || todayIso());
-  const [extra2, setExtra2] = useState(lead?.value ? String(lead.value) : "");
-  const [choice, setChoice] = useState<string>(
-    kind === "post"
-      ? "announcement"
-      : kind === "content"
-        ? "instagram"
-        : kind === "task"
-          ? "normal"
-          : kind === "resource"
-            ? "link"
-            : kind === "lead"
-              ? lead?.stage || "nuevo"
-              : kind === "meeting"
-                ? "video"
-                : "done",
-  );
-  const [busy, setBusy] = useState(false);
-
-  const titles: Record<string, string> = {
-    post: "Publicar anuncio o avance",
-    work: "Añadir trabajo de hoy",
-    report: "Añadir tarea al reporte",
-    content: "Nueva publicación",
-    task: "Nueva petición al cliente",
-    resource: "Añadir recurso",
-    lead: lead ? "Editar lead" : "Nuevo lead",
-    meeting: "Solicitar / agendar reunión",
-  };
-
-  async function save(): Promise<void> {
-    if (!title.trim()) {
-      toast.show({ label: "Completa el campo principal primero.", variant: "warning" });
-      return;
-    }
-    setBusy(true);
-    try {
-      if (kind === "post") {
-        await createPost({ title, body, kind: choice });
-      } else if (kind === "work" || kind === "report") {
-        await createWork({
-          title,
-          category: body || "Estudio",
-          minutes: Number(extra2) || 30,
-          status: choice,
-        });
-      } else if (kind === "content") {
-        await createContent({
-          title,
-          date: extra1 || todayIso(),
-          channel: choice,
-          caption: body,
-        });
-      } else if (kind === "task") {
-        await createTask({
-          title,
-          description: body,
-          due_date: extra1,
-          priority: choice,
-        });
-      } else if (kind === "resource") {
-        await createResource({
-          title,
-          kind: choice,
-          category: extra2 || "General",
-          url: extra1,
-          description: body,
-        });
-      } else if (kind === "lead") {
-        await saveLead({
-          id: lead?.id,
-          name: title,
-          contact: extra1,
-          value: Number(extra2) || undefined,
-          stage: choice,
-          notes: body,
-        });
-      } else if (kind === "meeting") {
-        await createMeeting({ topic: title, mode: choice, notes: body });
-      }
-      toast.show({ label: "Guardado correctamente", variant: "success" });
-      closeOverlay();
-    } catch (e) {
-      toast.show({
-        label: e instanceof Error ? e.message : "No se pudo guardar",
-        variant: "danger",
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      title={titles[kind]}
-      footer={
-        <>
-          {kind === "lead" && lead?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={async () => {
-                setBusy(true);
-                try {
-                  await removeLead(lead.id);
-                  toast.show({ label: "Lead eliminado", variant: "default" });
-                  closeOverlay();
-                } catch (e) {
-                  toast.show({
-                    label: e instanceof Error ? e.message : "No se pudo borrar",
-                    variant: "danger",
-                  });
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : "Guardar"}
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FieldBox
-        label={kind === "lead" ? "Nombre del contacto" : kind === "meeting" ? "Tema" : "Título"}
-        value={title}
-        onChangeText={setTitle}
-        placeholder={
-          kind === "lead"
-            ? "Ej. María Gómez"
-            : kind === "meeting"
-              ? "Ej. Revisión de campaña"
-              : "Escribe un título claro…"
-        }
-      />
-
-      {kind === "post" ? (
-        <Segment
-          items={[
-            { id: "announcement", label: "Aviso" },
-            { id: "delivery", label: "Entrega" },
-            { id: "milestone", label: "Hito" },
-          ]}
-          value={choice}
-          onChange={setChoice}
-        />
-      ) : null}
-
-      {kind === "work" || kind === "report" ? (
-        <>
-          <Segment
-            items={[
-              { id: "done", label: "Hecha" },
-              { id: "doing", label: "En curso" },
-              { id: "planned", label: "Plan" },
-            ]}
-            value={choice}
-            onChange={setChoice}
-          />
-          <FieldBox
-            label="Minutos invertidos"
-            value={extra2}
-            onChangeText={setExtra2}
-            placeholder="45"
-            keyboardType="numeric"
-          />
-        </>
-      ) : null}
-
-      {kind === "content" ? (
-        <>
-          <Segment
-            items={[
-              { id: "instagram", label: "Instagram" },
-              { id: "tiktok", label: "TikTok" },
-              { id: "facebook", label: "Facebook" },
-            ]}
-            value={choice}
-            onChange={setChoice}
-          />
-          <FieldBox
-            label="Fecha (AAAA-MM-DD)"
-            value={extra1}
-            onChangeText={setExtra1}
-            placeholder="2026-11-30"
-          />
-        </>
-      ) : null}
-
-      {kind === "task" ? (
-        <>
-          <Segment
-            items={[
-              { id: "normal", label: "Normal" },
-              { id: "high", label: "Urgente" },
-            ]}
-            value={choice}
-            onChange={setChoice}
-          />
-          <FieldBox
-            label="Fecha límite (AAAA-MM-DD)"
-            value={extra1}
-            onChangeText={setExtra1}
-            placeholder="2026-12-05"
-          />
-        </>
-      ) : null}
-
-      {kind === "resource" ? (
-        <>
-          <Segment
-            items={[
-              { id: "link", label: "Enlace" },
-              { id: "doc", label: "Doc" },
-              { id: "video", label: "Vídeo" },
-              { id: "image", label: "Fotos" },
-            ]}
-            value={choice}
-            onChange={setChoice}
-          />
-          <FieldBox
-            label="URL del recurso"
-            value={extra1}
-            onChangeText={setExtra1}
-            placeholder="https://…"
-            autoCapitalize="none"
-          />
-          <FieldBox
-            label="Categoría"
-            value={extra2}
-            onChangeText={setExtra2}
-            placeholder="Diseño, Marca, Guías…"
-          />
-        </>
-      ) : null}
-
-      {kind === "lead" ? (
-        <>
-          <View className="flex-row flex-wrap gap-1.5">
-            {Object.entries(LEAD_STAGE_META).map(([k, meta]) => (
-              <TagPill key={k} label={meta.label} active={choice === k} onPress={() => setChoice(k)} />
-            ))}
-          </View>
-          <FieldBox
-            label="Teléfono o correo"
-            value={extra1}
-            onChangeText={setExtra1}
-            placeholder="+58 412…"
-          />
-          <FieldBox
-            label="Valor estimado (USD)"
-            value={extra2}
-            onChangeText={setExtra2}
-            placeholder="150"
-            keyboardType="numeric"
-          />
-        </>
-      ) : null}
-
-      {kind === "meeting" ? (
-        <Segment
-          items={[
-            { id: "video", label: "Videollamada" },
-            { id: "in_person", label: "Presencial" },
-            { id: "call", label: "Llamada" },
-          ]}
-          value={choice}
-          onChange={setChoice}
-        />
-      ) : null}
-
-      <FieldBox
-        label={
-          kind === "work" || kind === "report"
-            ? "Categoría"
-            : kind === "content"
-              ? "Texto / Copy"
-              : "Detalles / Notas"
-        }
-        value={body}
-        onChangeText={setBody}
-        placeholder="Añade contexto o detalles…"
-        multiline={kind !== "work" && kind !== "report"}
-      />
     </Hoja>
   );
 }
@@ -1570,7 +1254,7 @@ function PersonalizarInicioHoja(): JSX.Element {
               <ScalePressable
                 disabled={idx === 0}
                 onPress={() => moveWidget(idx, -1)}
-                scaleTo={0.86}
+                scaleTo={0.95}
                 className={`h-8 w-8 items-center justify-center rounded-full bg-surface ${
                   idx === 0 ? "opacity-30" : ""
                 }`}
@@ -1580,7 +1264,7 @@ function PersonalizarInicioHoja(): JSX.Element {
               <ScalePressable
                 disabled={idx === activeDefs.length - 1}
                 onPress={() => moveWidget(idx, 1)}
-                scaleTo={0.86}
+                scaleTo={0.95}
                 className={`h-8 w-8 items-center justify-center rounded-full bg-surface ${
                   idx === activeDefs.length - 1 ? "opacity-30" : ""
                 }`}
@@ -1589,7 +1273,7 @@ function PersonalizarInicioHoja(): JSX.Element {
               </ScalePressable>
               <ScalePressable
                 onPress={() => removeWidget(w.id)}
-                scaleTo={0.86}
+                scaleTo={0.95}
                 className="h-8 w-8 items-center justify-center rounded-full bg-danger/15"
               >
                 <Ionicons name="close" size={15} color="#ff3b30" />
@@ -1643,7 +1327,6 @@ export function PortalOverlays(): JSX.Element | null {
     selectPortal,
     setThemePref,
     signOut,
-    openResourceUrl,
   } = usePortal();
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
@@ -1660,14 +1343,19 @@ export function PortalOverlays(): JSX.Element | null {
   }
   if (overlay.type === "crear") {
     return (
-      <CreateFormHoja
-        key={`${overlay.kind}-${overlay.lead?.id || overlay.date || "new"}`}
+      <CreateEntityHoja
+        key={`${overlay.kind}-${overlay.lead?.id || overlay.meeting?.id || overlay.date || "new"}`}
         kind={overlay.kind}
         lead={overlay.lead}
+        meeting={overlay.meeting}
         date={overlay.date}
       />
     );
   }
+  if (overlay.type === "confirmar-reunion") {
+    return <ConfirmMeetingHoja key={overlay.id} meetingId={overlay.id} />;
+  }
+  if (overlay.type === "reuniones") return <ReunionesListHoja />;
   if (overlay.type === "valorar") return <ValorarHoja preset={overlay.preset} />;
   if (overlay.type === "documento") return <DocumentoHoja id={overlay.id} />;
   if (overlay.type === "personalizar-inicio") return <PersonalizarInicioHoja />;
@@ -1804,13 +1492,14 @@ export function PortalOverlays(): JSX.Element | null {
       icon: IoniconName;
       color: string;
     }[] = [
-      { kind: "report", label: "Reporte / Trabajo", sub: "Añadir tarea de hoy", icon: "checkmark-done-outline", color: "#34c759" },
-      { kind: "post", label: "Anuncio o avance", sub: "En la cronología con aviso", icon: "megaphone-outline", color: "#ff9800" },
-      { kind: "content", label: "Publicación", sub: "Añadir al calendario", icon: "calendar-outline", color: "#00b8d4" },
-      { kind: "task", label: "Petición", sub: "Pedir algo al cliente", icon: "file-tray-outline", color: "#ff3b30" },
-      { kind: "resource", label: "Recurso", sub: "Enlace, doc o guía", icon: "folder-outline", color: "#387aff" },
-      { kind: "lead", label: "Lead", sub: "Registrar interesado", icon: "people-outline", color: "#9c27b0" },
-      { kind: "meeting", label: "Reunión", sub: "Agendar llamada", icon: "videocam-outline", color: "#387aff" },
+      { kind: "report", label: "Reporte del día", sub: "Varias líneas + bloqueos y notas", icon: "clipboard-outline", color: "#34c759" },
+      { kind: "work", label: "Trabajo puntual", sub: "Tarea con categoría, tiempo y enlace", icon: "checkmark-done-outline", color: "#22c9a6" },
+      { kind: "post", label: "Anuncio o avance", sub: "En cronología, con fecha y fijado", icon: "megaphone-outline", color: "#ff9800" },
+      { kind: "content", label: "Publicación", sub: "Ficha completa en el calendario", icon: "calendar-outline", color: "#00b8d4" },
+      { kind: "task", label: "Petición", sub: "Pedir archivo, enlace o aprobación", icon: "file-tray-outline", color: "#ff3b30" },
+      { kind: "resource", label: "Recurso", sub: "Enlace, doc, vídeo o guía", icon: "folder-outline", color: "#387aff" },
+      { kind: "lead", label: "Lead", sub: "Contacto, origen, etapa y valor", icon: "people-outline", color: "#9c27b0" },
+      { kind: "meeting", label: "Reunión", sub: "Agendar fecha, hora y enlace", icon: "videocam-outline", color: "#387aff" },
     ];
     return (
       <Hoja
@@ -1885,74 +1574,6 @@ export function PortalOverlays(): JSX.Element | null {
               </View>
             ) : null}
           </>
-        )}
-      </Hoja>
-    );
-  }
-
-  if (overlay.type === "reuniones") {
-    const meetings = data?.meetings ?? [];
-    return (
-      <Hoja
-        open
-        onClose={closeOverlay}
-        title="Reuniones"
-        subtitle="Próximas sesiones y solicitudes"
-        footer={
-          <PillButton
-            label="Pedir reunión"
-            icon="add"
-            onPress={() => openOverlay({ type: "crear", kind: "meeting" })}
-          />
-        }
-      >
-        {meetings.length === 0 ? (
-          <EmptyCard
-            icon="calendar-outline"
-            title="Sin reuniones programadas"
-            description="Pulsa Pedir reunión para proponer un tema y horario."
-          />
-        ) : (
-          <View className="gap-2.5">
-            {meetings.map((m) => (
-              <View key={m.id} className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
-                <View className="flex-row items-start justify-between gap-2">
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-[14px] font-semibold text-foreground">{m.topic}</Text>
-                    <Text className="mt-0.5 text-[12px] text-muted">
-                      {m.starts_at ? formatDateTime(m.starts_at) : "Horario por confirmar"}
-                    </Text>
-                  </View>
-                  <Tone
-                    label={
-                      m.status === "confirmed"
-                        ? "Confirmada"
-                        : m.status === "requested"
-                          ? "Solicitada"
-                          : "Hecha"
-                    }
-                    tone={
-                      m.status === "confirmed"
-                        ? "success"
-                        : m.status === "requested"
-                          ? "warning"
-                          : "default"
-                    }
-                  />
-                </View>
-                {m.notes ? <Text className="text-[12.5px] text-muted">{m.notes}</Text> : null}
-                {m.link ? (
-                  <PillButton
-                    label="Unirse a la reunión"
-                    icon="videocam-outline"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => void openResourceUrl(m.link)}
-                  />
-                ) : null}
-              </View>
-            ))}
-          </View>
         )}
       </Hoja>
     );

@@ -18,7 +18,7 @@
       "package": "com.schwarckdev.portal",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#000000"
+        "backgroundColor": "#050a0e"
       },
       "predictiveBackGestureEnabled": true
     },
@@ -30,9 +30,9 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#000000",
+          "backgroundColor": "#050a0e",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#050a0e"
           }
         }
       ],

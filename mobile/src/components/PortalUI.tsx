@@ -8,6 +8,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Switch,
   Text,
   TextInput,
   View,
@@ -22,21 +23,21 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
 
-import { contrastText, formatCompact } from "@/lib/format";
+import { addDaysIso, contrastText, formatCompact, formatWeekDay, todayIso } from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
 export type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
-export const SPRING_SNAPPY = { damping: 20, stiffness: 320, mass: 0.7 };
-export const SPRING_SHEET = { damping: 24, stiffness: 280, mass: 0.85 };
+export const TIMING_FAST = { duration: 140, easing: Easing.out(Easing.cubic) };
+export const TIMING_SMOOTH = { duration: 210, easing: Easing.out(Easing.cubic) };
+export const TIMING_SHEET = { duration: 240, easing: Easing.out(Easing.cubic) };
 
 export function hexWithAlpha(hex: string, alpha: number): string {
   const clean = hex.replace("#", "").trim();
@@ -84,12 +85,12 @@ function extractOuterLayoutStyle(cls: string): { outer?: ViewStyle; overrideFlex
   };
 }
 
-/** Pressable con micro-animación de resorte (Reanimated en hilo UI). */
+/** Pressable con micro-animación suave sin rebote (Reanimated en hilo UI). */
 export function ScalePressable({
   children,
   onPress,
   disabled = false,
-  scaleTo = 0.96,
+  scaleTo = 0.97,
   className = "",
   style,
   accessibilityLabel,
@@ -115,10 +116,10 @@ export function ScalePressable({
       accessibilityLabel={accessibilityLabel}
       style={outer}
       onPressIn={() => {
-        if (!disabled) scale.set(withSpring(scaleTo, SPRING_SNAPPY));
+        if (!disabled) scale.set(withTiming(scaleTo, { duration: 95, easing: Easing.out(Easing.quad) }));
       }}
       onPressOut={() => {
-        scale.set(withSpring(1, SPRING_SNAPPY));
+        scale.set(withTiming(1, TIMING_FAST));
       }}
     >
       <Animated.View
@@ -183,7 +184,7 @@ export function Widget({
 }): JSX.Element {
   return (
     <Animated.View
-      layout={LinearTransition.springify().damping(22).stiffness(220)}
+      layout={LinearTransition.duration(200).easing(Easing.out(Easing.cubic))}
       className={`rounded-[26px] border border-border bg-surface-secondary p-1.5 ${className}`}
     >
       {title || action ? (
@@ -357,8 +358,8 @@ export function Segment({
       indW.value = activeLayout.width;
       ready.value = 1;
     } else {
-      indX.value = withSpring(activeLayout.x, SPRING_SNAPPY);
-      indW.value = withSpring(activeLayout.width, SPRING_SNAPPY);
+      indX.value = withTiming(activeLayout.x, TIMING_SMOOTH);
+      indW.value = withTiming(activeLayout.width, TIMING_SMOOTH);
     }
   }, [activeLayout, indX, indW, ready]);
 
@@ -445,7 +446,7 @@ export function PrioritySlider({
   const maxIdx = Math.max(1, options.length - 1);
 
   useEffect(() => {
-    progress.value = withSpring(value / maxIdx, SPRING_SNAPPY);
+    progress.value = withTiming(value / maxIdx, TIMING_FAST);
   }, [value, maxIdx, progress]);
 
   const fillStyle = useAnimatedStyle(() => ({
@@ -548,7 +549,7 @@ export function CollapsibleSection({
 
   return (
     <Animated.View
-      layout={LinearTransition.springify().damping(22).stiffness(240)}
+      layout={LinearTransition.duration(200).easing(Easing.out(Easing.cubic))}
       className="rounded-[22px] border border-border bg-surface p-3.5"
     >
       <Pressable
@@ -573,7 +574,7 @@ export function CollapsibleSection({
   );
 }
 
-/** Píldora de categoría/filtro con animación de resorte. */
+/** Píldora de categoría/filtro con transición suave sin rebote. */
 export function TagPill({
   label,
   active,
@@ -587,7 +588,7 @@ export function TagPill({
   return (
     <ScalePressable
       onPress={onPress}
-      scaleTo={0.94}
+      scaleTo={0.97}
       style={
         active
           ? {
@@ -751,7 +752,7 @@ export function PillButton({
     <ScalePressable
       onPress={onPress}
       disabled={disabled}
-      scaleTo={0.94}
+      scaleTo={0.97}
       className={`flex-row items-center justify-center gap-1.5 rounded-full ${pad} ${bgClass} ${
         disabled ? "opacity-45" : ""
       } ${className}`}
@@ -765,9 +766,10 @@ export function PillButton({
 /** Campo de texto estilo HeroUI Schwarck (rounded-2xl, fondo field-background). */
 export function FieldBox({
   label,
+  hint,
   multiline = false,
   ...props
-}: TextInputProps & { label?: string; multiline?: boolean }): JSX.Element {
+}: TextInputProps & { label?: string; hint?: string; multiline?: boolean }): JSX.Element {
   const placeholder = useThemeColor("muted");
   const fg = useThemeColor("foreground");
   return (
@@ -779,10 +781,227 @@ export function FieldBox({
         placeholderTextColor={placeholder}
         style={[
           { color: fg, textAlignVertical: multiline ? "top" : "center" },
-          multiline ? { minHeight: 92 } : undefined,
+          multiline ? { minHeight: 88 } : undefined,
           props.style,
         ]}
         className="rounded-2xl border border-border bg-field px-3.5 py-2.5 text-[14px]"
+      />
+      {hint ? <Text className="text-[11px] text-muted">{hint}</Text> : null}
+    </View>
+  );
+}
+
+/** Cabecera de sección dentro de un formulario/cajón. */
+export function FormSection({ title }: { title: string }): JSX.Element {
+  return (
+    <View className="pt-1">
+      <Text className="text-[10.5px] font-bold uppercase tracking-[0.9px] text-accent">
+        {title}
+      </Text>
+    </View>
+  );
+}
+
+/** Interruptor limpio estilo HeroUI para opciones booleanas de formularios. */
+export function SwitchRow({
+  label,
+  description,
+  value,
+  onChange,
+}: {
+  label: string;
+  description?: string;
+  value: boolean;
+  onChange: (next: boolean) => void;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const trackOff = useThemeColor("default");
+  return (
+    <Pressable
+      onPress={() => onChange(!value)}
+      className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface-secondary px-3.5 py-2.5"
+    >
+      <View className="min-w-0 flex-1">
+        <Text className="text-[13px] font-semibold text-foreground">{label}</Text>
+        {description ? (
+          <Text className="mt-0.5 text-[11.5px] text-muted">{description}</Text>
+        ) : null}
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: trackOff, true: hexWithAlpha(accent, 0.55) }}
+        thumbColor={value ? accent : "#f4f4f5"}
+      />
+    </Pressable>
+  );
+}
+
+/** Grupo de chips seleccionables (simple o múltiple, con punto de color e icono). */
+export function ChipGroup({
+  label,
+  description,
+  options,
+  value,
+  onChange,
+  multiple = false,
+  allowEmpty = false,
+}: {
+  label?: string;
+  description?: string;
+  options: { id: string; label: string; color?: string; icon?: IoniconName }[];
+  value: string | string[];
+  onChange: (next: string | string[]) => void;
+  multiple?: boolean;
+  allowEmpty?: boolean;
+}): JSX.Element {
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
+  const selected = new Set(Array.isArray(value) ? value : value ? [value] : []);
+
+  function toggle(id: string): void {
+    if (multiple) {
+      const next = new Set(selected);
+      if (next.has(id)) {
+        if (next.size > 1 || allowEmpty) next.delete(id);
+      } else {
+        next.add(id);
+      }
+      onChange([...next]);
+    } else {
+      if (selected.has(id) && allowEmpty) onChange("");
+      else onChange(id);
+    }
+  }
+
+  return (
+    <View className="gap-1.5">
+      {label ? <Text className="text-[12px] font-semibold text-foreground">{label}</Text> : null}
+      <View className="flex-row flex-wrap gap-1.5">
+        {options.map((opt) => {
+          const active = selected.has(opt.id);
+          const col = opt.color || accent;
+          return (
+            <ScalePressable
+              key={opt.id}
+              onPress={() => toggle(opt.id)}
+              scaleTo={0.97}
+              style={
+                active
+                  ? {
+                      backgroundColor: hexWithAlpha(col, 0.16),
+                      borderColor: hexWithAlpha(col, 0.48),
+                    }
+                  : undefined
+              }
+              className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${
+                active ? "" : "border-border bg-surface-secondary"
+              }`}
+            >
+              {opt.color ? (
+                <View style={{ backgroundColor: opt.color }} className="h-2 w-2 rounded-full" />
+              ) : null}
+              {opt.icon ? (
+                <Ionicons name={opt.icon} size={13} color={active ? col : muted} />
+              ) : null}
+              <Text
+                style={active ? { color: col } : undefined}
+                className={`text-[12px] font-semibold ${active ? "" : "text-foreground"}`}
+              >
+                {opt.label}
+              </Text>
+            </ScalePressable>
+          );
+        })}
+      </View>
+      {description ? <Text className="text-[11px] text-muted">{description}</Text> : null}
+    </View>
+  );
+}
+
+/** Selector rápido de fecha con accesos directos + fecha manual AAAA-MM-DD. */
+export function DateQuickPicker({
+  label,
+  value,
+  onChange,
+  presets,
+  allowEmpty = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (iso: string) => void;
+  presets?: { label: string; iso: string }[];
+  allowEmpty?: boolean;
+}): JSX.Element {
+  const today = todayIso();
+  const quick = presets ?? [
+    { label: "Hoy", iso: today },
+    { label: "Mañana", iso: addDaysIso(today, 1) },
+    { label: "+3 días", iso: addDaysIso(today, 3) },
+    { label: "1 semana", iso: addDaysIso(today, 7) },
+  ];
+
+  return (
+    <View className="gap-1.5">
+      <View className="flex-row items-center justify-between">
+        <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+        {value ? (
+          <Text className="text-[11.5px] font-medium text-accent">{formatWeekDay(value)}</Text>
+        ) : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View className="flex-row gap-1.5">
+          {quick.map((p) => (
+            <TagPill
+              key={`${p.label}-${p.iso}`}
+              label={p.label}
+              active={value === p.iso}
+              onPress={() => onChange(p.iso)}
+            />
+          ))}
+          {allowEmpty ? (
+            <TagPill label="Sin fecha" active={!value} onPress={() => onChange("")} />
+          ) : null}
+        </View>
+      </ScrollView>
+      <FieldBox
+        value={value}
+        onChangeText={onChange}
+        placeholder="AAAA-MM-DD"
+        autoCapitalize="none"
+      />
+    </View>
+  );
+}
+
+/** Selector rápido de hora con bloques frecuentes + entrada HH:MM. */
+export function TimeQuickPicker({
+  label,
+  value,
+  onChange,
+  presets = ["09:00", "10:00", "11:00", "12:00", "14:00", "16:00", "18:00", "20:00"],
+}: {
+  label: string;
+  value: string;
+  onChange: (hhmm: string) => void;
+  presets?: string[];
+}): JSX.Element {
+  return (
+    <View className="gap-1.5">
+      <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View className="flex-row gap-1.5">
+          {presets.map((t) => (
+            <TagPill key={t} label={t} active={value === t} onPress={() => onChange(t)} />
+          ))}
+        </View>
+      </ScrollView>
+      <FieldBox
+        value={value}
+        onChangeText={onChange}
+        placeholder="18:00"
+        keyboardType="numbers-and-punctuation"
+        autoCapitalize="none"
       />
     </View>
   );
@@ -1054,14 +1273,14 @@ export function Hoja({
 
   const translateY = useSharedValue(420);
   const backdrop = useSharedValue(0);
-  const scale = useSharedValue(0.96);
+  const scale = useSharedValue(0.985);
   const isClosing = useSharedValue(0);
 
   const dismissAnimated = () => {
     if (isClosing.get() === 1) return;
     isClosing.set(1);
-    backdrop.set(withTiming(0, { duration: 170 }));
-    scale.set(withTiming(0.96, { duration: 170 }));
+    backdrop.set(withTiming(0, { duration: 160 }));
+    scale.set(withTiming(0.985, { duration: 160 }));
     translateY.set(
       withTiming(
         420,
@@ -1078,10 +1297,10 @@ export function Hoja({
       isClosing.set(0);
       translateY.set(420);
       backdrop.set(0);
-      scale.set(0.96);
+      scale.set(0.985);
       backdrop.set(withTiming(1, { duration: 200 }));
-      scale.set(withSpring(1, SPRING_SHEET));
-      translateY.set(withSpring(0, SPRING_SHEET));
+      scale.set(withTiming(1, TIMING_SHEET));
+      translateY.set(withTiming(0, TIMING_SHEET));
     }
   }, [open, translateY, backdrop, scale, isClosing]);
 
@@ -1095,8 +1314,8 @@ export function Hoja({
     .onEnd((e) => {
       if (e.translationY > 85 || e.velocityY > 600) {
         isClosing.set(1);
-        backdrop.set(withTiming(0, { duration: 170 }));
-        scale.set(withTiming(0.96, { duration: 170 }));
+        backdrop.set(withTiming(0, { duration: 160 }));
+        scale.set(withTiming(0.985, { duration: 160 }));
         translateY.set(
           withTiming(
             420,
@@ -1107,7 +1326,7 @@ export function Hoja({
           ),
         );
       } else {
-        translateY.set(withSpring(0, SPRING_SHEET));
+        translateY.set(withTiming(0, TIMING_SMOOTH));
         backdrop.set(withTiming(1, { duration: 160 }));
       }
     });
@@ -1179,7 +1398,7 @@ export function Hoja({
                     </View>
                     <ScalePressable
                       onPress={dismissAnimated}
-                      scaleTo={0.88}
+                      scaleTo={0.95}
                       accessibilityLabel="Cerrar"
                       className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
                     >

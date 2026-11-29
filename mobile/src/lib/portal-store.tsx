@@ -141,23 +141,56 @@ interface PortalContextValue {
   markAllSubmissionsSeen: () => Promise<void>;
   markPortalSeen: () => Promise<void>;
   cycleWorkStatus: (workId: string) => Promise<void>;
-  createPost: (params: { title: string; body?: string; kind?: string }) => Promise<void>;
+  createPost: (params: {
+    title: string;
+    body?: string;
+    kind?: string;
+    link?: string;
+    occurred_at?: string;
+    pinned?: boolean;
+    notify?: boolean;
+  }) => Promise<void>;
   removePost: (postId: string) => Promise<void>;
   createWork: (params: {
     title: string;
     category?: string;
     minutes?: number;
     status?: string;
+    day?: string;
+    description?: string;
+    link?: string;
+    notify?: boolean;
+  }) => Promise<void>;
+  saveReportDay: (params: {
+    day: string;
+    lines: { title: string; status: string; minutes?: number | null }[];
+    author?: string;
+    blockers?: string;
+    notes?: string;
+    notify?: boolean;
   }) => Promise<void>;
   createContent: (params: {
     title: string;
     date: string;
     time?: string;
     channel?: string;
+    channels?: string[];
     format?: string;
     funnel?: string;
+    pillar?: string;
+    campaign?: string;
+    objective?: string;
+    cta?: string;
     caption?: string;
+    hashtags?: string;
+    script?: string;
+    duration?: string;
+    notes?: string;
+    link?: string;
+    refs?: { url: string; label?: string }[];
+    production?: Record<string, unknown>;
     status?: string;
+    notify?: boolean;
   }) => Promise<void>;
   createTask: (params: {
     title: string;
@@ -165,6 +198,7 @@ interface PortalContextValue {
     due_date?: string;
     priority?: string;
     expects?: string;
+    notify?: boolean;
   }) => Promise<void>;
   createResource: (params: {
     title: string;
@@ -172,6 +206,7 @@ interface PortalContextValue {
     category?: string;
     description?: string;
     url?: string;
+    notify?: boolean;
   }) => Promise<void>;
   saveLead: (params: {
     id?: string;
@@ -180,6 +215,7 @@ interface PortalContextValue {
     source?: string;
     stage?: string;
     value?: number;
+    date?: string;
     campaign?: string;
     notes?: string;
   }) => Promise<void>;
@@ -197,10 +233,32 @@ interface PortalContextValue {
     posts?: number;
   }) => Promise<void>;
   createMeeting: (params: {
+    id?: string;
     topic: string;
     mode?: string;
+    duration?: number;
+    starts_at?: string | null;
+    options?: string[];
+    link?: string;
+    place?: string;
     notes?: string;
+    status?: string;
   }) => Promise<void>;
+  updateMeeting: (
+    meetingId: string,
+    patch: {
+      status?: string;
+      starts_at?: string | null;
+      link?: string | null;
+      place?: string | null;
+      studio_note?: string | null;
+      duration?: number;
+      mode?: string;
+      topic?: string;
+      notes?: string | null;
+    },
+  ) => Promise<void>;
+  removeMeeting: (meetingId: string) => Promise<void>;
   saveRating: (params: { score: number; comment?: string }) => Promise<void>;
   openResourceUrl: (url?: string | null, storagePath?: string | null) => Promise<void>;
 }
@@ -971,16 +1029,35 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   );
 
   const createPost = useCallback(
-    async ({ title, body, kind = "announcement" }: { title: string; body?: string; kind?: string }): Promise<void> => {
+    async ({
+      title,
+      body,
+      kind = "announcement",
+      link,
+      occurred_at,
+      pinned = false,
+      notify = true,
+    }: {
+      title: string;
+      body?: string;
+      kind?: string;
+      link?: string;
+      occurred_at?: string;
+      pinned?: boolean;
+      notify?: boolean;
+    }): Promise<void> => {
       if (!data) return;
       const row = {
         client_id: data.client.id,
         kind,
         title: title.trim(),
         body: body?.trim() || null,
+        link: link?.trim() || null,
+        pinned,
+        notify,
         origin: studio ? "studio" : "client",
         author: userName,
-        occurred_at: new Date().toISOString(),
+        occurred_at: occurred_at || new Date().toISOString(),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
@@ -1020,11 +1097,19 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       category,
       minutes,
       status = "done",
+      day,
+      description,
+      link,
+      notify = true,
     }: {
       title: string;
       category?: string;
       minutes?: number;
       status?: string;
+      day?: string;
+      description?: string;
+      link?: string;
+      notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
       const nowIso = new Date().toISOString();
@@ -1032,9 +1117,12 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         client_id: data.client.id,
         title: title.trim(),
         category: category?.trim() || null,
-        minutes: minutes || 0,
+        minutes: minutes || null,
         status,
-        day: todayIso(),
+        day: day?.trim() || todayIso(),
+        description: description?.trim() || null,
+        link: link?.trim() || null,
+        notify,
         done_at: status === "done" ? nowIso : null,
         created_at: nowIso,
       };
@@ -1054,38 +1142,150 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [data, mode, mutateDemo, fetchLiveDataset],
   );
 
+  const saveReportDay = useCallback(
+    async ({
+      day,
+      lines,
+      author,
+      blockers,
+      notes,
+      notify = true,
+    }: {
+      day: string;
+      lines: { title: string; status: string; minutes?: number | null }[];
+      author?: string;
+      blockers?: string;
+      notes?: string;
+      notify?: boolean;
+    }): Promise<void> => {
+      if (!data) return;
+      const nowIso = new Date().toISOString();
+      const targetDay = day?.trim() || todayIso();
+      const workRows = lines
+        .filter((l) => l.title.trim())
+        .map((l) => ({
+          client_id: data.client.id,
+          title: l.title.trim(),
+          status: l.status || "done",
+          minutes: l.minutes || null,
+          day: targetDay,
+          notify,
+          done_at: l.status === "done" ? nowIso : null,
+          created_at: nowIso,
+        }));
+      const hasNotes = Boolean(author?.trim() || blockers?.trim() || notes?.trim());
+      const reportRow = {
+        client_id: data.client.id,
+        day: targetDay,
+        author: author?.trim() || null,
+        blockers: blockers?.trim() || null,
+        notes: notes?.trim() || null,
+        sent_at: new Date().toTimeString().slice(0, 5),
+      };
+
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          work: [
+            ...workRows.map((r, i) => ({ id: `work-${Date.now()}-${i}`, ...r })),
+            ...prev.work,
+          ],
+          reports: hasNotes
+            ? [reportRow, ...prev.reports.filter((r) => r.day !== targetDay)]
+            : prev.reports,
+        }));
+        await hapticSuccess();
+        return;
+      }
+
+      if (workRows.length > 0) {
+        const { error: err } = await supabase.from("portal_work").insert(workRows);
+        if (err) throw new Error(friendlyError(err.message));
+      }
+      if (hasNotes) {
+        const { error: rErr } = await supabase
+          .from("portal_reports")
+          .upsert({ ...reportRow, source: "app" }, { onConflict: "client_id,day" });
+        if (rErr) throw new Error(friendlyError(rErr.message));
+      }
+      await hapticSuccess();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
   const createContent = useCallback(
     async ({
       title,
       date,
       time = "18:00",
       channel = "instagram",
-      format = "Post",
-      funnel = "atraccion",
+      channels,
+      format = "post",
+      funnel,
+      pillar,
+      campaign,
+      objective,
+      cta,
       caption,
+      hashtags,
+      script,
+      duration,
+      notes,
+      link,
+      refs,
+      production,
       status,
+      notify = true,
     }: {
       title: string;
       date: string;
       time?: string;
       channel?: string;
+      channels?: string[];
       format?: string;
       funnel?: string;
+      pillar?: string;
+      campaign?: string;
+      objective?: string;
+      cta?: string;
       caption?: string;
+      hashtags?: string;
+      script?: string;
+      duration?: string;
+      notes?: string;
+      link?: string;
+      refs?: { url: string; label?: string }[];
+      production?: Record<string, unknown>;
       status?: string;
+      notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
+      const chList = channels && channels.length > 0 ? channels : [channel];
       const row = {
         client_id: data.client.id,
         title: title.trim(),
-        date,
-        time,
-        channel,
+        date: date || todayIso(),
+        time: time?.trim() || null,
+        channel: chList[0],
+        channels: chList,
         format,
-        funnel,
+        funnel: funnel?.trim() || null,
+        pillar: pillar?.trim() || null,
+        campaign: campaign?.trim() || null,
+        objective: objective?.trim() || null,
+        cta: cta?.trim() || null,
         caption: caption?.trim() || null,
+        hashtags: hashtags?.trim() || null,
+        script: script?.trim() || null,
+        duration: duration?.trim() || null,
+        notes: notes?.trim() || null,
+        link: link?.trim() || null,
+        refs: refs && refs.length > 0 ? refs : [],
+        production: production && Object.keys(production).length > 0 ? production : {},
         status: status || (studio ? "review" : "idea"),
         origin: studio ? "studio" : "client",
+        notify,
         created_at: new Date().toISOString(),
       };
       if (mode !== "live") {
@@ -1111,12 +1311,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       due_date,
       priority = "normal",
       expects = "file",
+      notify = true,
     }: {
       title: string;
       description?: string;
       due_date?: string;
       priority?: string;
       expects?: string;
+      notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
       const row = {
@@ -1126,6 +1328,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         due_date: due_date?.trim() || null,
         priority,
         expects,
+        notify,
         status: "pending",
         created_at: new Date().toISOString(),
       };
@@ -1152,12 +1355,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       category,
       description,
       url,
+      notify = true,
     }: {
       title: string;
       kind?: string;
       category?: string;
       description?: string;
       url?: string;
+      notify?: boolean;
     }): Promise<void> => {
       if (!data) return;
       const row = {
@@ -1167,6 +1372,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         category: category?.trim() || "General",
         description: description?.trim() || null,
         url: url?.trim() || null,
+        notify,
         origin: studio ? "studio" : "client",
         created_at: new Date().toISOString(),
       };
@@ -1194,6 +1400,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       source = "instagram",
       stage = "nuevo",
       value,
+      date,
       campaign,
       notes,
     }: {
@@ -1203,6 +1410,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       source?: string;
       stage?: string;
       value?: number;
+      date?: string;
       campaign?: string;
       notes?: string;
     }): Promise<void> => {
@@ -1216,7 +1424,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         value: value || null,
         campaign: campaign?.trim() || null,
         notes: notes?.trim() || null,
-        date: todayIso(),
+        date: date?.trim() || todayIso(),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
@@ -1349,33 +1557,132 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   }, [studio]);
 
   const createMeeting = useCallback(
-    async ({ topic, mode: m = "video", notes }: { topic: string; mode?: string; notes?: string }): Promise<void> => {
+    async ({
+      id,
+      topic,
+      mode: m = "video",
+      duration = 45,
+      starts_at,
+      options,
+      link,
+      place,
+      notes,
+      status,
+    }: {
+      id?: string;
+      topic: string;
+      mode?: string;
+      duration?: number;
+      starts_at?: string | null;
+      options?: string[];
+      link?: string;
+      place?: string;
+      notes?: string;
+      status?: string;
+    }): Promise<void> => {
       if (!data) return;
-      const row = {
+      const baseRow = {
         client_id: data.client.id,
         topic: topic.trim(),
         mode: m,
+        duration: duration || 45,
+        starts_at: starts_at || null,
+        options: options && options.length > 0 ? options : null,
+        link: link?.trim() || null,
+        place: place?.trim() || null,
         notes: notes?.trim() || null,
-        origin: studio ? "studio" : "client",
-        author: userName,
-        status: studio ? "confirmed" : "requested",
-        duration: 45,
-        created_at: new Date().toISOString(),
       };
+      const row = id
+        ? baseRow
+        : {
+            ...baseRow,
+            origin: studio ? "studio" : "client",
+            author: userName,
+            status: status || (studio ? "confirmed" : "requested"),
+            created_at: new Date().toISOString(),
+          };
       if (mode !== "live") {
         mutateDemo((prev) => ({
           ...prev,
-          meetings: [{ id: `meet-${Date.now()}`, ...row }, ...prev.meetings],
+          meetings: id
+            ? prev.meetings.map((item) => (item.id === id ? { ...item, ...baseRow } : item))
+            : [
+                {
+                  id: `meet-${Date.now()}`,
+                  ...baseRow,
+                  origin: studio ? "studio" : "client",
+                  author: userName,
+                  status: status || (studio ? "confirmed" : "requested"),
+                  created_at: new Date().toISOString(),
+                },
+                ...prev.meetings,
+              ],
         }));
         await hapticSuccess();
         return;
       }
-      const { error: err } = await supabase.from("portal_meetings").insert(row);
+      const { error: err } = id
+        ? await supabase.from("portal_meetings").update(baseRow).eq("id", id)
+        : await supabase.from("portal_meetings").insert(row);
       if (err) throw new Error(friendlyError(err.message));
       await hapticSuccess();
       await fetchLiveDataset(data.client.id, false);
     },
     [data, mode, studio, userName, mutateDemo, fetchLiveDataset],
+  );
+
+  const updateMeeting = useCallback(
+    async (
+      meetingId: string,
+      patch: {
+        status?: string;
+        starts_at?: string | null;
+        link?: string | null;
+        place?: string | null;
+        studio_note?: string | null;
+        duration?: number;
+        mode?: string;
+        topic?: string;
+        notes?: string | null;
+      },
+    ): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          meetings: prev.meetings.map((m) => (m.id === meetingId ? { ...m, ...patch } : m)),
+        }));
+        await hapticSuccess();
+        return;
+      }
+      const { error: err } = await supabase
+        .from("portal_meetings")
+        .update(patch)
+        .eq("id", meetingId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticSuccess();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
+  );
+
+  const removeMeeting = useCallback(
+    async (meetingId: string): Promise<void> => {
+      if (!data) return;
+      if (mode !== "live") {
+        mutateDemo((prev) => ({
+          ...prev,
+          meetings: prev.meetings.filter((m) => m.id !== meetingId),
+        }));
+        await hapticTap();
+        return;
+      }
+      const { error: err } = await supabase.from("portal_meetings").delete().eq("id", meetingId);
+      if (err) throw new Error(friendlyError(err.message));
+      await hapticTap();
+      await fetchLiveDataset(data.client.id, false);
+    },
+    [data, mode, mutateDemo, fetchLiveDataset],
   );
 
   const saveRating = useCallback(
@@ -1474,6 +1781,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createPost,
       removePost,
       createWork,
+      saveReportDay,
       createContent,
       createTask,
       createResource,
@@ -1481,6 +1789,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       removeLead,
       upsertMetrics,
       createMeeting,
+      updateMeeting,
+      removeMeeting,
       saveRating,
       openResourceUrl,
     }),
@@ -1531,6 +1841,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       createPost,
       removePost,
       createWork,
+      saveReportDay,
       createContent,
       createTask,
       createResource,
@@ -1538,6 +1849,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       removeLead,
       upsertMetrics,
       createMeeting,
+      updateMeeting,
+      removeMeeting,
       saveRating,
       openResourceUrl,
     ],

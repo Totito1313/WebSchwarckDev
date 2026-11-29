@@ -40,13 +40,14 @@ export interface PortalEntry {
 export interface PortalPost {
   id: string;
   client_id: string;
-  kind?: "announcement" | "delivery" | "milestone" | "report" | string;
+  kind?: "announcement" | "update" | "delivery" | "milestone" | "report" | string;
   pinned?: boolean;
   origin?: "studio" | "client" | string;
   author?: string | null;
   created_by?: string | null;
   title: string;
   body?: string | null;
+  link?: string | null;
   occurred_at: string;
 }
 
@@ -58,6 +59,8 @@ export interface PortalWork {
   day: string;
   minutes?: number | null;
   category?: string | null;
+  description?: string | null;
+  link?: string | null;
   done_at?: string | null;
   created_at?: string | null;
 }
@@ -92,6 +95,8 @@ export interface PortalContent {
   campaign?: string | null;
   notes?: string | null;
   link?: string | null;
+  refs?: { url: string; label?: string }[] | null;
+  production?: Record<string, unknown> | null;
   origin?: "studio" | "client" | string;
   client_verdict?: "approved" | "changes" | "rejected" | null | string;
   client_verdict_at?: string | null;
@@ -231,11 +236,14 @@ export interface PortalMeeting {
   author?: string | null;
   topic: string;
   notes?: string | null;
+  studio_note?: string | null;
   mode?: "video" | "in_person" | "call" | string;
   starts_at?: string | null;
+  options?: string[] | null;
   duration?: number | null;
-  status: "requested" | "confirmed" | "done" | "cancelled" | string;
+  status: "requested" | "confirmed" | "done" | "cancelled" | "declined" | string;
   link?: string | null;
+  place?: string | null;
   created_at?: string | null;
 }
 
@@ -288,9 +296,11 @@ export type ActiveOverlay =
   | { type: "personalizar-inicio" }
   | { type: "metricas" }
   | { type: "crear-menu" }
+  | { type: "confirmar-reunion"; id: string }
   | {
       type: "crear";
       kind: "post" | "work" | "report" | "content" | "task" | "resource" | "lead" | "meeting";
       lead?: PortalLead | null;
+      meeting?: PortalMeeting | null;
       date?: string;
     };

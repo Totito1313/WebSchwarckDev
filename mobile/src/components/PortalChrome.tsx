@@ -5,17 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import type { SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUniwind } from "uniwind";
 
-import { PortalLogo, SPRING_SNAPPY, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
+import { PortalLogo, ScalePressable, TIMING_SMOOTH, hexWithAlpha } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import { usePortal } from "@/lib/portal-store";
 
@@ -95,11 +93,11 @@ export function FloatingTopBar({
       transform: [
         {
           translateY: isHidden
-            ? withTiming(-130, { duration: 240, easing: Easing.out(Easing.cubic) })
-            : withSpring(0, { damping: 22, stiffness: 280 }),
+            ? withTiming(-130, TIMING_SMOOTH)
+            : withTiming(0, TIMING_SMOOTH),
         },
       ],
-      opacity: isHidden ? withTiming(0, { duration: 180 }) : withTiming(1, { duration: 180 }),
+      opacity: isHidden ? withTiming(0, { duration: 170 }) : withTiming(1, { duration: 190 }),
     };
   });
 
@@ -157,7 +155,7 @@ export function FloatingTopBar({
 
         <ScalePressable
           onPress={() => openOverlay({ type: "buscar" })}
-          scaleTo={0.88}
+          scaleTo={0.95}
           accessibilityLabel="Buscar"
           className="h-9 w-9 items-center justify-center rounded-full"
         >
@@ -167,7 +165,7 @@ export function FloatingTopBar({
         {studio && portals.length > 1 ? (
           <ScalePressable
             onPress={() => openOverlay({ type: "todos" })}
-            scaleTo={0.88}
+            scaleTo={0.95}
             accessibilityLabel="Hoy en todos"
             className="h-9 w-9 items-center justify-center rounded-full"
           >
@@ -177,7 +175,7 @@ export function FloatingTopBar({
 
         <ScalePressable
           onPress={() => openOverlay({ type: studio ? "revisar" : "novedades" })}
-          scaleTo={0.88}
+          scaleTo={0.95}
           accessibilityLabel={studio ? "Para revisar" : "Novedades"}
           className="relative h-9 w-9 items-center justify-center rounded-full"
         >
@@ -193,7 +191,7 @@ export function FloatingTopBar({
 
         <ScalePressable
           onPress={() => openOverlay({ type: "cuenta" })}
-          scaleTo={0.88}
+          scaleTo={0.95}
           accessibilityLabel="Tu cuenta y ajustes"
           style={{ backgroundColor: hexWithAlpha(accent, 0.18) }}
           className="h-8 w-8 items-center justify-center rounded-full"
@@ -235,7 +233,7 @@ export function FloatingBottomDock({
 
   useEffect(() => {
     if (tabSlotW <= 0) return;
-    indicatorX.value = withSpring(activeTabIdx * tabSlotW, SPRING_SNAPPY);
+    indicatorX.value = withTiming(activeTabIdx * tabSlotW, TIMING_SMOOTH);
   }, [activeTabIdx, tabSlotW, indicatorX]);
 
   const indicatorStyle = useAnimatedStyle(() => ({
@@ -305,7 +303,7 @@ export function FloatingBottomDock({
           return (
             <ScalePressable
               key={item.name}
-              scaleTo={0.9}
+              scaleTo={0.95}
               onPress={() => {
                 if (route && !isFocused) {
                   navigateToTab(route.key);
@@ -341,7 +339,7 @@ export function FloatingBottomDock({
         onPress={() =>
           openOverlay(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null })
         }
-        scaleTo={0.9}
+        scaleTo={0.95}
         accessibilityLabel={studio ? "Crear en el portal" : "Enviar a Schwarck"}
         style={{
           shadowColor: "#000",

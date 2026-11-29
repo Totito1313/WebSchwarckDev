@@ -591,6 +591,8 @@ export function buildDemoPortals(studio: boolean): {
         notes: "Queremos revisar promociones y presupuesto.",
         mode: "in_person",
         duration: 60,
+        options: [offsetIso(3, 10), offsetIso(4, 16)],
+        place: "Cafetería principal · Sala Norte",
         status: "requested",
       },
     ],
