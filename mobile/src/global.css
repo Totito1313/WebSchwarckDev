@@ -42,10 +42,10 @@
     --danger: #ff3b30;
     --danger-foreground: #ffffff;
 
-    --field-background: #f1f2f3;
+    --field-background: #ffffff;
     --field-foreground: #0b0b0c;
     --field-placeholder: #8e8e93;
-    --field-border: transparent;
+    --field-border: rgba(0, 0, 0, 0.08);
 
     --segment: #ffffff;
     --segment-foreground: #0b0b0c;
@@ -86,10 +86,10 @@
     --danger: #ff453a;
     --danger-foreground: #ffffff;
 
-    --field-background: #0d0d0f;
+    --field-background: #17171a;
     --field-foreground: #ffffff;
     --field-placeholder: #7c7c81;
-    --field-border: transparent;
+    --field-border: rgba(255, 255, 255, 0.1);
 
     --segment: #48484c;
     --segment-foreground: #ffffff;

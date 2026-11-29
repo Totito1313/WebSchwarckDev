@@ -1,14 +1,26 @@
 import {
+  Accordion,
   Alert as HeroAlert,
   Avatar,
   Button,
   Card,
   Chip,
+  CloseButton,
+  ControlField,
+  Description,
+  FieldError,
+  Input,
+  Label,
   ScrollShadow,
+  SearchField,
   Separator,
+  SkeletonGroup,
   Slider,
+  Spinner,
   Surface,
-  Switch as HeroSwitch,
+  Tabs,
+  TextArea,
+  TextField,
   useThemeColor,
 } from "heroui-native";
 import type { JSX, ReactNode } from "react";
@@ -22,10 +34,9 @@ import {
   ScrollView,
   Share,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import type { GestureResponderEvent, LayoutChangeEvent, StyleProp, TextInputProps, ViewStyle } from "react-native";
+import type { StyleProp, TextInputProps, ViewStyle } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
   Easing,
@@ -35,8 +46,6 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -424,7 +433,7 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
   );
 }
 
-/** Selector de pestañas con píldora deslizante animada (Reanimated spring). */
+/** Selector de pestañas basado en HeroUI Native Tabs (composicion, accesibilidad y timing cúbico). */
 export function Segment({
   items,
   value,
@@ -436,91 +445,53 @@ export function Segment({
   onChange: (id: string) => void;
   scrollable?: boolean;
 }): JSX.Element {
-  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
-  const indX = useSharedValue(0);
-  const indW = useSharedValue(0);
-  const ready = useSharedValue(0);
-
-  const activeLayout = layouts[value];
-  useEffect(() => {
-    if (!activeLayout) return;
-    if (ready.value === 0) {
-      indX.value = activeLayout.x;
-      indW.value = activeLayout.width;
-      ready.value = 1;
-    } else {
-      indX.value = withTiming(activeLayout.x, TIMING_SMOOTH);
-      indW.value = withTiming(activeLayout.width, TIMING_SMOOTH);
-    }
-  }, [activeLayout, indX, indW, ready]);
-
-  const indicatorStyle = useAnimatedStyle(() => ({
-    opacity: ready.value,
-    width: indW.value,
-    transform: [{ translateX: indX.value }],
-  }));
-
-  const onItemLayout = (id: string) => (e: LayoutChangeEvent) => {
-    const { x, width } = e.nativeEvent.layout;
-    setLayouts((prev) => {
-      const cur = prev[id];
-      if (cur && Math.abs(cur.x - x) < 0.5 && Math.abs(cur.width - width) < 0.5) return prev;
-      return { ...prev, [id]: { x, width } };
-    });
+  const indicatorAnim = {
+    width: { type: "timing" as const, config: TIMING_SMOOTH },
+    height: { type: "timing" as const, config: TIMING_SMOOTH },
+    translateX: { type: "timing" as const, config: TIMING_SMOOTH },
   };
 
-  const track = (
-    <View className="relative flex-row items-center rounded-full border border-border bg-surface-secondary p-1">
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          indicatorStyle,
-          {
-            position: "absolute",
-            top: 4,
-            bottom: 4,
-            left: 0,
-            shadowColor: "#000",
-            shadowOpacity: 0.16,
-            shadowRadius: 5,
-            shadowOffset: { width: 0, height: 1 },
-            elevation: 2,
-          },
-        ]}
-        className="rounded-full bg-segment"
-      />
-      {items.map((it) => {
-        const active = it.id === value;
-        return (
-          <Pressable
-            key={it.id}
-            onLayout={onItemLayout(it.id)}
-            onPress={() => onChange(it.id)}
-            className={`${scrollable ? "px-3.5" : "flex-1 px-2.5"} z-10 items-center justify-center rounded-full py-2`}
-          >
-            <Text
-              numberOfLines={1}
-              className={`text-[12px] font-semibold ${active ? "text-foreground" : "text-muted"}`}
-            >
-              {it.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </View>
+  const triggers = (
+    <>
+      <Tabs.Indicator animation={indicatorAnim} className="rounded-full bg-segment" />
+      {items.map((it) => (
+        <Tabs.Trigger
+          key={it.id}
+          value={it.id}
+          className={scrollable ? "rounded-full px-3.5 py-2" : "flex-1 rounded-full px-2.5 py-2"}
+        >
+          <Tabs.Label numberOfLines={1} className="text-[12px] font-semibold">
+            {it.label}
+          </Tabs.Label>
+        </Tabs.Trigger>
+      ))}
+    </>
   );
 
-  if (scrollable) {
-    return (
-      <HorizontalScrollShadow surface="background" size={24}>
-        {track}
-      </HorizontalScrollShadow>
-    );
-  }
-  return track;
+  return (
+    <Tabs
+      value={value}
+      onValueChange={(next) => {
+        void hapticTap();
+        onChange(next);
+      }}
+      variant="primary"
+      className="w-full"
+    >
+      <Tabs.List className="w-full rounded-full border border-border bg-surface-secondary p-1">
+        {scrollable ? (
+          <Tabs.ScrollView scrollAlign="center" showsHorizontalScrollIndicator={false}>
+            {triggers}
+          </Tabs.ScrollView>
+        ) : (
+          triggers
+        )}
+      </Tabs.List>
+    </Tabs>
+  );
 }
 
-/** Slider animado interactivo con pasos discretos (para filtros de Prioridad, etc.). */
+/** Slider discreto nativo de HeroUI Native para filtros de Prioridad y niveles. */
 export function PrioritySlider({
   label,
   options,
@@ -532,74 +503,53 @@ export function PrioritySlider({
   value: number;
   onChange: (idx: number) => void;
 }): JSX.Element {
-  const [trackW, setTrackW] = useState(0);
-  const progress = useSharedValue(0);
+  const accent = useThemeColor("accent");
   const maxIdx = Math.max(1, options.length - 1);
-
-  useEffect(() => {
-    progress.value = withTiming(value / maxIdx, TIMING_FAST);
-  }, [value, maxIdx, progress]);
-
-  const fillStyle = useAnimatedStyle(() => ({
-    width: Math.max(12, progress.value * Math.max(0, trackW)),
-  }));
-
-  const thumbStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: progress.value * Math.max(0, trackW - 22) }],
-  }));
-
-  function handleTouch(e: GestureResponderEvent): void {
-    if (trackW <= 0) return;
-    const x = Math.max(0, Math.min(trackW, e.nativeEvent.locationX));
-    const idx = Math.round((x / trackW) * maxIdx);
-    if (idx !== value) onChange(idx);
-  }
+  const clamped = Math.max(0, Math.min(maxIdx, value));
 
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between">
         <Text className="text-[11.5px] font-semibold text-muted">{label}</Text>
-        <Text className="text-[12px] font-semibold text-accent">{options[value] || ""}</Text>
+        <Chip size="sm" variant="soft" color="accent" className="px-2 py-0.5">
+          <Chip.Label className="text-[11px] font-semibold">{options[clamped] || ""}</Chip.Label>
+        </Chip>
       </View>
 
-      <View
-        onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onResponderGrant={handleTouch}
-        onResponderMove={handleTouch}
-        className="h-8 justify-center"
-      >
-        <View className="h-2 overflow-hidden rounded-full bg-default">
-          <Animated.View style={fillStyle} className="h-full rounded-full bg-accent" />
-        </View>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            thumbStyle,
-            {
-              position: "absolute",
-              left: 0,
-              width: 22,
-              height: 22,
-              borderRadius: 11,
-              shadowColor: "#000",
-              shadowOpacity: 0.25,
-              shadowRadius: 4,
-              shadowOffset: { width: 0, height: 2 },
-              elevation: 4,
-            },
-          ]}
-          className="border-2 border-accent bg-surface"
-        />
+      <View className="px-1">
+        <Slider
+          value={clamped}
+          minValue={0}
+          maxValue={maxIdx}
+          step={1}
+          onChange={(v) => {
+            const next = Array.isArray(v) ? v[0] : v;
+            if (typeof next === "number" && !Number.isNaN(next) && next !== value) {
+              void hapticTap();
+              onChange(next);
+            }
+          }}
+        >
+          <Slider.Track className="h-2.5 rounded-full bg-default">
+            <Slider.Fill style={{ backgroundColor: accent }} className="rounded-full" />
+            <Slider.Thumb />
+          </Slider.Track>
+        </Slider>
       </View>
 
       <View className="flex-row justify-between">
         {options.map((opt, idx) => (
-          <Pressable key={opt} onPress={() => onChange(idx)}>
+          <Pressable
+            key={opt}
+            onPress={() => {
+              void hapticTap();
+              onChange(idx);
+            }}
+            hitSlop={6}
+          >
             <Text
               className={`text-[10.5px] font-medium ${
-                idx === value ? "text-foreground" : "text-muted"
+                idx === clamped ? "font-semibold text-foreground" : "text-muted"
               }`}
             >
               {opt}
@@ -611,7 +561,7 @@ export function PrioritySlider({
   );
 }
 
-/** Sección desplegable animada (chevron rotatorio + FadeInDown). */
+/** Sección desplegable basada en HeroUI Native Accordion con accesibilidad y transición cúbica. */
 export function CollapsibleSection({
   open,
   onToggle,
@@ -628,40 +578,41 @@ export function CollapsibleSection({
   children: ReactNode;
 }): JSX.Element {
   const muted = useThemeColor("muted");
-  const rot = useSharedValue(open ? 180 : 0);
-
-  useEffect(() => {
-    rot.value = withTiming(open ? 180 : 0, { duration: 200 });
-  }, [open, rot]);
-
-  const chevStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rot.value}deg` }],
-  }));
 
   return (
-    <Animated.View
-      layout={LinearTransition.duration(200).easing(Easing.out(Easing.cubic))}
-      className="rounded-[22px] border border-border bg-surface p-3.5"
+    <Accordion
+      selectionMode="single"
+      variant="surface"
+      hideSeparator
+      value={open ? "section" : undefined}
+      onValueChange={() => {
+        void hapticTap();
+        onToggle();
+      }}
+      animation={{
+        layout: {
+          value: LinearTransition.duration(200).easing(Easing.out(Easing.cubic)),
+        },
+      }}
+      className="rounded-[22px] border border-border bg-surface"
     >
-      <Pressable
-        onPress={onToggle}
-        className="flex-row items-center justify-between gap-2"
-      >
-        <View className="flex-row items-center gap-2">
-          {icon ? <PortalIcon name={icon} size={16} color={muted} /> : null}
-          <Text className="text-[13.5px] font-semibold text-foreground">{title}</Text>
-          {badge}
-        </View>
-        <Animated.View style={chevStyle}>
-          <PortalIcon name="chevron-down" size={15} color={muted} />
-        </Animated.View>
-      </Pressable>
-      {open ? (
-        <Animated.View entering={FadeInDown.duration(180)} className="mt-3 border-t border-border pt-3">
+      <Accordion.Item value="section">
+        <Accordion.Trigger className="px-3.5 py-3">
+          <View className="flex-1 flex-row items-center gap-2">
+            {icon ? <PortalIcon name={icon} size={16} color={muted} /> : null}
+            <Text className="text-[13.5px] font-semibold text-foreground">{title}</Text>
+            {badge}
+          </View>
+          <Accordion.Indicator>
+            <PortalIcon name="chevron-down" size={14} color={muted} />
+          </Accordion.Indicator>
+        </Accordion.Trigger>
+        <Accordion.Content className="px-3.5 pb-3.5 pt-0">
+          <Separator className="mb-3" />
           {children}
-        </Animated.View>
-      ) : null}
-    </Animated.View>
+        </Accordion.Content>
+      </Accordion.Item>
+    </Accordion>
   );
 }
 
@@ -810,21 +761,23 @@ export function PortalLogo({
   );
 }
 
-/** Botón píldora nativo de HeroUI Native con iconos Gravity UI y feedback táctil sin rebote. */
+/** Botón píldora nativo de HeroUI Native con intención semántica (primary/secondary/tertiary/ghost/danger) y Spinner. */
 export function PillButton({
   label,
   icon,
   variant = "primary",
   size = "md",
   disabled = false,
+  isLoading = false,
   onPress,
   className = "",
 }: {
   label?: string;
   icon?: IoniconName;
-  variant?: "primary" | "secondary" | "ghost" | "danger" | "danger-soft";
+  variant?: "primary" | "secondary" | "tertiary" | "ghost" | "danger" | "danger-soft";
   size?: "sm" | "md" | "lg";
   disabled?: boolean;
+  isLoading?: boolean;
   onPress: () => void;
   className?: string;
 }): JSX.Element {
@@ -848,7 +801,7 @@ export function PillButton({
       variant={variant}
       size={size}
       isIconOnly={isIconOnly}
-      isDisabled={disabled}
+      isDisabled={disabled || isLoading}
       feedbackVariant="scale"
       animation={{
         scale: {
@@ -861,7 +814,11 @@ export function PillButton({
         variant === "secondary" ? "border border-border" : ""
       } ${className}`}
     >
-      {icon ? <PortalIcon name={icon} size={size === "sm" ? 13.5 : 15.5} color={iconColor} /> : null}
+      {isLoading ? (
+        <Spinner size="sm" color={iconColor} />
+      ) : icon ? (
+        <PortalIcon name={icon} size={size === "sm" ? 13.5 : 15.5} color={iconColor} />
+      ) : null}
       {label ? (
         <Button.Label
           className={`font-semibold ${
@@ -875,31 +832,49 @@ export function PillButton({
   );
 }
 
-/** Campo de texto estilo HeroUI Schwarck (rounded-2xl, fondo field-background). */
+/** Campo de texto compuesto con HeroUI Native TextField + Label + Input/TextArea + Description + FieldError. */
 export function FieldBox({
   label,
   hint,
+  error,
+  required = false,
   multiline = false,
+  variant = "secondary",
   ...props
-}: TextInputProps & { label?: string; hint?: string; multiline?: boolean }): JSX.Element {
-  const placeholder = useThemeColor("muted");
-  const fg = useThemeColor("foreground");
+}: TextInputProps & {
+  label?: string;
+  hint?: string;
+  error?: string;
+  required?: boolean;
+  multiline?: boolean;
+  variant?: "primary" | "secondary";
+}): JSX.Element {
   return (
-    <View className="gap-1.5">
-      {label ? <Text className="text-[12px] font-semibold text-foreground">{label}</Text> : null}
-      <TextInput
-        {...props}
-        multiline={multiline}
-        placeholderTextColor={placeholder}
-        style={[
-          { color: fg, textAlignVertical: multiline ? "top" : "center" },
-          multiline ? { minHeight: 88 } : undefined,
-          props.style,
-        ]}
-        className="rounded-2xl border border-border bg-field px-3.5 py-2.5 text-[14px]"
-      />
-      {hint ? <Text className="text-[11px] text-muted">{hint}</Text> : null}
-    </View>
+    <TextField
+      isRequired={required}
+      isInvalid={Boolean(error)}
+      isDisabled={props.editable === false}
+      className="gap-1.5"
+    >
+      {label ? (
+        <Label className="text-[12px] font-semibold text-foreground">{label}</Label>
+      ) : null}
+      {multiline ? (
+        <TextArea
+          {...props}
+          variant={variant}
+          className="min-h-[92px] rounded-2xl border border-border px-3.5 py-2.5 text-[14px]"
+        />
+      ) : (
+        <Input
+          {...props}
+          variant={variant}
+          className="min-h-[44px] rounded-2xl border border-border px-3.5 py-2 text-[14px]"
+        />
+      )}
+      {hint && !error ? <Description className="text-[11px]">{hint}</Description> : null}
+      {error ? <FieldError className="text-[11.5px]">{error}</FieldError> : null}
+    </TextField>
   );
 }
 
@@ -914,40 +889,40 @@ export function FormSection({ title }: { title: string }): JSX.Element {
   );
 }
 
-/** Interruptor limpio nativo de HeroUI Native para opciones booleanas. */
+/** Interruptor accesible basado en HeroUI Native ControlField (toda la fila es pulsable). */
 export function SwitchRow({
   label,
   description,
   value,
   onChange,
+  disabled = false,
 }: {
   label: string;
   description?: string;
   value: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }): JSX.Element {
   return (
-    <Pressable
-      onPress={() => {
-        void hapticTap();
-        onChange(!value);
-      }}
-      className="flex-row items-center justify-between gap-3 rounded-2xl border border-border bg-surface-secondary px-3.5 py-2.5"
-    >
-      <View className="min-w-0 flex-1">
-        <Text className="text-[13px] font-semibold text-foreground">{label}</Text>
-        {description ? (
-          <Text className="mt-0.5 text-[11.5px] text-muted">{description}</Text>
-        ) : null}
-      </View>
-      <HeroSwitch
+    <Surface variant="secondary" className="rounded-2xl border border-border px-3.5 py-2.5">
+      <ControlField
         isSelected={value}
+        isDisabled={disabled}
         onSelectedChange={(next) => {
           void hapticTap();
           onChange(next);
         }}
-      />
-    </Pressable>
+        className="flex-row items-center justify-between gap-3"
+      >
+        <View className="min-w-0 flex-1">
+          <Label className="text-[13px] font-semibold text-foreground">{label}</Label>
+          {description ? (
+            <Description className="mt-0.5 text-[11.5px]">{description}</Description>
+          ) : null}
+        </View>
+        <ControlField.Indicator />
+      </ControlField>
+    </Surface>
   );
 }
 
@@ -2188,15 +2163,13 @@ export function Hoja({
                         </Text>
                       ) : null}
                     </View>
-                    <ScalePressable
+                    <CloseButton
                       onPress={dismissAnimated}
-                      scaleTo={0.94}
-                      hitSlop={6}
-                      accessibilityLabel="Cerrar"
-                      className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
+                      aria-label="Cerrar"
+                      className="rounded-full bg-surface-secondary"
                     >
-                      <PortalIcon name="xmark" size={16} color={fg} />
-                    </ScalePressable>
+                      <PortalIcon name="xmark" size={15} color={fg} />
+                    </CloseButton>
                   </View>
                 ) : null}
               </View>
@@ -2312,7 +2285,7 @@ export function confirmAction({
   ]);
 }
 
-/** Barra de búsqueda unificada con icono Gravity UI y botón para limpiar. */
+/** Barra de búsqueda nativa basada en HeroUI Native SearchField con iconos Gravity UI. */
 export function SearchBar({
   value,
   onChangeText,
@@ -2322,31 +2295,23 @@ export function SearchBar({
   onChangeText: (text: string) => void;
   placeholder?: string;
 }): JSX.Element {
-  const fg = useThemeColor("foreground");
   const muted = useThemeColor("muted");
 
   return (
-    <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-surface pl-3.5 pr-1.5">
-      <PortalIcon name="magnifier" size={16} color={muted} />
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={muted}
-        style={{ color: fg }}
-        className="flex-1 py-2.5 text-[14px]"
-        returnKeyType="search"
-      />
-      {value ? (
-        <Pressable
-          onPress={() => onChangeText("")}
-          accessibilityLabel="Limpiar búsqueda"
-          className="h-9 w-9 items-center justify-center rounded-full"
-        >
-          <PortalIcon name="circle-xmark-fill" size={16} color={muted} />
-        </Pressable>
-      ) : null}
-    </View>
+    <SearchField value={value} onChange={onChangeText}>
+      <SearchField.Group>
+        <SearchField.SearchIcon>
+          <PortalIcon name="magnifier" size={15} color={muted} />
+        </SearchField.SearchIcon>
+        <SearchField.Input
+          placeholder={placeholder}
+          className="rounded-2xl border border-border text-[14px]"
+        />
+        <SearchField.ClearButton aria-label="Limpiar búsqueda">
+          <PortalIcon name="circle-xmark-fill" size={15} color={muted} />
+        </SearchField.ClearButton>
+      </SearchField.Group>
+    </SearchField>
   );
 }
 
@@ -2629,72 +2594,56 @@ export function ApprovalCard({
   );
 }
 
-/** Esqueleto animado suave (pulso lento, sin rebote) para carga inicial del portal. */
+/** Esqueleto nativo de HeroUI Native SkeletonGroup (shimmer coordinado + reduce motion automático). */
 export function PortalSkeleton({ topPadding = 84 }: { topPadding?: number }): JSX.Element {
-  const opacity = useSharedValue(0.45);
-
-  useEffect(() => {
-    opacity.set(
-      withRepeat(
-        withSequence(
-          withTiming(0.85, { duration: 750, easing: Easing.inOut(Easing.quad) }),
-          withTiming(0.4, { duration: 750, easing: Easing.inOut(Easing.quad) }),
-        ),
-        -1,
-        false,
-      ),
-    );
-  }, [opacity]);
-
-  const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
-
   return (
-    <ScrollView
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingHorizontal: 14,
-        paddingTop: topPadding + 8,
-        paddingBottom: 110,
-        gap: 16,
-      }}
-    >
-      <Animated.View style={pulse} className="gap-2">
-        <View className="h-3 w-28 rounded-full bg-surface-secondary" />
-        <View className="h-7 w-52 rounded-xl bg-surface-secondary" />
-        <View className="h-4 w-64 rounded-full bg-surface-secondary" />
-      </Animated.View>
-
-      <Animated.View
-        style={pulse}
-        className="rounded-[26px] border border-border bg-surface-secondary p-3.5 gap-3"
+    <ScrollShadow size={36} className="flex-1">
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingHorizontal: 14,
+          paddingTop: topPadding + 8,
+          paddingBottom: 110,
+          gap: 16,
+        }}
       >
-        <View className="h-4 w-32 rounded-full bg-surface" />
-        <View className="flex-row flex-wrap gap-2">
-          {[1, 2, 3, 4].map((k) => (
-            <View key={k} className="min-w-[46%] flex-1 rounded-[18px] bg-surface p-3 gap-2">
-              <View className="h-3 w-16 rounded-full bg-surface-secondary" />
-              <View className="h-6 w-12 rounded-lg bg-surface-secondary" />
-              <View className="h-2.5 w-24 rounded-full bg-surface-secondary" />
-            </View>
-          ))}
-        </View>
-      </Animated.View>
-
-      <Animated.View
-        style={pulse}
-        className="rounded-[26px] border border-border bg-surface-secondary p-3.5 gap-3"
-      >
-        <View className="h-4 w-40 rounded-full bg-surface" />
-        {[1, 2, 3].map((k) => (
-          <View key={k} className="flex-row items-center gap-3 rounded-2xl bg-surface p-3">
-            <View className="h-10 w-10 rounded-2xl bg-surface-secondary" />
-            <View className="flex-1 gap-1.5">
-              <View className="h-3.5 w-3/4 rounded-full bg-surface-secondary" />
-              <View className="h-2.5 w-1/2 rounded-full bg-surface-secondary" />
-            </View>
+        <SkeletonGroup isLoading isSkeletonOnly variant="shimmer" className="gap-4">
+          <View className="gap-2">
+            <SkeletonGroup.Item className="h-3 w-28 rounded-full" />
+            <SkeletonGroup.Item className="h-7 w-52 rounded-xl" />
+            <SkeletonGroup.Item className="h-4 w-64 rounded-full" />
           </View>
-        ))}
-      </Animated.View>
-    </ScrollView>
+
+          <Card variant="secondary" className="gap-3 rounded-[26px] border border-border p-3.5">
+            <SkeletonGroup.Item className="h-4 w-32 rounded-full" />
+            <View className="flex-row flex-wrap gap-2">
+              {[1, 2, 3, 4].map((k) => (
+                <View
+                  key={k}
+                  className="min-w-[46%] flex-1 gap-2 rounded-[18px] bg-surface p-3"
+                >
+                  <SkeletonGroup.Item className="h-3 w-16 rounded-full" />
+                  <SkeletonGroup.Item className="h-6 w-12 rounded-lg" />
+                  <SkeletonGroup.Item className="h-2.5 w-24 rounded-full" />
+                </View>
+              ))}
+            </View>
+          </Card>
+
+          <Card variant="secondary" className="gap-3 rounded-[26px] border border-border p-3.5">
+            <SkeletonGroup.Item className="h-4 w-40 rounded-full" />
+            {[1, 2, 3].map((k) => (
+              <View key={k} className="flex-row items-center gap-3 rounded-2xl bg-surface p-3">
+                <SkeletonGroup.Item className="h-10 w-10 rounded-2xl" />
+                <View className="flex-1 gap-1.5">
+                  <SkeletonGroup.Item className="h-3.5 w-3/4 rounded-full" />
+                  <SkeletonGroup.Item className="h-2.5 w-1/2 rounded-full" />
+                </View>
+              </View>
+            ))}
+          </Card>
+        </SkeletonGroup>
+      </ScrollView>
+    </ScrollShadow>
   );
 }

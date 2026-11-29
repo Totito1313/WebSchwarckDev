@@ -1,4 +1,12 @@
-import { ScrollShadow, useThemeColor } from "heroui-native";
+import {
+  Alert as HeroAlert,
+  Input,
+  Label,
+  ScrollShadow,
+  Separator,
+  TextField,
+  useThemeColor,
+} from "heroui-native";
 import type { ComponentRef, JSX } from "react";
 import { useRef, useState } from "react";
 import {
@@ -8,9 +16,9 @@ import {
   Pressable,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
+import type { TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Bubble, PillButton, PortalIcon, ScalePressable, Widget } from "@/components/PortalUI";
@@ -21,7 +29,6 @@ const BRAND_ICON = require("../../assets/images/icon.png");
 export default function LoginScreen(): JSX.Element {
   const insets = useSafeAreaInsets();
   const { signIn, enterDemo } = usePortal();
-  const fg = useThemeColor("foreground");
   const muted = useThemeColor("muted");
 
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -88,60 +95,67 @@ export default function LoginScreen(): JSX.Element {
             </View>
 
             {err ? (
-              <View className="flex-row items-center gap-2 rounded-2xl bg-danger/15 px-3.5 py-2.5">
-                <PortalIcon name="circle-exclamation" size={16} color="#ff3b30" />
-                <Text className="flex-1 text-[12.5px] font-medium text-danger">{err}</Text>
-              </View>
+              <HeroAlert status="danger" className="rounded-2xl">
+                <HeroAlert.Indicator>
+                  <PortalIcon name="circle-exclamation" size={16} color="#ff3b30" />
+                </HeroAlert.Indicator>
+                <HeroAlert.Content>
+                  <HeroAlert.Title className="text-[12.5px]">{err}</HeroAlert.Title>
+                </HeroAlert.Content>
+              </HeroAlert>
             ) : null}
 
             <View className="gap-3.5">
-              <View className="gap-1.5">
-                <Text className="text-[12px] font-semibold text-foreground">Correo</Text>
-                <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-field px-3.5">
-                  <PortalIcon name="envelope" size={16} color={muted} />
-                  <TextInput
+              <TextField isRequired isInvalid={Boolean(err)}>
+                <Label className="text-[12px] font-semibold">Correo</Label>
+                <View className="w-full justify-center">
+                  <Input
+                    variant="secondary"
                     value={email}
                     onChangeText={(v) => {
                       setEmail(v);
                       if (err) setErr(null);
                     }}
                     placeholder="tu@correo.com"
-                    placeholderTextColor={muted}
-                    style={{ color: fg }}
                     keyboardType="email-address"
                     autoCapitalize="none"
                     autoCorrect={false}
                     returnKeyType="next"
                     onSubmitEditing={() => passwordRef.current?.focus()}
-                    className="flex-1 py-2.5 text-[14px]"
+                    className="rounded-2xl border border-border pl-10 pr-3.5 text-[14px]"
                   />
+                  <View pointerEvents="none" className="absolute left-3.5">
+                    <PortalIcon name="envelope" size={16} color={muted} />
+                  </View>
                 </View>
-              </View>
+              </TextField>
 
-              <View className="gap-1.5">
-                <Text className="text-[12px] font-semibold text-foreground">Contraseña</Text>
-                <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-field pl-3.5 pr-1.5">
-                  <PortalIcon name="lock" size={16} color={muted} />
-                  <TextInput
+              <TextField isRequired isInvalid={Boolean(err)}>
+                <Label className="text-[12px] font-semibold">Contraseña</Label>
+                <View className="w-full justify-center">
+                  <Input
                     ref={passwordRef}
+                    variant="secondary"
                     value={password}
                     onChangeText={(v) => {
                       setPassword(v);
                       if (err) setErr(null);
                     }}
                     placeholder="••••••••"
-                    placeholderTextColor={muted}
-                    style={{ color: fg }}
                     secureTextEntry={!showPassword}
                     autoCapitalize="none"
                     returnKeyType="done"
                     onSubmitEditing={() => void handleSubmit()}
-                    className="flex-1 py-2.5 text-[14px]"
+                    className="rounded-2xl border border-border pl-10 pr-11 text-[14px]"
                   />
+                  <View pointerEvents="none" className="absolute left-3.5">
+                    <PortalIcon name="lock" size={16} color={muted} />
+                  </View>
                   <Pressable
                     onPress={() => setShowPassword((v) => !v)}
+                    accessibilityRole="button"
                     accessibilityLabel={showPassword ? "Ocultar contraseña" : "Ver contraseña"}
-                    className="h-9 w-9 items-center justify-center rounded-full"
+                    className="absolute right-1.5 h-9 w-9 items-center justify-center rounded-full"
                   >
                     <PortalIcon
                       name={showPassword ? "eye-slash" : "eye"}
@@ -150,19 +164,21 @@ export default function LoginScreen(): JSX.Element {
                     />
                   </Pressable>
                 </View>
-              </View>
+              </TextField>
 
               <PillButton
                 label={submitting ? "Entrando…" : "Entrar al portal"}
                 icon="arrow-forward"
                 size="lg"
-                disabled={submitting}
+                isLoading={submitting}
                 className="mt-1 w-full"
                 onPress={() => void handleSubmit()}
               />
             </View>
 
-            <View className="gap-2.5 border-t border-border pt-4">
+            <Separator />
+
+            <View className="gap-2.5">
               <Text className="text-center text-[11.5px] font-medium text-muted">
                 O explora el portal sin cuenta
               </Text>

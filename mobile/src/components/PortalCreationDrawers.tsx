@@ -486,7 +486,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? (post ? "Guardando…" : "Publicando…") : post ? "Guardar" : "Publicar"}
             icon={post ? "checkmark" : "paper-plane-outline"}
@@ -661,7 +661,7 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
             icon="checkmark"
@@ -908,7 +908,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
       subtitle="Toca el círculo de cada línea para alternar Hecha, En curso o Planificada."
       footer={
         <>
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Publicando…" : "Publicar reporte"}
             icon="checkmark-done-outline"
@@ -1380,7 +1380,7 @@ function ContentFormHoja({
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : content ? "Guardar" : studio ? "Añadir" : "Proponer"}
             icon="calendar-outline"
@@ -1892,7 +1892,7 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : task ? "Guardar" : "Pedir"}
             icon="file-tray-outline"
@@ -2129,7 +2129,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
             icon="folder-outline"
@@ -2303,7 +2303,7 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar"}
             icon="checkmark"
@@ -2722,7 +2722,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
               }
             />
           ) : null}
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : meeting ? "Guardar" : studio ? "Agendar" : "Pedir reunión"}
             icon="calendar-outline"

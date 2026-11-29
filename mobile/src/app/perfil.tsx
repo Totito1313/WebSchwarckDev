@@ -262,7 +262,7 @@ export default function PerfilScreen(): JSX.Element {
                   <PillButton
                     label="Cancelar"
                     size="sm"
-                    variant="secondary"
+                    variant="tertiary"
                     disabled={savingBiz}
                     onPress={() => setEditingBiz(false)}
                   />
@@ -270,7 +270,7 @@ export default function PerfilScreen(): JSX.Element {
                     label={savingBiz ? "Guardando…" : "Guardar"}
                     icon="checkmark"
                     size="sm"
-                    disabled={savingBiz}
+                    isLoading={savingBiz}
                     onPress={() => void saveBiz()}
                   />
                 </View>
@@ -464,7 +464,7 @@ export default function PerfilScreen(): JSX.Element {
                 icon="refresh-outline"
                 size="sm"
                 variant="secondary"
-                disabled={refreshing}
+                isLoading={refreshing}
                 onPress={async () => {
                   await refresh();
                   toast.show({ label: "Portal actualizado", variant: "success" });

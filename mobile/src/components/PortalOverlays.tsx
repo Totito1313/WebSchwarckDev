@@ -645,11 +645,11 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
       }
       footer={
         <>
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Enviando…" : task ? "Entregar" : "Enviar"}
             icon="paper-plane-outline"
-            disabled={busy}
+            isLoading={busy}
             onPress={() => void handleSend()}
           />
         </>
@@ -2067,11 +2067,11 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
       subtitle="Ayúdanos a mejorar el ritmo y los resultados."
       footer={
         <>
-          <PillButton label="Ahora no" variant="secondary" onPress={closeOverlay} />
+          <PillButton label="Ahora no" variant="tertiary" onPress={closeOverlay} />
           <PillButton
             label={busy ? "Enviando…" : "Enviar valoración"}
             icon="checkmark"
-            disabled={busy}
+            isLoading={busy}
             onPress={async () => {
               setBusy(true);
               try {
@@ -2294,11 +2294,11 @@ function MetricasHoja(): JSX.Element {
       subtitle="Edita Total o por red; se refleja al instante en las gráficas."
       footer={
         <>
-          <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
+          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar cifras"}
             icon="checkmark"
-            disabled={busy}
+            isLoading={busy}
             onPress={async () => {
               setBusy(true);
               try {
