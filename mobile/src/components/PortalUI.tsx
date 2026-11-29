@@ -367,6 +367,8 @@ export interface KpiItem {
   delta?: number | null;
   trend?: number[];
   tone?: "default" | "accent" | "success" | "warning" | "danger";
+  /** Si subir es bueno (cobros) o malo (gastos), para el color de la variación. */
+  upIsGood?: boolean;
   onPress?: () => void;
 }
 
@@ -399,7 +401,9 @@ export function KpiGrid({ items }: { items: KpiItem[] }): JSX.Element {
               <Text className="flex-1 text-[11px] font-medium text-muted" numberOfLines={1}>
                 {item.label}
               </Text>
-              {typeof item.delta === "number" ? <TrendChip value={item.delta} /> : null}
+              {typeof item.delta === "number" ? (
+                <TrendChip value={item.delta} upIsGood={item.upIsGood ?? true} />
+              ) : null}
             </View>
             <View className="mt-1 flex-row items-end justify-between gap-2">
               <Text className={`text-[22px] font-bold tracking-tight ${valueColor}`}>
@@ -761,6 +765,27 @@ export function PortalLogo({
   );
 }
 
+/** Nombre accesible de los botones que solo llevan icono (lectores de pantalla). */
+const ICON_A11Y_LABEL: Partial<Record<string, string>> = {
+  "trash-bin": "Eliminar",
+  "trash-outline": "Eliminar",
+  "paper-plane": "Enviar",
+  "paper-plane-outline": "Enviar",
+  send: "Enviar",
+  link: "Hablar de un elemento",
+  paperclip: "Adjuntar",
+  plus: "Añadir",
+  check: "Confirmar",
+  xmark: "Cerrar",
+  pencil: "Editar",
+  "create-outline": "Editar",
+  "copy-outline": "Copiar",
+  "open-outline": "Abrir",
+  "arrow-forward": "Continuar",
+  "arrow-right": "Continuar",
+  "checkmark-done-outline": "Marcar todo como visto",
+};
+
 /** Botón píldora nativo de HeroUI Native con intención semántica (primary/secondary/tertiary/ghost/danger) y Spinner. */
 export function PillButton({
   label,
@@ -771,6 +796,7 @@ export function PillButton({
   isLoading = false,
   onPress,
   className = "",
+  accessibilityLabel,
 }: {
   label?: string;
   icon?: IoniconName;
@@ -780,6 +806,8 @@ export function PillButton({
   isLoading?: boolean;
   onPress: () => void;
   className?: string;
+  /** Obligatorio en la práctica cuando el botón es solo un icono poco obvio. */
+  accessibilityLabel?: string;
 }): JSX.Element {
   const fg = useThemeColor("foreground");
   const accentFg = useThemeColor("accent-foreground");
@@ -802,6 +830,7 @@ export function PillButton({
       size={size}
       isIconOnly={isIconOnly}
       isDisabled={disabled || isLoading}
+      accessibilityLabel={accessibilityLabel ?? label ?? (icon ? ICON_A11Y_LABEL[icon] : undefined)}
       feedbackVariant="scale"
       animation={{
         scale: {
@@ -2348,6 +2377,9 @@ export function ChatMessage({
   text,
   accentColor,
   onCopy,
+  showAuthor = true,
+  status,
+  onRetry,
 }: {
   mine?: boolean;
   author?: string | null;
@@ -2355,7 +2387,13 @@ export function ChatMessage({
   text: string;
   accentColor?: string;
   onCopy?: () => void;
+  /** Falso cuando el mensaje sigue a otro del mismo autor: se agrupan sin repetir cabecera. */
+  showAuthor?: boolean;
+  /** Estado de un mensaje propio: enviándose, enviado o fallido. */
+  status?: "sending" | "sent" | "failed";
+  onRetry?: () => void;
 }): JSX.Element {
+  const danger = useThemeColor("danger");
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
   const initials = (author || "S")
@@ -2377,55 +2415,95 @@ export function ChatMessage({
 
   if (mine) {
     return (
-      <View className="items-end gap-1">
-        {time ? <Text className="px-1 text-[10.5px] text-muted">{time}</Text> : null}
+      <View className={`items-end ${showAuthor ? "gap-1" : "-mt-2 gap-1"}`}>
+        {time && showAuthor ? <Text className="px-1 text-[10.5px] text-muted">{time}</Text> : null}
         <View
           style={{
-            backgroundColor: hexWithAlpha(accentColor || accent, 0.14),
-            borderColor: hexWithAlpha(accentColor || accent, 0.28),
+            backgroundColor: hexWithAlpha(accentColor || accent, status === "sending" ? 0.08 : 0.14),
+            borderColor:
+              status === "failed"
+                ? hexWithAlpha(danger, 0.55)
+                : hexWithAlpha(accentColor || accent, 0.28),
           }}
-          className="max-w-[84%] rounded-[20px] rounded-br-[6px] border px-3.5 py-2.5"
+          className={`max-w-[84%] rounded-[20px] border px-3.5 py-2.5 ${showAuthor ? "rounded-br-[6px]" : ""}`}
         >
-          <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
+          <Text
+            className={`text-[13.5px] leading-[19.5px] ${status === "sending" ? "text-muted" : "text-foreground"}`}
+          >
+            {text}
+          </Text>
         </View>
         <View className="flex-row items-center gap-1 pr-1">
-          <ScalePressable
-            onPress={handleCopyOrShare}
-            scaleTo={0.92}
-            hitSlop={6}
-            accessibilityLabel="Compartir mensaje"
-            className="flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
-          >
-            <PortalIcon name="copy" size={11} color={muted} />
-            <Text className="text-[10px] text-muted">Compartir</Text>
-          </ScalePressable>
+          {status === "sending" ? (
+            <Text className="text-[10px] text-muted">Enviando…</Text>
+          ) : status === "failed" ? (
+            <ScalePressable
+              onPress={onRetry}
+              scaleTo={0.92}
+              hitSlop={6}
+              accessibilityLabel="Reintentar envío"
+              className="flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
+            >
+              <PortalIcon name="circle-exclamation" size={11} color={danger} />
+              <Text style={{ color: danger }} className="text-[10px] font-semibold">
+                No se envió · Reintentar
+              </Text>
+            </ScalePressable>
+          ) : (
+            <>
+              {status === "sent" ? (
+                <View className="flex-row items-center gap-0.5 pr-1">
+                  <PortalIcon name="check" size={10} color={muted} />
+                  <Text className="text-[10px] text-muted">Enviado</Text>
+                </View>
+              ) : null}
+              <ScalePressable
+                onPress={handleCopyOrShare}
+                scaleTo={0.92}
+                hitSlop={6}
+                accessibilityLabel="Compartir mensaje"
+                className="flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
+              >
+                <PortalIcon name="copy" size={11} color={muted} />
+                <Text className="text-[10px] text-muted">Compartir</Text>
+              </ScalePressable>
+            </>
+          )}
         </View>
       </View>
     );
   }
 
   return (
-    <View className="flex-row items-start gap-2.5">
-      <Avatar
-        alt={author || "Equipo"}
-        size="sm"
-        variant="soft"
-        color="default"
-        animation="disable-all"
-        className="mt-0.5 h-8 w-8 shrink-0"
-      >
-        <Avatar.Fallback>
-          <Text className="text-[11px] font-bold text-foreground">{initials || "S"}</Text>
-        </Avatar.Fallback>
-      </Avatar>
+    <View className={`flex-row items-start gap-2.5 ${showAuthor ? "" : "-mt-2"}`}>
+      {showAuthor ? (
+        <Avatar
+          alt={author || "Equipo"}
+          size="sm"
+          variant="soft"
+          color="default"
+          animation="disable-all"
+          className="mt-0.5 h-8 w-8 shrink-0"
+        >
+          <Avatar.Fallback>
+            <Text className="text-[11px] font-bold text-foreground">{initials || "S"}</Text>
+          </Avatar.Fallback>
+        </Avatar>
+      ) : (
+        <View className="w-8 shrink-0" />
+      )}
       <View className="min-w-0 flex-1 items-start gap-1">
-        <View className="flex-row items-baseline gap-2">
-          <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
-            {author || "Equipo"}
-          </Text>
-          {time ? <Text className="text-[10.5px] text-muted">{time}</Text> : null}
-        </View>
-        <View className="max-w-[92%] rounded-[20px] rounded-tl-[6px] border border-border bg-surface-secondary px-3.5 py-2.5">
+        {showAuthor ? (
+          <View className="flex-row items-baseline gap-2">
+            <Text className="text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
+              {author || "Equipo"}
+            </Text>
+            {time ? <Text className="text-[10.5px] text-muted">{time}</Text> : null}
+          </View>
+        ) : null}
+        <View
+          className={`max-w-[92%] rounded-[20px] border border-border bg-surface-secondary px-3.5 py-2.5 ${showAuthor ? "rounded-tl-[6px]" : ""}`}
+        >
           <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
         </View>
         <ScalePressable

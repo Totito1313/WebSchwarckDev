@@ -118,6 +118,13 @@ export const STUDIO_WIDGET_CATALOG: WidgetDef[] = [
     color: "#ff9800",
   },
   {
+    id: "negocio",
+    title: "Negocio del estudio",
+    description: "Cobrado, por cobrar, gastos del mes, temporizador y atajos.",
+    icon: "briefcase",
+    color: "#00b8d4",
+  },
+  {
     id: "resumen",
     title: "Resumen del portal",
     description: "Peticiones, piezas en revisión, calendario y leads.",
@@ -180,6 +187,8 @@ export interface ShortcutDef {
   label: string;
   icon: IoniconName;
   color: string;
+  /** Solo se ofrece al estudio (Negocio). */
+  studioOnly?: boolean;
 }
 
 export const SHORTCUT_CATALOG: ShortcutDef[] = [
@@ -193,4 +202,6 @@ export const SHORTCUT_CATALOG: ShortcutDef[] = [
   { id: "cronologia", label: "Cronología", icon: "time-outline", color: "#34c759" },
   { id: "enviar", label: "Enviar", icon: "paper-plane-outline", color: "#00b8d4" },
   { id: "buscar", label: "Buscar", icon: "search-outline", color: "#8e8e93" },
+  { id: "comandos", label: "Comandos", icon: "keyboard", color: "#8e8e93" },
+  { id: "negocio", label: "Negocio", icon: "briefcase", color: "#00b8d4", studioOnly: true },
 ];

@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useUniwind } from "uniwind";
 
 import { BiometricLockScreen } from "@/components/PortalUI";
+import { NegocioProvider } from "@/lib/negocio-store";
 import { PortalProvider, usePortal } from "@/lib/portal-store";
 import LoginScreen from "./login";
 
@@ -81,6 +82,12 @@ function AppShell(): JSX.Element {
             animation: "slide_from_bottom",
           }}
         />
+        <Stack.Screen
+          name="negocio"
+          options={{
+            animation: "slide_from_right",
+          }}
+        />
       </Stack>
       <StatusBar style={barStyle} />
     </>
@@ -92,7 +99,9 @@ export default function RootLayout(): JSX.Element {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <HeroUINativeProvider>
         <PortalProvider>
-          <AppShell />
+          <NegocioProvider>
+            <AppShell />
+          </NegocioProvider>
         </PortalProvider>
       </HeroUINativeProvider>
     </GestureHandlerRootView>

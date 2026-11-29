@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
+import { CommandPalette } from "@/components/CommandPalette";
 import {
   ConfirmMeetingHoja,
   CreateEntityHoja,
@@ -52,6 +53,7 @@ import {
   dueInfo,
   foldText,
   formatAgo,
+  formatDayHeading,
   formatCompact,
   formatDateTime,
   formatMinutes,
@@ -66,6 +68,8 @@ import {
   SHORTCUT_CATALOG,
   STUDIO_WIDGET_CATALOG,
 } from "@/lib/home-catalog";
+import { markThreadRead, unreadByThread, useChatRead } from "@/lib/chat-read";
+import { ngUid } from "@/lib/negocio-calc";
 import { usePortal } from "@/lib/portal-store";
 
 function PiezaHoja({ id }: { id: string }): JSX.Element | null {
@@ -1707,7 +1711,42 @@ const CHAT_QUICK_PROMPTS_STUDIO = [
   "¿Confirmamos la reunión de esta semana?",
 ];
 
-/** Centro unificado de Chat del portal (HeroUI Pro ChatMessage/ChatThread + hilos activos). */
+type ChatFilter = "all" | "unread" | "portal" | "content" | "task" | "post";
+
+interface ChatThreadMeta {
+  key: string;
+  target: string;
+  targetId: string;
+  title: string;
+  subtitle: string;
+  short: string;
+  icon: IoniconName;
+  color: string;
+  count: number;
+  lastAt: string;
+  lastBody: string;
+}
+
+const TASK_STATE_LABEL: Record<string, { label: string; tone: "warning" | "accent" | "success" | "default" }> = {
+  pending: { label: "Pendiente", tone: "warning" },
+  submitted: { label: "Entregada", tone: "accent" },
+  done: { label: "Resuelta", tone: "success" },
+};
+
+/** Día local de un instante, para separar la conversación por días. */
+function chatDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function chatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Centro unificado de Chat del portal: hilos por canal, no leídos, contexto y acciones inline. */
 function ChatHoja({
   initialTarget,
   initialTargetId,
@@ -1715,56 +1754,63 @@ function ChatHoja({
   initialTarget?: string;
   initialTargetId?: string;
 }): JSX.Element {
-  const { data, studio, closeOverlay, openOverlay, addComment } = usePortal();
+  const router = useRouter();
+  const { data, studio, closeOverlay, openOverlay, addComment, verdictContent } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
 
   const clientId = data?.client.id || "portal";
+  const read = useChatRead(data?.client.id);
   const [view, setView] = useState<"chat" | "threads">("chat");
+  const [filter, setFilter] = useState<ChatFilter>("all");
   const [activeKey, setActiveKey] = useState<string>(
     initialTarget && initialTargetId ? `${initialTarget}:${initialTargetId}` : `portal:${clientId}`,
   );
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<{ id: string; key: string; body: string; failed?: boolean }[]>([]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [verdictBusy, setVerdictBusy] = useState(false);
 
-  const threads = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        key: string;
-        target: string;
-        targetId: string;
-        title: string;
-        subtitle: string;
-        icon: IoniconName;
-        color: string;
-        count: number;
-        lastAt: string;
-        lastBody: string;
-      }
-    >();
+  const comments = useMemo(() => data?.comments ?? [], [data?.comments]);
+  const unread = useMemo(() => unreadByThread(comments, read, studio), [comments, read, studio]);
+  const totalUnreadCount = [...unread.values()].reduce((s, n) => s + n, 0);
 
+  const metaFor = (target: string, targetId: string): Omit<ChatThreadMeta, "key" | "target" | "targetId" | "count" | "lastAt" | "lastBody"> => {
+    if (target === "portal") {
+      return {
+        title: studio ? `Directo · ${data?.client.name || "Cliente"}` : "Equipo Schwarck",
+        subtitle: "Canal directo del portal",
+        short: "Directo",
+        icon: "comments",
+        color: data?.client.accent || accent,
+      };
+    }
+    if (target === "content") {
+      const title = data?.content.find((x) => x.id === targetId)?.title || "Publicación";
+      return { title, subtitle: "Pieza de Marketing", short: title, icon: "sparkles", color: "#00b8d4" };
+    }
+    if (target === "task") {
+      const title = data?.tasks.find((x) => x.id === targetId)?.title || "Petición";
+      return { title, subtitle: "Petición", short: title, icon: "tray", color: "#ff9800" };
+    }
+    const title = data?.posts.find((x) => x.id === targetId)?.title || "Anuncio";
+    return { title, subtitle: "Cronología", short: title, icon: "megaphone", color: "#9c27b0" };
+  };
+
+  const threads = (() => {
+    const map = new Map<string, ChatThreadMeta>();
     const directKey = `portal:${clientId}`;
-    const directComments = (data?.comments ?? []).filter(
-      (c) => c.target === "portal" && c.target_id === clientId,
-    );
-    const lastDirect = directComments[directComments.length - 1];
     map.set(directKey, {
       key: directKey,
       target: "portal",
       targetId: clientId,
-      title: studio ? `Directo · ${data?.client.name || "Cliente"}` : "Equipo Schwarck",
-      subtitle: "Canal directo del portal",
-      icon: "comments",
-      color: data?.client.accent || accent,
-      count: directComments.length,
-      lastAt: lastDirect?.created_at || "",
-      lastBody: lastDirect?.body || "Inicia una conversación directa",
+      ...metaFor("portal", clientId),
+      count: 0,
+      lastAt: "",
+      lastBody: "Inicia una conversación directa",
     });
-
-    for (const c of data?.comments ?? []) {
-      if (c.target === "portal" && c.target_id === clientId) continue;
+    for (const c of comments) {
       const key = `${c.target}:${c.target_id}`;
       const prev = map.get(key);
       if (prev) {
@@ -1775,257 +1821,566 @@ function ChatHoja({
         }
         continue;
       }
-      const meta =
-        c.target === "content"
-          ? {
-              title: data?.content.find((x) => x.id === c.target_id)?.title || "Publicación",
-              subtitle: "Publicación de Marketing",
-              icon: "sparkles" as IoniconName,
-              color: "#00b8d4",
-            }
-          : c.target === "task"
-            ? {
-                title: data?.tasks.find((x) => x.id === c.target_id)?.title || "Petición",
-                subtitle: "Petición",
-                icon: "tray" as IoniconName,
-                color: "#ff9800",
-              }
-            : {
-                title: data?.posts.find((x) => x.id === c.target_id)?.title || "Anuncio",
-                subtitle: "Cronología",
-                icon: "megaphone" as IoniconName,
-                color: "#9c27b0",
-              };
       map.set(key, {
         key,
         target: c.target,
         targetId: c.target_id,
-        ...meta,
+        ...metaFor(c.target, c.target_id),
         count: 1,
         lastAt: c.created_at,
         lastBody: c.body,
       });
     }
-
+    // Un hilo recién referenciado (sin mensajes aún) también se puede abrir.
+    if (!map.has(activeKey)) {
+      const [target, ...rest] = activeKey.split(":");
+      const targetId = rest.join(":");
+      if (target && targetId) {
+        map.set(activeKey, {
+          key: activeKey,
+          target,
+          targetId,
+          ...metaFor(target, targetId),
+          count: 0,
+          lastAt: "",
+          lastBody: "Empieza la conversación sobre este elemento",
+        });
+      }
+    }
     const list = Array.from(map.values());
-    const direct = list.shift();
-    list.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
-    return direct ? [direct, ...list] : list;
-  }, [data, clientId, studio, accent]);
+    const direct = list.find((t) => t.key === directKey);
+    const rest = list.filter((t) => t.key !== directKey).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+    return direct ? [direct, ...rest] : rest;
+  })();
 
   const activeThread = threads.find((t) => t.key === activeKey) ?? threads[0];
-  const messages = useMemo(() => {
-    if (!activeThread) return [];
-    return (data?.comments ?? [])
-      .filter((c) => c.target === activeThread.target && c.target_id === activeThread.targetId)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  }, [data?.comments, activeThread]);
+  const activeThreadKey = activeThread?.key || "";
+  const messages = activeThreadKey
+    ? comments
+        .filter((c) => `${c.target}:${c.target_id}` === activeThreadKey)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    : [];
 
-  async function sendMessage(override?: string): Promise<void> {
-    const body = (override ?? draft).trim();
-    if (!body || !activeThread) return;
-    setBusy(true);
+  // «Nuevos mensajes»: lo leído al abrir el hilo, para marcar dónde empieza lo nuevo.
+  const [openedAt, setOpenedAt] = useState<{ key: string; at: string }>({ key: "", at: "" });
+  if (activeThread && openedAt.key !== activeThread.key) {
+    setOpenedAt({ key: activeThread.key, at: read[activeThread.key] || "" });
+  }
+
+  const lastMessageAt = messages.length ? messages[messages.length - 1].created_at : "";
+  const readClientId = data?.client.id || "";
+  useEffect(() => {
+    if (view !== "chat" || !activeThreadKey || !readClientId || !lastMessageAt) return;
+    markThreadRead(readClientId, activeThreadKey, lastMessageAt);
+  }, [view, activeThreadKey, readClientId, lastMessageAt]);
+
+  async function deliver(key: string, target: string, targetId: string, body: string, id: string): Promise<void> {
     try {
-      await addComment(activeThread.target, activeThread.targetId, body);
-      if (!override) setDraft("");
+      await addComment(target, targetId, body);
+      setPending((prev) => prev.filter((p) => p.id !== id));
     } catch (e) {
+      setPending((prev) => prev.map((p) => (p.id === id ? { ...p, failed: true } : p)));
       toast.show({
         label: e instanceof Error ? e.message : "No se pudo enviar el mensaje",
         variant: "danger",
       });
+    }
+  }
+
+  function sendMessage(override?: string): void {
+    const body = (override ?? draft).trim();
+    if (!body || !activeThread) return;
+    const id = `p-${ngUid()}`;
+    setPending((prev) => [...prev, { id, key: activeThread.key, body }]);
+    if (!override) setDraft("");
+    void deliver(activeThread.key, activeThread.target, activeThread.targetId, body, id);
+  }
+
+  function retry(p: { id: string; key: string; body: string }): void {
+    const t = threads.find((x) => x.key === p.key);
+    if (!t) return;
+    setPending((prev) => prev.map((x) => (x.id === p.id ? { ...x, failed: false } : x)));
+    void deliver(t.key, t.target, t.targetId, p.body, p.id);
+  }
+
+  async function verdict(contentId: string, v: "approved" | "changes"): Promise<void> {
+    setVerdictBusy(true);
+    try {
+      await verdictContent(contentId, v, v === "changes" ? draft.trim() || undefined : undefined);
+      if (v === "changes" && draft.trim()) setDraft("");
+      toast.show({
+        label: v === "approved" ? "Pieza aprobada" : "Pediste cambios en la pieza",
+        variant: "success",
+      });
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo guardar", variant: "danger" });
     } finally {
-      setBusy(false);
+      setVerdictBusy(false);
     }
   }
 
   const quickPrompts = studio ? CHAT_QUICK_PROMPTS_STUDIO : CHAT_QUICK_PROMPTS_CLIENT;
+  const threadPending = pending.filter((p) => p.key === activeThread?.key);
+  const lastMineId = [...messages].reverse().find((c) => (studio ? Boolean(c.from_studio) : !c.from_studio))?.id;
 
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow={activeThread?.subtitle || "Mensajería del portal"}
-      title={view === "threads" ? "Hilos del proyecto" : activeThread?.title || "Chat"}
-      subtitle={
-        view === "threads"
-          ? `${threads.length} ${threads.length === 1 ? "conversación" : "conversaciones"}`
-          : `${messages.length} ${messages.length === 1 ? "mensaje" : "mensajes"} · en tiempo real`
-      }
-      footer={
-        view === "chat" ? (
-          <View className="w-full flex-row items-center gap-2">
-            {!studio ? (
+  const filteredThreads = threads.filter((t) => {
+    if (filter === "all") return true;
+    if (filter === "unread") return (unread.get(t.key) || 0) > 0;
+    return t.target === filter;
+  });
+
+  // Contexto del hilo: la pieza, petición o anuncio del que se habla, con acciones.
+  let contextCard: JSX.Element | null = null;
+  if (activeThread?.target === "content") {
+    const piece = data?.content.find((x) => x.id === activeThread.targetId);
+    if (piece) {
+      const st = CONTENT_STATUS_META[piece.status];
+      const ver = piece.client_verdict ? VERDICT_META[piece.client_verdict] : null;
+      const canDecide = !studio && piece.status === "review" && !piece.client_verdict;
+      contextCard = (
+        <View className="gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3">
+          <ScalePressable
+            onPress={() => openOverlay({ type: "pieza", id: piece.id })}
+            scaleTo={0.98}
+            className="flex-row items-center gap-2.5"
+          >
+            <Bubble icon="sparkles" color={CHANNEL_META[piece.channel || ""]?.color || "#00b8d4"} size={36} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                {piece.title}
+              </Text>
+              <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                {[st?.label || piece.status, piece.date ? formatShortDate(piece.date) : "", CHANNEL_META[piece.channel || ""]?.label]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            </View>
+            <PortalIcon name="chevron-right" size={14} color={muted} />
+          </ScalePressable>
+          {ver ? <Tone label={studio ? ver.label.replace("por ti", "por el cliente") : ver.label} tone={ver.tone} /> : null}
+          {canDecide ? (
+            <View className="flex-row gap-2">
               <PillButton
-                icon="paperclip"
-                variant="secondary"
+                label="Pedir cambios"
+                icon="pencil"
                 size="sm"
-                onPress={() => openOverlay({ type: "enviar", taskId: null })}
+                variant="secondary"
+                className="flex-1"
+                isLoading={verdictBusy}
+                onPress={() => void verdict(piece.id, "changes")}
               />
-            ) : null}
-            <View className="flex-1">
-              <FieldBox
-                value={draft}
-                onChangeText={setDraft}
-                placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
-                returnKeyType="send"
-                onSubmitEditing={() => void sendMessage()}
+              <PillButton
+                label="Aprobar"
+                icon="check"
+                size="sm"
+                className="flex-1"
+                isLoading={verdictBusy}
+                onPress={() => void verdict(piece.id, "approved")}
               />
             </View>
-            <PillButton
-              icon="paper-plane"
-              disabled={busy || !draft.trim()}
-              onPress={() => void sendMessage()}
-            />
+          ) : null}
+          {canDecide ? (
+            <Text className="text-[11px] text-muted">
+              Si pides cambios, lo que escribas abajo se guarda como nota para el equipo.
+            </Text>
+          ) : null}
+        </View>
+      );
+    }
+  } else if (activeThread?.target === "task") {
+    const task = data?.tasks.find((x) => x.id === activeThread.targetId);
+    if (task) {
+      const st = TASK_STATE_LABEL[task.status] || { label: task.status, tone: "default" as const };
+      const due = task.status === "pending" && task.due_date ? dueInfo(task.due_date) : null;
+      contextCard = (
+        <View className="gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3">
+          <View className="flex-row items-center gap-2.5">
+            <Bubble icon="tray" color="#ff9800" size={36} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                {task.title}
+              </Text>
+              <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                {due ? due.text : task.description || "Petición del portal"}
+              </Text>
+            </View>
+            <Tone label={st.label} tone={st.tone} />
           </View>
-        ) : undefined
-      }
-    >
-      {/* Selector de vista Directo / Hilos */}
-      {threads.length > 1 ? (
+          {!studio && task.status === "pending" ? (
+            <PillButton
+              label="Entregar ahora"
+              icon="arrow-up-from-line"
+              size="sm"
+              onPress={() => openOverlay({ type: "enviar", taskId: task.id })}
+            />
+          ) : studio ? (
+            <PillButton
+              label="Ver peticiones"
+              icon="tray"
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                closeOverlay();
+                router.push("/peticiones");
+              }}
+            />
+          ) : null}
+        </View>
+      );
+    }
+  } else if (activeThread?.target === "post") {
+    const post = data?.posts.find((x) => x.id === activeThread.targetId);
+    if (post) {
+      contextCard = (
+        <ScalePressable
+          onPress={() => {
+            closeOverlay();
+            router.push("/cronologia");
+          }}
+          scaleTo={0.98}
+          className="flex-row items-center gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3"
+        >
+          <Bubble icon="megaphone" color="#9c27b0" size={36} />
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+              {post.title}
+            </Text>
+            <Text className="text-[11.5px] text-muted">Cronología · {formatShortDate(post.occurred_at)}</Text>
+          </View>
+          <PortalIcon name="chevron-right" size={14} color={muted} />
+        </ScalePressable>
+      );
+    }
+  }
+
+  // Conversación con separadores por día, «nuevos mensajes» y mensajes agrupados por autor.
+  const rows: JSX.Element[] = [];
+  let prevDay = "";
+  let prevAuthor = "";
+  let prevAt = 0;
+  let dividerShown = false;
+  for (const c of messages) {
+    const day = chatDay(c.created_at);
+    const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+    const authorKey = `${mine ? "me" : "other"}:${c.author || ""}`;
+    const at = new Date(c.created_at).getTime();
+    if (day !== prevDay) {
+      rows.push(
+        <View key={`day-${day}`} className="flex-row items-center gap-2 py-1">
+          <Separator className="flex-1" />
+          <Text className="text-[10.5px] font-semibold uppercase tracking-[0.6px] text-muted">
+            {formatDayHeading(day)}
+          </Text>
+          <Separator className="flex-1" />
+        </View>,
+      );
+      prevAuthor = "";
+    }
+    if (!dividerShown && !mine && openedAt.at && c.created_at > openedAt.at) {
+      dividerShown = true;
+      rows.push(
+        <View key={`new-${c.id}`} className="flex-row items-center gap-2">
+          <View style={{ backgroundColor: accent }} className="h-px flex-1" />
+          <Text style={{ color: accent }} className="text-[10.5px] font-bold uppercase tracking-[0.6px]">
+            Nuevos mensajes
+          </Text>
+          <View style={{ backgroundColor: accent }} className="h-px flex-1" />
+        </View>,
+      );
+      prevAuthor = "";
+    }
+    const grouped = authorKey === prevAuthor && at - prevAt < 6 * 60_000;
+    rows.push(
+      <ChatMessage
+        key={c.id}
+        mine={mine}
+        author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : data?.client.name || "Cliente")}
+        time={chatTime(c.created_at)}
+        text={c.body}
+        accentColor={accent}
+        showAuthor={!grouped}
+        status={mine && c.id === lastMineId && !threadPending.length ? "sent" : undefined}
+      />,
+    );
+    prevDay = day;
+    prevAuthor = authorKey;
+    prevAt = at;
+  }
+  for (const p of threadPending) {
+    rows.push(
+      <ChatMessage
+        key={p.id}
+        mine
+        author="Tú"
+        text={p.body}
+        accentColor={accent}
+        showAuthor={!prevAuthor.startsWith("me:")}
+        status={p.failed ? "failed" : "sending"}
+        onRetry={() => retry(p)}
+      />,
+    );
+    prevAuthor = "me:";
+  }
+
+  const pickerItems = [
+    ...(data?.content ?? [])
+      .filter((c) => c.status !== "published")
+      .sort((a, b) => (a.status === "review" ? -1 : 0) - (b.status === "review" ? -1 : 0) || (b.date || "").localeCompare(a.date || ""))
+      .slice(0, 10)
+      .map((c) => ({
+        key: `content:${c.id}`,
+        title: c.title,
+        subtitle: `Pieza · ${CONTENT_STATUS_META[c.status]?.label || c.status}${c.date ? ` · ${formatShortDate(c.date)}` : ""}`,
+        icon: "sparkles" as IoniconName,
+        color: "#00b8d4",
+      })),
+    ...(data?.tasks ?? [])
+      .filter((t) => t.status !== "done")
+      .slice(0, 8)
+      .map((t) => ({
+        key: `task:${t.id}`,
+        title: t.title,
+        subtitle: `Petición · ${TASK_STATE_LABEL[t.status]?.label || t.status}`,
+        icon: "tray" as IoniconName,
+        color: "#ff9800",
+      })),
+    ...(data?.posts ?? []).slice(0, 5).map((p) => ({
+      key: `post:${p.id}`,
+      title: p.title,
+      subtitle: `Anuncio · ${formatShortDate(p.occurred_at)}`,
+      icon: "megaphone" as IoniconName,
+      color: "#9c27b0",
+    })),
+  ];
+
+  return (
+    <>
+      <Hoja
+        open
+        onClose={closeOverlay}
+        eyebrow={view === "threads" ? "Mensajería del portal" : activeThread?.subtitle || "Mensajería del portal"}
+        title={view === "threads" ? "Hilos del proyecto" : activeThread?.title || "Chat"}
+        subtitle={
+          view === "threads"
+            ? `${threads.length} ${threads.length === 1 ? "conversación" : "conversaciones"}${totalUnreadCount ? ` · ${totalUnreadCount} sin leer` : ""}`
+            : `${messages.length} ${messages.length === 1 ? "mensaje" : "mensajes"}`
+        }
+        footer={
+          view === "chat" ? (
+            <View className="w-full flex-row items-center gap-2">
+              <PillButton
+                icon="link"
+                variant="secondary"
+                size="sm"
+                accessibilityLabel="Hablar de una pieza, petición o anuncio"
+                onPress={() => setPickerOpen(true)}
+              />
+              {!studio ? (
+                <PillButton
+                  icon="paperclip"
+                  variant="secondary"
+                  size="sm"
+                  onPress={() => openOverlay({ type: "enviar", taskId: activeThread?.target === "task" ? activeThread.targetId : null })}
+                />
+              ) : null}
+              <View className="flex-1">
+                <FieldBox
+                  value={draft}
+                  onChangeText={setDraft}
+                  placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
+                  returnKeyType="send"
+                  onSubmitEditing={() => sendMessage()}
+                />
+              </View>
+              <PillButton icon="paper-plane" disabled={!draft.trim()} onPress={() => sendMessage()} />
+            </View>
+          ) : undefined
+        }
+      >
         <Segment
           items={[
             { id: "chat", label: "Conversación" },
-            { id: "threads", label: `Hilos (${threads.length})` },
+            { id: "threads", label: `Hilos (${threads.length})${totalUnreadCount ? ` · ${totalUnreadCount}` : ""}` },
           ]}
           value={view}
           onChange={(v) => setView(v as "chat" | "threads")}
         />
-      ) : null}
 
-      {view === "threads" ? (
-        <ListGroup variant="secondary" className="rounded-[20px] border border-border">
-          {threads.map((t, idx) => {
-            const isCurrent = t.key === activeThread?.key;
-            return (
-              <View key={t.key}>
-                {idx > 0 ? <Separator className="mx-3.5" /> : null}
-                <ListGroup.Item
-                  onPress={() => {
-                    setActiveKey(t.key);
-                    setView("chat");
-                  }}
-                >
-                  <ListGroup.ItemPrefix>
-                    <Bubble icon={t.icon} color={t.color} size={36} />
-                  </ListGroup.ItemPrefix>
-                  <ListGroup.ItemContent>
-                    <View className="flex-row items-center justify-between gap-2">
-                      <ListGroup.ItemTitle className="flex-1 text-[13.5px]" numberOfLines={1}>
-                        {t.title}
-                      </ListGroup.ItemTitle>
-                      {t.lastAt ? (
-                        <Text className="text-[10.5px] text-muted">{formatAgo(t.lastAt)}</Text>
-                      ) : null}
+        {view === "threads" ? (
+          <View className="gap-3">
+            <HorizontalScrollShadow surface="surface" size={24}>
+              <View className="flex-row gap-1.5">
+                {(
+                  [
+                    ["all", "Todos"],
+                    ["unread", totalUnreadCount ? `Sin leer · ${totalUnreadCount}` : "Sin leer"],
+                    ["portal", "Directo"],
+                    ["content", "Piezas"],
+                    ["task", "Peticiones"],
+                    ["post", "Anuncios"],
+                  ] as [ChatFilter, string][]
+                ).map(([id, label]) => (
+                  <TagPill key={id} label={label} active={filter === id} onPress={() => setFilter(id)} />
+                ))}
+              </View>
+            </HorizontalScrollShadow>
+            {filteredThreads.length === 0 ? (
+              <EmptyCard
+                icon="comments"
+                title={filter === "unread" ? "Todo leído" : "Sin hilos aquí"}
+                description={filter === "unread" ? "No tienes mensajes nuevos." : "Usa el botón de enlace para hablar de una pieza o petición."}
+              />
+            ) : (
+              <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+                {filteredThreads.map((t, idx) => {
+                  const n = unread.get(t.key) || 0;
+                  return (
+                    <View key={t.key}>
+                      {idx > 0 ? <Separator className="mx-3.5" /> : null}
+                      <ListGroup.Item
+                        onPress={() => {
+                          setActiveKey(t.key);
+                          setView("chat");
+                        }}
+                      >
+                        <ListGroup.ItemPrefix>
+                          <Bubble icon={t.icon} color={t.color} size={36} />
+                        </ListGroup.ItemPrefix>
+                        <ListGroup.ItemContent>
+                          <View className="flex-row items-center justify-between gap-2">
+                            <ListGroup.ItemTitle className={`flex-1 text-[13.5px] ${n ? "font-bold" : ""}`} numberOfLines={1}>
+                              {t.title}
+                            </ListGroup.ItemTitle>
+                            {t.lastAt ? <Text className="text-[10.5px] text-muted">{formatAgo(t.lastAt)}</Text> : null}
+                          </View>
+                          <ListGroup.ItemDescription className={`text-[12px] ${n ? "text-foreground" : ""}`} numberOfLines={1}>
+                            {t.lastBody}
+                          </ListGroup.ItemDescription>
+                        </ListGroup.ItemContent>
+                        <ListGroup.ItemSuffix>
+                          {n > 0 ? (
+                            <View style={{ backgroundColor: accent }} className="min-w-[20px] items-center rounded-full px-1.5 py-0.5">
+                              <Text className="text-[10.5px] font-bold text-white">{n > 99 ? "99+" : n}</Text>
+                            </View>
+                          ) : t.key === activeThread?.key ? (
+                            <Chip size="sm" variant="soft" color="accent">
+                              <Chip.Label className="text-[10px] font-bold">Activo</Chip.Label>
+                            </Chip>
+                          ) : (
+                            <PortalIcon name="chevron-right" size={14} color={muted} />
+                          )}
+                        </ListGroup.ItemSuffix>
+                      </ListGroup.Item>
                     </View>
-                    <ListGroup.ItemDescription className="text-[12px]" numberOfLines={1}>
-                      {t.lastBody}
-                    </ListGroup.ItemDescription>
-                  </ListGroup.ItemContent>
-                  <ListGroup.ItemSuffix>
-                    {isCurrent ? (
-                      <Chip size="sm" variant="soft" color="accent">
-                        <Chip.Label className="text-[10px] font-bold">Activo</Chip.Label>
-                      </Chip>
-                    ) : t.count > 0 ? (
-                      <Chip size="sm" variant="soft" color="default">
-                        <Chip.Label className="text-[10px] font-bold">{t.count}</Chip.Label>
-                      </Chip>
-                    ) : (
-                      <PortalIcon name="chevron-right" size={14} color={muted} />
-                    )}
-                  </ListGroup.ItemSuffix>
-                </ListGroup.Item>
-              </View>
-            );
-          })}
-        </ListGroup>
-      ) : (
-        <View className="gap-3.5">
-          {/* Selector horizontal rápido de hilos si hay más de uno */}
-          {threads.length > 1 ? (
-            <HorizontalScrollShadow surface="surface" size={24}>
-              <View className="flex-row gap-1.5">
-                {threads.map((t) => (
-                  <TagPill
-                    key={t.key}
-                    label={t.target === "portal" ? "Directo" : t.title.slice(0, 22)}
-                    active={t.key === activeThread?.key}
-                    onPress={() => setActiveKey(t.key)}
-                  />
-                ))}
-              </View>
-            </HorizontalScrollShadow>
-          ) : null}
-
-          {/* Acceso directo a la pieza cuando el hilo es de Marketing */}
-          {activeThread && activeThread.target === "content" ? (
-            <ScalePressable
-              onPress={() => openOverlay({ type: "pieza", id: activeThread.targetId })}
-              scaleTo={0.98}
-              className="flex-row items-center justify-between gap-2 rounded-2xl border border-border bg-surface-secondary px-3 py-2"
-            >
-              <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                <PortalIcon name="sparkles" size={14} color={accent} />
-                <Text className="flex-1 text-[12px] font-semibold text-foreground" numberOfLines={1}>
-                  Ver ficha completa de «{activeThread.title}»
-                </Text>
-              </View>
-              <PortalIcon name="chevron-right" size={14} color={muted} />
-            </ScalePressable>
-          ) : null}
-
-          {messages.length === 0 ? (
-            <EmptyCard
-              icon="comments"
-              title="Empieza la conversación"
-              description={
-                studio
-                  ? `Escribe directo a ${data?.client.name || "tu cliente"}. Todo queda guardado en el portal.`
-                  : "Habla directo con el equipo de Schwarck. Te responderemos aquí mismo."
-              }
-            />
-          ) : (
-            <ChatThread>
-              {messages.map((c) => {
-                const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
-                return (
-                  <ChatMessage
-                    key={c.id}
-                    mine={mine}
-                    author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : data?.client.name || "Cliente")}
-                    time={formatAgo(c.created_at)}
-                    text={c.body}
-                    accentColor={accent}
-                  />
-                );
-              })}
-            </ChatThread>
-          )}
-
-          {/* Respuestas rápidas */}
-          <View className="gap-1.5 pt-1">
-            <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-              Mensajes rápidos
-            </Text>
-            <HorizontalScrollShadow surface="surface" size={24}>
-              <View className="flex-row gap-1.5">
-                {quickPrompts.map((prompt) => (
-                  <ScalePressable
-                    key={prompt}
-                    disabled={busy}
-                    onPress={() => void sendMessage(prompt)}
-                    scaleTo={0.96}
-                    className="rounded-full border border-border bg-surface-secondary px-3 py-1.5"
-                  >
-                    <Text className="text-[12px] font-medium text-foreground">{prompt}</Text>
-                  </ScalePressable>
-                ))}
-              </View>
-            </HorizontalScrollShadow>
+                  );
+                })}
+              </ListGroup>
+            )}
           </View>
-        </View>
-      )}
-    </Hoja>
+        ) : (
+          <View className="gap-3.5">
+            {threads.length > 1 ? (
+              <HorizontalScrollShadow surface="surface" size={24}>
+                <View className="flex-row gap-1.5">
+                  {threads.map((t) => {
+                    const n = unread.get(t.key) || 0;
+                    const base = t.target === "portal" ? "Directo" : t.short.slice(0, 22).trim();
+                    return (
+                      <TagPill
+                        key={t.key}
+                        label={n ? `${base} · ${n}` : base}
+                        active={t.key === activeThread?.key}
+                        onPress={() => setActiveKey(t.key)}
+                      />
+                    );
+                  })}
+                </View>
+              </HorizontalScrollShadow>
+            ) : null}
+
+            {contextCard}
+
+            {rows.length === 0 ? (
+              <EmptyCard
+                icon="comments"
+                title="Empieza la conversación"
+                description={
+                  activeThread && activeThread.target !== "portal"
+                    ? "Lo que escribas aquí queda unido a este elemento."
+                    : studio
+                      ? `Escribe directo a ${data?.client.name || "tu cliente"}. Todo queda guardado en el portal.`
+                      : "Habla directo con el equipo de Schwarck. Te responderemos aquí mismo."
+                }
+              />
+            ) : (
+              <ChatThread>{rows}</ChatThread>
+            )}
+
+            <View className="gap-1.5 pt-1">
+              <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Mensajes rápidos
+              </Text>
+              <HorizontalScrollShadow surface="surface" size={24}>
+                <View className="flex-row gap-1.5">
+                  {quickPrompts.map((prompt) => (
+                    <ScalePressable
+                      key={prompt}
+                      onPress={() => sendMessage(prompt)}
+                      scaleTo={0.96}
+                      className="rounded-full border border-border bg-surface-secondary px-3 py-1.5"
+                    >
+                      <Text className="text-[12px] font-medium text-foreground">{prompt}</Text>
+                    </ScalePressable>
+                  ))}
+                </View>
+              </HorizontalScrollShadow>
+            </View>
+          </View>
+        )}
+      </Hoja>
+
+      {pickerOpen ? (
+        <Hoja
+          open
+          onClose={() => setPickerOpen(false)}
+          eyebrow="Hablar de…"
+          title="Elige una pieza, petición o anuncio"
+          subtitle="La conversación queda unida a ese elemento"
+        >
+          {pickerItems.length === 0 ? (
+            <EmptyCard icon="link" title="Nada para referenciar" description="Aún no hay piezas, peticiones ni anuncios en el portal." />
+          ) : (
+            <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+              {pickerItems.map((it, idx) => (
+                <View key={it.key}>
+                  {idx > 0 ? <Separator className="mx-3.5" /> : null}
+                  <ListGroup.Item
+                    onPress={() => {
+                      setActiveKey(it.key);
+                      setView("chat");
+                      setPickerOpen(false);
+                    }}
+                  >
+                    <ListGroup.ItemPrefix>
+                      <Bubble icon={it.icon} color={it.color} size={34} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]" numberOfLines={1}>
+                        {it.title}
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
+                        {it.subtitle}
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 14, color: muted }} />
+                  </ListGroup.Item>
+                </View>
+              ))}
+            </ListGroup>
+          )}
+        </Hoja>
+      ) : null}
+    </>
   );
 }
 
@@ -2554,7 +2909,7 @@ function PersonalizarInicioHoja(): JSX.Element {
           Toca para activar o desactivar atajos y usa las flechas para elegir su orden.
         </Text>
         <View className="flex-row flex-wrap gap-1.5 pt-1">
-          {SHORTCUT_CATALOG.map((s) => (
+          {SHORTCUT_CATALOG.filter((s) => studio || !s.studioOnly).map((s) => (
             <TagPill
               key={s.id}
               label={s.label}
@@ -3376,6 +3731,7 @@ export function PortalOverlays(): JSX.Element | null {
   if (overlay.type === "pieza") return <PiezaHoja key={overlay.id} id={overlay.id} />;
   if (overlay.type === "enviar") return <EnviarHoja initialTaskId={overlay.taskId} />;
   if (overlay.type === "buscar") return <BuscarHoja />;
+  if (overlay.type === "comando") return <CommandPalette />;
   if (overlay.type === "novedades") return <NovedadesHoja />;
   if (overlay.type === "revisar") return <RevisarHoja />;
   if (overlay.type === "chat") {

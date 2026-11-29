@@ -32,6 +32,16 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
+import {
+  businessSummary,
+  clockText,
+  elapsedMs,
+  ngMoneyShort,
+  runningEntry,
+  taskKey,
+} from "@/lib/negocio-calc";
+import { totalUnread, useChatRead } from "@/lib/chat-read";
+import { useNegocio, useTicker } from "@/lib/negocio-store";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { ActiveOverlay } from "@/lib/types";
 
@@ -134,6 +144,24 @@ function LinearCommandPanel({
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
   const danger = useThemeColor("danger");
+  const ng = useNegocio();
+  const ngRunning = runningEntry(ng.data);
+  const ngSummary = useMemo(
+    () => (ng.data && !ngRunning ? businessSummary(ng.data, "month") : null),
+    [ng.data, ngRunning],
+  );
+  const ngBase = ng.data?.settings.currency || "USD";
+  const ngDescription = ngRunning
+    ? "Cronometrando · " + clockText(elapsedMs(ngRunning))
+    : ng.source === "none"
+      ? "Conecta el panel de schwarckdev.com"
+      : ngSummary && ngSummary.receivable > 0
+        ? "Por cobrar " +
+          ngMoneyShort(ngSummary.receivable, ngBase) +
+          (ngSummary.overdueCount
+            ? " · " + ngSummary.overdueCount + (ngSummary.overdueCount === 1 ? " vencida" : " vencidas")
+            : "")
+        : "Facturas, gastos, tareas y horas";
 
   const progress = useSharedValue(0);
   const closingRef = useRef(false);
@@ -176,10 +204,11 @@ function LinearCommandPanel({
     dismiss(() => openOverlay(overlay));
   };
 
-  const chatCount = useMemo(() => {
-    const comments = data?.comments ?? [];
-    return comments.length;
-  }, [data?.comments]);
+  const chatRead = useChatRead(data?.client.id);
+  const chatCount = useMemo(
+    () => totalUnread(data?.comments ?? [], chatRead, studio),
+    [data?.comments, chatRead, studio],
+  );
 
   const meetingsCount = useMemo(() => {
     return (data?.meetings ?? []).filter(
@@ -305,6 +334,23 @@ function LinearCommandPanel({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ padding: 12, gap: 12 }}
             >
+              {/* Paleta de comandos: acciones, pantallas, Negocio y búsqueda */}
+              <ScalePressable
+                onPress={() => openAfterClose({ type: "comando" })}
+                scaleTo={0.985}
+                accessibilityLabel="Abrir paleta de comandos"
+                className="flex-row items-center gap-2.5 rounded-[18px] border border-border bg-surface-secondary px-3.5 py-3"
+              >
+                <PortalIcon name="magnifier" size={15} color={muted} />
+                <Text className="flex-1 text-[13px] text-muted" numberOfLines={1}>
+                  Buscar o ejecutar un comando…
+                </Text>
+                <View className="flex-row items-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-0.5">
+                  <PortalIcon name="keyboard" size={11} color={muted} />
+                  <Text className="text-[10px] font-bold text-muted">Comandos</Text>
+                </View>
+              </ScalePressable>
+
               {/* Fila de 4 comandos rápidos estilo Linear */}
               <View className="flex-row gap-2">
                 <ScalePressable
@@ -376,6 +422,46 @@ function LinearCommandPanel({
                   Espacio de trabajo
                 </Text>
                 <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+                  {ng.available ? (
+                    <>
+                      <ListGroup.Item
+                        onPress={() => {
+                          void hapticTap();
+                          dismiss(() => router.push("/negocio"));
+                        }}
+                      >
+                        <ListGroup.ItemPrefix>
+                          <PortalIcon
+                            name={ngRunning ? "stopwatch" : "briefcase"}
+                            size={17}
+                            color={accent}
+                          />
+                        </ListGroup.ItemPrefix>
+                        <ListGroup.ItemContent>
+                          <ListGroup.ItemTitle className="text-[13.5px]">Negocio</ListGroup.ItemTitle>
+                          <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
+                            {ngDescription}
+                          </ListGroup.ItemDescription>
+                        </ListGroup.ItemContent>
+                        <ListGroup.ItemSuffix>
+                          {ng.source === "demo" ? (
+                            <Chip size="sm" variant="soft" color="default" className="px-2 py-0.5">
+                              <Chip.Label className="text-[10px] font-bold">Demo</Chip.Label>
+                            </Chip>
+                          ) : ng.pending ? (
+                            <Chip size="sm" variant="soft" color="warning" className="px-2 py-0.5">
+                              <Chip.Label className="text-[10px] font-bold">{ng.pending}</Chip.Label>
+                            </Chip>
+                          ) : (
+                            <PortalIcon name="chevron-right" size={14} color={muted} />
+                          )}
+                        </ListGroup.ItemSuffix>
+                      </ListGroup.Item>
+
+                      <Separator className="mx-3.5" />
+                    </>
+                  ) : null}
+
                   <ListGroup.Item onPress={() => openAfterClose({ type: "proyecto" })}>
                     <ListGroup.ItemPrefix>
                       <PortalIcon name="sparkles" size={17} color={accent} />
@@ -688,8 +774,27 @@ export function FloatingBottomDock({
   navigateToTab: (routeKey: string) => void;
 }): JSX.Element {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { theme } = useUniwind();
   const { activeEntry, data, studio, unreadCount, dockShowLabels, openOverlay } = usePortal();
+  const ng = useNegocio();
+  const dockChatRead = useChatRead(data?.client.id);
+  const dockUnread = useMemo(
+    () => (studio ? 0 : totalUnread(data?.comments ?? [], dockChatRead, false)),
+    [studio, data?.comments, dockChatRead],
+  );
+  const running = runningEntry(ng.data);
+  const timerLive = Boolean(running?.resumedAt);
+  const now = useTicker(timerLive);
+  const accentColor = useThemeColor("accent");
+  const warningColor = useThemeColor("warning");
+  const runningTask = running?.taskId ? ng.data?.tasks.find((t) => t.id === running.taskId) : null;
+  const runningProject = running?.projectId
+    ? ng.data?.projects.find((x) => x.id === running.projectId)
+    : null;
+  const runningLabel = runningTask && ng.data
+    ? taskKey(runningTask, ng.data) + " · " + runningTask.title
+    : runningProject?.name || running?.note || (timerLive ? "Cronometrando" : "En pausa");
 
   const bg = useThemeColor("background");
   const muted = useThemeColor("muted");
@@ -883,8 +988,61 @@ export function FloatingBottomDock({
           className="h-12 w-12 shrink-0 items-center justify-center rounded-full bg-accent"
         >
           <PortalIcon name={studio ? "plus" : "comments"} size={19} color={accentFg} />
+          {dockUnread > 0 ? (
+            <View className="absolute -right-0.5 -top-0.5 min-w-[17px] items-center justify-center rounded-full border-2 border-background bg-danger px-1">
+              <Text className="text-[9px] font-bold leading-[12px] text-white">
+                {dockUnread > 9 ? "9+" : dockUnread}
+              </Text>
+            </View>
+          ) : null}
         </ScalePressable>
       </View>
+
+      {running ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: Math.max(18, insets.bottom + 10) + (dockShowLabels ? 66 : 62),
+          }}
+          className="items-center"
+        >
+          <ScalePressable
+            onPress={() => {
+              void hapticTap();
+              router.push({ pathname: "/negocio", params: { s: "horas" } });
+            }}
+            scaleTo={0.96}
+            accessibilityLabel="Temporizador en marcha: abrir horas"
+            style={{
+              backgroundColor: glassBg,
+              borderColor: hexWithAlpha(timerLive ? accentColor : warningColor, 0.45),
+              shadowColor: "#000",
+              shadowOpacity: theme === "dark" ? 0.45 : 0.14,
+              shadowRadius: 12,
+              shadowOffset: { width: 0, height: 4 },
+              elevation: 9,
+            }}
+            className="max-w-[78%] flex-row items-center gap-2 rounded-full border px-3 py-1.5"
+          >
+            <View
+              style={{ backgroundColor: timerLive ? accentColor : warningColor }}
+              className="h-2 w-2 rounded-full"
+            />
+            <Text
+              style={{ fontVariant: ["tabular-nums"] }}
+              className="text-[12.5px] font-bold text-foreground"
+            >
+              {clockText(elapsedMs(running, now))}
+            </Text>
+            <Text className="shrink text-[11.5px] text-muted" numberOfLines={1}>
+              {runningLabel}
+            </Text>
+          </ScalePressable>
+        </View>
+      ) : null}
 
       <LinearCommandPanel
         open={menuOpen}

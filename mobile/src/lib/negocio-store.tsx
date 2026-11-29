@@ -1,0 +1,652 @@
+// Negocio en el teléfono: los datos del panel del estudio (/admin) con la misma
+// API del Worker que usa la web (/api/admin/crm). Se cargan enteros al abrir,
+// cada cambio se aplica aquí al momento y se manda en lotes en segundo plano.
+// Si no hay conexión, los cambios esperan en una fila guardada en el teléfono.
+//
+// En el modo demostración del estudio se trabaja sobre datos de ejemplo que
+// solo viven en memoria.
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
+import type { JSX, ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { todayIso } from "./format";
+import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
+import { buildNegocioDemo } from "./negocio-demo";
+import type { NgCol, NgData, NgItem, NgOp, NgSource, NgTimeEntry } from "./negocio-types";
+import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
+
+export const NEGOCIO_ORIGIN = "https://schwarckdev.com";
+const API_BASE = `${NEGOCIO_ORIGIN}/api/admin`;
+
+const CACHE_KEY = "schwarck:mobile:negocio:cache:v1";
+const QUEUE_KEY = "schwarck:mobile:negocio:queue:v1";
+const LINKED_KEY = "schwarck:mobile:negocio:linked";
+const PREVIEW_KEY = "schwarck:mobile:negocio:preview-demo";
+const SECRET_KEY = "schwarck_negocio_panel_pass";
+
+const BATCH = 40;
+const FLUSH_DELAY = 700;
+
+const COLLECTIONS: NgCol[] = [
+  "customers",
+  "catalog",
+  "paytemplates",
+  "docs",
+  "projects",
+  "tasks",
+  "time",
+  "expenses",
+  "vendors",
+  "categories",
+  "pages",
+];
+
+class NgHttpError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const method = init.method || "GET";
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      // El Worker solo acepta escrituras que digan venir del propio sitio.
+      Origin: NEGOCIO_ORIGIN,
+      ...(init.body !== undefined ? { "Content-Type": "application/json" } : null),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new NgHttpError(json?.error || "No se pudo completar.", res.status);
+  return json;
+}
+
+function normalize(raw: Partial<NgData> & Record<string, unknown>): NgData {
+  const out = { settings: (raw.settings as NgData["settings"]) || {} } as NgData;
+  for (const col of COLLECTIONS) {
+    const list = raw[col];
+    (out as unknown as Record<string, unknown>)[col] = Array.isArray(list) ? list : [];
+  }
+  return out;
+}
+
+function upsert<T extends { id: string }>(list: T[], item: T): T[] {
+  const at = list.findIndex((x) => x.id === item.id);
+  if (at < 0) return [...list, item];
+  const next = list.slice();
+  next[at] = item;
+  return next;
+}
+
+interface NegocioContextValue {
+  /** Solo el estudio ve Negocio. */
+  available: boolean;
+  source: NgSource;
+  data: NgData | null;
+  loading: boolean;
+  syncing: boolean;
+  pending: number;
+  offline: boolean;
+  needsLogin: boolean;
+  error: string | null;
+  notice: string | null;
+  lastSyncAt: string | null;
+  rememberedLogin: boolean;
+  clearNotice: () => void;
+  connect: (password: string, remember: boolean) => Promise<void>;
+  disconnect: () => Promise<void>;
+  previewDemo: (on: boolean) => Promise<void>;
+  refresh: () => Promise<void>;
+  put: (col: NgCol, item: NgItem) => void;
+  remove: (col: NgCol, id: string) => void;
+  deleteFile: (id: string) => void;
+  startTimer: (opts?: { projectId?: string; taskId?: string; note?: string }) => NgTimeEntry | null;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
+  stopTimer: () => NgTimeEntry | null;
+  discardTimer: () => void;
+}
+
+const NegocioContext = createContext<NegocioContextValue | null>(null);
+
+export function NegocioProvider({ children }: { children: ReactNode }): JSX.Element {
+  const { mode, studio, authenticated } = usePortal();
+
+  const [linked, setLinked] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [prefsReady, setPrefsReady] = useState(false);
+  const [rememberedLogin, setRememberedLogin] = useState(false);
+
+  const [data, setData] = useState<NgData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [offline, setOffline] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+
+  const dataRef = useRef<NgData | null>(null);
+  const queueRef = useRef(new Map<string, NgOp>());
+  const busyRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryRef = useRef(0);
+  const batchRef = useRef(BATCH);
+  const sourceRef = useRef<NgSource>("none");
+  const needsLoginRef = useRef(false);
+
+  const available = authenticated && studio;
+  const source: NgSource = !available
+    ? "none"
+    : mode === "demo-studio"
+      ? "demo"
+      : mode === "live"
+        ? linked
+          ? "live"
+          : preview
+            ? "demo"
+            : "none"
+        : "none";
+
+  // Las funciones que corren fuera del render (temporizadores, respuestas) leen estos espejos.
+  useLayoutEffect(() => {
+    sourceRef.current = source;
+  }, [source]);
+  useLayoutEffect(() => {
+    needsLoginRef.current = needsLogin;
+  }, [needsLogin]);
+  useLayoutEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const commit = useCallback((next: NgData | null) => {
+    dataRef.current = next;
+    setData(next);
+  }, []);
+
+  // Al cambiar de origen (demo, conectado o nada) se empieza de cero.
+  const [loadedSource, setLoadedSource] = useState<NgSource | null>(null);
+  if (prefsReady && loadedSource !== source) {
+    setLoadedSource(source);
+    setData(source === "demo" ? buildNegocioDemo() : null);
+    setNeedsLogin(false);
+    setOffline(false);
+    setError(null);
+  }
+
+  // ── Preferencias guardadas ──
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const [l, p, q] = await Promise.all([
+        AsyncStorage.getItem(LINKED_KEY),
+        AsyncStorage.getItem(PREVIEW_KEY),
+        AsyncStorage.getItem(QUEUE_KEY),
+      ]);
+      const secret = await SecureStore.getItemAsync(SECRET_KEY).catch(() => null);
+      if (!alive) return;
+      setLinked(l === "1");
+      setPreview(p === "1");
+      setRememberedLogin(Boolean(secret));
+      try {
+        const ops = q ? (JSON.parse(q) as NgOp[]) : [];
+        for (const op of ops) queueRef.current.set(`${op.col}:${op.id}`, op);
+        setPending(queueRef.current.size);
+      } catch {
+        // Una fila ilegible no debe impedir abrir Negocio.
+      }
+      setPrefsReady(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const persistQueue = useCallback(() => {
+    const ops = [...queueRef.current.values()];
+    setPending(ops.length);
+    void AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(ops)).catch(() => {});
+  }, []);
+
+  // ── Caché local de la versión conectada ──
+
+  const cacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (source !== "live" || !data) return;
+    if (cacheTimer.current) clearTimeout(cacheTimer.current);
+    cacheTimer.current = setTimeout(() => {
+      void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => {});
+    }, 900);
+  }, [data, source]);
+
+  // ── Envío de la fila ──
+
+  const flushRef = useRef<() => Promise<void>>(async () => {});
+  const flush = useCallback(async (): Promise<void> => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (sourceRef.current !== "live" || needsLoginRef.current || busyRef.current) return;
+    const ops = [...queueRef.current.values()].slice(0, batchRef.current);
+    if (!ops.length) return;
+    busyRef.current = true;
+    setSyncing(true);
+    for (const op of ops) queueRef.current.delete(`${op.col}:${op.id}`);
+    try {
+      const res = await api<{
+        saved: { col: string; item: NgItem }[];
+        conflicts?: { col: string; item: NgItem }[];
+      }>("/crm/batch", { method: "POST", body: { ops } });
+      retryRef.current = 0;
+      batchRef.current = Math.min(BATCH, batchRef.current * 2);
+      setOffline(false);
+      const current = dataRef.current;
+      if (current) {
+        let next = current;
+        for (const { col, item } of res.saved || []) {
+          if (col === "settings") {
+            next = { ...next, settings: item as unknown as NgData["settings"] };
+            continue;
+          }
+          const key = col as NgCol;
+          if (!COLLECTIONS.includes(key)) continue;
+          // Si mientras tanto se volvió a editar, se queda lo de aquí (irá en el siguiente lote),
+          // pero partiendo de la versión que acaba de guardar el servidor: si no, sería un conflicto.
+          const queued = queueRef.current.get(`${key}:${item.id}`);
+          if (queued) {
+            const savedAt = (item as { updatedAt?: string }).updatedAt;
+            if (queued.op === "put" && key === "docs" && savedAt) queued.base = savedAt;
+            continue;
+          }
+          next = { ...next, [key]: upsert(next[key] as { id: string }[], item) } as NgData;
+        }
+        for (const { col, item } of res.conflicts || []) {
+          const key = col as NgCol;
+          if (!COLLECTIONS.includes(key)) continue;
+          next = { ...next, [key]: upsert(next[key] as { id: string }[], item) } as NgData;
+          setNotice("Ese documento cambió en otro sitio: se cargó la versión más nueva.");
+        }
+        commit(next);
+      }
+      setLastSyncAt(nowIso());
+    } catch (e) {
+      const status = e instanceof NgHttpError ? e.status : 0;
+      if (status === 401) {
+        for (const op of ops) if (!queueRef.current.has(`${op.col}:${op.id}`)) queueRef.current.set(`${op.col}:${op.id}`, op);
+        needsLoginRef.current = true;
+        setNeedsLogin(true);
+      } else if (status >= 400 && status < 500 && ![408, 429].includes(status)) {
+        if (ops.length === 1) {
+          // Un cambio que el servidor nunca va a aceptar: se aparta y sigue lo demás.
+          setError(e instanceof Error ? e.message : "El servidor no aceptó un cambio.");
+        } else {
+          // Los lotes siguientes se parten por la mitad hasta dar con el culpable.
+          for (const op of ops) if (!queueRef.current.has(`${op.col}:${op.id}`)) queueRef.current.set(`${op.col}:${op.id}`, op);
+          batchRef.current = Math.max(1, Math.floor(ops.length / 2));
+        }
+      } else {
+        for (const op of ops) if (!queueRef.current.has(`${op.col}:${op.id}`)) queueRef.current.set(`${op.col}:${op.id}`, op);
+        setOffline(status === 0);
+        retryRef.current = Math.min(retryRef.current + 1, 5);
+        const wait = [3000, 6000, 15000, 30000, 60000][retryRef.current - 1] || 60000;
+        timerRef.current = setTimeout(() => void flushRef.current(), wait);
+      }
+    } finally {
+      busyRef.current = false;
+      setSyncing(false);
+      persistQueue();
+    }
+    if (queueRef.current.size && !timerRef.current && !needsLoginRef.current) {
+      timerRef.current = setTimeout(() => void flushRef.current(), 250);
+    }
+  }, [commit, persistQueue]);
+
+  useLayoutEffect(() => {
+    flushRef.current = flush;
+  }, [flush]);
+
+  const schedule = useCallback(() => {
+    persistQueue();
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => void flush(), FLUSH_DELAY);
+  }, [flush, persistQueue]);
+
+  // ── Carga ──
+
+  const loadLive = useCallback(
+    async (fromCache: boolean): Promise<void> => {
+      setLoading(true);
+      try {
+        if (fromCache && !dataRef.current) {
+          const cached = await AsyncStorage.getItem(CACHE_KEY);
+          if (cached) commit(normalize(JSON.parse(cached)));
+        }
+        const fetchCrm = () => api<Partial<NgData> & Record<string, unknown>>("/crm");
+        let raw: Partial<NgData> & Record<string, unknown>;
+        try {
+          raw = await fetchCrm();
+        } catch (first) {
+          // Con la contraseña recordada, la sesión vencida se renueva sola una vez.
+          if (!(first instanceof NgHttpError && first.status === 401)) throw first;
+          const secret = await SecureStore.getItemAsync(SECRET_KEY).catch(() => null);
+          if (!secret) throw first;
+          await api("/login", { method: "POST", body: { password: secret } }).catch(() => {
+            throw first;
+          });
+          raw = await fetchCrm();
+        }
+        let next = normalize(raw);
+        // Lo que aún espera en la fila manda sobre lo que llegó.
+        for (const op of queueRef.current.values()) {
+          const list = next[op.col] as { id: string }[];
+          next = {
+            ...next,
+            [op.col]: op.op === "delete" ? list.filter((x) => x.id !== op.id) : upsert(list, op.item),
+          } as NgData;
+        }
+        commit(next);
+        setNeedsLogin(false);
+        needsLoginRef.current = false;
+        setOffline(false);
+        setError(null);
+        setLastSyncAt(nowIso());
+        if (queueRef.current.size) void flush();
+      } catch (e) {
+        const status = e instanceof NgHttpError ? e.status : 0;
+        if (status === 401) {
+          setNeedsLogin(true);
+          needsLoginRef.current = true;
+        } else if (status === 0) {
+          setOffline(true);
+        } else {
+          setError(e instanceof Error ? e.message : "No se pudo cargar Negocio.");
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [commit, flush],
+  );
+
+  useEffect(() => {
+    if (prefsReady && source === "live") void loadLive(true);
+  }, [source, prefsReady, loadLive]);
+
+  // ── Acciones ──
+
+  const connect = useCallback(
+    async (password: string, remember: boolean): Promise<void> => {
+      const pass = password.trim();
+      if (!pass) throw new Error("Escribe la contraseña del panel.");
+      try {
+        await api("/login", { method: "POST", body: { password: pass } });
+      } catch (e) {
+        const status = e instanceof NgHttpError ? e.status : 0;
+        if (status === 0) throw new Error("Sin conexión con schwarckdev.com. Revisa tu internet.");
+        throw e instanceof Error ? e : new Error("No se pudo entrar.");
+      }
+      if (remember) {
+        await SecureStore.setItemAsync(SECRET_KEY, pass).catch(() => {});
+        setRememberedLogin(true);
+      } else {
+        await SecureStore.deleteItemAsync(SECRET_KEY).catch(() => {});
+        setRememberedLogin(false);
+      }
+      await AsyncStorage.multiSet([
+        [LINKED_KEY, "1"],
+        [PREVIEW_KEY, "0"],
+      ]);
+      setPreview(false);
+      setNeedsLogin(false);
+      needsLoginRef.current = false;
+      if (linked) {
+        await loadLive(false);
+      } else {
+        commit(null);
+        setLinked(true);
+      }
+      await hapticSuccess();
+    },
+    [linked, loadLive, commit],
+  );
+
+  const disconnect = useCallback(async (): Promise<void> => {
+    await api("/logout", { method: "POST", body: {} }).catch(() => {});
+    await SecureStore.deleteItemAsync(SECRET_KEY).catch(() => {});
+    await AsyncStorage.multiRemove([LINKED_KEY, CACHE_KEY, QUEUE_KEY]);
+    queueRef.current.clear();
+    setPending(0);
+    setRememberedLogin(false);
+    setLinked(false);
+    setNeedsLogin(false);
+    commit(null);
+  }, [commit]);
+
+  const previewDemo = useCallback(async (on: boolean): Promise<void> => {
+    await AsyncStorage.setItem(PREVIEW_KEY, on ? "1" : "0");
+    setPreview(on);
+  }, []);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    if (sourceRef.current === "live") {
+      await flush();
+      await loadLive(false);
+    }
+  }, [flush, loadLive]);
+
+  const put = useCallback(
+    (col: NgCol, item: NgItem) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const next = { ...current, [col]: upsert(current[col] as { id: string }[], item) } as NgData;
+      commit(next);
+      if (sourceRef.current === "live") {
+        const before = (current[col] as { id: string; updatedAt?: string }[]).find((x) => x.id === item.id);
+        const op: NgOp = {
+          op: "put",
+          col,
+          id: item.id,
+          item,
+          ...(col === "docs" && before?.updatedAt ? { base: before.updatedAt } : null),
+        };
+        queueRef.current.set(`${col}:${item.id}`, op);
+        schedule();
+      }
+    },
+    [commit, schedule],
+  );
+
+  const remove = useCallback(
+    (col: NgCol, id: string) => {
+      const current = dataRef.current;
+      if (!current) return;
+      const next = {
+        ...current,
+        [col]: (current[col] as { id: string }[]).filter((x) => x.id !== id),
+      } as NgData;
+      commit(next);
+      if (sourceRef.current === "live") {
+        queueRef.current.set(`${col}:${id}`, { op: "delete", col, id });
+        schedule();
+      }
+    },
+    [commit, schedule],
+  );
+
+  /** Los recibos de los gastos viven aparte (crm:file:<id>); se borran con su gasto. */
+  const deleteFile = useCallback((id: string) => {
+    if (sourceRef.current !== "live" || !id) return;
+    void api(`/crm/files/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+  }, []);
+
+  // ── Temporizador: solo hay uno, la entrada con `running` ──
+
+  const stopTimer = useCallback((): NgTimeEntry | null => {
+    const e = runningEntry(dataRef.current);
+    if (!e) return null;
+    const ms = elapsedMs(e);
+    if (ms < 60000) {
+      remove("time", e.id);
+      setNotice("Menos de un minuto: no se guardó.");
+      return null;
+    }
+    const saved: NgTimeEntry = {
+      ...e,
+      running: false,
+      end: nowIso(),
+      minutes: Math.round(ms / 60000),
+      accMs: 0,
+      resumedAt: "",
+    };
+    put("time", saved);
+    void hapticSuccess();
+    return saved;
+  }, [put, remove]);
+
+  const startTimer = useCallback(
+    (opts: { projectId?: string; taskId?: string; note?: string } = {}): NgTimeEntry | null => {
+      if (!dataRef.current) return null;
+      if (runningEntry(dataRef.current)) stopTimer();
+      const now = nowIso();
+      const entry: NgTimeEntry = {
+        id: ngUid(),
+        projectId: opts.projectId || "",
+        taskId: opts.taskId || "",
+        note: opts.note || "",
+        date: todayIso(),
+        start: now,
+        end: "",
+        minutes: 0,
+        running: true,
+        accMs: 0,
+        resumedAt: now,
+        rate: null,
+        billable: true,
+        invoiceId: "",
+      };
+      put("time", entry);
+      void hapticTap();
+      return entry;
+    },
+    [put, stopTimer],
+  );
+
+  const pauseTimer = useCallback(() => {
+    const e = runningEntry(dataRef.current);
+    if (!e?.resumedAt) return;
+    put("time", { ...e, accMs: elapsedMs(e), resumedAt: "" });
+    void hapticTap();
+  }, [put]);
+
+  const resumeTimer = useCallback(() => {
+    const e = runningEntry(dataRef.current);
+    if (!e || e.resumedAt) return;
+    put("time", { ...e, resumedAt: nowIso() });
+    void hapticTap();
+  }, [put]);
+
+  const discardTimer = useCallback(() => {
+    const e = runningEntry(dataRef.current);
+    if (!e) return;
+    remove("time", e.id);
+  }, [remove]);
+
+  const value = useMemo<NegocioContextValue>(
+    () => ({
+      available,
+      source,
+      data,
+      loading,
+      syncing,
+      pending,
+      offline,
+      needsLogin,
+      error,
+      notice,
+      lastSyncAt,
+      rememberedLogin,
+      clearNotice: () => setNotice(null),
+      connect,
+      disconnect,
+      previewDemo,
+      refresh,
+      put,
+      remove,
+      deleteFile,
+      startTimer,
+      pauseTimer,
+      resumeTimer,
+      stopTimer,
+      discardTimer,
+    }),
+    [
+      available,
+      source,
+      data,
+      loading,
+      syncing,
+      pending,
+      offline,
+      needsLogin,
+      error,
+      notice,
+      lastSyncAt,
+      rememberedLogin,
+      connect,
+      disconnect,
+      previewDemo,
+      refresh,
+      put,
+      remove,
+      deleteFile,
+      startTimer,
+      pauseTimer,
+      resumeTimer,
+      stopTimer,
+      discardTimer,
+    ],
+  );
+
+  return <NegocioContext.Provider value={value}>{children}</NegocioContext.Provider>;
+}
+
+export function useNegocio(): NegocioContextValue {
+  const ctx = useContext(NegocioContext);
+  if (!ctx) throw new Error("useNegocio debe usarse dentro de NegocioProvider");
+  return ctx;
+}
+
+/** Hora actual que se pone al día cada segundo mientras `active` (para cronómetros). */
+export function useTicker(active: boolean, every = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const first = setTimeout(() => setNow(Date.now()), 0);
+    const id = setInterval(() => setNow(Date.now()), every);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, [active, every]);
+  return now;
+}

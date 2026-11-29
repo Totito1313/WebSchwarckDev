@@ -39,6 +39,7 @@ import {
   greeting,
   todayIso,
 } from "@/lib/format";
+import { NegocioHomeWidget } from "@/components/negocio/NegocioHomeWidget";
 import { SHORTCUT_CATALOG } from "@/lib/home-catalog";
 import { usePortal } from "@/lib/portal-store";
 
@@ -155,6 +156,8 @@ export default function InicioScreen(): JSX.Element {
     else if (id === "calendario") router.push("/(tabs)/marketing");
     else if (id === "peticiones") router.push("/(tabs)/peticiones");
     else if (id === "cronologia") router.push("/(tabs)/cronologia");
+    else if (id === "comandos") openOverlay({ type: "comando" });
+    else if (id === "negocio" && studio) router.push("/negocio");
   }
 
   function renderChatWidget(): ReactNode {
@@ -194,7 +197,8 @@ export default function InicioScreen(): JSX.Element {
   function renderShortcutsWidget(): ReactNode {
     const activeShortcuts = homeShortcuts
       .map((id) => SHORTCUT_CATALOG.find((s) => s.id === id))
-      .filter((x): x is (typeof SHORTCUT_CATALOG)[number] => Boolean(x));
+      .filter((x): x is (typeof SHORTCUT_CATALOG)[number] => Boolean(x))
+      .filter((x) => studio || !x.studioOnly);
 
     return (
       <Widget
@@ -236,6 +240,7 @@ export default function InicioScreen(): JSX.Element {
 
   function renderStudioWidget(id: string): ReactNode {
     if (!data) return null;
+    if (id === "negocio") return <NegocioHomeWidget key="negocio" />;
     if (id === "atencion") {
       return (
         <View key="atencion" className="gap-2.5">

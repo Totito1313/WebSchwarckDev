@@ -283,6 +283,7 @@ export type ActiveOverlay =
   | { type: "pieza"; id: string }
   | { type: "enviar"; taskId?: string | null }
   | { type: "buscar" }
+  | { type: "comando" }
   | { type: "novedades" }
   | { type: "revisar" }
   | { type: "todos" }

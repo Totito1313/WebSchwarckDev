@@ -40,6 +40,7 @@ const CACHE_PREFIX = "schwarck:mobile:cache:";
 const HOME_LAYOUT_PREFIX = "schwarck:mobile:home-layout:";
 const HOME_SHORTCUTS_KEY = "schwarck:mobile:home-shortcuts";
 const DOCK_LABELS_KEY = "schwarck:mobile:dock-labels";
+const NEGOCIO_WIDGET_OFFERED_KEY = "schwarck:mobile:home-negocio-offered";
 
 export const DEFAULT_CLIENT_WIDGETS = [
   "valoracion",
@@ -60,6 +61,7 @@ export const DEFAULT_CLIENT_WIDGETS = [
 
 export const DEFAULT_STUDIO_WIDGETS = [
   "atencion",
+  "negocio",
   "chat",
   "resumen",
   "crear",
@@ -551,7 +553,18 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             }
             if (savedStudioW) {
               const parsed = JSON.parse(savedStudioW);
-              if (Array.isArray(parsed) && parsed.length > 0) setStudioWidgets(parsed);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                // El bloque de Negocio se ofrece una sola vez a quien ya tenía su Inicio ordenado.
+                const offered = await AsyncStorage.getItem(NEGOCIO_WIDGET_OFFERED_KEY).catch(() => null);
+                let next = parsed as string[];
+                if (!offered && !next.includes("negocio")) {
+                  const at = Math.max(0, next.indexOf("atencion") + 1);
+                  next = [...next.slice(0, at), "negocio", ...next.slice(at)];
+                  void AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}studio`, JSON.stringify(next)).catch(() => {});
+                }
+                if (!offered) void AsyncStorage.setItem(NEGOCIO_WIDGET_OFFERED_KEY, "1").catch(() => {});
+                setStudioWidgets(next);
+              }
             }
             if (savedShortcuts) {
               const parsed = JSON.parse(savedShortcuts);
