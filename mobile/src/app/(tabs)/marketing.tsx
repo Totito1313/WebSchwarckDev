@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
 import { FloatingTopBar, useHideOnScroll } from "@/components/PortalChrome";
@@ -39,6 +39,7 @@ import {
   formatShortDate,
   formatWeekDay,
   mondayOfIso,
+  parseContactAction,
   shiftMonthYm,
   todayIso,
 } from "@/lib/format";
@@ -105,7 +106,7 @@ const NEXT_LEAD_STAGE: Record<string, { next: string; label: string }> = {
 };
 
 export default function MarketingScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
+  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("marketing");
   const { data, refreshing, offline, refresh, studio, openOverlay, saveLead } = usePortal();
   const { toast } = useToast();
 
@@ -248,6 +249,7 @@ export default function MarketingScreen(): JSX.Element {
       <FloatingTopBar section="Marketing" headerHidden={headerHidden} />
 
       <ScrollView
+        ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={{
@@ -1040,6 +1042,7 @@ export default function MarketingScreen(): JSX.Element {
                       tone: "default" as const,
                     };
                     const nextStep = NEXT_LEAD_STAGE[l.stage];
+                    const contactAct = parseContactAction(l.contact);
                     return (
                       <View
                         key={l.id}
@@ -1078,37 +1081,69 @@ export default function MarketingScreen(): JSX.Element {
                           <Tone label={st.label} tone={st.tone} />
                         </ScalePressable>
 
-                        {nextStep ? (
-                          <View className="flex-row items-center justify-between border-t border-border/70 pt-2">
-                            <Text className="text-[11px] text-muted" numberOfLines={1}>
-                              {l.contact || "Sin contacto registrado"}
-                            </Text>
-                            <ScalePressable
-                              onPress={async () => {
-                                await saveLead({
-                                  id: l.id,
-                                  name: l.name,
-                                  contact: l.contact || undefined,
-                                  source: l.source || "instagram",
-                                  stage: nextStep.next,
-                                  value: l.value || undefined,
-                                  date: l.date || undefined,
-                                  campaign: l.campaign || undefined,
-                                  notes: l.notes || undefined,
-                                });
-                                toast.show({
-                                  label: `${l.name} → ${nextStep.label}`,
-                                  variant: nextStep.next === "ganado" ? "success" : "default",
-                                });
-                              }}
-                              scaleTo={0.96}
-                              className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
-                            >
-                              <Text className="text-[11px] font-semibold text-accent">
-                                Pasar a {nextStep.label}
+                        {contactAct || nextStep ? (
+                          <View className="flex-row flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
+                            {contactAct ? (
+                              <ScalePressable
+                                onPress={() => void Linking.openURL(contactAct.url).catch(() => {})}
+                                scaleTo={0.96}
+                                className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
+                              >
+                                <Ionicons
+                                  name={
+                                    contactAct.kind === "whatsapp"
+                                      ? "logo-whatsapp"
+                                      : contactAct.kind === "instagram"
+                                        ? "logo-instagram"
+                                        : "mail-outline"
+                                  }
+                                  size={12}
+                                  color={
+                                    contactAct.kind === "whatsapp"
+                                      ? "#34c759"
+                                      : contactAct.kind === "instagram"
+                                        ? "#e1306c"
+                                        : accent
+                                  }
+                                />
+                                <Text className="text-[11px] font-semibold text-foreground">
+                                  {contactAct.label}
+                                </Text>
+                              </ScalePressable>
+                            ) : (
+                              <Text className="text-[11px] text-muted" numberOfLines={1}>
+                                {l.contact || "Sin contacto"}
                               </Text>
-                              <Ionicons name="arrow-forward" size={11} color={accent} />
-                            </ScalePressable>
+                            )}
+
+                            {nextStep ? (
+                              <ScalePressable
+                                onPress={async () => {
+                                  await saveLead({
+                                    id: l.id,
+                                    name: l.name,
+                                    contact: l.contact || undefined,
+                                    source: l.source || "instagram",
+                                    stage: nextStep.next,
+                                    value: l.value || undefined,
+                                    date: l.date || undefined,
+                                    campaign: l.campaign || undefined,
+                                    notes: l.notes || undefined,
+                                  });
+                                  toast.show({
+                                    label: `${l.name} → ${nextStep.label}`,
+                                    variant: nextStep.next === "ganado" ? "success" : "default",
+                                  });
+                                }}
+                                scaleTo={0.96}
+                                className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
+                              >
+                                <Text className="text-[11px] font-semibold text-accent">
+                                  Pasar a {nextStep.label}
+                                </Text>
+                                <Ionicons name="arrow-forward" size={11} color={accent} />
+                              </ScalePressable>
+                            ) : null}
                           </View>
                         ) : null}
                       </View>

@@ -42,7 +42,7 @@ import { usePortal } from "@/lib/portal-store";
 
 export default function InicioScreen(): JSX.Element {
   const router = useRouter();
-  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
+  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("index");
   const {
     data,
     loadingData,
@@ -983,6 +983,7 @@ export default function InicioScreen(): JSX.Element {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentContainerStyle={{

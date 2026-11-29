@@ -164,7 +164,7 @@ function DayReportCard({
 }
 
 export default function CronologiaScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
+  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("cronologia");
   const { data, refreshing, offline, refresh, studio, openOverlay, removePost, openResourceUrl } =
     usePortal();
   const { toast } = useToast();
@@ -294,6 +294,7 @@ export default function CronologiaScreen(): JSX.Element {
       <FloatingTopBar section="Cronología" headerHidden={headerHidden} />
 
       <ScrollView
+        ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={{

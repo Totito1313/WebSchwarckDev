@@ -240,10 +240,12 @@ interface PortalContextValue {
   removeLead: (leadId: string) => Promise<void>;
   upsertMetrics: (params: {
     month: string;
+    channel?: string;
     reach?: number;
     impressions?: number;
     engagement?: number;
     followers?: number;
+    new_followers?: number;
     clicks?: number;
     leads?: number;
     sales?: number;
@@ -1659,10 +1661,12 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const upsertMetrics = useCallback(
     async (params: {
       month: string;
+      channel?: string;
       reach?: number;
       impressions?: number;
       engagement?: number;
       followers?: number;
+      new_followers?: number;
       clicks?: number;
       leads?: number;
       sales?: number;
@@ -1671,14 +1675,16 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     }): Promise<void> => {
       if (!data) return;
       const month = params.month.length === 7 ? `${params.month}-01` : params.month;
+      const channel = params.channel || "total";
       const row = {
         client_id: data.client.id,
         month,
-        channel: "total",
+        channel,
         reach: params.reach ?? 0,
         impressions: params.impressions ?? 0,
         engagement: params.engagement ?? 0,
         followers: params.followers ?? 0,
+        new_followers: params.new_followers ?? 0,
         clicks: params.clicks ?? 0,
         leads: params.leads ?? 0,
         sales: params.sales ?? 0,
@@ -1687,12 +1693,12 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       };
       if (mode !== "live") {
         mutateDemo((prev) => {
-          const exists = prev.metrics.some((m) => m.month === month && m.channel === "total");
+          const exists = prev.metrics.some((m) => m.month === month && m.channel === channel);
           return {
             ...prev,
             metrics: exists
               ? prev.metrics.map((m) =>
-                  m.month === month && m.channel === "total" ? { ...m, ...row } : m,
+                  m.month === month && m.channel === channel ? { ...m, ...row } : m,
                 )
               : [{ id: `met-${Date.now()}`, ...row }, ...prev.metrics],
           };

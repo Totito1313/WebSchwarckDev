@@ -46,7 +46,7 @@ function docIcon(type?: string): IoniconName {
 }
 
 export default function RecursosScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
+  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("recursos");
   const { data, refreshing, offline, refresh, studio, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
@@ -114,6 +114,7 @@ export default function RecursosScreen(): JSX.Element {
       <FloatingTopBar section="Recursos" headerHidden={headerHidden} />
 
       <ScrollView
+        ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={{

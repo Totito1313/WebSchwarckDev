@@ -48,7 +48,7 @@ function phaseOf(
 }
 
 export default function PeticionesScreen(): JSX.Element {
-  const { headerHidden, onScroll, topPadding } = useHideOnScroll();
+  const { headerHidden, onScroll, topPadding, scrollRef } = useHideOnScroll("peticiones");
   const {
     data,
     refreshing,
@@ -113,6 +113,7 @@ export default function PeticionesScreen(): JSX.Element {
       <FloatingTopBar section="Peticiones" headerHidden={headerHidden} />
 
       <ScrollView
+        ref={scrollRef}
         onScroll={onScroll}
         scrollEventThrottle={16}
         contentContainerStyle={{

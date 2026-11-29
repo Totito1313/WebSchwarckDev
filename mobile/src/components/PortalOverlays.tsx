@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import {
@@ -38,6 +38,7 @@ import {
   RESOURCE_KIND_META,
   VERDICT_META,
   addDaysIso,
+  dueInfo,
   foldText,
   formatAgo,
   formatCompact,
@@ -45,6 +46,7 @@ import {
   formatMoney,
   formatMonthFull,
   formatShortDate,
+  shiftMonthYm,
   todayIso,
 } from "@/lib/format";
 import {
@@ -178,9 +180,21 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
 
       {item.caption ? (
         <View className="rounded-2xl bg-surface-secondary p-3.5">
-          <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-            Texto / Copy
-          </Text>
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Texto / Copy
+            </Text>
+            <ScalePressable
+              onPress={() => {
+                const text = [item.caption, item.hashtags].filter(Boolean).join("\n\n");
+                void Share.share({ message: text });
+              }}
+              className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"
+            >
+              <Ionicons name="share-outline" size={12} color={accent} />
+              <Text className="text-[11px] font-semibold text-accent">Compartir copy</Text>
+            </ScalePressable>
+          </View>
           <Text className="mt-1.5 text-[13.5px] leading-5 text-foreground">{item.caption}</Text>
           {item.hashtags ? (
             <Text className="mt-2 text-[12px] text-accent">{item.hashtags}</Text>
@@ -1248,7 +1262,7 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
 }
 
 function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
-  const { data, closeOverlay, openResourceUrl } = usePortal();
+  const { data, studio, closeOverlay, openOverlay, openResourceUrl } = usePortal();
   const doc = (data?.documents ?? []).find((d) => d.id === id);
   if (!doc) return null;
 
@@ -1257,7 +1271,11 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
     doc.type === "receipt"
       ? { label: "Recibido", tone: "success" as const }
       : DOC_STATUS_META[doc.status || "open"] || DOC_STATUS_META.open;
-  const pending = Math.max(0, (doc.total || 0) - (doc.paid || 0));
+  const total = doc.total || 0;
+  const paid = doc.paid || 0;
+  const pending = Math.max(0, total - paid);
+  const paidPct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+  const due = dueInfo(doc.due_date);
 
   return (
     <Hoja
@@ -1267,25 +1285,59 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
       title={doc.title || `${typeMeta.label} ${doc.number || ""}`}
       subtitle={doc.issue_date ? `Emitido el ${formatShortDate(doc.issue_date)}` : undefined}
       footer={
-        doc.url ? (
-          <PillButton
-            label="Abrir documento"
-            icon="open-outline"
-            onPress={() => void openResourceUrl(doc.url)}
-          />
-        ) : (
-          <PillButton label="Cerrar" variant="secondary" onPress={closeOverlay} />
-        )
+        <>
+          {!studio ? (
+            <PillButton
+              label="Consultar"
+              icon="chatbubble-outline"
+              variant="secondary"
+              onPress={() => openOverlay({ type: "enviar", taskId: null })}
+            />
+          ) : null}
+          {doc.url ? (
+            <PillButton
+              label="Abrir documento"
+              icon="open-outline"
+              onPress={() => void openResourceUrl(doc.url)}
+            />
+          ) : (
+            <PillButton label="Cerrar" variant="secondary" onPress={closeOverlay} />
+          )}
+        </>
       }
     >
-      <Tone label={stMeta.label} tone={stMeta.tone} />
+      <View className="flex-row flex-wrap items-center gap-2">
+        <Tone label={stMeta.label} tone={stMeta.tone} />
+        {doc.due_date && pending > 0 ? (
+          <Tone
+            label={due.text}
+            tone={due.tone === "late" ? "danger" : due.tone === "soon" ? "warning" : "default"}
+          />
+        ) : null}
+      </View>
+
+      {doc.type === "invoice" && total > 0 ? (
+        <View className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
+          <View className="flex-row items-center justify-between">
+            <Text className="text-[12px] font-semibold text-foreground">Progreso de pago</Text>
+            <Text className="text-[12px] font-bold text-success">{paidPct}%</Text>
+          </View>
+          <View className="h-2.5 overflow-hidden rounded-full bg-default">
+            <View
+              style={{ width: `${paidPct}%` }}
+              className={`h-full rounded-full ${paidPct >= 100 ? "bg-success" : "bg-accent"}`}
+            />
+          </View>
+        </View>
+      ) : null}
+
       <KpiGrid
         items={[
-          { label: "Total", value: formatMoney(doc.total, doc.currency || "USD") },
+          { label: "Total", value: formatMoney(total, doc.currency || "USD") },
           {
             label: "Pagado",
-            value: formatMoney(doc.paid, doc.currency || "USD"),
-            tone: (doc.paid || 0) > 0 ? "success" : "default",
+            value: formatMoney(paid, doc.currency || "USD"),
+            tone: paid > 0 ? "success" : "default",
           },
           {
             label: "Pendiente",
@@ -1302,47 +1354,94 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
   );
 }
 
+const METRIC_CHANNELS = [
+  { id: "total", label: "Total", color: "#00b8d4" },
+  { id: "instagram", label: "Instagram", color: "#e1306c" },
+  { id: "tiktok", label: "TikTok", color: "#25c2d9" },
+  { id: "facebook", label: "Facebook", color: "#1877f2" },
+  { id: "web", label: "Web", color: "#387aff" },
+];
+
 function MetricasHoja(): JSX.Element {
   const { data, closeOverlay, upsertMetrics } = usePortal();
   const { toast } = useToast();
-  const latest = (data?.metrics ?? []).find((m) => m.channel === "total");
+  const fg = useThemeColor("foreground");
 
-  const [month, setMonth] = useState(latest?.month.slice(0, 7) || todayIso().slice(0, 7));
-  const [reach, setReach] = useState(String(latest?.reach ?? ""));
-  const [engagement, setEngagement] = useState(String(latest?.engagement ?? ""));
-  const [followers, setFollowers] = useState(String(latest?.followers ?? ""));
-  const [leads, setLeads] = useState(String(latest?.leads ?? ""));
-  const [sales, setSales] = useState(String(latest?.sales ?? ""));
-  const [spend, setSpend] = useState(String(latest?.spend ?? ""));
+  const initialYm =
+    (data?.metrics ?? []).find((m) => m.channel === "total")?.month.slice(0, 7) ||
+    todayIso().slice(0, 7);
+
+  const findRow = (ym: string, ch: string) =>
+    (data?.metrics ?? []).find((m) => m.month.slice(0, 7) === ym && m.channel === ch);
+
+  const [month, setMonth] = useState(initialYm);
+  const [channel, setChannel] = useState("total");
+  const initialRow = findRow(initialYm, "total");
+
+  const [reach, setReach] = useState(String(initialRow?.reach ?? ""));
+  const [impressions, setImpressions] = useState(String(initialRow?.impressions ?? ""));
+  const [engagement, setEngagement] = useState(String(initialRow?.engagement ?? ""));
+  const [followers, setFollowers] = useState(String(initialRow?.followers ?? ""));
+  const [newFollowers, setNewFollowers] = useState(String(initialRow?.new_followers ?? ""));
+  const [clicks, setClicks] = useState(String(initialRow?.clicks ?? ""));
+  const [leads, setLeads] = useState(String(initialRow?.leads ?? ""));
+  const [posts, setPosts] = useState(String(initialRow?.posts ?? ""));
+  const [sales, setSales] = useState(String(initialRow?.sales ?? ""));
+  const [spend, setSpend] = useState(String(initialRow?.spend ?? ""));
   const [busy, setBusy] = useState(false);
+
+  function pickPeriod(nextYm: string, nextCh: string): void {
+    setMonth(nextYm);
+    setChannel(nextCh);
+    const row = findRow(nextYm, nextCh);
+    setReach(row?.reach != null ? String(row.reach) : "");
+    setImpressions(row?.impressions != null ? String(row.impressions) : "");
+    setEngagement(row?.engagement != null ? String(row.engagement) : "");
+    setFollowers(row?.followers != null ? String(row.followers) : "");
+    setNewFollowers(row?.new_followers != null ? String(row.new_followers) : "");
+    setClicks(row?.clicks != null ? String(row.clicks) : "");
+    setLeads(row?.leads != null ? String(row.leads) : "");
+    setPosts(row?.posts != null ? String(row.posts) : "");
+    setSales(row?.sales != null ? String(row.sales) : "");
+    setSpend(row?.spend != null ? String(row.spend) : "");
+  }
 
   return (
     <Hoja
       open
       onClose={closeOverlay}
       eyebrow="Rendimiento mensual"
-      title="Subir cifras del mes"
-      subtitle="Se reflejan al instante en las gráficas y KPIs."
+      title="Cifras del mes"
+      subtitle="Edita Total o por red; se refleja al instante en las gráficas."
       footer={
         <>
           <PillButton label="Cancelar" variant="secondary" disabled={busy} onPress={closeOverlay} />
           <PillButton
             label={busy ? "Guardando…" : "Guardar cifras"}
+            icon="checkmark"
             disabled={busy}
             onPress={async () => {
               setBusy(true);
               try {
+                const reachNum = Number(reach) || 0;
                 await upsertMetrics({
                   month,
-                  reach: Number(reach) || 0,
-                  impressions: Math.round((Number(reach) || 0) * 2.1),
+                  channel,
+                  reach: reachNum,
+                  impressions: Number(impressions) || Math.round(reachNum * 2),
                   engagement: Number(engagement) || 0,
                   followers: Number(followers) || 0,
+                  new_followers: Number(newFollowers) || 0,
+                  clicks: Number(clicks) || 0,
                   leads: Number(leads) || 0,
+                  posts: Number(posts) || 0,
                   sales: Number(sales) || 0,
                   spend: Number(spend) || 0,
                 });
-                toast.show({ label: "Cifras del mes guardadas", variant: "success" });
+                toast.show({
+                  label: `Cifras de ${formatMonthFull(month)} guardadas`,
+                  variant: "success",
+                });
                 closeOverlay();
               } catch (e) {
                 toast.show({ label: e instanceof Error ? e.message : "Error", variant: "danger" });
@@ -1354,11 +1453,48 @@ function MetricasHoja(): JSX.Element {
         </>
       }
     >
-      <FieldBox label="Mes (AAAA-MM)" value={month} onChangeText={setMonth} placeholder="2026-11" />
+      <View className="flex-row items-center justify-between rounded-2xl border border-border bg-surface-secondary px-2 py-2">
+        <ScalePressable
+          onPress={() => pickPeriod(shiftMonthYm(month, -1), channel)}
+          className="h-9 w-9 items-center justify-center rounded-full bg-surface"
+        >
+          <Ionicons name="chevron-back" size={16} color={fg} />
+        </ScalePressable>
+        <View className="items-center">
+          <Text className="text-[14px] font-bold capitalize text-foreground">
+            {formatMonthFull(month)}
+          </Text>
+          <Text className="text-[11px] text-muted">{month}</Text>
+        </View>
+        <ScalePressable
+          onPress={() => pickPeriod(shiftMonthYm(month, 1), channel)}
+          className="h-9 w-9 items-center justify-center rounded-full bg-surface"
+        >
+          <Ionicons name="chevron-forward" size={16} color={fg} />
+        </ScalePressable>
+      </View>
+
+      <ChipGroup
+        label="Canal"
+        options={METRIC_CHANNELS}
+        value={channel}
+        onChange={(v) => pickPeriod(month, String(v))}
+      />
+
       <View className="flex-row gap-2.5">
         <View className="flex-1">
           <FieldBox label="Alcance" value={reach} onChangeText={setReach} keyboardType="numeric" />
         </View>
+        <View className="flex-1">
+          <FieldBox
+            label="Impresiones"
+            value={impressions}
+            onChangeText={setImpressions}
+            keyboardType="numeric"
+          />
+        </View>
+      </View>
+      <View className="flex-row gap-2.5">
         <View className="flex-1">
           <FieldBox
             label="Interacciones"
@@ -1366,6 +1502,9 @@ function MetricasHoja(): JSX.Element {
             onChangeText={setEngagement}
             keyboardType="numeric"
           />
+        </View>
+        <View className="flex-1">
+          <FieldBox label="Clics" value={clicks} onChangeText={setClicks} keyboardType="numeric" />
         </View>
       </View>
       <View className="flex-row gap-2.5">
@@ -1378,7 +1517,25 @@ function MetricasHoja(): JSX.Element {
           />
         </View>
         <View className="flex-1">
+          <FieldBox
+            label="Seguidores nuevos"
+            value={newFollowers}
+            onChangeText={setNewFollowers}
+            keyboardType="numeric"
+          />
+        </View>
+      </View>
+      <View className="flex-row gap-2.5">
+        <View className="flex-1">
           <FieldBox label="Leads" value={leads} onChangeText={setLeads} keyboardType="numeric" />
+        </View>
+        <View className="flex-1">
+          <FieldBox
+            label="Publicaciones"
+            value={posts}
+            onChangeText={setPosts}
+            keyboardType="numeric"
+          />
         </View>
       </View>
       <View className="flex-row gap-2.5">
@@ -1447,23 +1604,44 @@ function PersonalizarInicioHoja(): JSX.Element {
     void setHomeShortcuts(next);
   }
 
+  function moveShortcut(index: number, delta: -1 | 1): void {
+    const target = index + delta;
+    if (target < 0 || target >= homeShortcuts.length) return;
+    const next = [...homeShortcuts];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    void setHomeShortcuts(next);
+  }
+
+  const activeShortcutDefs = homeShortcuts
+    .map((id) => SHORTCUT_CATALOG.find((s) => s.id === id))
+    .filter((x): x is (typeof SHORTCUT_CATALOG)[number] => Boolean(x));
+
   return (
     <Hoja
       open
       onClose={closeOverlay}
       eyebrow="Inicio a medida"
       title="Personalizar Inicio"
-      subtitle="Activa, oculta o reordena los widgets y gestiona tus accesos directos."
+      subtitle="Activa, oculta o reordena los widgets y gestiona el orden de tus accesos directos."
       footer={
         <>
           <PillButton
             label="Restaurar"
             icon="refresh-outline"
             variant="secondary"
-            onPress={async () => {
-              await resetHomeConfig();
-              toast.show({ label: "Inicio restaurado", variant: "success" });
-            }}
+            onPress={() =>
+              confirmAction({
+                title: "¿Restaurar Inicio por defecto?",
+                message: "Se restablecerán los widgets y accesos directos originales.",
+                confirmLabel: "Restaurar",
+                destructive: false,
+                onConfirm: async () => {
+                  await resetHomeConfig();
+                  toast.show({ label: "Inicio restaurado", variant: "success" });
+                },
+              })
+            }
           />
           <PillButton label="Listo" icon="checkmark" onPress={closeOverlay} />
         </>
@@ -1474,7 +1652,7 @@ function PersonalizarInicioHoja(): JSX.Element {
           Accesos directos ({homeShortcuts.length})
         </Text>
         <Text className="text-[12px] text-muted">
-          Toca para añadir o quitar atajos rápidos en Inicio (Reuniones, Recursos, Informe, Proyecto…).
+          Toca para activar o desactivar atajos y usa las flechas para elegir su orden.
         </Text>
         <View className="flex-row flex-wrap gap-1.5 pt-1">
           {SHORTCUT_CATALOG.map((s) => (
@@ -1486,6 +1664,37 @@ function PersonalizarInicioHoja(): JSX.Element {
             />
           ))}
         </View>
+        {activeShortcutDefs.length > 1 ? (
+          <View className="gap-1.5 pt-1">
+            {activeShortcutDefs.map((s, idx) => (
+              <View
+                key={s.id}
+                className="flex-row items-center gap-2 rounded-2xl bg-surface-secondary px-3 py-2"
+              >
+                <Ionicons name={s.icon} size={15} color={s.color} />
+                <Text className="flex-1 text-[12.5px] font-semibold text-foreground">{s.label}</Text>
+                <ScalePressable
+                  disabled={idx === 0}
+                  onPress={() => moveShortcut(idx, -1)}
+                  className={`h-7 w-7 items-center justify-center rounded-full bg-surface ${
+                    idx === 0 ? "opacity-30" : ""
+                  }`}
+                >
+                  <Ionicons name="arrow-up" size={13} color={fg} />
+                </ScalePressable>
+                <ScalePressable
+                  disabled={idx === activeShortcutDefs.length - 1}
+                  onPress={() => moveShortcut(idx, 1)}
+                  className={`h-7 w-7 items-center justify-center rounded-full bg-surface ${
+                    idx === activeShortcutDefs.length - 1 ? "opacity-30" : ""
+                  }`}
+                >
+                  <Ionicons name="arrow-down" size={13} color={fg} />
+                </ScalePressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
 
       <View className="gap-2 pt-2">
@@ -1575,11 +1784,13 @@ export function PortalOverlays(): JSX.Element | null {
     closeOverlay,
     openOverlay,
     data,
+    mode,
     portals,
     activeEntry,
     studio,
     userName,
     userEmail,
+    enterDemo,
     selectPortal,
     setThemePref,
     signOut,
@@ -1665,61 +1876,88 @@ export function PortalOverlays(): JSX.Element | null {
 
   if (overlay.type === "cuenta") {
     const isDark = theme === "dark";
+    const rows = [
+      ...(mode !== "live"
+        ? [
+            {
+              icon: "swap-horizontal-outline" as IoniconName,
+              color: "#9c27b0",
+              title: studio ? "Cambiar a Demo Cliente" : "Cambiar a Demo Estudio",
+              sub: studio
+                ? "Ver el portal como lo ve tu cliente"
+                : "Probar herramientas y creación del estudio",
+              onPress: () => {
+                enterDemo(!studio);
+                closeOverlay();
+              },
+            },
+          ]
+        : []),
+      {
+        icon: "options-outline" as IoniconName,
+        color: "#00b8d4",
+        title: "Personalizar Inicio",
+        sub: "Widgets visibles, orden y accesos directos",
+        onPress: () => openOverlay({ type: "personalizar-inicio" }),
+      },
+      {
+        icon: "settings-outline" as IoniconName,
+        color: "#00b8d4",
+        title: "Perfil y ajustes",
+        sub: "Biometría, apariencia y datos de cuenta",
+        onPress: () => {
+          closeOverlay();
+          router.push("/perfil");
+        },
+      },
+      {
+        icon: isDark ? ("sunny-outline" as IoniconName) : ("moon-outline" as IoniconName),
+        color: "#ff9800",
+        title: isDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro",
+        sub: isDark ? "Fondo claro #f1f2f3" : "Negro puro AMOLED",
+        onPress: () => {
+          void setThemePref(isDark ? "light" : "dark");
+          closeOverlay();
+        },
+      },
+      {
+        icon: "cube-outline" as IoniconName,
+        color: "#387aff",
+        title: "Tu proyecto",
+        sub: "Etapas, horas invertidas y avances",
+        onPress: () => openOverlay({ type: "proyecto" }),
+      },
+      {
+        icon: "calendar-outline" as IoniconName,
+        color: "#34c759",
+        title: "Reuniones",
+        sub: "Próximas llamadas o pedir una nueva",
+        onPress: () => openOverlay({ type: "reuniones" }),
+      },
+      {
+        icon: "stats-chart-outline" as IoniconName,
+        color: "#9c27b0",
+        title: "Informe del mes",
+        sub: "Resumen ejecutivo de resultados",
+        onPress: () => openOverlay({ type: "informe" }),
+      },
+    ];
+
     return (
       <Hoja
         open
         onClose={closeOverlay}
+        eyebrow={mode !== "live" ? (studio ? "Demo · Estudio" : "Demo · Cliente") : undefined}
         title={userName}
         subtitle={userEmail || (studio ? "Cuenta de estudio" : "Portal del cliente")}
       >
         <View className="gap-2">
-          {[
-            {
-              icon: "settings-outline" as IoniconName,
-              color: "#00b8d4",
-              title: "Perfil y ajustes",
-              sub: "Biometría, apariencia y datos de cuenta",
-              onPress: () => {
-                closeOverlay();
-                router.push("/perfil");
-              },
-            },
-            {
-              icon: isDark ? ("sunny-outline" as IoniconName) : ("moon-outline" as IoniconName),
-              color: "#ff9800",
-              title: isDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro",
-              sub: isDark ? "Fondo claro #f1f2f3" : "Negro puro AMOLED",
-              onPress: () => {
-                void setThemePref(isDark ? "light" : "dark");
-                closeOverlay();
-              },
-            },
-            {
-              icon: "cube-outline" as IoniconName,
-              color: "#387aff",
-              title: "Tu proyecto",
-              sub: "Etapas, horas invertidas y avances",
-              onPress: () => openOverlay({ type: "proyecto" }),
-            },
-            {
-              icon: "calendar-outline" as IoniconName,
-              color: "#34c759",
-              title: "Reuniones",
-              sub: "Próximas llamadas o pedir una nueva",
-              onPress: () => openOverlay({ type: "reuniones" }),
-            },
-            {
-              icon: "stats-chart-outline" as IoniconName,
-              color: "#9c27b0",
-              title: "Informe del mes",
-              sub: "Resumen ejecutivo de resultados",
-              onPress: () => openOverlay({ type: "informe" }),
-            },
-          ].map((row) => (
-            <Pressable
+          {rows.map((row) => (
+            <ScalePressable
               key={row.title}
               onPress={row.onPress}
-              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3 active:opacity-80"
+              scaleTo={0.98}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
             >
               <Bubble icon={row.icon} color={row.color} size={36} />
               <View className="min-w-0 flex-1">
@@ -1727,7 +1965,7 @@ export function PortalOverlays(): JSX.Element | null {
                 <Text className="text-[11.5px] text-muted">{row.sub}</Text>
               </View>
               <Ionicons name="chevron-forward" size={16} color={muted} />
-            </Pressable>
+            </ScalePressable>
           ))}
 
           <PillButton
@@ -1736,7 +1974,14 @@ export function PortalOverlays(): JSX.Element | null {
             variant="danger-soft"
             size="lg"
             className="mt-2"
-            onPress={() => void signOut()}
+            onPress={() =>
+              confirmAction({
+                title: "¿Cerrar sesión?",
+                message: "Volverás a la pantalla de acceso.",
+                confirmLabel: "Cerrar sesión",
+                onConfirm: () => signOut(),
+              })
+            }
           />
         </View>
       </Hoja>
@@ -1790,6 +2035,9 @@ export function PortalOverlays(): JSX.Element | null {
 
   if (overlay.type === "proyecto") {
     const p = data?.projects[0];
+    const progressPct = p?.tasks_total
+      ? Math.min(100, Math.round(((p.tasks_done || 0) / p.tasks_total) * 100))
+      : 0;
     return (
       <Hoja
         open
@@ -1806,6 +2054,29 @@ export function PortalOverlays(): JSX.Element | null {
           />
         ) : (
           <>
+            <View className="gap-2 rounded-2xl bg-surface-secondary p-3.5">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-[12px] font-semibold text-foreground">Avance general</Text>
+                <Text className="text-[12.5px] font-bold text-accent">{progressPct}%</Text>
+              </View>
+              <View className="h-2.5 overflow-hidden rounded-full bg-default">
+                <View
+                  style={{ width: `${progressPct}%` }}
+                  className="h-full rounded-full bg-accent"
+                />
+              </View>
+              {p.start_date || p.due_date ? (
+                <Text className="text-[11.5px] text-muted">
+                  {[
+                    p.start_date ? `Inicio ${formatShortDate(p.start_date)}` : null,
+                    p.due_date ? `Entrega ${formatShortDate(p.due_date)}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ) : null}
+            </View>
+
             <KpiGrid
               items={[
                 { label: "Tareas hechas", value: `${p.tasks_done ?? 0}/${p.tasks_total ?? 0}`, tone: "accent" },
@@ -1814,6 +2085,7 @@ export function PortalOverlays(): JSX.Element | null {
                 { label: "Entrega", value: formatShortDate(p.due_date) || "En curso" },
               ]}
             />
+
             {p.stages?.length ? (
               <View className="gap-2">
                 <Text className="text-[12px] font-semibold text-foreground">Etapas</Text>
@@ -1827,7 +2099,36 @@ export function PortalOverlays(): JSX.Element | null {
                       size={18}
                       color={s.done ? "#34c759" : muted}
                     />
-                    <Text className="text-[13.5px] font-medium text-foreground">{s.name}</Text>
+                    <Text className="flex-1 text-[13.5px] font-medium text-foreground">{s.name}</Text>
+                    {s.done_at ? (
+                      <Text className="text-[11px] text-muted">{formatShortDate(s.done_at)}</Text>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {p.upcoming?.length ? (
+              <View className="gap-2">
+                <Text className="text-[12px] font-semibold text-foreground">
+                  Próximos entregables
+                </Text>
+                {p.upcoming.map((u, idx) => (
+                  <View
+                    key={`${u.title}-${idx}`}
+                    className="flex-row items-center justify-between gap-2 rounded-2xl bg-surface-secondary px-3 py-2.5"
+                  >
+                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                      <Ionicons name="flag-outline" size={15} color={accent} />
+                      <Text className="flex-1 text-[13px] font-medium text-foreground" numberOfLines={2}>
+                        {u.title}
+                      </Text>
+                    </View>
+                    {u.due ? (
+                      <Text className="text-[11.5px] font-semibold text-muted">
+                        {formatShortDate(u.due)}
+                      </Text>
+                    ) : null}
                   </View>
                 ))}
               </View>
@@ -1839,14 +2140,37 @@ export function PortalOverlays(): JSX.Element | null {
   }
 
   if (overlay.type === "informe") {
-    const m = data?.metrics[0];
+    const totals = [...(data?.metrics ?? [])]
+      .filter((x) => x.channel === "total")
+      .sort((a, b) => b.month.localeCompare(a.month));
+    const m = totals[0];
+    const prev = totals[1];
+    const pctDelta = (a?: number | null, b?: number | null) =>
+      b && b > 0 ? ((a || 0) - b) / b : null;
+    const engRate = m && m.reach ? (((m.engagement || 0) / m.reach) * 100).toFixed(1) : null;
+    const cpl = m && m.leads ? formatMoney((m.spend || 0) / m.leads) : null;
+
     return (
       <Hoja
         open
         onClose={closeOverlay}
         eyebrow="Resumen ejecutivo"
         title={m ? `Informe · ${formatMonthFull(m.month)}` : "Informe del mes"}
-        subtitle={data?.client.name}
+        subtitle={
+          m && prev
+            ? `${data?.client.name} · comparado con ${formatMonthFull(prev.month)}`
+            : data?.client.name
+        }
+        footer={
+          <PillButton
+            label="Ver gráficas en Marketing"
+            icon="bar-chart-outline"
+            onPress={() => {
+              closeOverlay();
+              router.push("/(tabs)/marketing");
+            }}
+          />
+        }
       >
         {!m ? (
           <EmptyCard
@@ -1855,16 +2179,43 @@ export function PortalOverlays(): JSX.Element | null {
             description="El estudio carga el informe al cierre de cada mes."
           />
         ) : (
-          <KpiGrid
-            items={[
-              { label: "Alcance", value: formatCompact(m.reach), tone: "accent" },
-              { label: "Interacciones", value: formatCompact(m.engagement) },
-              { label: "Seguidores", value: formatCompact(m.followers), sub: m.new_followers ? `+${m.new_followers} nuevos` : undefined, tone: "success" },
-              { label: "Leads", value: m.leads ?? 0, sub: m.sales ? formatMoney(m.sales) : undefined },
-              { label: "Publicaciones", value: m.posts ?? 0 },
-              { label: "Clics", value: formatCompact(m.clicks) },
-            ]}
-          />
+          <>
+            <KpiGrid
+              items={[
+                {
+                  label: "Alcance",
+                  value: formatCompact(m.reach),
+                  delta: pctDelta(m.reach, prev?.reach),
+                  tone: "accent",
+                },
+                {
+                  label: "Interacciones",
+                  value: formatCompact(m.engagement),
+                  delta: pctDelta(m.engagement, prev?.engagement),
+                  sub: engRate ? `Engagement ${engRate}%` : undefined,
+                },
+                {
+                  label: "Seguidores",
+                  value: formatCompact(m.followers),
+                  delta: pctDelta(m.followers, prev?.followers),
+                  sub: m.new_followers ? `+${m.new_followers} nuevos` : undefined,
+                  tone: "success",
+                },
+                {
+                  label: "Leads",
+                  value: m.leads ?? 0,
+                  delta: pctDelta(m.leads, prev?.leads),
+                  sub: m.sales ? formatMoney(m.sales) : undefined,
+                },
+                { label: "Publicaciones", value: m.posts ?? 0 },
+                {
+                  label: "Coste por lead",
+                  value: cpl || "—",
+                  sub: m.spend ? `Inversión ${formatMoney(m.spend)}` : undefined,
+                },
+              ]}
+            />
+          </>
         )}
       </Hoja>
     );

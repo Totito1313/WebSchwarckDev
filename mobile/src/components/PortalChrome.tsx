@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useThemeColor } from "heroui-native";
-import type { JSX } from "react";
+import type { ComponentRef, JSX, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -30,25 +30,47 @@ const TAB_ITEMS: {
   { name: "peticiones", label: "Peticiones", icon: "file-tray-outline", iconActive: "file-tray" },
 ];
 
-/** Hook de visibilidad al hacer scroll: oculta la barra flotante al bajar y la devuelve al subir. */
-export function useHideOnScroll(): {
+const tabReselectListeners = new Set<(tab: string) => void>();
+
+function emitTabReselect(tab: string): void {
+  tabReselectListeners.forEach((fn) => fn(tab));
+}
+
+/** Hook de visibilidad al hacer scroll + scroll-to-top al volver a tocar la pestaña activa. */
+export function useHideOnScroll(tabName?: string): {
   headerHidden: SharedValue<number>;
   onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => void;
   topPadding: number;
+  scrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
 } {
   const insets = useSafeAreaInsets();
   const headerHidden = useSharedValue(0);
   const lastY = useRef(0);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    if (!tabName) return;
+    const listener = (target: string) => {
+      if (target !== tabName) return;
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+      headerHidden.set(0);
+      lastY.current = 0;
+    };
+    tabReselectListeners.add(listener);
+    return () => {
+      tabReselectListeners.delete(listener);
+    };
+  }, [tabName, headerHidden]);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
     const dy = y - lastY.current;
     if (y < 44) {
-      if (headerHidden.value !== 0) headerHidden.value = 0;
+      if (headerHidden.get() !== 0) headerHidden.set(0);
     } else if (dy > 7) {
-      if (headerHidden.value !== 1) headerHidden.value = 1;
+      if (headerHidden.get() !== 1) headerHidden.set(1);
     } else if (dy < -7) {
-      if (headerHidden.value !== 0) headerHidden.value = 0;
+      if (headerHidden.get() !== 0) headerHidden.set(0);
     }
     lastY.current = y;
   };
@@ -57,6 +79,7 @@ export function useHideOnScroll(): {
     headerHidden,
     onScroll,
     topPadding: insets.top + 68,
+    scrollRef,
   };
 }
 
@@ -305,8 +328,11 @@ export function FloatingBottomDock({
               key={item.name}
               scaleTo={0.95}
               onPress={() => {
-                if (route && !isFocused) {
-                  void hapticTap();
+                if (!route) return;
+                void hapticTap();
+                if (isFocused) {
+                  emitTabReselect(item.name);
+                } else {
                   navigateToTab(route.key);
                 }
               }}

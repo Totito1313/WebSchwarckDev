@@ -285,10 +285,11 @@ export const LEAD_STAGE_META: Record<string, { label: string; tone: SemanticTone
 };
 
 export const POST_KIND_META: Record<string, { label: string; tone: SemanticTone; color: string }> = {
-  announcement: { label: "Aviso", tone: "accent", color: "#00b8d4" },
+  announcement: { label: "Aviso", tone: "accent", color: "#ff9800" },
+  update: { label: "Avance", tone: "accent", color: "#00b8d4" },
   delivery: { label: "Entrega", tone: "success", color: "#34c759" },
   milestone: { label: "Hito", tone: "purple", color: "#9c27b0" },
-  report: { label: "Resultados", tone: "warning", color: "#ff9800" },
+  report: { label: "Resultados", tone: "blue", color: "#387aff" },
 };
 
 export const RESOURCE_KIND_META: Record<string, { label: string; color: string }> = {
@@ -298,3 +299,25 @@ export const RESOURCE_KIND_META: Record<string, { label: string; color: string }
   image: { label: "Fotos", color: "#34c759" },
   file: { label: "Archivo", color: "#ff9800" },
 };
+
+/** Detecta si un contacto es correo, @usuario o teléfono/WhatsApp para abrirlo en 1 toque. */
+export function parseContactAction(contact?: string | null): {
+  label: string;
+  kind: "whatsapp" | "email" | "instagram";
+  url: string;
+} | null {
+  const raw = String(contact || "").trim();
+  if (!raw) return null;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+    return { label: "Correo", kind: "email", url: `mailto:${raw}` };
+  }
+  if (raw.startsWith("@") && raw.length > 2) {
+    const handle = raw.slice(1).replace(/[^a-zA-Z0-9._]/g, "");
+    if (handle) return { label: "Instagram", kind: "instagram", url: `https://instagram.com/${handle}` };
+  }
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length >= 7) {
+    return { label: "WhatsApp", kind: "whatsapp", url: `https://wa.me/${digits}` };
+  }
+  return null;
+}

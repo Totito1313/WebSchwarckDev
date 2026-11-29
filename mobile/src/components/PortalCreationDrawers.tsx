@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Linking, ScrollView, Text, View } from "react-native";
 
 import {
   Bubble,
@@ -29,6 +29,7 @@ import {
   addDaysIso,
   formatDateTime,
   formatWeekDay,
+  parseContactAction,
   todayIso,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
@@ -1691,6 +1692,23 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
         placeholder="Teléfono, WhatsApp, correo o @usuario"
         autoCapitalize="none"
       />
+      {parseContactAction(contact) ? (
+        <View className="self-start">
+          <PillButton
+            label={`Abrir en ${parseContactAction(contact)!.label}`}
+            icon={
+              parseContactAction(contact)!.kind === "whatsapp"
+                ? "logo-whatsapp"
+                : parseContactAction(contact)!.kind === "instagram"
+                  ? "logo-instagram"
+                  : "mail-outline"
+            }
+            size="sm"
+            variant="secondary"
+            onPress={() => void Linking.openURL(parseContactAction(contact)!.url).catch(() => {})}
+          />
+        </View>
+      ) : null}
       <ChipGroup
         label="Llegó por (origen)"
         options={LEAD_SOURCE_OPTIONS}
