@@ -39,6 +39,8 @@ export function buildDemoPortals(studio: boolean): {
     address: "Av. Principal de Las Mercedes, Caracas",
     hours: "Lun–Sáb 7:00–21:00",
     description: "Café de especialidad tostado en casa.",
+    crm_customer_id: "dcus-aroma",
+    brand: { accent2: "#3b2416", font: "fraunces", radius: "suave", hero: "degradado", theme: "auto", cover: "", app_name: "Café Aroma" },
   };
 
   const client2 = {
@@ -48,6 +50,7 @@ export function buildDemoPortals(studio: boolean): {
     welcome: "Tu portal de proyecto y seguimiento mensual.",
     industry: "Gimnasio",
     instagram: "@liongym",
+    brand: { accent2: "#111111", font: "space-grotesk", radius: "recto", hero: "liso", theme: "dark", cover: "", app_name: "Lion Gym" },
   };
 
   const memberClient = {
@@ -734,10 +737,47 @@ export function buildDemoPortals(studio: boolean): {
     syncedAt: new Date().toISOString(),
   };
 
+  const c3 = "demo-patryk";
+  const c4 = "demo-physio";
+  const client3 = {
+    id: c3,
+    name: "Patryk BioHacker",
+    accent: "#0f9d8a",
+    welcome: "Tu marca personal: microcursos, lanzamientos y comunidad.",
+    industry: "Salud y longevidad",
+    instagram: "@patrykbiohacker",
+    crm_customer_id: "dcus-patryk",
+    brand: { accent2: "#0b3d36", font: "outfit", radius: "redondo", hero: "degradado", theme: "auto", cover: "", app_name: "BioHacker" },
+  };
+  const client4 = {
+    id: c4,
+    name: "Physio for Health",
+    accent: "#2f6fed",
+    welcome: "La clínica de fisioterapia: pacientes, contenido y reservas.",
+    industry: "Fisioterapia",
+    instagram: "@physioforhealth",
+    crm_customer_id: "dcus-patryk",
+    brand: { accent2: "#9cc3ff", font: "dm-sans", radius: "suave", hero: "degradado", theme: "light", cover: "", app_name: "Physio for Health" },
+  };
+  /** Un proyecto más a partir de otro: mismo contenido, con sus nombres e identificadores. */
+  const cloneFor = (base: PortalDataset, client: typeof client3, tag: string): PortalDataset => {
+    const text = JSON.stringify(base)
+      .split(base.client.id)
+      .join(client.id)
+      .split(base.client.name)
+      .join(client.name)
+      .replace(/"id":"([^"]+)"/g, (_m, id: string) => `"id":"${tag}-${id}"`);
+    return { ...(JSON.parse(text) as PortalDataset), client, syncedAt: new Date().toISOString() };
+  };
+  const dataset3 = cloneFor(dataset2, client3, "pb");
+  const dataset4 = cloneFor(dataset2, client4, "pfh");
+
   const entries: PortalEntry[] = studio
     ? [
         { client: client1, member: memberStudio, alerts: 3 },
         { client: client2, member: memberStudio, alerts: 1 },
+        { client: client3, member: memberStudio, alerts: 0 },
+        { client: client4, member: memberStudio, alerts: 2 },
       ]
     : [{ client: client1, member: memberClient, alerts: 0 }];
 
@@ -746,6 +786,8 @@ export function buildDemoPortals(studio: boolean): {
     datasets: {
       [c1]: dataset1,
       [c2]: dataset2,
+      [c3]: dataset3,
+      [c4]: dataset4,
     },
   };
 }

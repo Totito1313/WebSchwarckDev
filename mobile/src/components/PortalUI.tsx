@@ -56,10 +56,12 @@ import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-sv
 import { useUniwind } from "uniwind";
 
 import { HojaPortalProvider, HojaPresenceReset, useHojaPresence } from "@/components/HojaPresence";
+import { useScreenEmbedded } from "@/components/ScreenEmbed";
 import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
 import { contrastText, formatCompact } from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
+import { useStorageUrl } from "@/lib/portal-media";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
@@ -211,14 +213,34 @@ export function PageHeader({
   title,
   description,
   actions,
+  leading,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
+  /** Algo a la izquierda del título (p. ej. el logo del proyecto). */
+  leading?: ReactNode;
 }): JSX.Element {
+  const embedded = useScreenEmbedded();
+  if (embedded) {
+    if (!description && !actions) return <View />;
+    return (
+      <View className="flex-row items-center justify-between gap-3">
+        {description ? (
+          <Text className="min-w-0 flex-1 text-[12.5px] leading-[17px] text-muted" numberOfLines={2}>
+            {description}
+          </Text>
+        ) : (
+          <View className="flex-1" />
+        )}
+        {actions ? <View className="flex-row items-center gap-1.5">{actions}</View> : null}
+      </View>
+    );
+  }
   return (
     <View className="flex-row items-start justify-between gap-3">
+      {leading ? <View className="pt-1">{leading}</View> : null}
       <View className="min-w-0 flex-1">
         {eyebrow ? (
           <Text className="mb-1 text-[11px] font-semibold uppercase tracking-[0.8px] text-muted">
@@ -703,8 +725,8 @@ export function PortalLogo({
   const bg = client?.accent || "#00b8d4";
   const fg = contrastText(bg);
   const letter = (client?.name || "S").trim().slice(0, 1).toUpperCase();
-  const logoUri =
-    client?.logo_url && /^https?:\/\//i.test(client.logo_url) ? client.logo_url : null;
+  // logo_url es una ruta del bucket privado del portal: se firma (o se usa tal cual si ya es URL).
+  const logoUri = useStorageUrl(client?.logo_url);
 
   return (
     <Avatar

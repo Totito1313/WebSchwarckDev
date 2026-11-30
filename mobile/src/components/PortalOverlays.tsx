@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
+import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
@@ -873,7 +874,7 @@ function BuscarHoja(): JSX.Element {
               openOverlay({ type: "crear", kind: "work", work: w });
             } else {
               closeOverlay();
-              router.push("/(tabs)/cronologia");
+              router.navigate("/agenda");
             }
           },
         });
@@ -951,7 +952,7 @@ function BuscarHoja(): JSX.Element {
               void openResourceUrl(r.url, r.storage_path);
             } else {
               closeOverlay();
-              router.push("/(tabs)/recursos");
+              router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
             }
           },
         });
@@ -1150,7 +1151,7 @@ function BuscarHoja(): JSX.Element {
                   icon: "calendar-outline" as IoniconName,
                   onPress: () => {
                     closeOverlay();
-                    router.push("/(tabs)/marketing");
+                    router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href);
                   },
                 },
                 {
@@ -1158,7 +1159,7 @@ function BuscarHoja(): JSX.Element {
                   icon: "file-tray-outline" as IoniconName,
                   onPress: () => {
                     closeOverlay();
-                    router.push("/(tabs)/peticiones");
+                    router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href);
                   },
                 },
                 {
@@ -1166,7 +1167,7 @@ function BuscarHoja(): JSX.Element {
                   icon: "folder-outline" as IoniconName,
                   onPress: () => {
                     closeOverlay();
-                    router.push("/(tabs)/recursos");
+                    router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
                   },
                 },
               ].map((item) => (
@@ -2023,7 +2024,7 @@ function ChatHoja({
               variant="secondary"
               onPress={() => {
                 closeOverlay();
-                router.push("/peticiones");
+                router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href);
               }}
             />
           ) : null}
@@ -2037,7 +2038,7 @@ function ChatHoja({
         <ScalePressable
           onPress={() => {
             closeOverlay();
-            router.push("/cronologia");
+            router.navigate("/agenda");
           }}
           scaleTo={0.98}
           className="flex-row items-center gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3"
@@ -3465,7 +3466,7 @@ function InformeHoja(): JSX.Element {
             icon="bar-chart-outline"
             onPress={() => {
               closeOverlay();
-              router.push("/(tabs)/marketing");
+              router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href);
             }}
           />
         </>

@@ -126,10 +126,11 @@ export function CommandPalette(): JSX.Element {
 
     // ── Navegación ──
     add({ id: "ir-inicio", group: "Ir a", title: "Inicio", icon: "house", run: () => go("/") });
-    add({ id: "ir-cronologia", group: "Ir a", title: "Cronología", icon: "list-timeline", keywords: "agenda calendario semana", run: () => go("/cronologia") });
-    add({ id: "ir-marketing", group: "Ir a", title: "Marketing", icon: "chart-column", keywords: "publicaciones leads metricas", run: () => go("/marketing") });
-    add({ id: "ir-recursos", group: "Ir a", title: "Recursos", icon: "folder", keywords: "documentos archivos plantillas", run: () => go("/recursos") });
-    add({ id: "ir-peticiones", group: "Ir a", title: "Peticiones", icon: "tray", keywords: "entregas solicitudes", run: () => go("/peticiones") });
+    add({ id: "ir-cronologia", group: "Ir a", title: "Cronología", icon: "list-timeline", keywords: "agenda calendario semana", run: () => go("/agenda") });
+    add({ id: "ir-marketing", group: "Ir a", title: "Marketing", icon: "chart-column", keywords: "publicaciones leads metricas", run: () => go({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href) });
+    add({ id: "ir-recursos", group: "Ir a", title: "Recursos", icon: "folder", keywords: "documentos archivos plantillas", run: () => go({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href) });
+    add({ id: "ir-peticiones", group: "Ir a", title: "Peticiones", icon: "tray", keywords: "entregas solicitudes", run: () => go({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href) });
+    add({ id: "ir-marca", group: "Ir a", title: "Identidad de marca", icon: "palette", keywords: "logo colores tipografia diseño sistema marca", run: () => go({ pathname: "/empresa", params: { tab: "marca" } } as unknown as Href) });
     add({ id: "ir-perfil", group: "Ir a", title: "Perfil y ajustes", icon: "person", keywords: "cuenta biometria negocio", run: () => go("/perfil") });
 
     // ── Negocio (solo estudio) ──
@@ -222,7 +223,7 @@ export function CommandPalette(): JSX.Element {
     for (const p of data?.posts ?? []) {
       if (out.length > 22) break;
       if (!hit(`${p.title} ${p.body || ""}`)) continue;
-      out.push({ id: `p-${p.id}`, group: "Resultados", title: p.title, subtitle: `Cronología · ${formatShortDate(p.occurred_at)}`, icon: "megaphone", color: "#9c27b0", run: () => go("/cronologia") });
+      out.push({ id: `p-${p.id}`, group: "Resultados", title: p.title, subtitle: `Cronología · ${formatShortDate(p.occurred_at)}`, icon: "megaphone", color: "#9c27b0", run: () => go("/agenda") });
     }
     if (ng.data) {
       const base = ng.data.settings.currency || "USD";

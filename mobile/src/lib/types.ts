@@ -17,6 +17,8 @@ export interface PortalClient {
   perms?: Record<string, boolean> | null;
   /** Cliente de Negocio enlazado a este portal (documentos, proyectos). */
   crm_customer_id?: string | null;
+  /** Identidad: accent2, font, radius, hero, theme, cover (ruta del bucket), app_name. */
+  brand?: Record<string, unknown> | null;
 }
 
 export interface PortalMember {

@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import type { Href } from "expo-router";
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -11,6 +12,7 @@ import {
   OfflineBanner,
   PageHeader,
   PillButton,
+  PortalLogo,
   PortalIcon,
   PortalSkeleton,
   ProgressRing,
@@ -152,10 +154,10 @@ export default function InicioScreen(): JSX.Element {
     else if (id === "informe") openOverlay({ type: "informe" });
     else if (id === "enviar") openOverlay(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null });
     else if (id === "buscar") openOverlay({ type: "buscar" });
-    else if (id === "recursos") router.push("/(tabs)/recursos");
-    else if (id === "calendario") router.push("/(tabs)/marketing");
-    else if (id === "peticiones") router.push("/(tabs)/peticiones");
-    else if (id === "cronologia") router.push("/(tabs)/cronologia");
+    else if (id === "recursos") router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
+    else if (id === "calendario") router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href);
+    else if (id === "peticiones") router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href);
+    else if (id === "cronologia") router.navigate("/agenda");
     else if (id === "comandos") openOverlay({ type: "comando" });
     else if (id === "negocio" && studio) router.push("/negocio");
   }
@@ -302,26 +304,26 @@ export default function InicioScreen(): JSX.Element {
                 value: asks.length,
                 sub: "Esperando respuesta",
                 tone: asks.length ? "warning" : "default",
-                onPress: () => router.push("/(tabs)/peticiones"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href),
               },
               {
                 label: "En revisión",
                 value: toReview.length,
                 sub: "Piezas por aprobar",
                 tone: toReview.length ? "accent" : "default",
-                onPress: () => router.push("/(tabs)/marketing"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
               },
               {
                 label: "Publicaciones",
                 value: data.content.length,
                 sub: "En el calendario",
-                onPress: () => router.push("/(tabs)/marketing"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
               },
               {
                 label: "Leads",
                 value: data.leads.length,
                 sub: "Registrados",
-                onPress: () => router.push("/(tabs)/marketing"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
               },
             ]}
           />
@@ -635,28 +637,28 @@ export default function InicioScreen(): JSX.Element {
                   doneToday.length > 0 && doneToday.length === workToday.length
                     ? "success"
                     : "default",
-                onPress: () => router.push("/(tabs)/cronologia"),
+                onPress: () => router.navigate("/agenda"),
               },
               {
                 label: "Por aprobar",
                 value: toReview.length,
                 sub: toReview.length ? "Esperan tu visto bueno" : "Todo aprobado",
                 tone: toReview.length ? "accent" : "default",
-                onPress: () => router.push("/(tabs)/marketing"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
               },
               {
                 label: "Te pedimos",
                 value: asks.length,
                 sub: asks.length ? "Pendientes de entrega" : "Nada pendiente",
                 tone: asks.length ? "warning" : "default",
-                onPress: () => router.push("/(tabs)/peticiones"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href),
               },
               {
                 label: "Documentos",
                 value: openDocs.length,
                 sub: openDocs.length ? "Esperan algo de ti" : "Todo al día",
                 tone: openDocs.length ? "warning" : "default",
-                onPress: () => router.push("/(tabs)/recursos"),
+                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href),
               },
             ]}
           />
@@ -676,7 +678,7 @@ export default function InicioScreen(): JSX.Element {
           }
           action={
             <Pressable
-              onPress={() => router.push("/(tabs)/cronologia")}
+              onPress={() => router.navigate("/agenda")}
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Reportes</Text>
@@ -833,7 +835,7 @@ export default function InicioScreen(): JSX.Element {
           flush
           action={
             <Pressable
-              onPress={() => router.push("/(tabs)/peticiones")}
+              onPress={() => router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href)}
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Todas</Text>
@@ -1033,7 +1035,7 @@ export default function InicioScreen(): JSX.Element {
           flush
           action={
             <Pressable
-              onPress={() => router.push("/(tabs)/marketing")}
+              onPress={() => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href)}
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Calendario</Text>
@@ -1084,7 +1086,7 @@ export default function InicioScreen(): JSX.Element {
           flush
           action={
             <Pressable
-              onPress={() => router.push("/(tabs)/cronologia")}
+              onPress={() => router.navigate("/agenda")}
               className="flex-row items-center gap-1"
             >
               <Text className="text-[12px] font-semibold text-accent">Cronología</Text>
@@ -1165,6 +1167,7 @@ export default function InicioScreen(): JSX.Element {
             }
           >
           <PageHeader
+            leading={<PortalLogo client={data.client} size={46} />}
             eyebrow={studio ? `Estudio · ${formatLongToday()}` : formatLongToday()}
             title={studio ? data.client.name : greeting(userName)}
             description={
