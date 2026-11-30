@@ -2,10 +2,9 @@
 // registrar gastos, editar tareas y proyectos y anotar horas.
 
 import { Separator, useThemeColor, useToast } from "heroui-native";
-import * as WebBrowser from "expo-web-browser";
 import type { JSX } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Share, Text, View } from "react-native";
+import { Text, View } from "react-native";
 
 import {
   ChipGroup,
@@ -56,7 +55,6 @@ import {
   entryValue,
   isSignable,
   moveTaskPlan,
-  newDocFor,
   ngMoney,
   ngUid,
   nextNum,
@@ -66,7 +64,6 @@ import {
   parseDuration,
   projectCode,
   projectStats,
-  publicDocUrl,
   rateOf,
   removeProjectPlan,
   removeTaskPlan,
@@ -81,11 +78,9 @@ import {
 } from "@/lib/negocio-calc";
 import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
 import type { PickedPhoto } from "@/lib/negocio-media";
-import { applyProposalTemplate } from "@/lib/negocio-proposals";
-import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
+import { useNegocio } from "@/lib/negocio-store";
 import type {
   NgDoc,
-  NgDocItem,
   NgExpense,
   NgPayment,
   NgProject,
@@ -96,7 +91,9 @@ import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
 import { CatalogHoja, CustomerFormHoja, CustomerHoja } from "./NegocioClients";
-import { ProposalHoja, ProposalPreview, ProposalTemplatePicker } from "./NegocioProposal";
+import { ProposalHoja, ProposalPreview } from "./NegocioProposal";
+import { DocWizardHoja } from "./NegocioWizard";
+import { SheetPreviewModal } from "./SheetPreview";
 import { NgPanelImage } from "./NegocioRich";
 import type { NgSheet } from "./NegocioKit";
 
@@ -171,6 +168,7 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   const [payRate, setPayRate] = useState("");
   const [payErr, setPayErr] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   if (!data || !doc) return <MissingHoja onClose={ui.close} what="Documento" />;
 
@@ -182,8 +180,6 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   const isInvoice = doc.type === "invoice";
   const color = DOC_TYPE_COLOR[doc.type] || "#387aff";
   const project = doc.projectId ? data.projects.find((p) => p.id === doc.projectId) : null;
-  const shareUrl = publicDocUrl(doc, NEGOCIO_ORIGIN);
-  const clientUrl = doc.share?.token ? `${NEGOCIO_ORIGIN}/documento/#${doc.share.token}` : null;
   const due =
     isInvoice && st !== "paid" && st !== "void" && st !== "draft" && doc.dueDate
       ? dueInfo(doc.dueDate)
@@ -253,13 +249,8 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
     (b.date || "").localeCompare(a.date || "")
   );
   const canPay = isInvoice && st !== "paid" && st !== "void" && doc.status !== "draft";
-  const hasFooter = doc.status === "draft" || Boolean(
-    shareUrl ||
-    clientUrl ||
-    (isInvoice && doc.status === "draft") ||
-    canPay ||
-    (isSignable(doc) && doc.status === "draft")
-  );
+  const wizardType = doc.type as "invoice" | "quote" | "proposal";
+  const canSend = doc.type !== "receipt" && doc.status !== "void";
 
   return (
     <Hoja
@@ -269,70 +260,69 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
       title={doc.number || (doc.title ? doc.title : "Borrador sin número")}
       subtitle={docCustomerName(doc, data)}
       footer={
-        hasFooter ? (
-          <View className="w-full flex-row flex-wrap items-center justify-end gap-2">
-            {shareUrl ? (
-              <PillButton
-                label="Ver"
-                icon="arrow-up-right-from-square"
-                size="sm"
-                variant="secondary"
-                onPress={() => void WebBrowser.openBrowserAsync(shareUrl)}
-              />
-            ) : null}
-            {clientUrl ? (
-              <PillButton
-                label="Compartir"
-                icon="arrow-shape-turn-up-right"
-                size="sm"
-                variant="secondary"
-                onPress={() =>
-                  void Share.share({
-                    message: `${DOC_WORD[doc.type] || "Documento"} ${doc.number || ""} de ${data.settings.name || "Schwarck"}: ${clientUrl}`,
-                  })
-                }
-              />
-            ) : null}
-            {doc.status === "draft" && doc.type !== "receipt" ? (
+        <View className="w-full flex-row flex-wrap items-center justify-end gap-2">
+          <PillButton
+            label="Ver hoja"
+            icon="eye"
+            size="sm"
+            variant="secondary"
+            onPress={() => setPreviewOpen(true)}
+          />
+          {doc.status === "draft" && doc.type !== "receipt" ? (
             <PillButton
               label="Editar"
               icon="pencil"
               size="sm"
               variant="secondary"
+              onPress={() => ui.open({ kind: "newdoc", type: wizardType, editId: doc.id, step: 1 })}
+            />
+          ) : null}
+          {doc.status === "draft" && canSend ? (
+            <PillButton
+              label={isInvoice ? "Emitir y enviar" : "Enviar"}
+              icon="paper-plane"
+              size="sm"
+              onPress={() => ui.open({ kind: "newdoc", type: wizardType, editId: doc.id, step: 4 })}
+            />
+          ) : canSend && !canPay ? (
+            <PillButton
+              label="Enviar"
+              icon="paper-plane"
+              size="sm"
               onPress={() =>
-                ui.open({ kind: "newdoc", type: doc.type as "invoice" | "quote" | "proposal", editId: doc.id })
+                ui.open({ kind: "newdoc", type: wizardType, editId: doc.id, sendOnly: true })
               }
             />
           ) : null}
-          {isInvoice && doc.status === "draft" ? (
-              <PillButton
-                label="Emitir factura"
-                icon="paper-plane"
-                size="sm"
-                onPress={() =>
-                  update({ ...doc, status: "sent" }, "Factura emitida: el panel le pone número.")
-                }
-              />
-            ) : canPay ? (
-              <PillButton
-                label="Registrar pago"
-                icon="circle-dollar"
-                size="sm"
-                onPress={() => setPayOpen((v) => !v)}
-              />
-            ) : null}
-            {isSignable(doc) && doc.status === "draft" ? (
-              <PillButton
-                label="Marcar enviada"
-                icon="paper-plane"
-                size="sm"
-                onPress={() => update({ ...doc, status: "sent" }, "Marcada como enviada.")}
-              />
-            ) : null}
-          </View>
-        ) : undefined
+          {canPay && doc.status !== "draft" ? (
+            <PillButton
+              label="Enviar"
+              icon="paper-plane"
+              size="sm"
+              variant="secondary"
+              onPress={() =>
+                ui.open({ kind: "newdoc", type: wizardType, editId: doc.id, sendOnly: true })
+              }
+            />
+          ) : null}
+          {canPay ? (
+            <PillButton
+              label="Registrar pago"
+              icon="circle-dollar"
+              size="sm"
+              onPress={() => setPayOpen((v) => !v)}
+            />
+          ) : null}
+        </View>
       }
     >
+      <SheetPreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        doc={doc}
+        settings={data.settings}
+        title={`${DOC_WORD[doc.type] || "Documento"} ${doc.number || "(borrador)"}`}
+      />
       {/* Cifra principal */}
       <View
         style={{
@@ -433,7 +423,11 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
       ) : null}
 
       {doc.type === "proposal" ? (
-        <ProposalPreview doc={doc} locked={doc.status === "accepted"} onEdit={() => ui.open({ kind: "proposal", id: doc.id })} />
+        <ProposalPreview
+          doc={doc}
+          locked={doc.status === "accepted"}
+          onEdit={() => ui.open({ kind: "proposal", id: doc.id })}
+        />
       ) : null}
 
       {/* Conceptos y totales */}
@@ -633,374 +627,6 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   );
 }
 
-// ── Documento nuevo ──
-
-export function NewDocHoja({
-  type,
-  customerId = "",
-  projectId = "",
-  editId = "",
-}: {
-  type: "invoice" | "quote" | "proposal";
-  customerId?: string;
-  projectId?: string;
-  /** Si llega, se edita ese borrador en lugar de crear uno nuevo. */
-  editId?: string;
-}): JSX.Element {
-  const { data, put } = useNegocio();
-  const ui = useNgUi();
-  const { toast } = useToast();
-  const muted = useThemeColor("muted");
-  const editing = editId ? data?.docs.find((d) => d.id === editId) || null : null;
-  const [doc, setDoc] = useState<NgDoc | null>(() => {
-    if (!data) return null;
-    if (editing) return JSON.parse(JSON.stringify(editing)) as NgDoc;
-    const d = newDocFor(data, type, customerId);
-    return projectId ? { ...d, projectId } : d;
-  });
-  const [taxOn, setTaxOn] = useState(() => Boolean(doc?.tax));
-  const [template, setTemplate] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  // Los importes se escriben como texto ("1.250,50") y se leen al guardar.
-  const [drafts, setDrafts] = useState<Record<string, { qty: string; price: string }>>({});
-
-  if (!data || !doc) return <MissingHoja onClose={ui.close} what="Negocio" />;
-
-  const base = data.settings.currency || "USD";
-  const cur = doc.currency || base;
-  const taxRate = Number.isFinite(Number(data.settings.taxRate))
-    ? Number(data.settings.taxRate)
-    : 16;
-  const taxLabel = String(data.settings.taxLabel || "IVA");
-
-  const itemsParsed: NgDocItem[] = (doc.items || []).map((it) => {
-    const d = drafts[it.id];
-    return {
-      ...it,
-      qty: d ? parseAmount(d.qty) : Number(it.qty) || 0,
-      price: d ? parseAmount(d.price) : Number(it.price) || 0,
-    };
-  });
-  const preview = docTotals({
-    ...doc,
-    items: itemsParsed,
-    tax: taxOn ? { label: taxLabel, rate: taxRate } : null,
-  });
-
-  function patch(next: Partial<NgDoc>): void {
-    setDoc((prev) => (prev ? { ...prev, ...next } : prev));
-  }
-  function patchItem(id: string, next: Partial<NgDocItem>): void {
-    setDoc((prev) =>
-      prev
-        ? {
-            ...prev,
-            items: (prev.items || []).map((it) => (it.id === id ? { ...it, ...next } : it)),
-          }
-        : prev
-    );
-  }
-  function addItem(from?: { name: string; description?: string; price: number }): void {
-    const it: NgDocItem = {
-      id: ngUid(),
-      name: from?.name || "",
-      description: from?.description || "",
-      qty: 1,
-      price: from?.price || 0,
-    };
-    setDoc((prev) => {
-      if (!prev) return prev;
-      const items = prev.items || [];
-      // Si el único concepto está vacío, el del catálogo ocupa su lugar.
-      if (from && items.length === 1 && !items[0].name && !(Number(items[0].price) > 0))
-        return { ...prev, items: [it] };
-      return { ...prev, items: [...items, it] };
-    });
-    void hapticTap();
-  }
-
-  function save(emit: boolean): void {
-    if (!doc) return;
-    const items = itemsParsed.filter((it) => it.name.trim() || it.price > 0);
-    if (!doc.customerId && !doc.customer?.name) {
-      setErr("Elige a quién va dirigido.");
-      return;
-    }
-    if (!items.length) {
-      setErr("Añade al menos un concepto.");
-      return;
-    }
-    if (emit && !items.some((it) => it.qty * it.price > 0)) {
-      setErr("Para enviarla, pon precio a algún concepto (o guárdala como borrador).");
-      return;
-    }
-    const customer = data?.customers.find((c) => c.id === doc.customerId);
-    const final: NgDoc = {
-      ...doc,
-      items: items.map((it) => ({ ...it, name: it.name.trim() || "Concepto" })),
-      tax: taxOn ? { label: String(doc.tax?.label || taxLabel), rate: doc.tax?.rate != null ? Number(doc.tax.rate) : taxRate } : null,
-      status: emit ? "sent" : editing ? editing.status : "draft",
-      customer: customer
-        ? {
-            ...(doc.customer || {}),
-            name: customer.name || "",
-            company: customer.company || "",
-            email: customer.email || "",
-            phone: customer.phone || "",
-          }
-        : doc.customer,
-    };
-    put("docs", final);
-    void hapticSuccess();
-    toast.show({
-      label: emit
-        ? `${DOC_WORD[type]} emitida: el panel le pone número.`
-        : editing
-          ? "Cambios guardados."
-          : `${DOC_WORD[type]} guardada como borrador.`,
-      variant: "success",
-    });
-    ui.open({ kind: "doc", id: final.id });
-  }
-
-  const customerOptions = data.customers.map((c) => ({
-    id: c.id,
-    label: c.company || c.name,
-    description: c.company ? c.name : c.email,
-  }));
-  const projectOptions = data.projects
-    .filter((p) => p.status !== "completed" || p.id === doc.projectId)
-    .map((p) => ({ id: p.id, label: p.name, description: projectCode(p) }));
-
-  return (
-    <Hoja
-      open
-      onClose={() => (editing ? ui.open({ kind: "doc", id: editing.id }) : ui.close())}
-      eyebrow={editing ? `Editar ${editing.number || "borrador"}` : "Nuevo documento"}
-      title={type === "invoice" ? "Factura" : type === "quote" ? "Cotización" : "Propuesta"}
-      subtitle={`Total ${ngMoney(preview.total, cur)}`}
-      footer={
-        <View className="w-full flex-row items-center justify-end gap-2">
-          <PillButton label={editing ? "Guardar" : "Borrador"} size="sm" variant="secondary" onPress={() => save(false)} />
-          <PillButton
-            label={type === "invoice" ? "Emitir" : "Guardar y enviar"}
-            icon="paper-plane"
-            size="sm"
-            onPress={() => save(true)}
-          />
-        </View>
-      }
-    >
-      <FormCard title="Para" icon="person">
-        {customerOptions.length ? (
-          <DropdownSelect
-            label="Cliente"
-            placeholder="Elige un cliente"
-            options={customerOptions}
-            value={doc.customerId || ""}
-            onChange={(id) => {
-              const c = data.customers.find((x) => x.id === id);
-              patch({ customerId: id, currency: c?.currency || doc.currency });
-              setErr(null);
-            }}
-          />
-        ) : (
-          <FieldBox
-            label="Nombre del cliente"
-            value={doc.customer?.name || ""}
-            onChangeText={(v) => patch({ customer: { ...(doc.customer || {}), name: v } })}
-            placeholder="A quién va dirigida"
-            hint="Los clientes guardados se gestionan en el panel web."
-          />
-        )}
-        {projectOptions.length ? (
-          <DropdownSelect
-            label="Proyecto"
-            placeholder="Sin proyecto"
-            options={projectOptions}
-            value={doc.projectId || ""}
-            allowEmpty
-            emptyLabel="Sin proyecto"
-            onChange={(id) => patch({ projectId: id })}
-          />
-        ) : null}
-        {type === "proposal" ? (
-          <FieldBox
-            label="Título"
-            value={doc.title || ""}
-            onChangeText={(v) => patch({ title: v })}
-            placeholder="Rediseño del sitio web"
-          />
-        ) : null}
-        {type === "proposal" && !editing ? (
-          <ProposalTemplatePicker
-            value={template}
-            onPick={(kind) => {
-              setTemplate(kind);
-              // Los conceptos sugeridos solo entran si aún no escribiste ninguno.
-              const hasItems = itemsParsed.some((it) => it.name.trim() || it.price > 0);
-              const next = applyProposalTemplate(doc, kind, !hasItems);
-              setDoc(next);
-              if (!hasItems) setDrafts({});
-            }}
-          />
-        ) : null}
-      </FormCard>
-
-      <FormCard
-        title="Conceptos"
-        icon="list-ul"
-        badge={<Text className="text-[11px] text-muted">{(doc.items || []).length}</Text>}
-      >
-        {(doc.items || []).map((it, i) => {
-          const d = drafts[it.id] || {
-            qty: String(it.qty ?? 1),
-            price: it.price ? amountText(Number(it.price)) : "",
-          };
-          return (
-            <View key={it.id} className="gap-2">
-              {i > 0 ? <Separator /> : null}
-              <View className="flex-row items-start gap-2">
-                <View className="min-w-0 flex-1">
-                  <FieldBox
-                    value={it.name}
-                    onChangeText={(v) => patchItem(it.id, { name: v })}
-                    placeholder="Concepto"
-                  />
-                </View>
-                {(doc.items || []).length > 1 ? (
-                  <ScalePressable
-                    onPress={() =>
-                      setDoc((prev) =>
-                        prev
-                          ? { ...prev, items: (prev.items || []).filter((x) => x.id !== it.id) }
-                          : prev
-                      )
-                    }
-                    scaleTo={0.9}
-                    hitSlop={6}
-                    accessibilityLabel="Quitar concepto"
-                    className="mt-2.5 h-8 w-8 items-center justify-center rounded-full bg-surface"
-                  >
-                    <PortalIcon name="xmark" size={13} color={muted} />
-                  </ScalePressable>
-                ) : null}
-              </View>
-              <View className="flex-row gap-2">
-                <View className="w-[30%]">
-                  <FieldBox
-                    label="Cant."
-                    value={d.qty}
-                    onChangeText={(v) =>
-                      setDrafts((prev) => ({ ...prev, [it.id]: { ...d, qty: v } }))
-                    }
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-                <View className="flex-1">
-                  <FieldBox
-                    label={`Precio (${cur})`}
-                    value={d.price}
-                    onChangeText={(v) =>
-                      setDrafts((prev) => ({ ...prev, [it.id]: { ...d, price: v } }))
-                    }
-                    keyboardType="decimal-pad"
-                    placeholder="0,00"
-                  />
-                </View>
-              </View>
-            </View>
-          );
-        })}
-        <View className="flex-row flex-wrap gap-2">
-          <PillButton
-            label="Añadir concepto"
-            icon="plus"
-            size="sm"
-            variant="secondary"
-            onPress={() => addItem()}
-          />
-        </View>
-        {data.catalog.length ? (
-          <View className="gap-1.5">
-            <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
-              Del catálogo
-            </Text>
-            <View className="flex-row flex-wrap gap-1.5">
-              {data.catalog.slice(0, 12).map((c) => (
-                <ScalePressable
-                  key={c.id}
-                  onPress={() =>
-                    addItem({
-                      name: c.name,
-                      description: c.description,
-                      price: Number(c.price) || 0,
-                    })
-                  }
-                  scaleTo={0.96}
-                  className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5"
-                >
-                  <PortalIcon name="plus" size={11} color={muted} />
-                  <Text className="text-[12px] font-medium text-foreground" numberOfLines={1}>
-                    {c.name} · {ngMoney(Number(c.price) || 0, c.currency || cur)}
-                  </Text>
-                </ScalePressable>
-              ))}
-            </View>
-          </View>
-        ) : null}
-      </FormCard>
-
-      <FormCard title="Condiciones" icon="sliders">
-        <ChipGroup
-          label="Moneda"
-          options={NG_CURRENCY_CODES.map((c) => ({ id: c, label: c }))}
-          value={cur}
-          onChange={(v) => patch({ currency: String(v) })}
-        />
-        {type === "invoice" ? (
-          <DateField
-            label="Vence"
-            value={doc.dueDate || ""}
-            onChange={(iso) => patch({ dueDate: iso })}
-            presets={datePresets().slice(2)}
-          />
-        ) : (
-          <DateField
-            label="Válida hasta"
-            value={doc.validUntil || ""}
-            onChange={(iso) => patch({ validUntil: iso })}
-            presets={datePresets().slice(2)}
-          />
-        )}
-        {type !== "proposal" ? (
-          <SwitchRow
-            label={`Añadir ${taxLabel} (${taxRate} %)`}
-            value={taxOn}
-            onChange={setTaxOn}
-          />
-        ) : null}
-        <FieldBox
-          label="Notas"
-          value={doc.notes || ""}
-          onChangeText={(v) => patch({ notes: v })}
-          multiline
-          placeholder="Gracias por tu confianza."
-        />
-      </FormCard>
-
-      <View className="gap-1.5 rounded-[22px] border border-border bg-surface-secondary p-3.5">
-        <Line label="Subtotal" value={ngMoney(preview.subtotal, cur)} />
-        {preview.tax ? (
-          <Line label={`${taxLabel} ${taxRate} %`} value={ngMoney(preview.tax, cur)} />
-        ) : null}
-        <Line label="Total" value={ngMoney(preview.total, cur)} strong />
-      </View>
-      {err ? <Text className="px-1 text-[12px] font-semibold text-danger">{err}</Text> : null}
-    </Hoja>
-  );
-}
-
 // ── Gasto ──
 
 export function ExpenseHoja({
@@ -1012,7 +638,8 @@ export function ExpenseHoja({
   capture?: boolean;
   pending?: boolean;
 }): JSX.Element {
-  const { data, put, remove, deleteFile, uploadFile, pendingPhoto, takePendingPhoto } = useNegocio();
+  const { data, put, remove, deleteFile, uploadFile, pendingPhoto, takePendingPhoto } =
+    useNegocio();
   const undo = useUndoToast();
   const ui = useNgUi();
   const { toast } = useToast();
@@ -1071,7 +698,10 @@ export function ExpenseHoja({
         void hapticTap();
       }
     } catch (e) {
-      toast.show({ label: e instanceof Error ? e.message : "No se pudo abrir la cámara.", variant: "danger" });
+      toast.show({
+        label: e instanceof Error ? e.message : "No se pudo abrir la cámara.",
+        variant: "danger",
+      });
     }
   }
 
@@ -1088,7 +718,11 @@ export function ExpenseHoja({
   if (id && !existing) return <MissingHoja onClose={ui.close} what="Gasto" />;
 
   const currentReceipt = !dropReceipt ? x.receipt || null : null;
-  const receiptUrl = photo ? photo.uri : currentReceipt ? currentReceipt.localUri || fileUrl(currentReceipt.id) : null;
+  const receiptUrl = photo
+    ? photo.uri
+    : currentReceipt
+      ? currentReceipt.localUri || fileUrl(currentReceipt.id)
+      : null;
   const receiptIsPdf = !photo && currentReceipt?.type === "application/pdf";
 
   const categories = data.categories
@@ -1210,7 +844,9 @@ export function ExpenseHoja({
                 ui.close();
                 undo({
                   label: `Gasto «${snapshot.title}» eliminado`,
-                  description: snapshot.receipt ? "Su recibo se borra al cerrarse este aviso." : undefined,
+                  description: snapshot.receipt
+                    ? "Su recibo se borra al cerrarse este aviso."
+                    : undefined,
                   undoneLabel: "Gasto recuperado.",
                   onUndo: () => put("expenses", snapshot),
                   onCommit: () => {
@@ -1222,11 +858,23 @@ export function ExpenseHoja({
           ) : null}
           <View className="flex-1" />
           <PillButton label="Cancelar" size="sm" variant="ghost" onPress={ui.close} />
-          <PillButton label="Guardar" icon="check" size="sm" isLoading={busy} onPress={() => void save()} />
+          <PillButton
+            label="Guardar"
+            icon="check"
+            size="sm"
+            isLoading={busy}
+            onPress={() => void save()}
+          />
         </View>
       }
     >
-      <FormCard title="Recibo" icon="paperclip" badge={photo ? <Text className="text-[11px] text-muted">Se sube al guardar</Text> : undefined}>
+      <FormCard
+        title="Recibo"
+        icon="paperclip"
+        badge={
+          photo ? <Text className="text-[11px] text-muted">Se sube al guardar</Text> : undefined
+        }
+      >
         {receiptUrl && !receiptIsPdf ? (
           <NgPanelImage url={receiptUrl} aspectRatio={16 / 10} label="Foto del recibo" />
         ) : receiptIsPdf ? (
@@ -1239,7 +887,8 @@ export function ExpenseHoja({
           </View>
         ) : (
           <Text className="text-[12px] leading-[17px] text-muted">
-            Saca una foto del recibo o la factura: se reduce y se guarda con el gasto, igual que en el panel.
+            Saca una foto del recibo o la factura: se reduce y se guarda con el gasto, igual que en
+            el panel.
           </Text>
         )}
         <View className="flex-row flex-wrap gap-2">
@@ -1250,7 +899,13 @@ export function ExpenseHoja({
             variant={receiptUrl ? "secondary" : "primary"}
             onPress={() => void addPhoto("camera")}
           />
-          <PillButton label="Galería" icon="picture" size="sm" variant="secondary" onPress={() => void addPhoto("library")} />
+          <PillButton
+            label="Galería"
+            icon="picture"
+            size="sm"
+            variant="secondary"
+            onPress={() => void addPhoto("library")}
+          />
           {receiptUrl || receiptIsPdf ? (
             <PillButton
               label="Quitar"
@@ -1750,7 +1405,13 @@ export function TaskHoja({
 
 // ── Proyecto ──
 
-export function ProjectHoja({ id, customerId = "" }: { id?: string | null; customerId?: string }): JSX.Element {
+export function ProjectHoja({
+  id,
+  customerId = "",
+}: {
+  id?: string | null;
+  customerId?: string;
+}): JSX.Element {
   const { data, put, remove, startTimer } = useNegocio();
   const ui = useNgUi();
   const { toast } = useToast();
@@ -2350,12 +2011,14 @@ function SheetRouter({ sheet }: { sheet: NgSheet }): JSX.Element | null {
       return <CatalogHoja key={`cat-${sheet.id || "new"}`} id={sheet.id} />;
     case "newdoc":
       return (
-        <NewDocHoja
-          key={`new-${sheet.type}-${sheet.customerId || ""}-${sheet.editId || ""}`}
-          editId={sheet.editId}
+        <DocWizardHoja
+          key={`new-${sheet.type}-${sheet.customerId || ""}-${sheet.editId || ""}-${sheet.sendOnly ? "send" : (sheet.step ?? "")}`}
           type={sheet.type}
           customerId={sheet.customerId}
           projectId={sheet.projectId}
+          editId={sheet.editId}
+          startStep={sheet.step}
+          sendOnly={sheet.sendOnly}
         />
       );
     case "expense":
@@ -2378,7 +2041,11 @@ function SheetRouter({ sheet }: { sheet: NgSheet }): JSX.Element | null {
       );
     case "project":
       return (
-        <ProjectHoja key={`prj-${sheet.id || `new-${sheet.customerId || ""}`}`} id={sheet.id} customerId={sheet.customerId} />
+        <ProjectHoja
+          key={`prj-${sheet.id || `new-${sheet.customerId || ""}`}`}
+          id={sheet.id}
+          customerId={sheet.customerId}
+        />
       );
     case "time":
       return (

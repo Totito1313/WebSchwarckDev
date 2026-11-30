@@ -15,6 +15,8 @@ export interface PortalClient {
   hours?: string | null;
   description?: string | null;
   perms?: Record<string, boolean> | null;
+  /** Cliente de Negocio enlazado a este portal (documentos, proyectos). */
+  crm_customer_id?: string | null;
 }
 
 export interface PortalMember {

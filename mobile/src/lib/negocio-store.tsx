@@ -25,7 +25,7 @@ import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
 import { buildNegocioDemo } from "./negocio-demo";
 import { recoverPendingPhoto } from "./negocio-media";
 import type { PickedPhoto } from "./negocio-media";
-import type { NgCol, NgData, NgItem, NgOp, NgSource, NgTimeEntry } from "./negocio-types";
+import type { NgCol, NgData, NgDoc, NgItem, NgOp, NgSettings, NgSource, NgTimeEntry } from "./negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
 
 import { NEGOCIO_ORIGIN } from "./negocio-config";
@@ -91,6 +91,22 @@ function normalize(raw: Partial<NgData> & Record<string, unknown>): NgData {
   return out;
 }
 
+const DOC_PREFIX: Record<string, string> = { invoice: "FAC", quote: "COT", receipt: "REC", proposal: "PRO" };
+
+/** Numeración de la demo, la misma regla que el Worker: por tipo y año, sin reutilizar. */
+function numberDemoDoc(doc: NgDoc, list: NgDoc[]): NgDoc {
+  const before = list.find((d) => d.id === doc.id);
+  if (before?.number && before.type === doc.type) return doc.number === before.number ? doc : { ...doc, number: before.number };
+  if (doc.number || !DOC_PREFIX[String(doc.type)]) return doc;
+  const year = /^\d{4}-\d{2}-\d{2}$/.test(doc.issueDate || "") ? String(doc.issueDate).slice(0, 4) : todayIso().slice(0, 4);
+  const prefix = `${DOC_PREFIX[String(doc.type)]}-${year}-`;
+  let top = 0;
+  for (const other of list) {
+    if (typeof other.number === "string" && other.number.startsWith(prefix)) top = Math.max(top, Number(other.number.slice(prefix.length)) || 0);
+  }
+  return { ...doc, number: prefix + String(top + 1).padStart(4, "0") };
+}
+
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   const at = list.findIndex((x) => x.id === item.id);
   if (at < 0) return [...list, item];
@@ -120,6 +136,17 @@ interface NegocioContextValue {
   refresh: () => Promise<void>;
   put: (col: NgCol, item: NgItem) => void;
   remove: (col: NgCol, id: string) => void;
+  /** Datos del negocio (biblioteca de bloques y secciones, firma, logo…). */
+  putSettings: (next: NgSettings) => void;
+  /**
+   * Manda ya lo pendiente y espera la respuesta (el servidor numera los documentos).
+   * Devuelve false si no se pudo (sin conexión o sesión caducada). En la demo, true.
+   */
+  syncNow: () => Promise<boolean>;
+  /** Lo último que hay de un documento (también lo que acaba de devolver el servidor). */
+  peekDoc: (id: string) => NgDoc | null;
+  /** Crea (o reutiliza) el enlace público /documento/#token. Lo guarda antes si hace falta. */
+  shareDoc: (id: string) => Promise<NgDoc>;
   deleteFile: (id: string) => void;
   /** Sube una foto (JPEG ya reducido) a crm:file:<id>. En la demo se queda en el teléfono. */
   uploadFile: (file: { uri: string; type: string; name?: string }) => Promise<NgUploaded>;
@@ -306,7 +333,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
           const queued = queueRef.current.get(`${key}:${item.id}`);
           if (queued) {
             const savedAt = (item as { updatedAt?: string }).updatedAt;
-            if (queued.op === "put" && key === "docs" && savedAt) queued.base = savedAt;
+            if (queued.op === "put" && queued.col === "docs" && savedAt) queued.base = savedAt;
             continue;
           }
           next = { ...next, [key]: upsert(next[key] as { id: string }[], item) } as NgData;
@@ -389,10 +416,14 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
         let next = normalize(raw);
         // Lo que aún espera en la fila manda sobre lo que llegó.
         for (const op of queueRef.current.values()) {
+          if (op.col === "settings") {
+            if (op.op === "put") next = { ...next, settings: op.item as NgSettings };
+            continue;
+          }
           const list = next[op.col] as { id: string }[];
           next = {
             ...next,
-            [op.col]: op.op === "delete" ? list.filter((x) => x.id !== op.id) : upsert(list, op.item),
+            [op.col]: op.op === "delete" ? list.filter((x) => x.id !== op.id) : upsert(list, op.item as NgItem),
           } as NgData;
         }
         commit(next);
@@ -486,9 +517,11 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   }, [flush, loadLive]);
 
   const put = useCallback(
-    (col: NgCol, item: NgItem) => {
+    (col: NgCol, given: NgItem) => {
       const current = dataRef.current;
       if (!current) return;
+      // En la demo no hay Worker: se numera aquí igual que allí (FAC-2026-0001).
+      const item = sourceRef.current === "demo" && col === "docs" ? numberDemoDoc(given as NgDoc, current.docs) : given;
       const next = { ...current, [col]: upsert(current[col] as { id: string }[], item) } as NgData;
       commit(next);
       if (sourceRef.current === "live") {
@@ -566,6 +599,67 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       return { id, type: file.type, name, size: blob.size };
     },
     [],
+  );
+
+  const putSettings = useCallback(
+    (settings: NgSettings) => {
+      const current = dataRef.current;
+      if (!current) return;
+      commit({ ...current, settings });
+      if (sourceRef.current === "live") {
+        queueRef.current.set("settings:settings", { op: "put", col: "settings", id: "settings", item: settings });
+        schedule();
+      }
+    },
+    [commit, schedule],
+  );
+
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    if (sourceRef.current !== "live") return sourceRef.current === "demo";
+    const deadline = Date.now() + 20000;
+    while (queueRef.current.size && Date.now() < deadline) {
+      if (needsLoginRef.current) return false;
+      if (busyRef.current) {
+        await new Promise((r) => setTimeout(r, 150));
+        continue;
+      }
+      const before = queueRef.current.size;
+      await flushRef.current();
+      // Falló de red o de servidor: lo pendiente sigue ahí y hay reintento programado.
+      if (queueRef.current.size >= before && retryRef.current > 0) return false;
+    }
+    return queueRef.current.size === 0;
+  }, []);
+
+  const peekDoc = useCallback((id: string): NgDoc | null => dataRef.current?.docs.find((d) => d.id === id) || null, []);
+
+  const shareDoc = useCallback(
+    async (id: string): Promise<NgDoc> => {
+      const doc = dataRef.current?.docs.find((d) => d.id === id);
+      if (!doc) throw new Error("No encuentro el documento.");
+      if (doc.share?.token) return doc;
+      if (sourceRef.current === "demo") {
+        const next: NgDoc = {
+          ...doc,
+          share: { token: `demo-${ngUid()}`, hasPassword: false, expiresAt: 0, createdAt: nowIso() },
+          status: doc.status === "draft" ? "sent" : doc.status,
+        };
+        put("docs", next);
+        return next;
+      }
+      if (sourceRef.current !== "live") throw new Error("Conecta tu Negocio para compartir.");
+      if (!(await syncNow())) throw new Error("No se pudo guardar en el panel: revisa la conexión y vuelve a probar.");
+      const share = await api<{ token: string; expiresAt: number; hasPassword: boolean; createdAt: string }>("/crm/share", {
+        method: "POST",
+        body: { docId: id, password: "", days: 0 },
+      });
+      const fresh = dataRef.current?.docs.find((d) => d.id === id) || doc;
+      const next: NgDoc = { ...fresh, share, status: fresh.status === "draft" ? "sent" : fresh.status };
+      put("docs", next);
+      await syncNow();
+      return dataRef.current?.docs.find((d) => d.id === id) || next;
+    },
+    [put, syncNow],
   );
 
   // ── Temporizador: solo hay uno, la entrada con `running` ──
@@ -667,6 +761,10 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       refresh,
       put,
       remove,
+      putSettings,
+      syncNow,
+      peekDoc,
+      shareDoc,
       deleteFile,
       uploadFile,
       pendingPhoto,
@@ -696,6 +794,10 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       refresh,
       put,
       remove,
+      putSettings,
+      syncNow,
+      peekDoc,
+      shareDoc,
       deleteFile,
       uploadFile,
       pendingPhoto,

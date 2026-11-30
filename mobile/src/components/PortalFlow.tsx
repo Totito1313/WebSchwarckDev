@@ -49,6 +49,7 @@ export function StepHoja({
   index,
   onIndexChange,
   finalAction,
+  locked = false,
 }: {
   open?: boolean;
   onClose: () => void;
@@ -58,6 +59,8 @@ export function StepHoja({
   index: number;
   onIndexChange: (next: number) => void;
   finalAction: ReactNode;
+  /** Ya no se puede volver atrás (p. ej. después de enviar). */
+  locked?: boolean;
 }): JSX.Element {
   const surface = useThemeColor("surface");
   const accent = useThemeColor("accent");
@@ -120,7 +123,7 @@ export function StepHoja({
               />
             </View>
           )}
-          {last && i > 0 ? (
+          {last && i > 0 && !locked ? (
             <ScalePressable
               onPress={() => go(i - 1)}
               scaleTo={0.97}
@@ -141,7 +144,7 @@ export function StepHoja({
           {steps.map((s, k) => (
             <ScalePressable
               key={s.id}
-              disabled={k >= i}
+              disabled={locked || k >= i}
               onPress={() => go(k)}
               scaleTo={0.98}
               accessibilityLabel={`Paso ${k + 1}: ${s.title}`}

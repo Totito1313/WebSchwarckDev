@@ -37,7 +37,17 @@ import { hapticTap } from "@/lib/portal-store";
 export type NgSheet =
   | { kind: "doc"; id: string }
   | { kind: "proposal"; id: string }
-  | { kind: "newdoc"; type: "invoice" | "quote" | "proposal"; customerId?: string; projectId?: string; editId?: string }
+  | {
+      kind: "newdoc";
+      type: "invoice" | "quote" | "proposal";
+      customerId?: string;
+      projectId?: string;
+      editId?: string;
+      /** Paso en el que abre el asistente (4 = guardar y enviar). */
+      step?: number;
+      /** Solo el paso de enviar: para reenviar un documento ya emitido. */
+      sendOnly?: boolean;
+    }
   | { kind: "customer"; id: string }
   | { kind: "customerForm"; id?: string | null }
   | { kind: "catalog"; id?: string | null }
@@ -54,7 +64,13 @@ interface NgUi {
 
 const NgUiContext = createContext<NgUi | null>(null);
 
-export function NgUiProvider({ value, children }: { value: NgUi; children: ReactNode }): JSX.Element {
+export function NgUiProvider({
+  value,
+  children,
+}: {
+  value: NgUi;
+  children: ReactNode;
+}): JSX.Element {
   return <NgUiContext.Provider value={value}>{children}</NgUiContext.Provider>;
 }
 
@@ -286,7 +302,10 @@ export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Ele
   return (
     <Animated.View entering={FadeIn.duration(180)} layout={LAYOUT}>
       <View
-        style={{ borderColor: hexWithAlpha(color, 0.35), backgroundColor: hexWithAlpha(color, 0.08) }}
+        style={{
+          borderColor: hexWithAlpha(color, 0.35),
+          backgroundColor: hexWithAlpha(color, 0.08),
+        }}
         className={`flex-row items-center gap-3 rounded-[22px] border ${compact ? "px-3 py-2.5" : "px-3.5 py-3"}`}
       >
         <View
@@ -314,9 +333,23 @@ export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Ele
       {!compact ? (
         <View className="mt-2 flex-row items-center gap-2">
           {live ? (
-            <PillButton label="Pausar" icon="pause" size="sm" variant="secondary" onPress={pauseTimer} className="flex-1" />
+            <PillButton
+              label="Pausar"
+              icon="pause"
+              size="sm"
+              variant="secondary"
+              onPress={pauseTimer}
+              className="flex-1"
+            />
           ) : (
-            <PillButton label="Reanudar" icon="play-fill" size="sm" variant="secondary" onPress={resumeTimer} className="flex-1" />
+            <PillButton
+              label="Reanudar"
+              icon="play-fill"
+              size="sm"
+              variant="secondary"
+              onPress={resumeTimer}
+              className="flex-1"
+            />
           )}
           <PillButton
             label="Detener y guardar"
@@ -353,14 +386,18 @@ export function NgTimerStarter(): JSX.Element | null {
       (data?.projects || [])
         .filter((p) => p.status !== "completed")
         .map((p) => ({ id: p.id, label: p.name, description: p.code || undefined })),
-    [data?.projects],
+    [data?.projects]
   );
   const taskOptions = useMemo(
     () =>
       (data?.tasks || [])
         .filter((t) => t.status !== "done" && (t.projectId || "") === projectId)
-        .map((t) => ({ id: t.id, label: t.title || "Sin título", description: data ? taskKey(t, data) : undefined })),
-    [data, projectId],
+        .map((t) => ({
+          id: t.id,
+          label: t.title || "Sin título",
+          description: data ? taskKey(t, data) : undefined,
+        })),
+    [data, projectId]
   );
 
   if (!data || runningEntry(data)) return null;
@@ -391,7 +428,12 @@ export function NgTimerStarter(): JSX.Element | null {
             onChange={setTaskId}
           />
         ) : null}
-        <FieldBox label="Nota" value={note} onChangeText={setNote} placeholder="Qué vas a hacer (opcional)" />
+        <FieldBox
+          label="Nota"
+          value={note}
+          onChangeText={setNote}
+          placeholder="Qué vas a hacer (opcional)"
+        />
         <PillButton
           label="Iniciar temporizador"
           icon="play-fill"
@@ -489,8 +531,12 @@ export function NgConnectPanel(): JSX.Element {
         >
           <PortalIcon name="sparkles" size={16} color={accent} />
           <View className="min-w-0 flex-1">
-            <Text className="text-[13px] font-semibold text-foreground">Ver con datos de ejemplo</Text>
-            <Text className="text-[11.5px] text-muted">Recorre Negocio sin tocar tus datos reales.</Text>
+            <Text className="text-[13px] font-semibold text-foreground">
+              Ver con datos de ejemplo
+            </Text>
+            <Text className="text-[11.5px] text-muted">
+              Recorre Negocio sin tocar tus datos reales.
+            </Text>
           </View>
           <PortalIcon name="chevron-right" size={14} color={muted} />
         </ScalePressable>
@@ -508,21 +554,37 @@ export function NgPendingPhotoBanner({ onUse }: { onUse: () => void }): JSX.Elem
   return (
     <Animated.View entering={FadeIn.duration(180)}>
       <View
-        style={{ backgroundColor: hexWithAlpha(accent, 0.08), borderColor: hexWithAlpha(accent, 0.3) }}
+        style={{
+          backgroundColor: hexWithAlpha(accent, 0.08),
+          borderColor: hexWithAlpha(accent, 0.3),
+        }}
         className="gap-2.5 rounded-[22px] border p-3.5"
       >
         <View className="flex-row items-center gap-2.5">
           <PortalIcon name="camera" size={17} color={accent} />
           <View className="min-w-0 flex-1">
-            <Text className="text-[13.5px] font-semibold text-foreground">Tienes una foto sin guardar</Text>
+            <Text className="text-[13.5px] font-semibold text-foreground">
+              Tienes una foto sin guardar
+            </Text>
             <Text className="text-[11.5px] leading-[16px] text-muted">
               El teléfono cerró la app mientras usabas la cámara. Puedes usarla para un gasto.
             </Text>
           </View>
         </View>
         <View className="flex-row gap-2">
-          <PillButton label="Crear gasto con la foto" icon="receipt" size="sm" className="flex-1" onPress={onUse} />
-          <PillButton label="Descartar" size="sm" variant="ghost" onPress={() => void takePendingPhoto()} />
+          <PillButton
+            label="Crear gasto con la foto"
+            icon="receipt"
+            size="sm"
+            className="flex-1"
+            onPress={onUse}
+          />
+          <PillButton
+            label="Descartar"
+            size="sm"
+            variant="ghost"
+            onPress={() => void takePendingPhoto()}
+          />
         </View>
       </View>
     </Animated.View>
@@ -543,7 +605,13 @@ export function NgAmount({
   size?: number;
 }): JSX.Element {
   const cls =
-    tone === "success" ? "text-success" : tone === "danger" ? "text-danger" : tone === "muted" ? "text-muted" : "text-foreground";
+    tone === "success"
+      ? "text-success"
+      : tone === "danger"
+        ? "text-danger"
+        : tone === "muted"
+          ? "text-muted"
+          : "text-foreground";
   return (
     <Text style={{ fontSize: size, fontVariant: ["tabular-nums"] }} className={`font-bold ${cls}`}>
       {ngMoney(value, currency)}

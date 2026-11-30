@@ -282,6 +282,7 @@ export type NgItem =
 
 export type NgOp =
   | { op: "put"; col: NgCol; id: string; item: NgItem; base?: string }
+  | { op: "put"; col: "settings"; id: string; item: NgSettings }
   | { op: "delete"; col: NgCol; id: string };
 
 export type NgSource = "demo" | "live" | "none";

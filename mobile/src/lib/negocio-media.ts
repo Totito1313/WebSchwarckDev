@@ -120,6 +120,30 @@ function blobToDataUri(blob: Blob): Promise<string> {
   });
 }
 
+/**
+ * Una imagen como data: URI, para incrustarla en una hoja (vista previa o PDF):
+ * las del panel se piden con la sesión; las locales (demo) se leen del teléfono.
+ */
+export async function loadPanelImage(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (/^data:image\//i.test(url)) return url;
+  const hit = cache.get(url);
+  if (hit) return hit;
+  try {
+    const local = isLocalUri(url);
+    const abs = local || /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
+    const res = await fetch(abs, local ? undefined : { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } });
+    if (!local && !res.ok) return null;
+    const blob = await res.blob();
+    if (!local && !String(blob.type || "").startsWith("image/")) return null;
+    const dataUri = await blobToDataUri(blob);
+    remember(url, dataUri);
+    return dataUri;
+  } catch {
+    return null;
+  }
+}
+
 /** La imagen lista para <Image>: local tal cual, o descargada con la sesión del panel. */
 export function usePanelImage(url?: string | null): { uri: string | null; failed: boolean; loading: boolean } {
   const local = url && (isLocalUri(url) || (/^https?:\/\//i.test(url) && !url.includes("/api/admin/")));
