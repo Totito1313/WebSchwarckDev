@@ -220,6 +220,7 @@ interface PortalContextValue {
     patch: {
       status?: string;
       date?: string;
+      time?: string | null;
       client_verdict?: string | null;
       client_note?: string | null;
       client_verdict_at?: string | null;
@@ -1467,6 +1468,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       patch: {
         status?: string;
         date?: string;
+        time?: string | null;
         client_verdict?: string | null;
         client_note?: string | null;
         client_verdict_at?: string | null;
