@@ -32,6 +32,10 @@ export interface NgCustomer {
   company?: string;
   email?: string;
   phone?: string;
+  website?: string;
+  taxId?: string;
+  address?: string;
+  notes?: string;
   currency?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -285,6 +289,7 @@ export type NgSource = "demo" | "live" | "none";
 export type NgSection =
   | "resumen"
   | "documentos"
+  | "clientes"
   | "gastos"
   | "trabajo"
   | "horas"

@@ -92,6 +92,7 @@ import type {
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
+import { CatalogHoja, CustomerFormHoja, CustomerHoja } from "./NegocioClients";
 import { ProposalHoja, ProposalPreview, ProposalTemplatePicker } from "./NegocioProposal";
 import { NgPanelImage } from "./NegocioRich";
 import type { NgSheet } from "./NegocioKit";
@@ -249,7 +250,7 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
     (b.date || "").localeCompare(a.date || "")
   );
   const canPay = isInvoice && st !== "paid" && st !== "void" && doc.status !== "draft";
-  const hasFooter = Boolean(
+  const hasFooter = doc.status === "draft" || Boolean(
     shareUrl ||
     clientUrl ||
     (isInvoice && doc.status === "draft") ||
@@ -289,7 +290,18 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
                 }
               />
             ) : null}
-            {isInvoice && doc.status === "draft" ? (
+            {doc.status === "draft" && doc.type !== "receipt" ? (
+            <PillButton
+              label="Editar"
+              icon="pencil"
+              size="sm"
+              variant="secondary"
+              onPress={() =>
+                ui.open({ kind: "newdoc", type: doc.type as "invoice" | "quote" | "proposal", editId: doc.id })
+              }
+            />
+          ) : null}
+          {isInvoice && doc.status === "draft" ? (
               <PillButton
                 label="Emitir factura"
                 icon="paper-plane"
@@ -625,17 +637,22 @@ export function NewDocHoja({
   type,
   customerId = "",
   projectId = "",
+  editId = "",
 }: {
   type: "invoice" | "quote" | "proposal";
   customerId?: string;
   projectId?: string;
+  /** Si llega, se edita ese borrador en lugar de crear uno nuevo. */
+  editId?: string;
 }): JSX.Element {
   const { data, put } = useNegocio();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
+  const editing = editId ? data?.docs.find((d) => d.id === editId) || null : null;
   const [doc, setDoc] = useState<NgDoc | null>(() => {
     if (!data) return null;
+    if (editing) return JSON.parse(JSON.stringify(editing)) as NgDoc;
     const d = newDocFor(data, type, customerId);
     return projectId ? { ...d, projectId } : d;
   });
@@ -719,8 +736,8 @@ export function NewDocHoja({
     const final: NgDoc = {
       ...doc,
       items: items.map((it) => ({ ...it, name: it.name.trim() || "Concepto" })),
-      tax: taxOn ? { label: taxLabel, rate: taxRate } : null,
-      status: emit ? "sent" : "draft",
+      tax: taxOn ? { label: String(doc.tax?.label || taxLabel), rate: doc.tax?.rate != null ? Number(doc.tax.rate) : taxRate } : null,
+      status: emit ? "sent" : editing ? editing.status : "draft",
       customer: customer
         ? {
             ...(doc.customer || {}),
@@ -736,7 +753,9 @@ export function NewDocHoja({
     toast.show({
       label: emit
         ? `${DOC_WORD[type]} emitida: el panel le pone número.`
-        : `${DOC_WORD[type]} guardada como borrador.`,
+        : editing
+          ? "Cambios guardados."
+          : `${DOC_WORD[type]} guardada como borrador.`,
       variant: "success",
     });
     ui.open({ kind: "doc", id: final.id });
@@ -754,13 +773,13 @@ export function NewDocHoja({
   return (
     <Hoja
       open
-      onClose={ui.close}
-      eyebrow="Nuevo documento"
+      onClose={() => (editing ? ui.open({ kind: "doc", id: editing.id }) : ui.close())}
+      eyebrow={editing ? `Editar ${editing.number || "borrador"}` : "Nuevo documento"}
       title={type === "invoice" ? "Factura" : type === "quote" ? "Cotización" : "Propuesta"}
       subtitle={`Total ${ngMoney(preview.total, cur)}`}
       footer={
         <View className="w-full flex-row items-center justify-end gap-2">
-          <PillButton label="Borrador" size="sm" variant="secondary" onPress={() => save(false)} />
+          <PillButton label={editing ? "Guardar" : "Borrador"} size="sm" variant="secondary" onPress={() => save(false)} />
           <PillButton
             label={type === "invoice" ? "Emitir" : "Guardar y enviar"}
             icon="paper-plane"
@@ -811,7 +830,7 @@ export function NewDocHoja({
             placeholder="Rediseño del sitio web"
           />
         ) : null}
-        {type === "proposal" ? (
+        {type === "proposal" && !editing ? (
           <ProposalTemplatePicker
             value={template}
             onPick={(kind) => {
@@ -1724,7 +1743,7 @@ export function TaskHoja({
 
 // ── Proyecto ──
 
-export function ProjectHoja({ id }: { id?: string | null }): JSX.Element {
+export function ProjectHoja({ id, customerId = "" }: { id?: string | null; customerId?: string }): JSX.Element {
   const { data, put, remove, startTimer } = useNegocio();
   const ui = useNgUi();
   const { toast } = useToast();
@@ -1734,8 +1753,12 @@ export function ProjectHoja({ id }: { id?: string | null }): JSX.Element {
   const [form, setForm] = useState(() => ({
     name: existing?.name || "",
     code: existing?.code || "",
-    customerId: existing?.customerId || "",
-    currency: existing?.currency || data?.settings.currency || "USD",
+    customerId: existing?.customerId || customerId,
+    currency:
+      existing?.currency ||
+      data?.customers.find((c) => c.id === customerId)?.currency ||
+      data?.settings.currency ||
+      "USD",
     budget: existing?.budget ? amountText(Number(existing.budget)) : "",
     rate: existing?.rate
       ? amountText(Number(existing.rate))
@@ -2303,10 +2326,17 @@ export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Elem
       return <DocHoja key={`doc-${sheet.id}`} id={sheet.id} />;
     case "proposal":
       return <ProposalHoja key={`prop-${sheet.id}`} id={sheet.id} />;
+    case "customer":
+      return <CustomerHoja key={`cus-${sheet.id}`} id={sheet.id} />;
+    case "customerForm":
+      return <CustomerFormHoja key={`cusf-${sheet.id || "new"}`} id={sheet.id} />;
+    case "catalog":
+      return <CatalogHoja key={`cat-${sheet.id || "new"}`} id={sheet.id} />;
     case "newdoc":
       return (
         <NewDocHoja
-          key={`new-${sheet.type}-${sheet.customerId || ""}`}
+          key={`new-${sheet.type}-${sheet.customerId || ""}-${sheet.editId || ""}`}
+          editId={sheet.editId}
           type={sheet.type}
           customerId={sheet.customerId}
           projectId={sheet.projectId}
@@ -2331,7 +2361,9 @@ export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Elem
         />
       );
     case "project":
-      return <ProjectHoja key={`prj-${sheet.id || "new"}`} id={sheet.id} />;
+      return (
+        <ProjectHoja key={`prj-${sheet.id || `new-${sheet.customerId || ""}`}`} id={sheet.id} customerId={sheet.customerId} />
+      );
     case "time":
       return (
         <TimeEntryHoja

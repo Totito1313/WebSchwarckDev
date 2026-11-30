@@ -1073,3 +1073,46 @@ export function takenCodes(data: NgData, except = ""): Set<string> {
   }
   return out;
 }
+
+// ── Clientes ──
+
+export interface NgCustomerStats {
+  docs: NgDoc[];
+  billed: number;
+  collected: number;
+  settled: number;
+  due: number;
+  pending: number;
+  overdue: number;
+  quotes: number;
+}
+
+/** Lo facturado, cobrado y pendiente de un cliente, en la moneda principal (como customerStats de la web). */
+export function customerStats(data: NgData, id: string): NgCustomerStats {
+  const base = data.settings.currency || "USD";
+  const docs = data.docs.filter((d) => d.customerId === id);
+  const invoices = docs.filter((d) => d.type === "invoice" && docCounts(d));
+  const sum = (values: number[]) => round2(values.reduce((s, v) => s + v, 0));
+  const open = invoices.filter((d) => docTotals(d).due > 0);
+  const overdue = open.filter((d) => docStatus(d) === "overdue").length;
+  return {
+    docs,
+    billed: sum(invoices.map((d) => inBase(d, docTotals(d).total, base) ?? 0)),
+    collected: sum(invoices.flatMap((d) => (d.payments || []).map((p) => paymentBase(d, p, base) ?? 0))),
+    settled: sum(invoices.map((d) => inBase(d, docTotals(d).paid, base) ?? 0)),
+    due: sum(open.map((d) => inBase(d, docTotals(d).due, base) ?? 0)),
+    pending: open.length - overdue,
+    overdue,
+    quotes: docs.filter((d) => d.type === "quote").length,
+  };
+}
+
+export const initials = (name?: string): string =>
+  String(name || "?")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "?";

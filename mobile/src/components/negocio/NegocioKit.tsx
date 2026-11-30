@@ -37,10 +37,13 @@ import { hapticTap } from "@/lib/portal-store";
 export type NgSheet =
   | { kind: "doc"; id: string }
   | { kind: "proposal"; id: string }
-  | { kind: "newdoc"; type: "invoice" | "quote" | "proposal"; customerId?: string; projectId?: string }
+  | { kind: "newdoc"; type: "invoice" | "quote" | "proposal"; customerId?: string; projectId?: string; editId?: string }
+  | { kind: "customer"; id: string }
+  | { kind: "customerForm"; id?: string | null }
+  | { kind: "catalog"; id?: string | null }
   | { kind: "expense"; id?: string | null; capture?: boolean; pending?: boolean }
   | { kind: "task"; id?: string | null; projectId?: string; status?: string }
-  | { kind: "project"; id?: string | null }
+  | { kind: "project"; id?: string | null; customerId?: string }
   | { kind: "time"; id?: string | null; projectId?: string; taskId?: string };
 
 interface NgUi {

@@ -27,9 +27,20 @@ export function buildNegocioDemo(): NgData {
   const day = (n: number) => addDaysIso(today, n);
 
   const customers: NgCustomer[] = [
-    { id: "dcus-aroma", name: "María Fernández", company: "Café Aroma", email: "hola@cafearoma.com", currency: "USD" },
+    {
+      id: "dcus-aroma",
+      name: "María Fernández",
+      company: "Café Aroma",
+      email: "hola@cafearoma.com",
+      phone: "+58 412 555 0101",
+      website: "cafearoma.com",
+      taxId: "J-40123456-7",
+      address: "Av. Principal de Las Mercedes, local 4, Caracas",
+      currency: "USD",
+      notes: "Prefiere WhatsApp por la mañana. Paga por Zelle o transferencia.",
+    },
     { id: "dcus-lumen", name: "Andrés Rivas", company: "Estudio Lumen", email: "andres@lumen.studio", currency: "USD" },
-    { id: "dcus-vida", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.com", currency: "USD" },
+    { id: "dcus-vida", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.com", phone: "+58 414 555 0202", currency: "USD" },
     { id: "dcus-rosa", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.com", currency: "VES" },
   ];
 

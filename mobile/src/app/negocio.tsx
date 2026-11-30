@@ -18,6 +18,7 @@ import {
   ResumenSection,
   TrabajoSection,
 } from "@/components/negocio/NegocioSections";
+import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { PaginasSection } from "@/components/negocio/NegocioPages";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
@@ -48,6 +49,7 @@ import { hapticTap, usePortal } from "@/lib/portal-store";
 const SECTIONS: { id: NgSection; label: string }[] = [
   { id: "resumen", label: "Resumen" },
   { id: "documentos", label: "Documentos" },
+  { id: "clientes", label: "Clientes" },
   { id: "gastos", label: "Gastos" },
   { id: "trabajo", label: "Trabajo" },
   { id: "horas", label: "Horas" },
@@ -120,6 +122,8 @@ export default function NegocioScreen(): JSX.Element {
     else if (params.id && params.s === "trabajo") first = { kind: "task", id: params.id };
     else if (params.id && params.s === "gastos") first = { kind: "expense", id: params.id };
     else if (params.id && params.s === "proyectos") first = { kind: "project", id: params.id };
+    else if (params.id && params.s === "clientes") first = { kind: "customer", id: params.id };
+    else if (nuevo === "cliente") first = { kind: "customerForm" };
     else if (params.clave) {
       const task = findTaskByKey(data, params.clave);
       if (task) first = { kind: "task", id: task.id };
@@ -210,6 +214,7 @@ export default function NegocioScreen(): JSX.Element {
         <Animated.View key={section} entering={FadeIn.duration(170)}>
           {section === "resumen" ? <ResumenSection data={data} /> : null}
           {section === "documentos" ? <DocumentosSection data={data} /> : null}
+          {section === "clientes" ? <ClientesSection data={data} /> : null}
           {section === "gastos" ? <GastosSection data={data} /> : null}
           {section === "trabajo" ? <TrabajoSection data={data} /> : null}
           {section === "horas" ? <HorasSection data={data} /> : null}

@@ -138,6 +138,7 @@ export function CommandPalette(): JSX.Element {
       add({ id: "ng-factura", group: "Negocio", title: "Nueva factura", icon: "file-dollar", color: DOC_TYPE_COLOR.invoice, keywords: "cobrar facturar", run: () => negocio({ nuevo: "factura", s: "documentos" }) });
       add({ id: "ng-cotizacion", group: "Negocio", title: "Nueva cotización", icon: "file-text", color: DOC_TYPE_COLOR.quote, keywords: "presupuesto precio", run: () => negocio({ nuevo: "cotizacion", s: "documentos" }) });
       add({ id: "ng-propuesta", group: "Negocio", title: "Nueva propuesta", icon: "file-text", color: DOC_TYPE_COLOR.proposal, keywords: "comercial", run: () => negocio({ nuevo: "propuesta", s: "documentos" }) });
+      add({ id: "ng-cliente", group: "Negocio", title: "Nuevo cliente", icon: "persons", color: "#387aff", keywords: "contacto empresa crm", run: () => negocio({ nuevo: "cliente", s: "clientes" }) });
       add({ id: "ng-gasto", group: "Negocio", title: "Anotar gasto", icon: "receipt", color: "#ff3b30", keywords: "pago compra suscripcion", run: () => negocio({ nuevo: "gasto", s: "gastos" }) });
       add({ id: "ng-tarea", group: "Negocio", title: "Nueva tarea", icon: "square-check", color: "#8e5bd6", keywords: "pendiente todo", run: () => negocio({ nuevo: "tarea", s: "trabajo" }) });
       add({ id: "ng-proyecto", group: "Negocio", title: "Nuevo proyecto", icon: "briefcase", keywords: "cliente trabajo", run: () => negocio({ nuevo: "proyecto", s: "trabajo" }) });
@@ -170,7 +171,7 @@ export function CommandPalette(): JSX.Element {
       } else if (ng.data) {
         add({ id: "ng-iniciar", group: "Negocio", title: "Iniciar temporizador", subtitle: "Sin proyecto: lo eliges después", icon: "play-fill", color: accent, keywords: "cronometrar tiempo empezar", run: () => { ng.startTimer({}); negocio({ s: "horas" }); } });
       }
-      for (const [s, label] of [["documentos", "Documentos"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
+      for (const [s, label] of [["documentos", "Documentos"], ["clientes", "Clientes"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
         add({ id: `ng-ir-${s}`, group: "Ir a", title: `Negocio · ${label}`, icon: "briefcase", keywords: "negocio", run: () => negocio({ s }) });
       }
     }
@@ -240,6 +241,11 @@ export function CommandPalette(): JSX.Element {
         if (out.length > 38) break;
         if (!hit(`${p.name} ${p.code || ""}`)) continue;
         out.push({ id: `pr-${p.id}`, group: "Resultados", title: p.name, subtitle: "Proyecto de Negocio", icon: "briefcase", run: () => negocio({ s: "proyectos", id: p.id }) });
+      }
+      for (const c of ng.data.customers) {
+        if (out.length > 32) break;
+        if (!hit(`${c.name} ${c.company || ""} ${c.email || ""}`)) continue;
+        out.push({ id: `cu-${c.id}`, group: "Resultados", title: c.company || c.name, subtitle: c.company ? `Cliente · ${c.name}` : "Cliente", icon: "persons", color: "#387aff", run: () => negocio({ s: "clientes", id: c.id }) });
       }
       for (const pg of ng.data.pages) {
         if (out.length > 40) break;
