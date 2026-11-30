@@ -1,0 +1,161 @@
+// Fotos para Negocio: elegirlas de la cámara o la galería, reducirlas antes de
+// subir (como `shrink` de negocio-gastos.js: lado mayor de 1800 px) y mostrar
+// las que guarda el panel, que solo se sirven con la sesión iniciada.
+
+import * as ImagePicker from "expo-image-picker";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { useEffect, useState } from "react";
+import { Alert } from "react-native";
+
+import { NEGOCIO_ORIGIN } from "./negocio-config";
+
+export const MAX_FILE_BYTES = 3_000_000;
+const MAX_SIDE = 1800;
+
+export interface PickedPhoto {
+  uri: string;
+  type: "image/jpeg";
+  name: string;
+  width: number;
+  height: number;
+}
+
+/** Ruta de un archivo de Negocio, igual que fileUrl() en la web. */
+export const fileUrl = (id: string): string => `/api/admin/crm/files/${id}`;
+
+export const isLocalUri = (uri?: string | null): boolean =>
+  Boolean(uri && /^(file|content|data|ph|asset):/i.test(uri));
+
+/** Pregunta de dónde sacar la foto. */
+export function chooseSource(title = "Añadir foto"): Promise<"camera" | "library" | null> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      title,
+      undefined,
+      [
+        { text: "Tomar foto", onPress: () => resolve("camera") },
+        { text: "Elegir de la galería", onPress: () => resolve("library") },
+        { text: "Cancelar", style: "cancel", onPress: () => resolve(null) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) },
+    );
+  });
+}
+
+/** Saca una foto y la deja lista para subir (JPEG reducido). Devuelve null si se cancela. */
+export async function pickPhoto(source: "camera" | "library"): Promise<PickedPhoto | null> {
+  if (source === "camera") {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      throw new Error("Sin permiso para la cámara: actívalo en los ajustes del teléfono.");
+    }
+  }
+  const options: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ["images"],
+    quality: 1,
+    allowsEditing: false,
+    exif: false,
+  };
+  const result =
+    source === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+  if (result.canceled || !result.assets?.length) return null;
+  return preparePhoto(result.assets[0]);
+}
+
+/** Reduce la foto (lado mayor de 1800 px) y la guarda como JPEG listo para subir. */
+export async function preparePhoto(asset: ImagePicker.ImagePickerAsset): Promise<PickedPhoto> {
+  const w = asset.width || MAX_SIDE;
+  const h = asset.height || MAX_SIDE;
+  const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+  const ctx = ImageManipulator.manipulate(asset.uri);
+  if (scale < 1) {
+    if (w >= h) ctx.resize({ width: Math.round(w * scale) });
+    else ctx.resize({ height: Math.round(h * scale) });
+  }
+  const ref = await ctx.renderAsync();
+  const saved = await ref.saveAsync({ compress: 0.78, format: SaveFormat.JPEG });
+  return {
+    uri: saved.uri,
+    type: "image/jpeg",
+    name: asset.fileName || `foto-${Date.now()}.jpg`,
+    width: saved.width,
+    height: saved.height,
+  };
+}
+
+/**
+ * Si Android cerró la app mientras la cámara estaba abierta (poca memoria, o un
+ * permiso «solo esta vez» que caducó), la foto no se pierde: se recoge al volver.
+ */
+export async function recoverPendingPhoto(): Promise<PickedPhoto | null> {
+  try {
+    const result = await ImagePicker.getPendingResultAsync();
+    if (!result || !("assets" in result) || result.canceled || !result.assets?.length) return null;
+    return await preparePhoto(result.assets[0]);
+  } catch {
+    return null;
+  }
+}
+
+// ── Mostrar archivos del panel ──
+// Se piden con la sesión (la cookie del panel) y se guardan unos pocos en memoria.
+
+const cache = new Map<string, string>();
+const CACHE_MAX = 40;
+
+function remember(key: string, value: string): void {
+  if (cache.size >= CACHE_MAX) {
+    const first = cache.keys().next().value;
+    if (first) cache.delete(first);
+  }
+  cache.set(key, value);
+}
+
+function blobToDataUri(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** La imagen lista para <Image>: local tal cual, o descargada con la sesión del panel. */
+export function usePanelImage(url?: string | null): { uri: string | null; failed: boolean; loading: boolean } {
+  const local = url && (isLocalUri(url) || (/^https?:\/\//i.test(url) && !url.includes("/api/admin/")));
+  const cached = url ? cache.get(url) || null : null;
+  const [state, setState] = useState<{ url: string; uri: string | null; failed: boolean }>({
+    url: url || "",
+    uri: null,
+    failed: false,
+  });
+
+  useEffect(() => {
+    if (!url || local || cache.has(url)) return;
+    let alive = true;
+    const abs = /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
+    void fetch(abs, { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        const type = res.headers.get("content-type") || "";
+        if (!type.startsWith("image/")) throw new Error("no-image");
+        return blobToDataUri(await res.blob());
+      })
+      .then((dataUri) => {
+        remember(url, dataUri);
+        if (alive) setState({ url, uri: dataUri, failed: false });
+      })
+      .catch(() => {
+        if (alive) setState({ url, uri: null, failed: true });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [url, local]);
+
+  if (!url) return { uri: null, failed: false, loading: false };
+  if (local) return { uri: url, failed: false, loading: false };
+  if (cached) return { uri: cached, failed: false, loading: false };
+  if (state.url === url) return { uri: state.uri, failed: state.failed, loading: !state.uri && !state.failed };
+  return { uri: null, failed: false, loading: true };
+}

@@ -2,7 +2,7 @@
 // los bloques de una página en modo lectura.
 
 import * as WebBrowser from "expo-web-browser";
-import { Separator, useThemeColor } from "heroui-native";
+import { Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { Image, Text, View } from "react-native";
@@ -11,7 +11,7 @@ import { PortalIcon, ScalePressable, hexWithAlpha } from "@/components/PortalUI"
 import { DOC_WORD, NG_TASK_STATUS, taskKey } from "@/lib/negocio-calc";
 import { linkTarget, pageTitle, tokenize } from "@/lib/negocio-pages";
 import type { PageBlock } from "@/lib/negocio-pages";
-import { NEGOCIO_ORIGIN } from "@/lib/negocio-store";
+import { usePanelImage } from "@/lib/negocio-media";
 import type { NgData } from "@/lib/negocio-types";
 import { hapticTap } from "@/lib/portal-store";
 
@@ -148,29 +148,46 @@ export function NgRichText({
   );
 }
 
-function BlockImage({ url, caption }: { url: string; caption?: string }): JSX.Element {
+/** Una imagen guardada en el panel (o recién tomada en el teléfono), con su carga y su error. */
+export function NgPanelImage({
+  url,
+  caption,
+  aspectRatio = 16 / 10,
+  label = "Imagen",
+}: {
+  url?: string | null;
+  caption?: string;
+  aspectRatio?: number;
+  label?: string;
+}): JSX.Element {
   const muted = useThemeColor("muted");
-  const [failed, setFailed] = useState(false);
-  const uri = /^https?:\/\//.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
+  const { uri, failed, loading } = usePanelImage(url);
+  const [broken, setBroken] = useState(false);
   return (
     <View className="gap-1.5">
-      {failed ? (
-        <View className="h-36 items-center justify-center gap-1 rounded-2xl bg-surface-secondary">
-          <PortalIcon name="picture" size={20} color={muted} />
-          <Text className="text-[11.5px] text-muted">La imagen se ve en el panel web</Text>
-        </View>
-      ) : (
+      {uri && !broken ? (
         <Image
           source={{ uri }}
-          onError={() => setFailed(true)}
+          onError={() => setBroken(true)}
           resizeMode="cover"
-          accessibilityLabel={caption || "Imagen de la página"}
-          style={{ width: "100%", aspectRatio: 16 / 10, borderRadius: 16 }}
+          accessibilityLabel={caption || label}
+          style={{ width: "100%", aspectRatio, borderRadius: 16 }}
         />
+      ) : (
+        <View style={{ aspectRatio }} className="w-full items-center justify-center gap-1.5 rounded-2xl bg-surface-secondary">
+          {loading ? <Spinner size="sm" color={muted} /> : <PortalIcon name="picture" size={20} color={muted} />}
+          <Text className="text-[11.5px] text-muted">
+            {loading ? "Cargando imagen…" : failed || broken ? "No se pudo cargar: ábrela en el panel web" : "Sin imagen"}
+          </Text>
+        </View>
       )}
       {caption ? <Text className="text-center text-[11.5px] text-muted">{caption}</Text> : null}
     </View>
   );
+}
+
+function BlockImage({ url, caption }: { url: string; caption?: string }): JSX.Element {
+  return <NgPanelImage url={url} caption={caption} label="Imagen de la página" />;
 }
 
 /** Un bloque de página en modo lectura. */

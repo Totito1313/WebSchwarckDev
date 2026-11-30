@@ -4,7 +4,7 @@
 
 import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ScrollShadow, Separator, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, Separator, Spinner, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Share, Text, TextInput, View } from "react-native";
@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NgList, NgRow, NgSyncChip, NgUiProvider } from "@/components/negocio/NegocioKit";
 import type { NgSheet } from "@/components/negocio/NegocioKit";
 import { LinkPickerHoja, PageTemplateHoja } from "@/components/negocio/NegocioPages";
-import { PageBlockView } from "@/components/negocio/NegocioRich";
+import { NgPanelImage, PageBlockView } from "@/components/negocio/NegocioRich";
 import type { RichHandlers } from "@/components/negocio/NegocioRich";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
@@ -50,6 +50,7 @@ import {
   todoProgress,
 } from "@/lib/negocio-pages";
 import type { PageBlock, PageBlockKind } from "@/lib/negocio-pages";
+import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type { NgPage } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
@@ -64,7 +65,7 @@ const INPUT_STYLE: Record<string, { size: number; line: number; weight: "400" | 
   code: { size: 13, line: 19, weight: "400", mono: true },
 };
 
-const QUICK_ADD: { kind: PageBlockKind | "link"; label: string }[] = [
+const QUICK_ADD: { kind: PageBlockKind; label: string }[] = [
   { kind: "p", label: "Texto" },
   { kind: "h2", label: "Subtítulo" },
   { kind: "bullet", label: "Lista" },
@@ -73,6 +74,7 @@ const QUICK_ADD: { kind: PageBlockKind | "link"; label: string }[] = [
   { kind: "callout", label: "Destacado" },
   { kind: "divider", label: "Separador" },
   { kind: "link", label: "Enlace" },
+  { kind: "image", label: "Imagen" },
 ];
 
 export default function PaginaScreen(): JSX.Element {
@@ -84,7 +86,8 @@ export default function PaginaScreen(): JSX.Element {
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
   const background = useThemeColor("background");
-  const { data, put, remove, available } = useNegocio();
+  const { data, put, remove, available, uploadFile } = useNegocio();
+  const [uploading, setUploading] = useState(false);
 
   const stored = data?.pages.find((p) => p.id === params.id) || null;
 
@@ -199,6 +202,31 @@ export default function PaginaScreen(): JSX.Element {
     if (TEXTUAL_KINDS.has(kind)) setFocusId(nb.id);
     void hapticTap();
   };
+
+  // Tras subir una foto la página puede haber cambiado: se aplica sobre la versión más nueva.
+  const applyBlocks = (fn: (list: PageBlock[]) => PageBlock[]) => {
+    setDraft((prev) => (prev ? { ...prev, blocks: fn(pageBlocks(prev)) } : prev));
+    setDirty(true);
+  };
+
+  async function addImage(replaceId?: string): Promise<void> {
+    const src = await chooseSource(replaceId ? "Cambiar la imagen" : "Añadir una imagen");
+    if (!src) return;
+    try {
+      const photo = await pickPhoto(src);
+      if (!photo) return;
+      setUploading(true);
+      const up = await uploadFile(photo);
+      const url = up.localUri || fileUrl(up.id);
+      if (replaceId) applyBlocks((list) => list.map((b) => (b.id === replaceId ? { ...b, url } : b)));
+      else applyBlocks((list) => [...list, pageBlock("image", "", { url })]);
+      void hapticSuccess();
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo subir la imagen.", variant: "danger" });
+    } finally {
+      setUploading(false);
+    }
+  }
 
   const moveBlock = (id: string, dir: -1 | 1) => {
     const i = blocks.findIndex((b) => b.id === id);
@@ -419,22 +447,38 @@ export default function PaginaScreen(): JSX.Element {
                       </View>
                     );
                   }
-                  if (b.kind === "link" || b.kind === "image") {
-                    const target = b.kind === "link" ? linkTarget(data, b) : null;
+                  if (b.kind === "image") {
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1.5">
+                          <NgPanelImage url={b.url ? String(b.url) : null} label="Imagen de la página" />
+                          <TextInput
+                            value={b.text || ""}
+                            onChangeText={(v) => patchBlock(b.id, { text: v })}
+                            placeholder="Pie de foto (opcional)"
+                            placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                            accessibilityLabel="Pie de foto"
+                            style={{ color: fg, fontSize: 12.5, textAlign: "center", paddingVertical: 2 }}
+                          />
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "link") {
+                    const target = linkTarget(data, b);
                     return (
                       <View key={b.id} className="flex-row items-start gap-2">
                         {menuButton}
                         <View className="min-w-0 flex-1 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
                           <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
-                            {b.kind === "image"
-                              ? "Imagen (se cambia en el panel web)"
-                              : target
-                                ? target.kind === "page"
-                                  ? target.label.slice(2, -2)
-                                  : target.label
-                                : "Enlace a algo que ya no existe"}
+                            {target
+                              ? target.kind === "page"
+                                ? target.label.slice(2, -2)
+                                : target.label
+                              : "Enlace a algo que ya no existe"}
                           </Text>
-                          <Text className="text-[11px] text-muted">{b.kind === "image" ? b.text || "Sin pie de foto" : target?.sub || ""}</Text>
+                          <Text className="text-[11px] text-muted">{target?.sub || ""}</Text>
                         </View>
                       </View>
                     );
@@ -502,7 +546,14 @@ export default function PaginaScreen(): JSX.Element {
                     {QUICK_ADD.map((q) => (
                       <ScalePressable
                         key={q.kind}
-                        onPress={() => (q.kind === "link" ? setLinkPicker(true) : addBlock(q.kind as PageBlockKind))}
+                        disabled={q.kind === "image" && uploading}
+                        onPress={() =>
+                          q.kind === "link"
+                            ? setLinkPicker(true)
+                            : q.kind === "image"
+                              ? void addImage()
+                              : addBlock(q.kind as PageBlockKind)
+                        }
                         scaleTo={0.95}
                         className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5"
                       >
@@ -511,6 +562,12 @@ export default function PaginaScreen(): JSX.Element {
                       </ScalePressable>
                     ))}
                   </View>
+                  {uploading ? (
+                    <View className="flex-row items-center gap-2">
+                      <Spinner size="sm" color={accent} />
+                      <Text className="text-[12px] text-muted">Subiendo imagen…</Text>
+                    </View>
+                  ) : null}
                   <Text className="text-[11px] leading-[16px] text-muted">
                     Atajos: empieza con #, ##, -, 1., [], {">"} o ``` y el bloque cambia solo. Escribe WEB-3, FAC-2026-0001 o [[otra página]] para enlazar.
                   </Text>
@@ -575,6 +632,20 @@ export default function PaginaScreen(): JSX.Element {
             ) : null}
             <NgList>
               {[
+                ...(menuBlock.kind === "image"
+                  ? [
+                      <NgRow
+                        key="photo"
+                        icon="camera"
+                        title="Cambiar la imagen"
+                        onPress={() => {
+                          const target = menuBlock.id;
+                          setBlockMenu(null);
+                          void addImage(target);
+                        }}
+                      />,
+                    ]
+                  : []),
                 <NgRow key="up" icon="arrow-up" title="Subir" onPress={() => moveBlock(menuBlock.id, -1)} />,
                 <NgRow key="down" icon="arrow-down" title="Bajar" onPress={() => moveBlock(menuBlock.id, 1)} />,
                 <NgRow

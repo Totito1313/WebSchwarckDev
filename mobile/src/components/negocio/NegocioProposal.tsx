@@ -30,11 +30,13 @@ import {
   proposalBlocks,
 } from "@/lib/negocio-proposals";
 import type { ProposalBlock, ProposalItem } from "@/lib/negocio-proposals";
+import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgDoc } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgList, NgRow, useNgUi } from "./NegocioKit";
+import { NgPanelImage } from "./NegocioRich";
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
@@ -166,7 +168,7 @@ function BlockTools({
 
 /** Editor de los bloques de una propuesta. */
 export function ProposalHoja({ id }: { id: string }): JSX.Element {
-  const { data, put } = useNegocio();
+  const { data, put, uploadFile } = useNegocio();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -176,6 +178,35 @@ export function ProposalHoja({ id }: { id: string }): JSX.Element {
   const [dirty, setDirty] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+
+  /** Sube una foto y la pone en el bloque (o en un trabajo del bloque). */
+  async function putImage(bid: string, iid?: string): Promise<void> {
+    const src = await chooseSource("Imagen de la propuesta");
+    if (!src) return;
+    try {
+      const photo = await pickPhoto(src);
+      if (!photo) return;
+      setUploadingFor(iid || bid);
+      const up = await uploadFile(photo);
+      const url = up.localUri || fileUrl(up.id);
+      setBlocks((prev) =>
+        prev.map((b) =>
+          b.id !== bid
+            ? b
+            : iid
+              ? { ...b, items: (b.items || []).map((it) => (it.id === iid ? { ...it, image: url } : it)) }
+              : { ...b, image: url },
+        ),
+      );
+      setDirty(true);
+      void hapticSuccess();
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo subir la imagen.", variant: "danger" });
+    } finally {
+      setUploadingFor(null);
+    }
+  }
 
   if (!data || !doc) {
     return (
@@ -317,7 +348,17 @@ export function ProposalHoja({ id }: { id: string }): JSX.Element {
               ) : null}
               {b.kind === "image" ? (
                 <>
-                  <Text className="text-[12px] text-muted">{b.image ? "Tiene imagen; se cambia en el panel web." : "Sin imagen: súbela desde el panel web."}</Text>
+                  {b.image ? <NgPanelImage url={b.image} label="Imagen de la propuesta" /> : null}
+                  {!locked ? (
+                    <PillButton
+                      label={b.image ? "Cambiar imagen" : "Poner imagen"}
+                      icon="camera"
+                      size="sm"
+                      variant="secondary"
+                      isLoading={uploadingFor === b.id}
+                      onPress={() => void putImage(b.id)}
+                    />
+                  ) : null}
                   <FieldBox label="Pie de foto" value={b.caption || ""} onChangeText={(v) => patch(b.id, { caption: v })} editable={!locked} />
                 </>
               ) : null}
@@ -348,7 +389,21 @@ export function ProposalHoja({ id }: { id: string }): JSX.Element {
                           multiline={f.multiline}
                         />
                       ))}
-                      {b.kind === "work" && it.image ? <Text className="text-[11px] text-muted">Con imagen (se cambia en el panel web).</Text> : null}
+                      {b.kind === "work" ? (
+                        <>
+                          {it.image ? <NgPanelImage url={it.image} label={it.title || "Trabajo anterior"} /> : null}
+                          {!locked ? (
+                            <PillButton
+                              label={it.image ? "Cambiar imagen" : "Poner imagen"}
+                              icon="camera"
+                              size="sm"
+                              variant="secondary"
+                              isLoading={uploadingFor === it.id}
+                              onPress={() => void putImage(b.id, it.id)}
+                            />
+                          ) : null}
+                        </>
+                      ) : null}
                     </View>
                   ))
                 : null}

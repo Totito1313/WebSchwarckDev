@@ -4,7 +4,7 @@
 import { Separator, useThemeColor, useToast } from "heroui-native";
 import * as WebBrowser from "expo-web-browser";
 import type { JSX } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Share, Text, View } from "react-native";
 
 import {
@@ -76,6 +76,8 @@ import {
   toggleStage,
   unitName,
 } from "@/lib/negocio-calc";
+import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import type { PickedPhoto } from "@/lib/negocio-media";
 import { applyProposalTemplate } from "@/lib/negocio-proposals";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type {
@@ -91,6 +93,7 @@ import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
 import { ProposalHoja, ProposalPreview, ProposalTemplatePicker } from "./NegocioProposal";
+import { NgPanelImage } from "./NegocioRich";
 import type { NgSheet } from "./NegocioKit";
 
 function datePresets(today = todayIso()): { label: string; iso: string }[] {
@@ -979,8 +982,16 @@ export function NewDocHoja({
 
 // ── Gasto ──
 
-export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
-  const { data, put, remove, deleteFile } = useNegocio();
+export function ExpenseHoja({
+  id,
+  capture = false,
+  pending = false,
+}: {
+  id?: string | null;
+  capture?: boolean;
+  pending?: boolean;
+}): JSX.Element {
+  const { data, put, remove, deleteFile, uploadFile, pendingPhoto, takePendingPhoto } = useNegocio();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -1018,9 +1029,45 @@ export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
     existing?.rate ? String(existing.rate).replace(".", ",") : ""
   );
   const [err, setErr] = useState<string | null>(null);
+  // Recibo: la foto nueva se sube al guardar; quitarlo borra el archivo al guardar.
+  const [photo, setPhoto] = useState<PickedPhoto | null>(() => (pending ? pendingPhoto : null));
+  // La foto recuperada ya está en esta hoja: se quita del aviso.
+  useEffect(() => {
+    if (pending) takePendingPhoto();
+  }, [pending, takePendingPhoto]);
+  const [dropReceipt, setDropReceipt] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function addPhoto(source?: "camera" | "library"): Promise<void> {
+    const src = source ?? (await chooseSource("Foto del recibo"));
+    if (!src) return;
+    try {
+      const picked = await pickPhoto(src);
+      if (picked) {
+        setPhoto(picked);
+        setDropReceipt(false);
+        void hapticTap();
+      }
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo abrir la cámara.", variant: "danger" });
+    }
+  }
+
+  // «Foto de un recibo»: la hoja se abre directo en la cámara.
+  const capturedRef = useRef(false);
+  useEffect(() => {
+    if (!capture || capturedRef.current || existing) return;
+    capturedRef.current = true;
+    void addPhoto("camera");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [capture, existing]);
 
   if (!data) return <MissingHoja onClose={ui.close} what="Negocio" />;
   if (id && !existing) return <MissingHoja onClose={ui.close} what="Gasto" />;
+
+  const currentReceipt = !dropReceipt ? x.receipt || null : null;
+  const receiptUrl = photo ? photo.uri : currentReceipt ? currentReceipt.localUri || fileUrl(currentReceipt.id) : null;
+  const receiptIsPdf = !photo && currentReceipt?.type === "application/pdf";
 
   const categories = data.categories
     .filter((c) => !c.archived || c.id === x.categoryId)
@@ -1038,8 +1085,8 @@ export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
   const rate = parseAmount(rateText);
   const inBase = x.currency === base ? amount : convert(amount, x.currency, base, rate);
 
-  function save(): void {
-    if (!data) return;
+  async function save(): Promise<void> {
+    if (!data || busy) return;
     if (!x.title.trim()) {
       setErr("Escribe en qué se gastó.");
       return;
@@ -1086,7 +1133,31 @@ export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
       notes: (x.notes || "").trim(),
     };
     if (final.rateBase === undefined) delete final.rateBase;
+    // El recibo nuevo se sube antes de guardar el gasto; el viejo se borra después.
+    const oldReceipt = existing?.receipt || null;
+    if (photo) {
+      setBusy(true);
+      try {
+        const up = await uploadFile(photo);
+        final.receipt = {
+          id: up.id,
+          name: up.name,
+          type: up.type,
+          size: up.size,
+          ...(up.localUri ? { localUri: up.localUri } : null),
+        };
+      } catch (e) {
+        setBusy(false);
+        setErr(e instanceof Error ? e.message : "No se pudo subir el recibo.");
+        return;
+      }
+      if (oldReceipt?.id && oldReceipt.id !== final.receipt?.id) deleteFile(oldReceipt.id);
+    } else if (dropReceipt) {
+      final.receipt = null;
+      if (oldReceipt?.id) deleteFile(oldReceipt.id);
+    }
     put("expenses", final);
+    setBusy(false);
     void hapticSuccess();
     toast.show({ label: existing ? "Gasto actualizado." : "Gasto guardado.", variant: "success" });
     ui.close();
@@ -1125,10 +1196,50 @@ export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
           ) : null}
           <View className="flex-1" />
           <PillButton label="Cancelar" size="sm" variant="ghost" onPress={ui.close} />
-          <PillButton label="Guardar" icon="check" size="sm" onPress={save} />
+          <PillButton label="Guardar" icon="check" size="sm" isLoading={busy} onPress={() => void save()} />
         </View>
       }
     >
+      <FormCard title="Recibo" icon="paperclip" badge={photo ? <Text className="text-[11px] text-muted">Se sube al guardar</Text> : undefined}>
+        {receiptUrl && !receiptIsPdf ? (
+          <NgPanelImage url={receiptUrl} aspectRatio={16 / 10} label="Foto del recibo" />
+        ) : receiptIsPdf ? (
+          <View className="flex-row items-center gap-2.5 rounded-2xl bg-surface px-3 py-2.5">
+            <PortalIcon name="file-text" size={16} color={muted} />
+            <Text className="min-w-0 flex-1 text-[12.5px] text-foreground" numberOfLines={1}>
+              {currentReceipt?.name || "Recibo en PDF"}
+            </Text>
+            <Text className="text-[11px] text-muted">PDF</Text>
+          </View>
+        ) : (
+          <Text className="text-[12px] leading-[17px] text-muted">
+            Saca una foto del recibo o la factura: se reduce y se guarda con el gasto, igual que en el panel.
+          </Text>
+        )}
+        <View className="flex-row flex-wrap gap-2">
+          <PillButton
+            label={receiptUrl ? "Otra foto" : "Tomar foto"}
+            icon="camera"
+            size="sm"
+            variant={receiptUrl ? "secondary" : "primary"}
+            onPress={() => void addPhoto("camera")}
+          />
+          <PillButton label="Galería" icon="picture" size="sm" variant="secondary" onPress={() => void addPhoto("library")} />
+          {receiptUrl || receiptIsPdf ? (
+            <PillButton
+              label="Quitar"
+              icon="trash-bin"
+              size="sm"
+              variant="danger-soft"
+              onPress={() => {
+                if (photo) setPhoto(null);
+                else setDropReceipt(true);
+              }}
+            />
+          ) : null}
+        </View>
+      </FormCard>
+
       <FormCard title="Gasto" icon="receipt">
         <FieldBox
           label="Concepto"
@@ -1240,14 +1351,6 @@ export function ExpenseHoja({ id }: { id?: string | null }): JSX.Element {
           multiline
           placeholder="Detalles para recordar"
         />
-        {existing?.receipt ? (
-          <View className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-2">
-            <PortalIcon name="paperclip" size={14} color={muted} />
-            <Text className="flex-1 text-[12px] text-muted">
-              Tiene recibo adjunto; se ve y se cambia en el panel web.
-            </Text>
-          </View>
-        ) : null}
       </FormCard>
       {err ? <Text className="px-1 text-[12px] font-semibold text-danger">{err}</Text> : null}
     </Hoja>
@@ -2210,7 +2313,14 @@ export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Elem
         />
       );
     case "expense":
-      return <ExpenseHoja key={`exp-${sheet.id || "new"}`} id={sheet.id} />;
+      return (
+        <ExpenseHoja
+          key={`exp-${sheet.id || "new"}`}
+          id={sheet.id}
+          capture={sheet.capture}
+          pending={sheet.pending}
+        />
+      );
     case "task":
       return (
         <TaskHoja

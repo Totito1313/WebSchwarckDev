@@ -39,6 +39,14 @@
       "expo-status-bar",
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Elige fotos de recibos e imágenes para las páginas y propuestas de tu Negocio.",
+          "cameraPermission": "Toma fotos de tus recibos y de imágenes para tus páginas y propuestas.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-local-authentication",
         {
           "faceIDPermission": "Permite usar biometría para desbloquear tu portal Schwarck."

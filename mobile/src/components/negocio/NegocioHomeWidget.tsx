@@ -20,6 +20,8 @@ import {
 import { useNegocio, useTicker } from "@/lib/negocio-store";
 import { hapticTap } from "@/lib/portal-store";
 
+import { NgPendingPhotoBanner } from "./NegocioKit";
+
 export function NegocioHomeWidget(): JSX.Element | null {
   const router = useRouter();
   const ng = useNegocio();
@@ -96,6 +98,7 @@ export function NegocioHomeWidget(): JSX.Element | null {
       action={<PillButton label="Abrir" size="sm" variant="ghost" onPress={() => open()} />}
     >
       <View className="gap-3">
+        <NgPendingPhotoBanner onUse={() => open({ nuevo: "gasto-foto", s: "gastos" })} />
         {running ? (
           <ScalePressable
             onPress={() => open({ s: "horas" })}

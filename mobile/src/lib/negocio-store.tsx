@@ -23,10 +23,14 @@ import {
 import { todayIso } from "./format";
 import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
 import { buildNegocioDemo } from "./negocio-demo";
+import { recoverPendingPhoto } from "./negocio-media";
+import type { PickedPhoto } from "./negocio-media";
 import type { NgCol, NgData, NgItem, NgOp, NgSource, NgTimeEntry } from "./negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
 
-export const NEGOCIO_ORIGIN = "https://schwarckdev.com";
+import { NEGOCIO_ORIGIN } from "./negocio-config";
+
+export { NEGOCIO_ORIGIN };
 const API_BASE = `${NEGOCIO_ORIGIN}/api/admin`;
 
 const CACHE_KEY = "schwarck:mobile:negocio:cache:v1";
@@ -117,12 +121,28 @@ interface NegocioContextValue {
   put: (col: NgCol, item: NgItem) => void;
   remove: (col: NgCol, id: string) => void;
   deleteFile: (id: string) => void;
+  /** Sube una foto (JPEG ya reducido) a crm:file:<id>. En la demo se queda en el teléfono. */
+  uploadFile: (file: { uri: string; type: string; name?: string }) => Promise<NgUploaded>;
+  /** Foto que quedó sin usar porque Android cerró la app con la cámara abierta. */
+  pendingPhoto: PickedPhoto | null;
+  takePendingPhoto: () => PickedPhoto | null;
   startTimer: (opts?: { projectId?: string; taskId?: string; note?: string }) => NgTimeEntry | null;
   pauseTimer: () => void;
   resumeTimer: () => void;
   stopTimer: () => NgTimeEntry | null;
   discardTimer: () => void;
 }
+
+export interface NgUploaded {
+  id: string;
+  type: string;
+  name: string;
+  size: number;
+  /** Solo en la demo: la foto vive en el teléfono. */
+  localUri?: string;
+}
+
+const FILE_BYTES = 3_000_000;
 
 const NegocioContext = createContext<NegocioContextValue | null>(null);
 
@@ -143,6 +163,17 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<PickedPhoto | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void recoverPendingPhoto().then((photo) => {
+      if (alive && photo) setPendingPhoto(photo);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const dataRef = useRef<NgData | null>(null);
   const queueRef = useRef(new Map<string, NgOp>());
@@ -499,6 +530,44 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     void api(`/crm/files/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
   }, []);
 
+  const uploadFile = useCallback(
+    async (file: { uri: string; type: string; name?: string }): Promise<NgUploaded> => {
+      const id = ngUid();
+      const name = file.name || `${id}.jpg`;
+      if (sourceRef.current === "demo") return { id, type: file.type, name, size: 0, localUri: file.uri };
+      if (sourceRef.current !== "live") throw new Error("Conecta tu Negocio para subir archivos.");
+      let blob: Blob;
+      try {
+        blob = await (await fetch(file.uri)).blob();
+      } catch {
+        throw new Error("No se pudo leer la foto.");
+      }
+      if (blob.size > FILE_BYTES) throw new Error("La foto pasa de 3 MB.");
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/crm/files/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          credentials: "include",
+          headers: { Origin: NEGOCIO_ORIGIN, "Content-Type": file.type },
+          body: blob,
+        });
+      } catch {
+        throw new Error("Sin conexión: sube la foto cuando vuelvas a tener internet.");
+      }
+      if (res.status === 401) {
+        needsLoginRef.current = true;
+        setNeedsLogin(true);
+        throw new Error("La sesión del panel caducó: vuelve a entrar y repite la subida.");
+      }
+      if (!res.ok) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(json.error || "No se pudo subir la foto.");
+      }
+      return { id, type: file.type, name, size: blob.size };
+    },
+    [],
+  );
+
   // ── Temporizador: solo hay uno, la entrada con `running` ──
 
   const stopTimer = useCallback((): NgTimeEntry | null => {
@@ -571,6 +640,12 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     remove("time", e.id);
   }, [remove]);
 
+  const takePendingPhoto = useCallback((): PickedPhoto | null => {
+    const photo = pendingPhoto;
+    setPendingPhoto(null);
+    return photo;
+  }, [pendingPhoto]);
+
   const value = useMemo<NegocioContextValue>(
     () => ({
       available,
@@ -593,6 +668,9 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       put,
       remove,
       deleteFile,
+      uploadFile,
+      pendingPhoto,
+      takePendingPhoto,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -619,6 +697,9 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       put,
       remove,
       deleteFile,
+      uploadFile,
+      pendingPhoto,
+      takePendingPhoto,
       startTimer,
       pauseTimer,
       resumeTimer,

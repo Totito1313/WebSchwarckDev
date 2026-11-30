@@ -519,7 +519,16 @@ export function GastosSection({ data }: { data: NgData }): JSX.Element {
 
   return (
     <Animated.View entering={FadeIn.duration(180)} className="gap-3.5">
-      <PillButton label="Nuevo gasto" icon="plus" onPress={() => ui.open({ kind: "expense" })} />
+      <View className="flex-row gap-2">
+        <PillButton label="Nuevo gasto" icon="plus" className="flex-1" onPress={() => ui.open({ kind: "expense" })} />
+        <PillButton
+          label="Foto de recibo"
+          icon="camera"
+          variant="secondary"
+          className="flex-1"
+          onPress={() => ui.open({ kind: "expense", capture: true })}
+        />
+      </View>
       <NgPills items={NG_PERIODS} value={period} onChange={setPeriod} />
       <KpiGrid
         items={[
@@ -587,7 +596,9 @@ export function GastosSection({ data }: { data: NgData }): JSX.Element {
                       icon="receipt"
                       color={categoryColor(c?.color)}
                       title={e.title || "Gasto"}
-                      description={[e.vendor, formatShortDate(e.date), e.method].filter(Boolean).join(" · ")}
+                      description={[e.vendor, formatShortDate(e.date), e.method, e.receipt ? "con recibo" : ""]
+                        .filter(Boolean)
+                        .join(" · ")}
                       onPress={() => ui.open({ kind: "expense", id: e.id })}
                       right={<NgAmount value={Number(e.amount) || 0} currency={e.currency || base} />}
                       rightSub={e.currency !== base ? (conv != null ? `≈ ${ngMoney(conv, base)}` : "Sin tasa") : c?.name}

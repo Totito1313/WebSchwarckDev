@@ -214,7 +214,7 @@ export interface NgExpense {
   date: string;
   method?: string;
   notes?: string;
-  receipt?: { id: string; name?: string; type?: string; size?: number } | null;
+  receipt?: { id: string; name?: string; type?: string; size?: number; localUri?: string; [key: string]: unknown } | null;
   createdAt?: string;
   updatedAt?: string;
   [key: string]: unknown;

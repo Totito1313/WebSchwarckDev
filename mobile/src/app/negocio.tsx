@@ -23,6 +23,7 @@ import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
   NgConnectPanel,
   NgList,
+  NgPendingPhotoBanner,
   NgRow,
   NgSyncChip,
   NgUiProvider,
@@ -108,6 +109,7 @@ export default function NegocioScreen(): JSX.Element {
     const nuevo = params.nuevo;
     let first: NgSheet | null = null;
     if (nuevo === "gasto") first = { kind: "expense" };
+    else if (nuevo === "gasto-foto") first = { kind: "expense", pending: true };
     else if (nuevo === "tarea") first = { kind: "task" };
     else if (nuevo === "horas") first = { kind: "time" };
     else if (nuevo === "proyecto") first = { kind: "project" };
@@ -180,6 +182,7 @@ export default function NegocioScreen(): JSX.Element {
   } else {
     body = (
       <View className="gap-4">
+        <NgPendingPhotoBanner onUse={() => setSheet({ kind: "expense", pending: true })} />
         {needsLogin ? <NgConnectPanel /> : null}
         {error ? (
           <HeroAlert status="danger" className="rounded-2xl">

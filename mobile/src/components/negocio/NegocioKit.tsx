@@ -38,7 +38,7 @@ export type NgSheet =
   | { kind: "doc"; id: string }
   | { kind: "proposal"; id: string }
   | { kind: "newdoc"; type: "invoice" | "quote" | "proposal"; customerId?: string; projectId?: string }
-  | { kind: "expense"; id?: string | null }
+  | { kind: "expense"; id?: string | null; capture?: boolean; pending?: boolean }
   | { kind: "task"; id?: string | null; projectId?: string; status?: string }
   | { kind: "project"; id?: string | null }
   | { kind: "time"; id?: string | null; projectId?: string; taskId?: string };
@@ -492,6 +492,36 @@ export function NgConnectPanel(): JSX.Element {
           <PortalIcon name="chevron-right" size={14} color={muted} />
         </ScalePressable>
       ) : null}
+    </Animated.View>
+  );
+}
+
+// ── Foto recuperada tras un cierre de la app ──
+
+export function NgPendingPhotoBanner({ onUse }: { onUse: () => void }): JSX.Element | null {
+  const { pendingPhoto, takePendingPhoto, available } = useNegocio();
+  const accent = useThemeColor("accent");
+  if (!pendingPhoto || !available) return null;
+  return (
+    <Animated.View entering={FadeIn.duration(180)}>
+      <View
+        style={{ backgroundColor: hexWithAlpha(accent, 0.08), borderColor: hexWithAlpha(accent, 0.3) }}
+        className="gap-2.5 rounded-[22px] border p-3.5"
+      >
+        <View className="flex-row items-center gap-2.5">
+          <PortalIcon name="camera" size={17} color={accent} />
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13.5px] font-semibold text-foreground">Tienes una foto sin guardar</Text>
+            <Text className="text-[11.5px] leading-[16px] text-muted">
+              El teléfono cerró la app mientras usabas la cámara. Puedes usarla para un gasto.
+            </Text>
+          </View>
+        </View>
+        <View className="flex-row gap-2">
+          <PillButton label="Crear gasto con la foto" icon="receipt" size="sm" className="flex-1" onPress={onUse} />
+          <PillButton label="Descartar" size="sm" variant="ghost" onPress={() => void takePendingPhoto()} />
+        </View>
+      </View>
     </Animated.View>
   );
 }
