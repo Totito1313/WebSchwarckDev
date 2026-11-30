@@ -4,6 +4,7 @@
 
 import { addDaysIso, todayIso } from "./format";
 import { DEFAULT_CATEGORIES, DEFAULT_STAGES } from "./negocio-calc";
+import { PROPOSAL_TEMPLATES } from "./negocio-proposals";
 import type {
   NgCategory,
   NgCustomer,
@@ -284,6 +285,11 @@ export function buildNegocioDemo(): NgData {
       status: "viewed",
       number: `PRO-${today.slice(0, 4)}-0007`,
       title: "Mantenimiento anual del sitio",
+      blocks: PROPOSAL_TEMPLATES.web.blocks().map((b) =>
+        b.kind === "intro"
+          ? { ...b, title: "Hola, María", body: "Esta propuesta cubre el cuidado del sitio de Café Aroma durante un año: actualizaciones, copias de seguridad, soporte y un informe cada trimestre." }
+          : b,
+      ),
       issueDate: day(-3),
       validUntil: day(12),
       currency: "USD",
@@ -299,6 +305,7 @@ export function buildNegocioDemo(): NgData {
       status: "accepted",
       number: `PRO-${today.slice(0, 4)}-0006`,
       title: "App de citas",
+      blocks: PROPOSAL_TEMPLATES.app.blocks(),
       issueDate: day(-30),
       validUntil: day(-15),
       currency: "USD",
@@ -392,8 +399,59 @@ export function buildNegocioDemo(): NgData {
     vendors,
     categories,
     pages: [
-      { id: "dpag-1", title: "Guía de onboarding de clientes", updatedAt: at(day(-2), 19) },
-      { id: "dpag-2", title: "Checklist de lanzamiento web", projectId: "dprj-web", updatedAt: at(day(-6), 12) },
+      {
+        id: "dpag-1",
+        title: "Guía de onboarding de clientes",
+        icon: "📚",
+        order: 1,
+        updatedAt: at(day(-2), 19),
+        blocks: [
+          { id: "dpb-1", kind: "p", text: "Cómo recibimos a un cliente nuevo, desde la **primera llamada** hasta su primer informe." },
+          { id: "dpb-2", kind: "callout", emoji: "💡", text: "Antes de empezar, revisa la [[Checklist de lanzamiento web]] si el proyecto incluye sitio." },
+          { id: "dpb-3", kind: "h2", text: "Primera semana" },
+          { id: "dpb-4", kind: "number", text: "Llamada de arranque y brief (ver WEB-4 como ejemplo de revisión)." },
+          { id: "dpb-5", kind: "number", text: "Alta en el portal y acceso para su equipo." },
+          { id: "dpb-6", kind: "number", text: "Primera factura de anticipo, como FAC-" + today.slice(0, 4) + "-0013." },
+          { id: "dpb-7", kind: "h2", text: "Pendientes del estudio" },
+          { id: "dpb-8", kind: "todo", text: "Plantilla de bienvenida en el portal", checked: true },
+          { id: "dpb-9", kind: "todo", text: "Video corto explicando el chat y las aprobaciones", checked: false },
+          { id: "dpb-10", kind: "quote", text: "Un cliente que entiende el proceso aprueba más rápido." },
+        ],
+      },
+      {
+        id: "dpag-2",
+        title: "Checklist de lanzamiento web",
+        icon: "🚀",
+        projectId: "dprj-web",
+        order: 2,
+        updatedAt: at(day(-6), 12),
+        blocks: [
+          { id: "dpc-1", kind: "h2", text: "Antes" },
+          { id: "dpc-2", kind: "todo", text: "Catálogo terminado (WEB-2)", checked: false },
+          { id: "dpc-3", kind: "todo", text: "Textos revisados con el cliente (WEB-4)", checked: false },
+          { id: "dpc-4", kind: "todo", text: "Pruebas en teléfonos reales", checked: true },
+          { id: "dpc-5", kind: "divider", text: "" },
+          { id: "dpc-6", kind: "h2", text: "El día" },
+          { id: "dpc-7", kind: "todo", text: "Publicar y avisar por el portal", checked: false },
+          { id: "dpc-8", kind: "link", target: "task", ref: "dtsk-3", text: "" },
+        ],
+      },
+      {
+        id: "dpag-3",
+        title: "Acta: arranque app Clínica Vida",
+        icon: "🤝",
+        parentId: "dpag-1",
+        projectId: "dprj-app",
+        order: 3,
+        updatedAt: at(day(-24), 17),
+        blocks: [
+          { id: "dpd-1", kind: "h2", text: "Acuerdos" },
+          { id: "dpd-2", kind: "bullet", text: "Agenda semanal como pantalla principal (CV-2)." },
+          { id: "dpd-3", kind: "bullet", text: "Recordatorios por WhatsApp un día antes (CV-3)." },
+          { id: "dpd-4", kind: "h2", text: "Próximos pasos" },
+          { id: "dpd-5", kind: "todo", text: "Enviar la propuesta firmada PRO-" + today.slice(0, 4) + "-0006", checked: true },
+        ],
+      },
     ],
   };
 }

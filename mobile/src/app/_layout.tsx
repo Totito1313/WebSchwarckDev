@@ -88,6 +88,12 @@ function AppShell(): JSX.Element {
             animation: "slide_from_right",
           }}
         />
+        <Stack.Screen
+          name="pagina"
+          options={{
+            animation: "slide_from_right",
+          }}
+        />
       </Stack>
       <StatusBar style={barStyle} />
     </>

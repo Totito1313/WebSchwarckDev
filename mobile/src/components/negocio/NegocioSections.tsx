@@ -1,6 +1,7 @@
 // Secciones de la pantalla Negocio: Resumen, Documentos, Gastos, Trabajo, Horas y Actividad.
 
-import { Chip, useThemeColor, useToast } from "heroui-native";
+import { useRouter } from "expo-router";
+import { Chip, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -964,7 +965,7 @@ const WEEK_LETTERS = ["D", "L", "M", "X", "J", "V", "S"];
 
 export function ActividadSection({ data }: { data: NgData }): JSX.Element {
   const ui = useNgUi();
-  const { toast } = useToast();
+  const router = useRouter();
   const accent = useThemeColor("accent");
   const [filter, setFilter] = useState<ActFilter>("all");
   const [limit, setLimit] = useState(60);
@@ -1002,7 +1003,7 @@ export function ActividadSection({ data }: { data: NgData }): JSX.Element {
     else if (ref.col === "projects") ui.open({ kind: "project", id: ref.id });
     else if (ref.col === "expenses") ui.open({ kind: "expense", id: ref.id });
     else if (ref.col === "time") ui.open({ kind: "time", id: ref.id });
-    else toast.show({ label: "Las páginas se editan en el panel web.", variant: "default" });
+    else if (ref.col === "pages") router.push({ pathname: "/pagina", params: { id: ref.id } });
   }
 
   return (

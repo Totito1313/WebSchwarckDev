@@ -76,6 +76,7 @@ import {
   toggleStage,
   unitName,
 } from "@/lib/negocio-calc";
+import { applyProposalTemplate } from "@/lib/negocio-proposals";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type {
   NgDoc,
@@ -89,6 +90,7 @@ import type {
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
+import { ProposalHoja, ProposalPreview, ProposalTemplatePicker } from "./NegocioProposal";
 import type { NgSheet } from "./NegocioKit";
 
 function datePresets(today = todayIso()): { label: string; iso: string }[] {
@@ -412,6 +414,10 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
         </FormCard>
       ) : null}
 
+      {doc.type === "proposal" ? (
+        <ProposalPreview doc={doc} locked={doc.status === "accepted"} onEdit={() => ui.open({ kind: "proposal", id: doc.id })} />
+      ) : null}
+
       {/* Conceptos y totales */}
       <FormCard title="Conceptos" icon="list-ul">
         {(doc.items || []).length === 0 ? (
@@ -631,6 +637,7 @@ export function NewDocHoja({
     return projectId ? { ...d, projectId } : d;
   });
   const [taxOn, setTaxOn] = useState(() => Boolean(doc?.tax));
+  const [template, setTemplate] = useState("");
   const [err, setErr] = useState<string | null>(null);
   // Los importes se escriben como texto ("1.250,50") y se leen al guardar.
   const [drafts, setDrafts] = useState<Record<string, { qty: string; price: string }>>({});
@@ -697,8 +704,12 @@ export function NewDocHoja({
       setErr("Elige a quién va dirigido.");
       return;
     }
-    if (!items.length || !items.some((it) => it.qty * it.price > 0)) {
-      setErr("Añade al menos un concepto con importe.");
+    if (!items.length) {
+      setErr("Añade al menos un concepto.");
+      return;
+    }
+    if (emit && !items.some((it) => it.qty * it.price > 0)) {
+      setErr("Para enviarla, pon precio a algún concepto (o guárdala como borrador).");
       return;
     }
     const customer = data?.customers.find((c) => c.id === doc.customerId);
@@ -795,6 +806,19 @@ export function NewDocHoja({
             value={doc.title || ""}
             onChangeText={(v) => patch({ title: v })}
             placeholder="Rediseño del sitio web"
+          />
+        ) : null}
+        {type === "proposal" ? (
+          <ProposalTemplatePicker
+            value={template}
+            onPick={(kind) => {
+              setTemplate(kind);
+              // Los conceptos sugeridos solo entran si aún no escribiste ninguno.
+              const hasItems = itemsParsed.some((it) => it.name.trim() || it.price > 0);
+              const next = applyProposalTemplate(doc, kind, !hasItems);
+              setDoc(next);
+              if (!hasItems) setDrafts({});
+            }}
           />
         ) : null}
       </FormCard>
@@ -2174,6 +2198,8 @@ export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Elem
   switch (sheet.kind) {
     case "doc":
       return <DocHoja key={`doc-${sheet.id}`} id={sheet.id} />;
+    case "proposal":
+      return <ProposalHoja key={`prop-${sheet.id}`} id={sheet.id} />;
     case "newdoc":
       return (
         <NewDocHoja

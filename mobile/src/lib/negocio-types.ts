@@ -282,4 +282,11 @@ export type NgOp =
 
 export type NgSource = "demo" | "live" | "none";
 
-export type NgSection = "resumen" | "documentos" | "gastos" | "trabajo" | "horas" | "actividad";
+export type NgSection =
+  | "resumen"
+  | "documentos"
+  | "gastos"
+  | "trabajo"
+  | "horas"
+  | "paginas"
+  | "actividad";

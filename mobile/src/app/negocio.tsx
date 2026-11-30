@@ -18,6 +18,7 @@ import {
   ResumenSection,
   TrabajoSection,
 } from "@/components/negocio/NegocioSections";
+import { PaginasSection } from "@/components/negocio/NegocioPages";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
   NgConnectPanel,
@@ -49,6 +50,7 @@ const SECTIONS: { id: NgSection; label: string }[] = [
   { id: "gastos", label: "Gastos" },
   { id: "trabajo", label: "Trabajo" },
   { id: "horas", label: "Horas" },
+  { id: "paginas", label: "Páginas" },
   { id: "actividad", label: "Actividad" },
 ];
 
@@ -208,6 +210,7 @@ export default function NegocioScreen(): JSX.Element {
           {section === "gastos" ? <GastosSection data={data} /> : null}
           {section === "trabajo" ? <TrabajoSection data={data} /> : null}
           {section === "horas" ? <HorasSection data={data} /> : null}
+          {section === "paginas" ? <PaginasSection data={data} /> : null}
           {section === "actividad" ? <ActividadSection data={data} /> : null}
         </Animated.View>
       </View>

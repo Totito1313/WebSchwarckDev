@@ -25,9 +25,11 @@ import {
   fold,
   ngMoney,
   docTotals,
+  nowIso,
   runningEntry,
   taskKey,
 } from "@/lib/negocio-calc";
+import { newPage, pageText, pageTitle } from "@/lib/negocio-pages";
 import { useNegocio } from "@/lib/negocio-store";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 
@@ -140,6 +142,23 @@ export function CommandPalette(): JSX.Element {
       add({ id: "ng-tarea", group: "Negocio", title: "Nueva tarea", icon: "square-check", color: "#8e5bd6", keywords: "pendiente todo", run: () => negocio({ nuevo: "tarea", s: "trabajo" }) });
       add({ id: "ng-proyecto", group: "Negocio", title: "Nuevo proyecto", icon: "briefcase", keywords: "cliente trabajo", run: () => negocio({ nuevo: "proyecto", s: "trabajo" }) });
       add({ id: "ng-horas", group: "Negocio", title: "Registrar horas", icon: "stopwatch", color: "#387aff", keywords: "tiempo trabajado", run: () => negocio({ nuevo: "horas", s: "horas" }) });
+      if (ng.data) {
+        add({
+          id: "ng-pagina",
+          group: "Negocio",
+          title: "Nueva página",
+          subtitle: "Notas, brief, guía o checklist",
+          icon: "square-article",
+          color: "#8e5bd6",
+          keywords: "nota documento acta wiki",
+          run: () => {
+            if (!ng.data) return;
+            const page = newPage(ng.data, {});
+            ng.put("pages", { ...page, updatedAt: nowIso() });
+            go({ pathname: "/pagina", params: { id: page.id } } as unknown as Href);
+          },
+        });
+      }
       const running = runningEntry(ng.data);
       if (running) {
         if (running.resumedAt) {
@@ -151,7 +170,7 @@ export function CommandPalette(): JSX.Element {
       } else if (ng.data) {
         add({ id: "ng-iniciar", group: "Negocio", title: "Iniciar temporizador", subtitle: "Sin proyecto: lo eliges después", icon: "play-fill", color: accent, keywords: "cronometrar tiempo empezar", run: () => { ng.startTimer({}); negocio({ s: "horas" }); } });
       }
-      for (const [s, label] of [["documentos", "Documentos"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["actividad", "Actividad"]] as const) {
+      for (const [s, label] of [["documentos", "Documentos"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
         add({ id: `ng-ir-${s}`, group: "Ir a", title: `Negocio · ${label}`, icon: "briefcase", keywords: "negocio", run: () => negocio({ s }) });
       }
     }
@@ -221,6 +240,11 @@ export function CommandPalette(): JSX.Element {
         if (out.length > 38) break;
         if (!hit(`${p.name} ${p.code || ""}`)) continue;
         out.push({ id: `pr-${p.id}`, group: "Resultados", title: p.name, subtitle: "Proyecto de Negocio", icon: "briefcase", run: () => negocio({ s: "proyectos", id: p.id }) });
+      }
+      for (const pg of ng.data.pages) {
+        if (out.length > 40) break;
+        if (!hit(pageText(pg))) continue;
+        out.push({ id: `pg-${pg.id}`, group: "Resultados", title: pageTitle(pg), subtitle: "Página de Negocio", icon: "square-article", color: "#8e5bd6", run: () => go({ pathname: "/pagina", params: { id: pg.id } } as unknown as Href) });
       }
       for (const e of ng.data.expenses) {
         if (out.length > 42) break;
