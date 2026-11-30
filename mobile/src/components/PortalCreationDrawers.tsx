@@ -8,7 +8,6 @@ import {
   Bubble,
   ChipGroup,
   CollapsibleSection,
-  DateQuickPicker,
   DropdownSelect,
   EmptyCard,
   FieldBox,
@@ -30,6 +29,10 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
+import { SlideButton } from "@/components/PortalActions";
+import { ChoicePopover, StepHoja } from "@/components/PortalFlow";
+import type { FlowStep } from "@/components/PortalFlow";
+import { DateField } from "@/components/PortalPickers";
 import type { IoniconName } from "@/components/PortalUI";
 import {
   CHANNEL_META,
@@ -112,7 +115,8 @@ const BUILTIN_TASK_TEMPLATES: SavedTemplate<{
     builtin: true,
     data: {
       title: "Promociones, fechas clave o lanzamientos del mes",
-      description: "Cuéntanos precios especiales, feriados o eventos para incluirlos en el calendario.",
+      description:
+        "Cuéntanos precios especiales, feriados o eventos para incluirlos en el calendario.",
       expects: "text",
       priority: "normal",
     },
@@ -140,7 +144,8 @@ const BUILTIN_CONTENT_TEMPLATES: SavedTemplate<{
       format: "reel",
       funnel: "atraccion",
       duration: "30 s",
-      script: "0–3 s: Gancho visual o pregunta directa\n3–20 s: Demostración ágil del valor\n20–30 s: Cierre con llamada a la acción",
+      script:
+        "0–3 s: Gancho visual o pregunta directa\n3–20 s: Demostración ágil del valor\n20–30 s: Cierre con llamada a la acción",
       cta: "Guárdalo y escríbenos por DM",
     },
   },
@@ -219,7 +224,7 @@ function useCustomTemplates<T>(kind: "task" | "content"): {
 
   const custom = useMemo(
     () => all.filter((t) => t.kind === kind) as SavedTemplate<T>[],
-    [all, kind],
+    [all, kind]
   );
 
   async function saveCustom(name: string, data: T): Promise<void> {
@@ -288,9 +293,7 @@ function buildIsoFromDateAndTime(dayIso: string, hhmm: string): string | null {
   if (!/^\d{1,2}:\d{2}$/.test(cleanTime)) return null;
   const [h, m] = cleanTime.split(":").map(Number);
   if (h < 0 || h > 23 || m < 0 || m > 59) return null;
-  const d = new Date(
-    `${cleanDay}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`,
-  );
+  const d = new Date(`${cleanDay}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`);
   if (Number.isNaN(d.getTime())) return null;
   return d.toISOString();
 }
@@ -428,11 +431,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
         notify,
       });
       toast.show({
-        label: post
-          ? "Publicación actualizada"
-          : notify
-            ? "Publicado y avisado"
-            : "Publicado",
+        label: post ? "Publicación actualizada" : notify ? "Publicado y avisado" : "Publicado",
         variant: "success",
       });
       closeOverlay();
@@ -449,11 +448,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
       onClose={closeOverlay}
       eyebrow="Cronología"
       title={
-        post
-          ? "Editar publicación"
-          : studio
-            ? "Publicar anuncio o avance"
-            : "Publicar en el tablón"
+        post ? "Editar publicación" : studio ? "Publicar anuncio o avance" : "Publicar en el tablón"
       }
       subtitle={
         studio
@@ -509,7 +504,9 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
           label="Título"
           value={title}
           onChangeText={setTitle}
-          placeholder={studio ? "Arrancamos la campaña de diciembre" : "El sábado cerramos a las 15:00"}
+          placeholder={
+            studio ? "Arrancamos la campaña de diciembre" : "El sábado cerramos a las 15:00"
+          }
         />
         <FieldBox
           label="Texto"
@@ -530,7 +527,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
 
       {studio ? (
         <FormCard title="Fecha y difusión" icon="calendar-outline">
-          <DateQuickPicker
+          <DateField
             label="Fecha en cronología"
             value={day}
             onChange={setDay}
@@ -695,7 +692,7 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
       </FormCard>
 
       <FormCard title="Fecha y tiempo" icon="time-outline">
-        <DateQuickPicker
+        <DateField
           label="Día"
           value={day}
           onChange={setDay}
@@ -784,11 +781,11 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
 
   const prevReport = useMemo(
     () => (data?.reports ?? []).find((r) => r.day === day),
-    [data?.reports, day],
+    [data?.reports, day]
   );
   const existingWork = useMemo(
     () => (data?.work ?? []).filter((w) => w.day === day),
-    [data?.work, day],
+    [data?.work, day]
   );
 
   const [author, setAuthor] = useState(prevReport?.author || "");
@@ -859,7 +856,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
     setLines((prev) =>
       prev.length > 1
         ? prev.filter((l) => l.id !== id)
-        : [{ id: Date.now(), title: "", status: "done", minutes: "" }],
+        : [{ id: Date.now(), title: "", status: "done", minutes: "" }]
     );
   }
 
@@ -931,7 +928,9 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
             value={nexusText}
             onChangeText={setNexusText}
             multiline
-            placeholder={"Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"}
+            placeholder={
+              "Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"
+            }
           />
           <View className="self-start">
             <PillButton
@@ -944,7 +943,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
         </View>
       </CollapsibleSection>
 
-      <DateQuickPicker
+      <DateField
         label="Día del reporte"
         value={day}
         onChange={setDay}
@@ -993,10 +992,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
       >
         <View className="gap-3">
           {lines.map((l, idx) => (
-            <View
-              key={l.id}
-              className="gap-2.5 rounded-2xl border border-border bg-surface p-3"
-            >
+            <View key={l.id} className="gap-2.5 rounded-2xl border border-border bg-surface p-3">
               <View className="flex-row items-center justify-between gap-2">
                 <Text className="text-[11.5px] font-bold uppercase tracking-[0.6px] text-muted">
                   Tarea {idx + 1}
@@ -1029,15 +1025,19 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
                 compact
                 steps={WORK_STATUS_STEPS}
                 value={l.status}
-                onChange={(next) =>
-                  updateLine(l.id, { status: next as ReportLineDraft["status"] })
-                }
+                onChange={(next) => updateLine(l.id, { status: next as ReportLineDraft["status"] })}
               />
             </View>
           ))}
 
           <View className="self-start">
-            <PillButton label="Añadir otra línea" icon="add" size="sm" variant="secondary" onPress={addLine} />
+            <PillButton
+              label="Añadir otra línea"
+              icon="add"
+              size="sm"
+              variant="secondary"
+              onPress={addLine}
+            />
           </View>
         </View>
       </FormCard>
@@ -1101,13 +1101,55 @@ const FORMAT_OPTIONS: {
   icon: IoniconName;
   color: string;
 }[] = [
-  { id: "reel", label: "Reel", description: "Vídeo vertical corto (9:16)", icon: "videocam-outline", color: "#e1306c" },
-  { id: "post", label: "Post estático", description: "Diseño gráfico o fotografía", icon: "image-outline", color: "#00b8d4" },
-  { id: "carrusel", label: "Carrusel", description: "Varias diapositivas deslizables", icon: "albums-outline", color: "#387aff" },
-  { id: "historia", label: "Historia", description: "Secuencia rápida de 24 h", icon: "sparkles-outline", color: "#ff9800" },
-  { id: "video", label: "Vídeo largo", description: "YouTube o formato horizontal", icon: "play-circle-outline", color: "#ff3b30" },
-  { id: "articulo", label: "Artículo / Blog", description: "Contenido escrito con SEO", icon: "document-text-outline", color: "#34c759" },
-  { id: "otro", label: "Otro formato", description: "Formato especial o campaña", icon: "ellipsis-horizontal-circle-outline", color: "#8e8e93" },
+  {
+    id: "reel",
+    label: "Reel",
+    description: "Vídeo vertical corto (9:16)",
+    icon: "videocam-outline",
+    color: "#e1306c",
+  },
+  {
+    id: "post",
+    label: "Post estático",
+    description: "Diseño gráfico o fotografía",
+    icon: "image-outline",
+    color: "#00b8d4",
+  },
+  {
+    id: "carrusel",
+    label: "Carrusel",
+    description: "Varias diapositivas deslizables",
+    icon: "albums-outline",
+    color: "#387aff",
+  },
+  {
+    id: "historia",
+    label: "Historia",
+    description: "Secuencia rápida de 24 h",
+    icon: "sparkles-outline",
+    color: "#ff9800",
+  },
+  {
+    id: "video",
+    label: "Vídeo largo",
+    description: "YouTube o formato horizontal",
+    icon: "play-circle-outline",
+    color: "#ff3b30",
+  },
+  {
+    id: "articulo",
+    label: "Artículo / Blog",
+    description: "Contenido escrito con SEO",
+    icon: "document-text-outline",
+    color: "#34c759",
+  },
+  {
+    id: "otro",
+    label: "Otro formato",
+    description: "Formato especial o campaña",
+    icon: "ellipsis-horizontal-circle-outline",
+    color: "#8e8e93",
+  },
 ];
 
 const CONTENT_STATUS_STEPS: { id: string; label: string; color: string; icon: IoniconName }[] = [
@@ -1126,10 +1168,34 @@ const FUNNEL_OPTIONS: {
   color: string;
   icon: IoniconName;
 }[] = [
-  { id: "atraccion", label: "Atracción", description: "Llevar audiencia nueva al perfil", color: "#22c9a6", icon: "magnet-outline" },
-  { id: "autoridad", label: "Autoridad", description: "Educar y demostrar experiencia", color: "#387aff", icon: "ribbon-outline" },
-  { id: "conversion", label: "Conversión", description: "Generar mensajes, leads o ventas", color: "#ff9800", icon: "cash-outline" },
-  { id: "comunidad", label: "Comunidad", description: "Fidelizar y conversar con clientes", color: "#9c27b0", icon: "heart-outline" },
+  {
+    id: "atraccion",
+    label: "Atracción",
+    description: "Llevar audiencia nueva al perfil",
+    color: "#22c9a6",
+    icon: "magnet-outline",
+  },
+  {
+    id: "autoridad",
+    label: "Autoridad",
+    description: "Educar y demostrar experiencia",
+    color: "#387aff",
+    icon: "ribbon-outline",
+  },
+  {
+    id: "conversion",
+    label: "Conversión",
+    description: "Generar mensajes, leads o ventas",
+    color: "#ff9800",
+    icon: "cash-outline",
+  },
+  {
+    id: "comunidad",
+    label: "Comunidad",
+    description: "Fidelizar y conversar con clientes",
+    color: "#9c27b0",
+    icon: "heart-outline",
+  },
 ];
 
 const VIDEO_DURATIONS = ["15 s", "20 s", "30 s", "45 s", "60 s", "90 s"];
@@ -1161,7 +1227,7 @@ function ContentFormHoja({
 
   const [title, setTitle] = useState(content?.title || "");
   const [date, setDate] = useState(
-    content?.date || preDate || addDaysIso(todayIso(), studio ? 1 : 3),
+    content?.date || preDate || addDaysIso(todayIso(), studio ? 1 : 3)
   );
   const [time, setTime] = useState(content?.time?.slice(0, 5) || "18:00");
   const [channels, setChannels] = useState<string[]>(initialChannels);
@@ -1170,7 +1236,9 @@ function ContentFormHoja({
 
   // Estrategia
   const [strategyOpen, setStrategyOpen] = useState(
-    Boolean(content?.funnel || content?.pillar || content?.campaign || content?.objective || content?.cta),
+    Boolean(
+      content?.funnel || content?.pillar || content?.campaign || content?.objective || content?.cta
+    )
   );
   const [funnel, setFunnel] = useState(content?.funnel || "");
   const [pillar, setPillar] = useState(content?.pillar || "");
@@ -1186,12 +1254,12 @@ function ContentFormHoja({
   const [prodOpen, setProdOpen] = useState(
     Boolean(
       content?.script ||
-        prod0.headline ||
-        prod0.design_notes ||
-        prod0.slides?.length ||
-        prod0.frames?.length ||
-        prod0.outline,
-    ),
+      prod0.headline ||
+      prod0.design_notes ||
+      prod0.slides?.length ||
+      prod0.frames?.length ||
+      prod0.outline
+    )
   );
   const [headline, setHeadline] = useState(prod0.headline || "");
   const [designNotes, setDesignNotes] = useState(prod0.design_notes || "");
@@ -1204,7 +1272,7 @@ function ContentFormHoja({
 
   // Material y referencias
   const [refs, setRefs] = useState<{ url: string; label: string }[]>(
-    (content?.refs ?? []).map((r) => ({ url: r.url, label: r.label || hostOfUrl(r.url) })),
+    (content?.refs ?? []).map((r) => ({ url: r.url, label: r.label || hostOfUrl(r.url) }))
   );
   const [refInput, setRefInput] = useState("");
   const [link, setLink] = useState(content?.link || "");
@@ -1452,7 +1520,7 @@ function ContentFormHoja({
           onChangeText={setTitle}
           placeholder="Reel: así preparamos tu pedido"
         />
-        <DateQuickPicker
+        <DateField
           label={studio ? "Día de publicación" : "¿Para cuándo te gustaría?"}
           value={date}
           onChange={setDate}
@@ -1773,11 +1841,41 @@ const EXPECTS_OPTIONS: {
   icon: IoniconName;
   color: string;
 }[] = [
-  { id: "file", label: "Un archivo", description: "Logo, PDF, foto o vídeo", icon: "document-attach-outline", color: "#387aff" },
-  { id: "link", label: "Un enlace", description: "Carpeta de Drive, Canva o web", icon: "link-outline", color: "#00b8d4" },
-  { id: "text", label: "Un mensaje", description: "Dato, acceso o respuesta escrita", icon: "chatbubble-outline", color: "#9c27b0" },
-  { id: "none", label: "Solo márcala", description: "Confirmación rápida sin adjuntos", icon: "checkmark-circle-outline", color: "#34c759" },
-  { id: "any", label: "Lo que tengas", description: "Mensaje, enlace o archivo", icon: "sparkles-outline", color: "#ff9800" },
+  {
+    id: "file",
+    label: "Un archivo",
+    description: "Logo, PDF, foto o vídeo",
+    icon: "document-attach-outline",
+    color: "#387aff",
+  },
+  {
+    id: "link",
+    label: "Un enlace",
+    description: "Carpeta de Drive, Canva o web",
+    icon: "link-outline",
+    color: "#00b8d4",
+  },
+  {
+    id: "text",
+    label: "Un mensaje",
+    description: "Dato, acceso o respuesta escrita",
+    icon: "chatbubble-outline",
+    color: "#9c27b0",
+  },
+  {
+    id: "none",
+    label: "Solo márcala",
+    description: "Confirmación rápida sin adjuntos",
+    icon: "checkmark-circle-outline",
+    color: "#34c759",
+  },
+  {
+    id: "any",
+    label: "Lo que tengas",
+    description: "Mensaje, enlace o archivo",
+    icon: "sparkles-outline",
+    color: "#ff9800",
+  },
 ];
 
 const PRIORITY_SLIDER_IDS = ["low", "normal", "high"] as const;
@@ -1794,8 +1892,9 @@ const TASK_STATUS_STEPS: { id: string; label: string; color: string; icon: Ionic
 ];
 
 function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
-  const { closeOverlay, createTask, removeTask } = usePortal();
+  const { closeOverlay, createTask, removeTask, data } = usePortal();
   const { toast } = useToast();
+  const muted = useThemeColor("muted");
 
   const [title, setTitle] = useState(task?.title || "");
   const [description, setDescription] = useState(task?.description || "");
@@ -1803,8 +1902,11 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
   const [expects, setExpects] = useState(task?.expects || "file");
   const [priority, setPriority] = useState(task?.priority || "normal");
   const [status, setStatus] = useState(task?.status || "pending");
-  const [notify, setNotify] = useState(!task);
+  const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
+  const [askNotify, setAskNotify] = useState(false);
+  const [slideReset, setSlideReset] = useState(0);
 
   const {
     custom: customTaskTpls,
@@ -1830,193 +1932,330 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
     toast.show({ label: "Plantilla aplicada", variant: "default" });
   }
 
-  async function save(): Promise<void> {
+  async function save(opts: { notify: boolean; due?: string }): Promise<void> {
     if (!title.trim()) {
       toast.show({ label: "Escribe qué necesitas del cliente.", variant: "warning" });
+      setStep(0);
+      setSlideReset((n) => n + 1);
       return;
     }
     setBusy(true);
     try {
+      const due = opts.due ?? dueDate;
       await createTask({
         id: task?.id,
         title,
         description,
-        due_date: dueDate || undefined,
+        due_date: due || undefined,
         expects,
         priority,
         status,
-        notify,
+        notify: opts.notify,
       });
+      const who = data?.client.name || "el cliente";
       toast.show({
-        label: task ? "Petición actualizada" : notify ? "Petición creada y avisada" : "Petición creada",
+        label: task
+          ? "Petición actualizada"
+          : opts.notify
+            ? `Petición enviada: ${who} ya tiene el aviso`
+            : "Petición creada sin avisar",
+        description: !task && due ? `Vence el ${formatShortDate(due)}` : undefined,
         variant: "success",
       });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+      setSlideReset((n) => n + 1);
     } finally {
       setBusy(false);
     }
   }
 
+  const expectsMeta = EXPECTS_OPTIONS.find((o) => o.id === expects) || EXPECTS_OPTIONS[0];
+  const prio = PRIORITY_META[priority] || PRIORITY_META.normal;
+  const fallbackDue = addDaysIso(todayIso(), 1);
+
+  const steps: FlowStep[] = [
+    {
+      id: "que",
+      title: "La solicitud",
+      icon: "file-tray-outline",
+      canContinue: title.trim().length > 0,
+      hint: "Escribe qué necesitas",
+      content: (
+        <>
+          {!task ? (
+            <View className="gap-1.5">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  Plantillas rápidas
+                </Text>
+                {title.trim() ? (
+                  <ScalePressable
+                    onPress={async () => {
+                      await saveTaskTpl(title.trim(), {
+                        title: title.trim(),
+                        description: description.trim(),
+                        expects,
+                        priority,
+                      });
+                      toast.show({ label: "Plantilla guardada", variant: "success" });
+                    }}
+                    scaleTo={0.96}
+                  >
+                    <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
+                  </ScalePressable>
+                ) : null}
+              </View>
+              <HorizontalScrollShadow surface="surface" size={24}>
+                <View className="flex-row gap-1.5">
+                  {[...customTaskTpls, ...BUILTIN_TASK_TEMPLATES].map((tpl) => (
+                    <View key={tpl.id} className="flex-row items-center">
+                      <TagPill
+                        label={tpl.name}
+                        active={title === tpl.data.title}
+                        onPress={() => applyTaskTemplate(tpl.data)}
+                      />
+                      {!tpl.builtin ? (
+                        <ScalePressable
+                          onPress={() => void removeTaskTpl(tpl.id)}
+                          hitSlop={6}
+                          accessibilityLabel={`Quitar plantilla ${tpl.name}`}
+                          className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
+                        >
+                          <PortalIcon name="xmark" size={10} color={muted} />
+                        </ScalePressable>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              </HorizontalScrollShadow>
+            </View>
+          ) : null}
+          <FieldBox
+            label="Qué necesitas"
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Mándanos el logo en vectorial"
+          />
+          <FieldBox
+            label="Detalles e instrucciones"
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            placeholder="Formato exacto, resolución, ejemplos o dónde encontrarlo…"
+          />
+          <DropdownSelect
+            label="Cómo te lo manda"
+            options={EXPECTS_OPTIONS}
+            value={expects}
+            onChange={setExpects}
+          />
+        </>
+      ),
+    },
+    {
+      id: "plazo",
+      title: "Plazo y prioridad",
+      icon: "flame-outline",
+      content: (
+        <>
+          <DateField
+            label="Para cuándo"
+            value={dueDate}
+            onChange={setDueDate}
+            allowEmpty
+            presets={[
+              { label: "Hoy", iso: todayIso() },
+              { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+              { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
+              { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
+            ]}
+          />
+          <HeroSlider
+            label="Prioridad"
+            value={prio.idx}
+            onChange={(idx) => setPriority(PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal")}
+            min={0}
+            max={2}
+            step={1}
+            discreteHaptics
+            color={prio.color}
+            formatValue={(idx) =>
+              PRIORITY_META[PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal"].label
+            }
+            ticks={[
+              { value: 0, label: "Sin prisa" },
+              { value: 1, label: "Normal" },
+              { value: 2, label: "Urgente" },
+            ]}
+          />
+          {task ? (
+            <StatusStepper
+              label="Estado"
+              steps={TASK_STATUS_STEPS}
+              value={status}
+              onChange={setStatus}
+            />
+          ) : null}
+        </>
+      ),
+    },
+    {
+      id: "revisar",
+      title: task ? "Revisar y guardar" : "Revisar y pedir",
+      icon: "paper-plane-outline",
+      content: (
+        <>
+          <View className="gap-2.5 rounded-2xl border border-border bg-surface-secondary p-3.5">
+            <Text className="text-[15px] font-bold text-foreground" numberOfLines={3}>
+              {title.trim() || "Sin título"}
+            </Text>
+            {description.trim() ? (
+              <Text className="text-[12.5px] leading-[18px] text-muted" numberOfLines={4}>
+                {description.trim()}
+              </Text>
+            ) : null}
+            <View className="flex-row flex-wrap gap-1.5">
+              <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
+                <PortalIcon name={expectsMeta.icon} size={12} color={expectsMeta.color} />
+                <Text className="text-[11.5px] font-semibold text-foreground">
+                  {expectsMeta.label}
+                </Text>
+              </View>
+              <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
+                <PortalIcon name="calendar" size={12} color={muted} />
+                <Text className="text-[11.5px] font-semibold text-foreground">
+                  {dueDate ? `Vence ${formatShortDate(dueDate)}` : "Sin fecha"}
+                </Text>
+              </View>
+              <View
+                style={{ backgroundColor: hexWithAlpha(prio.color, 0.14) }}
+                className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
+              >
+                <PortalIcon name="flame" size={12} color={prio.color} />
+                <Text style={{ color: prio.color }} className="text-[11.5px] font-semibold">
+                  {prio.label}
+                </Text>
+              </View>
+            </View>
+          </View>
+          {task ? (
+            <SwitchRow
+              label="Avisar al teléfono"
+              description="Le llega de nuevo la notificación con los cambios."
+              icon="bell"
+              value={notify}
+              onChange={setNotify}
+            />
+          ) : (
+            <Text className="px-1 text-[12px] leading-[17px] text-muted">
+              Desliza para pedirlo; luego eliges si le avisamos ahora, si queda con recordatorio en
+              su cronograma o si solo aparece en su lista.
+            </Text>
+          )}
+        </>
+      ),
+    },
+  ];
+
+  const finalAction = task ? (
+    <View className="w-full flex-row items-center gap-2">
+      {task.id ? (
+        <PillButton
+          icon="trash-bin"
+          variant="danger-soft"
+          accessibilityLabel="Borrar petición"
+          disabled={busy}
+          onPress={() =>
+            confirmAction({
+              title: "¿Borrar esta petición?",
+              message: `«${task.title}» dejará de aparecer en el portal.`,
+              confirmLabel: "Borrar",
+              onConfirm: async () => {
+                setBusy(true);
+                try {
+                  await removeTask(task.id);
+                  toast.show({ label: "Petición borrada", variant: "default" });
+                  closeOverlay();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            })
+          }
+        />
+      ) : null}
+      <View className="flex-1">
+        <PillButton
+          label={busy ? "Guardando…" : "Guardar cambios"}
+          icon="check"
+          disabled={busy}
+          onPress={() => void save({ notify })}
+        />
+      </View>
+    </View>
+  ) : (
+    <ChoicePopover
+      isOpen={askNotify}
+      onOpenChange={(open) => {
+        setAskNotify(open);
+        // Cerró sin elegir (fondo o atrás): el deslizador vuelve al inicio.
+        if (!open) setSlideReset((n) => n + 1);
+      }}
+      title="¿Cómo le avisamos?"
+      description={`${data?.client.name || "El cliente"} verá la petición en su portal.`}
+      choices={[
+        {
+          id: "now",
+          label: "Avisar ahora",
+          description: "Le llega una notificación al teléfono en este momento.",
+          icon: "bell",
+        },
+        {
+          id: "agenda",
+          label: "Avisar y dejar en su cronograma",
+          description: `Aviso ahora y recordatorio la mañana del ${formatShortDate(dueDate || fallbackDue)}.`,
+          icon: "calendar",
+          color: "#ff9800",
+        },
+        {
+          id: "silent",
+          label: "Crear sin avisar",
+          description: "La verá la próxima vez que abra su portal.",
+          icon: "bell-slash",
+          color: "#8e8e93",
+        },
+      ]}
+      onChoose={(id) => {
+        setAskNotify(false);
+        if (id === "silent") void save({ notify: false });
+        else if (id === "agenda") void save({ notify: true, due: dueDate || fallbackDue });
+        else void save({ notify: true });
+      }}
+    >
+      <SlideButton
+        label="Desliza para pedir"
+        completedLabel="Elige cómo avisar"
+        icon="paper-plane"
+        variant="accent"
+        isLoading={busy}
+        resetKey={slideReset}
+        onComplete={() => setAskNotify(true)}
+      />
+    </ChoicePopover>
+  );
+
   return (
-    <Hoja
-      open
+    <StepHoja
       onClose={closeOverlay}
       eyebrow="Peticiones"
       title={task ? "Editar petición" : "Pedirle algo al cliente"}
-      subtitle="Le aparecerá en su lista de Peticiones con recordatorio."
-      footer={
-        <>
-          {task?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Borrar esta petición?",
-                  message: `«${task.title}» dejará de aparecer en el portal.`,
-                  confirmLabel: "Borrar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeTask(task.id);
-                      toast.show({ label: "Petición borrada", variant: "default" });
-                      closeOverlay();
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : task ? "Guardar" : "Pedir"}
-            icon="file-tray-outline"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      {!task ? (
-        <View className="gap-1.5">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-              Plantillas rápidas
-            </Text>
-            {title.trim() ? (
-              <ScalePressable
-                onPress={async () => {
-                  await saveTaskTpl(title.trim(), {
-                    title: title.trim(),
-                    description: description.trim(),
-                    expects,
-                    priority,
-                  });
-                  toast.show({ label: "Plantilla guardada", variant: "success" });
-                }}
-                scaleTo={0.96}
-              >
-                <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
-              </ScalePressable>
-            ) : null}
-          </View>
-          <HorizontalScrollShadow surface="surface" size={24}>
-            <View className="flex-row gap-1.5">
-              {[...customTaskTpls, ...BUILTIN_TASK_TEMPLATES].map((tpl) => (
-                <View key={tpl.id} className="flex-row items-center">
-                  <TagPill
-                    label={tpl.name}
-                    active={title === tpl.data.title}
-                    onPress={() => applyTaskTemplate(tpl.data)}
-                  />
-                  {!tpl.builtin ? (
-                    <ScalePressable
-                      onPress={() => void removeTaskTpl(tpl.id)}
-                      hitSlop={6}
-                      className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
-                    >
-                      <PortalIcon name="xmark" size={10} color="#8e8e93" />
-                    </ScalePressable>
-                  ) : null}
-                </View>
-              ))}
-            </View>
-          </HorizontalScrollShadow>
-        </View>
-      ) : null}
-
-      <FormCard title="Solicitud" icon="file-tray-outline">
-        <FieldBox
-          label="Qué necesitas"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Mándanos el logo en vectorial"
-        />
-        <FieldBox
-          label="Detalles e instrucciones"
-          value={description}
-          onChangeText={setDescription}
-          multiline
-          placeholder="Formato exacto, resolución, ejemplos o dónde encontrarlo…"
-        />
-        <DropdownSelect
-          label="Cómo te lo manda"
-          options={EXPECTS_OPTIONS}
-          value={expects}
-          onChange={setExpects}
-        />
-      </FormCard>
-
-      <FormCard title="Plazo y prioridad" icon="flame-outline">
-        <DateQuickPicker
-          label="Para cuándo"
-          value={dueDate}
-          onChange={setDueDate}
-          allowEmpty
-          presets={[
-            { label: "Hoy", iso: todayIso() },
-            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-            { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
-            { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
-          ]}
-        />
-        <HeroSlider
-          label="Prioridad"
-          value={PRIORITY_META[priority]?.idx ?? 1}
-          onChange={(idx) => setPriority(PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal")}
-          min={0}
-          max={2}
-          step={1}
-          color={PRIORITY_META[priority]?.color || "#387aff"}
-          formatValue={(idx) => PRIORITY_META[PRIORITY_SLIDER_IDS[Math.round(idx)] || "normal"].label}
-          ticks={[
-            { value: 0, label: "Sin prisa" },
-            { value: 1, label: "Normal" },
-            { value: 2, label: "Urgente" },
-          ]}
-        />
-        {task ? (
-          <StatusStepper
-            label="Estado"
-            steps={TASK_STATUS_STEPS}
-            value={status}
-            onChange={setStatus}
-          />
-        ) : null}
-      </FormCard>
-
-      <SwitchRow
-        label="Avisar al teléfono"
-        description="Y un recordatorio la mañana en que vence."
-        value={notify}
-        onChange={setNotify}
-      />
-    </Hoja>
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -2029,11 +2268,41 @@ const RESOURCE_KIND_OPTIONS: {
   color: string;
   icon: IoniconName;
 }[] = [
-  { id: "link", label: "Enlace", description: "Web, carpeta Drive, Canva o Notion", color: "#387aff", icon: "link-outline" },
-  { id: "doc", label: "Documento", description: "PDF, manual de marca o presentación", color: "#ff9800", icon: "document-text-outline" },
-  { id: "video", label: "Vídeo", description: "YouTube, Vimeo, Loom o reel", color: "#ff3b30", icon: "play-circle-outline" },
-  { id: "image", label: "Imágenes", description: "Galería de fotos o recursos gráficos", color: "#9c27b0", icon: "image-outline" },
-  { id: "file", label: "Archivo", description: "Plantilla, ZIP o descargable", color: "#34c759", icon: "attach-outline" },
+  {
+    id: "link",
+    label: "Enlace",
+    description: "Web, carpeta Drive, Canva o Notion",
+    color: "#387aff",
+    icon: "link-outline",
+  },
+  {
+    id: "doc",
+    label: "Documento",
+    description: "PDF, manual de marca o presentación",
+    color: "#ff9800",
+    icon: "document-text-outline",
+  },
+  {
+    id: "video",
+    label: "Vídeo",
+    description: "YouTube, Vimeo, Loom o reel",
+    color: "#ff3b30",
+    icon: "play-circle-outline",
+  },
+  {
+    id: "image",
+    label: "Imágenes",
+    description: "Galería de fotos o recursos gráficos",
+    color: "#9c27b0",
+    icon: "image-outline",
+  },
+  {
+    id: "file",
+    label: "Archivo",
+    description: "Plantilla, ZIP o descargable",
+    color: "#34c759",
+    icon: "attach-outline",
+  },
 ];
 
 const RESOURCE_CAT_OPTIONS: { id: string; label: string; icon: IoniconName; color: string }[] = [
@@ -2056,7 +2325,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
   const [title, setTitle] = useState(resource?.title || "");
   const [kind, setKind] = useState(resource?.kind || "link");
   const [category, setCategory] = useState(
-    resource?.category || (studio ? "Marca" : "Del cliente"),
+    resource?.category || (studio ? "Marca" : "Del cliente")
   );
   const [description, setDescription] = useState(resource?.description || "");
   const [notify, setNotify] = useState(studio && !resource);
@@ -2087,7 +2356,10 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
         description: description.trim() || undefined,
         notify,
       });
-      toast.show({ label: resource ? "Recurso actualizado" : "Recurso añadido", variant: "success" });
+      toast.show({
+        label: resource ? "Recurso actualizado" : "Recurso añadido",
+        variant: "success",
+      });
       closeOverlay();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
@@ -2164,9 +2436,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
         <DropdownSelect
           label="Categoría"
           options={RESOURCE_CAT_OPTIONS}
-          value={
-            RESOURCE_CAT_OPTIONS.some((c) => c.id === category) ? category : "General"
-          }
+          value={RESOURCE_CAT_OPTIONS.some((c) => c.id === category) ? category : "General"}
           onChange={setCategory}
         />
         <FieldBox
@@ -2400,7 +2670,7 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
       </FormCard>
 
       <FormCard title="Fecha y seguimiento" icon="calendar-outline">
-        <DateQuickPicker
+        <DateField
           label="Fecha"
           value={date}
           onChange={setDate}
@@ -2436,7 +2706,16 @@ interface SlotDraft {
   time: string;
 }
 
-const MEETING_TIME_PRESETS = ["09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00", "18:00"];
+const MEETING_TIME_PRESETS = [
+  "09:00",
+  "10:00",
+  "11:00",
+  "14:00",
+  "15:00",
+  "16:00",
+  "17:00",
+  "18:00",
+];
 
 function MeetingLinkCard({
   link,
@@ -2452,7 +2731,7 @@ function MeetingLinkCard({
   const accent = useThemeColor("accent");
   const isAutoUrl = /^https:\/\/meet\.jit\.si\/schwarck-/i.test(link.trim());
   const [linkMode, setLinkMode] = useState<"auto" | "custom">(
-    link.trim() && !isAutoUrl ? "custom" : "auto",
+    link.trim() && !isAutoUrl ? "custom" : "auto"
   );
 
   function regenerate(): void {
@@ -2568,7 +2847,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
     { id: 2, day: workdays[1]?.iso || addDaysIso(todayIso(), 2), time: "16:00" },
   ]);
   const [link, setLink] = useState<string>(
-    () => meeting?.link || generateMeetingLink(data?.client.name, meeting?.topic),
+    () => meeting?.link || generateMeetingLink(data?.client.name, meeting?.topic)
   );
   const [place, setPlace] = useState(meeting?.place || "");
   const [notes, setNotes] = useState(meeting?.notes || "");
@@ -2644,7 +2923,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
       ...new Set(
         slots
           .map((s) => buildIsoFromDateAndTime(s.day, s.time))
-          .filter((x): x is string => Boolean(x)),
+          .filter((x): x is string => Boolean(x))
       ),
     ].sort();
 
@@ -2774,7 +3053,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
 
       {studio ? (
         <FormCard title="Fecha y horario de ingreso" icon="calendar-outline">
-          <DateQuickPicker
+          <DateField
             label="Día"
             value={day}
             onChange={setDay}
@@ -2841,7 +3120,7 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                   ) : null}
                 </View>
 
-                <DateQuickPicker
+                <DateField
                   label="Día"
                   value={slot.day}
                   onChange={(d) => updateSlot(slot.id, { day: d })}
@@ -2921,7 +3200,7 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
   const [otherDay, setOtherDay] = useState(workdays[0]?.iso || addDaysIso(todayIso(), 1));
   const [otherTime, setOtherTime] = useState("10:00");
   const [link, setLink] = useState<string>(
-    () => m?.link || generateMeetingLink(data?.client.name, m?.topic),
+    () => m?.link || generateMeetingLink(data?.client.name, m?.topic)
   );
   const [place, setPlace] = useState(m?.place || "");
   const [note, setNote] = useState("");
@@ -2932,8 +3211,7 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
   const duration = target.duration || 45;
 
   async function confirm(): Promise<void> {
-    const startsAt =
-      pick === "otra" ? buildIsoFromDateAndTime(otherDay, otherTime) : pick;
+    const startsAt = pick === "otra" ? buildIsoFromDateAndTime(otherDay, otherTime) : pick;
     if (!startsAt) {
       toast.show({ label: "Elige un horario válido.", variant: "warning" });
       return;
@@ -3066,13 +3344,15 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
             <Text className="flex-1 text-[13px] font-semibold text-foreground">
               Proponer otro día y hora
             </Text>
-            {pick === "otra" ? <PortalIcon name="circle-check-fill" size={17} color={accent} /> : null}
+            {pick === "otra" ? (
+              <PortalIcon name="circle-check-fill" size={17} color={accent} />
+            ) : null}
           </ScalePressable>
         </View>
 
         {pick === "otra" ? (
           <View className="gap-3 rounded-2xl border border-border bg-surface p-3">
-            <DateQuickPicker
+            <DateField
               label="Día"
               value={otherDay}
               onChange={setOtherDay}
@@ -3169,7 +3449,10 @@ export function ReunionesListHoja(): JSX.Element {
                 : m.status === "requested"
                   ? { label: "Solicitada", tone: "warning" as const }
                   : m.status === "cancelled" || m.status === "declined"
-                    ? { label: m.status === "declined" ? "Reprogramar" : "Cancelada", tone: "danger" as const }
+                    ? {
+                        label: m.status === "declined" ? "Reprogramar" : "Cancelada",
+                        tone: "danger" as const,
+                      }
                     : { label: "Hecha", tone: "default" as const };
 
             return (
@@ -3233,7 +3516,9 @@ export function ReunionesListHoja(): JSX.Element {
 
                 {m.studio_note ? (
                   <View className="rounded-2xl bg-accent/10 px-3 py-2">
-                    <Text className="text-[12px] text-foreground">«{m.studio_note}» — Schwarck</Text>
+                    <Text className="text-[12px] text-foreground">
+                      «{m.studio_note}» — Schwarck
+                    </Text>
                   </View>
                 ) : null}
 
@@ -3279,7 +3564,7 @@ export function ReunionesListHoja(): JSX.Element {
                     />
                   ) : null}
 
-                  {(m.status === "requested" || m.status === "confirmed") ? (
+                  {m.status === "requested" || m.status === "confirmed" ? (
                     <PillButton
                       label="Cancelar"
                       size="sm"
@@ -3400,7 +3685,9 @@ export function ImportCalendarHoja(): JSX.Element {
         onChangeText={setRaw}
         multiline
         autoCapitalize="none"
-        placeholder={'[\n  {\n    "titulo": "Reel: detrás de cámaras",\n    "fecha": "2026-12-03",\n    "redes": ["instagram", "tiktok"],\n    "formato": "reel"\n  }\n]'}
+        placeholder={
+          '[\n  {\n    "titulo": "Reel: detrás de cámaras",\n    "fecha": "2026-12-03",\n    "redes": ["instagram", "tiktok"],\n    "formato": "reel"\n  }\n]'
+        }
       />
 
       {preview && !preview.ok ? (

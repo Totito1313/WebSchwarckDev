@@ -7,10 +7,12 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollShadow, Separator, Spinner, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
 import { KeyboardAvoidingView, Platform, ScrollView, Share, Text, TextInput, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { HojaPresence } from "@/components/HojaPresence";
 import { NgList, NgRow, NgSyncChip, NgUiProvider } from "@/components/negocio/NegocioKit";
 import type { NgSheet } from "@/components/negocio/NegocioKit";
 import { LinkPickerHoja, PageTemplateHoja } from "@/components/negocio/NegocioPages";
@@ -617,6 +619,7 @@ export default function PaginaScreen(): JSX.Element {
         <NegocioSheetHost sheet={sheet} />
 
         {/* Opciones de un bloque */}
+        <HojaPresence presenceKey={menuBlock ? `block-${menuBlock.id}` : null}>
         {menuBlock ? (
           <Hoja open onClose={() => setBlockMenu(null)} eyebrow="Bloque" title={(PAGE_KINDS[menuBlock.kind] || PAGE_KINDS.p).label}>
             {TEXTUAL_KINDS.has(String(menuBlock.kind)) ? (
@@ -683,8 +686,10 @@ export default function PaginaScreen(): JSX.Element {
             </NgList>
           </Hoja>
         ) : null}
+        </HojaPresence>
 
         {/* Opciones de la página */}
+        <HojaPresence presenceKey={menuOpen ? "menu" : null}>
         {menuOpen ? (
           <Hoja open onClose={() => setMenuOpen(false)} eyebrow="Página" title={pageTitle(draft)}>
             <DropdownSelect
@@ -751,6 +756,7 @@ export default function PaginaScreen(): JSX.Element {
             </NgList>
           </Hoja>
         ) : null}
+        </HojaPresence>
 
         {linkPicker ? (
           <LinkPickerHoja

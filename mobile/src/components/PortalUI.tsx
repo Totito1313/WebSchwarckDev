@@ -18,13 +18,15 @@ import {
   Slider,
   Spinner,
   Surface,
+  Switch,
   Tabs,
   TextArea,
   TextField,
   useThemeColor,
 } from "heroui-native";
+import { PortalHost } from "heroui-native/portal";
 import type { JSX, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -34,6 +36,7 @@ import {
   ScrollView,
   Share,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import type { StyleProp, TextInputProps, ViewStyle } from "react-native";
@@ -52,18 +55,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { useUniwind } from "uniwind";
 
+import { HojaPortalProvider, HojaPresenceReset, useHojaPresence } from "@/components/HojaPresence";
 import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
-import {
-  addDaysIso,
-  contrastText,
-  formatCompact,
-  formatFullDay,
-  formatMonthFull,
-  mondayOfIso,
-  shiftMonthYm,
-  todayIso,
-} from "@/lib/format";
+import { contrastText, formatCompact } from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
@@ -88,12 +83,7 @@ export function HorizontalScrollShadow({
 }): JSX.Element {
   const shadowColor = useThemeColor(surface);
   return (
-    <ScrollShadow
-      orientation="horizontal"
-      size={size}
-      color={shadowColor}
-      className={className}
-    >
+    <ScrollShadow orientation="horizontal" size={size} color={shadowColor} className={className}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -137,7 +127,15 @@ function extractOuterLayoutStyle(cls: string): { outer?: ViewStyle; overrideFlex
   const hasSelfStart = tokens.includes("self-start");
   const hasZ10 = tokens.includes("z-10");
 
-  if (!hasFlex1 && !hasMinW0 && !hasWFull && !hasShrink0 && !hasSelfStretch && !hasSelfStart && !hasZ10) {
+  if (
+    !hasFlex1 &&
+    !hasMinW0 &&
+    !hasWFull &&
+    !hasShrink0 &&
+    !hasSelfStretch &&
+    !hasSelfStart &&
+    !hasZ10
+  ) {
     return { overrideFlex: false };
   }
 
@@ -190,7 +188,8 @@ export function ScalePressable({
       hitSlop={hitSlop}
       style={outer}
       onPressIn={() => {
-        if (!disabled) scale.set(withTiming(scaleTo, { duration: 95, easing: Easing.out(Easing.quad) }));
+        if (!disabled)
+          scale.set(withTiming(scaleTo, { duration: 95, easing: Easing.out(Easing.quad) }));
       }}
       onPressOut={() => {
         scale.set(withTiming(1, TIMING_FAST));
@@ -495,73 +494,35 @@ export function Segment({
   );
 }
 
-/** Slider discreto nativo de HeroUI Native para filtros de Prioridad y niveles. */
+/** Slider discreto oficial de HeroUI Native para niveles (prioridad, intensidad…). */
 export function PrioritySlider({
   label,
   options,
   value,
   onChange,
+  color,
 }: {
   label: string;
   options: string[];
   value: number;
   onChange: (idx: number) => void;
+  color?: string;
 }): JSX.Element {
-  const accent = useThemeColor("accent");
   const maxIdx = Math.max(1, options.length - 1);
-  const clamped = Math.max(0, Math.min(maxIdx, value));
-
+  const clamped = Math.max(0, Math.min(maxIdx, Math.round(value)));
   return (
-    <View className="gap-2">
-      <View className="flex-row items-center justify-between">
-        <Text className="text-[11.5px] font-semibold text-muted">{label}</Text>
-        <Chip size="sm" variant="soft" color="accent" className="px-2 py-0.5">
-          <Chip.Label className="text-[11px] font-semibold">{options[clamped] || ""}</Chip.Label>
-        </Chip>
-      </View>
-
-      <View className="px-1">
-        <Slider
-          value={clamped}
-          minValue={0}
-          maxValue={maxIdx}
-          step={1}
-          onChange={(v) => {
-            const next = Array.isArray(v) ? v[0] : v;
-            if (typeof next === "number" && !Number.isNaN(next) && next !== value) {
-              void hapticTap();
-              onChange(next);
-            }
-          }}
-        >
-          <Slider.Track className="h-2.5 rounded-full bg-default">
-            <Slider.Fill style={{ backgroundColor: accent }} className="rounded-full" />
-            <Slider.Thumb />
-          </Slider.Track>
-        </Slider>
-      </View>
-
-      <View className="flex-row justify-between">
-        {options.map((opt, idx) => (
-          <Pressable
-            key={opt}
-            onPress={() => {
-              void hapticTap();
-              onChange(idx);
-            }}
-            hitSlop={6}
-          >
-            <Text
-              className={`text-[10.5px] font-medium ${
-                idx === clamped ? "font-semibold text-foreground" : "text-muted"
-              }`}
-            >
-              {opt}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-    </View>
+    <HeroSlider
+      label={label}
+      value={clamped}
+      onChange={(v) => onChange(Math.round(v))}
+      min={0}
+      max={maxIdx}
+      step={1}
+      color={color}
+      discreteHaptics
+      formatValue={(v) => options[Math.round(v)] || ""}
+      ticks={options.map((o, i) => ({ value: i, label: o }))}
+    />
   );
 }
 
@@ -643,9 +604,7 @@ export function TagPill({
             }
           : undefined
       }
-      className={`rounded-full border px-3 py-1.5 ${
-        active ? "" : "border-border bg-surface"
-      }`}
+      className={`rounded-full border px-3 py-1.5 ${active ? "" : "border-border bg-surface"}`}
     >
       <Text className={`text-[12px] font-semibold ${active ? "text-accent" : "text-foreground"}`}>
         {label}
@@ -689,7 +648,9 @@ const TONE_HEX: Record<SemanticTone, string> = {
   blue: "#387aff",
 };
 
-const CHIP_SEMANTIC: Partial<Record<SemanticTone, "default" | "accent" | "success" | "warning" | "danger">> = {
+const CHIP_SEMANTIC: Partial<
+  Record<SemanticTone, "default" | "accent" | "success" | "warning" | "danger">
+> = {
   default: "default",
   accent: "accent",
   success: "success",
@@ -753,10 +714,7 @@ export function PortalLogo({
       className="shrink-0 overflow-hidden"
     >
       {logoUri ? <Avatar.Image source={{ uri: logoUri }} /> : null}
-      <Avatar.Fallback
-        style={{ backgroundColor: bg }}
-        className="items-center justify-center"
-      >
+      <Avatar.Fallback style={{ backgroundColor: bg }} className="items-center justify-center">
         <Text style={{ color: fg, fontSize: Math.round(size * 0.42) }} className="font-bold">
           {letter}
         </Text>
@@ -885,9 +843,7 @@ export function FieldBox({
       isDisabled={props.editable === false}
       className="gap-1.5"
     >
-      {label ? (
-        <Label className="text-[12px] font-semibold text-foreground">{label}</Label>
-      ) : null}
+      {label ? <Label className="text-[12px] font-semibold text-foreground">{label}</Label> : null}
       {multiline ? (
         <TextArea
           {...props}
@@ -918,6 +874,103 @@ export function FormSection({ title }: { title: string }): JSX.Element {
   );
 }
 
+const SWITCH_TIMING = { duration: 175, easing: Easing.out(Easing.cubic) };
+/** Resorte sobreamortiguado (sin rebote) para el pulgar del Switch. */
+const SWITCH_THUMB_SPRING = { damping: 120, stiffness: 1600, mass: 2, overshootClamping: true };
+
+/**
+ * Switch oficial de HeroUI Native (Switch.Thumb + StartContent + EndContent) con
+ * colores atados al tema claro/oscuro: la pista apagada usa un gris que se ve
+ * sobre superficies blancas y sobre negro, la encendida el acento (o `color`).
+ * - icons "check": ✓ a la izquierda al encender, ✕ a la derecha al apagar.
+ * - icons {on, off}: el icono va en el pulgar (p. ej. luna/sol para el tema).
+ */
+export function PortalSwitch({
+  isSelected = false,
+  onSelectedChange,
+  isDisabled,
+  color,
+  icons = "check",
+  accessibilityLabel,
+  haptics = true,
+}: {
+  isSelected?: boolean;
+  onSelectedChange?: (next: boolean) => void;
+  isDisabled?: boolean;
+  color?: string;
+  icons?:
+    | "check"
+    | "none"
+    | { on: PortalIconName; off: PortalIconName; onColor?: string; offColor?: string };
+  accessibilityLabel?: string;
+  /** false cuando la fila que lo contiene ya vibra (ControlField). */
+  haptics?: boolean;
+}): JSX.Element {
+  const { theme } = useUniwind();
+  const accent = useThemeColor("accent");
+  const accentFg = useThemeColor("accent-foreground");
+  const muted = useThemeColor("muted");
+  const dark = theme === "dark";
+  const onTrack = color || accent;
+  const offTrack = dark ? "#3a3a3e" : "#d1d1d6";
+  const onThumb = color ? "#ffffff" : accentFg;
+  const onGlyph = color ? "#ffffff" : accentFg;
+  const offGlyph = dark ? "#8e8e93" : muted;
+
+  return (
+    <Switch
+      isSelected={isSelected}
+      onSelectedChange={(next) => {
+        if (haptics) void hapticTap();
+        onSelectedChange?.(next);
+      }}
+      isDisabled={isDisabled}
+      accessibilityLabel={accessibilityLabel}
+      animation={{
+        scale: { value: [1, 0.95], timingConfig: SWITCH_TIMING },
+        backgroundColor: { value: [offTrack, onTrack], timingConfig: SWITCH_TIMING },
+      }}
+    >
+      <Switch.Thumb
+        animation={{
+          left: { value: 2, springConfig: SWITCH_THUMB_SPRING },
+          backgroundColor: { value: ["#ffffff", onThumb], timingConfig: SWITCH_TIMING },
+        }}
+      >
+        {typeof icons === "object" ? (
+          <Animated.View key={isSelected ? "on" : "off"} entering={FadeIn.duration(140)}>
+            <PortalIcon
+              name={isSelected ? icons.on : icons.off}
+              size={11.5}
+              color={
+                isSelected ? icons.onColor || (color ? onTrack : accent) : icons.offColor || muted
+              }
+            />
+          </Animated.View>
+        ) : null}
+      </Switch.Thumb>
+      {icons === "check" ? (
+        <>
+          <Switch.StartContent className="left-[7px]">
+            {isSelected ? (
+              <Animated.View key="on" entering={FadeIn.duration(140)}>
+                <PortalIcon name="check" size={10.5} color={onGlyph} />
+              </Animated.View>
+            ) : null}
+          </Switch.StartContent>
+          <Switch.EndContent className="right-[7px]">
+            {!isSelected ? (
+              <Animated.View key="off" entering={FadeIn.duration(140)}>
+                <PortalIcon name="xmark" size={9.5} color={offGlyph} />
+              </Animated.View>
+            ) : null}
+          </Switch.EndContent>
+        </>
+      ) : null}
+    </Switch>
+  );
+}
+
 /** Interruptor accesible basado en HeroUI Native ControlField (toda la fila es pulsable). */
 export function SwitchRow({
   label,
@@ -925,13 +978,20 @@ export function SwitchRow({
   value,
   onChange,
   disabled = false,
+  icon,
+  color,
 }: {
   label: string;
   description?: string;
   value: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
+  /** Icono de la fila (a la izquierda). */
+  icon?: PortalIconName;
+  color?: string;
 }): JSX.Element {
+  const muted = useThemeColor("muted");
+  const accent = useThemeColor("accent");
   return (
     <Surface variant="secondary" className="rounded-2xl border border-border px-3.5 py-2.5">
       <ControlField
@@ -943,13 +1003,25 @@ export function SwitchRow({
         }}
         className="flex-row items-center justify-between gap-3"
       >
+        {icon ? (
+          <View
+            style={{
+              backgroundColor: hexWithAlpha(value ? color || accent : muted, value ? 0.16 : 0.12),
+            }}
+            className="h-8 w-8 items-center justify-center rounded-xl"
+          >
+            <PortalIcon name={icon} size={15} color={value ? color || accent : muted} />
+          </View>
+        ) : null}
         <View className="min-w-0 flex-1">
           <Label className="text-[13px] font-semibold text-foreground">{label}</Label>
           {description ? (
             <Description className="mt-0.5 text-[11.5px]">{description}</Description>
           ) : null}
         </View>
-        <ControlField.Indicator />
+        <ControlField.Indicator>
+          <PortalSwitch color={color} accessibilityLabel={label} haptics={false} />
+        </ControlField.Indicator>
       </ControlField>
     </Surface>
   );
@@ -1106,11 +1178,7 @@ export function DropdownSelect({
           setOpen((v) => !v);
         }}
         scaleTo={0.985}
-        style={
-          open
-            ? { borderColor: hexWithAlpha(accent, 0.55) }
-            : undefined
-        }
+        style={open ? { borderColor: hexWithAlpha(accent, 0.55) } : undefined}
         className="flex-row items-center gap-2.5 rounded-2xl border border-border bg-field px-3.5 py-2.5"
       >
         {selected?.color ? (
@@ -1120,17 +1188,11 @@ export function DropdownSelect({
           />
         ) : null}
         {selected?.icon ? (
-          <PortalIcon
-            name={selected.icon}
-            size={15}
-            color={selected.color || accent}
-          />
+          <PortalIcon name={selected.icon} size={15} color={selected.color || accent} />
         ) : null}
         <View className="min-w-0 flex-1">
           <Text
-            className={`text-[13.5px] font-semibold ${
-              selected ? "text-foreground" : "text-muted"
-            }`}
+            className={`text-[13.5px] font-semibold ${selected ? "text-foreground" : "text-muted"}`}
             numberOfLines={1}
           >
             {selected ? selected.label : placeholder}
@@ -1245,7 +1307,7 @@ export function StatusStepper({
   const border = useThemeColor("border");
   const activeIdx = Math.max(
     0,
-    steps.findIndex((s) => s.id === value),
+    steps.findIndex((s) => s.id === value)
   );
   const activeColor = steps[activeIdx]?.color || accent;
 
@@ -1266,7 +1328,8 @@ export function StatusStepper({
             <View className="w-full flex-row items-center">
               <View
                 style={{
-                  backgroundColor: idx === 0 ? "transparent" : idx <= activeIdx ? activeColor : border,
+                  backgroundColor:
+                    idx === 0 ? "transparent" : idx <= activeIdx ? activeColor : border,
                 }}
                 className="h-[2.5px] flex-1 rounded-full"
               />
@@ -1302,10 +1365,7 @@ export function StatusStepper({
                 ) : s.icon ? (
                   <PortalIcon name={s.icon} size={compact ? 10 : 12.5} color={muted} />
                 ) : (
-                  <View
-                    style={{ backgroundColor: border }}
-                    className="h-1.5 w-1.5 rounded-full"
-                  />
+                  <View style={{ backgroundColor: border }} className="h-1.5 w-1.5 rounded-full" />
                 )}
               </ScalePressable>
               <View
@@ -1360,7 +1420,20 @@ export function StatusStepper({
   );
 }
 
-/** Slider nativo de HeroUI Native con etiqueta de valor en vivo y marcas rápidas. */
+/** Pulgar del Slider sin rebote: resorte críticamente amortiguado y sin sobrepaso. */
+const SLIDER_THUMB_ANIMATION = {
+  scale: {
+    value: [1, 0.86] as [number, number],
+    springConfig: { damping: 40, stiffness: 400, mass: 1, overshootClamping: true },
+  },
+};
+
+/**
+ * Slider oficial de HeroUI Native (Slider.Output + Track + Fill + Thumb) con la
+ * pista, el relleno y el pulgar de su propio tema. Solo cambia de color si se
+ * pide (p. ej. prioridad). Debajo, marcas que se tocan para saltar a ese valor,
+ * colocadas en su posición real sobre la pista.
+ */
 export function HeroSlider({
   label,
   value,
@@ -1371,6 +1444,7 @@ export function HeroSlider({
   formatValue,
   ticks,
   color,
+  discreteHaptics = false,
 }: {
   label: string;
   value: number;
@@ -1381,48 +1455,73 @@ export function HeroSlider({
   formatValue?: (v: number) => string;
   ticks?: { value: number; label: string }[];
   color?: string;
+  /** Vibra suave en cada paso (útil para pocos niveles). */
+  discreteHaptics?: boolean;
 }): JSX.Element {
-  const accent = useThemeColor("accent");
-  const col = color || accent;
   const clamped = Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
   const formatted = formatValue ? formatValue(clamped) : String(clamped);
+  const [trackW, setTrackW] = useState(0);
+  const thumbW = 28;
+  const span = Math.max(1e-6, max - min);
 
   return (
-    <View className="gap-2">
+    <Slider
+      value={clamped}
+      minValue={min}
+      maxValue={max}
+      step={step}
+      onChange={(v) => {
+        const next = Array.isArray(v) ? v[0] : v;
+        if (typeof next !== "number" || Number.isNaN(next) || next === clamped) return;
+        if (discreteHaptics) void hapticTap();
+        onChange(next);
+      }}
+      onChangeEnd={() => {
+        if (!discreteHaptics) void hapticTap();
+      }}
+      accessibilityLabel={label}
+    >
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
-        <View
-          style={{ backgroundColor: hexWithAlpha(col, 0.16) }}
-          className="rounded-full px-2.5 py-0.5"
-        >
-          <Text style={{ color: col }} className="text-[12px] font-bold">
-            {formatted}
-          </Text>
-        </View>
+        <Label className="text-[12px] font-semibold text-foreground">{label}</Label>
+        <Slider.Output>
+          {() => (
+            <Text
+              style={color ? { color } : undefined}
+              className={`text-[12.5px] font-bold ${color ? "" : "text-foreground"}`}
+            >
+              {formatted}
+            </Text>
+          )}
+        </Slider.Output>
       </View>
 
-      <View className="px-1">
-        <Slider
-          value={clamped}
-          minValue={min}
-          maxValue={max}
-          step={step}
-          onChange={(v) => {
-            const next = Array.isArray(v) ? v[0] : v;
-            if (typeof next === "number" && !Number.isNaN(next)) onChange(next);
-          }}
-        >
-          <Slider.Track className="h-2.5 rounded-full bg-default">
-            <Slider.Fill style={{ backgroundColor: col }} className="rounded-full" />
-            <Slider.Thumb />
-          </Slider.Track>
-        </Slider>
+      <View onLayout={(e) => setTrackW(e.nativeEvent.layout.width)}>
+        <Slider.Track>
+          <Slider.Fill style={color ? { backgroundColor: color } : undefined} />
+          <Slider.Thumb
+            animation={SLIDER_THUMB_ANIMATION}
+            styles={
+              color
+                ? {
+                    thumbContainer: { backgroundColor: color },
+                    thumbKnob: { backgroundColor: "#ffffff" },
+                  }
+                : undefined
+            }
+          />
+        </Slider.Track>
       </View>
 
-      {ticks?.length ? (
-        <View className="flex-row items-center justify-between">
-          {ticks.map((t) => {
+      {ticks?.length && trackW > 0 ? (
+        <View style={{ height: 22 }}>
+          {ticks.map((t, i) => {
             const active = clamped === t.value;
+            const pct = (Math.max(min, Math.min(max, t.value)) - min) / span;
+            const center = thumbW / 2 + pct * (trackW - thumbW);
+            const first = i === 0 && pct <= 0.02;
+            const last = i === ticks.length - 1 && pct >= 0.98;
+            const W = 64;
+            const left = first ? 0 : last ? trackW - W : center - W / 2;
             return (
               <ScalePressable
                 key={t.value}
@@ -1431,12 +1530,18 @@ export function HeroSlider({
                   onChange(t.value);
                 }}
                 scaleTo={0.94}
-                hitSlop={6}
-                className="px-1 py-0.5"
+                hitSlop={4}
+                style={{ position: "absolute", left, width: W, top: 0 }}
+                className={`py-0.5 ${first ? "items-start" : last ? "items-end" : "items-center"}`}
               >
                 <Text
-                  style={active ? { color: col } : undefined}
-                  className={`text-[11px] ${active ? "font-bold" : "font-medium text-muted"}`}
+                  numberOfLines={1}
+                  style={active && color ? { color } : undefined}
+                  className={`text-[11px] ${
+                    active
+                      ? `font-bold ${color ? "" : "text-foreground"}`
+                      : "font-medium text-muted"
+                  }`}
                 >
                   {t.label}
                 </Text>
@@ -1445,7 +1550,7 @@ export function HeroSlider({
           })}
         </View>
       ) : null}
-    </View>
+    </Slider>
   );
 }
 
@@ -1517,201 +1622,6 @@ export function NumberStepper({
           <PortalIcon name="plus" size={isSm ? 13 : 15} color={fg} />
         </ScalePressable>
       </View>
-    </View>
-  );
-}
-
-const CAL_WEEK_LETTERS = ["L", "M", "X", "J", "V", "S", "D"];
-
-/** Selector de fecha con calendario visual mensual estilo HeroUI + accesos rápidos. */
-export function DateQuickPicker({
-  label,
-  value,
-  onChange,
-  presets,
-  allowEmpty = false,
-  defaultOpen = false,
-}: {
-  label: string;
-  value: string;
-  onChange: (iso: string) => void;
-  presets?: { label: string; iso: string }[];
-  allowEmpty?: boolean;
-  defaultOpen?: boolean;
-}): JSX.Element {
-  const accent = useThemeColor("accent");
-  const fg = useThemeColor("foreground");
-  const muted = useThemeColor("muted");
-  const today = todayIso();
-  const [calOpen, setCalOpen] = useState(defaultOpen);
-  const [viewYm, setViewYm] = useState<string>(
-    /^\d{4}-\d{2}/.test(value) ? value.slice(0, 7) : today.slice(0, 7),
-  );
-
-  const quick = presets ?? [
-    { label: "Hoy", iso: today },
-    { label: "Mañana", iso: addDaysIso(today, 1) },
-    { label: "+3 días", iso: addDaysIso(today, 3) },
-    { label: "1 sem", iso: addDaysIso(today, 7) },
-  ];
-
-  const monthCells = useMemo(() => {
-    const start = mondayOfIso(`${viewYm}-01`);
-    return Array.from({ length: 42 }, (_, i) => addDaysIso(start, i)).filter(
-      (d, i) => i < 35 || d.slice(0, 7) === viewYm,
-    );
-  }, [viewYm]);
-
-  function pickDay(iso: string): void {
-    void hapticTap();
-    onChange(iso);
-    if (iso && /^\d{4}-\d{2}/.test(iso)) setViewYm(iso.slice(0, 7));
-  }
-
-  return (
-    <View className="gap-2">
-      <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-[12px] font-semibold text-foreground">{label}</Text>
-        <ScalePressable
-          onPress={() => {
-            void hapticTap();
-            if (!calOpen && /^\d{4}-\d{2}/.test(value)) setViewYm(value.slice(0, 7));
-            setCalOpen((v) => !v);
-          }}
-          scaleTo={0.96}
-          style={{
-            backgroundColor: calOpen ? hexWithAlpha(accent, 0.16) : undefined,
-            borderColor: calOpen ? hexWithAlpha(accent, 0.45) : undefined,
-          }}
-          className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1 ${
-            calOpen ? "" : "border-border bg-field"
-          }`}
-        >
-          <PortalIcon name="calendar" size={13} color={accent} />
-          <Text className="text-[12px] font-semibold text-foreground">
-            {value ? formatFullDay(value) : "Sin fecha"}
-          </Text>
-          <PortalIcon
-            name={calOpen ? "chevron-up" : "chevron-down"}
-            size={12.5}
-            color={calOpen ? accent : muted}
-          />
-        </ScalePressable>
-      </View>
-
-      <HorizontalScrollShadow surface="surface" size={24}>
-        <View className="flex-row gap-1.5">
-          {quick.map((p) => (
-            <TagPill
-              key={`${p.label}-${p.iso}`}
-              label={p.label}
-              active={value === p.iso}
-              onPress={() => pickDay(p.iso)}
-            />
-          ))}
-          {allowEmpty ? (
-            <TagPill label="Sin fecha" active={!value} onPress={() => pickDay("")} />
-          ) : null}
-        </View>
-      </HorizontalScrollShadow>
-
-      {calOpen ? (
-        <Animated.View
-          entering={FadeInDown.duration(170)}
-          className="gap-2.5 rounded-2xl border border-border bg-surface p-3"
-        >
-          <View className="flex-row items-center justify-between">
-            <ScalePressable
-              onPress={() => {
-                void hapticTap();
-                setViewYm((m) => shiftMonthYm(m, -1));
-              }}
-              scaleTo={0.92}
-              className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
-            >
-              <PortalIcon name="chevron-left" size={15} color={fg} />
-            </ScalePressable>
-
-            <ScalePressable
-              onPress={() => {
-                void hapticTap();
-                setViewYm(today.slice(0, 7));
-              }}
-              scaleTo={0.96}
-              className="px-2 py-1"
-            >
-              <Text className="text-[13.5px] font-bold capitalize text-foreground">
-                {formatMonthFull(viewYm)}
-              </Text>
-            </ScalePressable>
-
-            <ScalePressable
-              onPress={() => {
-                void hapticTap();
-                setViewYm((m) => shiftMonthYm(m, 1));
-              }}
-              scaleTo={0.92}
-              className="h-8 w-8 items-center justify-center rounded-full bg-surface-secondary"
-            >
-              <PortalIcon name="chevron-right" size={15} color={fg} />
-            </ScalePressable>
-          </View>
-
-          <View className="flex-row">
-            {CAL_WEEK_LETTERS.map((l) => (
-              <Text
-                key={l}
-                className="flex-1 text-center text-[10.5px] font-bold uppercase text-muted"
-              >
-                {l}
-              </Text>
-            ))}
-          </View>
-
-          <View className="flex-row flex-wrap">
-            {monthCells.map((dayIso) => {
-              const inMonth = dayIso.slice(0, 7) === viewYm;
-              const isSelected = value === dayIso;
-              const isToday = dayIso === today;
-              const dayNum = Number(dayIso.slice(8, 10));
-              return (
-                <View key={dayIso} style={{ width: "14.2857%" }} className="items-center py-0.5">
-                  <ScalePressable
-                    onPress={() => {
-                      pickDay(dayIso);
-                      if (!defaultOpen) setCalOpen(false);
-                    }}
-                    scaleTo={0.9}
-                    style={
-                      isSelected
-                        ? { backgroundColor: accent }
-                        : isToday
-                          ? { borderColor: accent, borderWidth: 1.5 }
-                          : undefined
-                    }
-                    className={`h-9 w-9 items-center justify-center rounded-full ${
-                      isSelected ? "" : inMonth ? "" : "opacity-30"
-                    }`}
-                  >
-                    <Text
-                      style={isSelected ? { color: contrastText(accent) } : undefined}
-                      className={`text-[13px] ${
-                        isSelected
-                          ? "font-bold"
-                          : isToday
-                            ? "font-bold text-accent"
-                            : "font-medium text-foreground"
-                      }`}
-                    >
-                      {dayNum}
-                    </Text>
-                  </ScalePressable>
-                </View>
-              );
-            })}
-          </View>
-        </Animated.View>
-      ) : null}
     </View>
   );
 }
@@ -1810,14 +1720,7 @@ export function ProgressRing({
   return (
     <View style={{ width: size, height: size }} className="items-center justify-center">
       <Svg width={size} height={size}>
-        <Circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          stroke={track}
-          strokeWidth={stroke}
-          fill="none"
-        />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={stroke} fill="none" />
         <Circle
           cx={size / 2}
           cy={size / 2}
@@ -1879,7 +1782,10 @@ export function MiniBarChart({
             </View>
             {secondaryColor && typeof active.secondary === "number" ? (
               <View className="flex-row items-center gap-1.5">
-                <View style={{ backgroundColor: secondaryColor }} className="h-2 w-2 rounded-full" />
+                <View
+                  style={{ backgroundColor: secondaryColor }}
+                  className="h-2 w-2 rounded-full"
+                />
                 <Text className="text-[12px] text-muted">
                   {secondaryLabel ? `${secondaryLabel}: ` : ""}
                   {formatCompact(active.secondary)}
@@ -1964,7 +1870,10 @@ export function DonutChartSvg({
   parts: { key: string; label: string; value: number; color: string }[];
   totalLabel?: string;
 }): JSX.Element {
-  const total = Math.max(1, parts.reduce((s, p) => s + (p.value || 0), 0));
+  const total = Math.max(
+    1,
+    parts.reduce((s, p) => s + (p.value || 0), 0)
+  );
   const size = 132;
   const stroke = 16;
   const r = (size - stroke) / 2;
@@ -2033,7 +1942,13 @@ export function DonutChartSvg({
   );
 }
 
-/** Hoja flotante estilo iPhone (4 esquinas redondeadas + margen perimetral + swipe-down). */
+/**
+ * Hoja flotante estilo iPhone (4 esquinas redondeadas + margen perimetral + swipe-down).
+ * Entra y sale con la misma curva cúbica (TIMING_SHEET). Al cerrarse baja hasta salir
+ * de la pantalla y solo entonces se desmonta: si la cierra la persona (gesto, atrás, ✕,
+ * fondo) avisa con onClose al terminar; si la cierra el código, el anfitrión la envuelve
+ * en <HojaPresence> y la hoja hace la misma salida antes de irse.
+ */
 export function Hoja({
   open,
   onClose,
@@ -2042,6 +1957,7 @@ export function Hoja({
   subtitle,
   children,
   footer,
+  scroll = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -2050,71 +1966,97 @@ export function Hoja({
   subtitle?: string;
   children: ReactNode;
   footer?: ReactNode;
+  /** false: el contenido no se desplaza (asistentes por pasos que caben en pantalla). */
+  scroll?: boolean;
 }): JSX.Element | null {
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
+  const { height: winH } = useWindowDimensions();
   const fg = useThemeColor("foreground");
   const surfaceColor = useThemeColor("surface");
+  const presence = useHojaPresence();
+  const wantOpen = open && presence.present;
+  const portalHost = `hoja-${useId()}`;
 
-  const translateY = useSharedValue(360);
+  // exited: la hoja terminó de salir y ya no se pinta.
+  const [exited, setExited] = useState(!wantOpen);
+  if (wantOpen && exited) setExited(false);
+
+  // Distancia de salida: toda la pantalla, para que nunca se desmonte a la vista.
+  const offY = Math.max(480, winH);
+  const translateY = useSharedValue(offY);
   const backdrop = useSharedValue(0);
-  const scale = useSharedValue(0.95);
+  const scale = useSharedValue(0.96);
   const isClosing = useSharedValue(0);
+
+  const finishDismiss = () => {
+    setExited(true);
+    onClose();
+  };
+  const finishExit = () => setExited(true);
 
   const dismissAnimated = () => {
     if (isClosing.get() === 1) return;
     isClosing.set(1);
-    backdrop.set(withTiming(0, { duration: 160 }));
-    scale.set(withTiming(0.95, { duration: 170, easing: Easing.out(Easing.cubic) }));
+    backdrop.set(withTiming(0, TIMING_SHEET));
+    scale.set(withTiming(0.96, TIMING_SHEET));
     translateY.set(
-      withTiming(
-        360,
-        { duration: 200, easing: Easing.out(Easing.cubic) },
-        (finished) => {
-          if (finished) runOnJS(onClose)();
-        },
-      ),
+      withTiming(offY, TIMING_SHEET, (finished) => {
+        if (finished) runOnJS(finishDismiss)();
+      })
     );
   };
 
   useEffect(() => {
-    if (open) {
+    if (exited) return;
+    if (wantOpen) {
+      // Entra (o vuelve si se estaba yendo) desde donde esté.
       isClosing.set(0);
-      translateY.set(360);
-      backdrop.set(0);
-      scale.set(0.95);
-      backdrop.set(withTiming(1, { duration: 190 }));
+      backdrop.set(withTiming(1, TIMING_SHEET));
       scale.set(withTiming(1, TIMING_SHEET));
       translateY.set(withTiming(0, TIMING_SHEET));
+    } else if (isClosing.get() === 0) {
+      // La cerró el código: misma salida que con el gesto.
+      isClosing.set(1);
+      backdrop.set(withTiming(0, TIMING_SHEET));
+      scale.set(withTiming(0.96, TIMING_SHEET));
+      translateY.set(
+        withTiming(offY, TIMING_SHEET, (finished) => {
+          if (finished) runOnJS(finishExit)();
+        })
+      );
     }
-  }, [open, translateY, backdrop, scale, isClosing]);
+  }, [wantOpen, exited, offY, translateY, backdrop, scale, isClosing]);
+
+  // Ya fuera de la pantalla: el anfitrión puede desmontarla.
+  useEffect(() => {
+    if (exited && !wantOpen) presence.onExited();
+  }, [exited, wantOpen, presence]);
 
   const panGesture = Gesture.Pan()
     .activeOffsetY(10)
     .failOffsetX([-18, 18])
     .onUpdate((e) => {
+      if (isClosing.get() === 1) return;
       if (e.translationY > 0) {
         translateY.set(e.translationY);
         backdrop.set(Math.max(0.2, 1 - e.translationY / 340));
       }
     })
     .onEnd((e) => {
+      if (isClosing.get() === 1) return;
       if (e.translationY > 85 || e.velocityY > 600) {
         isClosing.set(1);
-        backdrop.set(withTiming(0, { duration: 160 }));
-        scale.set(withTiming(0.95, { duration: 170 }));
+        backdrop.set(withTiming(0, TIMING_SHEET));
+        scale.set(withTiming(0.96, TIMING_SHEET));
         translateY.set(
-          withTiming(
-            360,
-            { duration: 200, easing: Easing.out(Easing.cubic) },
-            (finished) => {
-              if (finished) runOnJS(onClose)();
-            },
-          ),
+          withTiming(offY, TIMING_SHEET, (finished) => {
+            if (finished) runOnJS(finishDismiss)();
+          })
         );
       } else {
         translateY.set(withTiming(0, TIMING_SMOOTH));
-        backdrop.set(withTiming(1, { duration: 160 }));
+        backdrop.set(withTiming(1, TIMING_SMOOTH));
       }
     });
 
@@ -2126,106 +2068,127 @@ export function Hoja({
     transform: [{ translateY: translateY.value }, { scale: scale.value }],
   }));
 
-  if (!open) return null;
+  if (exited) return null;
+
+  const body = (
+    <Animated.View
+      entering={FadeIn.duration(170)}
+      className={scroll ? "gap-3.5" : "shrink gap-3.5"}
+    >
+      {children}
+    </Animated.View>
+  );
 
   return (
     <Modal
-      visible={open}
+      visible
       transparent
       statusBarTranslucent
       animationType="none"
       onRequestClose={dismissAnimated}
     >
       <GestureHandlerRootView className="flex-1">
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{
-            paddingHorizontal: 10,
-            paddingTop: Math.max(24, insets.top + 10),
-            paddingBottom: Math.max(12, insets.bottom + 8),
-          }}
-          className="flex-1 justify-end"
-        >
-          <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/60">
-            <Pressable className="flex-1" onPress={dismissAnimated} />
-          </Animated.View>
+        <HojaPresenceReset>
+          <HojaPortalProvider name={portalHost}>
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : "height"}
+              style={{
+                paddingHorizontal: 10,
+                paddingTop: Math.max(24, insets.top + 10),
+                paddingBottom: Math.max(12, insets.bottom + 8),
+              }}
+              className="flex-1 justify-end"
+            >
+              <Animated.View style={backdropStyle} className="absolute inset-0 bg-black/60">
+                <Pressable className="flex-1" onPress={dismissAnimated} />
+              </Animated.View>
 
-          <Animated.View
-            style={[
-              sheetStyle,
-              {
-                maxHeight: "90%",
-                shadowColor: "#000",
-                shadowOpacity: theme === "dark" ? 0.6 : 0.24,
-                shadowRadius: 26,
-                shadowOffset: { width: 0, height: 12 },
-                elevation: 18,
-              },
-            ]}
-            className="overflow-hidden rounded-[30px] border border-border bg-surface"
-          >
-            <GestureDetector gesture={panGesture}>
-              <View>
-                <View className="items-center pb-1.5 pt-3">
-                  <View className="h-1.5 w-11 rounded-full bg-default" />
-                </View>
-
-                {title || eyebrow ? (
-                  <View className="flex-row items-start justify-between gap-3 border-b border-border/80 px-4 pb-3 pt-1">
-                    <View className="min-w-0 flex-1">
-                      {eyebrow ? (
-                        <Text className="text-[10.5px] font-bold uppercase tracking-[0.85px] text-accent">
-                          {eyebrow}
-                        </Text>
-                      ) : null}
-                      {title ? (
-                        <Text
-                          className="text-[18.5px] font-bold tracking-tight text-foreground"
-                          numberOfLines={2}
-                        >
-                          {title}
-                        </Text>
-                      ) : null}
-                      {subtitle ? (
-                        <Text className="mt-0.5 text-[12px] leading-[17px] text-muted" numberOfLines={2}>
-                          {subtitle}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <CloseButton
-                      onPress={dismissAnimated}
-                      aria-label="Cerrar"
-                      className="rounded-full bg-surface-secondary"
-                    >
-                      <PortalIcon name="xmark" size={15} color={fg} />
-                    </CloseButton>
-                  </View>
-                ) : null}
-              </View>
-            </GestureDetector>
-
-            <ScrollShadow size={36} color={surfaceColor} className="shrink">
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ padding: 15, gap: 13 }}
+              <Animated.View
+                style={[
+                  sheetStyle,
+                  {
+                    maxHeight: "90%",
+                    shadowColor: "#000",
+                    shadowOpacity: theme === "dark" ? 0.6 : 0.24,
+                    shadowRadius: 26,
+                    shadowOffset: { width: 0, height: 12 },
+                    elevation: 18,
+                  },
+                ]}
+                className="overflow-hidden rounded-[30px] border border-border bg-surface"
               >
-                <Animated.View entering={FadeIn.duration(170)} className="gap-3.5">
-                  {children}
-                </Animated.View>
-              </ScrollView>
-            </ScrollShadow>
+                <GestureDetector gesture={panGesture}>
+                  <View>
+                    <View className="items-center pb-1.5 pt-3">
+                      <View className="h-1.5 w-11 rounded-full bg-default" />
+                    </View>
 
-            {footer ? (
-              <>
-                <Separator />
-                <View className="flex-row items-center justify-end gap-2 bg-surface-secondary/50 px-4 py-3">
-                  {footer}
-                </View>
-              </>
-            ) : null}
-          </Animated.View>
-        </KeyboardAvoidingView>
+                    {title || eyebrow ? (
+                      <View className="flex-row items-start justify-between gap-3 border-b border-border/80 px-4 pb-3 pt-1">
+                        <View className="min-w-0 flex-1">
+                          {eyebrow ? (
+                            <Text className="text-[10.5px] font-bold uppercase tracking-[0.85px] text-accent">
+                              {eyebrow}
+                            </Text>
+                          ) : null}
+                          {title ? (
+                            <Text
+                              className="text-[18.5px] font-bold tracking-tight text-foreground"
+                              numberOfLines={2}
+                            >
+                              {title}
+                            </Text>
+                          ) : null}
+                          {subtitle ? (
+                            <Text
+                              className="mt-0.5 text-[12px] leading-[17px] text-muted"
+                              numberOfLines={2}
+                            >
+                              {subtitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <CloseButton
+                          onPress={dismissAnimated}
+                          aria-label="Cerrar"
+                          className="rounded-full bg-surface-secondary"
+                        >
+                          <PortalIcon name="xmark" size={15} color={fg} />
+                        </CloseButton>
+                      </View>
+                    ) : null}
+                  </View>
+                </GestureDetector>
+
+                {scroll ? (
+                  <ScrollShadow size={36} color={surfaceColor} className="shrink">
+                    <ScrollView
+                      keyboardShouldPersistTaps="handled"
+                      showsVerticalScrollIndicator={false}
+                      contentContainerStyle={{ padding: 15, gap: 13 }}
+                    >
+                      {body}
+                    </ScrollView>
+                  </ScrollShadow>
+                ) : (
+                  <View style={{ padding: 15 }} className="shrink">
+                    {body}
+                  </View>
+                )}
+
+                {footer ? (
+                  <>
+                    <Separator />
+                    <View className="flex-row items-center justify-end gap-2 bg-surface-secondary/50 px-4 py-3">
+                      {footer}
+                    </View>
+                  </>
+                ) : null}
+              </Animated.View>
+            </KeyboardAvoidingView>
+          </HojaPortalProvider>
+        </HojaPresenceReset>
+        <PortalHost name={portalHost} />
       </GestureHandlerRootView>
     </Modal>
   );
@@ -2282,7 +2245,12 @@ export function BiometricLockScreen(): JSX.Element {
           className="w-full"
           onPress={() => void unlockWithBiometrics()}
         />
-        <PillButton label="Cambiar cuenta" variant="ghost" size="sm" onPress={() => void signOut()} />
+        <PillButton
+          label="Cambiar cuenta"
+          variant="ghost"
+          size="sm"
+          onPress={() => void signOut()}
+        />
       </Widget>
     </View>
   );
@@ -2419,7 +2387,10 @@ export function ChatMessage({
         {time && showAuthor ? <Text className="px-1 text-[10.5px] text-muted">{time}</Text> : null}
         <View
           style={{
-            backgroundColor: hexWithAlpha(accentColor || accent, status === "sending" ? 0.08 : 0.14),
+            backgroundColor: hexWithAlpha(
+              accentColor || accent,
+              status === "sending" ? 0.08 : 0.14
+            ),
             borderColor:
               status === "failed"
                 ? hexWithAlpha(danger, 0.55)
@@ -2696,10 +2667,7 @@ export function PortalSkeleton({ topPadding = 84 }: { topPadding?: number }): JS
             <SkeletonGroup.Item className="h-4 w-32 rounded-full" />
             <View className="flex-row flex-wrap gap-2">
               {[1, 2, 3, 4].map((k) => (
-                <View
-                  key={k}
-                  className="min-w-[46%] flex-1 gap-2 rounded-[18px] bg-surface p-3"
-                >
+                <View key={k} className="min-w-[46%] flex-1 gap-2 rounded-[18px] bg-surface p-3">
                   <SkeletonGroup.Item className="h-3 w-16 rounded-full" />
                   <SkeletonGroup.Item className="h-6 w-12 rounded-lg" />
                   <SkeletonGroup.Item className="h-2.5 w-24 rounded-full" />

@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
+import { HojaPresence } from "@/components/HojaPresence";
+import type { ActiveOverlay } from "@/lib/types";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
   ConfirmMeetingHoja,
@@ -2339,6 +2341,7 @@ function ChatHoja({
         )}
       </Hoja>
 
+      <HojaPresence presenceKey={pickerOpen ? "picker" : null}>
       {pickerOpen ? (
         <Hoja
           open
@@ -2380,6 +2383,7 @@ function ChatHoja({
           )}
         </Hoja>
       ) : null}
+      </HojaPresence>
     </>
   );
 }
@@ -3702,11 +3706,39 @@ function InformeHoja(): JSX.Element {
   );
 }
 
+/** Clave estable de un overlay: tipo + campos simples (+ id de los objetos). */
+function overlayKey(o: NonNullable<ActiveOverlay>): string {
+  const parts: string[] = [o.type];
+  for (const [k, v] of Object.entries(o)) {
+    if (k === "type" || v == null) continue;
+    if (typeof v === "object") {
+      const id = (v as { id?: unknown }).id;
+      if (id != null) parts.push(`${k}=${String(id)}`);
+    } else {
+      parts.push(`${k}=${String(v)}`);
+    }
+  }
+  return parts.join("|");
+}
+
+/**
+ * Anfitrión de las hojas del portal. Envuelve el enrutador en HojaPresence para
+ * que, al cerrarse un overlay desde el código, la hoja baje con su animación
+ * en lugar de desaparecer de golpe.
+ */
 export function PortalOverlays(): JSX.Element | null {
+  const { overlay } = usePortal();
+  return (
+    <HojaPresence presenceKey={overlay ? overlayKey(overlay) : null}>
+      {overlay ? <OverlayRouter overlay={overlay} /> : null}
+    </HojaPresence>
+  );
+}
+
+function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JSX.Element | null {
   const router = useRouter();
   const { theme } = useUniwind();
   const {
-    overlay,
     closeOverlay,
     openOverlay,
     data,
@@ -3725,8 +3757,6 @@ export function PortalOverlays(): JSX.Element | null {
   } = usePortal();
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
-
-  if (!overlay) return null;
 
   if (overlay.type === "pieza") return <PiezaHoja key={overlay.id} id={overlay.id} />;
   if (overlay.type === "enviar") return <EnviarHoja initialTaskId={overlay.taskId} />;

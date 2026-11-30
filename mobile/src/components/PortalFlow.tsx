@@ -1,0 +1,339 @@
+import { Popover, ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import type { JSX, ReactNode } from "react";
+import { useState } from "react";
+import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeOut,
+  SlideInLeft,
+  SlideInRight,
+} from "react-native-reanimated";
+
+import { useHojaPortalHost } from "@/components/HojaPresence";
+import { PortalIcon } from "@/components/PortalIcon";
+import type { PortalIconName } from "@/components/PortalIcon";
+import { Hoja, PillButton, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
+import { hapticTap } from "@/lib/portal-store";
+
+// ── Hoja por pasos (onboarding de creación) ──
+
+export type FlowStep = {
+  id: string;
+  /** Título corto del paso («Contacto y origen»). */
+  title: string;
+  icon?: PortalIconName;
+  /** Si es false, «Continuar» queda deshabilitado y se muestra `hint`. */
+  canContinue?: boolean;
+  hint?: string;
+  content: ReactNode;
+};
+
+const STEP_IN = 210;
+const easeOut = Easing.out(Easing.cubic);
+
+/**
+ * Cajón por pasos: cabecera con progreso segmentado y el nombre del paso,
+ * contenido que entra deslizándose en la dirección del avance (sin rebote) y
+ * pie fijo con Atrás / Continuar. En el último paso el pie lo pone quien lo
+ * usa (`finalAction`, p. ej. un SlideButton). Cada paso está pensado para
+ * caber sin desplazarse; si el teclado o una pantalla pequeña lo aprietan,
+ * su contenido se desplaza dentro del paso, con sombra de scroll.
+ */
+export function StepHoja({
+  open = true,
+  onClose,
+  eyebrow,
+  title,
+  steps,
+  index,
+  onIndexChange,
+  finalAction,
+}: {
+  open?: boolean;
+  onClose: () => void;
+  eyebrow?: string;
+  title: string;
+  steps: FlowStep[];
+  index: number;
+  onIndexChange: (next: number) => void;
+  finalAction: ReactNode;
+}): JSX.Element {
+  const surface = useThemeColor("surface");
+  const accent = useThemeColor("accent");
+  const border = useThemeColor("border");
+  const [dir, setDir] = useState<1 | -1>(1);
+  // La hoja no encoge al pasar a un paso más corto: así el pie y el progreso
+  // no saltan de sitio (tope: media pantalla, para no empujar el pie fuera).
+  const { height: winH } = useWindowDimensions();
+  const [minH, setMinH] = useState(0);
+  const i = Math.max(0, Math.min(steps.length - 1, index));
+  const step = steps[i];
+  const last = i === steps.length - 1;
+  const blocked = step.canContinue === false;
+
+  const go = (next: number) => {
+    void hapticTap();
+    setDir(next > i ? 1 : -1);
+    onIndexChange(next);
+  };
+
+  const entering = (dir === 1 ? SlideInRight : SlideInLeft).duration(STEP_IN).easing(easeOut);
+
+  return (
+    <Hoja
+      open={open}
+      onClose={onClose}
+      eyebrow={eyebrow}
+      title={title}
+      scroll={false}
+      footer={
+        <View className="w-full gap-2.5">
+          {last ? (
+            <View className="w-full">{finalAction}</View>
+          ) : (
+            <View className="w-full flex-row items-center gap-2">
+              {i > 0 ? (
+                <PillButton
+                  label="Atrás"
+                  icon="chevron-left"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => go(i - 1)}
+                />
+              ) : (
+                <PillButton label="Cancelar" variant="ghost" size="sm" onPress={onClose} />
+              )}
+              <View className="min-w-0 flex-1 items-end">
+                {blocked && step.hint ? (
+                  <Text numberOfLines={1} className="text-[11.5px] text-muted">
+                    {step.hint}
+                  </Text>
+                ) : null}
+              </View>
+              <PillButton
+                label="Continuar"
+                icon="chevron-right"
+                size="sm"
+                disabled={blocked}
+                onPress={() => go(i + 1)}
+              />
+            </View>
+          )}
+          {last && i > 0 ? (
+            <ScalePressable
+              onPress={() => go(i - 1)}
+              scaleTo={0.97}
+              className="flex-row items-center justify-center gap-1 py-0.5"
+            >
+              <PortalIcon name="chevron-left" size={12} color={accent} />
+              <Text className="text-[12px] font-semibold text-accent">
+                Volver a {steps[i - 1].title.toLowerCase()}
+              </Text>
+            </ScalePressable>
+          ) : null}
+        </View>
+      }
+    >
+      {/* Progreso: un segmento por paso; se tocan para volver a uno anterior. */}
+      <View className="gap-2">
+        <View className="flex-row gap-1.5">
+          {steps.map((s, k) => (
+            <ScalePressable
+              key={s.id}
+              disabled={k >= i}
+              onPress={() => go(k)}
+              scaleTo={0.98}
+              accessibilityLabel={`Paso ${k + 1}: ${s.title}`}
+              className="flex-1 py-1"
+            >
+              <View
+                style={{ backgroundColor: k <= i ? accent : border }}
+                className="h-[3.5px] rounded-full"
+              />
+            </ScalePressable>
+          ))}
+        </View>
+        <Animated.View
+          key={`h-${step.id}`}
+          entering={FadeIn.duration(160)}
+          className="flex-row items-center gap-2"
+        >
+          {step.icon ? (
+            <View
+              style={{ backgroundColor: hexWithAlpha(accent, 0.14) }}
+              className="h-7 w-7 items-center justify-center rounded-lg"
+            >
+              <PortalIcon name={step.icon} size={14} color={accent} />
+            </View>
+          ) : null}
+          <Text className="text-[11px] font-bold uppercase tracking-[0.8px] text-muted">
+            Paso {i + 1} de {steps.length}
+          </Text>
+          <Text
+            numberOfLines={1}
+            className="min-w-0 flex-1 text-[14px] font-semibold text-foreground"
+          >
+            {step.title}
+          </Text>
+        </Animated.View>
+      </View>
+
+      <View style={{ minHeight: Math.min(minH, winH * 0.5) }} className="shrink">
+        <ScrollShadow size={28} color={surface} className="shrink">
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: 13, paddingBottom: 2 }}
+            onContentSizeChange={(_w, h) => setMinH((m) => (h > m ? h : m))}
+          >
+            <Animated.View
+              key={step.id}
+              entering={entering}
+              exiting={FadeOut.duration(90)}
+              className="gap-3.5"
+            >
+              {step.content}
+            </Animated.View>
+          </ScrollView>
+        </ScrollShadow>
+      </View>
+    </Hoja>
+  );
+}
+
+// ── Toast con «Deshacer» ──
+
+/**
+ * Toast de HeroUI con acción «Deshacer». La acción se aplica al momento; si la
+ * persona pulsa Deshacer se revierte, y si el toast se va sin deshacer se
+ * llama `onCommit` (p. ej. para borrar de verdad el archivo de un recibo).
+ */
+export function useUndoToast(): (opts: {
+  label: string;
+  description?: string;
+  onUndo: () => void;
+  onCommit?: () => void;
+  undoneLabel?: string;
+  duration?: number;
+}) => void {
+  const { toast } = useToast();
+  return (opts) => {
+    let undone = false;
+    toast.show({
+      variant: "default",
+      label: opts.label,
+      description: opts.description,
+      actionLabel: "Deshacer",
+      duration: opts.duration ?? 5000,
+      onActionPress: ({ hide }) => {
+        if (undone) return;
+        undone = true;
+        void hapticTap();
+        opts.onUndo();
+        hide();
+        toast.show({
+          variant: "success",
+          label: opts.undoneLabel || "Se deshizo.",
+          duration: 1800,
+        });
+      },
+      onHide: () => {
+        if (!undone) opts.onCommit?.();
+      },
+    });
+  };
+}
+
+// ── Popover de elección (confirmaciones con opciones) ──
+
+export type Choice = {
+  id: string;
+  label: string;
+  description?: string;
+  icon: PortalIconName;
+  color?: string;
+};
+
+/**
+ * Popover anclado al borde superior de `children` (p. ej. el SlideButton recién
+ * completado) que ofrece opciones para terminar una acción. Controlado.
+ */
+export function ChoicePopover({
+  isOpen,
+  onOpenChange,
+  title,
+  description,
+  choices,
+  onChoose,
+  children,
+}: {
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: string;
+  choices: Choice[];
+  onChoose: (id: string) => void;
+  children: ReactNode;
+}): JSX.Element {
+  const host = useHojaPortalHost();
+  const muted = useThemeColor("muted");
+  const accent = useThemeColor("accent");
+  return (
+    <Popover isOpen={isOpen} onOpenChange={onOpenChange}>
+      <View>
+        {children}
+        <Popover.Trigger
+          isDisabled
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ position: "absolute", left: 0, right: 0, top: 0, height: 1 }}
+        />
+      </View>
+      <Popover.Portal hostName={host}>
+        <Popover.Overlay className="bg-black/25" />
+        <Popover.Content
+          presentation="popover"
+          placement="top"
+          align="center"
+          width="trigger"
+          className="gap-2 border border-border px-2.5 py-3"
+        >
+          <View className="gap-0.5 px-1.5 pb-1">
+            <Popover.Title className="text-[15px] font-bold">{title}</Popover.Title>
+            {description ? (
+              <Popover.Description className="text-[12px]">{description}</Popover.Description>
+            ) : null}
+          </View>
+          {choices.map((c) => (
+            <ScalePressable
+              key={c.id}
+              onPress={() => {
+                void hapticTap();
+                onChoose(c.id);
+              }}
+              scaleTo={0.98}
+              accessibilityLabel={c.label}
+              className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5"
+            >
+              <View
+                style={{ backgroundColor: hexWithAlpha(c.color || accent, 0.16) }}
+                className="h-9 w-9 items-center justify-center rounded-xl"
+              >
+                <PortalIcon name={c.icon} size={16} color={c.color || accent} />
+              </View>
+              <View className="min-w-0 flex-1">
+                <Text className="text-[13.5px] font-semibold text-foreground">{c.label}</Text>
+                {c.description ? (
+                  <Text className="text-[11.5px] leading-[15px] text-muted">{c.description}</Text>
+                ) : null}
+              </View>
+              <PortalIcon name="chevron-right" size={13} color={muted} />
+            </ScalePressable>
+          ))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover>
+  );
+}

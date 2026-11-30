@@ -10,7 +10,6 @@ import { Share, Text, View } from "react-native";
 import {
   ChipGroup,
   CollapsibleSection,
-  DateQuickPicker,
   DropdownSelect,
   EmptyCard,
   FieldBox,
@@ -26,6 +25,10 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
+import { ProgressButton } from "@/components/PortalActions";
+import { useUndoToast } from "@/components/PortalFlow";
+import { DateField } from "@/components/PortalPickers";
+import { HojaPresence } from "@/components/HojaPresence";
 import { addDaysIso, dueInfo, formatAgo, formatShortDate, todayIso } from "@/lib/format";
 import {
   DOC_TYPE_COLOR,
@@ -390,7 +393,7 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
             hint={`Saldo pendiente: ${ngMoney(t.due, cur)}`}
             error={payErr || undefined}
           />
-          <DateQuickPicker
+          <DateField
             label="Fecha del pago"
             value={payDate}
             onChange={setPayDate}
@@ -587,20 +590,19 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
               onPress={() => update({ ...doc, status: "sent" }, "Documento recuperado.")}
             />
           ) : doc.status !== "draft" && doc.type !== "receipt" ? (
-            <PillButton
-              label="Anular"
-              icon="circle-xmark"
-              size="sm"
-              variant="danger-soft"
-              onPress={() =>
-                confirmAction({
-                  title: `Anular ${DOC_WORD[doc.type]?.toLowerCase() || "documento"}`,
-                  message: "Deja de contar en tus informes. Puedes recuperarlo después.",
-                  confirmLabel: "Anular",
-                  onConfirm: () => update({ ...doc, status: "void" }, "Documento anulado."),
-                })
-              }
-            />
+            <View className="gap-1">
+              <ProgressButton
+                label={`Mantén para anular ${DOC_WORD[doc.type]?.toLowerCase() || "documento"}`}
+                completedLabel="Anulado"
+                icon="circle-xmark"
+                variant="danger"
+                holdDuration={1400}
+                onComplete={() => update({ ...doc, status: "void" }, "Documento anulado.")}
+              />
+              <Text className="px-1 text-[11px] text-muted">
+                Deja de contar en tus informes. Puedes recuperarlo después.
+              </Text>
+            </View>
           ) : null}
           {doc.status === "draft" ? (
             <PillButton
@@ -957,14 +959,14 @@ export function NewDocHoja({
           onChange={(v) => patch({ currency: String(v) })}
         />
         {type === "invoice" ? (
-          <DateQuickPicker
+          <DateField
             label="Vence"
             value={doc.dueDate || ""}
             onChange={(iso) => patch({ dueDate: iso })}
             presets={datePresets().slice(2)}
           />
         ) : (
-          <DateQuickPicker
+          <DateField
             label="Válida hasta"
             value={doc.validUntil || ""}
             onChange={(iso) => patch({ validUntil: iso })}
@@ -1011,6 +1013,7 @@ export function ExpenseHoja({
   pending?: boolean;
 }): JSX.Element {
   const { data, put, remove, deleteFile, uploadFile, pendingPhoto, takePendingPhoto } = useNegocio();
+  const undo = useUndoToast();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -1200,17 +1203,21 @@ export function ExpenseHoja({
               icon="trash-bin"
               size="sm"
               variant="danger-soft"
-              onPress={() =>
-                confirmAction({
-                  title: "Eliminar gasto",
-                  message: `¿Eliminar «${existing.title}»?${existing.receipt ? " Su recibo también se borra." : ""}`,
-                  onConfirm: () => {
-                    if (existing.receipt?.id) deleteFile(existing.receipt.id);
-                    remove("expenses", existing.id);
-                    ui.close();
+              accessibilityLabel="Eliminar gasto"
+              onPress={() => {
+                const snapshot = existing;
+                remove("expenses", snapshot.id);
+                ui.close();
+                undo({
+                  label: `Gasto «${snapshot.title}» eliminado`,
+                  description: snapshot.receipt ? "Su recibo se borra al cerrarse este aviso." : undefined,
+                  undoneLabel: "Gasto recuperado.",
+                  onUndo: () => put("expenses", snapshot),
+                  onCommit: () => {
+                    if (snapshot.receipt?.id) deleteFile(snapshot.receipt.id);
                   },
-                })
-              }
+                });
+              }}
             />
           ) : null}
           <View className="flex-1" />
@@ -1309,7 +1316,7 @@ export function ExpenseHoja({
             />
           </View>
         ) : null}
-        <DateQuickPicker
+        <DateField
           label="Fecha"
           value={x.date}
           onChange={(iso) => setX({ ...x, date: iso })}
@@ -1591,7 +1598,7 @@ export function TaskHoja({
         />
       ) : null}
 
-      <DateQuickPicker
+      <DateField
         label="Fecha límite"
         value={t.dueDate || ""}
         onChange={(iso) => change({ ...t, dueDate: iso })}
@@ -1885,13 +1892,13 @@ export function ProjectHoja({ id, customerId = "" }: { id?: string | null; custo
           />
         </View>
       </View>
-      <DateQuickPicker
+      <DateField
         label="Empieza"
         value={form.startDate}
         onChange={(iso) => setForm({ ...form, startDate: iso })}
         presets={datePresets().slice(0, 1)}
       />
-      <DateQuickPicker
+      <DateField
         label="Entrega"
         value={form.dueDate}
         onChange={(iso) => setForm({ ...form, dueDate: iso })}
@@ -2117,6 +2124,7 @@ export function TimeEntryHoja({
   taskId?: string;
 }): JSX.Element {
   const { data, put, remove } = useNegocio();
+  const undo = useUndoToast();
   const ui = useNgUi();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
@@ -2195,16 +2203,17 @@ export function TimeEntryHoja({
               icon="trash-bin"
               size="sm"
               variant="danger-soft"
-              onPress={() =>
-                confirmAction({
-                  title: "Eliminar registro",
-                  message: `¿Eliminar ${durationText(Number(existing.minutes) || 0)} del ${formatShortDate(existing.date)}?`,
-                  onConfirm: () => {
-                    remove("time", existing.id);
-                    ui.close();
-                  },
-                })
-              }
+              accessibilityLabel="Eliminar registro"
+              onPress={() => {
+                const snapshot = existing;
+                remove("time", snapshot.id);
+                ui.close();
+                undo({
+                  label: `${durationText(Number(snapshot.minutes) || 0)} del ${formatShortDate(snapshot.date)} eliminadas`,
+                  undoneLabel: "Registro recuperado.",
+                  onUndo: () => put("time", snapshot),
+                });
+              }}
             />
           ) : null}
           <View className="flex-1" />
@@ -2292,7 +2301,7 @@ export function TimeEntryHoja({
               </ScalePressable>
             ))}
           </View>
-          <DateQuickPicker
+          <DateField
             label="Fecha"
             value={e.date}
             onChange={(iso) => setE({ ...e, date: iso })}
@@ -2320,7 +2329,14 @@ export function TimeEntryHoja({
 // ── Enrutador de hojas ──
 
 export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Element | null {
-  if (!sheet) return null;
+  return (
+    <HojaPresence presenceKey={sheet ? JSON.stringify(sheet) : null}>
+      {sheet ? <SheetRouter sheet={sheet} /> : null}
+    </HojaPresence>
+  );
+}
+
+function SheetRouter({ sheet }: { sheet: NgSheet }): JSX.Element | null {
   switch (sheet.kind) {
     case "doc":
       return <DocHoja key={`doc-${sheet.id}`} id={sheet.id} />;

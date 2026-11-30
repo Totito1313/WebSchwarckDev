@@ -6,6 +6,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert as HeroAlert, ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { ComponentRef, JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,6 +19,7 @@ import {
   ResumenSection,
   TrabajoSection,
 } from "@/components/negocio/NegocioSections";
+import { HojaPresence } from "@/components/HojaPresence";
 import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { PaginasSection } from "@/components/negocio/NegocioPages";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
@@ -285,6 +287,7 @@ export default function NegocioScreen(): JSX.Element {
 
         <NegocioSheetHost sheet={sheet} />
 
+        <HojaPresence presenceKey={menuOpen ? "menu" : null}>
         {menuOpen ? (
           <Hoja open onClose={() => setMenuOpen(false)} eyebrow="Negocio" title="Opciones" subtitle={source === "live" ? "Conectado a schwarckdev.com" : source === "demo" ? "Viendo datos de ejemplo" : "Sin conectar"}>
             <NgList>
@@ -346,6 +349,7 @@ export default function NegocioScreen(): JSX.Element {
             </NgList>
           </Hoja>
         ) : null}
+        </HojaPresence>
       </View>
     </NgUiProvider>
   );

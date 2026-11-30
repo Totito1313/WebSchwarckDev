@@ -4,6 +4,7 @@
 import { Separator, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
+
 import { Text, View } from "react-native";
 
 import {
@@ -17,6 +18,7 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
+import { HojaPresence } from "@/components/HojaPresence";
 import { docTotals, ngMoney } from "@/lib/negocio-calc";
 import {
   ITEM_FIELDS,
@@ -467,6 +469,7 @@ export function ProposalHoja({ id }: { id: string }): JSX.Element {
         ) : null}
       </Hoja>
 
+      <HojaPresence presenceKey={templatesOpen ? "templates" : null}>
       {templatesOpen ? (
         <Hoja open onClose={() => setTemplatesOpen(false)} eyebrow="Plantillas" title="Empezar desde una plantilla" subtitle="Las mismas que en el panel web">
           <NgList>
@@ -476,6 +479,7 @@ export function ProposalHoja({ id }: { id: string }): JSX.Element {
           </NgList>
         </Hoja>
       ) : null}
+      </HojaPresence>
     </>
   );
 }

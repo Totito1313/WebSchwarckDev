@@ -27,6 +27,7 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
+import { useUndoToast } from "@/components/PortalFlow";
 import type { IoniconName } from "@/components/PortalUI";
 import { formatShortDate, todayIso } from "@/lib/format";
 import {
@@ -486,6 +487,7 @@ export function CustomerFormHoja({ id }: { id?: string | null }): JSX.Element {
 
 export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
   const { data, put, remove } = useNegocio();
+  const undo = useUndoToast();
   const ui = useNgUi();
   const { toast } = useToast();
   const existing = id ? data?.catalog.find((x) => x.id === id) || null : null;
@@ -530,16 +532,17 @@ export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
               size="sm"
               variant="danger-soft"
               accessibilityLabel="Eliminar servicio"
-              onPress={() =>
-                confirmAction({
-                  title: "Eliminar servicio",
-                  message: `¿Quitar «${existing.name}» del catálogo? Las facturas que ya lo usan no cambian.`,
-                  onConfirm: () => {
-                    remove("catalog", existing.id);
-                    ui.close();
-                  },
-                })
-              }
+              onPress={() => {
+                const snapshot = existing;
+                remove("catalog", snapshot.id);
+                ui.close();
+                undo({
+                  label: `«${snapshot.name}» quitado del catálogo`,
+                  description: "Las facturas que ya lo usan no cambian.",
+                  undoneLabel: "Servicio recuperado.",
+                  onUndo: () => put("catalog", snapshot),
+                });
+              }}
             />
           ) : null}
           <View className="flex-1" />

@@ -4,7 +4,6 @@ import {
   ListGroup,
   ScrollShadow,
   Separator,
-  Switch as HeroSwitch,
   useThemeColor,
 } from "heroui-native";
 import type { ComponentRef, JSX, RefObject } from "react";
@@ -26,6 +25,7 @@ import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
 import {
   PortalLogo,
+  PortalSwitch,
   ScalePressable,
   TIMING_SHEET,
   TIMING_SMOOTH,
@@ -588,12 +588,11 @@ function LinearCommandPanel({
                       </ListGroup.ItemTitle>
                     </ListGroup.ItemContent>
                     <ListGroup.ItemSuffix>
-                      <HeroSwitch
+                      <PortalSwitch
                         isSelected={theme === "dark"}
-                        onSelectedChange={(next) => {
-                          void hapticTap();
-                          void setThemePref(next ? "dark" : "light");
-                        }}
+                        onSelectedChange={(next) => void setThemePref(next ? "dark" : "light")}
+                        icons={{ on: "moon", off: "sun", offColor: "#f59e0b" }}
+                        accessibilityLabel="Tema oscuro"
                       />
                     </ListGroup.ItemSuffix>
                   </ListGroup.Item>
@@ -615,12 +614,10 @@ function LinearCommandPanel({
                       </ListGroup.ItemTitle>
                     </ListGroup.ItemContent>
                     <ListGroup.ItemSuffix>
-                      <HeroSwitch
+                      <PortalSwitch
                         isSelected={dockShowLabels}
-                        onSelectedChange={(next) => {
-                          void hapticTap();
-                          void setDockShowLabels(next);
-                        }}
+                        onSelectedChange={(next) => void setDockShowLabels(next)}
+                        accessibilityLabel="Etiquetas en barra"
                       />
                     </ListGroup.ItemSuffix>
                   </ListGroup.Item>
