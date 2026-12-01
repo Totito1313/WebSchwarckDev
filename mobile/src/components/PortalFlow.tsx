@@ -1,4 +1,4 @@
-import { Popover, ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { Popover, ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
@@ -10,6 +10,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { useHojaBackGuard, useHojaPortalHost } from "@/components/HojaPresence";
+import { useToast } from "@/components/PortalToast";
 import { ProgressButton, SlideButton } from "@/components/PortalActions";
 import type { ActionVariant } from "@/components/PortalActions";
 import { PortalIcon } from "@/components/PortalIcon";

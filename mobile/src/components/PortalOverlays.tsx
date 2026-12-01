@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
-import { Chip, ListGroup, Separator, useThemeColor, useToast } from "heroui-native";
+import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Share, Text, View } from "react-native";
@@ -74,6 +74,7 @@ import {
 import { markThreadRead, unreadByThread, useChatRead } from "@/lib/chat-read";
 import { ngUid } from "@/lib/negocio-calc";
 import { usePortal } from "@/lib/portal-store";
+import { useToast } from "@/components/PortalToast";
 
 function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const {

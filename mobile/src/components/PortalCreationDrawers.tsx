@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Linking, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
@@ -59,6 +59,7 @@ import type {
   PortalTask,
   PortalWork,
 } from "@/lib/types";
+import { useToast } from "@/components/PortalToast";
 
 const MEET_LINK_STORAGE_KEY = "schwarck_portal_last_meet_link_v1";
 const TEMPLATES_STORAGE_KEY = "schwarck_portal_templates_v1";

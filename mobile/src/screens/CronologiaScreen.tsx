@@ -1,4 +1,4 @@
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -29,6 +29,7 @@ import type {
   PortalSubmission,
   PortalWork,
 } from "@/lib/types";
+import { useToast } from "@/components/PortalToast";
 
 const FILTERS = [
   { id: "todo", label: "Todo" },

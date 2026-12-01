@@ -5,7 +5,7 @@
 // guardar y enviar (en su app con aviso, por WhatsApp con el enlace, o el PDF).
 // Si se cierra a medias con algo escrito, queda como borrador (con «Deshacer»).
 
-import { SearchField, Spinner, useThemeColor, useToast } from "heroui-native";
+import { SearchField, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import { Share, Text, View, useWindowDimensions } from "react-native";
@@ -66,6 +66,7 @@ import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
 import { useNgUi } from "./NegocioKit";
 import { ProposalBlocksEditor } from "./NegocioProposal";
 import { SheetPreview, SheetPreviewModal } from "./SheetPreview";
+import { useToast } from "@/components/PortalToast";
 
 type DocKind = "invoice" | "quote" | "proposal";
 

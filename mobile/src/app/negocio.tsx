@@ -3,12 +3,11 @@
 
 import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Alert as HeroAlert, ScrollShadow, useThemeColor, useToast } from "heroui-native";
-import type { ComponentRef, JSX } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert as HeroAlert, ScrollShadow, useThemeColor } from "heroui-native";
+import type { JSX } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { RefreshControl, ScrollView, Text, View } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -39,24 +38,26 @@ import {
   PortalIcon,
   PortalSkeleton,
   ScalePressable,
-  Segment,
   Widget,
   confirmAction,
 } from "@/components/PortalUI";
+import type { PortalIconName } from "@/components/PortalIcon";
+import { SwipeableTabs } from "@/components/SwipeableTabs";
 import { findTaskByKey, runningEntry } from "@/lib/negocio-calc";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type { NgSection } from "@/lib/negocio-types";
 import { hapticTap, usePortal } from "@/lib/portal-store";
+import { useToast } from "@/components/PortalToast";
 
-const SECTIONS: { id: NgSection; label: string }[] = [
-  { id: "resumen", label: "Resumen" },
-  { id: "documentos", label: "Documentos" },
-  { id: "clientes", label: "Clientes" },
-  { id: "gastos", label: "Gastos" },
-  { id: "trabajo", label: "Trabajo" },
-  { id: "horas", label: "Horas" },
-  { id: "paginas", label: "Páginas" },
-  { id: "actividad", label: "Actividad" },
+const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
+  { id: "resumen", label: "Resumen", icon: "chart-column" },
+  { id: "documentos", label: "Documentos", icon: "file-text" },
+  { id: "clientes", label: "Clientes", icon: "persons" },
+  { id: "gastos", label: "Gastos", icon: "receipt" },
+  { id: "trabajo", label: "Trabajo", icon: "list-check" },
+  { id: "horas", label: "Horas", icon: "stopwatch" },
+  { id: "paginas", label: "Páginas", icon: "layout-cells-large" },
+  { id: "actividad", label: "Actividad", icon: "list-timeline" },
 ];
 
 const isSection = (v?: string): v is NgSection => SECTIONS.some((s) => s.id === v);
@@ -90,7 +91,6 @@ export default function NegocioScreen(): JSX.Element {
   const [sheet, setSheet] = useState<NgSheet | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [handledParams, setHandledParams] = useState(false);
 
   const ui = useMemo(
@@ -100,7 +100,6 @@ export default function NegocioScreen(): JSX.Element {
       goSection: (next: NgSection) => {
         void hapticTap();
         setSection(next);
-        scrollRef.current?.scrollTo({ y: 0, animated: true });
       },
     }),
     [],
@@ -157,9 +156,59 @@ export default function NegocioScreen(): JSX.Element {
   const running = runningEntry(data);
   const businessName = data?.settings.name || "Schwarck Developer";
 
-  let body: JSX.Element;
+  const refreshControl =
+    source === "live" ? (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={() => void onRefresh()}
+        tintColor={accent}
+        colors={[accent]}
+      />
+    ) : undefined;
+
+  const header = (
+    <View style={{ paddingTop: insets.top + 10 }} className="gap-2 px-3.5 pb-1">
+      <View className="flex-row items-center gap-3">
+        <ScalePressable
+          onPress={goBack}
+          scaleTo={0.92}
+          accessibilityLabel="Volver"
+          className="h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-secondary"
+        >
+          <PortalIcon name="chevron-left" size={17} color={fg} />
+        </ScalePressable>
+        <View className="min-w-0 flex-1">
+          <Text className="text-[11px] font-semibold uppercase tracking-[0.8px] text-muted" numberOfLines={1}>
+            {businessName}
+          </Text>
+          <Text className="text-[26px] font-bold leading-[30px] tracking-tight text-foreground">Negocio</Text>
+        </View>
+        {available ? (
+          <ScalePressable
+            onPress={() => {
+              void hapticTap();
+              setMenuOpen(true);
+            }}
+            scaleTo={0.92}
+            accessibilityLabel="Opciones de Negocio"
+            className="h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-secondary"
+          >
+            <PortalIcon name="ellipsis" size={17} color={fg} />
+          </ScalePressable>
+        ) : null}
+      </View>
+      {available ? (
+        <View className="flex-row items-center gap-2">
+          <NgSyncChip />
+        </View>
+      ) : null}
+    </View>
+  );
+
+  // Sin datos (sin acceso, sin conectar, cargando o con error): una sola pantalla.
+  let fallback: JSX.Element | null = null;
   if (!available) {
-    body = (
+    fallback = (
       <Widget>
         <EmptyCard
           icon="lock"
@@ -169,9 +218,9 @@ export default function NegocioScreen(): JSX.Element {
       </Widget>
     );
   } else if (source === "none" || (needsLogin && !data)) {
-    body = <NgConnectPanel />;
+    fallback = <NgConnectPanel />;
   } else if (!data) {
-    body = loading ? (
+    fallback = loading ? (
       <View className="-mx-3.5 h-[520px]">
         <PortalSkeleton topPadding={0} />
       </View>
@@ -185,105 +234,86 @@ export default function NegocioScreen(): JSX.Element {
         />
       </Widget>
     );
-  } else {
-    body = (
-      <View className="gap-4">
-        <NgPendingPhotoBanner onUse={() => setSheet({ kind: "expense", pending: true })} />
-        {needsLogin ? <NgConnectPanel /> : null}
-        {error ? (
-          <HeroAlert status="danger" className="rounded-2xl">
-            <HeroAlert.Indicator>
-              <PortalIcon name="triangle-exclamation" size={16} color="#ff3b30" />
-            </HeroAlert.Indicator>
-            <HeroAlert.Content>
-              <HeroAlert.Title className="text-[12.5px]">El panel no aceptó un cambio</HeroAlert.Title>
-              <HeroAlert.Description className="text-[11.5px]">{error}</HeroAlert.Description>
-            </HeroAlert.Content>
-          </HeroAlert>
-        ) : null}
-        <Segment
-          scrollable
-          items={SECTIONS.map((s) => ({
-            id: s.id,
-            label: s.id === "horas" && running ? "Horas ●" : s.label,
-          }))}
-          value={section}
-          onChange={(v) => {
-            setSection(v as NgSection);
-            scrollRef.current?.scrollTo({ y: 0, animated: false });
-          }}
-        />
-        <Animated.View key={section} entering={FadeIn.duration(170)}>
-          {section === "resumen" ? <ResumenSection data={data} /> : null}
-          {section === "documentos" ? <DocumentosSection data={data} /> : null}
-          {section === "clientes" ? <ClientesSection data={data} /> : null}
-          {section === "gastos" ? <GastosSection data={data} /> : null}
-          {section === "trabajo" ? <TrabajoSection data={data} /> : null}
-          {section === "horas" ? <HorasSection data={data} /> : null}
-          {section === "paginas" ? <PaginasSection data={data} /> : null}
-          {section === "actividad" ? <ActividadSection data={data} /> : null}
-        </Animated.View>
-      </View>
-    );
   }
+
+  /** Cada sección se desplaza por su cuenta (y se tira hacia abajo para sincronizar). */
+  const page = (node: JSX.Element) => (
+    <ScrollShadow size={30} color={background} className="flex-1">
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+        contentContainerStyle={{
+          paddingTop: 14,
+          paddingBottom: insets.bottom + 48,
+          paddingHorizontal: 14,
+          gap: 16,
+        }}
+      >
+        {node}
+      </ScrollView>
+    </ScrollShadow>
+  );
+
+  const sectionNode = (id: NgSection): JSX.Element | null => {
+    if (!data) return null;
+    if (id === "resumen") return <ResumenSection data={data} />;
+    if (id === "documentos") return <DocumentosSection data={data} />;
+    if (id === "clientes") return <ClientesSection data={data} />;
+    if (id === "gastos") return <GastosSection data={data} />;
+    if (id === "trabajo") return <TrabajoSection data={data} />;
+    if (id === "horas") return <HorasSection data={data} />;
+    if (id === "paginas") return <PaginasSection data={data} />;
+    return <ActividadSection data={data} />;
+  };
 
   return (
     <NgUiProvider value={ui}>
       <View className="flex-1 bg-background">
-        <ScrollShadow size={34} color={background} className="flex-1">
-          <ScrollView
-            ref={scrollRef}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-              source === "live" ? (
-                <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={accent} colors={[accent]} />
-              ) : undefined
+        {fallback ? (
+          <ScrollShadow size={34} color={background} className="flex-1">
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              refreshControl={refreshControl}
+              contentContainerStyle={{ paddingBottom: insets.bottom + 48, gap: 16 }}
+            >
+              {header}
+              <View className="px-3.5">{fallback}</View>
+            </ScrollView>
+          </ScrollShadow>
+        ) : (
+          <SwipeableTabs
+            value={section}
+            onValueChange={(v) => setSection(v as NgSection)}
+            header={
+              <View className="pb-2">
+                {header}
+                <View className="gap-3 px-3.5 pt-1">
+                  <NgPendingPhotoBanner onUse={() => setSheet({ kind: "expense", pending: true })} />
+                  {needsLogin ? <NgConnectPanel /> : null}
+                  {error ? (
+                    <HeroAlert status="danger" className="rounded-2xl">
+                      <HeroAlert.Indicator>
+                        <PortalIcon name="triangle-exclamation" size={16} color="#ff3b30" />
+                      </HeroAlert.Indicator>
+                      <HeroAlert.Content>
+                        <HeroAlert.Title className="text-[12.5px]">El panel no aceptó un cambio</HeroAlert.Title>
+                        <HeroAlert.Description className="text-[11.5px]">{error}</HeroAlert.Description>
+                      </HeroAlert.Content>
+                    </HeroAlert>
+                  ) : null}
+                </View>
+              </View>
             }
-            contentContainerStyle={{
-              paddingTop: insets.top + 10,
-              paddingBottom: insets.bottom + 48,
-              paddingHorizontal: 14,
-              gap: 16,
-            }}
-          >
-            <View className="flex-row items-center gap-3">
-              <ScalePressable
-                onPress={goBack}
-                scaleTo={0.92}
-                accessibilityLabel="Volver"
-                className="h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-secondary"
-              >
-                <PortalIcon name="chevron-left" size={17} color={fg} />
-              </ScalePressable>
-              <View className="min-w-0 flex-1">
-                <Text className="text-[11px] font-semibold uppercase tracking-[0.8px] text-muted" numberOfLines={1}>
-                  {businessName}
-                </Text>
-                <Text className="text-[26px] font-bold leading-[30px] tracking-tight text-foreground">Negocio</Text>
-              </View>
-              {available ? (
-                <ScalePressable
-                  onPress={() => {
-                    void hapticTap();
-                    setMenuOpen(true);
-                  }}
-                  scaleTo={0.92}
-                  accessibilityLabel="Opciones de Negocio"
-                  className="h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-secondary"
-                >
-                  <PortalIcon name="ellipsis" size={17} color={fg} />
-                </ScalePressable>
-              ) : null}
-            </View>
-            {available ? (
-              <View className="-mt-2 flex-row items-center gap-2">
-                <NgSyncChip />
-              </View>
-            ) : null}
-            {body}
-          </ScrollView>
-        </ScrollShadow>
+            tabs={SECTIONS.map((s) => ({
+              value: s.id,
+              label: s.id === "horas" && running ? "Horas ●" : s.label,
+              icon: s.icon,
+              content: page(sectionNode(s.id) ?? <View />),
+            }))}
+          />
+        )}
 
         <NegocioSheetHost sheet={sheet} />
 

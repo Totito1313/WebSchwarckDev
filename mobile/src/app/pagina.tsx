@@ -4,7 +4,7 @@
 
 import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ScrollShadow, Separator, Spinner, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -56,6 +56,7 @@ import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type { NgPage } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
+import { useToast } from "@/components/PortalToast";
 
 const PAGE_BYTES = 140_000;
 

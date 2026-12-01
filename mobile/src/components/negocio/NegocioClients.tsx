@@ -4,7 +4,7 @@
 
 import * as WebBrowser from "expo-web-browser";
 import { useRouter } from "expo-router";
-import { Avatar, useThemeColor, useToast } from "heroui-native";
+import { Avatar, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { Linking, Text, View } from "react-native";
@@ -58,6 +58,7 @@ import type { NgCatalogItem, NgCustomer, NgData } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { LAYOUT, NgList, NgRow, useNgUi } from "./NegocioKit";
+import { useToast } from "@/components/PortalToast";
 
 function CustomerAvatar({ name, size = 36 }: { name: string; size?: number }): JSX.Element {
   return (

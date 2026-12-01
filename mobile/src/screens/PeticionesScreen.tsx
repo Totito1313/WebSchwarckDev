@@ -1,4 +1,4 @@
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
@@ -25,6 +25,7 @@ import {
 import { addDaysIso, dueInfo, foldText, formatAgo, hostOf, todayIso } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalTask } from "@/lib/types";
+import { useToast } from "@/components/PortalToast";
 
 const PRIO_LEVEL: Record<string, number> = { low: 0, normal: 1, high: 2 };
 const PRIO_LABELS = ["Todas", "Normal o más", "Solo urgentes"];

@@ -7,6 +7,7 @@ import { Image, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useUniwind } from "uniwind";
 
+import { RootToastBridge } from "@/components/PortalToast";
 import { BiometricLockScreen } from "@/components/PortalUI";
 import { NegocioProvider } from "@/lib/negocio-store";
 import { PortalProvider, usePortal } from "@/lib/portal-store";
@@ -104,6 +105,7 @@ export default function RootLayout(): JSX.Element {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <HeroUINativeProvider>
+        <RootToastBridge />
         <PortalProvider>
           <NegocioProvider>
             <AppShell />

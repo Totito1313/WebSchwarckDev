@@ -63,6 +63,7 @@ import {
 } from "@/components/HojaPresence";
 import type { HojaBackRegistry } from "@/components/HojaPresence";
 import { useScreenEmbedded } from "@/components/ScreenEmbed";
+import { SheetToastHost } from "@/components/PortalToast";
 import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
 import { contrastText, formatCompact } from "@/lib/format";
@@ -2134,6 +2135,7 @@ export function Hoja({
         <HojaPresenceReset>
           <HojaPortalProvider name={portalHost}>
             <HojaBackProvider registry={backRegistry}>
+            <SheetToastHost open={wantOpen}>
             <KeyboardAvoidingView
               behavior={Platform.OS === "ios" ? "padding" : "height"}
               style={{
@@ -2230,6 +2232,7 @@ export function Hoja({
                 ) : null}
               </Animated.View>
             </KeyboardAvoidingView>
+            </SheetToastHost>
             </HojaBackProvider>
           </HojaPortalProvider>
         </HojaPresenceReset>

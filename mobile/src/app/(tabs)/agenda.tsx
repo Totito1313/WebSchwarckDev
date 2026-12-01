@@ -1,4 +1,3 @@
-import { useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { View } from "react-native";
@@ -15,6 +14,7 @@ import { CHANNEL_META } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalDataset } from "@/lib/types";
 import CronologiaScreen from "@/screens/CronologiaScreen";
+import { useToast } from "@/components/PortalToast";
 
 type Kind = "content" | "meeting" | "post" | "task" | "work";
 

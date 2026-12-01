@@ -1,4 +1,4 @@
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
 import { RefreshControl, ScrollView, Share, Text, View } from "react-native";
@@ -31,6 +31,7 @@ import {
   hostOf,
 } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
+import { useToast } from "@/components/PortalToast";
 
 function resourceIcon(kind?: string): IoniconName {
   if (kind === "video") return "play-circle-outline";

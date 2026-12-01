@@ -1,7 +1,7 @@
 // Hojas de Negocio: ver y cobrar documentos, crear facturas y cotizaciones,
 // registrar gastos, editar tareas y proyectos y anotar horas.
 
-import { Separator, useThemeColor, useToast } from "heroui-native";
+import { Separator, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
@@ -96,6 +96,7 @@ import { DocWizardHoja } from "./NegocioWizard";
 import { SheetPreviewModal } from "./SheetPreview";
 import { NgPanelImage } from "./NegocioRich";
 import type { NgSheet } from "./NegocioKit";
+import { useToast } from "@/components/PortalToast";
 
 function datePresets(today = todayIso()): { label: string; iso: string }[] {
   return [

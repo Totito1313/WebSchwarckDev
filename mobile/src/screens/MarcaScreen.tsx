@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { Image, Linking, ScrollView, Share, Text, View } from "react-native";
 
@@ -19,6 +19,7 @@ import { contrastText } from "@/lib/format";
 import { useStorageUrl } from "@/lib/portal-media";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalResource } from "@/lib/types";
+import { useToast } from "@/components/PortalToast";
 
 // Las mismas opciones que la identidad del portal en el panel (src/portal/brand.js).
 const BRAND_DEFAULTS = {

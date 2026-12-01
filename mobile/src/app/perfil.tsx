@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { Linking, ScrollView, Text, View } from "react-native";
@@ -24,6 +24,7 @@ import type { IoniconName } from "@/components/PortalUI";
 import { formatDateTime } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
 import type { ThemePref } from "@/lib/types";
+import { useToast } from "@/components/PortalToast";
 
 const THEME_OPTIONS: { id: ThemePref; label: string; sub: string; icon: IoniconName }[] = [
   { id: "system", label: "Sistema", sub: "Automático", icon: "phone-portrait-outline" },

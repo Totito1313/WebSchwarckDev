@@ -1,7 +1,7 @@
 // Propuestas por bloques: vista previa en la hoja del documento, editor con
 // plantillas y biblioteca, y selector de plantilla al crear una propuesta.
 
-import { Separator, useThemeColor, useToast } from "heroui-native";
+import { Separator, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 
@@ -38,6 +38,7 @@ import { hapticSuccess } from "@/lib/portal-store";
 
 import { NgList, NgRow, useNgUi } from "./NegocioKit";
 import { NgPanelImage } from "./NegocioRich";
+import { useToast } from "@/components/PortalToast";
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
