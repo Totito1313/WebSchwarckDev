@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from "react";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /**
  * Presencia de las hojas (cajones) para que también se animen al cerrarse
@@ -42,6 +42,39 @@ export function HojaPortalProvider({
 /** Host de portal de la hoja más cercana (undefined fuera de una hoja). */
 export function useHojaPortalHost(): string | undefined {
   return useContext(HojaPortalContext);
+}
+
+/**
+ * Atrás (Android) dentro de una hoja: la hoja es un Modal y el botón le llega
+ * a ella, que se cerraría entera con lo escrito. Lo que se abre encima dentro
+ * de la hoja (popovers, calendarios) se registra aquí mientras está abierto, y
+ * atrás cierra primero lo último que se abrió.
+ */
+export type HojaBackRegistry = { push: (onBack: () => void) => () => void };
+
+const HojaBackContext = createContext<HojaBackRegistry | null>(null);
+
+export function HojaBackProvider({
+  registry,
+  children,
+}: {
+  registry: HojaBackRegistry;
+  children: ReactNode;
+}): JSX.Element {
+  return <HojaBackContext.Provider value={registry}>{children}</HojaBackContext.Provider>;
+}
+
+/** Mientras `active`, atrás llama a `onBack` en vez de cerrar la hoja. */
+export function useHojaBackGuard(active: boolean, onBack: () => void): void {
+  const registry = useContext(HojaBackContext);
+  const latest = useRef(onBack);
+  useEffect(() => {
+    latest.current = onBack;
+  });
+  useEffect(() => {
+    if (!active || !registry) return;
+    return registry.push(() => latest.current());
+  }, [active, registry]);
 }
 
 /** Reinicia la presencia para lo que se pinta dentro de una hoja (hojas anidadas). */

@@ -5,7 +5,7 @@ import { Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { FadeIn, runOnJS } from "react-native-reanimated";
 
-import { useHojaPortalHost } from "@/components/HojaPresence";
+import { useHojaBackGuard, useHojaPortalHost } from "@/components/HojaPresence";
 import { PortalIcon } from "@/components/PortalIcon";
 import {
   HorizontalScrollShadow,
@@ -377,20 +377,20 @@ export function DateField({
     if (isIso(iso)) setViewYm(iso.slice(0, 7));
   };
 
+  const changeOpen = (next: boolean) => {
+    if (next) {
+      void hapticTap();
+      setViewYm((isIso(value) ? value : today).slice(0, 7));
+    }
+    setOpen(next);
+  };
+  useHojaBackGuard(open, () => changeOpen(false));
+
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="shrink text-[12px] font-semibold text-foreground">{label}</Text>
-        <Popover
-          isOpen={open}
-          onOpenChange={(next) => {
-            if (next) {
-              void hapticTap();
-              setViewYm((isIso(value) ? value : today).slice(0, 7));
-            }
-            setOpen(next);
-          }}
-        >
+        <Popover isOpen={open} onOpenChange={changeOpen}>
           <Popover.Trigger
             accessibilityLabel={`${label}: ${value ? formatFullDay(value) : "sin fecha"}`}
           >
@@ -533,24 +533,24 @@ export function DateRangeField({
     setTimeout(() => setOpen(false), 160);
   };
 
+  const changeOpen = (next: boolean) => {
+    if (next) {
+      void hapticTap();
+      setDraft(value);
+      setViewYm((isIso(value.start) ? value.start : today).slice(0, 7));
+    } else if (isIso(draft.start) && !isIso(draft.end)) {
+      // Si solo se eligió el inicio, el rango es de un día.
+      onChange({ start: draft.start, end: draft.start });
+    }
+    setOpen(next);
+  };
+  useHojaBackGuard(open, () => changeOpen(false));
+
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="shrink text-[12px] font-semibold text-foreground">{label}</Text>
-        <Popover
-          isOpen={open}
-          onOpenChange={(next) => {
-            if (next) {
-              void hapticTap();
-              setDraft(value);
-              setViewYm((isIso(value.start) ? value.start : today).slice(0, 7));
-            } else if (isIso(draft.start) && !isIso(draft.end)) {
-              // Si solo se eligió el inicio, el rango es de un día.
-              onChange({ start: draft.start, end: draft.start });
-            }
-            setOpen(next);
-          }}
-        >
+        <Popover isOpen={open} onOpenChange={changeOpen}>
           <Popover.Trigger accessibilityLabel={`${label}: ${rangeText(value) || "sin rango"}`}>
             <FieldTrigger
               open={open}

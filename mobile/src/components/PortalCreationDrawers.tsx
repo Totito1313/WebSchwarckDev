@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useThemeColor, useToast } from "heroui-native";
+import { ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, Share, Text, View } from "react-native";
+import { Linking, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
 
 import {
   Bubble,
@@ -12,7 +12,6 @@ import {
   EmptyCard,
   FieldBox,
   FormCard,
-  FormSection,
   HeroSlider,
   Hoja,
   HorizontalScrollShadow,
@@ -29,10 +28,16 @@ import {
   confirmAction,
   hexWithAlpha,
 } from "@/components/PortalUI";
-import { SlideButton } from "@/components/PortalActions";
-import { ChoicePopover, StepHoja } from "@/components/PortalFlow";
+import {
+  FinishAction,
+  FlowNote,
+  FlowSummary,
+  StepHoja,
+  notifyChoices,
+} from "@/components/PortalFlow";
 import type { FlowStep } from "@/components/PortalFlow";
 import { DateField } from "@/components/PortalPickers";
+import { SwipeableTabs } from "@/components/SwipeableTabs";
 import type { IoniconName } from "@/components/PortalUI";
 import {
   CHANNEL_META,
@@ -342,6 +347,63 @@ function isValidUrl(raw: string): boolean {
   return /^https?:\/\/.+/i.test(raw.trim());
 }
 
+/* ── Piezas comunes de los asistentes de creación ───────────────────────── */
+
+/** El pie del último paso al editar algo que ya existe: borrar (si se puede) y guardar. */
+function EditFooter({
+  busy,
+  onSave,
+  remove,
+}: {
+  busy: boolean;
+  onSave: () => void;
+  remove?: { title: string; message: string; label?: string; run: () => Promise<void> };
+}): JSX.Element {
+  return (
+    <View className="w-full flex-row items-center gap-2">
+      {remove ? (
+        <PillButton
+          icon="trash-bin"
+          variant="danger-soft"
+          accessibilityLabel={remove.label || "Borrar"}
+          disabled={busy}
+          onPress={() =>
+            confirmAction({
+              title: remove.title,
+              message: remove.message,
+              confirmLabel: remove.label || "Borrar",
+              onConfirm: remove.run,
+            })
+          }
+        />
+      ) : null}
+      <View className="flex-1">
+        <PillButton
+          label={busy ? "Guardando…" : "Guardar cambios"}
+          icon="check"
+          disabled={busy}
+          onPress={onSave}
+        />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Cuándo le llega el recordatorio de la mañana de algo que vence: la base lo
+ * manda a las 9:00 (hora de Venezuela) a lo pendiente que vence hoy o mañana,
+ * así que el primero sale el día antes, o la próxima mañana si ya está encima.
+ */
+function morningReminderText(dueIso: string): string {
+  const today = todayIso();
+  let first = addDaysIso(dueIso, -1);
+  if (first < today) first = today;
+  if (first === today && new Date().getHours() >= 9) first = addDaysIso(today, 1);
+  if (first === today) return "hoy a las 9:00";
+  if (first === addDaysIso(today, 1)) return "mañana a las 9:00";
+  return `el ${formatWeekDay(first).toLowerCase()} a las 9:00`;
+}
+
 /* ── 1. Anuncio / Avance (portal_posts) ─────────────────────────────────── */
 
 const POST_KIND_OPTIONS: {
@@ -389,7 +451,7 @@ const POST_KIND_OPTIONS: {
 ];
 
 function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
-  const { closeOverlay, createPost, removePost, studio } = usePortal();
+  const { closeOverlay, createPost, removePost, studio, data } = usePortal();
   const { toast } = useToast();
   const now = new Date();
   const defaultTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
@@ -404,17 +466,21 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
   const [day, setDay] = useState(initDT.day);
   const [time, setTime] = useState(initDT.time);
   const [pinned, setPinned] = useState(Boolean(post?.pinned));
-  const [notify, setNotify] = useState(!post);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
 
-  async function save(): Promise<void> {
-    if (!title.trim()) {
-      toast.show({ label: "Ponle un título primero.", variant: "warning" });
-      return;
-    }
-    if (link.trim() && !isValidUrl(link)) {
-      toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
-      return;
+  const who = data?.client.name || "El cliente";
+  const linkOk = !link.trim() || isValidUrl(link);
+  const kindMeta = POST_KIND_OPTIONS.find((o) => o.id === kind) || POST_KIND_OPTIONS[0];
+
+  async function save(notify: boolean): Promise<boolean> {
+    if (!title.trim() || !linkOk) {
+      toast.show({
+        label: !title.trim() ? "Ponle un título primero." : "El enlace debe empezar por https://",
+        variant: "warning",
+      });
+      setStep(0);
+      return false;
     }
     setBusy(true);
     try {
@@ -431,67 +497,50 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
         notify,
       });
       toast.show({
-        label: post ? "Publicación actualizada" : notify ? "Publicado y avisado" : "Publicado",
+        label: post
+          ? "Publicación actualizada"
+          : !studio
+            ? "Publicado en el tablón"
+            : notify
+              ? `Publicado: ${who} ya tiene el aviso`
+              : "Publicado sin avisar",
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se publicó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow="Cronología"
-      title={
-        post ? "Editar publicación" : studio ? "Publicar anuncio o avance" : "Publicar en el tablón"
-      }
-      subtitle={
-        studio
-          ? "Aparecerá en la cronología y, si lo fijas, arriba en Inicio."
-          : "Lo ve tu equipo y le llega al estudio al momento."
-      }
-      footer={
-        <>
-          {studio && post?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Eliminar esta publicación?",
-                  message: `Se borrará «${post.title}» de la cronología.`,
-                  confirmLabel: "Borrar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removePost(post.id);
-                      toast.show({ label: "Publicación eliminada", variant: "default" });
-                      closeOverlay();
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? (post ? "Guardando…" : "Publicando…") : post ? "Guardar" : "Publicar"}
-            icon={post ? "checkmark" : "paper-plane-outline"}
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FormCard title="Contenido" icon="megaphone-outline">
+  const summary = (
+    <FlowSummary
+      eyebrow={studio ? kindMeta.label : "Anuncio"}
+      icon={kindMeta.icon}
+      color={kindMeta.color}
+      title={title.trim() || "Sin título"}
+      body={body.trim() || undefined}
+      chips={[
+        { icon: "calendar", label: `${formatWeekDay(day)} · ${time}` },
+        ...(studio && pinned
+          ? [{ icon: "pin" as const, label: "Fijado en su Inicio", color: "#ff9800" }]
+          : []),
+        ...(link.trim() ? [{ icon: "link" as const, label: hostOfUrl(link) }] : []),
+      ]}
+    />
+  );
+
+  const contentStep: FlowStep = {
+    id: "contenido",
+    title: studio ? "Contenido" : "Tu anuncio",
+    icon: "megaphone",
+    canContinue: title.trim().length > 0 && linkOk,
+    hint: !title.trim() ? "Ponle un título" : "El enlace debe empezar por https://",
+    content: (
+      <>
         {studio ? (
           <DropdownSelect
             label="Tipo de publicación"
@@ -523,36 +572,123 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
           autoCapitalize="none"
           keyboardType="url"
         />
-      </FormCard>
+      </>
+    ),
+  };
 
-      {studio ? (
-        <FormCard title="Fecha y difusión" icon="calendar-outline">
-          <DateField
-            label="Fecha en cronología"
-            value={day}
-            onChange={setDay}
-            presets={[
-              { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-              { label: "Hoy", iso: todayIso() },
-              { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-            ]}
-          />
-          <TimeQuickPicker label="Hora" value={time} onChange={setTime} />
-          <SwitchRow
-            label="Fijar arriba de su Inicio"
-            description="Destaca este aviso en la parte superior del portal."
-            value={pinned}
-            onChange={setPinned}
-          />
-          <SwitchRow
-            label="Avisar al teléfono"
-            description="Envía una notificación al cliente al publicar."
-            value={notify}
-            onChange={setNotify}
-          />
-        </FormCard>
-      ) : null}
-    </Hoja>
+  const steps: FlowStep[] = studio
+    ? [
+        contentStep,
+        {
+          id: "difusion",
+          title: "Fecha y difusión",
+          icon: "calendar",
+          content: (
+            <>
+              <DateField
+                label="Fecha en cronología"
+                value={day}
+                onChange={setDay}
+                presets={[
+                  { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+                  { label: "Hoy", iso: todayIso() },
+                  { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+                ]}
+              />
+              <TimeQuickPicker label="Hora" value={time} onChange={setTime} />
+              <SwitchRow
+                label="Fijar arriba de su Inicio"
+                description="Destaca este aviso en la parte superior del portal."
+                value={pinned}
+                onChange={setPinned}
+              />
+              {summary}
+            </>
+          ),
+        },
+      ]
+    : [
+        contentStep,
+        {
+          id: "revisar",
+          title: "Revisar y publicar",
+          icon: "paper-plane",
+          content: (
+            <>
+              {summary}
+              <FlowNote icon="persons">
+                Lo ve tu equipo en el tablón y le llega al estudio al momento.
+              </FlowNote>
+            </>
+          ),
+        },
+      ];
+
+  const finalAction = post ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save(false)}
+      remove={
+        studio && post.id
+          ? {
+              title: "¿Eliminar esta publicación?",
+              message: `Se borrará «${post.title}» de la cronología.`,
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removePost(post.id);
+                  toast.show({ label: "Publicación eliminada", variant: "default" });
+                  closeOverlay();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <FinishAction
+      kind="hold"
+      label="Mantén para publicar"
+      completedLabel="Publicando…"
+      icon="paper-plane"
+      busy={busy}
+      ask={
+        studio
+          ? {
+              title: "¿Le avisamos?",
+              description: `${who} lo verá en su cronología${pinned ? " y fijado en su Inicio" : ""}.`,
+              choices: notifyChoices({
+                now: {
+                  label: "Publicar y avisar ahora",
+                  description: "Le llega al teléfono con el título del aviso.",
+                },
+                silent: {
+                  label: "Publicar sin avisar",
+                  description: "Lo verá la próxima vez que abra su portal.",
+                },
+              }),
+            }
+          : null
+      }
+      onFinish={(choice) => save(choice !== "silent")}
+    />
+  );
+
+  return (
+    <StepHoja
+      onClose={closeOverlay}
+      eyebrow="Cronología"
+      title={
+        post ? "Editar publicación" : studio ? "Publicar anuncio o avance" : "Publicar en el tablón"
+      }
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(post)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -578,7 +714,7 @@ const WORK_STATUS_STEPS: { id: string; label: string; color: string; icon: Ionic
 ];
 
 function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
-  const { closeOverlay, createWork, removeWork } = usePortal();
+  const { closeOverlay, createWork, removeWork, data } = usePortal();
   const { toast } = useToast();
 
   const [title, setTitle] = useState(work?.title || "");
@@ -588,17 +724,27 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
   const [category, setCategory] = useState(work ? work.category || "" : "Diseño");
   const [description, setDescription] = useState(work?.description || "");
   const [link, setLink] = useState(work?.link || "");
-  const [notify, setNotify] = useState(!work);
+  // Solo al editar: si el cambio de estado debe avisar.
+  const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
 
-  async function save(): Promise<void> {
+  const who = data?.client.name || "El cliente";
+  const linkOk = !link.trim() || isValidUrl(link);
+  const statusMeta = WORK_STATUS_STEPS.find((s) => s.id === status) || WORK_STATUS_STEPS[2];
+  const catMeta = WORK_CAT_OPTIONS.find((c) => c.id === category);
+  const reportName = day === todayIso() ? "Reporte de hoy" : `Reporte del ${formatShortDate(day)}`;
+
+  async function save(notifyNow: boolean): Promise<boolean> {
     if (!title.trim()) {
       toast.show({ label: "Escribe qué hiciste.", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
-    if (link.trim() && !isValidUrl(link)) {
+    if (!linkOk) {
       toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
-      return;
+      setStep(2);
+      return false;
     }
     setBusy(true);
     try {
@@ -611,140 +757,213 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
         category: category || undefined,
         description: description.trim() || undefined,
         link: link.trim() || undefined,
-        notify,
+        notify: notifyNow,
       });
       toast.show({
-        label: work ? "Trabajo actualizado" : "Añadido al reporte",
+        label: work
+          ? "Trabajo actualizado"
+          : notifyNow && status !== "planned"
+            ? `Añadido al reporte: ${who} ya tiene el aviso`
+            : "Añadido al reporte",
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  const steps: FlowStep[] = [
+    {
+      id: "que",
+      title: "Qué hiciste",
+      icon: "thunderbolt",
+      canContinue: title.trim().length > 0,
+      hint: "Escribe qué hiciste",
+      content: (
+        <>
+          <FieldBox
+            label="Qué hiciste"
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Diseñar la plantilla de historias"
+          />
+          <StatusStepper
+            label="Estado de la tarea"
+            steps={WORK_STATUS_STEPS}
+            value={status}
+            onChange={setStatus}
+          />
+          <DropdownSelect
+            label="Categoría"
+            allowEmpty
+            emptyLabel="Sin categoría"
+            options={WORK_CAT_OPTIONS}
+            value={category}
+            onChange={setCategory}
+          />
+        </>
+      ),
+    },
+    {
+      id: "cuando",
+      title: "Fecha y tiempo",
+      icon: "clock",
+      content: (
+        <>
+          <DateField
+            label="Día"
+            value={day}
+            onChange={setDay}
+            presets={[
+              { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+              { label: "Hoy", iso: todayIso() },
+              { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+            ]}
+          />
+          <HeroSlider
+            label="Tiempo invertido"
+            value={minutes}
+            onChange={setMinutes}
+            min={0}
+            max={240}
+            step={15}
+            formatValue={(m) => (m === 0 ? "Sin tiempo" : durLabel(m))}
+            ticks={[
+              { value: 15, label: "15m" },
+              { value: 45, label: "45m" },
+              { value: 60, label: "1h" },
+              { value: 120, label: "2h" },
+              { value: 180, label: "3h" },
+              { value: 240, label: "4h" },
+            ]}
+          />
+        </>
+      ),
+    },
+    {
+      id: "detalles",
+      title: "Detalles y entrega",
+      icon: "file-text",
+      content: (
+        <>
+          <FieldBox
+            label="Detalles (opcional)"
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            placeholder="Resumen de entregables o contexto…"
+          />
+          <FieldBox
+            label="Enlace de avance (opcional)"
+            value={link}
+            onChangeText={setLink}
+            placeholder="https://figma.com/… o Drive"
+            autoCapitalize="none"
+            keyboardType="url"
+          />
+          {work ? (
+            <SwitchRow
+              label="Avisar al teléfono"
+              description="Si la pasas a «En curso» o «Hecha», le llega el aviso del día."
+              icon="bell"
+              value={notify}
+              onChange={setNotify}
+            />
+          ) : null}
+          <FlowSummary
+            eyebrow={`${statusMeta.label} · ${reportName}`}
+            icon={statusMeta.icon}
+            color={statusMeta.color}
+            title={title.trim() || "Sin título"}
+            body={description.trim() || undefined}
+            chips={[
+              ...(minutes ? [{ icon: "stopwatch" as const, label: durLabel(minutes) }] : []),
+              ...(catMeta
+                ? [{ icon: catMeta.icon, label: catMeta.label, color: catMeta.color }]
+                : []),
+              ...(link.trim() ? [{ icon: "link" as const, label: hostOfUrl(link) }] : []),
+            ]}
+          />
+        </>
+      ),
+    },
+  ];
+
+  const finalAction = work ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save(notify)}
+      remove={
+        work.id
+          ? {
+              title: "¿Borrar este trabajo?",
+              message: `«${work.title}» se quitará del reporte del día.`,
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removeWork(work.id);
+                  toast.show({ label: "Trabajo borrado", variant: "default" });
+                  closeOverlay();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <FinishAction
+      kind="hold"
+      label="Mantén para añadir al reporte"
+      completedLabel="Añadiendo…"
+      icon="list-check"
+      busy={busy}
+      ask={
+        // Lo planificado no avisa (la base solo avisa de lo que está en curso o hecho).
+        status === "planned"
+          ? null
+          : {
+              title: "¿Le avisamos?",
+              description:
+                status === "done"
+                  ? "Es un solo aviso por día, que se va actualizando con lo hecho."
+                  : `${who} verá en qué estás trabajando.`,
+              choices: notifyChoices({
+                now: {
+                  label: "Añadir y avisar",
+                  description:
+                    status === "done"
+                      ? `Le llega «${reportName}» con las tareas hechas.`
+                      : "Le llega «Estamos trabajando en…» al teléfono.",
+                },
+                silent: {
+                  label: "Añadir sin avisar",
+                  description: "Lo verá en el reporte del día cuando abra su portal.",
+                },
+              }),
+            }
+      }
+      onFinish={(choice) => save(choice !== "silent")}
+    />
+  );
+
   return (
-    <Hoja
-      open
+    <StepHoja
       onClose={closeOverlay}
       eyebrow="Trabajo del estudio"
       title={work ? "Editar trabajo" : "Añadir trabajo"}
-      subtitle="Se suma al avance del día en la cronología del cliente."
-      footer={
-        <>
-          {work?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Borrar este trabajo?",
-                  message: `«${work.title}» se quitará del reporte del día.`,
-                  confirmLabel: "Borrar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeWork(work.id);
-                      toast.show({ label: "Trabajo borrado", variant: "default" });
-                      closeOverlay();
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : "Guardar"}
-            icon="checkmark"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FormCard title="Actividad y estado" icon="flash-outline">
-        <FieldBox
-          label="Qué hiciste"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Diseñar la plantilla de historias"
-        />
-        <StatusStepper
-          label="Estado de la tarea"
-          steps={WORK_STATUS_STEPS}
-          value={status}
-          onChange={setStatus}
-        />
-        <DropdownSelect
-          label="Categoría"
-          allowEmpty
-          emptyLabel="Sin categoría"
-          options={WORK_CAT_OPTIONS}
-          value={category}
-          onChange={setCategory}
-        />
-      </FormCard>
-
-      <FormCard title="Fecha y tiempo" icon="time-outline">
-        <DateField
-          label="Día"
-          value={day}
-          onChange={setDay}
-          presets={[
-            { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-            { label: "Hoy", iso: todayIso() },
-            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-          ]}
-        />
-        <HeroSlider
-          label="Tiempo invertido"
-          value={minutes}
-          onChange={setMinutes}
-          min={0}
-          max={240}
-          step={15}
-          formatValue={(m) => (m === 0 ? "Sin tiempo" : durLabel(m))}
-          ticks={[
-            { value: 15, label: "15m" },
-            { value: 45, label: "45m" },
-            { value: 60, label: "1h" },
-            { value: 120, label: "2h" },
-            { value: 180, label: "3h" },
-            { value: 240, label: "4h" },
-          ]}
-        />
-      </FormCard>
-
-      <FormCard title="Detalles y entrega" icon="document-text-outline">
-        <FieldBox
-          label="Detalles (opcional)"
-          value={description}
-          onChangeText={setDescription}
-          multiline
-          placeholder="Resumen de entregables o contexto…"
-        />
-        <FieldBox
-          label="Enlace de avance (opcional)"
-          value={link}
-          onChangeText={setLink}
-          placeholder="https://figma.com/… o Drive"
-          autoCapitalize="none"
-          keyboardType="url"
-        />
-        <SwitchRow
-          label="Avisar al teléfono"
-          description="Un solo aviso por día, que se va actualizando."
-          value={notify}
-          onChange={setNotify}
-        />
-      </FormCard>
-    </Hoja>
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(work)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -775,9 +994,9 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
   const [lines, setLines] = useState<ReportLineDraft[]>([
     { id: 1, title: "", status: "done", minutes: "30" },
   ]);
-  const [notesOpen, setNotesOpen] = useState(false);
   const [nexusOpen, setNexusOpen] = useState(initialNexus);
   const [nexusText, setNexusText] = useState("");
+  const [step, setStep] = useState(0);
 
   const prevReport = useMemo(
     () => (data?.reports ?? []).find((r) => r.day === day),
@@ -791,8 +1010,13 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
   const [author, setAuthor] = useState(prevReport?.author || "");
   const [blockers, setBlockers] = useState(prevReport?.blockers || "");
   const [notes, setNotes] = useState(prevReport?.notes || "");
-  const [notify, setNotify] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  const filled = lines.filter((l) => l.title.trim());
+  const hasNotes = Boolean(author.trim() || blockers.trim() || notes.trim());
+  const count = (st: ReportLineDraft["status"]) => filled.filter((l) => l.status === st).length;
+  const totalMinutes = filled.reduce((sum, l) => sum + (Number(l.minutes) || 0), 0);
+  const reportName = day === todayIso() ? "Reporte de hoy" : `Reporte del ${formatShortDate(day)}`;
 
   function importFromNexus(): void {
     const raw = nexusText.trim();
@@ -813,7 +1037,6 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
     if (parsed.author) setAuthor(parsed.author);
     if (parsed.blockers) setBlockers(parsed.blockers);
     if (parsed.notes) setNotes(parsed.notes);
-    if (parsed.author || parsed.blockers || parsed.notes) setNotesOpen(true);
 
     if (totalTasks > 0) {
       const baseId = Date.now();
@@ -860,12 +1083,11 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
     );
   }
 
-  async function save(): Promise<void> {
-    const filled = lines.filter((l) => l.title.trim());
-    const hasNotes = Boolean(author.trim() || blockers.trim() || notes.trim());
+  async function save(notify: boolean): Promise<boolean> {
     if (filled.length === 0 && !hasNotes) {
       toast.show({ label: "Escribe al menos una tarea o una nota del día.", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
     setBusy(true);
     try {
@@ -889,166 +1111,156 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se publicó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow="Reporte diario"
-      title="Reporte del día"
-      subtitle="Toca el círculo de cada línea para alternar Hecha, En curso o Planificada."
-      footer={
+  const steps: FlowStep[] = [
+    {
+      id: "tareas",
+      title: "Tareas del día",
+      icon: "list-check",
+      canContinue: filled.length > 0 || hasNotes,
+      hint: "Escribe al menos una tarea",
+      content: (
         <>
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Publicando…" : "Publicar reporte"}
-            icon="checkmark-done-outline"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <CollapsibleSection
-        open={nexusOpen}
-        onToggle={() => setNexusOpen((v) => !v)}
-        title="Pegar reporte de Nexus"
-        icon="clipboard-outline"
-        badge={<Tone label="Auto" tone="accent" />}
-      >
-        <View className="gap-2.5">
-          <FieldBox
-            label="Texto copiado de Nexus"
-            value={nexusText}
-            onChangeText={setNexusText}
-            multiline
-            placeholder={
-              "Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"
-            }
-          />
-          <View className="self-start">
-            <PillButton
-              label="Analizar y cargar líneas"
-              icon="sparkles-outline"
-              size="sm"
-              onPress={importFromNexus}
-            />
-          </View>
-        </View>
-      </CollapsibleSection>
-
-      <DateField
-        label="Día del reporte"
-        value={day}
-        onChange={setDay}
-        presets={[
-          { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-          { label: "Hoy", iso: todayIso() },
-          { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-        ]}
-      />
-
-      {existingWork.length > 0 ? (
-        <View className="gap-1.5">
-          <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
-            Ya registrado este día ({existingWork.length})
-          </Text>
-          {existingWork.map((w) => {
-            const st =
-              WORK_STATUS_STYLE[(w.status as ReportLineDraft["status"]) || "done"] ||
-              WORK_STATUS_STYLE.done;
-            return (
-              <ScalePressable
-                key={w.id}
-                onPress={() => void cycleWorkStatus(w.id)}
-                className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2"
-              >
-                <View
-                  style={{ backgroundColor: hexWithAlpha(st.color, 0.16) }}
-                  className="h-7 w-7 items-center justify-center rounded-full"
-                >
-                  <PortalIcon name={st.icon} size={13.5} color={st.color} />
-                </View>
-                <Text className="min-w-0 flex-1 text-[13px] text-foreground" numberOfLines={1}>
-                  {w.title}
-                </Text>
-                <Text className="text-[11px] text-muted">{st.label}</Text>
-              </ScalePressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <FormCard
-        title="Líneas nuevas"
-        icon="list-outline"
-        badge={<Tone label={`${lines.length}`} tone="accent" />}
-      >
-        <View className="gap-3">
-          {lines.map((l, idx) => (
-            <View key={l.id} className="gap-2.5 rounded-2xl border border-border bg-surface p-3">
-              <View className="flex-row items-center justify-between gap-2">
-                <Text className="text-[11.5px] font-bold uppercase tracking-[0.6px] text-muted">
-                  Tarea {idx + 1}
-                </Text>
-                <View className="flex-row items-center gap-2">
-                  <NumberStepper
-                    value={Number(l.minutes) || 0}
-                    onChange={(n) => updateLine(l.id, { minutes: n ? String(n) : "" })}
-                    min={0}
-                    max={300}
-                    step={15}
-                    size="sm"
-                    formatValue={(n) => (n === 0 ? "—" : durLabel(n))}
-                  />
-                  <ScalePressable
-                    onPress={() => removeLine(l.id)}
-                    hitSlop={6}
-                    className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
-                  >
-                    <PortalIcon name="xmark" size={13} color={muted} />
-                  </ScalePressable>
-                </View>
-              </View>
+          <CollapsibleSection
+            open={nexusOpen}
+            onToggle={() => setNexusOpen((v) => !v)}
+            title="Pegar reporte de Nexus"
+            icon="clipboard-outline"
+            badge={<Tone label="Auto" tone="accent" />}
+          >
+            <View className="gap-2.5">
               <FieldBox
-                value={l.title}
-                onChangeText={(v) => updateLine(l.id, { title: v })}
-                placeholder="Qué hiciste…"
+                label="Texto copiado de Nexus"
+                value={nexusText}
+                onChangeText={setNexusText}
+                multiline
+                placeholder={
+                  "Reporte diario\nFecha: 2026-11-29\nTareas realizadas:\n- Diseño de carrusel\nPendientes:\n- Editar reel"
+                }
               />
-              <StatusStepper
-                compact
-                steps={WORK_STATUS_STEPS}
-                value={l.status}
-                onChange={(next) => updateLine(l.id, { status: next as ReportLineDraft["status"] })}
+              <View className="self-start">
+                <PillButton
+                  label="Analizar y cargar líneas"
+                  icon="sparkles-outline"
+                  size="sm"
+                  onPress={importFromNexus}
+                />
+              </View>
+            </View>
+          </CollapsibleSection>
+
+          <DateField
+            label="Día del reporte"
+            value={day}
+            onChange={setDay}
+            presets={[
+              { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+              { label: "Hoy", iso: todayIso() },
+              { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+            ]}
+          />
+
+          {existingWork.length > 0 ? (
+            <View className="gap-1.5">
+              <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
+                Ya registrado este día ({existingWork.length})
+              </Text>
+              {existingWork.map((w) => {
+                const st =
+                  WORK_STATUS_STYLE[(w.status as ReportLineDraft["status"]) || "done"] ||
+                  WORK_STATUS_STYLE.done;
+                return (
+                  <ScalePressable
+                    key={w.id}
+                    onPress={() => void cycleWorkStatus(w.id)}
+                    accessibilityLabel={`${w.title}: ${st.label}. Toca para cambiar el estado`}
+                    className="flex-row items-center gap-2.5 rounded-2xl bg-surface-secondary px-3 py-2"
+                  >
+                    <View
+                      style={{ backgroundColor: hexWithAlpha(st.color, 0.16) }}
+                      className="h-7 w-7 items-center justify-center rounded-full"
+                    >
+                      <PortalIcon name={st.icon} size={13.5} color={st.color} />
+                    </View>
+                    <Text className="min-w-0 flex-1 text-[13px] text-foreground" numberOfLines={1}>
+                      {w.title}
+                    </Text>
+                    <Text className="text-[11px] text-muted">{st.label}</Text>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+          ) : null}
+
+          <View className="gap-3">
+            {lines.map((l, idx) => (
+              <View key={l.id} className="gap-2.5 rounded-2xl border border-border bg-surface p-3">
+                <View className="flex-row items-center justify-between gap-2">
+                  <Text className="text-[11.5px] font-bold uppercase tracking-[0.6px] text-muted">
+                    Tarea {idx + 1}
+                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <NumberStepper
+                      value={Number(l.minutes) || 0}
+                      onChange={(n) => updateLine(l.id, { minutes: n ? String(n) : "" })}
+                      min={0}
+                      max={300}
+                      step={15}
+                      size="sm"
+                      formatValue={(n) => (n === 0 ? "—" : durLabel(n))}
+                    />
+                    <ScalePressable
+                      onPress={() => removeLine(l.id)}
+                      hitSlop={6}
+                      accessibilityLabel={`Quitar la tarea ${idx + 1}`}
+                      className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
+                    >
+                      <PortalIcon name="xmark" size={13} color={muted} />
+                    </ScalePressable>
+                  </View>
+                </View>
+                <FieldBox
+                  value={l.title}
+                  onChangeText={(v) => updateLine(l.id, { title: v })}
+                  placeholder="Qué hiciste…"
+                />
+                <StatusStepper
+                  compact
+                  steps={WORK_STATUS_STEPS}
+                  value={l.status}
+                  onChange={(next) =>
+                    updateLine(l.id, { status: next as ReportLineDraft["status"] })
+                  }
+                />
+              </View>
+            ))}
+            <View className="self-start">
+              <PillButton
+                label="Añadir otra línea"
+                icon="add"
+                size="sm"
+                variant="secondary"
+                onPress={addLine}
               />
             </View>
-          ))}
-
-          <View className="self-start">
-            <PillButton
-              label="Añadir otra línea"
-              icon="add"
-              size="sm"
-              variant="secondary"
-              onPress={addLine}
-            />
           </View>
-        </View>
-      </FormCard>
-
-      <CollapsibleSection
-        open={notesOpen}
-        onToggle={() => setNotesOpen((v) => !v)}
-        title="Notas del día (bloqueos y observaciones)"
-        icon="document-text-outline"
-      >
-        <View className="gap-3">
+        </>
+      ),
+    },
+    {
+      id: "notas",
+      title: "Notas del día",
+      icon: "file-text",
+      content: (
+        <>
           <FieldBox
             label="Quién lo manda"
             value={author}
@@ -1069,16 +1281,122 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
             multiline
             placeholder="El cliente las verá debajo del reporte de este día."
           />
-        </View>
-      </CollapsibleSection>
+          <FlowNote>Todo es opcional: si no hay nada que contar, sigue.</FlowNote>
+        </>
+      ),
+    },
+    {
+      id: "revisar",
+      title: "Revisar y publicar",
+      icon: "paper-plane",
+      content: (
+        <>
+          <FlowSummary
+            eyebrow={reportName}
+            icon="list-check"
+            title={
+              filled.length > 0
+                ? `${filled.length} ${filled.length === 1 ? "línea" : "líneas"} en el reporte`
+                : "Solo notas del día"
+            }
+            body={blockers.trim() ? `Bloqueos: ${blockers.trim()}` : notes.trim() || undefined}
+            chips={[
+              ...(count("done")
+                ? [
+                    {
+                      icon: "check" as const,
+                      label: `${count("done")} ${count("done") === 1 ? "hecha" : "hechas"}`,
+                      color: "#34c759",
+                    },
+                  ]
+                : []),
+              ...(count("doing")
+                ? [
+                    {
+                      icon: "thunderbolt" as const,
+                      label: `${count("doing")} en curso`,
+                      color: "#ff9800",
+                    },
+                  ]
+                : []),
+              ...(count("planned")
+                ? [
+                    {
+                      icon: "clock" as const,
+                      label: `${count("planned")} ${count("planned") === 1 ? "planificada" : "planificadas"}`,
+                    },
+                  ]
+                : []),
+              ...(totalMinutes ? [{ icon: "stopwatch" as const, label: durLabel(totalMinutes) }] : []),
+            ]}
+          />
+          {filled.length > 0 ? (
+            <View className="gap-1.5">
+              {filled.slice(0, 6).map((l) => {
+                const st = WORK_STATUS_STYLE[l.status];
+                return (
+                  <View key={l.id} className="flex-row items-center gap-2.5 px-1">
+                    <PortalIcon name={st.icon} size={13} color={st.color} />
+                    <Text numberOfLines={1} className="min-w-0 flex-1 text-[13px] text-foreground">
+                      {l.title.trim()}
+                    </Text>
+                    {Number(l.minutes) ? (
+                      <Text className="text-[11px] text-muted">{durLabel(Number(l.minutes))}</Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+              {filled.length > 6 ? (
+                <Text className="px-1 text-[11.5px] text-muted">
+                  y {filled.length - 6} más
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </>
+      ),
+    },
+  ];
 
-      <SwitchRow
-        label="Avisar al teléfono"
-        description="Un solo aviso con lo hecho ese día."
-        value={notify}
-        onChange={setNotify}
-      />
-    </Hoja>
+  const willNotify = count("done") + count("doing") > 0;
+
+  return (
+    <StepHoja
+      onClose={closeOverlay}
+      eyebrow="Reporte diario"
+      title="Reporte del día"
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      finalAction={
+        <FinishAction
+          kind="hold"
+          label="Mantén para publicar el reporte"
+          completedLabel="Publicando…"
+          icon="list-check"
+          busy={busy}
+          ask={
+            willNotify
+              ? {
+                  title: "¿Le avisamos?",
+                  description: "Es un solo aviso con lo hecho ese día.",
+                  choices: notifyChoices({
+                    now: {
+                      label: "Publicar y avisar",
+                      description: `Le llega «${reportName}» al teléfono.`,
+                    },
+                    silent: {
+                      label: "Publicar sin avisar",
+                      description: "Lo verá en su cronología cuando abra el portal.",
+                    },
+                  }),
+                }
+              : null
+          }
+          onFinish={(choice) => save(choice !== "silent")}
+        />
+      }
+    />
   );
 }
 
@@ -1207,7 +1525,7 @@ function ContentFormHoja({
   content?: PortalContent | null;
   preDate?: string;
 }): JSX.Element {
-  const { closeOverlay, createContent, removeContent, studio } = usePortal();
+  const { closeOverlay, createContent, removeContent, studio, data } = usePortal();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
 
@@ -1235,11 +1553,6 @@ function ContentFormHoja({
   const [status, setStatus] = useState(content?.status || (studio ? "review" : "idea"));
 
   // Estrategia
-  const [strategyOpen, setStrategyOpen] = useState(
-    Boolean(
-      content?.funnel || content?.pillar || content?.campaign || content?.objective || content?.cta
-    )
-  );
   const [funnel, setFunnel] = useState(content?.funnel || "");
   const [pillar, setPillar] = useState(content?.pillar || "");
   const [campaign, setCampaign] = useState(content?.campaign || "");
@@ -1250,17 +1563,7 @@ function ContentFormHoja({
   const [caption, setCaption] = useState(content?.caption || "");
   const [hashtags, setHashtags] = useState(content?.hashtags || "");
 
-  // Producción dinámica según formato
-  const [prodOpen, setProdOpen] = useState(
-    Boolean(
-      content?.script ||
-      prod0.headline ||
-      prod0.design_notes ||
-      prod0.slides?.length ||
-      prod0.frames?.length ||
-      prod0.outline
-    )
-  );
+  // Producción según el formato
   const [headline, setHeadline] = useState(prod0.headline || "");
   const [designNotes, setDesignNotes] = useState(prod0.design_notes || "");
   const [slides, setSlides] = useState<string[]>(prod0.slides || prod0.frames || []);
@@ -1276,8 +1579,11 @@ function ContentFormHoja({
   );
   const [refInput, setRefInput] = useState("");
   const [link, setLink] = useState(content?.link || "");
-  const [notify, setNotify] = useState(studio && !content);
+  // Solo al editar: si el cambio (a «Revisión» o «Publicado») debe avisar.
+  const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
+  const [prodTab, setProdTab] = useState("copy");
 
   const {
     custom: customContentTpls,
@@ -1307,23 +1613,11 @@ function ContentFormHoja({
     setTitle(tpl.title);
     if (tpl.channels?.length) setChannels(tpl.channels);
     if (tpl.format) setFormat(tpl.format);
-    if (tpl.funnel) {
-      setFunnel(tpl.funnel);
-      setStrategyOpen(true);
-    }
-    if (tpl.cta) {
-      setCta(tpl.cta);
-      setStrategyOpen(true);
-    }
+    if (tpl.funnel) setFunnel(tpl.funnel);
+    if (tpl.cta) setCta(tpl.cta);
     if (tpl.duration) setDuration(tpl.duration);
-    if (tpl.script) {
-      setScript(tpl.script);
-      setProdOpen(true);
-    }
-    if (tpl.slides?.length) {
-      setSlides(tpl.slides);
-      setProdOpen(true);
-    }
+    if (tpl.script) setScript(tpl.script);
+    if (tpl.slides?.length) setSlides(tpl.slides);
     toast.show({ label: "Plantilla aplicada", variant: "default" });
   }
 
@@ -1331,6 +1625,16 @@ function ContentFormHoja({
   const isSlides = format === "carrusel" || format === "historia";
   const isDesign = format === "post";
   const isArticle = format === "articulo";
+  const linkOk = !link.trim() || isValidUrl(link);
+  const lastStep = studio ? 3 : 1;
+  const who = data?.client.name || "El cliente";
+  const statusMeta =
+    CONTENT_STATUS_STEPS.find((s) => s.id === status) || CONTENT_STATUS_STEPS[0];
+  const formatMeta = FORMAT_OPTIONS.find((f) => f.id === format) || FORMAT_OPTIONS[0];
+  const funnelMeta = FUNNEL_OPTIONS.find((f) => f.id === funnel);
+  const channelText = channels
+    .map((c) => CHANNEL_OPTIONS.find((o) => o.id === c)?.label || c)
+    .join(" · ");
 
   function addRef(): void {
     const clean = refInput.trim();
@@ -1342,18 +1646,21 @@ function ContentFormHoja({
     setRefInput("");
   }
 
-  async function save(): Promise<void> {
+  async function save(notifyNow: boolean): Promise<boolean> {
     if (!title.trim()) {
       toast.show({ label: "Ponle un título a la publicación.", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
     if (channels.length === 0) {
       toast.show({ label: "Elige al menos una red.", variant: "warning" });
-      return;
+      setStep(studio ? 0 : 1);
+      return false;
     }
-    if (link.trim() && !isValidUrl(link)) {
+    if (!linkOk) {
       toast.show({ label: "El enlace de la pieza debe empezar por https://", variant: "warning" });
-      return;
+      setStep(lastStep);
+      return false;
     }
     setBusy(true);
     try {
@@ -1393,205 +1700,321 @@ function ContentFormHoja({
         link: link.trim() || undefined,
         refs: allRefs.length > 0 ? allRefs : undefined,
         production: Object.keys(production).length > 0 ? production : undefined,
-        notify: studio ? notify : false,
+        notify: studio ? notifyNow : false,
       });
       toast.show({
         label: content
           ? "Publicación actualizada"
-          : studio
-            ? "Publicación añadida al calendario"
-            : "Idea enviada al estudio",
+          : !studio
+            ? "Idea enviada al estudio"
+            : notifyNow
+              ? status === "review"
+                ? `Enviada a revisión: ${who} ya tiene el aviso`
+                : `Añadida: ${who} ya tiene el aviso`
+              : "Añadida al calendario sin avisar",
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow="Calendario de contenido"
-      title={content ? "Editar publicación" : studio ? "Nueva publicación" : "Proponer publicación"}
-      subtitle={
-        studio
-          ? "Ficha completa para el calendario del cliente."
-          : "Le llega al estudio como idea para prepararla y enviártela a revisar."
-      }
-      footer={
-        <>
-          {studio && content?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Borrar esta publicación?",
-                  message: `«${content.title}» se eliminará del calendario.`,
-                  confirmLabel: "Borrar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeContent(content.id);
-                      toast.show({ label: "Publicación borrada", variant: "default" });
-                      closeOverlay();
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : content ? "Guardar" : studio ? "Añadir" : "Proponer"}
-            icon="calendar-outline"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      {studio && !content ? (
-        <View className="gap-1.5">
-          <View className="flex-row items-center justify-between">
-            <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-              Plantillas rápidas
-            </Text>
-            {title.trim() ? (
+  const dateField = (
+    <DateField
+      label={studio ? "Día de publicación" : "¿Para cuándo te gustaría?"}
+      value={date}
+      onChange={setDate}
+      presets={[
+        { label: "Hoy", iso: todayIso() },
+        { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
+        { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
+        { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
+      ]}
+    />
+  );
+  const timeField = (
+    <TimeQuickPicker
+      label="Hora de publicación"
+      value={time}
+      onChange={setTime}
+      presets={["09:00", "12:00", "15:00", "18:00", "20:00", "21:00"]}
+    />
+  );
+  const channelsField = (
+    <ChipGroup
+      label="Redes"
+      description="Puedes elegir varias redes para la misma pieza."
+      multiple
+      options={studio ? CHANNEL_OPTIONS : CHANNEL_OPTIONS.slice(0, 5)}
+      value={channels}
+      onChange={(v) => setChannels(Array.isArray(v) ? v : [v])}
+    />
+  );
+  const formatField = (
+    <DropdownSelect label="Formato" options={FORMAT_OPTIONS} value={format} onChange={setFormat} />
+  );
+
+  const prodLabel = isVideo
+    ? "Grabación"
+    : isSlides
+      ? format === "carrusel"
+        ? "Diapositivas"
+        : "Pantallas"
+      : isArticle
+        ? "Esquema"
+        : "Producción";
+
+  const productionFields = (
+    <>
+      {isDesign ? (
+        <FieldBox
+          label="Texto principal en la pieza"
+          value={headline}
+          onChangeText={setHeadline}
+          placeholder="El titular grande de la gráfica"
+        />
+      ) : null}
+
+      {isSlides ? (
+        <View className="gap-2">
+          {slides.map((s, idx) => (
+            <View key={idx} className="flex-row items-start gap-2">
+              <View className="mt-2 h-6 w-6 items-center justify-center rounded-full bg-surface-secondary">
+                <Text className="text-[11px] font-bold text-muted">{idx + 1}</Text>
+              </View>
+              <View className="flex-1">
+                <FieldBox
+                  value={s}
+                  onChangeText={(txt) =>
+                    setSlides((prev) => prev.map((x, j) => (j === idx ? txt : x)))
+                  }
+                  placeholder={`Texto de la ${format === "carrusel" ? "diapositiva" : "pantalla"} ${idx + 1}`}
+                />
+              </View>
               <ScalePressable
-                onPress={async () => {
-                  const cleanName = title
-                    .trim()
-                    .replace(/^(reel|post|carrusel|historia|v[ií]deo)\s*:\s*/i, "");
-                  await saveContentTpl(cleanName || title.trim(), {
-                    title: title.trim(),
-                    channels,
-                    format,
-                    funnel,
-                    duration: duration || undefined,
-                    script: script.trim() || undefined,
-                    slides: slides.filter((s) => s.trim()),
-                    cta: cta.trim() || undefined,
-                  });
-                  toast.show({ label: "Plantilla guardada", variant: "success" });
-                }}
-                scaleTo={0.96}
+                onPress={() => setSlides((prev) => prev.filter((_, j) => j !== idx))}
+                accessibilityLabel={`Quitar la ${format === "carrusel" ? "diapositiva" : "pantalla"} ${idx + 1}`}
+                className="mt-2 h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
               >
-                <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
+                <PortalIcon name="xmark" size={13} color={muted} />
               </ScalePressable>
-            ) : null}
-          </View>
-          <HorizontalScrollShadow surface="surface" size={24}>
-            <View className="flex-row gap-1.5">
-              {[...customContentTpls, ...BUILTIN_CONTENT_TEMPLATES].map((tpl) => (
-                <View key={tpl.id} className="flex-row items-center">
-                  <TagPill
-                    label={tpl.name}
-                    active={title === tpl.data.title}
-                    onPress={() => applyContentTemplate(tpl.data)}
-                  />
-                  {!tpl.builtin ? (
-                    <ScalePressable
-                      onPress={() => void removeContentTpl(tpl.id)}
-                      hitSlop={6}
-                      className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
-                    >
-                      <PortalIcon name="xmark" size={10} color="#8e8e93" />
-                    </ScalePressable>
-                  ) : null}
-                </View>
-              ))}
             </View>
-          </HorizontalScrollShadow>
+          ))}
+          <View className="self-start">
+            <PillButton
+              label={format === "carrusel" ? "Añadir diapositiva" : "Añadir pantalla"}
+              icon="add"
+              size="sm"
+              variant="secondary"
+              onPress={() => setSlides((prev) => [...prev, ""])}
+            />
+          </View>
         </View>
       ) : null}
 
-      <FormCard title="Lo básico y programación" icon="calendar-outline">
+      {isDesign || isSlides ? (
         <FieldBox
-          label="Título"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Reel: así preparamos tu pedido"
+          label="Indicaciones de diseño"
+          value={designNotes}
+          onChangeText={setDesignNotes}
+          multiline
+          placeholder="Foto o fondo, colores, composición, logo…"
         />
-        <DateField
-          label={studio ? "Día de publicación" : "¿Para cuándo te gustaría?"}
-          value={date}
-          onChange={setDate}
-          presets={[
-            { label: "Hoy", iso: todayIso() },
-            { label: "Mañana", iso: addDaysIso(todayIso(), 1) },
-            { label: "+3 días", iso: addDaysIso(todayIso(), 3) },
-            { label: "1 semana", iso: addDaysIso(todayIso(), 7) },
-          ]}
-        />
-        <TimeQuickPicker
-          label="Hora de publicación"
-          value={time}
-          onChange={setTime}
-          presets={["09:00", "12:00", "15:00", "18:00", "20:00", "21:00"]}
-        />
-        <ChipGroup
-          label="Redes"
-          description="Puedes elegir varias redes para la misma pieza."
-          multiple
-          options={studio ? CHANNEL_OPTIONS : CHANNEL_OPTIONS.slice(0, 5)}
-          value={channels}
-          onChange={(v) => setChannels(Array.isArray(v) ? v : [v])}
-        />
-        <DropdownSelect
-          label="Formato"
-          options={FORMAT_OPTIONS}
-          value={format}
-          onChange={setFormat}
-        />
-      </FormCard>
+      ) : null}
 
-      {studio ? (
+      {isVideo ? (
         <>
-          <FormCard title="Etapa de producción" icon="git-branch-outline">
-            <StatusStepper
-              scrollable
-              label="Estado actual"
-              steps={CONTENT_STATUS_STEPS}
-              value={status}
-              onChange={setStatus}
-            />
-            <Text className="text-[11px] text-muted">
-              En «Revisión», el cliente recibe el botón para aprobarla o pedir cambios.
-            </Text>
-          </FormCard>
+          <FieldBox
+            label="Guion"
+            value={script}
+            onChangeText={setScript}
+            multiline
+            placeholder={"0–3 s: gancho…\n3–15 s: desarrollo…"}
+          />
+          <ChipGroup
+            label="Duración estimada"
+            allowEmpty
+            options={VIDEO_DURATIONS.map((d) => ({ id: d, label: d }))}
+            value={duration}
+            onChange={(v) => setDuration(String(v))}
+          />
+          <FieldBox
+            label="Notas de grabación"
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            placeholder="Lugar, música, tono, qué debe saber el cliente…"
+          />
+        </>
+      ) : null}
 
-          <FormCard title="Copy y hashtags" icon="create-outline">
-            <FieldBox
-              label="Copy / Caption"
-              value={caption}
-              onChangeText={setCaption}
-              multiline
-              placeholder="El texto que acompaña la publicación…"
-              hint={`${caption.length}/2200 caracteres`}
-            />
-            <FieldBox
-              label="Hashtags"
-              value={hashtags}
-              onChangeText={setHashtags}
-              placeholder="#marca #novedad #consejo"
-            />
-          </FormCard>
+      {isArticle ? (
+        <>
+          <FieldBox
+            label="Esquema"
+            value={outline}
+            onChangeText={setOutline}
+            multiline
+            placeholder="Introducción, puntos clave, cierre…"
+          />
+          <FieldBox
+            label="Palabra clave SEO"
+            value={keyword}
+            onChangeText={setKeyword}
+            placeholder="café de especialidad en Caracas"
+          />
+        </>
+      ) : null}
 
-          <CollapsibleSection
-            open={strategyOpen}
-            onToggle={() => setStrategyOpen((v) => !v)}
-            title="Estrategia (embudo, pilar, campaña, CTA)"
-            icon="compass-outline"
-          >
-            <View className="gap-3">
+      {format === "otro" ? (
+        <FieldBox
+          label="Notas de producción"
+          value={notes}
+          onChangeText={setNotes}
+          multiline
+          placeholder="Indicaciones para producir la pieza…"
+        />
+      ) : null}
+    </>
+  );
+
+  const studioSteps: FlowStep[] = [
+    {
+      id: "pieza",
+      title: "La pieza",
+      icon: "picture",
+      canContinue: title.trim().length > 0 && channels.length > 0,
+      hint: !title.trim() ? "Ponle un título" : "Elige al menos una red",
+      content: (
+        <>
+          {!content ? (
+            <View className="gap-1.5">
+              <View className="flex-row items-center justify-between">
+                <Text className="text-[11.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  Plantillas rápidas
+                </Text>
+                {title.trim() ? (
+                  <ScalePressable
+                    onPress={async () => {
+                      const cleanName = title
+                        .trim()
+                        .replace(/^(reel|post|carrusel|historia|v[ií]deo)\s*:\s*/i, "");
+                      await saveContentTpl(cleanName || title.trim(), {
+                        title: title.trim(),
+                        channels,
+                        format,
+                        funnel,
+                        duration: duration || undefined,
+                        script: script.trim() || undefined,
+                        slides: slides.filter((s) => s.trim()),
+                        cta: cta.trim() || undefined,
+                      });
+                      toast.show({ label: "Plantilla guardada", variant: "success" });
+                    }}
+                    scaleTo={0.96}
+                  >
+                    <Text className="text-[11.5px] font-semibold text-accent">+ Guardar esta</Text>
+                  </ScalePressable>
+                ) : null}
+              </View>
+              <HorizontalScrollShadow surface="surface" size={24}>
+                <View className="flex-row gap-1.5">
+                  {[...customContentTpls, ...BUILTIN_CONTENT_TEMPLATES].map((tpl) => (
+                    <View key={tpl.id} className="flex-row items-center">
+                      <TagPill
+                        label={tpl.name}
+                        active={title === tpl.data.title}
+                        onPress={() => applyContentTemplate(tpl.data)}
+                      />
+                      {!tpl.builtin ? (
+                        <ScalePressable
+                          onPress={() => void removeContentTpl(tpl.id)}
+                          hitSlop={6}
+                          accessibilityLabel={`Quitar plantilla ${tpl.name}`}
+                          className="-ml-1 mr-1 h-5 w-5 items-center justify-center rounded-full bg-surface-secondary"
+                        >
+                          <PortalIcon name="xmark" size={10} color={muted} />
+                        </ScalePressable>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              </HorizontalScrollShadow>
+            </View>
+          ) : null}
+          <FieldBox
+            label="Título"
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Reel: así preparamos tu pedido"
+          />
+          {channelsField}
+          {formatField}
+        </>
+      ),
+    },
+    {
+      id: "fecha",
+      title: "Fecha y etapa",
+      icon: "calendar",
+      content: (
+        <>
+          {dateField}
+          {timeField}
+          <StatusStepper
+            scrollable
+            label="Estado actual"
+            steps={CONTENT_STATUS_STEPS}
+            value={status}
+            onChange={setStatus}
+          />
+          <FlowNote>
+            En «Revisión», el cliente recibe el botón para aprobarla o pedir cambios.
+          </FlowNote>
+        </>
+      ),
+    },
+    {
+      id: "produccion",
+      title: "Texto y producción",
+      icon: "pencil",
+      content: (
+        <>
+          <Segment
+            items={[
+              { id: "copy", label: "Copy" },
+              { id: "produccion", label: prodLabel },
+              { id: "estrategia", label: "Estrategia" },
+            ]}
+            value={prodTab}
+            onChange={setProdTab}
+          />
+          {prodTab === "copy" ? (
+            <>
+              <FieldBox
+                label="Copy / Caption"
+                value={caption}
+                onChangeText={setCaption}
+                multiline
+                placeholder="El texto que acompaña la publicación…"
+                hint={`${caption.length}/2200 caracteres`}
+              />
+              <FieldBox
+                label="Hashtags"
+                value={hashtags}
+                onChangeText={setHashtags}
+                placeholder="#marca #novedad #consejo"
+              />
+            </>
+          ) : prodTab === "produccion" ? (
+            productionFields
+          ) : (
+            <>
               <DropdownSelect
                 label="Embudo"
                 allowEmpty
@@ -1625,141 +2048,17 @@ function ContentFormHoja({
                 onChangeText={setCta}
                 placeholder="Escríbenos por WhatsApp"
               />
-            </View>
-          </CollapsibleSection>
-
-          <CollapsibleSection
-            open={prodOpen}
-            onToggle={() => setProdOpen((v) => !v)}
-            title={
-              isVideo
-                ? "Grabación (guion y duración)"
-                : isSlides
-                  ? format === "carrusel"
-                    ? "Diapositivas y diseño"
-                    : "Pantallas y diseño"
-                  : isArticle
-                    ? "Esquema y SEO"
-                    : "Producción y diseño"
-            }
-            icon={isVideo ? "videocam-outline" : "color-palette-outline"}
-          >
-            <View className="gap-3">
-              {isDesign ? (
-                <FieldBox
-                  label="Texto principal en la pieza"
-                  value={headline}
-                  onChangeText={setHeadline}
-                  placeholder="El titular grande de la gráfica"
-                />
-              ) : null}
-
-              {isSlides ? (
-                <View className="gap-2">
-                  <Text className="text-[12px] font-semibold text-foreground">
-                    {format === "carrusel" ? "Diapositivas" : "Pantallas"}
-                  </Text>
-                  {slides.map((s, idx) => (
-                    <View key={idx} className="flex-row items-start gap-2">
-                      <View className="mt-2 h-6 w-6 items-center justify-center rounded-full bg-surface-secondary">
-                        <Text className="text-[11px] font-bold text-muted">{idx + 1}</Text>
-                      </View>
-                      <View className="flex-1">
-                        <FieldBox
-                          value={s}
-                          onChangeText={(txt) =>
-                            setSlides((prev) => prev.map((x, j) => (j === idx ? txt : x)))
-                          }
-                          placeholder={`Texto de la ${format === "carrusel" ? "diapositiva" : "pantalla"} ${idx + 1}`}
-                        />
-                      </View>
-                      <ScalePressable
-                        onPress={() => setSlides((prev) => prev.filter((_, j) => j !== idx))}
-                        className="mt-2 h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
-                      >
-                        <PortalIcon name="xmark" size={13} color={muted} />
-                      </ScalePressable>
-                    </View>
-                  ))}
-                  <View className="self-start">
-                    <PillButton
-                      label={format === "carrusel" ? "Añadir diapositiva" : "Añadir pantalla"}
-                      icon="add"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => setSlides((prev) => [...prev, ""])}
-                    />
-                  </View>
-                </View>
-              ) : null}
-
-              {isDesign || isSlides ? (
-                <FieldBox
-                  label="Indicaciones de diseño"
-                  value={designNotes}
-                  onChangeText={setDesignNotes}
-                  multiline
-                  placeholder="Foto o fondo, colores, composición, logo…"
-                />
-              ) : null}
-
-              {isVideo ? (
-                <>
-                  <FieldBox
-                    label="Guion"
-                    value={script}
-                    onChangeText={setScript}
-                    multiline
-                    placeholder={"0–3 s: gancho…\n3–15 s: desarrollo…"}
-                  />
-                  <ChipGroup
-                    label="Duración estimada"
-                    allowEmpty
-                    options={VIDEO_DURATIONS.map((d) => ({ id: d, label: d }))}
-                    value={duration}
-                    onChange={(v) => setDuration(String(v))}
-                  />
-                  <FieldBox
-                    label="Notas de grabación"
-                    value={notes}
-                    onChangeText={setNotes}
-                    multiline
-                    placeholder="Lugar, música, tono, qué debe saber el cliente…"
-                  />
-                </>
-              ) : null}
-
-              {isArticle ? (
-                <>
-                  <FieldBox
-                    label="Esquema"
-                    value={outline}
-                    onChangeText={setOutline}
-                    multiline
-                    placeholder="Introducción, puntos clave, cierre…"
-                  />
-                  <FieldBox
-                    label="Palabra clave SEO"
-                    value={keyword}
-                    onChangeText={setKeyword}
-                    placeholder="café de especialidad en Caracas"
-                  />
-                </>
-              ) : null}
-
-              {format === "otro" ? (
-                <FieldBox
-                  label="Notas de producción"
-                  value={notes}
-                  onChangeText={setNotes}
-                  multiline
-                  placeholder="Indicaciones para producir la pieza…"
-                />
-              ) : null}
-            </View>
-          </CollapsibleSection>
-
-          <FormSection title="Material y referencias" />
+            </>
+          )}
+        </>
+      ),
+    },
+    {
+      id: "material",
+      title: "Material y revisión",
+      icon: "paperclip",
+      content: (
+        <>
           {refs.length > 0 ? (
             <View className="gap-1.5">
               {refs.map((r, i) => (
@@ -1773,6 +2072,7 @@ function ContentFormHoja({
                   </Text>
                   <ScalePressable
                     onPress={() => setRefs((prev) => prev.filter((_, j) => j !== i))}
+                    accessibilityLabel={`Quitar la referencia ${r.label}`}
                     className="h-6 w-6 items-center justify-center rounded-full bg-surface"
                   >
                     <PortalIcon name="xmark" size={12.5} color={muted} />
@@ -1802,15 +2102,50 @@ function ContentFormHoja({
             autoCapitalize="none"
             keyboardType="url"
           />
-          <SwitchRow
-            label="Avisar al teléfono"
-            description="Si está «Para revisar», le pide que la apruebe."
-            value={notify}
-            onChange={setNotify}
+          {content ? (
+            <SwitchRow
+              label="Avisar al teléfono"
+              description="Si la pasas a «Revisión» o «Publicado», le llega el aviso."
+              icon="bell"
+              value={notify}
+              onChange={setNotify}
+            />
+          ) : null}
+          <FlowSummary
+            eyebrow={statusMeta.label}
+            icon={statusMeta.icon}
+            color={statusMeta.color}
+            title={title.trim() || "Sin título"}
+            body={caption.trim() || undefined}
+            chips={[
+              { icon: "calendar", label: `${formatWeekDay(date)} · ${time}` },
+              { icon: formatMeta.icon, label: formatMeta.label, color: formatMeta.color },
+              ...(channelText ? [{ icon: "globe" as const, label: channelText }] : []),
+              ...(funnelMeta
+                ? [{ icon: funnelMeta.icon, label: funnelMeta.label, color: funnelMeta.color }]
+                : []),
+            ]}
           />
         </>
-      ) : (
+      ),
+    },
+  ];
+
+  const clientSteps: FlowStep[] = [
+    {
+      id: "idea",
+      title: "Tu idea",
+      icon: "bulb",
+      canContinue: title.trim().length > 0,
+      hint: "Ponle un título",
+      content: (
         <>
+          <FieldBox
+            label="Título"
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Reel: así preparamos tu pedido"
+          />
           <FieldBox
             label="La idea"
             value={notes}
@@ -1827,8 +2162,112 @@ function ContentFormHoja({
             keyboardType="url"
           />
         </>
-      )}
-    </Hoja>
+      ),
+    },
+    {
+      id: "cuando",
+      title: "Cuándo y dónde",
+      icon: "calendar",
+      content: (
+        <>
+          {dateField}
+          {timeField}
+          {channelsField}
+          {formatField}
+          <FlowNote icon="paper-plane">
+            Le llega al estudio como idea para prepararla y enviártela a revisar.
+          </FlowNote>
+        </>
+      ),
+    },
+  ];
+
+  const finalAction = content ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save(notify)}
+      remove={
+        studio && content.id
+          ? {
+              title: "¿Borrar esta publicación?",
+              message: `«${content.title}» se eliminará del calendario.`,
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removeContent(content.id);
+                  toast.show({ label: "Publicación borrada", variant: "default" });
+                  closeOverlay();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : studio ? (
+    <FinishAction
+      kind="hold"
+      label="Mantén para añadir al calendario"
+      completedLabel="Guardando…"
+      icon="calendar"
+      busy={busy}
+      ask={
+        status === "review"
+          ? {
+              title: "¿Le pedimos que la revise?",
+              description: `${who} la tendrá en su calendario con el botón para aprobarla.`,
+              choices: notifyChoices({
+                now: {
+                  label: "Pedir su aprobación ahora",
+                  description: "Le llega «Para revisar» al teléfono en este momento.",
+                },
+                later: {
+                  label: "Cuando empiece su turno",
+                  description:
+                    "Sin aviso ahora: si no la ha revisado, el recordatorio de las 9:00 se la pide.",
+                },
+              }),
+            }
+          : {
+              title: "¿Le avisamos?",
+              description: `${who} la verá en su calendario y en su agenda.`,
+              choices: notifyChoices({
+                now: {
+                  label: "Añadir y avisar",
+                  description: "Le llega «Nuevo en tu calendario» al teléfono.",
+                },
+                silent: {
+                  label: "Añadir sin avisar",
+                  description: "La verá en su agenda cuando abra el portal.",
+                },
+              }),
+            }
+      }
+      onFinish={(choice) => save(choice === "now")}
+    />
+  ) : (
+    <FinishAction
+      kind="hold"
+      label="Mantén para proponer"
+      completedLabel="Enviando…"
+      icon="bulb"
+      busy={busy}
+      onFinish={() => save(false)}
+    />
+  );
+
+  return (
+    <StepHoja
+      onClose={closeOverlay}
+      eyebrow="Calendario de contenido"
+      title={content ? "Editar publicación" : studio ? "Nueva publicación" : "Proponer publicación"}
+      steps={studio ? studioSteps : clientSteps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(content)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -1905,8 +2344,6 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
   const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
-  const [askNotify, setAskNotify] = useState(false);
-  const [slideReset, setSlideReset] = useState(0);
 
   const {
     custom: customTaskTpls,
@@ -1932,12 +2369,11 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
     toast.show({ label: "Plantilla aplicada", variant: "default" });
   }
 
-  async function save(opts: { notify: boolean; due?: string }): Promise<void> {
+  async function save(opts: { notify: boolean; due?: string }): Promise<boolean> {
     if (!title.trim()) {
       toast.show({ label: "Escribe qué necesitas del cliente.", variant: "warning" });
       setStep(0);
-      setSlideReset((n) => n + 1);
-      return;
+      return false;
     }
     setBusy(true);
     try {
@@ -1958,14 +2394,17 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
           ? "Petición actualizada"
           : opts.notify
             ? `Petición enviada: ${who} ya tiene el aviso`
-            : "Petición creada sin avisar",
+            : due
+              ? `Petición creada: le llega ${morningReminderText(due)}`
+              : "Petición creada sin avisar",
         description: !task && due ? `Vence el ${formatShortDate(due)}` : undefined,
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
-      setSlideReset((n) => n + 1);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1974,6 +2413,7 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
   const expectsMeta = EXPECTS_OPTIONS.find((o) => o.id === expects) || EXPECTS_OPTIONS[0];
   const prio = PRIORITY_META[priority] || PRIORITY_META.normal;
   const fallbackDue = addDaysIso(todayIso(), 1);
+  const dueForAlert = dueDate || fallbackDue;
 
   const steps: FlowStep[] = [
     {
@@ -2107,39 +2547,18 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
       icon: "paper-plane-outline",
       content: (
         <>
-          <View className="gap-2.5 rounded-2xl border border-border bg-surface-secondary p-3.5">
-            <Text className="text-[15px] font-bold text-foreground" numberOfLines={3}>
-              {title.trim() || "Sin título"}
-            </Text>
-            {description.trim() ? (
-              <Text className="text-[12.5px] leading-[18px] text-muted" numberOfLines={4}>
-                {description.trim()}
-              </Text>
-            ) : null}
-            <View className="flex-row flex-wrap gap-1.5">
-              <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
-                <PortalIcon name={expectsMeta.icon} size={12} color={expectsMeta.color} />
-                <Text className="text-[11.5px] font-semibold text-foreground">
-                  {expectsMeta.label}
-                </Text>
-              </View>
-              <View className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1">
-                <PortalIcon name="calendar" size={12} color={muted} />
-                <Text className="text-[11.5px] font-semibold text-foreground">
-                  {dueDate ? `Vence ${formatShortDate(dueDate)}` : "Sin fecha"}
-                </Text>
-              </View>
-              <View
-                style={{ backgroundColor: hexWithAlpha(prio.color, 0.14) }}
-                className="flex-row items-center gap-1 rounded-full px-2.5 py-1"
-              >
-                <PortalIcon name="flame" size={12} color={prio.color} />
-                <Text style={{ color: prio.color }} className="text-[11.5px] font-semibold">
-                  {prio.label}
-                </Text>
-              </View>
-            </View>
-          </View>
+          <FlowSummary
+            title={title.trim() || "Sin título"}
+            body={description.trim() || undefined}
+            chips={[
+              { icon: expectsMeta.icon, label: expectsMeta.label, color: expectsMeta.color },
+              {
+                icon: "calendar",
+                label: dueDate ? `Vence ${formatShortDate(dueDate)}` : "Sin fecha",
+              },
+              { icon: "flame", label: prio.label, color: prio.color },
+            ]}
+          />
           {task ? (
             <SwitchRow
               label="Avisar al teléfono"
@@ -2149,10 +2568,10 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
               onChange={setNotify}
             />
           ) : (
-            <Text className="px-1 text-[12px] leading-[17px] text-muted">
-              Desliza para pedirlo; luego eliges si le avisamos ahora, si queda con recordatorio en
-              su cronograma o si solo aparece en su lista.
-            </Text>
+            <FlowNote>
+              Desliza para pedirlo; luego eliges si le avisamos ahora o cuando empiece su turno,
+              con el recordatorio de las 9:00.
+            </FlowNote>
           )}
         </>
       ),
@@ -2160,19 +2579,15 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
   ];
 
   const finalAction = task ? (
-    <View className="w-full flex-row items-center gap-2">
-      {task.id ? (
-        <PillButton
-          icon="trash-bin"
-          variant="danger-soft"
-          accessibilityLabel="Borrar petición"
-          disabled={busy}
-          onPress={() =>
-            confirmAction({
+    <EditFooter
+      busy={busy}
+      onSave={() => void save({ notify })}
+      remove={
+        task.id
+          ? {
               title: "¿Borrar esta petición?",
               message: `«${task.title}» dejará de aparecer en el portal.`,
-              confirmLabel: "Borrar",
-              onConfirm: async () => {
+              run: async () => {
                 setBusy(true);
                 try {
                   await removeTask(task.id);
@@ -2182,68 +2597,43 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
                   setBusy(false);
                 }
               },
-            })
-          }
-        />
-      ) : null}
-      <View className="flex-1">
-        <PillButton
-          label={busy ? "Guardando…" : "Guardar cambios"}
-          icon="check"
-          disabled={busy}
-          onPress={() => void save({ notify })}
-        />
-      </View>
-    </View>
+            }
+          : undefined
+      }
+    />
   ) : (
-    <ChoicePopover
-      isOpen={askNotify}
-      onOpenChange={(open) => {
-        setAskNotify(open);
-        // Cerró sin elegir (fondo o atrás): el deslizador vuelve al inicio.
-        if (!open) setSlideReset((n) => n + 1);
+    <FinishAction
+      kind="slide"
+      label="Desliza para pedir"
+      completedLabel="Enviando…"
+      icon="paper-plane"
+      busy={busy}
+      ask={{
+        title: "¿Cómo le avisamos?",
+        description: `${data?.client.name || "El cliente"} verá la petición en su portal.`,
+        choices: notifyChoices({
+          now: {
+            label: "Avisar ahora",
+            description: "Le llega una notificación al teléfono en este momento.",
+          },
+          later: {
+            label: "Cuando empiece su turno",
+            description: `Sin aviso ahora: le llega ${morningReminderText(dueForAlert)}, con lo que tiene pendiente${dueDate ? "" : " (vencerá mañana)"}.`,
+          },
+          silent: dueDate
+            ? undefined
+            : {
+                label: "Solo dejarla en su lista",
+                description: "Sin avisos ni fecha: la verá cuando abra su portal.",
+              },
+        }),
       }}
-      title="¿Cómo le avisamos?"
-      description={`${data?.client.name || "El cliente"} verá la petición en su portal.`}
-      choices={[
-        {
-          id: "now",
-          label: "Avisar ahora",
-          description: "Le llega una notificación al teléfono en este momento.",
-          icon: "bell",
-        },
-        {
-          id: "agenda",
-          label: "Avisar y dejar en su cronograma",
-          description: `Aviso ahora y recordatorio la mañana del ${formatShortDate(dueDate || fallbackDue)}.`,
-          icon: "calendar",
-          color: "#ff9800",
-        },
-        {
-          id: "silent",
-          label: "Crear sin avisar",
-          description: "La verá la próxima vez que abra su portal.",
-          icon: "bell-slash",
-          color: "#8e8e93",
-        },
-      ]}
-      onChoose={(id) => {
-        setAskNotify(false);
-        if (id === "silent") void save({ notify: false });
-        else if (id === "agenda") void save({ notify: true, due: dueDate || fallbackDue });
-        else void save({ notify: true });
-      }}
-    >
-      <SlideButton
-        label="Desliza para pedir"
-        completedLabel="Elige cómo avisar"
-        icon="paper-plane"
-        variant="accent"
-        isLoading={busy}
-        resetKey={slideReset}
-        onComplete={() => setAskNotify(true)}
-      />
-    </ChoicePopover>
+      onFinish={(choice) =>
+        choice === "later"
+          ? save({ notify: false, due: dueForAlert })
+          : save({ notify: choice === "now" })
+      }
+    />
   );
 
   return (
@@ -2254,6 +2644,7 @@ function TaskFormHoja({ task }: { task?: PortalTask | null }): JSX.Element {
       steps={steps}
       index={step}
       onIndexChange={setStep}
+      freeNav={Boolean(task)}
       finalAction={finalAction}
     />
   );
@@ -2318,7 +2709,7 @@ const RESOURCE_CAT_OPTIONS: { id: string; label: string; icon: IoniconName; colo
 ];
 
 function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): JSX.Element {
-  const { closeOverlay, createResource, removeResource, studio } = usePortal();
+  const { closeOverlay, createResource, removeResource, studio, data } = usePortal();
   const { toast } = useToast();
 
   const [url, setUrl] = useState(resource?.url || "");
@@ -2328,8 +2719,14 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
     resource?.category || (studio ? "Marca" : "Del cliente")
   );
   const [description, setDescription] = useState(resource?.description || "");
-  const [notify, setNotify] = useState(studio && !resource);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
+
+  const who = data?.client.name || "El cliente";
+  const cleanUrl = url.trim();
+  const urlOk = Boolean(resource?.storage_path) || isValidUrl(cleanUrl);
+  const kindMeta = RESOURCE_KIND_OPTIONS.find((k) => k.id === kind) || RESOURCE_KIND_OPTIONS[0];
+  const catMeta = RESOURCE_CAT_OPTIONS.find((c) => c.id === category);
 
   function onUrlChange(next: string): void {
     setUrl(next);
@@ -2338,11 +2735,11 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
     else if (/\.(png|jpe?g|webp|svg)($|\?)/i.test(next)) setKind("image");
   }
 
-  async function save(): Promise<void> {
-    const cleanUrl = url.trim();
-    if (!resource?.storage_path && (!cleanUrl || !isValidUrl(cleanUrl))) {
+  async function save(notify: boolean): Promise<boolean> {
+    if (!urlOk) {
       toast.show({ label: "Pega un enlace válido que empiece por https://", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
     const finalTitle = title.trim() || (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso");
     setBusy(true);
@@ -2357,114 +2754,169 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
         notify,
       });
       toast.show({
-        label: resource ? "Recurso actualizado" : "Recurso añadido",
+        label: resource
+          ? "Recurso actualizado"
+          : !studio
+            ? "Compartido con el estudio"
+            : notify
+              ? `Compartido: ${who} ya tiene el aviso`
+              : "Recurso añadido sin avisar",
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  const steps: FlowStep[] = [
+    {
+      id: "enlace",
+      title: "El enlace",
+      icon: "link",
+      canContinue: urlOk,
+      hint: "Pega un enlace https://",
+      content: (
+        <>
+          <FieldBox
+            label="Enlace (URL)"
+            value={url}
+            onChangeText={onUrlChange}
+            placeholder="https://drive.google.com/…"
+            autoCapitalize="none"
+            keyboardType="url"
+            hint="Detecta solo si es vídeo, documento o imagen."
+          />
+          <FieldBox
+            label="Título"
+            value={title}
+            onChangeText={setTitle}
+            placeholder={cleanUrl ? hostOfUrl(cleanUrl) : "Manual de marca, carpeta de fotos…"}
+          />
+          <DropdownSelect
+            label="Tipo de recurso"
+            options={RESOURCE_KIND_OPTIONS}
+            value={kind}
+            onChange={setKind}
+          />
+        </>
+      ),
+    },
+    {
+      id: "organizar",
+      title: "Organizar",
+      icon: "folder",
+      content: (
+        <>
+          <DropdownSelect
+            label="Categoría"
+            options={RESOURCE_CAT_OPTIONS}
+            value={catMeta ? category : "General"}
+            onChange={setCategory}
+          />
+          <FieldBox
+            label="Etiqueta personalizada (opcional)"
+            value={category}
+            onChangeText={setCategory}
+            placeholder="Marca, Guías, Accesos…"
+          />
+          <FieldBox
+            label="Descripción (opcional)"
+            value={description}
+            onChangeText={setDescription}
+            multiline
+            placeholder="Qué contiene o instrucciones para usarlo…"
+          />
+          <FlowSummary
+            eyebrow={kindMeta.label}
+            icon={kindMeta.icon}
+            color={kindMeta.color}
+            title={title.trim() || (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso")}
+            body={description.trim() || undefined}
+            chips={[
+              {
+                icon: catMeta?.icon || "folder",
+                label: category.trim() || "General",
+                color: catMeta?.color,
+              },
+              ...(cleanUrl ? [{ icon: "link" as const, label: hostOfUrl(cleanUrl) }] : []),
+            ]}
+          />
+          {!studio && !resource ? (
+            <FlowNote icon="paper-plane">Le llega al estudio en cuanto lo compartas.</FlowNote>
+          ) : null}
+        </>
+      ),
+    },
+  ];
+
+  const finalAction = resource ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save(false)}
+      remove={
+        studio && resource.id
+          ? {
+              title: "¿Borrar este recurso?",
+              message: `«${resource.title}» dejará de aparecer en Recursos.`,
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removeResource(resource.id);
+                  toast.show({ label: "Recurso borrado", variant: "default" });
+                  closeOverlay();
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <FinishAction
+      kind="hold"
+      label="Mantén para compartir"
+      completedLabel="Compartiendo…"
+      icon="folder"
+      busy={busy}
+      ask={
+        studio
+          ? {
+              title: "¿Le avisamos?",
+              description: `${who} lo encontrará en Documentos.`,
+              choices: notifyChoices({
+                now: {
+                  label: "Compartir y avisar",
+                  description: "Le llega «Recurso nuevo» al teléfono.",
+                },
+                silent: {
+                  label: "Compartir sin avisar",
+                  description: "Lo verá en Documentos cuando abra su portal.",
+                },
+              }),
+            }
+          : null
+      }
+      onFinish={(choice) => save(choice !== "silent")}
+    />
+  );
+
   return (
-    <Hoja
-      open
+    <StepHoja
       onClose={closeOverlay}
       eyebrow="Recursos y docs"
       title={resource ? "Editar recurso" : "Añadir recurso"}
-      subtitle="Carpetas de Drive, guías de marca, documentos o enlaces útiles."
-      footer={
-        <>
-          {studio && resource?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Borrar este recurso?",
-                  message: `«${resource.title}» dejará de aparecer en Recursos.`,
-                  confirmLabel: "Borrar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeResource(resource.id);
-                      toast.show({ label: "Recurso borrado", variant: "default" });
-                      closeOverlay();
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : "Guardar"}
-            icon="folder-outline"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FormCard title="Enlace y clasificación" icon="folder-outline">
-        <FieldBox
-          label="Enlace (URL)"
-          value={url}
-          onChangeText={onUrlChange}
-          placeholder="https://drive.google.com/…"
-          autoCapitalize="none"
-          keyboardType="url"
-          hint="Detecta automáticamente si es Vídeo, Documento o Imagen."
-        />
-        <FieldBox
-          label="Título"
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Manual de marca, carpeta de fotos…"
-        />
-        <DropdownSelect
-          label="Tipo de recurso"
-          options={RESOURCE_KIND_OPTIONS}
-          value={kind}
-          onChange={setKind}
-        />
-        <DropdownSelect
-          label="Categoría"
-          options={RESOURCE_CAT_OPTIONS}
-          value={RESOURCE_CAT_OPTIONS.some((c) => c.id === category) ? category : "General"}
-          onChange={setCategory}
-        />
-        <FieldBox
-          label="Etiqueta personalizada (opcional)"
-          value={category}
-          onChangeText={setCategory}
-          placeholder="Marca, Guías, Accesos…"
-        />
-      </FormCard>
-
-      <FormCard title="Descripción y aviso" icon="document-text-outline">
-        <FieldBox
-          label="Descripción (opcional)"
-          value={description}
-          onChangeText={setDescription}
-          multiline
-          placeholder="Qué contiene o instrucciones para usarlo…"
-        />
-        {studio ? (
-          <SwitchRow
-            label="Avisar al teléfono"
-            description="Notifica al cliente que tiene un nuevo recurso disponible."
-            value={notify}
-            onChange={setNotify}
-          />
-        ) : null}
-      </FormCard>
-    </Hoja>
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(resource)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -2507,11 +2959,21 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
   const [campaign, setCampaign] = useState(lead?.campaign || "");
   const [notes, setNotes] = useState(lead?.notes || "");
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
 
-  async function save(): Promise<void> {
+  const contactAction = parseContactAction(contact);
+  const sourceMeta = LEAD_SOURCE_OPTIONS.find((s) => s.id === source) || LEAD_SOURCE_OPTIONS[0];
+  const stageMeta =
+    stage === "perdido"
+      ? { label: "Perdido", color: "#ff3b30", icon: "circle-xmark" as const }
+      : LEAD_PIPELINE_STEPS.find((s) => s.id === stage) || LEAD_PIPELINE_STEPS[0];
+  const amount = Number(value) || 0;
+
+  async function save(): Promise<boolean> {
     if (!name.trim()) {
       toast.show({ label: "Escribe el nombre del contacto o empresa.", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
     setBusy(true);
     try {
@@ -2521,180 +2983,224 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
         contact,
         source,
         stage,
-        value: Number(value) || undefined,
+        value: amount || undefined,
         date: date || todayIso(),
         campaign,
         notes,
       });
-      toast.show({ label: lead ? "Lead actualizado" : "Lead registrado", variant: "success" });
+      toast.show({ label: lead ? "Lead actualizado" : "Lead añadido al embudo", variant: "success" });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  const steps: FlowStep[] = [
+    {
+      id: "contacto",
+      title: "Contacto y origen",
+      icon: "person",
+      canContinue: name.trim().length > 0,
+      hint: "Escribe quién es",
+      content: (
+        <>
+          <FieldBox
+            label="Quién (nombre o empresa)"
+            value={name}
+            onChangeText={setName}
+            placeholder="Ej. María Gómez · Estudio Norte"
+          />
+          <FieldBox
+            label="Contacto"
+            value={contact}
+            onChangeText={setContact}
+            placeholder="Teléfono, WhatsApp, correo o @usuario"
+            autoCapitalize="none"
+          />
+          {contactAction ? (
+            <View className="self-start">
+              <PillButton
+                label={`Abrir en ${contactAction.label}`}
+                icon={
+                  contactAction.kind === "whatsapp"
+                    ? "logo-whatsapp"
+                    : contactAction.kind === "instagram"
+                      ? "logo-instagram"
+                      : "mail-outline"
+                }
+                size="sm"
+                variant="secondary"
+                onPress={() => void Linking.openURL(contactAction.url).catch(() => {})}
+              />
+            </View>
+          ) : null}
+          <DropdownSelect
+            label="Llegó por (origen)"
+            options={LEAD_SOURCE_OPTIONS}
+            value={source}
+            onChange={setSource}
+          />
+        </>
+      ),
+    },
+    {
+      id: "embudo",
+      title: "Embudo y valor",
+      icon: "funnel",
+      content: (
+        <>
+          <StatusStepper
+            scrollable
+            label="Etapa del embudo"
+            steps={LEAD_PIPELINE_STEPS}
+            value={stage === "perdido" ? "nuevo" : stage}
+            onChange={setStage}
+          />
+          <View className="flex-row items-center justify-between pt-0.5">
+            <Text className="text-[11.5px] text-muted">¿Se cayó esta oportunidad?</Text>
+            <TagPill
+              label={stage === "perdido" ? "Marcado como perdido" : "Marcar perdido"}
+              active={stage === "perdido"}
+              onPress={() => setStage((s) => (s === "perdido" ? "nuevo" : "perdido"))}
+            />
+          </View>
+          <HeroSlider
+            label="Valor estimado (USD)"
+            value={Math.min(5000, amount)}
+            onChange={(v) => setValue(v > 0 ? String(v) : "")}
+            min={0}
+            max={5000}
+            step={50}
+            color="#34c759"
+            formatValue={(v) => (v === 0 ? "Sin monto" : `$${v.toLocaleString("es-ES")}`)}
+            ticks={[
+              { value: 0, label: "$0" },
+              { value: 500, label: "$500" },
+              { value: 1500, label: "$1.5k" },
+              { value: 3000, label: "$3k" },
+              { value: 5000, label: "$5k+" },
+            ]}
+          />
+          <FieldBox
+            label="Monto exacto (USD)"
+            value={value}
+            onChangeText={setValue}
+            placeholder="850"
+            keyboardType="numeric"
+          />
+        </>
+      ),
+    },
+    {
+      id: "seguimiento",
+      title: "Fecha y seguimiento",
+      icon: "calendar",
+      content: (
+        <>
+          <DateField
+            label="Fecha"
+            value={date}
+            onChange={setDate}
+            presets={[
+              { label: "Hoy", iso: todayIso() },
+              { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
+              { label: "Hace 3 días", iso: addDaysIso(todayIso(), -3) },
+            ]}
+          />
+          <FieldBox
+            label="Campaña (opcional)"
+            value={campaign}
+            onChangeText={setCampaign}
+            placeholder="Reel de ofertas, Meta Ads Noviembre…"
+          />
+          <FieldBox
+            label="Notas"
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            placeholder="Qué busca, presupuesto, próximo paso…"
+          />
+          <FlowSummary
+            eyebrow={stageMeta.label}
+            icon={stageMeta.icon}
+            color={stageMeta.color}
+            title={name.trim() || "Sin nombre"}
+            body={notes.trim() || undefined}
+            chips={[
+              { icon: sourceMeta.icon, label: sourceMeta.label, color: sourceMeta.color },
+              ...(amount
+                ? [
+                    {
+                      icon: "circle-dollar" as const,
+                      label: `$${amount.toLocaleString("es-ES")}`,
+                      color: "#34c759",
+                    },
+                  ]
+                : []),
+              { icon: "calendar", label: formatShortDate(date) },
+              ...(campaign.trim() ? [{ icon: "megaphone" as const, label: campaign.trim() }] : []),
+            ]}
+          />
+        </>
+      ),
+    },
+  ];
+
+  const finalAction = lead ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save()}
+      remove={
+        lead.id
+          ? {
+              title: "¿Eliminar este lead?",
+              message: `«${lead.name}» se eliminará del embudo.`,
+              label: "Eliminar",
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removeLead(lead.id);
+                  toast.show({ label: "Lead eliminado", variant: "default" });
+                  closeOverlay();
+                } catch (e) {
+                  toast.show({
+                    label: e instanceof Error ? e.message : "No se pudo borrar",
+                    variant: "danger",
+                  });
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <FinishAction
+      kind="slide"
+      label="Desliza para añadir al embudo"
+      completedLabel="Guardando…"
+      icon="funnel"
+      busy={busy}
+      onFinish={() => save()}
+    />
+  );
+
   return (
-    <Hoja
-      open
+    <StepHoja
       onClose={closeOverlay}
       eyebrow="Embudo de leads"
       title={lead ? "Editar lead" : "Nuevo lead"}
-      subtitle="Registra interesados, su origen, etapa y valor estimado."
-      footer={
-        <>
-          {lead?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Eliminar este lead?",
-                  message: `«${lead.name}» se eliminará del embudo.`,
-                  confirmLabel: "Eliminar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeLead(lead.id);
-                      toast.show({ label: "Lead eliminado", variant: "default" });
-                      closeOverlay();
-                    } catch (e) {
-                      toast.show({
-                        label: e instanceof Error ? e.message : "No se pudo borrar",
-                        variant: "danger",
-                      });
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
-            />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : "Guardar"}
-            icon="checkmark"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FormCard title="Contacto y origen" icon="person-outline">
-        <FieldBox
-          label="Quién (nombre o empresa)"
-          value={name}
-          onChangeText={setName}
-          placeholder="Ej. María Gómez · Estudio Norte"
-        />
-        <FieldBox
-          label="Contacto"
-          value={contact}
-          onChangeText={setContact}
-          placeholder="Teléfono, WhatsApp, correo o @usuario"
-          autoCapitalize="none"
-        />
-        {parseContactAction(contact) ? (
-          <View className="self-start">
-            <PillButton
-              label={`Abrir en ${parseContactAction(contact)!.label}`}
-              icon={
-                parseContactAction(contact)!.kind === "whatsapp"
-                  ? "logo-whatsapp"
-                  : parseContactAction(contact)!.kind === "instagram"
-                    ? "logo-instagram"
-                    : "mail-outline"
-              }
-              size="sm"
-              variant="secondary"
-              onPress={() => void Linking.openURL(parseContactAction(contact)!.url).catch(() => {})}
-            />
-          </View>
-        ) : null}
-        <DropdownSelect
-          label="Llegó por (origen)"
-          options={LEAD_SOURCE_OPTIONS}
-          value={source}
-          onChange={setSource}
-        />
-      </FormCard>
-
-      <FormCard
-        title="Embudo y valor"
-        icon="funnel-outline"
-        badge={stage === "perdido" ? <Tone label="Perdido" tone="danger" /> : undefined}
-      >
-        <StatusStepper
-          scrollable
-          label="Etapa del embudo"
-          steps={LEAD_PIPELINE_STEPS}
-          value={stage === "perdido" ? "nuevo" : stage}
-          onChange={setStage}
-        />
-        <View className="flex-row items-center justify-between pt-0.5">
-          <Text className="text-[11.5px] text-muted">¿Se cayó esta oportunidad?</Text>
-          <TagPill
-            label={stage === "perdido" ? "Marcado como perdido" : "Marcar perdido"}
-            active={stage === "perdido"}
-            onPress={() => setStage((s) => (s === "perdido" ? "nuevo" : "perdido"))}
-          />
-        </View>
-
-        <HeroSlider
-          label="Valor estimado (USD)"
-          value={Math.min(5000, Number(value) || 0)}
-          onChange={(v) => setValue(v > 0 ? String(v) : "")}
-          min={0}
-          max={5000}
-          step={50}
-          color="#34c759"
-          formatValue={(v) => (v === 0 ? "Sin monto" : `$${v.toLocaleString("es-ES")}`)}
-          ticks={[
-            { value: 0, label: "$0" },
-            { value: 500, label: "$500" },
-            { value: 1500, label: "$1.5k" },
-            { value: 3000, label: "$3k" },
-            { value: 5000, label: "$5k+" },
-          ]}
-        />
-        <FieldBox
-          label="Monto exacto (USD)"
-          value={value}
-          onChangeText={setValue}
-          placeholder="850"
-          keyboardType="numeric"
-        />
-      </FormCard>
-
-      <FormCard title="Fecha y seguimiento" icon="calendar-outline">
-        <DateField
-          label="Fecha"
-          value={date}
-          onChange={setDate}
-          presets={[
-            { label: "Hoy", iso: todayIso() },
-            { label: "Ayer", iso: addDaysIso(todayIso(), -1) },
-            { label: "Hace 3 días", iso: addDaysIso(todayIso(), -3) },
-          ]}
-        />
-        <FieldBox
-          label="Campaña (opcional)"
-          value={campaign}
-          onChangeText={setCampaign}
-          placeholder="Reel de ofertas, Meta Ads Noviembre…"
-        />
-        <FieldBox
-          label="Notas"
-          value={notes}
-          onChangeText={setNotes}
-          multiline
-          placeholder="Qué busca, presupuesto, próximo paso…"
-        />
-      </FormCard>
-    </Hoja>
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(lead)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -2828,6 +3334,12 @@ function MeetingLinkCard({
   );
 }
 
+const MEETING_MODES: { id: string; label: string; icon: IoniconName }[] = [
+  { id: "video", label: "Videollamada", icon: "video" },
+  { id: "call", label: "Llamada", icon: "handset" },
+  { id: "in_person", label: "Presencial", icon: "map-pin" },
+];
+
 function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.Element {
   const { data, closeOverlay, createMeeting, removeMeeting, studio } = usePortal();
   const { toast } = useToast();
@@ -2852,6 +3364,11 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
   const [place, setPlace] = useState(meeting?.place || "");
   const [notes, setNotes] = useState(meeting?.notes || "");
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
+
+  const inPerson = mode === "in_person";
+  const linkOk = inPerson || !link.trim() || isValidUrl(link.trim());
+  const modeMeta = MEETING_MODES.find((m) => m.id === mode) || MEETING_MODES[0];
 
   function updateSlot(id: number, patch: Partial<SlotDraft>): void {
     setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -2868,27 +3385,29 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
     setSlots((prev) => prev.filter((s) => s.id !== id));
   }
 
-  async function save(): Promise<void> {
+  async function save(): Promise<boolean> {
     if (!topic.trim()) {
       toast.show({ label: "Escribe el tema de la reunión.", variant: "warning" });
-      return;
+      setStep(0);
+      return false;
     }
 
-    const finalLink =
-      mode === "in_person"
-        ? undefined
-        : link.trim() || generateMeetingLink(data?.client.name, topic);
+    const finalLink = inPerson
+      ? undefined
+      : link.trim() || generateMeetingLink(data?.client.name, topic);
 
     if (finalLink && !isValidUrl(finalLink)) {
       toast.show({ label: "El enlace debe empezar por https://", variant: "warning" });
-      return;
+      setStep(2);
+      return false;
     }
 
     if (studio) {
       const startsAt = buildIsoFromDateAndTime(day, time);
       if (!startsAt) {
         toast.show({ label: "Elige una fecha y hora válidas.", variant: "warning" });
-        return;
+        setStep(1);
+        return false;
       }
       setBusy(true);
       try {
@@ -2902,21 +3421,23 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
           duration,
           starts_at: startsAt,
           link: finalLink,
-          place: mode === "in_person" ? place.trim() || undefined : undefined,
+          place: inPerson ? place.trim() || undefined : undefined,
           notes,
           status: meeting?.status || "confirmed",
         });
         toast.show({
           label: meeting ? "Reunión actualizada" : "Reunión agendada con sala lista",
+          description: meeting ? undefined : "Le llegó «Reunión confirmada» al cliente.",
           variant: "success",
         });
         closeOverlay();
+        return true;
       } catch (e) {
         toast.show({ label: e instanceof Error ? e.message : "No se guardó", variant: "danger" });
+        return false;
       } finally {
         setBusy(false);
       }
-      return;
     }
 
     const optionIsos = [
@@ -2932,7 +3453,8 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
         label: "Propón al menos un horario válido en el calendario.",
         variant: "warning",
       });
-      return;
+      setStep(1);
+      return false;
     }
 
     setBusy(true);
@@ -2943,153 +3465,70 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
         duration,
         options: optionIsos,
         link: finalLink,
-        place: mode === "in_person" ? place.trim() || undefined : undefined,
+        place: inPerson ? place.trim() || undefined : undefined,
         notes,
         status: "requested",
       });
       toast.show({
-        label: "Reunión solicitada · Sala lista para confirmar",
+        label: "Reunión solicitada",
+        description: "El estudio elige uno de tus horarios y te confirma.",
         variant: "success",
       });
       closeOverlay();
+      return true;
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se envió", variant: "danger" });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow="Reuniones"
-      title={meeting ? "Editar reunión" : studio ? "Agendar reunión" : "Pedir una reunión"}
-      subtitle={
-        studio
-          ? "Asigna fecha, duración y sala automática o enlace propio."
-          : "Propón hasta 3 horarios con el calendario; la sala se genera automáticamente."
-      }
-      footer={
-        <>
-          {studio && meeting?.id ? (
-            <PillButton
-              label="Borrar"
-              variant="danger-soft"
-              disabled={busy}
-              onPress={() =>
-                confirmAction({
-                  title: "¿Eliminar esta reunión?",
-                  message: `«${meeting.topic}» dejará de aparecer en el portal.`,
-                  confirmLabel: "Eliminar",
-                  onConfirm: async () => {
-                    setBusy(true);
-                    try {
-                      await removeMeeting(meeting.id);
-                      toast.show({ label: "Reunión eliminada", variant: "default" });
-                      closeOverlay();
-                    } catch (e) {
-                      toast.show({
-                        label: e instanceof Error ? e.message : "No se pudo borrar",
-                        variant: "danger",
-                      });
-                    } finally {
-                      setBusy(false);
-                    }
-                  },
-                })
-              }
+  const whenStep: FlowStep = studio
+    ? {
+        id: "cuando",
+        title: "Día y hora",
+        icon: "calendar",
+        content: (
+          <>
+            <DateField
+              label="Día"
+              value={day}
+              onChange={setDay}
+              presets={[{ label: "Hoy", iso: todayIso() }, ...workdays.slice(0, 4)]}
             />
-          ) : null}
-          <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
-          <PillButton
-            label={busy ? "Guardando…" : meeting ? "Guardar" : studio ? "Agendar" : "Pedir reunión"}
-            icon="calendar-outline"
-            disabled={busy}
-            onPress={() => void save()}
-          />
-        </>
-      }
-    >
-      <FormCard title="Tema y formato" icon="videocam-outline">
-        <FieldBox
-          label="Tema"
-          value={topic}
-          onChangeText={setTopic}
-          placeholder="Revisión del calendario de diciembre"
-        />
-
-        <View className="gap-1.5">
-          <Text className="text-[12px] font-semibold text-foreground">Modalidad</Text>
-          <Segment
-            items={[
-              { id: "video", label: "Videollamada" },
-              { id: "call", label: "Llamada" },
-              { id: "in_person", label: "Presencial" },
-            ]}
-            value={mode}
-            onChange={setMode}
-          />
-        </View>
-
-        <HeroSlider
-          label="Duración"
-          value={duration}
-          onChange={setDuration}
-          min={15}
-          max={120}
-          step={15}
-          formatValue={durLabel}
-          ticks={[
-            { value: 15, label: "15m" },
-            { value: 30, label: "30m" },
-            { value: 45, label: "45m" },
-            { value: 60, label: "1h" },
-            { value: 90, label: "1h 30" },
-            { value: 120, label: "2h" },
-          ]}
-        />
-      </FormCard>
-
-      {studio ? (
-        <FormCard title="Fecha y horario de ingreso" icon="calendar-outline">
-          <DateField
-            label="Día"
-            value={day}
-            onChange={setDay}
-            presets={[{ label: "Hoy", iso: todayIso() }, ...workdays.slice(0, 4)]}
-          />
-          <TimeQuickPicker
-            label="Hora de inicio"
-            value={time}
-            onChange={setTime}
-            presets={MEETING_TIME_PRESETS}
-          />
-          <View
-            style={{
-              backgroundColor: hexWithAlpha(accent, 0.12),
-              borderColor: hexWithAlpha(accent, 0.3),
-            }}
-            className="flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-2.5"
-          >
-            <PortalIcon name="clock" size={16} color={accent} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-[10.5px] font-bold uppercase tracking-[0.7px] text-accent">
-                Periodo asignado
-              </Text>
-              <Text className="text-[13.5px] font-semibold text-foreground">
-                {formatWeekDay(day)} · {formatTimeRange(time, duration)} ({durLabel(duration)})
-              </Text>
+            <TimeQuickPicker
+              label="Hora de inicio"
+              value={time}
+              onChange={setTime}
+              presets={MEETING_TIME_PRESETS}
+            />
+            <View
+              style={{
+                backgroundColor: hexWithAlpha(accent, 0.12),
+                borderColor: hexWithAlpha(accent, 0.3),
+              }}
+              className="flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-2.5"
+            >
+              <PortalIcon name="clock" size={16} color={accent} />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[10.5px] font-bold uppercase tracking-[0.7px] text-accent">
+                  Periodo asignado
+                </Text>
+                <Text className="text-[13.5px] font-semibold text-foreground">
+                  {formatWeekDay(day)} · {formatTimeRange(time, duration)} ({durLabel(duration)})
+                </Text>
+              </View>
             </View>
-          </View>
-        </FormCard>
-      ) : (
-        <FormCard
-          title="Horarios disponibles"
-          icon="calendar-outline"
-          badge={<Tone label={`${slots.length}/3`} tone="accent" />}
-        >
-          <View className="gap-3">
+          </>
+        ),
+      }
+    : {
+        id: "horarios",
+        title: "Tus horarios",
+        icon: "calendar",
+        content: (
+          <>
             {slots.map((slot, idx) => (
               <View
                 key={slot.id}
@@ -3113,13 +3552,13 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                     <ScalePressable
                       onPress={() => removeSlot(slot.id)}
                       hitSlop={6}
+                      accessibilityLabel={`Quitar la opción ${idx + 1}`}
                       className="h-7 w-7 items-center justify-center rounded-full bg-surface-secondary"
                     >
                       <PortalIcon name="xmark" size={13} color={muted} />
                     </ScalePressable>
                   ) : null}
                 </View>
-
                 <DateField
                   label="Día"
                   value={slot.day}
@@ -3134,7 +3573,6 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                 />
               </View>
             ))}
-
             {slots.length < 3 ? (
               <View className="self-start">
                 <PillButton
@@ -3146,41 +3584,170 @@ function MeetingFormHoja({ meeting }: { meeting?: PortalMeeting | null }): JSX.E
                 />
               </View>
             ) : null}
-          </View>
-        </FormCard>
-      )}
+          </>
+        ),
+      };
 
-      <FormCard
-        title={mode === "in_person" ? "Ubicación" : "Enlace de sala"}
-        icon={mode === "in_person" ? "location-outline" : "link-outline"}
-      >
-        {mode === "in_person" ? (
+  const steps: FlowStep[] = [
+    {
+      id: "tema",
+      title: "Tema y formato",
+      icon: "video",
+      canContinue: topic.trim().length > 0,
+      hint: "Escribe el tema",
+      content: (
+        <>
           <FieldBox
-            label={studio ? "Dónde (dirección o lugar)" : "Lugar sugerido (opcional)"}
-            value={place}
-            onChangeText={setPlace}
-            placeholder="Oficina, café o dirección exacta"
+            label="Tema"
+            value={topic}
+            onChangeText={setTopic}
+            placeholder="Revisión del calendario de diciembre"
           />
-        ) : (
-          <MeetingLinkCard
-            link={link}
-            onChangeLink={setLink}
-            clientName={data?.client.name}
-            topic={topic}
+          <View className="gap-1.5">
+            <Text className="text-[12px] font-semibold text-foreground">Modalidad</Text>
+            <Segment
+              items={MEETING_MODES.map((m) => ({ id: m.id, label: m.label }))}
+              value={mode}
+              onChange={setMode}
+            />
+          </View>
+          <HeroSlider
+            label="Duración"
+            value={duration}
+            onChange={setDuration}
+            min={15}
+            max={120}
+            step={15}
+            formatValue={durLabel}
+            ticks={[
+              { value: 15, label: "15m" },
+              { value: 30, label: "30m" },
+              { value: 45, label: "45m" },
+              { value: 60, label: "1h" },
+              { value: 90, label: "1h 30" },
+              { value: 120, label: "2h" },
+            ]}
           />
-        )}
-      </FormCard>
+        </>
+      ),
+    },
+    whenStep,
+    {
+      id: "sala",
+      title: inPerson ? "Lugar y notas" : "Sala y notas",
+      icon: inPerson ? "map-pin" : "link",
+      content: (
+        <>
+          {inPerson ? (
+            <FieldBox
+              label={studio ? "Dónde (dirección o lugar)" : "Lugar sugerido (opcional)"}
+              value={place}
+              onChangeText={setPlace}
+              placeholder="Oficina, café o dirección exacta"
+            />
+          ) : (
+            <MeetingLinkCard
+              link={link}
+              onChangeLink={setLink}
+              clientName={data?.client.name}
+              topic={topic}
+            />
+          )}
+          <FieldBox
+            label="Notas / agenda (opcional)"
+            value={notes}
+            onChangeText={setNotes}
+            multiline
+            placeholder="De qué quieres hablar, puntos clave o enlaces previos…"
+          />
+          <FlowSummary
+            eyebrow={modeMeta.label}
+            icon={modeMeta.icon}
+            title={topic.trim() || "Sin tema"}
+            body={notes.trim() || undefined}
+            chips={[
+              studio
+                ? {
+                    icon: "calendar",
+                    label: `${formatWeekDay(day)} · ${formatTimeRange(time, duration)}`,
+                  }
+                : {
+                    icon: "calendar",
+                    label: `${slots.length} ${slots.length === 1 ? "horario" : "horarios"} propuestos`,
+                  },
+              { icon: "stopwatch", label: durLabel(duration) },
+              ...(inPerson
+                ? place.trim()
+                  ? [{ icon: "map-pin" as const, label: place.trim() }]
+                  : []
+                : link.trim() && linkOk
+                  ? [{ icon: "link" as const, label: hostOfUrl(link) }]
+                  : []),
+            ]}
+          />
+          {!meeting ? (
+            <FlowNote icon={studio ? "bell" : "paper-plane"}>
+              {studio
+                ? "Le llega «Reunión confirmada» al momento y, el día de la reunión, un recordatorio a las 9:00."
+                : "El estudio elige uno de tus horarios y te confirma con la sala lista."}
+            </FlowNote>
+          ) : null}
+        </>
+      ),
+    },
+  ];
 
-      <FormCard title="Agenda y notas" icon="document-text-outline">
-        <FieldBox
-          label="Notas / agenda (opcional)"
-          value={notes}
-          onChangeText={setNotes}
-          multiline
-          placeholder="De qué quieres hablar, puntos clave o enlaces previos…"
-        />
-      </FormCard>
-    </Hoja>
+  const finalAction = meeting ? (
+    <EditFooter
+      busy={busy}
+      onSave={() => void save()}
+      remove={
+        studio && meeting.id
+          ? {
+              title: "¿Eliminar esta reunión?",
+              message: `«${meeting.topic}» dejará de aparecer en el portal.`,
+              label: "Eliminar",
+              run: async () => {
+                setBusy(true);
+                try {
+                  await removeMeeting(meeting.id);
+                  toast.show({ label: "Reunión eliminada", variant: "default" });
+                  closeOverlay();
+                } catch (e) {
+                  toast.show({
+                    label: e instanceof Error ? e.message : "No se pudo borrar",
+                    variant: "danger",
+                  });
+                } finally {
+                  setBusy(false);
+                }
+              },
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <FinishAction
+      kind="slide"
+      label={studio ? "Desliza para agendar" : "Desliza para pedir la reunión"}
+      completedLabel={studio ? "Agendando…" : "Enviando…"}
+      icon="calendar"
+      busy={busy}
+      onFinish={() => save()}
+    />
+  );
+
+  return (
+    <StepHoja
+      onClose={closeOverlay}
+      eyebrow="Reuniones"
+      title={meeting ? "Editar reunión" : studio ? "Agendar reunión" : "Pedir una reunión"}
+      steps={steps}
+      index={step}
+      onIndexChange={setStep}
+      freeNav={Boolean(meeting)}
+      finalAction={finalAction}
+    />
   );
 }
 
@@ -3408,6 +3975,8 @@ export function ReunionesListHoja(): JSX.Element {
   const { data, studio, closeOverlay, openOverlay, updateMeeting, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
+  const surface = useThemeColor("surface");
+  const { height: winH } = useWindowDimensions();
 
   const meetings = data?.meetings ?? [];
   const modeIcon = (m?: string): IoniconName =>
@@ -3415,12 +3984,189 @@ export function ReunionesListHoja(): JSX.Element {
   const modeLabel = (m?: string): string =>
     m === "in_person" ? "Presencial" : m === "call" ? "Llamada" : "Videollamada";
 
+  // Por estado: lo que viene, lo que falta confirmar (o reprogramar) y lo pasado.
+  const nowMs = new Date().getTime();
+  const endMs = (m: PortalMeeting) =>
+    m.starts_at ? new Date(m.starts_at).getTime() + (m.duration || 45) * 60_000 : 0;
+  const upcoming = meetings
+    .filter((m) => m.status === "confirmed" && endMs(m) >= nowMs)
+    .sort((a, b) => endMs(a) - endMs(b));
+  const pending = meetings.filter((m) => m.status === "requested" || m.status === "declined");
+  const past = meetings
+    .filter((m) => !upcoming.includes(m) && !pending.includes(m))
+    .sort((a, b) => endMs(b) - endMs(a));
+  const [tab, setTab] = useState(() =>
+    upcoming.length === 0 && pending.length > 0 ? "pendientes" : "proximas"
+  );
+
+  const card = (m: PortalMeeting) => {
+    const dur = m.duration || 45;
+    const statusTone =
+      m.status === "confirmed"
+        ? endMs(m) >= nowMs
+          ? { label: "Confirmada", tone: "success" as const }
+          : { label: "Pasó", tone: "default" as const }
+        : m.status === "requested"
+          ? { label: "Solicitada", tone: "warning" as const }
+          : m.status === "cancelled" || m.status === "declined"
+            ? {
+                label: m.status === "declined" ? "Reprogramar" : "Cancelada",
+                tone: "danger" as const,
+              }
+            : { label: "Hecha", tone: "default" as const };
+
+    return (
+      <View
+        key={m.id}
+        className="gap-2.5 rounded-[22px] border border-border bg-surface-secondary p-3.5"
+      >
+        <View className="flex-row items-start justify-between gap-2">
+          <View className="min-w-0 flex-1 flex-row items-start gap-2.5">
+            <Bubble
+              icon={modeIcon(m.mode)}
+              color={m.status === "confirmed" ? "#34c759" : "#387aff"}
+              size={38}
+            />
+            <View className="min-w-0 flex-1">
+              <Text className="text-[14px] font-semibold text-foreground">{m.topic}</Text>
+              <Text className="mt-0.5 text-[12px] text-muted">
+                {modeLabel(m.mode)} · {durLabel(dur)}
+              </Text>
+            </View>
+          </View>
+          <Tone label={statusTone.label} tone={statusTone.tone} />
+        </View>
+
+        {m.starts_at ? (
+          <View className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-2">
+            <PortalIcon name="calendar" size={13.5} color={muted} />
+            <Text className="text-[12.5px] font-semibold text-foreground">
+              {formatIsoRange(m.starts_at, dur)}
+            </Text>
+          </View>
+        ) : m.options && m.options.length > 0 ? (
+          <View className="gap-1.5">
+            <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
+              {studio ? "Horarios que propuso" : "Horarios propuestos"}
+            </Text>
+            {m.options.map((opt) => (
+              <View
+                key={opt}
+                className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-1.5"
+              >
+                <PortalIcon name="clock" size={12.5} color={muted} />
+                <Text className="text-[12px] font-medium text-foreground">
+                  {formatIsoRange(opt, dur)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text className="text-[12px] text-muted">Horario por confirmar</Text>
+        )}
+
+        {m.place ? (
+          <View className="flex-row items-center gap-1.5">
+            <PortalIcon name="map-pin" size={12.5} color={muted} />
+            <Text className="text-[12px] text-muted">{m.place}</Text>
+          </View>
+        ) : null}
+
+        {m.notes ? <Text className="text-[12.5px] text-muted">{m.notes}</Text> : null}
+
+        {m.studio_note ? (
+          <View className="rounded-2xl bg-accent/10 px-3 py-2">
+            <Text className="text-[12px] text-foreground">«{m.studio_note}» — Schwarck</Text>
+          </View>
+        ) : null}
+
+        <View className="flex-row flex-wrap gap-2 pt-0.5">
+          {m.link && m.status === "confirmed" && endMs(m) >= nowMs ? (
+            <PillButton
+              label="Unirse"
+              icon="videocam-outline"
+              size="sm"
+              onPress={() => void openResourceUrl(m.link)}
+            />
+          ) : null}
+
+          {studio && m.status === "requested" ? (
+            <PillButton
+              label="Confirmar / responder"
+              icon="checkmark-circle-outline"
+              size="sm"
+              onPress={() => openOverlay({ type: "confirmar-reunion", id: m.id })}
+            />
+          ) : null}
+
+          {studio ? (
+            <PillButton
+              label="Editar"
+              icon="create-outline"
+              size="sm"
+              variant="secondary"
+              onPress={() => openOverlay({ type: "crear", kind: "meeting", meeting: m })}
+            />
+          ) : null}
+
+          {studio && m.status === "confirmed" ? (
+            <PillButton
+              label="Hecha"
+              icon="checkmark"
+              size="sm"
+              variant="secondary"
+              onPress={async () => {
+                await updateMeeting(m.id, { status: "done" });
+                toast.show({ label: "Reunión marcada como hecha", variant: "success" });
+              }}
+            />
+          ) : null}
+
+          {m.status === "requested" || (m.status === "confirmed" && endMs(m) >= nowMs) ? (
+            <PillButton
+              label="Cancelar"
+              size="sm"
+              variant="danger-soft"
+              onPress={() =>
+                confirmAction({
+                  title: "¿Cancelar la reunión?",
+                  message: `Se cancelará «${m.topic}» y se avisará al equipo.`,
+                  confirmLabel: "Cancelar reunión",
+                  onConfirm: async () => {
+                    await updateMeeting(m.id, { status: "cancelled" });
+                    toast.show({ label: "Reunión cancelada", variant: "default" });
+                  },
+                })
+              }
+            />
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
+  const page = (list: PortalMeeting[], empty: { title: string; description: string }) => (
+    <ScrollShadow size={28} color={surface} className="flex-1">
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ gap: 12, paddingTop: 12, paddingBottom: 4 }}
+      >
+        {list.length ? (
+          list.map(card)
+        ) : (
+          <EmptyCard icon="calendar-outline" title={empty.title} description={empty.description} />
+        )}
+      </ScrollView>
+    </ScrollShadow>
+  );
+
   return (
     <Hoja
       open
       onClose={closeOverlay}
       title="Reuniones"
       subtitle="Sesiones confirmadas, solicitudes y ventanas horarias"
+      scroll={false}
       footer={
         <PillButton
           label={studio ? "Agendar reunión" : "Pedir reunión"}
@@ -3429,165 +4175,47 @@ export function ReunionesListHoja(): JSX.Element {
         />
       }
     >
-      {meetings.length === 0 ? (
-        <EmptyCard
-          icon="calendar-outline"
-          title="Sin reuniones programadas"
-          description={
-            studio
-              ? "Pulsa Agendar reunión para asignar fecha, hora y enlace."
-              : "Pulsa Pedir reunión para proponer un tema y hasta 3 ventanas horarias."
-          }
+      <View style={{ height: Math.min(winH * 0.58, 540) }}>
+        <SwipeableTabs
+          value={tab}
+          onValueChange={setTab}
+          tabs={[
+            {
+              value: "proximas",
+              label: "Próximas",
+              icon: "calendar",
+              badge: upcoming.length || undefined,
+              content: page(upcoming, {
+                title: "Nada agendado",
+                description: studio
+                  ? "Pulsa Agendar reunión para asignar fecha, hora y enlace."
+                  : "Pulsa Pedir reunión para proponer un tema y hasta 3 horarios.",
+              }),
+            },
+            {
+              value: "pendientes",
+              label: "Pedidas",
+              icon: "clock",
+              badge: pending.length || undefined,
+              content: page(pending, {
+                title: "Nada por confirmar",
+                description: studio
+                  ? "Aquí llegan las reuniones que pide el cliente."
+                  : "Aquí verás las reuniones que pidas hasta que te las confirmemos.",
+              }),
+            },
+            {
+              value: "pasadas",
+              label: "Pasadas",
+              icon: "clock-arrow-rotate-left",
+              content: page(past, {
+                title: "Sin historial",
+                description: "Las reuniones hechas o canceladas quedan aquí.",
+              }),
+            },
+          ]}
         />
-      ) : (
-        <View className="gap-3">
-          {meetings.map((m) => {
-            const dur = m.duration || 45;
-            const statusTone =
-              m.status === "confirmed"
-                ? { label: "Confirmada", tone: "success" as const }
-                : m.status === "requested"
-                  ? { label: "Solicitada", tone: "warning" as const }
-                  : m.status === "cancelled" || m.status === "declined"
-                    ? {
-                        label: m.status === "declined" ? "Reprogramar" : "Cancelada",
-                        tone: "danger" as const,
-                      }
-                    : { label: "Hecha", tone: "default" as const };
-
-            return (
-              <View
-                key={m.id}
-                className="gap-2.5 rounded-[22px] border border-border bg-surface-secondary p-3.5"
-              >
-                <View className="flex-row items-start justify-between gap-2">
-                  <View className="flex-row items-start gap-2.5 flex-1 min-w-0">
-                    <Bubble
-                      icon={modeIcon(m.mode)}
-                      color={m.status === "confirmed" ? "#34c759" : "#387aff"}
-                      size={38}
-                    />
-                    <View className="min-w-0 flex-1">
-                      <Text className="text-[14px] font-semibold text-foreground">{m.topic}</Text>
-                      <Text className="mt-0.5 text-[12px] text-muted">
-                        {modeLabel(m.mode)} · {durLabel(dur)}
-                      </Text>
-                    </View>
-                  </View>
-                  <Tone label={statusTone.label} tone={statusTone.tone} />
-                </View>
-
-                {m.starts_at ? (
-                  <View className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-2">
-                    <PortalIcon name="calendar" size={13.5} color={muted} />
-                    <Text className="text-[12.5px] font-semibold text-foreground">
-                      {formatIsoRange(m.starts_at, dur)}
-                    </Text>
-                  </View>
-                ) : m.options && m.options.length > 0 ? (
-                  <View className="gap-1.5">
-                    <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
-                      {studio ? "Horarios que propuso" : "Horarios propuestos"}
-                    </Text>
-                    {m.options.map((opt) => (
-                      <View
-                        key={opt}
-                        className="flex-row items-center gap-2 rounded-2xl bg-surface px-3 py-1.5"
-                      >
-                        <PortalIcon name="clock" size={12.5} color={muted} />
-                        <Text className="text-[12px] font-medium text-foreground">
-                          {formatIsoRange(opt, dur)}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <Text className="text-[12px] text-muted">Horario por confirmar</Text>
-                )}
-
-                {m.place ? (
-                  <View className="flex-row items-center gap-1.5">
-                    <PortalIcon name="map-pin" size={12.5} color={muted} />
-                    <Text className="text-[12px] text-muted">{m.place}</Text>
-                  </View>
-                ) : null}
-
-                {m.notes ? <Text className="text-[12.5px] text-muted">{m.notes}</Text> : null}
-
-                {m.studio_note ? (
-                  <View className="rounded-2xl bg-accent/10 px-3 py-2">
-                    <Text className="text-[12px] text-foreground">
-                      «{m.studio_note}» — Schwarck
-                    </Text>
-                  </View>
-                ) : null}
-
-                <View className="flex-row flex-wrap gap-2 pt-0.5">
-                  {m.link && m.status === "confirmed" ? (
-                    <PillButton
-                      label="Unirse"
-                      icon="videocam-outline"
-                      size="sm"
-                      onPress={() => void openResourceUrl(m.link)}
-                    />
-                  ) : null}
-
-                  {studio && m.status === "requested" ? (
-                    <PillButton
-                      label="Confirmar / responder"
-                      icon="checkmark-circle-outline"
-                      size="sm"
-                      onPress={() => openOverlay({ type: "confirmar-reunion", id: m.id })}
-                    />
-                  ) : null}
-
-                  {studio ? (
-                    <PillButton
-                      label="Editar"
-                      icon="create-outline"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => openOverlay({ type: "crear", kind: "meeting", meeting: m })}
-                    />
-                  ) : null}
-
-                  {studio && m.status === "confirmed" ? (
-                    <PillButton
-                      label="Hecha"
-                      icon="checkmark"
-                      size="sm"
-                      variant="secondary"
-                      onPress={async () => {
-                        await updateMeeting(m.id, { status: "done" });
-                        toast.show({ label: "Reunión marcada como hecha", variant: "success" });
-                      }}
-                    />
-                  ) : null}
-
-                  {m.status === "requested" || m.status === "confirmed" ? (
-                    <PillButton
-                      label="Cancelar"
-                      size="sm"
-                      variant="danger-soft"
-                      onPress={() =>
-                        confirmAction({
-                          title: "¿Cancelar la reunión?",
-                          message: `Se cancelará «${m.topic}» y se avisará al equipo.`,
-                          confirmLabel: "Cancelar reunión",
-                          onConfirm: async () => {
-                            await updateMeeting(m.id, { status: "cancelled" });
-                            toast.show({ label: "Reunión cancelada", variant: "default" });
-                          },
-                        })
-                      }
-                    />
-                  ) : null}
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      )}
+      </View>
     </Hoja>
   );
 }

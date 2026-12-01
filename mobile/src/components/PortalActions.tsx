@@ -65,6 +65,8 @@ export function ProgressButton({
   autoResetDelay = 1000,
   onComplete,
   accessibilityHint = "Mantén pulsado para confirmar",
+  isLoading = false,
+  resetKey,
 }: {
   label: string;
   completedLabel?: string;
@@ -76,12 +78,26 @@ export function ProgressButton({
   autoResetDelay?: number;
   onComplete?: () => void;
   accessibilityHint?: string;
+  /** Spinner en lugar del check mientras se guarda. */
+  isLoading?: boolean;
+  /** Cambiarlo vacía el botón (p. ej. si se canceló la elección o el guardado falló). */
+  resetKey?: number | string;
 }): JSX.Element {
   const c = useVariantColors(variant);
   const progress = useSharedValue(0);
   const scale = useSharedValue(1);
   const width = useSharedValue(0);
   const [done, setDone] = useState(false);
+  const [seenReset, setSeenReset] = useState(resetKey);
+  if (resetKey !== seenReset) {
+    setSeenReset(resetKey);
+    setDone(false);
+  }
+
+  // Al volver a «sin hacer» (reinicio), la capa se recoge con la misma curva.
+  useEffect(() => {
+    if (!done) progress.set(withTiming(0, TIMING_SMOOTH));
+  }, [done, resetKey, progress]);
 
   const finish = () => {
     setDone(true);
@@ -130,7 +146,9 @@ export function ProgressButton({
   const text = done && completedLabel ? completedLabel : label;
   const content = (color: string) => (
     <View className="flex-row items-center justify-center gap-2 px-5">
-      {done ? (
+      {done && isLoading ? (
+        <Spinner size="sm" color={color} />
+      ) : done ? (
         <PortalIcon name="check" size={16} color={color} />
       ) : icon ? (
         <PortalIcon name={icon} size={16} color={color} />

@@ -26,7 +26,7 @@ import {
 } from "heroui-native";
 import { PortalHost } from "heroui-native/portal";
 import type { JSX, ReactNode } from "react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -55,7 +55,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, G, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { useUniwind } from "uniwind";
 
-import { HojaPortalProvider, HojaPresenceReset, useHojaPresence } from "@/components/HojaPresence";
+import {
+  HojaBackProvider,
+  HojaPortalProvider,
+  HojaPresenceReset,
+  useHojaPresence,
+} from "@/components/HojaPresence";
+import type { HojaBackRegistry } from "@/components/HojaPresence";
 import { useScreenEmbedded } from "@/components/ScreenEmbed";
 import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
@@ -2000,6 +2006,17 @@ export function Hoja({
   const wantOpen = open && presence.present;
   const portalHost = `hoja-${useId()}`;
 
+  // Lo abierto encima dentro de la hoja (popovers): atrás lo cierra a ello primero.
+  const backGuards = useRef<(() => void)[]>([]);
+  const [backRegistry] = useState<HojaBackRegistry>(() => ({
+    push: (onBack) => {
+      backGuards.current = [...backGuards.current, onBack];
+      return () => {
+        backGuards.current = backGuards.current.filter((g) => g !== onBack);
+      };
+    },
+  }));
+
   // exited: la hoja terminó de salir y ya no se pinta.
   const [exited, setExited] = useState(!wantOpen);
   if (wantOpen && exited) setExited(false);
@@ -2107,11 +2124,16 @@ export function Hoja({
       transparent
       statusBarTranslucent
       animationType="none"
-      onRequestClose={dismissAnimated}
+      onRequestClose={() => {
+        const top = backGuards.current[backGuards.current.length - 1];
+        if (top) top();
+        else dismissAnimated();
+      }}
     >
       <GestureHandlerRootView className="flex-1">
         <HojaPresenceReset>
           <HojaPortalProvider name={portalHost}>
+            <HojaBackProvider registry={backRegistry}>
             <KeyboardAvoidingView
               behavior={Platform.OS === "ios" ? "padding" : "height"}
               style={{
@@ -2208,6 +2230,7 @@ export function Hoja({
                 ) : null}
               </Animated.View>
             </KeyboardAvoidingView>
+            </HojaBackProvider>
           </HojaPortalProvider>
         </HojaPresenceReset>
         <PortalHost name={portalHost} />

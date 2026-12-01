@@ -1,16 +1,17 @@
 import { Popover, ScrollShadow, useThemeColor, useToast } from "heroui-native";
 import type { JSX, ReactNode } from "react";
-import { useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { useEffect, useState } from "react";
+import { Keyboard, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
   Easing,
   FadeIn,
-  FadeOut,
   SlideInLeft,
   SlideInRight,
 } from "react-native-reanimated";
 
-import { useHojaPortalHost } from "@/components/HojaPresence";
+import { useHojaBackGuard, useHojaPortalHost } from "@/components/HojaPresence";
+import { ProgressButton, SlideButton } from "@/components/PortalActions";
+import type { ActionVariant } from "@/components/PortalActions";
 import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
 import { Hoja, PillButton, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
@@ -50,6 +51,7 @@ export function StepHoja({
   onIndexChange,
   finalAction,
   locked = false,
+  freeNav = false,
 }: {
   open?: boolean;
   onClose: () => void;
@@ -61,6 +63,11 @@ export function StepHoja({
   finalAction: ReactNode;
   /** Ya no se puede volver atrás (p. ej. después de enviar). */
   locked?: boolean;
+  /**
+   * Al editar algo que ya existe: los segmentos del progreso saltan a cualquier
+   * paso (no solo a los anteriores), sin pasar de uno que aún no deja seguir.
+   */
+  freeNav?: boolean;
 }): JSX.Element {
   const surface = useThemeColor("surface");
   const accent = useThemeColor("accent");
@@ -70,10 +77,24 @@ export function StepHoja({
   // no saltan de sitio (tope: media pantalla, para no empujar el pie fuera).
   const { height: winH } = useWindowDimensions();
   const [minH, setMinH] = useState(0);
+  // Con el teclado abierto no hay alto mínimo: el paso encoge y se desplaza
+  // dentro (si no, su contenido quedaría debajo del pie).
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const i = Math.max(0, Math.min(steps.length - 1, index));
   const step = steps[i];
   const last = i === steps.length - 1;
   const blocked = step.canContinue === false;
+  const firstBlocked = steps.findIndex((s) => s.canContinue === false);
+  const reachable = (k: number): boolean =>
+    k < i || (freeNav && (firstBlocked < 0 || k <= firstBlocked));
 
   const go = (next: number) => {
     void hapticTap();
@@ -144,14 +165,17 @@ export function StepHoja({
           {steps.map((s, k) => (
             <ScalePressable
               key={s.id}
-              disabled={locked || k >= i}
+              disabled={locked || k === i || !reachable(k)}
               onPress={() => go(k)}
               scaleTo={0.98}
               accessibilityLabel={`Paso ${k + 1}: ${s.title}`}
               className="flex-1 py-1"
             >
               <View
-                style={{ backgroundColor: k <= i ? accent : border }}
+                style={{
+                  backgroundColor: k <= i ? accent : border,
+                  opacity: k > i && freeNav && reachable(k) ? 0.55 : 1,
+                }}
                 className="h-[3.5px] rounded-full"
               />
             </ScalePressable>
@@ -182,7 +206,10 @@ export function StepHoja({
         </Animated.View>
       </View>
 
-      <View style={{ minHeight: Math.min(minH, winH * 0.5) }} className="shrink">
+      <View
+        style={{ minHeight: keyboardOpen ? 0 : Math.min(minH, winH * 0.5) }}
+        className="shrink"
+      >
         <ScrollShadow size={28} color={surface} className="shrink">
           <ScrollView
             keyboardShouldPersistTaps="handled"
@@ -190,12 +217,10 @@ export function StepHoja({
             contentContainerStyle={{ gap: 13, paddingBottom: 2 }}
             onContentSizeChange={(_w, h) => setMinH((m) => (h > m ? h : m))}
           >
-            <Animated.View
-              key={step.id}
-              entering={entering}
-              exiting={FadeOut.duration(90)}
-              className="gap-3.5"
-            >
+            {/* Sin `exiting`: una animación de salida dentro de un Modal que se
+                desmonta deja vistas «desapareciendo» y Android puede caerse al
+                dibujar (NPE en dispatchDraw). El paso nuevo entra deslizándose. */}
+            <Animated.View key={step.id} entering={entering} className="gap-3.5">
               {step.content}
             </Animated.View>
           </ScrollView>
@@ -282,6 +307,7 @@ export function ChoicePopover({
   const host = useHojaPortalHost();
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
+  useHojaBackGuard(isOpen, () => onOpenChange(false));
   return (
     <Popover isOpen={isOpen} onOpenChange={onOpenChange}>
       <View>
@@ -338,5 +364,201 @@ export function ChoicePopover({
         </Popover.Content>
       </Popover.Portal>
     </Popover>
+  );
+}
+
+// ── Avisos al cliente (las opciones del popover) ──
+
+export type NotifyOption = { label: string; description: string };
+
+/**
+ * Las opciones de «¿Cómo le avisamos?» en el orden de siempre: ahora, al
+ * empezar su turno (el recordatorio de las 9:00 que manda la base) y sin aviso.
+ * Solo se ofrecen las que esa cosa puede cumplir de verdad.
+ */
+export function notifyChoices(opts: {
+  now: NotifyOption;
+  later?: NotifyOption;
+  silent?: NotifyOption;
+}): Choice[] {
+  const out: Choice[] = [{ id: "now", icon: "bell", ...opts.now }];
+  if (opts.later) out.push({ id: "later", icon: "clock", color: "#ff9800", ...opts.later });
+  if (opts.silent) out.push({ id: "silent", icon: "bell-slash", color: "#8e8e93", ...opts.silent });
+  return out;
+}
+
+// ── Acción final de un asistente: mantener o deslizar, y luego elegir el aviso ──
+
+/**
+ * El pie del último paso al crear algo. Mantener pulsado (ProgressButton) para
+ * lo que se publica; deslizar (SlideButton) para lo que se compromete o se
+ * envía. Si hay `ask`, al completarse abre el popover de aviso anclado encima;
+ * cerrarlo sin elegir, o que el guardado falle, devuelve el botón al inicio.
+ * `onFinish` recibe la opción elegida (o null sin popover) y dice si terminó.
+ */
+export function FinishAction({
+  kind,
+  label,
+  completedLabel,
+  icon,
+  variant = "accent",
+  busy = false,
+  disabled = false,
+  ask,
+  onFinish,
+}: {
+  kind: "hold" | "slide";
+  label: string;
+  completedLabel?: string;
+  icon?: PortalIconName;
+  variant?: ActionVariant;
+  busy?: boolean;
+  disabled?: boolean;
+  ask?: { title: string; description?: string; choices: Choice[] } | null;
+  onFinish: (choice: string | null) => Promise<boolean> | boolean;
+}): JSX.Element {
+  const [askOpen, setAskOpen] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+
+  const run = async (choice: string | null) => {
+    const ok = await onFinish(choice);
+    if (!ok) setResetKey((n) => n + 1);
+  };
+  const complete = () => {
+    if (ask) setAskOpen(true);
+    else void run(null);
+  };
+  // Con elección pendiente el botón lo dice; «Publicando…» solo mientras guarda.
+  const doneLabel = ask && !busy ? "Elige cómo avisar" : completedLabel;
+
+  const button =
+    kind === "hold" ? (
+      <ProgressButton
+        label={label}
+        completedLabel={doneLabel}
+        icon={icon}
+        variant={variant}
+        isDisabled={disabled}
+        isLoading={busy}
+        resetKey={resetKey}
+        onComplete={complete}
+      />
+    ) : (
+      <SlideButton
+        label={label}
+        completedLabel={doneLabel}
+        icon={icon}
+        variant={variant}
+        isDisabled={disabled}
+        isLoading={busy}
+        resetKey={resetKey}
+        onComplete={complete}
+      />
+    );
+
+  if (!ask) return button;
+  return (
+    <ChoicePopover
+      isOpen={askOpen}
+      onOpenChange={(open) => {
+        setAskOpen(open);
+        // Cerró sin elegir (fondo o atrás): el botón vuelve al inicio.
+        if (!open) setResetKey((n) => n + 1);
+      }}
+      title={ask.title}
+      description={ask.description}
+      choices={ask.choices}
+      onChoose={(id) => {
+        setAskOpen(false);
+        void run(id);
+      }}
+    >
+      {button}
+    </ChoicePopover>
+  );
+}
+
+// ── Resumen del último paso ──
+
+export type SummaryChip = { icon: PortalIconName; label: string; color?: string };
+
+/** Tarjeta de «así queda»: título, texto y etiquetas de lo elegido en los pasos. */
+export function FlowSummary({
+  eyebrow,
+  title,
+  body,
+  chips,
+  icon,
+  color,
+}: {
+  eyebrow?: string;
+  title: string;
+  body?: string;
+  chips: SummaryChip[];
+  icon?: PortalIconName;
+  color?: string;
+}): JSX.Element {
+  const muted = useThemeColor("muted");
+  return (
+    <View className="gap-2.5 rounded-2xl border border-border bg-surface-secondary p-3.5">
+      {eyebrow ? (
+        <View className="flex-row items-center gap-1.5">
+          {icon ? <PortalIcon name={icon} size={12} color={color || muted} /> : null}
+          <Text
+            style={color ? { color } : undefined}
+            className="text-[10.5px] font-bold uppercase tracking-[0.7px] text-muted"
+          >
+            {eyebrow}
+          </Text>
+        </View>
+      ) : null}
+      <Text className="text-[15px] font-bold text-foreground" numberOfLines={3}>
+        {title}
+      </Text>
+      {body ? (
+        <Text className="text-[12.5px] leading-[18px] text-muted" numberOfLines={4}>
+          {body}
+        </Text>
+      ) : null}
+      {chips.length ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {chips.map((c) => (
+            <View
+              key={`${c.icon}-${c.label}`}
+              style={c.color ? { backgroundColor: hexWithAlpha(c.color, 0.14) } : undefined}
+              className={`flex-row items-center gap-1 rounded-full px-2.5 py-1 ${c.color ? "" : "bg-surface"}`}
+            >
+              <PortalIcon name={c.icon} size={12} color={c.color || muted} />
+              <Text
+                numberOfLines={1}
+                style={c.color ? { color: c.color } : undefined}
+                className="text-[11.5px] font-semibold text-foreground"
+              >
+                {c.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Una línea de ayuda bajo el resumen («Le llega al momento…»). */
+export function FlowNote({
+  icon = "circle-info",
+  children,
+}: {
+  icon?: PortalIconName;
+  children: ReactNode;
+}): JSX.Element {
+  const muted = useThemeColor("muted");
+  return (
+    <View className="flex-row items-start gap-2 px-1">
+      <View className="pt-[2px]">
+        <PortalIcon name={icon} size={13} color={muted} />
+      </View>
+      <Text className="min-w-0 flex-1 text-[12px] leading-[17px] text-muted">{children}</Text>
+    </View>
   );
 }
