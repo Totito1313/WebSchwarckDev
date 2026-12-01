@@ -4,6 +4,8 @@
 //   POST { action: 'event' }           lo manda la base en cada cambio que importa (cabecera x-portal-hook)
 //   POST { action: 'reminders' }       cada mañana (pg_cron): lo que vence, lo que espera aprobación
 //                                      y, los lunes, el resumen de la semana
+//   POST { action: 'scheduled' }       pg_cron, solo cuando toca: los avisos programados (notify_at,
+//                                      «cuando empiece su turno») de anuncios, recursos y trabajo
 //   POST { action: 'claim' }           crea o recupera la cuenta del estudio con un pase de un solo uso
 //                                      que da el panel de schwarckdev.com (prueba que tiene la sesión abierta)
 //   POST { action: 'ticket_login' }    con ese mismo pase, entra en la cuenta del estudio sin contraseña
@@ -181,6 +183,9 @@ async function clientName(id: string) {
 
 type Row = Record<string, any>;
 
+/** Avisos programados (notify_at): mientras su hora no llega, el alta no avisa; los manda `scheduled`. */
+const later = (r: Row) => Boolean(r.notify_at) && Date.parse(r.notify_at) > Date.now() + 60_000;
+
 async function onEvent({ table, op, record: r, old, actor }: { table: string; op: string; record: Row; old: Row | null; actor: string }) {
   const cid = r.client_id as string;
   const byClient = actor === 'client';
@@ -194,12 +199,12 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
         await toClient(cid, 'avisos', { title: `${who} publicó un anuncio`, body: clip(r.title), url: appUrl(cid, ''), tag: `post-${r.id}` }, undefined, r.created_by);
         return toStudio({ title: `${who} publicó un anuncio`, body: clip(r.title), url: appUrl(cid, ''), tag: `post-${r.id}` });
       }
-      if (!r.notify) return null;
+      if (!r.notify || later(r)) return null;
       return toClient(cid, 'avisos', { title: `${KIND[r.kind] ?? 'Novedad'}: ${clip(r.title, 80)}`, body: clip(r.body), url: appUrl(cid, 'cronologia'), tag: `post-${r.id}` });
 
     case 'portal_resources':
       if (byClient) return toStudio({ title: `${await clientName(cid)} subió un recurso`, body: clip(r.title), url: appUrl(cid, 'recursos'), tag: `res-${r.id}` });
-      if (!r.notify) return null;
+      if (!r.notify || later(r)) return null;
       return toClient(cid, 'avisos', { title: 'Recurso nuevo', body: clip(r.title), url: appUrl(cid, 'recursos'), tag: `res-${r.id}` }, 'resources.view');
 
     case 'portal_tasks':
@@ -234,7 +239,7 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
       return null;
 
     case 'portal_work': {
-      if (byClient || !r.notify) return null;
+      if (byClient || !r.notify || later(r)) return null;
       const nowDone = r.status === 'done' && (op === 'INSERT' || changed('status'));
       const nowDoing = r.status === 'doing' && (op === 'INSERT' || changed('status'));
       if (!nowDone && !nowDoing) return null;
@@ -396,6 +401,34 @@ async function reminders() {
   return { clients: byClient.size, approvals: toApprove.size, weekly, sent };
 }
 
+/**
+ * Los avisos programados que ya tocan. Cada uno se marca antes de mandarlo (y solo si nadie lo
+ * marcó antes), así dos llamadas que se crucen no lo repiten: mejor un aviso perdido que doble.
+ */
+const SCHEDULED_TABLES = ['portal_posts', 'portal_resources', 'portal_work'];
+async function scheduled() {
+  let items = 0;
+  let sent = 0;
+  for (const table of SCHEDULED_TABLES) {
+    const due = await rest(table, `?notify=is.true&notified_at=is.null&notify_at=lte.${new Date().toISOString()}&select=*&order=notify_at.asc&limit=200`);
+    for (const r of due) {
+      const [mine] = await rest(table, `?id=eq.${r.id}&notified_at=is.null`, {
+        method: 'PATCH',
+        body: { notified_at: new Date().toISOString() },
+        headers: { prefer: 'return=representation' },
+      });
+      if (!mine) continue;
+      items++;
+      const res = await onEvent({ table, op: 'INSERT', record: { ...mine, notify_at: null }, old: null, actor: 'studio' }).catch((err) => {
+        console.error('scheduled', table, r.id, err);
+        return null;
+      });
+      sent += (res as { sent?: number } | null)?.sent ?? 0;
+    }
+  }
+  return { items, sent };
+}
+
 // ── Accesos (solo el estudio) ──
 
 const password = () => {
@@ -545,9 +578,10 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action = String(body.action ?? '');
 
-    if (action === 'event' || action === 'reminders') {
+    if (action === 'event' || action === 'reminders' || action === 'scheduled') {
       const s = await loadSettings();
       if (!sameText(req.headers.get('x-portal-hook') ?? '', s.portal_hook_secret)) throw new Fail(401, 'No.');
+      if (action === 'scheduled') return json(await scheduled());
       return json(action === 'event' ? (await onEvent(body)) ?? { skipped: true } : await reminders());
     }
 

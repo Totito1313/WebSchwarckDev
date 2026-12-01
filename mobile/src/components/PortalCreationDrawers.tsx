@@ -390,6 +390,32 @@ function EditFooter({
 }
 
 /**
+ * El próximo «empiece de turno»: las 9:00 de Venezuela (13:00 UTC, allí no hay horario de
+ * verano), la misma hora de los recordatorios de la mañana. Si ya pasó, la de mañana.
+ */
+function nextShiftStart(): { iso: string; text: string } {
+  const now = new Date();
+  const at = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 13, 0, 0)
+  );
+  if (at.getTime() <= now.getTime() + 60_000) at.setUTCDate(at.getUTCDate() + 1);
+  const dayIso = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+  const today = todayIso();
+  const text =
+    dayIso === today
+      ? "hoy a las 9:00"
+      : dayIso === addDaysIso(today, 1)
+        ? "mañana a las 9:00"
+        : `el ${formatWeekDay(dayIso).toLowerCase()} a las 9:00`;
+  return { iso: at.toISOString(), text };
+}
+
+const shiftOption = (text: string) => ({
+  label: "Cuando empiece su turno",
+  description: `Sin aviso ahora: le llega ${text}.`,
+});
+
+/**
  * Cuándo le llega el recordatorio de la mañana de algo que vence: la base lo
  * manda a las 9:00 (hora de Venezuela) a lo pendiente que vence hoy o mañana,
  * así que el primero sale el día antes, o la próxima mañana si ya está encima.
@@ -472,8 +498,9 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
   const who = data?.client.name || "El cliente";
   const linkOk = !link.trim() || isValidUrl(link);
   const kindMeta = POST_KIND_OPTIONS.find((o) => o.id === kind) || POST_KIND_OPTIONS[0];
+  const shift = nextShiftStart();
 
-  async function save(notify: boolean): Promise<boolean> {
+  async function save(notify: boolean, notifyAt?: string): Promise<boolean> {
     if (!title.trim() || !linkOk) {
       toast.show({
         label: !title.trim() ? "Ponle un título primero." : "El enlace debe empezar por https://",
@@ -495,15 +522,18 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
         occurred_at: occurredAt,
         pinned: studio ? pinned : false,
         notify,
+        ...(notifyAt ? { notify_at: notifyAt } : {}),
       });
       toast.show({
         label: post
           ? "Publicación actualizada"
           : !studio
             ? "Publicado en el tablón"
-            : notify
-              ? `Publicado: ${who} ya tiene el aviso`
-              : "Publicado sin avisar",
+            : notifyAt
+              ? `Publicado: le llega ${nextShiftStart().text}`
+              : notify
+                ? `Publicado: ${who} ya tiene el aviso`
+                : "Publicado sin avisar",
         variant: "success",
       });
       closeOverlay();
@@ -664,6 +694,7 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
                   label: "Publicar y avisar ahora",
                   description: "Le llega al teléfono con el título del aviso.",
                 },
+                later: shiftOption(shift.text),
                 silent: {
                   label: "Publicar sin avisar",
                   description: "Lo verá la próxima vez que abra su portal.",
@@ -672,7 +703,9 @@ function PostFormHoja({ post }: { post?: PortalPost | null }): JSX.Element {
             }
           : null
       }
-      onFinish={(choice) => save(choice !== "silent")}
+      onFinish={(choice) =>
+        choice === "later" ? save(true, shift.iso) : save(choice !== "silent")
+      }
     />
   );
 
@@ -734,8 +767,9 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
   const statusMeta = WORK_STATUS_STEPS.find((s) => s.id === status) || WORK_STATUS_STEPS[2];
   const catMeta = WORK_CAT_OPTIONS.find((c) => c.id === category);
   const reportName = day === todayIso() ? "Reporte de hoy" : `Reporte del ${formatShortDate(day)}`;
+  const shift = nextShiftStart();
 
-  async function save(notifyNow: boolean): Promise<boolean> {
+  async function save(notifyNow: boolean, notifyAt?: string): Promise<boolean> {
     if (!title.trim()) {
       toast.show({ label: "Escribe qué hiciste.", variant: "warning" });
       setStep(0);
@@ -758,11 +792,14 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
         description: description.trim() || undefined,
         link: link.trim() || undefined,
         notify: notifyNow,
+        ...(notifyAt ? { notify_at: notifyAt } : {}),
       });
       toast.show({
         label: work
           ? "Trabajo actualizado"
-          : notifyNow && status !== "planned"
+          : notifyAt
+            ? `Añadido al reporte: le llega ${nextShiftStart().text}`
+            : notifyNow && status !== "planned"
             ? `Añadido al reporte: ${who} ya tiene el aviso`
             : "Añadido al reporte",
         variant: "success",
@@ -942,6 +979,7 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
                       ? `Le llega «${reportName}» con las tareas hechas.`
                       : "Le llega «Estamos trabajando en…» al teléfono.",
                 },
+                later: shiftOption(shift.text),
                 silent: {
                   label: "Añadir sin avisar",
                   description: "Lo verá en el reporte del día cuando abra su portal.",
@@ -949,7 +987,9 @@ function WorkFormHoja({ work }: { work?: PortalWork | null }): JSX.Element {
               }),
             }
       }
-      onFinish={(choice) => save(choice !== "silent")}
+      onFinish={(choice) =>
+        choice === "later" ? save(true, shift.iso) : save(choice !== "silent")
+      }
     />
   );
 
@@ -1083,7 +1123,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
     );
   }
 
-  async function save(notify: boolean): Promise<boolean> {
+  async function save(notify: boolean, notifyAt?: string): Promise<boolean> {
     if (filled.length === 0 && !hasNotes) {
       toast.show({ label: "Escribe al menos una tarea o una nota del día.", variant: "warning" });
       setStep(0);
@@ -1102,12 +1142,14 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
         blockers,
         notes,
         notify,
+        ...(notifyAt ? { notify_at: notifyAt } : {}),
       });
       toast.show({
         label:
           filled.length > 0
             ? `${filled.length} ${filled.length === 1 ? "tarea añadida" : "tareas añadidas"} al reporte`
             : "Notas del día guardadas",
+        description: notifyAt ? `Le llega el aviso ${nextShiftStart().text}.` : undefined,
         variant: "success",
       });
       closeOverlay();
@@ -1359,6 +1401,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
   ];
 
   const willNotify = count("done") + count("doing") > 0;
+  const shift = nextShiftStart();
 
   return (
     <StepHoja
@@ -1385,6 +1428,7 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
                       label: "Publicar y avisar",
                       description: `Le llega «${reportName}» al teléfono.`,
                     },
+                    later: shiftOption(shift.text),
                     silent: {
                       label: "Publicar sin avisar",
                       description: "Lo verá en su cronología cuando abra el portal.",
@@ -1393,7 +1437,9 @@ function ReportDayFormHoja({ initialNexus = false }: { initialNexus?: boolean })
                 }
               : null
           }
-          onFinish={(choice) => save(choice !== "silent")}
+          onFinish={(choice) =>
+            choice === "later" ? save(true, shift.iso) : save(choice !== "silent")
+          }
         />
       }
     />
@@ -2727,6 +2773,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
   const urlOk = Boolean(resource?.storage_path) || isValidUrl(cleanUrl);
   const kindMeta = RESOURCE_KIND_OPTIONS.find((k) => k.id === kind) || RESOURCE_KIND_OPTIONS[0];
   const catMeta = RESOURCE_CAT_OPTIONS.find((c) => c.id === category);
+  const shift = nextShiftStart();
 
   function onUrlChange(next: string): void {
     setUrl(next);
@@ -2735,7 +2782,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
     else if (/\.(png|jpe?g|webp|svg)($|\?)/i.test(next)) setKind("image");
   }
 
-  async function save(notify: boolean): Promise<boolean> {
+  async function save(notify: boolean, notifyAt?: string): Promise<boolean> {
     if (!urlOk) {
       toast.show({ label: "Pega un enlace válido que empiece por https://", variant: "warning" });
       setStep(0);
@@ -2752,13 +2799,16 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
         url: cleanUrl || undefined,
         description: description.trim() || undefined,
         notify,
+        ...(notifyAt ? { notify_at: notifyAt } : {}),
       });
       toast.show({
         label: resource
           ? "Recurso actualizado"
           : !studio
             ? "Compartido con el estudio"
-            : notify
+            : notifyAt
+              ? `Compartido: le llega ${nextShiftStart().text}`
+              : notify
               ? `Compartido: ${who} ya tiene el aviso`
               : "Recurso añadido sin avisar",
         variant: "success",
@@ -2894,6 +2944,7 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
                   label: "Compartir y avisar",
                   description: "Le llega «Recurso nuevo» al teléfono.",
                 },
+                later: shiftOption(shift.text),
                 silent: {
                   label: "Compartir sin avisar",
                   description: "Lo verá en Documentos cuando abra su portal.",
@@ -2902,7 +2953,9 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
             }
           : null
       }
-      onFinish={(choice) => save(choice !== "silent")}
+      onFinish={(choice) =>
+        choice === "later" ? save(true, shift.iso) : save(choice !== "silent")
+      }
     />
   );
 

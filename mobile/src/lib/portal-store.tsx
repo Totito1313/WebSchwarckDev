@@ -160,6 +160,8 @@ interface PortalContextValue {
     occurred_at?: string;
     pinned?: boolean;
     notify?: boolean;
+    /** Aviso programado: la hora a la que se avisa en vez de ahora. */
+    notify_at?: string | null;
   }) => Promise<void>;
   removePost: (postId: string) => Promise<void>;
   createWork: (params: {
@@ -172,6 +174,7 @@ interface PortalContextValue {
     description?: string;
     link?: string;
     notify?: boolean;
+    notify_at?: string | null;
   }) => Promise<void>;
   removeWork: (workId: string) => Promise<void>;
   updateClientInfo: (patch: {
@@ -190,6 +193,7 @@ interface PortalContextValue {
     blockers?: string;
     notes?: string;
     notify?: boolean;
+    notify_at?: string | null;
   }) => Promise<void>;
   createContent: (params: {
     id?: string;
@@ -248,6 +252,7 @@ interface PortalContextValue {
     description?: string;
     url?: string;
     notify?: boolean;
+    notify_at?: string | null;
   }) => Promise<void>;
   removeResource: (resourceId: string) => Promise<void>;
   saveLead: (params: {
@@ -1107,6 +1112,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       occurred_at,
       pinned = false,
       notify = true,
+      notify_at,
     }: {
       id?: string;
       title: string;
@@ -1116,6 +1122,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       occurred_at?: string;
       pinned?: boolean;
       notify?: boolean;
+      notify_at?: string | null;
     }): Promise<void> => {
       if (!data) return;
       const baseRow = {
@@ -1127,6 +1134,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         pinned,
         notify,
         occurred_at: occurred_at || new Date().toISOString(),
+        // Solo si se programó: así la app sigue guardando en un servidor sin la columna.
+        ...(notify_at !== undefined ? { notify_at } : {}),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({
@@ -1187,6 +1196,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       description,
       link,
       notify = true,
+      notify_at,
     }: {
       id?: string;
       title: string;
@@ -1197,6 +1207,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       description?: string;
       link?: string;
       notify?: boolean;
+      notify_at?: string | null;
     }): Promise<void> => {
       if (!data) return;
       const nowIso = new Date().toISOString();
@@ -1210,6 +1221,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         description: description?.trim() || null,
         link: link?.trim() || null,
         notify,
+        ...(notify_at !== undefined ? { notify_at } : {}),
         done_at: status === "done" ? nowIso : null,
       };
       if (mode !== "live") {
@@ -1292,6 +1304,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       blockers,
       notes,
       notify = true,
+      notify_at,
     }: {
       day: string;
       lines: { title: string; status: string; minutes?: number | null }[];
@@ -1299,6 +1312,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       blockers?: string;
       notes?: string;
       notify?: boolean;
+      notify_at?: string | null;
     }): Promise<void> => {
       if (!data) return;
       const nowIso = new Date().toISOString();
@@ -1312,6 +1326,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           minutes: l.minutes || null,
           day: targetDay,
           notify,
+          ...(notify_at !== undefined ? { notify_at } : {}),
           done_at: l.status === "done" ? nowIso : null,
           created_at: nowIso,
         }));
@@ -1690,6 +1705,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       description,
       url,
       notify = true,
+      notify_at,
     }: {
       id?: string;
       title: string;
@@ -1698,6 +1714,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       description?: string;
       url?: string;
       notify?: boolean;
+      notify_at?: string | null;
     }): Promise<void> => {
       if (!data) return;
       const baseRow = {
@@ -1708,6 +1725,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         description: description?.trim() || null,
         url: url?.trim() || null,
         notify,
+        ...(notify_at !== undefined ? { notify_at } : {}),
       };
       if (mode !== "live") {
         mutateDemo((prev) => ({

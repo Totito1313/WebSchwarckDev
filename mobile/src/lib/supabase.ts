@@ -85,6 +85,9 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
 });
 
 export function friendlyError(message = ""): string {
+  if (/notify_at/i.test(message)) {
+    return "El aviso programado aún no está activo en el servidor: elige avisar ahora o sin aviso.";
+  }
   if (/invalid login credentials/i.test(message)) {
     return "Correo o contraseña incorrectos.";
   }

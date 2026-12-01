@@ -53,6 +53,8 @@ export interface PortalPost {
   body?: string | null;
   link?: string | null;
   occurred_at: string;
+  /** Aviso programado («cuando empiece su turno»). */
+  notify_at?: string | null;
 }
 
 export interface PortalWork {
@@ -67,6 +69,7 @@ export interface PortalWork {
   link?: string | null;
   done_at?: string | null;
   created_at?: string | null;
+  notify_at?: string | null;
 }
 
 export interface PortalReport {
@@ -121,6 +124,7 @@ export interface PortalResource {
   size?: number | null;
   origin?: string | null;
   created_at?: string | null;
+  notify_at?: string | null;
 }
 
 export interface PortalTask {
