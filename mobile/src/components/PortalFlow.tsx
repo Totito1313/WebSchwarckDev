@@ -311,7 +311,8 @@ export function ChoicePopover({
   useHojaBackGuard(isOpen, () => onOpenChange(false));
   return (
     <Popover isOpen={isOpen} onOpenChange={onOpenChange}>
-      <View>
+      {/* Ancho completo: el popover toma el ancho de esto (aunque esté dentro de una fila). */}
+      <View className="w-full">
         {children}
         <Popover.Trigger
           isDisabled

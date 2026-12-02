@@ -15,6 +15,8 @@ import type { ImportedContentRow } from "./importers";
 import { BUCKET, friendlyError, supabase } from "./supabase";
 import type {
   ActiveOverlay,
+  ChatAttachment,
+  ChatRef,
   PortalComment,
   PortalContent,
   PortalDataset,
@@ -138,7 +140,22 @@ interface PortalContextValue {
     verdict: "approved" | "changes" | "rejected",
     note?: string,
   ) => Promise<void>;
-  addComment: (target: string, targetId: string, body: string) => Promise<void>;
+  addComment: (
+    target: string,
+    targetId: string,
+    body: string,
+    extra?: { attachments?: ChatAttachment[]; refs?: ChatRef[] },
+  ) => Promise<void>;
+  /** Sube una foto del chat al bucket del portal (en la demo se queda en el teléfono). */
+  uploadChatPhoto: (photo: {
+    uri: string;
+    base64?: string;
+    name?: string;
+    width?: number;
+    height?: number;
+  }) => Promise<ChatAttachment>;
+  /** La cuenta con la que se entró (para el «escribiendo…» y el «visto» del chat). */
+  userId: string | null;
   submitDelivery: (params: {
     taskId?: string | null;
     kind: "message" | "link";
@@ -855,10 +872,17 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   );
 
   const addComment = useCallback(
-    async (target: string, targetId: string, body: string): Promise<void> => {
+    async (
+      target: string,
+      targetId: string,
+      body: string,
+      extra?: { attachments?: ChatAttachment[]; refs?: ChatRef[] },
+    ): Promise<void> => {
       const clean = body.trim();
       if (!data || !clean) return;
       const nowIso = new Date().toISOString();
+      const attachments = extra?.attachments?.length ? extra.attachments : undefined;
+      const refs = extra?.refs?.length ? extra.refs : undefined;
       if (mode !== "live") {
         const comment: PortalComment = {
           id: `com-${Date.now()}`,
@@ -869,6 +893,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           from_studio: studio,
           body: clean,
           created_at: nowIso,
+          attachments: attachments ?? null,
+          refs: refs ?? null,
         };
         mutateDemo((prev) => ({ ...prev, comments: [...prev.comments, comment] }));
         await hapticTap();
@@ -881,12 +907,47 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         body: clean,
         from_studio: studio,
         author: userName,
+        // Solo si hay: así un texto se guarda también en un servidor sin estas columnas.
+        ...(attachments ? { attachments } : {}),
+        ...(refs ? { refs } : {}),
       });
       if (err) throw new Error(friendlyError(err.message));
       await hapticTap();
       await fetchLiveDataset(data.client.id, false);
     },
     [data, mode, studio, userName, mutateDemo, fetchLiveDataset],
+  );
+
+  const uploadChatPhoto = useCallback(
+    async (photo: {
+      uri: string;
+      base64?: string;
+      name?: string;
+      width?: number;
+      height?: number;
+    }): Promise<ChatAttachment> => {
+      const meta = {
+        name: photo.name || "foto.jpg",
+        mime: "image/jpeg",
+        width: photo.width,
+        height: photo.height,
+      };
+      // En la demo la foto se queda en el teléfono.
+      if (mode !== "live" || !data) return { path: "", uri: photo.uri, ...meta };
+      if (!photo.base64) throw new Error("No se pudo leer la foto.");
+      const uid = user?.id;
+      if (!uid) throw new Error("Inicia sesión para mandar fotos.");
+      const bin = atob(photo.base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const path = `${data.client.id}/chat/${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const { error: err } = await supabase.storage
+        .from(BUCKET)
+        .upload(path, bytes.buffer, { contentType: "image/jpeg", upsert: false });
+      if (err) throw new Error(friendlyError(err.message));
+      return { path, uri: photo.uri, ...meta };
+    },
+    [mode, data, user?.id],
   );
 
   const submitDelivery = useCallback(
@@ -2123,6 +2184,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [mode],
   );
 
+  const chatUserId = user?.id ?? null;
+
   const value = useMemo<PortalContextValue>(
     () => ({
       booting,
@@ -2163,6 +2226,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       unlockWithBiometrics,
       verdictContent,
       addComment,
+      uploadChatPhoto,
+      userId: chatUserId,
       submitDelivery,
       removeSubmission,
       markTaskSubmitted,
@@ -2233,6 +2298,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       unlockWithBiometrics,
       verdictContent,
       addComment,
+      uploadChatPhoto,
+      chatUserId,
       submitDelivery,
       removeSubmission,
       markTaskSubmitted,

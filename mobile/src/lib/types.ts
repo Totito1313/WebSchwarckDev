@@ -187,15 +187,35 @@ export interface PortalLead {
   notes?: string | null;
 }
 
+/** Foto de un mensaje: ruta del bucket «portal» (o, en la demo, la del teléfono). */
+export interface ChatAttachment {
+  path: string;
+  uri?: string;
+  name?: string;
+  mime?: string;
+  width?: number;
+  height?: number;
+}
+
+/** Algo del proyecto mencionado en un mensaje. */
+export interface ChatRef {
+  target: "content" | "task" | "post" | "meeting";
+  id: string;
+  title: string;
+}
+
 export interface PortalComment {
   id: string;
   client_id: string;
   target: string;
   target_id: string;
+  user_id?: string | null;
   author?: string | null;
   from_studio?: boolean;
   body: string;
   created_at: string;
+  attachments?: ChatAttachment[] | null;
+  refs?: ChatRef[] | null;
 }
 
 export interface PortalProjectStage {

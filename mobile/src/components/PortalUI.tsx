@@ -25,10 +25,11 @@ import {
   useThemeColor,
 } from "heroui-native";
 import { PortalHost } from "heroui-native/portal";
-import type { JSX, ReactNode } from "react";
+import type { ComponentRef, JSX, ReactNode } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -49,6 +50,7 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -1987,6 +1989,7 @@ export function Hoja({
   children,
   footer,
   scroll = true,
+  stickToEnd = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -1997,6 +2000,8 @@ export function Hoja({
   footer?: ReactNode;
   /** false: el contenido no se desplaza (asistentes por pasos que caben en pantalla). */
   scroll?: boolean;
+  /** Conversaciones: se abre en lo último y baja sola cuando llega algo nuevo. */
+  stickToEnd?: boolean;
 }): JSX.Element | null {
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
@@ -2006,6 +2011,8 @@ export function Hoja({
   const presence = useHojaPresence();
   const wantOpen = open && presence.present;
   const portalHost = `hoja-${useId()}`;
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const scrolledOnce = useRef(false);
 
   // Lo abierto encima dentro de la hoja (popovers): atrás lo cierra a ello primero.
   const backGuards = useRef<(() => void)[]>([]);
@@ -2209,9 +2216,18 @@ export function Hoja({
                 {scroll ? (
                   <ScrollShadow size={36} color={surfaceColor} className="shrink">
                     <ScrollView
+                      ref={scrollRef}
                       keyboardShouldPersistTaps="handled"
                       showsVerticalScrollIndicator={false}
                       contentContainerStyle={{ padding: 15, gap: 13 }}
+                      onContentSizeChange={
+                        stickToEnd
+                          ? () => {
+                              scrollRef.current?.scrollToEnd({ animated: scrolledOnce.current });
+                              scrolledOnce.current = true;
+                            }
+                          : undefined
+                      }
                     >
                       {body}
                     </ScrollView>
@@ -2386,6 +2402,102 @@ export function OfflineBanner({
 }
 
 /** Mensaje de conversación inspirado en ChatMessage de HeroUI Pro / Negocios. */
+/** Foto de un mensaje del chat: la del teléfono (uri) o la del bucket del portal (path). */
+export type ChatImageItem = {
+  key: string;
+  uri?: string | null;
+  path?: string | null;
+  width?: number;
+  height?: number;
+};
+
+/** Algo del proyecto mencionado en un mensaje, como chip que se toca. */
+export type ChatRefItem = {
+  key: string;
+  label: string;
+  icon: PortalIconName;
+  color: string;
+  onPress?: () => void;
+};
+
+function ChatImage({
+  item,
+  single,
+  onPress,
+}: {
+  item: ChatImageItem;
+  single: boolean;
+  onPress?: (uri: string) => void;
+}): JSX.Element {
+  const signed = useStorageUrl(item.uri ? null : item.path || null);
+  const uri = item.uri || signed;
+  const ratio = item.width && item.height ? item.width / item.height : 4 / 3;
+  return (
+    <ScalePressable
+      onPress={() => (uri ? onPress?.(uri) : undefined)}
+      scaleTo={0.98}
+      accessibilityLabel="Ver la foto"
+      style={
+        single
+          ? { width: ratio < 1 ? 180 : 220, aspectRatio: Math.max(0.8, Math.min(1.8, ratio)) }
+          : { width: 108, height: 108 }
+      }
+      className="overflow-hidden rounded-[14px] bg-default"
+    >
+      {uri ? (
+        <Image source={{ uri }} resizeMode="cover" style={{ width: "100%", height: "100%" }} />
+      ) : (
+        <View className="flex-1 items-center justify-center">
+          <Spinner size="sm" />
+        </View>
+      )}
+    </ScalePressable>
+  );
+}
+
+function ChatAttachments({
+  images,
+  refs,
+  onImagePress,
+}: {
+  images?: ChatImageItem[];
+  refs?: ChatRefItem[];
+  onImagePress?: (uri: string) => void;
+}): JSX.Element | null {
+  if (!images?.length && !refs?.length) return null;
+  return (
+    <View className="gap-1.5">
+      {images?.length ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {images.map((img) => (
+            <ChatImage key={img.key} item={img} single={images.length === 1} onPress={onImagePress} />
+          ))}
+        </View>
+      ) : null}
+      {refs?.length ? (
+        <View className="flex-row flex-wrap gap-1.5">
+          {refs.map((r) => (
+            <ScalePressable
+              key={r.key}
+              onPress={r.onPress}
+              disabled={!r.onPress}
+              scaleTo={0.96}
+              accessibilityLabel={`Abrir ${r.label}`}
+              style={{ backgroundColor: hexWithAlpha(r.color, 0.14) }}
+              className="max-w-[240px] flex-row items-center gap-1.5 rounded-full px-2.5 py-1"
+            >
+              <PortalIcon name={r.icon} size={12} color={r.color} />
+              <Text numberOfLines={1} style={{ color: r.color }} className="shrink text-[12px] font-semibold">
+                {r.label}
+              </Text>
+            </ScalePressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function ChatMessage({
   mine = false,
   author,
@@ -2396,6 +2508,9 @@ export function ChatMessage({
   showAuthor = true,
   status,
   onRetry,
+  images,
+  refs,
+  onImagePress,
 }: {
   mine?: boolean;
   author?: string | null;
@@ -2405,9 +2520,14 @@ export function ChatMessage({
   onCopy?: () => void;
   /** Falso cuando el mensaje sigue a otro del mismo autor: se agrupan sin repetir cabecera. */
   showAuthor?: boolean;
-  /** Estado de un mensaje propio: enviándose, enviado o fallido. */
-  status?: "sending" | "sent" | "failed";
+  /** Estado de un mensaje propio: enviándose, enviado, visto por el otro lado o fallido. */
+  status?: "sending" | "sent" | "seen" | "failed";
   onRetry?: () => void;
+  /** Fotos del mensaje. */
+  images?: ChatImageItem[];
+  /** Cosas del proyecto mencionadas. */
+  refs?: ChatRefItem[];
+  onImagePress?: (uri: string) => void;
 }): JSX.Element {
   const danger = useThemeColor("danger");
   const accent = useThemeColor("accent");
@@ -2444,13 +2564,16 @@ export function ChatMessage({
                 ? hexWithAlpha(danger, 0.55)
                 : hexWithAlpha(accentColor || accent, 0.28),
           }}
-          className={`max-w-[84%] rounded-[20px] border px-3.5 py-2.5 ${showAuthor ? "rounded-br-[6px]" : ""}`}
+          className={`max-w-[84%] gap-2 rounded-[20px] border px-3.5 py-2.5 ${showAuthor ? "rounded-br-[6px]" : ""}`}
         >
-          <Text
-            className={`text-[13.5px] leading-[19.5px] ${status === "sending" ? "text-muted" : "text-foreground"}`}
-          >
-            {text}
-          </Text>
+          <ChatAttachments images={images} refs={refs} onImagePress={onImagePress} />
+          {text ? (
+            <Text
+              className={`text-[13.5px] leading-[19.5px] ${status === "sending" ? "text-muted" : "text-foreground"}`}
+            >
+              {text}
+            </Text>
+          ) : null}
         </View>
         <View className="flex-row items-center gap-1 pr-1">
           {status === "sending" ? (
@@ -2474,6 +2597,13 @@ export function ChatMessage({
                 <View className="flex-row items-center gap-0.5 pr-1">
                   <PortalIcon name="check" size={10} color={muted} />
                   <Text className="text-[10px] text-muted">Enviado</Text>
+                </View>
+              ) : status === "seen" ? (
+                <View className="flex-row items-center gap-0.5 pr-1">
+                  <PortalIcon name="check-double" size={11} color={accentColor || accent} />
+                  <Text style={{ color: accentColor || accent }} className="text-[10px] font-semibold">
+                    Visto
+                  </Text>
                 </View>
               ) : null}
               <ScalePressable
@@ -2521,9 +2651,12 @@ export function ChatMessage({
           </View>
         ) : null}
         <View
-          className={`max-w-[92%] rounded-[20px] border border-border bg-surface-secondary px-3.5 py-2.5 ${showAuthor ? "rounded-tl-[6px]" : ""}`}
+          className={`max-w-[92%] gap-2 rounded-[20px] border border-border bg-surface-secondary px-3.5 py-2.5 ${showAuthor ? "rounded-tl-[6px]" : ""}`}
         >
-          <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
+          <ChatAttachments images={images} refs={refs} onImagePress={onImagePress} />
+          {text ? (
+            <Text className="text-[13.5px] leading-[19.5px] text-foreground">{text}</Text>
+          ) : null}
         </View>
         <ScalePressable
           onPress={handleCopyOrShare}
@@ -2537,6 +2670,33 @@ export function ChatMessage({
         </ScalePressable>
       </View>
     </View>
+  );
+}
+
+/** «Schwarck está escribiendo…»: tres puntos que laten (opacidad, sin rebote). */
+export function ChatTyping({ name }: { name: string }): JSX.Element {
+  const muted = useThemeColor("muted");
+  const t = useSharedValue(0);
+  useEffect(() => {
+    t.set(withRepeat(withTiming(1, { duration: 900, easing: Easing.inOut(Easing.cubic) }), -1, true));
+  }, [t]);
+  const d1 = useAnimatedStyle(() => ({ opacity: 0.3 + 0.7 * t.value }));
+  const d2 = useAnimatedStyle(() => ({ opacity: 0.3 + 0.7 * (1 - Math.abs(t.value - 0.5) * 2) }));
+  const d3 = useAnimatedStyle(() => ({ opacity: 1 - 0.7 * t.value }));
+  return (
+    <Animated.View
+      entering={FadeIn.duration(160)}
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={`${name} está escribiendo`}
+      className="flex-row items-center gap-2 pl-1"
+    >
+      <View className="flex-row items-center gap-1 rounded-full border border-border bg-surface-secondary px-3 py-2">
+        {[d1, d2, d3].map((st, i) => (
+          <Animated.View key={i} style={[st, { backgroundColor: muted }]} className="h-1.5 w-1.5 rounded-full" />
+        ))}
+      </View>
+      <Text className="text-[11.5px] text-muted">{name} está escribiendo…</Text>
+    </Animated.View>
   );
 }
 

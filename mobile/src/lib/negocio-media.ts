@@ -18,6 +18,8 @@ export interface PickedPhoto {
   name: string;
   width: number;
   height: number;
+  /** Solo si se pidió (para subirla a Supabase desde el teléfono). */
+  base64?: string;
 }
 
 /** Ruta de un archivo de Negocio, igual que fileUrl() en la web. */
@@ -43,7 +45,10 @@ export function chooseSource(title = "Añadir foto"): Promise<"camera" | "librar
 }
 
 /** Saca una foto y la deja lista para subir (JPEG reducido). Devuelve null si se cancela. */
-export async function pickPhoto(source: "camera" | "library"): Promise<PickedPhoto | null> {
+export async function pickPhoto(
+  source: "camera" | "library",
+  opts: { base64?: boolean } = {}
+): Promise<PickedPhoto | null> {
   if (source === "camera") {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
@@ -59,11 +64,14 @@ export async function pickPhoto(source: "camera" | "library"): Promise<PickedPho
   const result =
     source === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
   if (result.canceled || !result.assets?.length) return null;
-  return preparePhoto(result.assets[0]);
+  return preparePhoto(result.assets[0], opts);
 }
 
 /** Reduce la foto (lado mayor de 1800 px) y la guarda como JPEG listo para subir. */
-export async function preparePhoto(asset: ImagePicker.ImagePickerAsset): Promise<PickedPhoto> {
+export async function preparePhoto(
+  asset: ImagePicker.ImagePickerAsset,
+  opts: { base64?: boolean } = {}
+): Promise<PickedPhoto> {
   const w = asset.width || MAX_SIDE;
   const h = asset.height || MAX_SIDE;
   const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
@@ -73,13 +81,18 @@ export async function preparePhoto(asset: ImagePicker.ImagePickerAsset): Promise
     else ctx.resize({ height: Math.round(h * scale) });
   }
   const ref = await ctx.renderAsync();
-  const saved = await ref.saveAsync({ compress: 0.78, format: SaveFormat.JPEG });
+  const saved = await ref.saveAsync({
+    compress: 0.78,
+    format: SaveFormat.JPEG,
+    base64: Boolean(opts.base64),
+  });
   return {
     uri: saved.uri,
     type: "image/jpeg",
     name: asset.fileName || `foto-${Date.now()}.jpg`,
     width: saved.width,
     height: saved.height,
+    base64: saved.base64 || undefined,
   };
 }
 

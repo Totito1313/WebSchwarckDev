@@ -4,11 +4,11 @@ import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Share, Text, View } from "react-native";
+import { Image, Linking, Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
-import type { ActiveOverlay } from "@/lib/types";
+import type { ActiveOverlay, ChatAttachment, ChatRef } from "@/lib/types";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
   ConfirmMeetingHoja,
@@ -21,6 +21,7 @@ import {
   Bubble,
   ChatMessage,
   ChatThread,
+  ChatTyping,
   DropdownSelect,
   EmptyCard,
   FieldBox,
@@ -72,6 +73,10 @@ import {
   STUDIO_WIDGET_CATALOG,
 } from "@/lib/home-catalog";
 import { markThreadRead, unreadByThread, useChatRead } from "@/lib/chat-read";
+import { useChatLive } from "@/lib/chat-live";
+import { pickPhoto } from "@/lib/negocio-media";
+import type { PickedPhoto } from "@/lib/negocio-media";
+import { ChoicePopover } from "@/components/PortalFlow";
 import { ngUid } from "@/lib/negocio-calc";
 import { usePortal } from "@/lib/portal-store";
 import { useToast } from "@/components/PortalToast";
@@ -1715,7 +1720,19 @@ const CHAT_QUICK_PROMPTS_STUDIO = [
   "¿Confirmamos la reunión de esta semana?",
 ];
 
-type ChatFilter = "all" | "unread" | "portal" | "content" | "task" | "post";
+const CHAT_QUICK_PROMPTS_MEETING_CLIENT = [
+  "Ahí estaré",
+  "¿Podemos moverla un poco?",
+  "Quiero tocar un tema más",
+];
+
+const CHAT_QUICK_PROMPTS_MEETING_STUDIO = [
+  "Te comparto la agenda",
+  "Te esperamos a la hora",
+  "¿Te queda bien este horario?",
+];
+
+type ChatFilter = "all" | "unread" | "portal" | "content" | "task" | "meeting" | "post";
 
 interface ChatThreadMeta {
   key: string;
@@ -1750,6 +1767,29 @@ function chatTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/** Lo que se escribe solo cuando el mensaje es una foto o una mención (la web lee este texto). */
+function autoBody(photos: number, refs: ChatRef[]): string {
+  if (photos) return photos > 1 ? "Fotos adjuntas" : "Foto adjunta";
+  if (refs.length) return `Sobre ${refs.map((r) => `«${r.title}»`).join(", ")}`;
+  return "";
+}
+
+const REF_META: Record<ChatRef["target"], { icon: IoniconName; color: string; label: string }> = {
+  content: { icon: "sparkles", color: "#00b8d4", label: "Pieza" },
+  task: { icon: "tray", color: "#ff9800", label: "Petición" },
+  post: { icon: "megaphone", color: "#9c27b0", label: "Anuncio" },
+  meeting: { icon: "video", color: "#7c4dff", label: "Reunión" },
+};
+
+type PendingMessage = {
+  id: string;
+  key: string;
+  body: string;
+  photos: PickedPhoto[];
+  refs: ChatRef[];
+  failed?: boolean;
+};
+
 /** Centro unificado de Chat del portal: hilos por canal, no leídos, contexto y acciones inline. */
 function ChatHoja({
   initialTarget,
@@ -1759,7 +1799,18 @@ function ChatHoja({
   initialTargetId?: string;
 }): JSX.Element {
   const router = useRouter();
-  const { data, studio, closeOverlay, openOverlay, addComment, verdictContent } = usePortal();
+  const {
+    data,
+    studio,
+    mode,
+    userId,
+    userName,
+    closeOverlay,
+    openOverlay,
+    addComment,
+    uploadChatPhoto,
+    verdictContent,
+  } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -1772,8 +1823,12 @@ function ChatHoja({
     initialTarget && initialTargetId ? `${initialTarget}:${initialTargetId}` : `portal:${clientId}`,
   );
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ id: string; key: string; body: string; failed?: boolean }[]>([]);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draftPhotos, setDraftPhotos] = useState<PickedPhoto[]>([]);
+  const [draftRefs, setDraftRefs] = useState<ChatRef[]>([]);
+  const [pending, setPending] = useState<PendingMessage[]>([]);
+  const [pickerMode, setPickerMode] = useState<"thread" | "mention" | null>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [viewer, setViewer] = useState<string | null>(null);
   const [verdictBusy, setVerdictBusy] = useState(false);
 
   const comments = useMemo(() => data?.comments ?? [], [data?.comments]);
@@ -1797,6 +1852,10 @@ function ChatHoja({
     if (target === "task") {
       const title = data?.tasks.find((x) => x.id === targetId)?.title || "Petición";
       return { title, subtitle: "Petición", short: title, icon: "tray", color: "#ff9800" };
+    }
+    if (target === "meeting") {
+      const title = data?.meetings.find((x) => x.id === targetId)?.topic || "Reunión";
+      return { title, subtitle: "Reunión", short: title, icon: "video", color: "#7c4dff" };
     }
     const title = data?.posts.find((x) => x.id === targetId)?.title || "Anuncio";
     return { title, subtitle: "Cronología", short: title, icon: "megaphone", color: "#9c27b0" };
@@ -1865,6 +1924,16 @@ function ChatHoja({
         .sort((a, b) => a.created_at.localeCompare(b.created_at))
     : [];
 
+  // En vivo: «escribiendo…» del otro lado y hasta dónde leyó este hilo.
+  const live = useChatLive({
+    live: mode === "live",
+    clientId: data?.client.id,
+    userId,
+    studio,
+    name: studio ? "Schwarck" : userName,
+    thread: activeThreadKey,
+  });
+
   // «Nuevos mensajes»: lo leído al abrir el hilo, para marcar dónde empieza lo nuevo.
   const [openedAt, setOpenedAt] = useState<{ key: string; at: string }>({ key: "", at: "" });
   if (activeThread && openedAt.key !== activeThread.key) {
@@ -1873,17 +1942,23 @@ function ChatHoja({
 
   const lastMessageAt = messages.length ? messages[messages.length - 1].created_at : "";
   const readClientId = data?.client.id || "";
+  const markLiveRead = live.markRead;
   useEffect(() => {
     if (view !== "chat" || !activeThreadKey || !readClientId || !lastMessageAt) return;
     markThreadRead(readClientId, activeThreadKey, lastMessageAt);
-  }, [view, activeThreadKey, readClientId, lastMessageAt]);
+    markLiveRead(activeThreadKey, lastMessageAt);
+  }, [view, activeThreadKey, readClientId, lastMessageAt, markLiveRead]);
 
-  async function deliver(key: string, target: string, targetId: string, body: string, id: string): Promise<void> {
+  async function deliver(p: PendingMessage): Promise<void> {
+    const t = threads.find((x) => x.key === p.key);
+    if (!t) return;
     try {
-      await addComment(target, targetId, body);
-      setPending((prev) => prev.filter((p) => p.id !== id));
+      const attachments: ChatAttachment[] = [];
+      for (const photo of p.photos) attachments.push(await uploadChatPhoto(photo));
+      await addComment(t.target, t.targetId, p.body, { attachments, refs: p.refs });
+      setPending((prev) => prev.filter((x) => x.id !== p.id));
     } catch (e) {
-      setPending((prev) => prev.map((p) => (p.id === id ? { ...p, failed: true } : p)));
+      setPending((prev) => prev.map((x) => (x.id === p.id ? { ...x, failed: true } : x)));
       toast.show({
         label: e instanceof Error ? e.message : "No se pudo enviar el mensaje",
         variant: "danger",
@@ -1892,19 +1967,33 @@ function ChatHoja({
   }
 
   function sendMessage(override?: string): void {
-    const body = (override ?? draft).trim();
-    if (!body || !activeThread) return;
-    const id = `p-${ngUid()}`;
-    setPending((prev) => [...prev, { id, key: activeThread.key, body }]);
-    if (!override) setDraft("");
-    void deliver(activeThread.key, activeThread.target, activeThread.targetId, body, id);
+    if (!activeThread) return;
+    const photos = override ? [] : draftPhotos;
+    const refs = override ? [] : draftRefs;
+    const body = (override ?? draft).trim() || autoBody(photos.length, refs);
+    if (!body) return;
+    const p: PendingMessage = { id: `p-${ngUid()}`, key: activeThread.key, body, photos, refs };
+    setPending((prev) => [...prev, p]);
+    if (!override) {
+      setDraft("");
+      setDraftPhotos([]);
+      setDraftRefs([]);
+    }
+    void deliver(p);
   }
 
-  function retry(p: { id: string; key: string; body: string }): void {
-    const t = threads.find((x) => x.key === p.key);
-    if (!t) return;
+  function retry(p: PendingMessage): void {
     setPending((prev) => prev.map((x) => (x.id === p.id ? { ...x, failed: false } : x)));
-    void deliver(t.key, t.target, t.targetId, p.body, p.id);
+    void deliver({ ...p, failed: false });
+  }
+
+  async function addPhoto(source: "camera" | "library"): Promise<void> {
+    try {
+      const photo = await pickPhoto(source, { base64: mode === "live" });
+      if (photo) setDraftPhotos((prev) => [...prev, photo].slice(0, 4));
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo usar la foto", variant: "danger" });
+    }
   }
 
   async function verdict(contentId: string, v: "approved" | "changes"): Promise<void> {
@@ -1923,9 +2012,39 @@ function ChatHoja({
     }
   }
 
-  const quickPrompts = studio ? CHAT_QUICK_PROMPTS_STUDIO : CHAT_QUICK_PROMPTS_CLIENT;
+  /** Abre lo mencionado en un mensaje. */
+  const openRef = (r: ChatRef) => {
+    if (r.target === "content") openOverlay({ type: "pieza", id: r.id });
+    else if (r.target === "task") {
+      const task = data?.tasks.find((t) => t.id === r.id) || null;
+      openOverlay(studio ? { type: "crear", kind: "task", task } : { type: "enviar", taskId: r.id });
+    } else if (r.target === "meeting") {
+      const m = data?.meetings.find((x) => x.id === r.id);
+      openOverlay(studio && m?.status === "requested" ? { type: "confirmar-reunion", id: r.id } : { type: "reuniones" });
+    } else {
+      closeOverlay();
+      router.navigate("/agenda");
+    }
+  };
+  const refItems = (refs: ChatRef[] | null | undefined) =>
+    (refs ?? []).map((r) => ({
+      key: `${r.target}:${r.id}`,
+      label: r.title,
+      icon: REF_META[r.target]?.icon || "link",
+      color: REF_META[r.target]?.color || accent,
+      onPress: () => openRef(r),
+    }));
+
+  const quickPrompts =
+    activeThread?.target === "meeting"
+      ? studio
+        ? CHAT_QUICK_PROMPTS_MEETING_STUDIO
+        : CHAT_QUICK_PROMPTS_MEETING_CLIENT
+      : studio
+        ? CHAT_QUICK_PROMPTS_STUDIO
+        : CHAT_QUICK_PROMPTS_CLIENT;
   const threadPending = pending.filter((p) => p.key === activeThread?.key);
-  const lastMineId = [...messages].reverse().find((c) => (studio ? Boolean(c.from_studio) : !c.from_studio))?.id;
+  const lastMine = [...messages].reverse().find((c) => (studio ? Boolean(c.from_studio) : !c.from_studio));
 
   const filteredThreads = threads.filter((t) => {
     if (filter === "all") return true;
@@ -1933,7 +2052,7 @@ function ChatHoja({
     return t.target === filter;
   });
 
-  // Contexto del hilo: la pieza, petición o anuncio del que se habla, con acciones.
+  // Contexto del hilo: la pieza, petición, anuncio o reunión del que se habla, con acciones.
   let contextCard: JSX.Element | null = null;
   if (activeThread?.target === "content") {
     const piece = data?.content.find((x) => x.id === activeThread.targetId);
@@ -2032,6 +2151,60 @@ function ChatHoja({
         </View>
       );
     }
+  } else if (activeThread?.target === "meeting") {
+    const m = data?.meetings.find((x) => x.id === activeThread.targetId);
+    if (m) {
+      const confirmed = m.status === "confirmed";
+      contextCard = (
+        <View className="gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3">
+          <View className="flex-row items-center gap-2.5">
+            <Bubble icon="video" color="#7c4dff" size={36} />
+            <View className="min-w-0 flex-1">
+              <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                {m.topic}
+              </Text>
+              <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                {m.starts_at
+                  ? formatDateTime(m.starts_at)
+                  : `${m.options?.length || 0} ${(m.options?.length || 0) === 1 ? "horario propuesto" : "horarios propuestos"}`}
+              </Text>
+            </View>
+            <Tone
+              label={confirmed ? "Confirmada" : m.status === "requested" ? "Pedida" : m.status === "done" ? "Hecha" : "Cancelada"}
+              tone={confirmed ? "success" : m.status === "requested" ? "warning" : "default"}
+            />
+          </View>
+          <View className="flex-row gap-2">
+            {confirmed && m.link ? (
+              <PillButton
+                label="Unirse"
+                icon="video"
+                size="sm"
+                className="flex-1"
+                onPress={() => void Linking.openURL(m.link || "").catch(() => {})}
+              />
+            ) : null}
+            {studio && m.status === "requested" ? (
+              <PillButton
+                label="Confirmar"
+                icon="check"
+                size="sm"
+                className="flex-1"
+                onPress={() => openOverlay({ type: "confirmar-reunion", id: m.id })}
+              />
+            ) : null}
+            <PillButton
+              label="Reuniones"
+              icon="calendar"
+              size="sm"
+              variant="secondary"
+              className="flex-1"
+              onPress={() => openOverlay({ type: "reuniones" })}
+            />
+          </View>
+        </View>
+      );
+    }
   } else if (activeThread?.target === "post") {
     const post = data?.posts.find((x) => x.id === activeThread.targetId);
     if (post) {
@@ -2094,16 +2267,30 @@ function ChatHoja({
       prevAuthor = "";
     }
     const grouped = authorKey === prevAuthor && at - prevAt < 6 * 60_000;
+    const photos = (c.attachments ?? []).map((a, i) => ({
+      key: `${c.id}-${i}`,
+      uri: a.uri || null,
+      path: a.path || null,
+      width: a.width,
+      height: a.height,
+    }));
+    const refs = c.refs ?? [];
+    // El texto automático (para la web) no se repite en la app: ya se ven la foto o la mención.
+    const shownText = c.body === autoBody(photos.length, photos.length ? [] : refs) ? "" : c.body;
+    const isLastMine = mine && c.id === lastMine?.id && !threadPending.length;
     rows.push(
       <ChatMessage
         key={c.id}
         mine={mine}
         author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : data?.client.name || "Cliente")}
         time={chatTime(c.created_at)}
-        text={c.body}
+        text={shownText}
         accentColor={accent}
         showAuthor={!grouped}
-        status={mine && c.id === lastMineId && !threadPending.length ? "sent" : undefined}
+        status={isLastMine ? (live.seenAt && live.seenAt >= c.created_at ? "seen" : "sent") : undefined}
+        images={photos}
+        refs={refItems(refs)}
+        onImagePress={setViewer}
       />,
     );
     prevDay = day;
@@ -2116,15 +2303,19 @@ function ChatHoja({
         key={p.id}
         mine
         author="Tú"
-        text={p.body}
+        text={p.body === autoBody(p.photos.length, p.photos.length ? [] : p.refs) ? "" : p.body}
         accentColor={accent}
         showAuthor={!prevAuthor.startsWith("me:")}
         status={p.failed ? "failed" : "sending"}
         onRetry={() => retry(p)}
+        images={p.photos.map((ph, i) => ({ key: `${p.id}-${i}`, uri: ph.uri, width: ph.width, height: ph.height }))}
+        refs={refItems(p.refs)}
+        onImagePress={setViewer}
       />,
     );
     prevAuthor = "me:";
   }
+  if (live.typing) rows.push(<ChatTyping key="typing" name={live.typing} />);
 
   const pickerItems = [
     ...(data?.content ?? [])
@@ -2133,6 +2324,7 @@ function ChatHoja({
       .slice(0, 10)
       .map((c) => ({
         key: `content:${c.id}`,
+        ref: { target: "content" as const, id: c.id, title: c.title },
         title: c.title,
         subtitle: `Pieza · ${CONTENT_STATUS_META[c.status]?.label || c.status}${c.date ? ` · ${formatShortDate(c.date)}` : ""}`,
         icon: "sparkles" as IoniconName,
@@ -2143,13 +2335,26 @@ function ChatHoja({
       .slice(0, 8)
       .map((t) => ({
         key: `task:${t.id}`,
+        ref: { target: "task" as const, id: t.id, title: t.title },
         title: t.title,
         subtitle: `Petición · ${TASK_STATE_LABEL[t.status]?.label || t.status}`,
         icon: "tray" as IoniconName,
         color: "#ff9800",
       })),
+    ...(data?.meetings ?? [])
+      .filter((m) => m.status === "confirmed" || m.status === "requested")
+      .slice(0, 6)
+      .map((m) => ({
+        key: `meeting:${m.id}`,
+        ref: { target: "meeting" as const, id: m.id, title: m.topic || "Reunión" },
+        title: m.topic || "Reunión",
+        subtitle: `Reunión · ${m.starts_at ? formatDateTime(m.starts_at) : "por confirmar"}`,
+        icon: "video" as IoniconName,
+        color: "#7c4dff",
+      })),
     ...(data?.posts ?? []).slice(0, 5).map((p) => ({
       key: `post:${p.id}`,
+      ref: { target: "post" as const, id: p.id, title: p.title },
       title: p.title,
       subtitle: `Anuncio · ${formatShortDate(p.occurred_at)}`,
       icon: "megaphone" as IoniconName,
@@ -2157,11 +2362,44 @@ function ChatHoja({
     })),
   ];
 
+  const attachChoices = [
+    { id: "camera", label: "Tomar una foto", description: "Se manda en este hilo.", icon: "camera" as const },
+    { id: "library", label: "Foto de la galería", description: "Hasta cuatro por mensaje.", icon: "picture" as const, color: "#9c27b0" },
+    {
+      id: "mention",
+      label: "Mencionar algo del proyecto",
+      description: "Una pieza, petición, reunión o anuncio, dentro del mensaje.",
+      icon: "at" as const,
+      color: "#00b8d4",
+    },
+    {
+      id: "thread",
+      label: "Hablar de otro tema",
+      description: "Abre el hilo propio de una pieza, petición o reunión.",
+      icon: "comments" as const,
+      color: "#ff9800",
+    },
+    ...(!studio
+      ? [
+          {
+            id: "deliver",
+            label: "Entregar una petición",
+            description: "Mándanos el archivo, enlace o mensaje que te pedimos.",
+            icon: "arrow-up-from-line" as const,
+            color: "#34c759",
+          },
+        ]
+      : []),
+  ];
+
+  const canSend = Boolean(draft.trim() || draftPhotos.length || draftRefs.length);
+
   return (
     <>
       <Hoja
         open
         onClose={closeOverlay}
+        stickToEnd={view === "chat"}
         eyebrow={view === "threads" ? "Mensajería del portal" : activeThread?.subtitle || "Mensajería del portal"}
         title={view === "threads" ? "Hilos del proyecto" : activeThread?.title || "Chat"}
         subtitle={
@@ -2171,32 +2409,96 @@ function ChatHoja({
         }
         footer={
           view === "chat" ? (
-            <View className="w-full flex-row items-center gap-2">
-              <PillButton
-                icon="link"
-                variant="secondary"
-                size="sm"
-                accessibilityLabel="Hablar de una pieza, petición o anuncio"
-                onPress={() => setPickerOpen(true)}
-              />
-              {!studio ? (
-                <PillButton
-                  icon="paperclip"
-                  variant="secondary"
-                  size="sm"
-                  onPress={() => openOverlay({ type: "enviar", taskId: activeThread?.target === "task" ? activeThread.targetId : null })}
-                />
-              ) : null}
-              <View className="flex-1">
-                <FieldBox
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
-                  returnKeyType="send"
-                  onSubmitEditing={() => sendMessage()}
-                />
+            <View className="w-full">
+            <ChoicePopover
+              isOpen={attachOpen}
+              onOpenChange={setAttachOpen}
+              title="Añadir al mensaje"
+              description={activeThread ? `En «${activeThread.short}».` : undefined}
+              choices={attachChoices}
+              onChoose={(id) => {
+                setAttachOpen(false);
+                if (id === "camera" || id === "library") void addPhoto(id);
+                else if (id === "mention") setPickerMode("mention");
+                else if (id === "thread") setPickerMode("thread");
+                else if (id === "deliver")
+                  openOverlay({ type: "enviar", taskId: activeThread?.target === "task" ? activeThread.targetId : null });
+              }}
+            >
+              <View className="w-full gap-2">
+                {draftPhotos.length || draftRefs.length ? (
+                  <HorizontalScrollShadow surface="surface" size={20}>
+                    <View className="flex-row items-center gap-2">
+                      {draftPhotos.map((ph, i) => (
+                        <View key={`${ph.uri}-${i}`} className="h-14 w-14 overflow-hidden rounded-xl bg-default">
+                          <Image source={{ uri: ph.uri }} style={{ width: "100%", height: "100%" }} />
+                          <ScalePressable
+                            onPress={() => setDraftPhotos((prev) => prev.filter((_, j) => j !== i))}
+                            hitSlop={6}
+                            accessibilityLabel="Quitar la foto"
+                            className="absolute right-1 top-1 h-5 w-5 items-center justify-center rounded-full bg-black/60"
+                          >
+                            <PortalIcon name="xmark" size={10} color="#ffffff" />
+                          </ScalePressable>
+                        </View>
+                      ))}
+                      {draftRefs.map((r) => {
+                        const meta = REF_META[r.target];
+                        return (
+                          <View
+                            key={`${r.target}:${r.id}`}
+                            style={{ backgroundColor: hexWithAlpha(meta.color, 0.14) }}
+                            className="max-w-[220px] flex-row items-center gap-1.5 rounded-full py-1 pl-2.5 pr-1"
+                          >
+                            <PortalIcon name={meta.icon} size={12} color={meta.color} />
+                            <Text numberOfLines={1} style={{ color: meta.color }} className="shrink text-[12px] font-semibold">
+                              {r.title}
+                            </Text>
+                            <ScalePressable
+                              onPress={() =>
+                                setDraftRefs((prev) => prev.filter((x) => !(x.target === r.target && x.id === r.id)))
+                              }
+                              hitSlop={6}
+                              accessibilityLabel={`Quitar la mención de ${r.title}`}
+                              className="h-5 w-5 items-center justify-center rounded-full"
+                            >
+                              <PortalIcon name="xmark" size={10} color={meta.color} />
+                            </ScalePressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </HorizontalScrollShadow>
+                ) : null}
+                <View className="w-full flex-row items-center gap-2">
+                  <PillButton
+                    icon="plus"
+                    variant="secondary"
+                    size="sm"
+                    accessibilityLabel="Añadir una foto o mencionar algo del proyecto"
+                    onPress={() => setAttachOpen(true)}
+                  />
+                  <View className="flex-1">
+                    <FieldBox
+                      value={draft}
+                      onChangeText={(v) => {
+                        setDraft(v);
+                        if (v.trim()) live.notifyTyping();
+                      }}
+                      placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
+                      returnKeyType="send"
+                      onSubmitEditing={() => sendMessage()}
+                    />
+                  </View>
+                  <PillButton
+                    icon="paper-plane"
+                    accessibilityLabel="Enviar"
+                    disabled={!canSend}
+                    onPress={() => sendMessage()}
+                  />
+                </View>
               </View>
-              <PillButton icon="paper-plane" disabled={!draft.trim()} onPress={() => sendMessage()} />
+            </ChoicePopover>
             </View>
           ) : undefined
         }
@@ -2221,6 +2523,7 @@ function ChatHoja({
                     ["portal", "Directo"],
                     ["content", "Piezas"],
                     ["task", "Peticiones"],
+                    ["meeting", "Reuniones"],
                     ["post", "Anuncios"],
                   ] as [ChatFilter, string][]
                 ).map(([id, label]) => (
@@ -2232,7 +2535,7 @@ function ChatHoja({
               <EmptyCard
                 icon="comments"
                 title={filter === "unread" ? "Todo leído" : "Sin hilos aquí"}
-                description={filter === "unread" ? "No tienes mensajes nuevos." : "Usa el botón de enlace para hablar de una pieza o petición."}
+                description={filter === "unread" ? "No tienes mensajes nuevos." : "Usa el botón + para hablar de una pieza, petición o reunión."}
               />
             ) : (
               <ListGroup variant="secondary" className="rounded-[20px] border border-border">
@@ -2343,48 +2646,83 @@ function ChatHoja({
         )}
       </Hoja>
 
-      <HojaPresence presenceKey={pickerOpen ? "picker" : null}>
-      {pickerOpen ? (
-        <Hoja
-          open
-          onClose={() => setPickerOpen(false)}
-          eyebrow="Hablar de…"
-          title="Elige una pieza, petición o anuncio"
-          subtitle="La conversación queda unida a ese elemento"
-        >
-          {pickerItems.length === 0 ? (
-            <EmptyCard icon="link" title="Nada para referenciar" description="Aún no hay piezas, peticiones ni anuncios en el portal." />
-          ) : (
-            <ListGroup variant="secondary" className="rounded-[20px] border border-border">
-              {pickerItems.map((it, idx) => (
-                <View key={it.key}>
-                  {idx > 0 ? <Separator className="mx-3.5" /> : null}
-                  <ListGroup.Item
-                    onPress={() => {
-                      setActiveKey(it.key);
-                      setView("chat");
-                      setPickerOpen(false);
-                    }}
-                  >
-                    <ListGroup.ItemPrefix>
-                      <Bubble icon={it.icon} color={it.color} size={34} />
-                    </ListGroup.ItemPrefix>
-                    <ListGroup.ItemContent>
-                      <ListGroup.ItemTitle className="text-[13.5px]" numberOfLines={1}>
-                        {it.title}
-                      </ListGroup.ItemTitle>
-                      <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
-                        {it.subtitle}
-                      </ListGroup.ItemDescription>
-                    </ListGroup.ItemContent>
-                    <ListGroup.ItemSuffix iconProps={{ size: 14, color: muted }} />
-                  </ListGroup.Item>
-                </View>
-              ))}
-            </ListGroup>
-          )}
-        </Hoja>
-      ) : null}
+      <HojaPresence presenceKey={pickerMode}>
+        {pickerMode ? (
+          <Hoja
+            open
+            onClose={() => setPickerMode(null)}
+            eyebrow={pickerMode === "mention" ? "Mencionar en el mensaje" : "Hablar de…"}
+            title={pickerMode === "mention" ? "¿Qué quieres mencionar?" : "Elige una pieza, petición o reunión"}
+            subtitle={
+              pickerMode === "mention"
+                ? "Va dentro del mensaje, como un chip que se toca."
+                : "La conversación queda unida a ese elemento."
+            }
+          >
+            {pickerItems.length === 0 ? (
+              <EmptyCard icon="link" title="Nada para referenciar" description="Aún no hay piezas, peticiones, reuniones ni anuncios en el portal." />
+            ) : (
+              <ListGroup variant="secondary" className="rounded-[20px] border border-border">
+                {pickerItems.map((it, idx) => (
+                  <View key={it.key}>
+                    {idx > 0 ? <Separator className="mx-3.5" /> : null}
+                    <ListGroup.Item
+                      onPress={() => {
+                        if (pickerMode === "mention") {
+                          setDraftRefs((prev) =>
+                            prev.some((r) => r.target === it.ref.target && r.id === it.ref.id)
+                              ? prev
+                              : [...prev, it.ref].slice(0, 4),
+                          );
+                        } else {
+                          setActiveKey(it.key);
+                          setView("chat");
+                        }
+                        setPickerMode(null);
+                      }}
+                    >
+                      <ListGroup.ItemPrefix>
+                        <Bubble icon={it.icon} color={it.color} size={34} />
+                      </ListGroup.ItemPrefix>
+                      <ListGroup.ItemContent>
+                        <ListGroup.ItemTitle className="text-[13.5px]" numberOfLines={1}>
+                          {it.title}
+                        </ListGroup.ItemTitle>
+                        <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
+                          {it.subtitle}
+                        </ListGroup.ItemDescription>
+                      </ListGroup.ItemContent>
+                      <ListGroup.ItemSuffix iconProps={{ size: 14, color: muted }} />
+                    </ListGroup.Item>
+                  </View>
+                ))}
+              </ListGroup>
+            )}
+          </Hoja>
+        ) : null}
+      </HojaPresence>
+
+      <HojaPresence presenceKey={viewer ? "viewer" : null}>
+        {viewer ? (
+          <Hoja
+            open
+            onClose={() => setViewer(null)}
+            eyebrow="Chat"
+            title="Foto"
+            footer={
+              <PillButton
+                label="Compartir"
+                icon="arrow-shape-turn-up-right"
+                variant="secondary"
+                onPress={() => void Share.share({ url: viewer, message: viewer })}
+              />
+            }
+          >
+            <View className="overflow-hidden rounded-2xl bg-default">
+              <Image source={{ uri: viewer }} resizeMode="contain" style={{ width: "100%", height: 420 }} />
+            </View>
+          </Hoja>
+        ) : null}
       </HojaPresence>
     </>
   );
