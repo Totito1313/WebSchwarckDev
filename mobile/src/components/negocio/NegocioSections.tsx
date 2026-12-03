@@ -91,6 +91,7 @@ import {
   NgTimerStarter,
   useNgUi,
 } from "./NegocioKit";
+import { LeadsDueCard } from "./NegocioLeads";
 
 const EXPENSE_RED = "#ff3b30";
 const INCOME_GREEN = "#34c759";
@@ -107,6 +108,7 @@ function QuickActions(): JSX.Element {
     { label: "Gasto", icon: "receipt", color: EXPENSE_RED, onPress: () => ui.open({ kind: "expense" }) },
     { label: "Tarea", icon: "square-check", color: "#8e5bd6", onPress: () => ui.open({ kind: "task" }) },
     { label: "Horas", icon: "stopwatch", color: "#387aff", onPress: () => ui.open({ kind: "time" }) },
+    { label: "Lead", icon: "funnel", color: "#00b8d4", onPress: () => ui.open({ kind: "lead" }) },
   ];
   return (
     <View className="flex-row gap-2">
@@ -342,6 +344,8 @@ export function ResumenSection({ data }: { data: NgData }): JSX.Element {
           </NgList>
         </View>
       ) : null}
+
+      <LeadsDueCard data={data} />
 
       {openQuotes.length ? (
         <View className="gap-2">

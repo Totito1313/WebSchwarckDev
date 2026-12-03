@@ -14,7 +14,11 @@ export type NgCol =
   | "expenses"
   | "vendors"
   | "categories"
-  | "pages";
+  | "pages"
+  | "leads"
+  | "brands"
+  | "campaigns"
+  | "posts";
 
 export interface NgSettings {
   name?: string;
@@ -252,6 +256,86 @@ export interface NgPage {
   [key: string]: unknown;
 }
 
+// ── Leads y su origen (marcas, campañas y publicaciones de Marketing) ──
+
+export type NgLeadStage = "new" | "contacted" | "qualified" | "proposal" | "negotiation" | "won" | "lost";
+
+export interface NgLeadActivity {
+  id: string;
+  /** message, call, email, meeting, note o stage (cambio de etapa). */
+  type: string;
+  text: string;
+  at: string;
+}
+
+export interface NgLead {
+  id: string;
+  name: string;
+  company?: string;
+  email?: string;
+  phone?: string;
+  website?: string;
+  source?: string;
+  brandId?: string;
+  campaignId?: string;
+  postId?: string;
+  interest?: string;
+  value?: number;
+  currency?: string;
+  stage: NgLeadStage | string;
+  /** Vacía (null), la de su etapa. */
+  probability?: number | null;
+  /** Día del siguiente paso (YYYY-MM-DD) y qué hay que hacer. */
+  nextAt?: string;
+  nextNote?: string;
+  lostReason?: string;
+  lostFrom?: string;
+  customerId?: string;
+  notes?: string;
+  activities?: NgLeadActivity[];
+  createdOn?: string;
+  stageAt?: string;
+  wonAt?: string;
+  lostAt?: string;
+  lastContactAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface NgBrand {
+  id: string;
+  name: string;
+  logo?: string;
+  colors?: { primary?: string; secondary?: string; [key: string]: unknown };
+  order?: number;
+  [key: string]: unknown;
+}
+
+export interface NgCampaign {
+  id: string;
+  name: string;
+  brandId?: string;
+  status?: string;
+  start?: string;
+  end?: string;
+  budget?: number;
+  spent?: number;
+  currency?: string;
+  color?: string;
+  [key: string]: unknown;
+}
+
+export interface NgPost {
+  id: string;
+  title?: string;
+  brandId?: string;
+  campaignId?: string;
+  date?: string;
+  status?: string;
+  [key: string]: unknown;
+}
+
 export interface NgData {
   settings: NgSettings;
   customers: NgCustomer[];
@@ -265,6 +349,10 @@ export interface NgData {
   vendors: NgVendor[];
   categories: NgCategory[];
   pages: NgPage[];
+  leads: NgLead[];
+  brands: NgBrand[];
+  campaigns: NgCampaign[];
+  posts: NgPost[];
 }
 
 export type NgItem =
@@ -278,7 +366,11 @@ export type NgItem =
   | NgExpense
   | NgVendor
   | NgCategory
-  | NgPage;
+  | NgPage
+  | NgLead
+  | NgBrand
+  | NgCampaign
+  | NgPost;
 
 export type NgOp =
   | { op: "put"; col: NgCol; id: string; item: NgItem; base?: string }
@@ -295,4 +387,5 @@ export type NgSection =
   | "trabajo"
   | "horas"
   | "paginas"
+  | "leads"
   | "actividad";

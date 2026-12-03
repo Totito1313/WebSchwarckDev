@@ -53,6 +53,7 @@ import {
   round2,
 } from "@/lib/negocio-calc";
 import { pageTitle } from "@/lib/negocio-pages";
+import { leadName, sourceOf, stageOf } from "@/lib/negocio-leads";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgCatalogItem, NgCustomer, NgData } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
@@ -232,6 +233,7 @@ export function CustomerHoja({ id }: { id: string }): JSX.Element {
   const pages = data.pages.filter((p) => p.customerId === c.id);
   const docs = [...s.docs].sort((a, b) => (b.issueDate || b.createdAt || "").localeCompare(a.issueDate || a.createdAt || ""));
   const firstName = (c.name || "").split(" ")[0] || "este cliente";
+  const fromLeads = (data.leads || []).filter((l) => l.customerId === c.id);
 
   return (
     <Hoja
@@ -317,6 +319,25 @@ export function CustomerHoja({ id }: { id: string }): JSX.Element {
           <EmptyCard icon="file-text" title={`Nada con ${firstName} todavía`} description="Sus datos ya salen solos en la factura." />
         )}
       </View>
+
+      {fromLeads.length ? (
+        <View className="gap-2">
+          <Text className="px-1 text-[11px] font-bold uppercase tracking-[0.8px] text-muted">Llegó como lead</Text>
+          <NgList>
+            {fromLeads.map((l) => (
+              <NgRow
+                key={l.id}
+                icon={sourceOf(l).icon}
+                color={sourceOf(l).color}
+                title={l.interest || leadName(l)}
+                description={`${sourceOf(l).label} · ${stageOf(l).label}${l.createdOn ? ` · desde el ${formatShortDate(l.createdOn)}` : ""}`}
+                onPress={() => ui.open({ kind: "lead", id: l.id })}
+                right={<PortalIcon name="chevron-right" size={13} color={muted} />}
+              />
+            ))}
+          </NgList>
+        </View>
+      ) : null}
 
       {projects.length ? (
         <View className="gap-2">

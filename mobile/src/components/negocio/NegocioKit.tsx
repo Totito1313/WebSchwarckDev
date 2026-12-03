@@ -47,6 +47,8 @@ export type NgSheet =
       step?: number;
       /** Solo el paso de enviar: para reenviar un documento ya emitido. */
       sendOnly?: boolean;
+      /** El lead del que sale (propuesta o cotización preparada desde su ficha). */
+      leadId?: string;
     }
   | { kind: "customer"; id: string }
   | { kind: "customerForm"; id?: string | null }
@@ -54,7 +56,8 @@ export type NgSheet =
   | { kind: "expense"; id?: string | null; capture?: boolean; pending?: boolean }
   | { kind: "task"; id?: string | null; projectId?: string; status?: string }
   | { kind: "project"; id?: string | null; customerId?: string }
-  | { kind: "time"; id?: string | null; projectId?: string; taskId?: string };
+  | { kind: "time"; id?: string | null; projectId?: string; taskId?: string }
+  | { kind: "lead"; id?: string | null; stage?: string; source?: string; brandId?: string };
 
 interface NgUi {
   open: (sheet: NgSheet) => void;

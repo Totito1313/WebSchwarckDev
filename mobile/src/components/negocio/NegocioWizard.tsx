@@ -128,10 +128,22 @@ function copyContent(from: NgDoc, onto: NgDoc, keepBlocks: boolean): NgDoc {
   };
 }
 
+/** La plantilla que pide lo que el lead dijo que le interesa («una web», «una app»…). */
+function templateFor(hint: string): string {
+  const t = fold(hint);
+  if (!t) return "";
+  if (/\b(web|pagina|landing|sitio|tienda en linea|ecommerce|e-commerce|catalogo)\b/.test(t)) return "web";
+  if (/\b(app|apps|aplicacion|android|ios|movil)\b/.test(t)) return "app";
+  if (/\b(marca|logo|logotipo|identidad|branding)\b/.test(t)) return "brand";
+  return "";
+}
+
 function suggestionsFor(
   data: NgData,
   type: DocKind,
-  customerId: string
+  customerId: string,
+  /** Lo que le interesa al lead del que sale: pone primero la plantilla que encaja. */
+  hint = ""
 ): { list: Suggestion[]; suggested: string } {
   const list: Suggestion[] = [];
   const mine = data.docs
@@ -167,7 +179,9 @@ function suggestionsFor(
     });
   }
   if (type === "proposal") {
-    for (const [k, t] of Object.entries(PROPOSAL_TEMPLATES)) {
+    const fit = templateFor(hint);
+    const entries = Object.entries(PROPOSAL_TEMPLATES).sort(([a], [b]) => Number(b === fit) - Number(a === fit));
+    for (const [k, t] of entries) {
       list.push({
         id: `tpl-${k}`,
         label: t.label,
@@ -450,6 +464,7 @@ export function DocWizardHoja({
   editId = "",
   startStep,
   sendOnly = false,
+  leadId = "",
 }: {
   type: DocKind;
   customerId?: string;
@@ -459,6 +474,8 @@ export function DocWizardHoja({
   startStep?: number;
   /** Solo el paso de enviar, sin tocar el contenido ni el estado (reenviar). */
   sendOnly?: boolean;
+  /** El lead del que sale: el documento queda en su ficha. */
+  leadId?: string;
 }): JSX.Element {
   const negocio = useNegocio();
   const { data, put, remove, source, syncNow, shareDoc, peekDoc } = negocio;
@@ -477,7 +494,7 @@ export function DocWizardHoja({
     if (!data) return null;
     if (editing) return clone(editing);
     const d = newDocFor(data, type, customerId);
-    return projectId ? { ...d, projectId } : d;
+    return { ...d, ...(projectId ? { projectId } : null), ...(leadId ? { leadId } : null) };
   });
   const [step, setStep] = useState(
     sendOnly ? 0 : Math.max(0, Math.min(4, startStep ?? (editing ? 1 : 0)))
@@ -564,7 +581,8 @@ export function DocWizardHoja({
     : null;
   const portal = portalOfCustomer(portals, finalDoc, source !== "live");
   const phone = String(customer?.phone || doc.customer?.phone || "");
-  const { list: suggestions } = suggestionsFor(data, type, doc.customerId || "");
+  const leadHint = leadId ? String(data.leads.find((x) => x.id === leadId)?.interest || "") : "";
+  const { list: suggestions } = suggestionsFor(data, type, doc.customerId || "", leadHint);
   const suggestedId = suggestions[0]?.id || "";
   const blocks = proposalBlocks(doc);
   const taxLabel = String(data.settings.taxLabel || "IVA");

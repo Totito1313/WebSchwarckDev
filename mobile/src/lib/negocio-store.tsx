@@ -54,6 +54,10 @@ const COLLECTIONS: NgCol[] = [
   "vendors",
   "categories",
   "pages",
+  "leads",
+  "brands",
+  "campaigns",
+  "posts",
 ];
 
 class NgHttpError extends Error {

@@ -6,11 +6,16 @@ import { addDaysIso, todayIso } from "./format";
 import { DEFAULT_CATEGORIES, DEFAULT_STAGES } from "./negocio-calc";
 import { PROPOSAL_TEMPLATES } from "./negocio-proposals";
 import type {
+  NgBrand,
+  NgCampaign,
   NgCategory,
   NgCustomer,
   NgData,
   NgDoc,
   NgExpense,
+  NgLead,
+  NgLeadActivity,
+  NgPost,
   NgProject,
   NgTask,
   NgTimeEntry,
@@ -381,6 +386,118 @@ export function buildNegocioDemo(): NgData {
     createdAt: at(day(m - 4), 10),
   }));
 
+  // ── Leads, con sus marcas, campañas y publicaciones de origen ──
+  const brands: NgBrand[] = [
+    { id: "dbr-sch", name: "Schwarck Developer", colors: { primary: "#0b0b0f", secondary: "#387aff" }, order: 0 },
+    { id: "dbr-cf", name: "Cero Fiao", colors: { primary: "#0e3b2e", secondary: "#26a17b" }, order: 1 },
+  ];
+  const campaigns: NgCampaign[] = [
+    { id: "dcmp-web", name: "Webs para negocios locales", brandId: "dbr-sch", status: "active", start: day(-35), end: day(10), budget: 120, spent: 96, currency: "USD", color: "#387aff" },
+    { id: "dcmp-cf", name: "Lanzamiento Cero Fiao", brandId: "dbr-cf", status: "active", start: day(-14), end: day(16), budget: 80, spent: 42, currency: "USD", color: "#26a17b" },
+  ];
+  const posts: NgPost[] = [
+    { id: "dpst-1", title: "Reel: antes y después de una web", brandId: "dbr-sch", campaignId: "dcmp-web", date: day(-9), status: "publicado" },
+    { id: "dpst-2", title: "Carrusel: 5 errores de tu Instagram", brandId: "dbr-sch", date: day(-16), status: "publicado" },
+    { id: "dpst-3", title: "Demo: tus ventas del día en 10 segundos", brandId: "dbr-cf", campaignId: "dcmp-cf", date: day(-4), status: "publicado" },
+  ];
+  const act = (id: string, type: string, text: string, d: number, hh = 11): NgLeadActivity => ({ id, type, text, at: at(day(d), hh) });
+  const leads: NgLead[] = [
+    {
+      id: "dld-1", name: "Luis Carrasco", company: "Ferretería El Tornillo", phone: "0414 555 0311", email: "",
+      source: "instagram", brandId: "dbr-sch", campaignId: "dcmp-web", postId: "dpst-1",
+      interest: "Una web con catálogo y botón de WhatsApp", value: 650, currency: "USD", stage: "new",
+      nextAt: day(0), nextNote: "Primer contacto", createdOn: day(0), stageAt: at(day(0), 9), activities: [],
+    },
+    {
+      id: "dld-2", name: "Gabriela Rojas", company: "Gaby Nails Studio", phone: "+58 424 555 0412",
+      source: "whatsapp", brandId: "dbr-sch", interest: "Agenda en línea con recordatorios", value: 400, currency: "USD",
+      stage: "contacted", nextAt: day(-2), nextNote: "Mandarle ejemplos de agendas", createdOn: day(-6), stageAt: at(day(-5), 10),
+      activities: [
+        act("dla-21", "stage", "Nuevo → Contactado", -5, 10),
+        act("dla-22", "message", "Le escribí por WhatsApp: quiere que sus clientas reserven solas.", -5, 10),
+      ],
+    },
+    {
+      id: "dld-3", name: "Carlos Pérez", company: "Taller CP Motors", email: "carlos@cpmotors.com",
+      source: "google", brandId: "dbr-sch", interest: "Landing para sus anuncios de Google", value: 450, currency: "USD",
+      stage: "qualified", nextAt: day(1), nextNote: "Mandarle la cotización", createdOn: day(-12), stageAt: at(day(-7), 16),
+      activities: [
+        act("dla-31", "stage", "Contactado → Calificado", -7, 16),
+        act("dla-32", "call", "Llamada de 20 min: tiene presupuesto y lo quiere para el mes que viene.", -7, 16),
+        act("dla-33", "stage", "Nuevo → Contactado", -11, 9),
+      ],
+    },
+    {
+      id: "dld-4", name: "Valentina Díaz", company: "Boutique Valentina", phone: "0412 555 0544", email: "vale@boutiquevalentina.com",
+      source: "referral", brandId: "dbr-sch", interest: "Tienda en línea con pagos", value: 1200, currency: "USD",
+      stage: "proposal", nextAt: day(0), nextNote: "Llamarla para resolver dudas de la propuesta", createdOn: day(-20), stageAt: at(day(-4), 12),
+      notes: "La recomendó María de Café Aroma. Quiere vender por Instagram y la web a la vez.",
+      activities: [
+        act("dla-41", "stage", "Calificado → Propuesta", -4, 12),
+        act("dla-42", "meeting", "Reunión por Meet: le mostré Café Aroma como ejemplo.", -6, 15),
+        act("dla-43", "stage", "Contactado → Calificado", -6, 15),
+      ],
+    },
+    {
+      id: "dld-5", name: "José Medina", company: "Restaurante La Brasa", phone: "0416 555 0655",
+      source: "facebook", brandId: "dbr-sch", campaignId: "dcmp-web", interest: "Menú digital y reservas", value: 900, currency: "USD",
+      stage: "negotiation", nextAt: day(3), nextNote: "Cerrar el anticipo del 50 %", createdOn: day(-30), stageAt: at(day(-2), 18),
+      activities: [
+        act("dla-51", "stage", "Propuesta → Negociación", -2, 18),
+        act("dla-52", "message", "Pide pagar en dos partes. Le dije que sí con anticipo.", -2, 18),
+      ],
+    },
+    {
+      id: "dld-6", name: "Ana Torres", company: "Floristería Lirio", phone: "0414 555 0766",
+      source: "instagram", brandId: "dbr-cf", campaignId: "dcmp-cf", postId: "dpst-3",
+      interest: "Cero Fiao para llevar sus ventas", value: 60, currency: "USD",
+      stage: "contacted", nextAt: day(2), nextNote: "Enviarle el enlace de prueba", createdOn: day(-3), stageAt: at(day(-2), 11),
+      activities: [act("dla-61", "stage", "Nuevo → Contactado", -2, 11)],
+    },
+    {
+      id: "dld-7", name: "Patricia León", company: "Inmobiliaria Horizonte", email: "patricia@horizonte.com",
+      source: "web", brandId: "dbr-sch", interest: "Portal de inmuebles con filtros", value: 1500, currency: "USD",
+      stage: "won", nextAt: "", createdOn: day(-40), stageAt: at(day(-8), 17), wonAt: at(day(-8), 17),
+      activities: [
+        act("dla-71", "stage", "Negociación → Ganado", -8, 17),
+        act("dla-72", "call", "Aceptó la propuesta por teléfono.", -8, 17),
+      ],
+    },
+    {
+      id: "dld-8", name: "Dra. Paola Méndez", company: "Clínica Vida", email: "admin@clinicavida.com", phone: "+58 414 555 0202",
+      source: "referral", brandId: "dbr-sch", interest: "App de citas para pacientes", value: 3200, currency: "USD",
+      stage: "won", customerId: "dcus-vida", nextAt: "", createdOn: day(-48), stageAt: at(day(-27), 10), wonAt: at(day(-27), 10),
+      activities: [
+        act("dla-81", "note", "Ahora es cliente: Dra. Paola Méndez", -27, 10),
+        act("dla-82", "stage", "Negociación → Ganado", -27, 10),
+      ],
+    },
+    {
+      id: "dld-9", name: "Pedro Gómez", company: "Gym Fuerza Total", phone: "0424 555 0899",
+      source: "tiktok", brandId: "dbr-sch", interest: "Web con planes y pagos", value: 300, currency: "USD",
+      stage: "lost", lostReason: "Precio", lostFrom: "proposal", nextAt: "", createdOn: day(-25), stageAt: at(day(-10), 9), lostAt: at(day(-10), 9),
+      activities: [act("dla-91", "stage", "Propuesta → Perdido · Precio", -10, 9)],
+    },
+    {
+      id: "dld-10", name: "Andrés Rivas", company: "Estudio Lumen", email: "andres@lumen.studio",
+      source: "event", brandId: "dbr-sch", interest: "Rediseño de su portafolio", value: 800, currency: "USD",
+      stage: "won", customerId: "dcus-lumen", nextAt: "", createdOn: day(-95), stageAt: at(day(-72), 12), wonAt: at(day(-72), 12),
+      activities: [act("dla-101", "stage", "Negociación → Ganado", -72, 12)],
+    },
+    {
+      id: "dld-11", name: "Rosa Hernández", company: "Panadería Doña Rosa", email: "ventas@donarosa.com",
+      source: "whatsapp", brandId: "dbr-sch", interest: "Pedidos por WhatsApp desde la web", value: 18000, currency: "VES",
+      stage: "won", customerId: "dcus-rosa", nextAt: "", createdOn: day(-130), stageAt: at(day(-110), 12), wonAt: at(day(-110), 12),
+      activities: [act("dla-111", "stage", "Propuesta → Ganado", -110, 12)],
+    },
+    {
+      id: "dld-12", name: "Daniel Ortiz", company: "Barbería Clase Alta", phone: "0412 555 0912",
+      source: "instagram", brandId: "dbr-sch", campaignId: "dcmp-web", interest: "Reservas en línea", value: 350, currency: "USD",
+      stage: "lost", lostReason: "No respondió", lostFrom: "contacted", nextAt: "", createdOn: day(-58), stageAt: at(day(-44), 9), lostAt: at(day(-44), 9),
+      activities: [act("dla-121", "stage", "Contactado → Perdido · No respondió", -44, 9)],
+    },
+  ];
+
   return {
     settings: {
       name: "Schwarck Developer",
@@ -464,5 +581,9 @@ export function buildNegocioDemo(): NgData {
         ],
       },
     ],
+    leads,
+    brands,
+    campaigns,
+    posts,
   };
 }

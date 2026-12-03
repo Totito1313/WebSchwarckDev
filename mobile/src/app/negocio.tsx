@@ -20,6 +20,7 @@ import {
 } from "@/components/negocio/NegocioSections";
 import { HojaPresence } from "@/components/HojaPresence";
 import { ClientesSection } from "@/components/negocio/NegocioClients";
+import { LeadsSection } from "@/components/negocio/NegocioLeads";
 import { PaginasSection } from "@/components/negocio/NegocioPages";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
@@ -53,6 +54,7 @@ const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "resumen", label: "Resumen", icon: "chart-column" },
   { id: "documentos", label: "Documentos", icon: "file-text" },
   { id: "clientes", label: "Clientes", icon: "persons" },
+  { id: "leads", label: "Leads", icon: "funnel" },
   { id: "gastos", label: "Gastos", icon: "receipt" },
   { id: "trabajo", label: "Trabajo", icon: "list-check" },
   { id: "horas", label: "Horas", icon: "stopwatch" },
@@ -91,7 +93,9 @@ export default function NegocioScreen(): JSX.Element {
   const [sheet, setSheet] = useState<NgSheet | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [handledParams, setHandledParams] = useState(false);
+  // Qué atajo de la ruta ya se atendió: si llega otro con la pantalla abierta, también se abre.
+  const paramsKey = [params.s, params.nuevo, params.id, params.clave].map((v) => v || "").join("|");
+  const [handledParams, setHandledParams] = useState<string | null>(null);
 
   const ui = useMemo(
     () => ({
@@ -105,10 +109,11 @@ export default function NegocioScreen(): JSX.Element {
     [],
   );
 
-  // Atajos que llegan desde la paleta de comandos o el Inicio (/negocio?nuevo=gasto):
-  // se resuelven una sola vez, en cuanto hay datos.
-  if (data && !handledParams) {
-    setHandledParams(true);
+  // Atajos que llegan desde la paleta de comandos, el Inicio o un enlace (/negocio?nuevo=gasto):
+  // cada uno se resuelve una sola vez, en cuanto hay datos.
+  if (data && handledParams !== paramsKey) {
+    if (handledParams !== null && isSection(params.s)) setSection(params.s);
+    setHandledParams(paramsKey);
     const nuevo = params.nuevo;
     let first: NgSheet | null = null;
     if (nuevo === "gasto") first = { kind: "expense" };
@@ -125,6 +130,8 @@ export default function NegocioScreen(): JSX.Element {
     else if (params.id && params.s === "proyectos") first = { kind: "project", id: params.id };
     else if (params.id && params.s === "clientes") first = { kind: "customer", id: params.id };
     else if (nuevo === "cliente") first = { kind: "customerForm" };
+    else if (nuevo === "lead") first = { kind: "lead" };
+    else if (params.id && params.s === "leads") first = { kind: "lead", id: params.id };
     else if (params.clave) {
       const task = findTaskByKey(data, params.clave);
       if (task) first = { kind: "task", id: task.id };
@@ -260,6 +267,7 @@ export default function NegocioScreen(): JSX.Element {
     if (id === "resumen") return <ResumenSection data={data} />;
     if (id === "documentos") return <DocumentosSection data={data} />;
     if (id === "clientes") return <ClientesSection data={data} />;
+    if (id === "leads") return <LeadsSection data={data} />;
     if (id === "gastos") return <GastosSection data={data} />;
     if (id === "trabajo") return <TrabajoSection data={data} />;
     if (id === "horas") return <HorasSection data={data} />;
