@@ -1360,7 +1360,7 @@ export function LeadHoja({
         {docs.length ? (
           <NgList>
             {docs.slice(0, 8).map((d) => {
-              const st = docStatus(d);
+              const st = docStatus(d, undefined, data.pub?.[d.id]);
               const dm = NG_DOC_STATUS[st] || { label: st, tone: "default" as const };
               return (
                 <NgRow

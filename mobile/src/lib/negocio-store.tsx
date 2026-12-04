@@ -19,14 +19,28 @@ import {
   useRef,
   useState,
 } from "react";
+import { AppState, Platform } from "react-native";
 
 import { registerSignOutCleanup } from "./auth-cleanup";
 import { todayIso } from "./format";
+import { clearBridgeCache, syncBridgeNow } from "./negocio-bridge";
+import type { BridgeSyncResult } from "./negocio-bridge";
 import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
 import { buildNegocioDemo } from "./negocio-demo";
 import { clearPanelImageCache, recoverPendingPhoto } from "./negocio-media";
 import type { PickedPhoto } from "./negocio-media";
-import type { NgCol, NgData, NgDoc, NgItem, NgOp, NgSettings, NgSource, NgTimeEntry } from "./negocio-types";
+import type {
+  NgCol,
+  NgCustomer,
+  NgData,
+  NgDoc,
+  NgDocPub,
+  NgItem,
+  NgOp,
+  NgSettings,
+  NgSource,
+  NgTimeEntry,
+} from "./negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
 
 import { NEGOCIO_ORIGIN } from "./negocio-config";
@@ -87,11 +101,19 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
   return json;
 }
 
-function normalize(raw: Partial<NgData> & Record<string, unknown>): NgData {
+function normalize(
+  raw: Partial<NgData> & Record<string, unknown>,
+  prevPub?: Record<string, NgDocPub>
+): NgData {
   const out = { settings: (raw.settings as NgData["settings"]) || {} } as NgData;
   for (const col of COLLECTIONS) {
     const list = raw[col];
     (out as unknown as Record<string, unknown>)[col] = Array.isArray(list) ? list : [];
+  }
+  if (raw.pub && typeof raw.pub === "object" && !Array.isArray(raw.pub)) {
+    out.pub = raw.pub as Record<string, NgDocPub>;
+  } else {
+    out.pub = prevPub || {};
   }
   return out;
 }
@@ -161,6 +183,10 @@ interface NegocioContextValue {
   /** Foto que quedó sin usar porque Android cerró la app con la cámara abierta. */
   pendingPhoto: PickedPhoto | null;
   takePendingPhoto: () => PickedPhoto | null;
+  /** Recarga únicamente el estado público de los enlaces (/api/admin/crm/pub: vistas, firmas y rechazos). */
+  refreshPub: () => Promise<boolean>;
+  /** Sincroniza proyectos, hitos, documentos (y opcionalmente clientes) con los portales en Supabase. */
+  syncPortalsNow: (opts?: { customers?: boolean }) => Promise<BridgeSyncResult | null>;
   startTimer: (opts?: { projectId?: string; taskId?: string; note?: string }) => NgTimeEntry | null;
   pauseTimer: () => void;
   resumeTimer: () => void;
@@ -220,6 +246,9 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const batchRef = useRef(BATCH);
   const sourceRef = useRef<NgSource>("none");
   const needsLoginRef = useRef(false);
+  const bridgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastBridgeAtRef = useRef(0);
+  const lastPubCheckRef = useRef(0);
 
   const available = authenticated && studio;
 
@@ -451,7 +480,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
           });
           raw = await fetchCrm();
         }
-        let next = normalize(raw);
+        let next = normalize(raw, dataRef.current?.pub);
         // Lo que aún espera en la fila manda sobre lo que llegó.
         for (const op of queueRef.current.values()) {
           if (op.col === "settings") {
@@ -531,10 +560,15 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   );
 
   const disconnect = useCallback(async (): Promise<void> => {
+    if (bridgeTimerRef.current) {
+      clearTimeout(bridgeTimerRef.current);
+      bridgeTimerRef.current = null;
+    }
     await api("/logout", { method: "POST", body: {} }).catch(() => {});
     await SecureStore.deleteItemAsync(SECRET_KEY).catch(() => {});
     await AsyncStorage.multiRemove([LINKED_KEY, CACHE_KEY, QUEUE_KEY, PREVIEW_KEY]);
     clearPanelImageCache();
+    clearBridgeCache();
     queueRef.current.clear();
     setPending(0);
     setRememberedLogin(false);
@@ -557,6 +591,56 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     }
   }, [flush, loadLive]);
 
+  const scheduleBridgeSync = useCallback((delay = 5000) => {
+    if (sourceRef.current !== "live") return;
+    if (bridgeTimerRef.current) clearTimeout(bridgeTimerRef.current);
+    const wait = Math.max(delay, 20_000 - (Date.now() - lastBridgeAtRef.current));
+    bridgeTimerRef.current = setTimeout(() => {
+      bridgeTimerRef.current = null;
+      const snap = dataRef.current;
+      if (!snap || sourceRef.current !== "live") return;
+      lastBridgeAtRef.current = Date.now();
+      void syncBridgeNow(snap).catch(() => {});
+    }, wait);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bridgeTimerRef.current) clearTimeout(bridgeTimerRef.current);
+    };
+  }, []);
+
+  const refreshPub = useCallback(async (): Promise<boolean> => {
+    if (sourceRef.current !== "live" || needsLoginRef.current) return false;
+    try {
+      const res = await api<{ pub?: Record<string, NgDocPub> | null }>("/crm/pub");
+      if (!res.pub || typeof res.pub !== "object") return false;
+      const current = dataRef.current;
+      if (!current) return false;
+      const before = JSON.stringify(current.pub || {});
+      const after = JSON.stringify(res.pub);
+      if (before === after) return false;
+      commit({ ...current, pub: res.pub });
+      scheduleBridgeSync(1500);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [commit, scheduleBridgeSync]);
+
+  // Al volver a la app en primer plano, revisa si algún cliente vio, firmó o rechazó un enlace.
+  useEffect(() => {
+    if (Platform.OS === "web" || source !== "live") return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const now = Date.now();
+      if (now - lastPubCheckRef.current < 30_000) return;
+      lastPubCheckRef.current = now;
+      void refreshPub();
+    });
+    return () => sub.remove();
+  }, [source, refreshPub]);
+
   const put = useCallback(
     (col: NgCol, given: NgItem) => {
       const current = dataRef.current;
@@ -576,9 +660,25 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
         };
         queueRef.current.set(`${col}:${item.id}`, op);
         schedule();
+        if (col === "docs" || col === "projects" || col === "tasks" || col === "time") {
+          scheduleBridgeSync();
+        }
       }
     },
-    [commit, schedule],
+    [commit, schedule, scheduleBridgeSync],
+  );
+
+  const syncPortalsNow = useCallback(
+    async (opts?: { customers?: boolean }): Promise<BridgeSyncResult | null> => {
+      const snap = dataRef.current;
+      if (!snap || sourceRef.current !== "live") return null;
+      lastBridgeAtRef.current = Date.now();
+      return syncBridgeNow(snap, {
+        customers: opts?.customers,
+        putCustomer: (c: NgCustomer) => put("customers", c),
+      });
+    },
+    [put],
   );
 
   const remove = useCallback(
@@ -593,9 +693,12 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       if (sourceRef.current === "live") {
         queueRef.current.set(`${col}:${id}`, { op: "delete", col, id });
         schedule();
+        if (col === "docs" || col === "projects" || col === "tasks" || col === "time") {
+          scheduleBridgeSync();
+        }
       }
     },
-    [commit, schedule],
+    [commit, schedule, scheduleBridgeSync],
   );
 
   /** Los recibos de los gastos viven aparte (crm:file:<id>); se borran con su gasto. */
@@ -818,6 +921,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       uploadFile,
       pendingPhoto,
       takePendingPhoto,
+      refreshPub,
+      syncPortalsNow,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -846,6 +951,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       uploadFile,
       pendingPhoto,
       takePendingPhoto,
+      refreshPub,
+      syncPortalsNow,
       startTimer,
       pauseTimer,
       resumeTimer,

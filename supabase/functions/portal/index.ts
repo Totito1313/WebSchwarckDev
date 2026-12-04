@@ -615,6 +615,29 @@ async function ticketLogin(body: Row) {
   return { email: user.email, token_hash: tokenHash };
 }
 
+const DOC_EVENT_STATUS = new Set(['viewed', 'accepted', 'declined']);
+const DOC_FINAL_STATUS = new Set(['accepted', 'declined', 'paid', 'void']);
+
+/**
+ * Webhook desde el Worker de schwarckdev.com al abrir, firmar o rechazar un /documento/#token.
+ * Actualiza portal_documents al instante (disparando el aviso al estudio y Realtime en la app).
+ */
+async function docEvent(body: Row) {
+  const crmDocId = String(body.crm_doc_id ?? '');
+  const status = String(body.status ?? '');
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(crmDocId)) throw new Fail(400, 'Documento no válido.');
+  if (!DOC_EVENT_STATUS.has(status)) throw new Fail(400, 'Estado no válido.');
+  const rows = await rest('portal_documents', `?crm_doc_id=eq.${encodeURIComponent(crmDocId)}&select=id,status`);
+  let updated = 0;
+  for (const row of rows ?? []) {
+    if (status === 'viewed' && DOC_FINAL_STATUS.has(String(row.status ?? ''))) continue;
+    if (row.status === status) continue;
+    await rest('portal_documents', `?id=eq.${row.id}`, { method: 'PATCH', body: { status } });
+    updated++;
+  }
+  return { ok: true, updated };
+}
+
 // ── Entrada ──
 
 Deno.serve(async (req) => {
@@ -634,6 +657,14 @@ Deno.serve(async (req) => {
       if (!sameText(req.headers.get('x-portal-hook') ?? '', s.portal_hook_secret)) throw new Fail(401, 'No.');
       if (action === 'scheduled') return json(await scheduled());
       return json(action === 'event' ? (await onEvent(body)) ?? { skipped: true } : await reminders());
+    }
+
+    if (action === 'doc_event') {
+      const s = await loadSettings();
+      const hookOk = sameText(req.headers.get('x-portal-hook') ?? '', s.portal_hook_secret);
+      const ticketOk = Boolean(PORTAL_TICKET_SECRET) && sameText(req.headers.get('x-portal-ticket-secret') ?? '', PORTAL_TICKET_SECRET);
+      if (!hookOk && !ticketOk) throw new Fail(401, 'No.');
+      return json(await docEvent(body));
     }
 
     if (action === 'claim') return json(await claim(body));

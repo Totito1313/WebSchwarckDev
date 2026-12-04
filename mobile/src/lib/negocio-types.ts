@@ -403,6 +403,18 @@ export interface NgPost {
   [key: string]: unknown;
 }
 
+/** Lo que pasó en el enlace público (/documento/#token) de un documento: aperturas, firma o rechazo. */
+export interface NgDocPub {
+  views?: number;
+  viewedAt?: string;
+  lastViewAt?: number;
+  acceptedAt?: string;
+  name?: string;
+  mode?: "drawn" | "typed" | string;
+  declinedAt?: string;
+  reason?: string;
+}
+
 export interface NgData {
   settings: NgSettings;
   customers: NgCustomer[];
@@ -420,6 +432,8 @@ export interface NgData {
   brands: NgBrand[];
   campaigns: NgCampaign[];
   posts: NgPost[];
+  /** Estado en vivo de enlaces públicos (/documento/#token) indexado por doc.id. */
+  pub?: Record<string, NgDocPub>;
 }
 
 export type NgItem =

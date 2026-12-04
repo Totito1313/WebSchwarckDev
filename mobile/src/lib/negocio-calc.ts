@@ -6,6 +6,7 @@ import { addDaysIso, todayIso } from "./format";
 import type {
   NgData,
   NgDoc,
+  NgDocPub,
   NgExpense,
   NgProject,
   NgTask,
@@ -267,13 +268,24 @@ export function docTotals(doc: NgDoc): NgTotals {
 const SIGNABLE = ["quote", "proposal"];
 export const isSignable = (doc: NgDoc): boolean => SIGNABLE.includes(String(doc.type));
 
-/** Estado que se ve: lo guardado (borrador, enviada, anulada…) más lo que dicen pagos y fechas. */
-export function docStatus(doc: NgDoc, today = todayIso()): string {
+/** Estado del enlace público (/documento/#token) de un documento, si existe. */
+export const pubOf = (doc: NgDoc, data?: NgData | null): NgDocPub | null =>
+  data?.pub?.[doc.id] || null;
+
+/** Firmado por el cliente: su contenido ya no debe modificarse. */
+export const isDocLocked = (doc: NgDoc, data?: NgData | null): boolean =>
+  isSignable(doc) && Boolean(pubOf(doc, data)?.acceptedAt || doc.status === "accepted");
+
+/** Estado que se ve: lo guardado más respuestas del enlace público (`pub`), pagos y fechas. */
+export function docStatus(doc: NgDoc, today = todayIso(), pub?: NgDocPub | null): string {
   if (doc.type === "receipt") return "issued";
   if (isSignable(doc)) {
+    // Lo que respondió el cliente en /documento/#token manda sobre lo marcado a mano.
+    if (pub?.acceptedAt) return "accepted";
+    if (pub?.declinedAt) return "declined";
     if (["draft", "void", "accepted", "declined"].includes(doc.status)) return doc.status;
     if (doc.validUntil && doc.validUntil < today) return "expired";
-    return doc.status === "viewed" ? "viewed" : "sent";
+    return pub?.viewedAt || doc.status === "viewed" ? "viewed" : "sent";
   }
   if (doc.status === "draft" || doc.status === "void") return doc.status;
   const t = docTotals(doc);
@@ -654,7 +666,7 @@ export function businessSummary(data: NgData, period: NgPeriod, today = todayIso
   }
 
   const quotes = data.docs.filter(
-    (d) => isSignable(d) && ["sent", "viewed"].includes(docStatus(d, today)),
+    (d) => isSignable(d) && ["sent", "viewed"].includes(docStatus(d, today, data.pub?.[d.id])),
   );
   const unbilled = data.time.filter((e) => isUnbilled(e, data));
   const exp = expensesIn(r);
@@ -738,6 +750,8 @@ export interface NgEvent {
     | "file-dollar"
     | "circle-dollar"
     | "circle-check-fill"
+    | "circle-xmark"
+    | "eye"
     | "circle-plus"
     | "flag"
     | "briefcase"
@@ -795,6 +809,42 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
         detail: `${d.number || DOC_WORD[d.type]} · ${fastCustomer(d)}${p.method ? ` · ${p.method}` : ""}`,
         color: "#34c759",
         icon: "circle-dollar",
+        ref: { col: "docs", id: d.id },
+      });
+    }
+    const pub = data.pub?.[d.id];
+    if (pub?.acceptedAt) {
+      events.push({
+        id: `pub-acc-${d.id}`,
+        kind: "doc",
+        at: pub.acceptedAt,
+        title: `${DOC_WORD[d.type] || "Documento"} ${d.number || ""} firmada`.trim(),
+        detail: `${pub.name || fastCustomer(d)} · ${ngMoney(docTotals(d).total, d.currency || base)}`,
+        color: "#34c759",
+        icon: "circle-check-fill",
+        ref: { col: "docs", id: d.id },
+      });
+    } else if (pub?.declinedAt) {
+      events.push({
+        id: `pub-dec-${d.id}`,
+        kind: "doc",
+        at: pub.declinedAt,
+        title: `${DOC_WORD[d.type] || "Documento"} ${d.number || ""} rechazada`.trim(),
+        detail: [fastCustomer(d), pub.reason].filter(Boolean).join(" · "),
+        color: "#ff3b30",
+        icon: "circle-xmark",
+        ref: { col: "docs", id: d.id },
+      });
+    } else if (pub?.viewedAt) {
+      const views = Number(pub.views) || 1;
+      events.push({
+        id: `pub-view-${d.id}`,
+        kind: "doc",
+        at: pub.viewedAt,
+        title: `${DOC_WORD[d.type] || "Documento"} ${d.number || ""} vista`.trim(),
+        detail: `${fastCustomer(d)} · ${views === 1 ? "1 apertura" : `${views} aperturas`}`,
+        color: "#9c27b0",
+        icon: "eye",
         ref: { col: "docs", id: d.id },
       });
     }

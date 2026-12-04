@@ -84,6 +84,7 @@ export default function NegocioScreen(): JSX.Element {
     needsLogin,
     error,
     refresh,
+    syncPortalsNow,
     disconnect,
     previewDemo,
   } = useNegocio();
@@ -164,10 +165,11 @@ export default function NegocioScreen(): JSX.Element {
     setRefreshing(true);
     try {
       await refresh();
+      if (source === "live") void syncPortalsNow();
     } finally {
       setRefreshing(false);
     }
-  }, [refresh]);
+  }, [refresh, source, syncPortalsNow]);
 
   const goBack = () => {
     void hapticTap();
@@ -355,6 +357,37 @@ export default function NegocioScreen(): JSX.Element {
                     onPress={() => {
                       setMenuOpen(false);
                       void onRefresh();
+                    }}
+                  />
+                ) : null,
+                source === "live" ? (
+                  <NgRow
+                    key="bridge"
+                    icon="globe"
+                    title="Sincronizar con portales"
+                    description="Proyectos, hitos, documentos y datos de clientes"
+                    onPress={() => {
+                      setMenuOpen(false);
+                      void syncPortalsNow({ customers: true }).then((res) => {
+                        if (!res) {
+                          toast.show({ label: "Inicia sesión del estudio para sincronizar.", variant: "default" });
+                          return;
+                        }
+                        if (res.error) {
+                          toast.show({ label: res.error, variant: "danger" });
+                          return;
+                        }
+                        const parts = [
+                          res.projects ? `${res.projects} proy.` : "",
+                          res.milestones ? `${res.milestones} hitos` : "",
+                          res.docs ? `${res.docs} docs` : "",
+                          res.toPortal + res.toNegocio ? `${res.toPortal + res.toNegocio} datos` : "",
+                        ].filter(Boolean);
+                        toast.show({
+                          label: parts.length ? `Portales al día: ${parts.join(" · ")}` : "Todos los portales ya estaban al día.",
+                          variant: "success",
+                        });
+                      });
                     }}
                   />
                 ) : null,

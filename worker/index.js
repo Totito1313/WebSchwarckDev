@@ -47,11 +47,11 @@ const json = (data, status = 200, headers = {}) =>
 const fail = (status, error) => json({ error }, status);
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
-      return await route(request, env, url);
+      return await route(request, env, url, ctx);
     } catch (err) {
       if (err instanceof HttpError) return fail(err.status, err.message);
       console.error(err);
@@ -71,7 +71,7 @@ class HttpError extends Error {
   }
 }
 
-async function route(request, env, url) {
+async function route(request, env, url, ctx) {
   const { pathname } = url;
   const { method } = request;
 
@@ -85,7 +85,7 @@ async function route(request, env, url) {
   if (pathname === '/api/perfil/foto' && (method === 'GET' || method === 'HEAD')) return publicPhoto(request, env);
   if (pathname === '/api/reviews' && method === 'GET') return publicReviews(env);
   if (pathname === '/api/reviews' && method === 'POST') return submitReview(request, env, url);
-  if (pathname.startsWith('/api/public/doc/')) return publicDoc(request, env, url);
+  if (pathname.startsWith('/api/public/doc/')) return publicDoc(request, env, url, ctx);
   if (pathname.startsWith('/api/admin/')) return admin(request, env, url);
   if (pathname === '/api/cerofiao/ai' && method === 'POST') return cerofiaoAi(request, env);
   if (pathname === '/api/portal-ticket' && method === 'POST') return redeemPortalTicket(request, env);
@@ -881,7 +881,30 @@ async function exposeFiles(data, token, salt) {
 
 const publicResponse = (pub) => ({ acceptedAt: pub.acceptedAt || '', name: pub.name || '', mode: pub.mode || '', declinedAt: pub.declinedAt || '' });
 
-async function publicDoc(request, env, url) {
+const DEFAULT_PORTAL_FUNCTION_URL = 'https://zblcnysojrogwbflived.supabase.co/functions/v1/portal';
+
+/** Avisa a Supabase (sin bloquear la respuesta al cliente) cuando se abre, firma o rechaza un documento. */
+function notifyPortalDoc(env, ctx, docId, status) {
+  const hookSecret = env.PORTAL_HOOK_SECRET || '';
+  const ticketSecret = env.PORTAL_TICKET_SECRET || '';
+  if (!hookSecret && !ticketSecret) return;
+  const target = env.PORTAL_FUNCTION_URL || DEFAULT_PORTAL_FUNCTION_URL;
+  const headers = {
+    'content-type': 'application/json',
+    ...(hookSecret ? { 'x-portal-hook': hookSecret } : { 'x-portal-ticket-secret': ticketSecret }),
+  };
+  const job = fetch(target, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'doc_event', crm_doc_id: docId, status }),
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined,
+  })
+    .then((res) => res.body?.cancel())
+    .catch((err) => console.error('portal-doc-webhook', err?.message || err));
+  if (ctx?.waitUntil) ctx.waitUntil(job);
+}
+
+async function publicDoc(request, env, url, ctx) {
   if (!env.SITE) throw new HttpError(503, 'No disponible.');
   const m = /^\/api\/public\/doc\/([A-Za-z0-9_-]{32})(?:\/(accept|decline)|\/file\/([A-Za-z0-9_-]{6,64}))?$/.exec(url.pathname);
   if (!m) throw new HttpError(404, 'No existe.');
@@ -915,12 +938,16 @@ async function publicDoc(request, env, url) {
 
   if (!action) {
     const now = Date.now();
+    const wasViewed = Boolean(pub.viewedAt);
     // Lo que abre el dueño desde su panel («Abrir») no cuenta como visita del cliente.
     if (body.own !== true && (!pub.lastViewAt || now - pub.lastViewAt > VIEW_GAP)) {
       const next = { ...pub, views: (pub.views || 0) + 1, viewedAt: pub.viewedAt || new Date(now).toISOString(), lastViewAt: now };
       try {
         await env.SITE.put(pubKey, '1', { metadata: next });
         Object.assign(pub, next);
+        if (!wasViewed && SIGNABLE.includes(doc.type) && !pub.acceptedAt && !pub.declinedAt) {
+          notifyPortalDoc(env, ctx, doc.id, 'viewed');
+        }
       } catch (err) {
         console.error('apertura', err);
       }
@@ -949,12 +976,14 @@ async function publicDoc(request, env, url) {
     }
     const next = { ...pub, acceptedAt: new Date().toISOString(), name, mode, by: who.slice(0, 12) };
     await env.SITE.put(pubKey, '1', { metadata: next });
+    notifyPortalDoc(env, ctx, doc.id, 'accepted');
     return json({ ok: true, response: publicResponse(next) });
   }
 
   const reason = clean(body.reason).replace(/\s+/g, ' ').slice(0, 160);
   const next = { ...pub, declinedAt: new Date().toISOString(), reason };
   await env.SITE.put(pubKey, '1', { metadata: next });
+  notifyPortalDoc(env, ctx, doc.id, 'declined');
   return json({ ok: true, response: publicResponse(next) });
 }
 

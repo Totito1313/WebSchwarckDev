@@ -53,6 +53,7 @@ import {
   durationText,
   entryMinutes,
   entryValue,
+  isDocLocked,
   isSignable,
   moveTaskPlan,
   ngMoney,
@@ -64,6 +65,7 @@ import {
   parseDuration,
   projectCode,
   projectStats,
+  pubOf,
   rateOf,
   removeProjectPlan,
   removeTaskPlan,
@@ -76,8 +78,16 @@ import {
   toggleStage,
   unitName,
 } from "@/lib/negocio-calc";
+import {
+  collectTodayWorkForCustomer,
+  docInPortal,
+  sendWorkToPortal,
+  unpublishDocFromPortal,
+} from "@/lib/negocio-bridge";
+import type { BridgeDocRecord } from "@/lib/negocio-bridge";
 import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
 import type { PickedPhoto } from "@/lib/negocio-media";
+import { portalOfCustomer, publishDocToPortal } from "@/lib/negocio-send";
 import { useNegocio } from "@/lib/negocio-store";
 import type {
   NgDoc,
@@ -87,7 +97,7 @@ import type {
   NgTask,
   NgTimeEntry,
 } from "@/lib/negocio-types";
-import { hapticSuccess, hapticTap } from "@/lib/portal-store";
+import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
 
 import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
 import { CatalogHoja, CustomerFormHoja, CustomerHoja } from "./NegocioClients";
@@ -157,7 +167,8 @@ function Line({
 // ── Documento ──
 
 export function DocHoja({ id }: { id: string }): JSX.Element {
-  const { data, put, remove } = useNegocio();
+  const { data, source, put, remove, shareDoc, refreshPub } = useNegocio();
+  const { portals } = usePortal();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -172,14 +183,45 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   const [payErr, setPayErr] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [portalState, setPortalState] = useState<{
+    docId: string;
+    record: BridgeDocRecord | null;
+    loaded: boolean;
+  }>({ docId: "", record: null, loaded: false });
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [checkingPub, setCheckingPub] = useState(false);
+
+  const linkedPortal = useMemo(
+    () => (doc ? portalOfCustomer(portals, doc, source !== "live") : null),
+    [doc, portals, source]
+  );
+
+  useEffect(() => {
+    if (!doc || source !== "live" || !linkedPortal) return;
+    let alive = true;
+    void docInPortal(doc.id)
+      .then((rec) => {
+        if (alive) setPortalState({ docId: doc.id, record: rec, loaded: true });
+      })
+      .catch(() => {
+        if (alive) setPortalState({ docId: doc.id, record: null, loaded: true });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [doc, source, linkedPortal]);
 
   if (!data || !doc) return <MissingHoja onClose={ui.close} what="Documento" />;
 
   const base = data.settings.currency || "USD";
   const cur = doc.currency || base;
   const t = docTotals(doc);
-  const st = docStatus(doc);
+  const pub = pubOf(doc, data);
+  const st = docStatus(doc, undefined, pub);
+  const locked = isDocLocked(doc, data);
   const meta = NG_DOC_STATUS[st] || { label: st, tone: "default" as const };
+  const inPortal = portalState.docId === doc.id ? portalState.record : null;
+  const portalLoaded = portalState.docId === doc.id && portalState.loaded;
   const isInvoice = doc.type === "invoice";
   const color = DOC_TYPE_COLOR[doc.type] || "#387aff";
   const project = doc.projectId ? data.projects.find((p) => p.id === doc.projectId) : null;
@@ -371,6 +413,151 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
         ) : null}
       </View>
 
+      {/* Actividad del enlace público (/documento/#token) */}
+      {pub && (pub.acceptedAt || pub.declinedAt || pub.viewedAt) ? (
+        <FormCard
+          title="Respuesta en el enlace"
+          icon={pub.acceptedAt ? "circle-check-fill" : pub.declinedAt ? "circle-xmark" : "eye"}
+        >
+          {pub.acceptedAt ? (
+            <View className="gap-1">
+              <Text className="text-[13px] font-semibold text-foreground">
+                {`Aceptada y firmada${pub.name ? ` por ${pub.name}` : ""}`}
+              </Text>
+              <Text className="text-[11.5px] text-muted">
+                {[
+                  formatAgo(pub.acceptedAt),
+                  pub.mode === "drawn" ? "Firma dibujada" : "Firma escrita",
+                  pub.views ? `${pub.views} ${pub.views === 1 ? "apertura" : "aperturas"}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            </View>
+          ) : pub.declinedAt ? (
+            <View className="gap-1">
+              <Text className="text-[13px] font-semibold text-danger">
+                Rechazada desde el enlace
+              </Text>
+              <Text className="text-[11.5px] text-muted">
+                {[formatAgo(pub.declinedAt), pub.reason].filter(Boolean).join(" · ")}
+              </Text>
+            </View>
+          ) : pub.viewedAt ? (
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-[13px] font-semibold text-foreground">
+                  {`Vista ${(pub.views || 1) === 1 ? "1 vez" : `${pub.views} veces`}`}
+                </Text>
+                <Text className="text-[11.5px] text-muted">
+                  {`Primera apertura ${formatAgo(pub.viewedAt)}`}
+                </Text>
+              </View>
+              {source === "live" ? (
+                <PillButton
+                  label="Revisar"
+                  icon="arrows-rotate-right"
+                  size="sm"
+                  variant="ghost"
+                  isLoading={checkingPub}
+                  onPress={() => {
+                    setCheckingPub(true);
+                    void refreshPub()
+                      .then((changed) => {
+                        toast.show({
+                          label: changed ? "Estado actualizado." : "Sin novedades en el enlace.",
+                          variant: changed ? "success" : "default",
+                        });
+                      })
+                      .finally(() => setCheckingPub(false));
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </FormCard>
+      ) : null}
+
+      {/* Portal del cliente: publicar, actualizar o quitar */}
+      {source === "live" && linkedPortal && doc.number && doc.status !== "draft" ? (
+        <FormCard title="Portal del cliente" icon="globe">
+          <View className="gap-2">
+            <Text className="text-[12.5px] text-muted">
+              {inPortal
+                ? `Publicada en el portal de ${linkedPortal.client.name}. Los pagos y firmas se reflejan al instante.`
+                : portalLoaded
+                  ? `Aún no está en el portal de ${linkedPortal.client.name}.`
+                  : `Comprobando portal de ${linkedPortal.client.name}…`}
+            </Text>
+            <View className="flex-row flex-wrap gap-2">
+              <PillButton
+                label={inPortal ? "Actualizar en portal" : "Publicar en portal"}
+                icon={inPortal ? "arrows-rotate-right" : "paper-plane"}
+                size="sm"
+                variant={inPortal ? "secondary" : "primary"}
+                isLoading={portalBusy}
+                onPress={async () => {
+                  setPortalBusy(true);
+                  try {
+                    const ready = doc.share?.token ? doc : await shareDoc(doc.id);
+                    await publishDocToPortal(ready, linkedPortal.client.id, pub);
+                    const rec = await docInPortal(ready.id).catch(() => null);
+                    setPortalState({
+                      docId: ready.id,
+                      record: rec || {
+                        id: ready.id,
+                        client_id: linkedPortal.client.id,
+                        status: st,
+                        updated_at: nowIso(),
+                      },
+                      loaded: true,
+                    });
+                    void hapticSuccess();
+                    toast.show({
+                      label: inPortal
+                        ? `Actualizada en ${linkedPortal.client.name}.`
+                        : `Publicada en el portal de ${linkedPortal.client.name}.`,
+                      variant: "success",
+                    });
+                  } catch (e) {
+                    toast.show({
+                      label: e instanceof Error ? e.message : "No se pudo publicar en el portal.",
+                      variant: "danger",
+                    });
+                  } finally {
+                    setPortalBusy(false);
+                  }
+                }}
+              />
+              {inPortal ? (
+                <PillButton
+                  label="Quitar"
+                  icon="xmark"
+                  size="sm"
+                  variant="ghost"
+                  disabled={portalBusy}
+                  onPress={async () => {
+                    setPortalBusy(true);
+                    try {
+                      await unpublishDocFromPortal(doc.id);
+                      setPortalState({ docId: doc.id, record: null, loaded: true });
+                      toast.show({ label: "Quitada del portal del cliente.", variant: "success" });
+                    } catch (e) {
+                      toast.show({
+                        label: e instanceof Error ? e.message : "No se pudo quitar del portal.",
+                        variant: "danger",
+                      });
+                    } finally {
+                      setPortalBusy(false);
+                    }
+                  }}
+                />
+              ) : null}
+            </View>
+          </View>
+        </FormCard>
+      ) : null}
+
       {/* Registrar pago */}
       {payOpen ? (
         <FormCard title="Registrar pago" icon="circle-dollar">
@@ -428,7 +615,7 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
       {doc.type === "proposal" ? (
         <ProposalPreview
           doc={doc}
-          locked={doc.status === "accepted"}
+          locked={locked}
           onEdit={() => ui.open({ kind: "proposal", id: doc.id })}
         />
       ) : null}
@@ -556,8 +743,8 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
       >
         <View className="gap-2">
           {isSignable(doc) &&
-          doc.status !== "accepted" &&
-          doc.status !== "declined" &&
+          st !== "accepted" &&
+          st !== "declined" &&
           doc.status !== "draft" ? (
             <View className="flex-row gap-2">
               <PillButton
@@ -1415,12 +1602,14 @@ export function ProjectHoja({
   id?: string | null;
   customerId?: string;
 }): JSX.Element {
-  const { data, put, remove, startTimer } = useNegocio();
+  const { data, source, put, remove, startTimer } = useNegocio();
+  const { portals } = usePortal();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
   const existing = id ? data?.projects.find((p) => p.id === id) || null : null;
   const [editOpen, setEditOpen] = useState(!existing);
+  const [sendingReport, setSendingReport] = useState(false);
   const [form, setForm] = useState(() => ({
     name: existing?.name || "",
     code: existing?.code || "",
@@ -1729,6 +1918,60 @@ export function ProjectHoja({
           <Text className="text-[12px] text-muted">Este proyecto no tiene etapas.</Text>
         ) : null}
       </FormCard>
+
+      {(() => {
+        if (source !== "live" || !existing.customerId) return null;
+        const linkedPortal = portals.find(
+          (p) => p.client.crm_customer_id === existing.customerId && !p.client.archived
+        );
+        if (!linkedPortal) return null;
+        const todayWork = collectTodayWorkForCustomer(data, existing.customerId, existing.id);
+        return (
+          <FormCard title="Portal del cliente" icon="globe">
+            <View className="gap-2">
+              <Text className="text-[12.5px] text-muted">
+                {`Enlazado a ${linkedPortal.client.name}. Las etapas completadas se sincronizan solas como hitos.`}
+              </Text>
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="min-w-0 flex-1 text-[12px] text-muted">
+                  {todayWork.length
+                    ? `${todayWork.length} ${todayWork.length === 1 ? "avance de hoy listo" : "avances de hoy listos"} para su reporte.`
+                    : "Sin tareas completadas ni horas registradas hoy."}
+                </Text>
+                <PillButton
+                  label="Enviar reporte"
+                  icon="paper-plane"
+                  size="sm"
+                  variant={todayWork.length ? "primary" : "secondary"}
+                  disabled={!todayWork.length}
+                  isLoading={sendingReport}
+                  onPress={async () => {
+                    if (!existing.customerId || !todayWork.length) return;
+                    setSendingReport(true);
+                    try {
+                      const res = await sendWorkToPortal(existing.customerId, todayWork);
+                      void hapticSuccess();
+                      toast.show({
+                        label: res.sent
+                          ? `${res.sent} ${res.sent === 1 ? "avance enviado" : "avances enviados"} al reporte de ${res.portal.name}.`
+                          : `El reporte de hoy de ${res.portal.name} ya estaba al día.`,
+                        variant: "success",
+                      });
+                    } catch (e) {
+                      toast.show({
+                        label: e instanceof Error ? e.message : "No se pudo enviar el reporte.",
+                        variant: "danger",
+                      });
+                    } finally {
+                      setSendingReport(false);
+                    }
+                  }}
+                />
+              </View>
+            </View>
+          </FormCard>
+        );
+      })()}
 
       <View className="gap-2">
         <Text className="px-1 text-[11px] font-bold uppercase tracking-[0.8px] text-muted">

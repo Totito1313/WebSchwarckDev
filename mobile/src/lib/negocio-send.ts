@@ -14,7 +14,7 @@ import { DOC_WORD, docStatus, docTotals, fold, isSignable, ngMoney } from "./neg
 import { NEGOCIO_ORIGIN } from "./negocio-config";
 import { loadPanelImage } from "./negocio-media";
 import { DOC_TITLE, sheetHtml, sheetImageUrls } from "./negocio-sheet";
-import type { NgDoc, NgSettings } from "./negocio-types";
+import type { NgDoc, NgDocPub, NgSettings } from "./negocio-types";
 import { supabase } from "./supabase";
 import type { PortalEntry } from "./types";
 
@@ -148,7 +148,7 @@ export function portalOfCustomer(
 }
 
 /** El estado de la hoja, en los de portal_documents (igual que docState del panel). */
-function portalState(doc: NgDoc): string {
+export function portalDocState(doc: NgDoc, pub?: NgDocPub | null): string {
   const map: Record<string, string> = {
     pending: "open",
     overdue: "open",
@@ -163,10 +163,14 @@ function portalState(doc: NgDoc): string {
     declined: "declined",
     expired: "expired",
   };
-  return map[docStatus(doc)] || "open";
+  return map[docStatus(doc, undefined, pub)] || "open";
 }
 
-export function portalDocRow(doc: NgDoc, clientId: string): Record<string, unknown> {
+export function portalDocRow(
+  doc: NgDoc,
+  clientId: string,
+  pub?: NgDocPub | null
+): Record<string, unknown> {
   const t = docTotals(doc);
   const title = (doc.title || doc.items?.find((it) => it.name)?.name || "").slice(0, 200) || null;
   return {
@@ -181,20 +185,24 @@ export function portalDocRow(doc: NgDoc, clientId: string): Record<string, unkno
     currency: doc.currency || "USD",
     total: t.total,
     paid: doc.type === "receipt" ? t.total : t.paid,
-    status: portalState(doc),
+    status: portalDocState(doc, pub),
     url: docPublicUrl(doc),
     locked: Boolean((doc.share as { hasPassword?: boolean } | null | undefined)?.hasPassword),
   };
 }
 
 /** Publica (o pone al día) el documento en el portal y le avisa al cliente. */
-export async function publishDocToPortal(doc: NgDoc, clientId: string): Promise<void> {
+export async function publishDocToPortal(
+  doc: NgDoc,
+  clientId: string,
+  pub?: NgDocPub | null
+): Promise<void> {
   if (!doc.number) throw new Error("Guárdalo primero: necesita número.");
   if (!doc.share?.token) throw new Error("Falta el enlace del documento.");
   const { error } = await supabase
     .from("portal_documents")
     .upsert(
-      { ...portalDocRow(doc, clientId), notify: true },
+      { ...portalDocRow(doc, clientId, pub), notify: true },
       { onConflict: "client_id,crm_doc_id" }
     );
   if (error) {

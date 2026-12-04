@@ -138,11 +138,19 @@ function QuickActions(): JSX.Element {
 function DocRow({ doc, data }: { doc: NgDoc; data: NgData }): JSX.Element {
   const ui = useNgUi();
   const base = useBase(data);
-  const st = docStatus(doc);
+  const pub = data.pub?.[doc.id];
+  const st = docStatus(doc, undefined, pub);
   const meta = NG_DOC_STATUS[st] || { label: st, tone: "default" as const };
   const t = docTotals(doc);
   const cur = doc.currency || base;
   const due = doc.type === "invoice" && (st === "pending" || st === "partial" || st === "overdue") ? dueInfo(doc.dueDate) : null;
+  const pubHint = pub?.acceptedAt
+    ? `Firmada${pub.name ? ` por ${pub.name}` : ""}`
+    : pub?.declinedAt
+      ? "Rechazada en enlace"
+      : pub?.viewedAt
+        ? `${(pub.views || 1) === 1 ? "Vista 1 vez" : `Vista ${pub.views} veces`}`
+        : "";
   return (
     <NgRow
       icon={doc.type === "receipt" ? "receipt" : doc.type === "invoice" ? "file-dollar" : "file-text"}
@@ -150,7 +158,7 @@ function DocRow({ doc, data }: { doc: NgDoc; data: NgData }): JSX.Element {
       title={`${doc.number || "Borrador"} · ${docCustomerName(doc, data)}`}
       description={[
         doc.title || DOC_WORD[doc.type],
-        due ? due.text : doc.issueDate ? formatShortDate(doc.issueDate) : "",
+        pubHint || (due ? due.text : doc.issueDate ? formatShortDate(doc.issueDate) : ""),
       ]
         .filter(Boolean)
         .join(" · ")}
@@ -285,7 +293,7 @@ export function ResumenSection({ data }: { data: NgData }): JSX.Element {
     .slice(0, 6);
 
   const openQuotes = data.docs
-    .filter((d) => isSignable(d) && ["sent", "viewed"].includes(docStatus(d, today)))
+    .filter((d) => isSignable(d) && ["sent", "viewed"].includes(docStatus(d, today, data.pub?.[d.id])))
     .sort((a, b) => (b.issueDate || "").localeCompare(a.issueDate || ""))
     .slice(0, 4);
 
@@ -381,7 +389,7 @@ export function DocumentosSection({ data }: { data: NgData }): JSX.Element {
     return data.docs
       .filter((d) => type === "all" || d.type === type)
       .filter((d) => {
-        const st = docStatus(d, today);
+        const st = docStatus(d, today, data.pub?.[d.id]);
         if (filter === "open") return ["pending", "partial", "overdue", "sent", "viewed"].includes(st);
         if (filter === "overdue") return st === "overdue" || st === "expired";
         if (filter === "paid") return st === "paid" || st === "accepted" || st === "issued";

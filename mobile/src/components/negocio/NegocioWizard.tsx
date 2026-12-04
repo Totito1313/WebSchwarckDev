@@ -758,7 +758,7 @@ export function DocWizardHoja({
       if (channels.portal && portal) {
         at = "portal";
         mark("portal", "run");
-        if (source === "live") await publishDocToPortal(current, portal.client.id);
+        if (source === "live") await publishDocToPortal(current, portal.client.id, data?.pub?.[current.id]);
         else await new Promise((r) => setTimeout(r, 650));
         mark("portal", "done");
       }

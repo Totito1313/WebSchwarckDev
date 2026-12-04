@@ -296,7 +296,7 @@ export function CustomerHoja({ id }: { id: string }): JSX.Element {
         {docs.length ? (
           <NgList>
             {docs.slice(0, 25).map((d) => {
-              const st = docStatus(d);
+              const st = docStatus(d, undefined, data.pub?.[d.id]);
               const meta = NG_DOC_STATUS[st] || { label: st, tone: "default" as const };
               const t = docTotals(d);
               return (
