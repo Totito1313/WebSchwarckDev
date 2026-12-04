@@ -175,6 +175,7 @@ export function CommandPalette(): JSX.Element {
       add({ id: "ng-tarea", group: "Negocio", title: "Nueva tarea", icon: "square-check", color: "#8e5bd6", keywords: "pendiente todo", run: () => negocio({ nuevo: "tarea", s: "trabajo" }) });
       add({ id: "ng-proyecto", group: "Negocio", title: "Nuevo proyecto", icon: "briefcase", keywords: "cliente trabajo", run: () => negocio({ nuevo: "proyecto", s: "trabajo" }) });
       add({ id: "ng-horas", group: "Negocio", title: "Registrar horas", icon: "stopwatch", color: "#387aff", keywords: "tiempo trabajado", run: () => negocio({ nuevo: "horas", s: "horas" }) });
+      add({ id: "ng-portales-admin", group: "Negocio", title: "Administrar portales, permisos y MCP", subtitle: "Crear portales, invitar usuarios, QR y Claude MCP", icon: "globe", color: "#00b8d4", keywords: "portal admin usuarios permisos qr mcp claude accesos", run: () => negocio({ s: "portales" }) });
       if (ng.data) {
         add({
           id: "ng-pagina",
@@ -203,7 +204,7 @@ export function CommandPalette(): JSX.Element {
       } else if (ng.data) {
         add({ id: "ng-iniciar", group: "Negocio", title: "Iniciar temporizador", subtitle: "Sin proyecto: lo eliges después", icon: "play-fill", color: accent, keywords: "cronometrar tiempo empezar", run: () => { ng.startTimer({}); negocio({ s: "horas" }); } });
       }
-      for (const [s, label] of [["documentos", "Documentos"], ["clientes", "Clientes"], ["leads", "Leads"], ["marketing", "Marketing"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
+      for (const [s, label] of [["documentos", "Documentos"], ["clientes", "Clientes"], ["leads", "Leads"], ["marketing", "Marketing"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["portales", "Portales"], ["actividad", "Actividad"]] as const) {
         add({ id: `ng-ir-${s}`, group: "Ir a", title: `Negocio · ${label}`, icon: "briefcase", keywords: "negocio", run: () => negocio({ s }) });
       }
     }

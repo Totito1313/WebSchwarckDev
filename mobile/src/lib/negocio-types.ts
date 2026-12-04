@@ -470,4 +470,5 @@ export type NgSection =
   | "paginas"
   | "leads"
   | "marketing"
+  | "portales"
   | "actividad";

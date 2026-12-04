@@ -364,6 +364,26 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                   </ListGroup.Item>
 
                   <Separator className="mx-3.5" />
+
+                  <ListGroup.Item
+                    onPress={() => {
+                      void hapticTap();
+                      dismiss(() => router.push({ pathname: "/negocio", params: { s: "portales" } }));
+                    }}
+                  >
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="globe" size={17} color="#00b8d4" />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">Portales y accesos</ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
+                        Crear portales, permisos, usuarios, MCP y QR
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+
+                  <Separator className="mx-3.5" />
                 </>
               ) : null}
 

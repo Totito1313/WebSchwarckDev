@@ -23,6 +23,7 @@ import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { LeadsSection } from "@/components/negocio/NegocioLeads";
 import { MarketingSection } from "@/components/negocio/NegocioMarketing";
 import { PaginasSection } from "@/components/negocio/NegocioPages";
+import { PortalesSection } from "@/components/negocio/NegocioPortales";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
   NgConnectPanel,
@@ -61,6 +62,7 @@ const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "trabajo", label: "Trabajo", icon: "list-check" },
   { id: "horas", label: "Horas", icon: "stopwatch" },
   { id: "paginas", label: "Páginas", icon: "layout-cells-large" },
+  { id: "portales", label: "Portales", icon: "globe" },
   { id: "actividad", label: "Actividad", icon: "list-timeline" },
 ];
 
@@ -290,6 +292,7 @@ export default function NegocioScreen(): JSX.Element {
     if (id === "trabajo") return <TrabajoSection data={data} />;
     if (id === "horas") return <HorasSection data={data} />;
     if (id === "paginas") return <PaginasSection data={data} />;
+    if (id === "portales") return <PortalesSection data={data} />;
     return <ActividadSection data={data} />;
   };
 
