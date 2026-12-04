@@ -199,7 +199,7 @@ function DayReportCard({ work, meta }: { work: PortalWork[]; meta?: PortalReport
 
 export default function CronologiaScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("cronologia");
-  const { data, refreshing, offline, refresh, studio, openOverlay, removePost, openResourceUrl } =
+  const { data, refreshing, offline, refresh, studio, can, openOverlay, removePost, openResourceUrl } =
     usePortal();
   const { toast } = useToast();
   const [filter, setFilter] = useState("todo");
@@ -208,103 +208,119 @@ export default function CronologiaScreen(): JSX.Element {
   const border = useThemeColor("border");
   const muted = useThemeColor("muted");
 
+  const canReport = can("report.view");
+  const canTimeline = can("timeline.view");
+  const canContent = can("content.view");
+  const canSubs = can("tasks.view") || can("send");
+  const canCreatePost = can("posts.create");
+  const canComment = can("comment");
+  const canApprove = can("content.approve");
+
   const allEvents = useMemo(() => {
     if (!data) return [];
     const events: TimelineEvent[] = [];
 
-    const workByDay = new Map<string, PortalWork[]>();
-    for (const w of data.work) {
-      const d = (w.day || "").slice(0, 10);
-      if (!d) continue;
-      if (!workByDay.has(d)) workByDay.set(d, []);
-      workByDay.get(d)?.push(w);
-    }
-    const reportByDay = new Map<string, PortalReport>();
-    for (const r of data.reports) {
-      reportByDay.set(r.day.slice(0, 10), r);
-    }
-    for (const [day, list] of workByDay) {
-      const done = list.filter((w) => w.status === "done");
-      events.push({
-        id: `rep-${day}`,
-        day,
-        at: `${day}T18:00:00`,
-        group: "reportes",
-        icon: "checkmark-done-outline",
-        color: "#34c759",
-        title: `Trabajo del día (${done.length}/${list.length})`,
-        label: "Reporte",
-        report: { work: list, meta: reportByDay.get(day) },
-      });
-    }
-
-    for (const p of data.posts) {
-      const day = (p.occurred_at || "").slice(0, 10);
-      if (!day) continue;
-      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
-      const grp =
-        p.origin === "client" ? "tuyo" : p.kind === "announcement" ? "anuncios" : "avances";
-      events.push({
-        id: `post-${p.id}`,
-        day,
-        at: p.occurred_at,
-        group: grp,
-        icon:
-          p.kind === "delivery"
-            ? "gift-outline"
-            : p.kind === "milestone"
-              ? "trophy-outline"
-              : p.kind === "report"
-                ? "stats-chart-outline"
-                : "megaphone-outline",
-        color: meta.color,
-        title: p.title,
-        label: p.origin === "client" ? p.author || "Tu equipo" : meta.label,
-        body: p.body,
-        post: p,
-      });
+    if (canReport) {
+      const workByDay = new Map<string, PortalWork[]>();
+      for (const w of data.work) {
+        const d = (w.day || "").slice(0, 10);
+        if (!d) continue;
+        if (!workByDay.has(d)) workByDay.set(d, []);
+        workByDay.get(d)?.push(w);
+      }
+      const reportByDay = new Map<string, PortalReport>();
+      for (const r of data.reports) {
+        reportByDay.set(r.day.slice(0, 10), r);
+      }
+      for (const [day, list] of workByDay) {
+        const done = list.filter((w) => w.status === "done");
+        events.push({
+          id: `rep-${day}`,
+          day,
+          at: `${day}T18:00:00`,
+          group: "reportes",
+          icon: "checkmark-done-outline",
+          color: "#34c759",
+          title: `Trabajo del día (${done.length}/${list.length})`,
+          label: "Reporte",
+          report: { work: list, meta: reportByDay.get(day) },
+        });
+      }
     }
 
-    for (const c of data.content) {
-      if (!c.date || !["review", "published", "approved"].includes(c.status)) continue;
-      const day = c.date.slice(0, 10);
-      events.push({
-        id: `cnt-${c.id}`,
-        day,
-        at: `${day}T${c.time || "12:00"}:00`,
-        group: "marketing",
-        icon: "sparkles-outline",
-        color: "#00b8d4",
-        title: c.title,
-        label:
-          c.status === "review"
-            ? "Por aprobar"
-            : c.status === "published"
-              ? "Publicada"
-              : "Aprobada",
-        body: c.caption,
-        content: c,
-      });
+    if (canTimeline) {
+      for (const p of data.posts) {
+        const day = (p.occurred_at || "").slice(0, 10);
+        if (!day) continue;
+        const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+        const grp =
+          p.origin === "client" ? "tuyo" : p.kind === "announcement" ? "anuncios" : "avances";
+        events.push({
+          id: `post-${p.id}`,
+          day,
+          at: p.occurred_at,
+          group: grp,
+          icon:
+            p.kind === "delivery"
+              ? "gift-outline"
+              : p.kind === "milestone"
+                ? "trophy-outline"
+                : p.kind === "report"
+                  ? "stats-chart-outline"
+                  : "megaphone-outline",
+          color: meta.color,
+          title: p.title,
+          label: p.origin === "client" ? p.author || "Tu equipo" : meta.label,
+          body: p.body,
+          post: p,
+        });
+      }
     }
 
-    for (const s of data.submissions as PortalSubmission[]) {
-      const day = (s.created_at || "").slice(0, 10);
-      if (!day) continue;
-      events.push({
-        id: `sub-${s.id}`,
-        day,
-        at: s.created_at,
-        group: "tuyo",
-        icon: "paper-plane-outline",
-        color: "#00b8d4",
-        title: s.file_name || s.url || "Envío al estudio",
-        label: "Lo tuyo",
-        body: s.body,
-      });
+    if (canContent) {
+      for (const c of data.content) {
+        if (!c.date || !["review", "published", "approved"].includes(c.status)) continue;
+        const day = c.date.slice(0, 10);
+        events.push({
+          id: `cnt-${c.id}`,
+          day,
+          at: `${day}T${c.time || "12:00"}:00`,
+          group: "marketing",
+          icon: "sparkles-outline",
+          color: "#00b8d4",
+          title: c.title,
+          label:
+            c.status === "review"
+              ? "Por aprobar"
+              : c.status === "published"
+                ? "Publicada"
+                : "Aprobada",
+          body: c.caption,
+          content: c,
+        });
+      }
+    }
+
+    if (canSubs) {
+      for (const s of data.submissions as PortalSubmission[]) {
+        const day = (s.created_at || "").slice(0, 10);
+        if (!day) continue;
+        events.push({
+          id: `sub-${s.id}`,
+          day,
+          at: s.created_at,
+          group: "tuyo",
+          icon: "paper-plane-outline",
+          color: "#00b8d4",
+          title: s.file_name || s.url || "Envío al estudio",
+          label: "Lo tuyo",
+          body: s.body,
+        });
+      }
     }
 
     return events;
-  }, [data]);
+  }, [data, canReport, canTimeline, canContent, canSubs]);
 
   const filterItems = useMemo(
     () =>
@@ -375,7 +391,7 @@ export default function CronologiaScreen(): JSX.Element {
                     onPress={() => openOverlay({ type: "crear", kind: "post" })}
                   />
                 </>
-              ) : (
+              ) : canCreatePost ? (
                 <PillButton
                   label="Aviso"
                   icon="add"
@@ -383,7 +399,7 @@ export default function CronologiaScreen(): JSX.Element {
                   variant="secondary"
                   onPress={() => openOverlay({ type: "crear", kind: "post" })}
                 />
-              )
+              ) : undefined
             }
           />
 
@@ -499,25 +515,27 @@ export default function CronologiaScreen(): JSX.Element {
 
                           {ev.post ? (
                             <View className="mt-2 flex-row flex-wrap items-center gap-4">
-                              <ScalePressable
-                                onPress={() =>
-                                  openOverlay({
-                                    type: "hilo",
-                                    target: "post",
-                                    id: ev.post!.id,
-                                    title: ev.post!.title,
-                                  })
-                                }
-                                scaleTo={0.96}
-                                className="flex-row items-center gap-1"
-                              >
-                                <PortalIcon name="comment" size={12.5} color={accent} />
-                                <Text className="text-[12px] font-semibold text-accent">
-                                  {commentCount
-                                    ? `${commentCount} ${commentCount === 1 ? "comentario" : "comentarios"}`
-                                    : "Comentar"}
-                                </Text>
-                              </ScalePressable>
+                              {canComment || commentCount > 0 ? (
+                                <ScalePressable
+                                  onPress={() =>
+                                    openOverlay({
+                                      type: "hilo",
+                                      target: "post",
+                                      id: ev.post!.id,
+                                      title: ev.post!.title,
+                                    })
+                                  }
+                                  scaleTo={0.96}
+                                  className="flex-row items-center gap-1"
+                                >
+                                  <PortalIcon name="comment" size={12.5} color={accent} />
+                                  <Text className="text-[12px] font-semibold text-accent">
+                                    {commentCount
+                                      ? `${commentCount} ${commentCount === 1 ? "comentario" : "comentarios"}`
+                                      : "Comentar"}
+                                  </Text>
+                                </ScalePressable>
+                              ) : null}
 
                               {ev.post.link ? (
                                 <ScalePressable
@@ -577,7 +595,7 @@ export default function CronologiaScreen(): JSX.Element {
                               className="mt-2 flex-row items-center gap-1 self-start"
                             >
                               <Text className="text-[12px] font-semibold text-accent">
-                                Abrir pieza y aprobar
+                                {canApprove ? "Abrir pieza y aprobar" : "Abrir pieza"}
                               </Text>
                               <PortalIcon name="arrow-right" size={12} color={accent} />
                             </ScalePressable>

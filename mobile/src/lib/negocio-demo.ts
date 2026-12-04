@@ -388,17 +388,139 @@ export function buildNegocioDemo(): NgData {
 
   // ── Leads, con sus marcas, campañas y publicaciones de origen ──
   const brands: NgBrand[] = [
-    { id: "dbr-sch", name: "Schwarck Developer", colors: { primary: "#0b0b0f", secondary: "#387aff" }, order: 0 },
-    { id: "dbr-cf", name: "Cero Fiao", colors: { primary: "#0e3b2e", secondary: "#26a17b" }, order: 1 },
+    {
+      id: "dbr-sch", name: "Schwarck Developer", order: 0, handle: "@schwarckdev",
+      industry: "Estudio de webs y apps para negocios",
+      colors: { primary: "#0b0b0f", secondary: "#387aff", accent: "#5eead4" },
+      tone: "Directo y artesanal: cuenta cómo se hacen las cosas, sin humo ni jerga.",
+      audience: "Dueños de negocios locales que venden por Instagram y WhatsApp y quieren su propia web o app.",
+      pillars: "Antes y después de proyectos\nConsejos para vender por internet\nDetrás de cámaras del estudio\nTestimonios de clientes",
+      hashtags: "#SchwarckDev #DiseñoWeb #NegociosLocales #Emprendedores",
+      hashtagSets: "Web: #PaginaWeb #TiendaEnLinea #DiseñoWeb\nVenezuela: #Caracas #Venezuela #HechoEnVenezuela",
+      cadence: 3, followers: 2480, cta: "Escríbenos por WhatsApp desde el enlace del perfil", link: "https://schwarckdev.com/",
+      guidelines: "Negro y blanco con el azul del logo como único color. Capturas reales de los proyectos y mucho aire.",
+      assets: [],
+    },
+    {
+      id: "dbr-cf", name: "Cero Fiao", order: 1, handle: "@cerofiao",
+      industry: "App de finanzas personales para Venezuela",
+      colors: { primary: "#0e3b2e", secondary: "#26a17b", accent: "#f5c542" },
+      tone: "Claro, práctico y cercano. Habla de tú y sin tecnicismos.",
+      audience: "Venezolanos de 22 a 45 años que cobran o gastan en varias monedas y quieren saber cuánto tienen de verdad.",
+      pillars: "Tasas del día y conversión\nCuentas en varias monedas\nDeudas y metas de ahorro\nPrivacidad: tus datos se quedan en tu teléfono",
+      hashtags: "#CeroFiao #FinanzasPersonales #Venezuela #DólarBCV",
+      hashtagSets: "Ahorro: #Ahorro #MetasDeAhorro #Presupuesto",
+      cadence: 4, followers: 960, cta: "Descárgala gratis desde el enlace del perfil", link: "https://schwarckdev.com/cerofiao/",
+      guidelines: "Capturas reales de la app, en claro y en oscuro. Cifras grandes y pocas palabras.",
+      assets: [],
+    },
   ];
   const campaigns: NgCampaign[] = [
-    { id: "dcmp-web", name: "Webs para negocios locales", brandId: "dbr-sch", status: "active", start: day(-35), end: day(10), budget: 120, spent: 96, currency: "USD", color: "#387aff" },
-    { id: "dcmp-cf", name: "Lanzamiento Cero Fiao", brandId: "dbr-cf", status: "active", start: day(-14), end: day(16), budget: 80, spent: 42, currency: "USD", color: "#26a17b" },
+    {
+      id: "dcmp-web", name: "Webs para negocios locales", brandId: "dbr-sch", status: "active", start: day(-35), end: day(10),
+      goal: "Diez negocios con web nueva antes de fin de año.", budget: 120, spent: 96, currency: "USD", leadsTarget: 8, color: "#0071bc",
+      notes: "Anuncios en Instagram y Facebook dirigidos a Caracas y Valencia.",
+    },
+    {
+      id: "dcmp-cf", name: "Lanzamiento Cero Fiao", brandId: "dbr-cf", status: "active", start: day(-14), end: day(16),
+      goal: "500 descargas en el primer mes.", budget: 80, spent: 42, currency: "USD", leadsTarget: 5, color: "#1f9d46",
+    },
+    {
+      id: "dcmp-fin", name: "Fin de año: web y dominio", brandId: "dbr-sch", status: "planned", start: day(10), end: day(40),
+      goal: "Cerrar seis webs con dominio incluido.", budget: 150, spent: 0, currency: "USD", leadsTarget: 6, color: "#f97316",
+    },
+    {
+      id: "dcmp-port", name: "Portafolio de apps", brandId: "dbr-sch", status: "done", start: day(-100), end: day(-70),
+      goal: "Mostrar las apps del estudio.", budget: 60, spent: 60, currency: "USD", leadsTarget: 3, color: "#8e5bd6",
+    },
   ];
+  const mt = (reach: number, likes: number, comments: number, saves: number, shares: number, clicks = 0, follows = 0) => ({
+    reach, likes, comments, saves, shares, ...(clicks ? { clicks } : null), ...(follows ? { follows } : null),
+  });
+  const SCH_TAGS = "#SchwarckDev #DiseñoWeb #NegociosLocales #Emprendedores";
+  const CF_TAGS = "#CeroFiao #FinanzasPersonales #Venezuela #DólarBCV";
   const posts: NgPost[] = [
-    { id: "dpst-1", title: "Reel: antes y después de una web", brandId: "dbr-sch", campaignId: "dcmp-web", date: day(-9), status: "publicado" },
-    { id: "dpst-2", title: "Carrusel: 5 errores de tu Instagram", brandId: "dbr-sch", date: day(-16), status: "publicado" },
-    { id: "dpst-3", title: "Demo: tus ventas del día en 10 segundos", brandId: "dbr-cf", campaignId: "dcmp-cf", date: day(-4), status: "publicado" },
+    {
+      id: "dpst-1", title: "Antes y después de una web", brandId: "dbr-sch", campaignId: "dcmp-web", date: day(-9), time: "18:30",
+      format: "reel", category: "Producto", role: "tof", status: "publicado", color: "#0071bc", pillar: "Antes y después de proyectos",
+      copyIg: "Así estaba la web de El Tornillo… y así quedó. 🔧\n\nCatálogo, botón de WhatsApp y carga en un segundo.\n\n👉 Escríbenos por WhatsApp desde el enlace del perfil",
+      hashtags: SCH_TAGS, metrics: mt(4200, 310, 42, 96, 38, 61, 54),
+    },
+    {
+      id: "dpst-2", title: "5 errores de tu Instagram que espantan clientes", brandId: "dbr-sch", date: day(-16), time: "12:00",
+      format: "carrusel", category: "Educativo", role: "mof", status: "publicado", color: "#1d2126", pillar: "Consejos para vender por internet",
+      copyIg: "¿Tu Instagram vende o solo decora? Estos 5 errores te cuestan clientes cada día.\n\nGuárdalo para revisarlo con calma. 📌",
+      hashtags: SCH_TAGS, metrics: mt(2600, 140, 18, 210, 44, 0, 21),
+    },
+    {
+      id: "dpst-3", title: "Tus ventas del día en 10 segundos", brandId: "dbr-cf", campaignId: "dcmp-cf", date: day(-4), time: "19:00",
+      format: "reel", category: "Lanzamiento", role: "bof", status: "publicado", color: "#1f9d46", pillar: "Cuentas en varias monedas",
+      copyIg: "Cuánto vendiste hoy, en bolívares y en dólares, sin calculadora. 💸\n\n👉 Descárgala gratis desde el enlace del perfil",
+      hashtags: CF_TAGS, metrics: mt(6800, 520, 64, 180, 95, 140, 120),
+    },
+    {
+      id: "dpst-4", title: "Detrás de cámaras: así diseñamos una app", brandId: "dbr-sch", date: day(-3), time: "17:00",
+      format: "imagen", category: "Detrás de cámaras", role: "com", status: "publicado", color: "#8e5bd6", pillar: "Detrás de cámaras del estudio",
+      copyIg: "Antes de escribir una línea de código, papel y lápiz. ✏️ Así empieza cada app del estudio.",
+      hashtags: SCH_TAGS,
+    },
+    {
+      id: "dpst-11", title: "La tasa del día sin abrir tres apps", brandId: "dbr-cf", date: day(-11), time: "08:00",
+      format: "carrusel", category: "Educativo", role: "tof", status: "publicado", color: "#00b8d4", pillar: "Tasas del día y conversión",
+      copyIg: "BCV, paralelo y USDT en una sola pantalla. Desliza para ver cómo. 👉",
+      hashtags: CF_TAGS, metrics: mt(3100, 190, 25, 75, 30, 22, 35),
+    },
+    {
+      id: "dpst-15", title: "Una app de citas para una clínica", brandId: "dbr-sch", campaignId: "dcmp-port", date: day(-80), time: "18:00",
+      format: "reel", category: "Producto", role: "bof", status: "publicado", color: "#0071bc",
+      copyIg: "Clínica Vida ya no pierde citas: sus pacientes reservan solos desde el teléfono.", hashtags: SCH_TAGS,
+      metrics: mt(1900, 120, 14, 40, 12, 18, 9),
+    },
+    {
+      id: "dpst-5", title: "Testimonio: Café Aroma vende por su web", brandId: "dbr-sch", campaignId: "dcmp-web", date: day(1), time: "18:30",
+      format: "reel", category: "Testimonio", role: "bof", status: "programado", color: "#f97316", pillar: "Testimonios de clientes",
+      visualScript: "Plano 1: María en el café · Plano 2: pedido entrando en el teléfono · Texto: «Ahora vendo mientras duermo».",
+      copyIg: "«Ahora vendo mientras duermo». María, de Café Aroma, nos cuenta cómo le cambió su web. ☕\n\n👉 Escríbenos por WhatsApp desde el enlace del perfil",
+      copyFb: "«Ahora vendo mientras duermo». María, de Café Aroma, nos cuenta cómo le cambió su web. ☕\n\n👉 Escríbenos por WhatsApp: https://schwarckdev.com/",
+      hashtags: SCH_TAGS,
+    },
+    {
+      id: "dpst-6", title: "Cuánto cuesta una web en 2027", brandId: "dbr-sch", date: day(3), time: "12:00",
+      format: "carrusel", category: "Educativo", role: "mof", status: "aprobado", color: "#1d2126", pillar: "Consejos para vender por internet",
+      copyIg: "La pregunta que más nos hacen: ¿cuánto cuesta una web? Te lo explicamos sin letra pequeña. 👇",
+      hashtags: SCH_TAGS,
+    },
+    {
+      id: "dpst-7", title: "Webs que cargan en un segundo", brandId: "dbr-sch", date: day(6), time: "18:00",
+      format: "reel", category: "Tendencia", role: "tof", status: "diseno", color: "#00b8d4", assignee: "Alan",
+    },
+    {
+      id: "dpst-8", title: "Preguntas y respuestas", brandId: "dbr-sch", date: day(8), time: "20:00",
+      format: "historia", category: "Comunidad", role: "com", status: "guion", color: "#8e5bd6",
+    },
+    {
+      id: "dpst-9", title: "Oferta de fin de año: web y dominio", brandId: "dbr-sch", campaignId: "dcmp-fin", date: day(12), time: "12:00",
+      format: "imagen", category: "Promoción", role: "bof", status: "idea", color: "#e0352b",
+    },
+    {
+      id: "dpst-10", title: "Tres fotos de producto con el teléfono", brandId: "dbr-sch", date: day(0), time: "19:00",
+      format: "historia", category: "Educativo", role: "tof", status: "programado", color: "#d9a406",
+      copyIg: "Luz de ventana, fondo liso y nada de zoom. 📸", hashtags: SCH_TAGS,
+    },
+    {
+      id: "dpst-12", title: "Tus datos se quedan en tu teléfono", brandId: "dbr-cf", campaignId: "dcmp-cf", date: day(2), time: "19:00",
+      format: "imagen", category: "Producto", role: "mof", status: "programado", color: "#1d2126", pillar: "Privacidad: tus datos se quedan en tu teléfono",
+      copyIg: "Sin cuentas, sin nube, sin vender tus datos. Tu plata es asunto tuyo. 🔒\n\n👉 Descárgala gratis desde el enlace del perfil",
+      hashtags: CF_TAGS,
+    },
+    {
+      id: "dpst-13", title: "Metas de ahorro en dólares", brandId: "dbr-cf", campaignId: "dcmp-cf", date: day(5), time: "19:00",
+      format: "reel", category: "Producto", role: "tof", status: "diseno", color: "#1f9d46", pillar: "Deudas y metas de ahorro",
+    },
+    {
+      id: "dpst-14", title: "Encuesta: ¿en qué moneda ahorras?", brandId: "dbr-cf", date: day(9), time: "21:00",
+      format: "historia", category: "Comunidad", role: "com", status: "idea", color: "#d9a406",
+    },
   ];
   const act = (id: string, type: string, text: string, d: number, hh = 11): NgLeadActivity => ({ id, type, text, at: at(day(d), hh) });
   const leads: NgLead[] = [
@@ -456,7 +578,7 @@ export function buildNegocioDemo(): NgData {
     },
     {
       id: "dld-7", name: "Patricia León", company: "Inmobiliaria Horizonte", email: "patricia@horizonte.com",
-      source: "web", brandId: "dbr-sch", interest: "Portal de inmuebles con filtros", value: 1500, currency: "USD",
+      source: "web", brandId: "dbr-sch", campaignId: "dcmp-web", interest: "Portal de inmuebles con filtros", value: 1500, currency: "USD",
       stage: "won", nextAt: "", createdOn: day(-40), stageAt: at(day(-8), 17), wonAt: at(day(-8), 17),
       activities: [
         act("dla-71", "stage", "Negociación → Ganado", -8, 17),
@@ -480,7 +602,7 @@ export function buildNegocioDemo(): NgData {
     },
     {
       id: "dld-10", name: "Andrés Rivas", company: "Estudio Lumen", email: "andres@lumen.studio",
-      source: "event", brandId: "dbr-sch", interest: "Rediseño de su portafolio", value: 800, currency: "USD",
+      source: "event", brandId: "dbr-sch", campaignId: "dcmp-port", interest: "Rediseño de su portafolio", value: 800, currency: "USD",
       stage: "won", customerId: "dcus-lumen", nextAt: "", createdOn: day(-95), stageAt: at(day(-72), 12), wonAt: at(day(-72), 12),
       activities: [act("dla-101", "stage", "Negociación → Ganado", -72, 12)],
     },

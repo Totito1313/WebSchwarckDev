@@ -81,7 +81,6 @@ import type { NgData, NgDoc, NgTask } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import {
-  LAYOUT,
   NgAmount,
   NgBlockTitle,
   NgList,
@@ -92,6 +91,7 @@ import {
   useNgUi,
 } from "./NegocioKit";
 import { LeadsDueCard } from "./NegocioLeads";
+import { MarketingWeekCard } from "./NegocioMarketing";
 
 const EXPENSE_RED = "#ff3b30";
 const INCOME_GREEN = "#34c759";
@@ -347,6 +347,8 @@ export function ResumenSection({ data }: { data: NgData }): JSX.Element {
 
       <LeadsDueCard data={data} />
 
+      <MarketingWeekCard data={data} />
+
       {openQuotes.length ? (
         <View className="gap-2">
           <NgBlockTitle title="Propuestas abiertas" hint={`${s.openQuotes} esperando respuesta · ${ngMoney(s.openQuotesValue, base)}`} />
@@ -450,7 +452,7 @@ export function DocumentosSection({ data }: { data: NgData }): JSX.Element {
 
       {groups.length ? (
         groups.map(([ym, list]) => (
-          <Animated.View key={ym} layout={LAYOUT} className="gap-2">
+          <Animated.View key={ym} className="gap-2">
             <Text className="px-1 text-[11px] font-bold uppercase tracking-[0.8px] text-muted">
               {formatMonthFull(ym)} · {list.length}
             </Text>
@@ -585,7 +587,7 @@ export function GastosSection({ data }: { data: NgData }): JSX.Element {
         groups.map(([ym, items]) => {
           const total = sumExpenses(items, base).sum;
           return (
-            <Animated.View key={ym} layout={LAYOUT} className="gap-2">
+            <Animated.View key={ym} className="gap-2">
               <View className="flex-row items-center justify-between px-1">
                 <Text className="text-[11px] font-bold uppercase tracking-[0.8px] text-muted">{formatMonthFull(ym)}</Text>
                 <Text className="text-[12px] font-bold text-foreground">{ngMoney(total, base)}</Text>
@@ -725,7 +727,7 @@ export function TrabajoSection({ data }: { data: NgData }): JSX.Element {
             grouped.map((g) => {
               const st = NG_TASK_STATUS[g.status];
               return (
-                <Animated.View key={g.status} layout={LAYOUT} className="gap-2">
+                <Animated.View key={g.status} className="gap-2">
                   <View className="flex-row items-center gap-2 px-1">
                     <View style={{ backgroundColor: st.color }} className="h-2 w-2 rounded-full" />
                     <Text className="text-[11px] font-bold uppercase tracking-[0.8px] text-muted">
@@ -766,7 +768,7 @@ export function TrabajoSection({ data }: { data: NgData }): JSX.Element {
               const due = p.status !== "completed" && p.dueDate ? dueInfo(p.dueDate) : null;
               const cur = p.currency || data.settings.currency || "USD";
               return (
-                <Animated.View key={p.id} layout={LAYOUT}>
+                <Animated.View key={p.id}>
                   <ScalePressable
                     onPress={() => {
                       void hapticTap();
@@ -926,7 +928,7 @@ export function HorasSection({ data }: { data: NgData }): JSX.Element {
         days.map(([day, items]) => {
           const total = Math.round(items.reduce((s, e) => s + entryMinutes(e), 0));
           return (
-            <Animated.View key={day} layout={LAYOUT} className="gap-2">
+            <Animated.View key={day} className="gap-2">
               <View className="flex-row items-center justify-between px-1">
                 <Text className="text-[11px] font-bold uppercase tracking-[0.8px] text-muted">{formatDayHeading(day)}</Text>
                 <Text className="text-[12px] font-bold text-foreground">{durationText(total)}</Text>
@@ -964,7 +966,7 @@ export function HorasSection({ data }: { data: NgData }): JSX.Element {
 
 // ── Actividad ──
 
-type ActFilter = "all" | "payment" | "doc" | "task" | "project" | "expense" | "time";
+type ActFilter = "all" | "payment" | "doc" | "task" | "project" | "lead" | "marketing" | "expense" | "time";
 
 const ACT_MATCH: Record<ActFilter, (e: NgEvent) => boolean> = {
   all: () => true,
@@ -972,6 +974,8 @@ const ACT_MATCH: Record<ActFilter, (e: NgEvent) => boolean> = {
   doc: (e) => e.kind === "doc",
   task: (e) => e.kind === "task-done" || e.kind === "task-new",
   project: (e) => e.kind === "stage" || e.kind === "project",
+  lead: (e) => e.kind === "lead",
+  marketing: (e) => e.kind === "post" || e.kind === "campaign",
   expense: (e) => e.kind === "expense",
   time: (e) => e.kind === "time",
 };
@@ -1018,6 +1022,9 @@ export function ActividadSection({ data }: { data: NgData }): JSX.Element {
     else if (ref.col === "projects") ui.open({ kind: "project", id: ref.id });
     else if (ref.col === "expenses") ui.open({ kind: "expense", id: ref.id });
     else if (ref.col === "time") ui.open({ kind: "time", id: ref.id });
+    else if (ref.col === "leads") ui.open({ kind: "lead", id: ref.id });
+    else if (ref.col === "posts") ui.open({ kind: "post", id: ref.id });
+    else if (ref.col === "campaigns") ui.open({ kind: "campaign", id: ref.id });
     else if (ref.col === "pages") router.push({ pathname: "/pagina", params: { id: ref.id } });
   }
 
@@ -1030,6 +1037,8 @@ export function ActividadSection({ data }: { data: NgData }): JSX.Element {
           { id: "doc", label: "Documentos" },
           { id: "task", label: "Tareas" },
           { id: "project", label: "Proyectos" },
+          { id: "lead", label: "Leads" },
+          { id: "marketing", label: "Marketing" },
           { id: "expense", label: "Gastos" },
           { id: "time", label: "Horas" },
         ]}
@@ -1064,7 +1073,7 @@ export function ActividadSection({ data }: { data: NgData }): JSX.Element {
 
       {groups.length ? (
         groups.map(([day, items]) => (
-          <Animated.View key={day} layout={LAYOUT} className="gap-2">
+          <Animated.View key={day} className="gap-2">
             <Text className="px-1 text-[11px] font-bold uppercase tracking-[0.8px] text-muted">{formatDayHeading(day)}</Text>
             <NgList>
               {items.map((e) => (

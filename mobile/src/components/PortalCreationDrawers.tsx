@@ -4026,8 +4026,9 @@ export function ConfirmMeetingHoja({ meetingId }: { meetingId: string }): JSX.El
 /* ── 10. Hoja de listado de Reuniones (con acciones completas) ──────────── */
 
 export function ReunionesListHoja(): JSX.Element {
-  const { data, studio, closeOverlay, openOverlay, updateMeeting, openResourceUrl } = usePortal();
+  const { data, studio, can, closeOverlay, openOverlay, updateMeeting, openResourceUrl } = usePortal();
   const { toast } = useToast();
+  const canRequestMeeting = studio || can("meetings.request");
   const muted = useThemeColor("muted");
   const surface = useThemeColor("surface");
   const { height: winH } = useWindowDimensions();
@@ -4176,7 +4177,8 @@ export function ReunionesListHoja(): JSX.Element {
             />
           ) : null}
 
-          {m.status === "requested" || (m.status === "confirmed" && endMs(m) >= nowMs) ? (
+          {canRequestMeeting &&
+          (m.status === "requested" || (m.status === "confirmed" && endMs(m) >= nowMs)) ? (
             <PillButton
               label="Cancelar"
               size="sm"
@@ -4222,11 +4224,13 @@ export function ReunionesListHoja(): JSX.Element {
       subtitle="Sesiones confirmadas, solicitudes y ventanas horarias"
       scroll={false}
       footer={
-        <PillButton
-          label={studio ? "Agendar reunión" : "Pedir reunión"}
-          icon="add"
-          onPress={() => openOverlay({ type: "crear", kind: "meeting" })}
-        />
+        canRequestMeeting ? (
+          <PillButton
+            label={studio ? "Agendar reunión" : "Pedir reunión"}
+            icon="add"
+            onPress={() => openOverlay({ type: "crear", kind: "meeting" })}
+          />
+        ) : undefined
       }
     >
       <View style={{ height: Math.min(winH * 0.58, 540) }}>

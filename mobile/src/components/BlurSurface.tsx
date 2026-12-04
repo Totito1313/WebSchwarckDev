@@ -1,6 +1,6 @@
 import { BlurView } from "expo-blur";
 import type { ComponentRef, JSX, ReactNode, RefObject } from "react";
-import { createContext, useContext } from "react";
+import { createContext } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import type { StyleProp, ViewStyle } from "react-native";
 import { useUniwind } from "uniwind";
@@ -33,13 +33,14 @@ export function BlurSurface({
   intensity?: number;
   style?: StyleProp<ViewStyle>;
 }): JSX.Element {
-  const target = useContext(BlurTargetContext);
   const { theme } = useUniwind();
   const dark = theme === "dark";
-  // Un velo encima del desenfoque para que el texto se lea sobre cualquier fondo.
+  // En iOS UIVisualEffectView corre gratis en el compositor de hardware.
+  // En Android, dimezisBlurView captura el árbol completo en cada frame (OnPreDrawListener),
+  // provocando tirones al desplazar y animar; usamos una superficie traslúcida nítida con borde especular.
   const veil = dark ? "rgba(24, 24, 28, 0.62)" : "rgba(255, 255, 255, 0.66)";
-  const solid = dark ? "rgba(24, 24, 28, 0.96)" : "rgba(255, 255, 255, 0.97)";
-  const canBlur = Platform.OS === "ios" || Boolean(target);
+  const androidGlass = dark ? "rgba(22, 22, 26, 0.94)" : "rgba(252, 252, 254, 0.96)";
+  const canBlur = Platform.OS === "ios";
 
   return (
     <View
@@ -50,12 +51,15 @@ export function BlurSurface({
         <BlurView
           intensity={intensity}
           tint={dark ? "dark" : "light"}
-          blurMethod="dimezisBlurViewSdk31Plus"
-          blurTarget={target || undefined}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: canBlur ? veil : solid }]} />
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: canBlur ? veil : androidGlass },
+        ]}
+      />
     </View>
   );
 }

@@ -49,10 +49,13 @@ function docIcon(type?: string): IoniconName {
 
 export default function RecursosScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("recursos");
-  const { data, refreshing, offline, refresh, studio, openOverlay, openResourceUrl } = usePortal();
+  const { data, refreshing, offline, refresh, studio, can, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
+  const canViewDocs = can("docs.view");
+  const canViewResources = can("resources.view");
+  const canUploadResource = studio || can("resources.upload");
 
   const [query, setQuery] = useState("");
   const [selectedCat, setSelectedCat] = useState("todas");
@@ -139,19 +142,31 @@ export default function RecursosScreen(): JSX.Element {
             title="Recursos"
             description="Guías, manuales, fotos, vídeos, enlaces y tus documentos."
             actions={
-              <PillButton
-                label={studio ? "Añadir" : "Subir"}
-                icon="add"
-                size="sm"
-                variant={studio ? "primary" : "secondary"}
-                onPress={() => openOverlay({ type: "crear", kind: "resource" })}
-              />
+              canUploadResource ? (
+                <PillButton
+                  label={studio ? "Añadir" : "Subir"}
+                  icon="add"
+                  size="sm"
+                  variant={studio ? "primary" : "secondary"}
+                  onPress={() => openOverlay({ type: "crear", kind: "resource" })}
+                />
+              ) : undefined
             }
           />
 
           <OfflineBanner offline={offline} onRetry={() => void refresh()} />
 
-          {docs.length > 0 ? (
+          {!canViewDocs && !canViewResources ? (
+            <Widget>
+              <EmptyCard
+                icon="folder-open-outline"
+                title="Sección no habilitada"
+                description="Esta sección no está activa para tu perfil en el portal."
+              />
+            </Widget>
+          ) : null}
+
+          {canViewDocs && docs.length > 0 ? (
             <Widget
               title="Facturas y documentos"
               description={owed ? `Falta por pagar ${formatMoney(owed)}` : "Todo al día"}
@@ -197,197 +212,201 @@ export default function RecursosScreen(): JSX.Element {
             </Widget>
           ) : null}
 
-          <View className="gap-2.5">
-            <SearchBar
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Buscar recurso, guía o categoría…"
-            />
+          {canViewResources ? (
+            <>
+              <View className="gap-2.5">
+                <SearchBar
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Buscar recurso, guía o categoría…"
+                />
 
-            {categories.length > 0 ? (
-              <HorizontalScrollShadow surface="background" size={24}>
-                <View className="flex-row gap-1.5">
-                  <TagPill
-                    label={`Todas · ${allResources.length}`}
-                    active={selectedCat === "todas"}
-                    onPress={() => setSelectedCat("todas")}
+                {categories.length > 0 ? (
+                  <HorizontalScrollShadow surface="background" size={24}>
+                    <View className="flex-row gap-1.5">
+                      <TagPill
+                        label={`Todas · ${allResources.length}`}
+                        active={selectedCat === "todas"}
+                        onPress={() => setSelectedCat("todas")}
+                      />
+                      {categories.map((cat) => (
+                        <TagPill
+                          key={cat}
+                          label={`${cat} · ${allResources.filter((r) => r.category === cat).length}`}
+                          active={selectedCat === cat}
+                          onPress={() => setSelectedCat(cat)}
+                        />
+                      ))}
+                    </View>
+                  </HorizontalScrollShadow>
+                ) : null}
+
+                {kinds.length > 1 ? (
+                  <HorizontalScrollShadow surface="background" size={24}>
+                    <View className="flex-row gap-1.5">
+                      <TagPill
+                        label="Todos los tipos"
+                        active={selectedKind === "todos"}
+                        onPress={() => setSelectedKind("todos")}
+                      />
+                      {kinds.map((k) => (
+                        <TagPill
+                          key={k}
+                          label={RESOURCE_KIND_META[k]?.label || k}
+                          active={selectedKind === k}
+                          onPress={() => setSelectedKind(k)}
+                        />
+                      ))}
+                    </View>
+                  </HorizontalScrollShadow>
+                ) : null}
+              </View>
+
+              {filteredResources.length === 0 ? (
+                <Widget>
+                  <EmptyCard
+                    icon="folder-open-outline"
+                    title={allResources.length ? "Nada coincide" : "Todavía no hay recursos"}
+                    description={
+                      allResources.length
+                        ? "Prueba con otra palabra, tipo o categoría."
+                        : "Lo que el estudio comparta contigo aparecerá aquí."
+                    }
+                    action={
+                      hasFilters ? (
+                        <PillButton
+                          label="Limpiar filtros"
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => {
+                            setQuery("");
+                            setSelectedCat("todas");
+                            setSelectedKind("todos");
+                          }}
+                        />
+                      ) : undefined
+                    }
                   />
-                  {categories.map((cat) => (
-                    <TagPill
-                      key={cat}
-                      label={`${cat} · ${allResources.filter((r) => r.category === cat).length}`}
-                      active={selectedCat === cat}
-                      onPress={() => setSelectedCat(cat)}
-                    />
-                  ))}
-                </View>
-              </HorizontalScrollShadow>
-            ) : null}
-
-            {kinds.length > 1 ? (
-              <HorizontalScrollShadow surface="background" size={24}>
-                <View className="flex-row gap-1.5">
-                  <TagPill
-                    label="Todos los tipos"
-                    active={selectedKind === "todos"}
-                    onPress={() => setSelectedKind("todos")}
-                  />
-                  {kinds.map((k) => (
-                    <TagPill
-                      key={k}
-                      label={RESOURCE_KIND_META[k]?.label || k}
-                      active={selectedKind === k}
-                      onPress={() => setSelectedKind(k)}
-                    />
-                  ))}
-                </View>
-              </HorizontalScrollShadow>
-            ) : null}
-          </View>
-
-          {filteredResources.length === 0 ? (
-            <Widget>
-              <EmptyCard
-                icon="folder-open-outline"
-                title={allResources.length ? "Nada coincide" : "Todavía no hay recursos"}
-                description={
-                  allResources.length
-                    ? "Prueba con otra palabra, tipo o categoría."
-                    : "Lo que el estudio comparta contigo aparecerá aquí."
-                }
-                action={
-                  hasFilters ? (
-                    <PillButton
-                      label="Limpiar filtros"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => {
-                        setQuery("");
-                        setSelectedCat("todas");
-                        setSelectedKind("todos");
-                      }}
-                    />
-                  ) : undefined
-                }
-              />
-            </Widget>
-          ) : (
-            <View className="gap-2.5">
-              {filteredResources.map((r) => {
-                const meta = RESOURCE_KIND_META[r.kind || "link"] || RESOURCE_KIND_META.file;
-                const host = hostOf(r.url);
-                return (
-                  <View
-                    key={r.id}
-                    className="gap-2.5 rounded-[22px] border border-border bg-surface p-3.5"
-                  >
-                    <ScalePressable
-                      onPress={() => void handleOpenResource(r.url, r.storage_path)}
-                      scaleTo={0.98}
-                      className="flex-row items-start gap-3"
-                    >
+                </Widget>
+              ) : (
+                <View className="gap-2.5">
+                  {filteredResources.map((r) => {
+                    const meta = RESOURCE_KIND_META[r.kind || "link"] || RESOURCE_KIND_META.file;
+                    const host = hostOf(r.url);
+                    return (
                       <View
-                        style={{ backgroundColor: hexWithAlpha(meta.color, 0.15) }}
-                        className="h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                        key={r.id}
+                        className="gap-2.5 rounded-[22px] border border-border bg-surface p-3.5"
                       >
-                        <PortalIcon name={resourceIcon(r.kind)} size={20} color={meta.color} />
-                      </View>
-
-                      <View className="min-w-0 flex-1 gap-1">
-                        <View className="flex-row items-start justify-between gap-2">
-                          <Text
-                            className="min-w-0 flex-1 text-[14.5px] font-semibold leading-[19px] text-foreground"
-                            numberOfLines={2}
-                          >
-                            {r.title}
-                          </Text>
-                          <View className="rounded-full bg-surface-secondary px-2 py-0.5">
-                            <Text className="text-[10.5px] font-semibold text-muted">
-                              {meta.label}
-                            </Text>
-                          </View>
-                        </View>
-
-                        <Text className="text-[11.5px] text-muted" numberOfLines={1}>
-                          {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
-                        </Text>
-
-                        {r.description ? (
-                          <Text
-                            className="mt-0.5 text-[12.5px] leading-[18px] text-muted"
-                            numberOfLines={2}
-                          >
-                            {r.description}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </ScalePressable>
-
-                    <View className="flex-row items-center justify-between gap-2 border-t border-border/70 pt-2.5">
-                      {r.url || r.storage_path ? (
                         <ScalePressable
                           onPress={() => void handleOpenResource(r.url, r.storage_path)}
-                          scaleTo={0.96}
-                          className="flex-row items-center gap-1"
+                          scaleTo={0.98}
+                          className="flex-row items-start gap-3"
                         >
-                          <Text className="text-[12.5px] font-semibold text-accent">
-                            {r.storage_path
-                              ? "Descargar archivo"
-                              : host
-                                ? `Abrir en ${host}`
-                                : "Abrir enlace"}
-                          </Text>
-                          <PortalIcon
-                            name={r.storage_path ? "arrow-down-to-line" : "open-outline"}
-                            size={13}
-                            color={accent}
-                          />
-                        </ScalePressable>
-                      ) : (
-                        <View />
-                      )}
+                          <View
+                            style={{ backgroundColor: hexWithAlpha(meta.color, 0.15) }}
+                            className="h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                          >
+                            <PortalIcon name={resourceIcon(r.kind)} size={20} color={meta.color} />
+                          </View>
 
-                      <View className="flex-row items-center gap-1.5">
-                        {r.url ? (
-                          <ScalePressable
-                            onPress={() =>
-                              void Share.share({
-                                title: r.title,
-                                message: `${r.title}\n${r.url}`,
-                              }).catch(() => {})
-                            }
-                            scaleTo={0.95}
-                            hitSlop={6}
-                            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
-                          >
-                            <PortalIcon
-                              name="arrow-shape-turn-up-right"
-                              size={11.5}
-                              color={muted}
-                            />
-                            <Text className="text-[11px] font-semibold text-muted">Compartir</Text>
-                          </ScalePressable>
-                        ) : null}
-                        {studio ? (
-                          <ScalePressable
-                            onPress={() =>
-                              openOverlay({ type: "crear", kind: "resource", resource: r })
-                            }
-                            scaleTo={0.95}
-                            hitSlop={6}
-                            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
-                          >
-                            <PortalIcon name="pencil" size={11.5} color={muted} />
-                            <Text className="text-[11px] font-semibold text-muted">Editar</Text>
-                          </ScalePressable>
-                        ) : null}
+                          <View className="min-w-0 flex-1 gap-1">
+                            <View className="flex-row items-start justify-between gap-2">
+                              <Text
+                                className="min-w-0 flex-1 text-[14.5px] font-semibold leading-[19px] text-foreground"
+                                numberOfLines={2}
+                              >
+                                {r.title}
+                              </Text>
+                              <View className="rounded-full bg-surface-secondary px-2 py-0.5">
+                                <Text className="text-[10.5px] font-semibold text-muted">
+                                  {meta.label}
+                                </Text>
+                              </View>
+                            </View>
+
+                            <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                              {[r.category, formatAgo(r.created_at)].filter(Boolean).join(" · ")}
+                            </Text>
+
+                            {r.description ? (
+                              <Text
+                                className="mt-0.5 text-[12.5px] leading-[18px] text-muted"
+                                numberOfLines={2}
+                              >
+                                {r.description}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </ScalePressable>
+
+                        <View className="flex-row items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                          {r.url || r.storage_path ? (
+                            <ScalePressable
+                              onPress={() => void handleOpenResource(r.url, r.storage_path)}
+                              scaleTo={0.96}
+                              className="flex-row items-center gap-1"
+                            >
+                              <Text className="text-[12.5px] font-semibold text-accent">
+                                {r.storage_path
+                                  ? "Descargar archivo"
+                                  : host
+                                    ? `Abrir en ${host}`
+                                    : "Abrir enlace"}
+                              </Text>
+                              <PortalIcon
+                                name={r.storage_path ? "arrow-down-to-line" : "open-outline"}
+                                size={13}
+                                color={accent}
+                              />
+                            </ScalePressable>
+                          ) : (
+                            <View />
+                          )}
+
+                          <View className="flex-row items-center gap-1.5">
+                            {r.url ? (
+                              <ScalePressable
+                                onPress={() =>
+                                  void Share.share({
+                                    title: r.title,
+                                    message: `${r.title}\n${r.url}`,
+                                  }).catch(() => {})
+                                }
+                                scaleTo={0.95}
+                                hitSlop={6}
+                                className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+                              >
+                                <PortalIcon
+                                  name="arrow-shape-turn-up-right"
+                                  size={11.5}
+                                  color={muted}
+                                />
+                                <Text className="text-[11px] font-semibold text-muted">Compartir</Text>
+                              </ScalePressable>
+                            ) : null}
+                            {studio ? (
+                              <ScalePressable
+                                onPress={() =>
+                                  openOverlay({ type: "crear", kind: "resource", resource: r })
+                                }
+                                scaleTo={0.95}
+                                hitSlop={6}
+                                className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+                              >
+                                <PortalIcon name="pencil" size={11.5} color={muted} />
+                                <Text className="text-[11px] font-semibold text-muted">Editar</Text>
+                              </ScalePressable>
+                            ) : null}
+                          </View>
+                        </View>
                       </View>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
+                    );
+                  })}
+                </View>
+              )}
+            </>
+          ) : null}
         </ScrollView>
       </ScrollShadow>
     </View>

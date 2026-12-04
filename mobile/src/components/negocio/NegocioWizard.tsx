@@ -539,15 +539,13 @@ export function DocWizardHoja({
       }
     : null;
 
-  // La vista previa se refresca al dejar de escribir (no con cada letra).
-  const previewKey = finalDoc ? JSON.stringify(finalDoc) : "";
+  // La vista previa solo se serializa en el paso de vista previa (paso 3), no en cada letra de todos los pasos.
+  const previewKey = step === 3 && finalDoc ? JSON.stringify(finalDoc) : "";
   const [previewDoc, setPreviewDoc] = useState<NgDoc | null>(finalDoc);
   useEffect(() => {
-    if (!finalDoc) return;
-    const t = setTimeout(() => setPreviewDoc(JSON.parse(previewKey) as NgDoc), 450);
+    if (!previewKey) return;
+    const t = setTimeout(() => setPreviewDoc(JSON.parse(previewKey) as NgDoc), 350);
     return () => clearTimeout(t);
-    // finalDoc se reconstruye en cada render: manda la clave.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey]);
 
   if (!data || !doc || !finalDoc) {
@@ -791,27 +789,21 @@ export function DocWizardHoja({
 
   const customers = (() => {
     const q = fold(query);
-    const list = q
-      ? data.customers.filter((c) =>
-          fold(`${c.name} ${c.company || ""} ${c.email || ""}`).includes(q)
-        )
-      : [...data.customers].sort((a, b) => {
-          // Primero con quien más se trabaja últimamente.
-          const la =
-            data.docs
-              .filter((d) => d.customerId === a.id)
-              .map(docDate)
-              .sort()
-              .pop() || "";
-          const lb =
-            data.docs
-              .filter((d) => d.customerId === b.id)
-              .map(docDate)
-              .sort()
-              .pop() || "";
-          return lb.localeCompare(la);
-        });
-    return list.slice(0, 6);
+    if (q) {
+      return data.customers
+        .filter((c) => fold(`${c.name} ${c.company || ""} ${c.email || ""}`).includes(q))
+        .slice(0, 6);
+    }
+    const lastDocDate = new Map<string, string>();
+    for (const d of data.docs) {
+      if (!d.customerId) continue;
+      const dt = docDate(d);
+      const prev = lastDocDate.get(d.customerId) || "";
+      if (dt > prev) lastDocDate.set(d.customerId, dt);
+    }
+    return [...data.customers]
+      .sort((a, b) => (lastDocDate.get(b.id) || "").localeCompare(lastDocDate.get(a.id) || ""))
+      .slice(0, 6);
   })();
 
   const projects = data.projects.filter(

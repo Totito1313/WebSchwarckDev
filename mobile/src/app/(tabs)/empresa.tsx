@@ -21,7 +21,7 @@ const TABS = ["marketing", "peticiones", "documentos", "marca"] as const;
  */
 export default function EmpresaTab(): JSX.Element {
   const params = useLocalSearchParams<{ tab?: string }>();
-  const { data, studio } = usePortal();
+  const { data, studio, can } = usePortal();
   const wanted = TABS.includes(params.tab as (typeof TABS)[number]) ? String(params.tab) : "marketing";
   const [tab, setTab] = useState(wanted);
   // Si llega otra pestaña por la ruta (un acceso directo), se va a ella.
@@ -31,65 +31,89 @@ export default function EmpresaTab(): JSX.Element {
     if (params.tab && TABS.includes(params.tab as (typeof TABS)[number])) setTab(params.tab);
   }
 
+  const showMarketing = can("content.view") || can("metrics.view") || can("leads.view");
+  const showPeticiones = can("tasks.view");
+  const showDocumentos = can("resources.view") || can("docs.view");
+
   const marketingBadge = studio
     ? (data?.content ?? []).filter((c) => c.client_verdict === "changes" || c.client_verdict === "rejected").length
-    : (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict).length;
+    : can("content.view") && can("content.approve")
+      ? (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict).length
+      : 0;
   const tasksBadge = studio
     ? (data?.tasks ?? []).filter((t) => t.status === "submitted").length +
       (data?.submissions ?? []).filter((s) => !s.seen_at && !s.task_id).length
-    : (data?.tasks ?? []).filter((t) => t.status === "pending").length;
+    : showPeticiones
+      ? (data?.tasks ?? []).filter((t) => t.status === "pending").length
+      : 0;
 
-  return (
-    <View className="flex-1 bg-background">
-      <SwipeableTabs
-        header={<ProjectHeader title="Empresa" />}
-        value={tab}
-        onValueChange={setTab}
-        variant="secondary"
-        tabs={[
+  const tabs = [
+    ...(showMarketing
+      ? [
           {
             value: "marketing",
             label: "Marketing",
-            icon: "chart-column",
+            icon: "chart-column" as const,
             badge: marketingBadge,
-            content: (
+            render: () => (
               <ScreenEmbed>
                 <MarketingScreen />
               </ScreenEmbed>
             ),
           },
+        ]
+      : []),
+    ...(showPeticiones
+      ? [
           {
             value: "peticiones",
             label: "Peticiones",
-            icon: "tray",
+            icon: "tray" as const,
             badge: tasksBadge,
-            content: (
+            render: () => (
               <ScreenEmbed>
                 <PeticionesScreen />
               </ScreenEmbed>
             ),
           },
+        ]
+      : []),
+    ...(showDocumentos
+      ? [
           {
             value: "documentos",
             label: "Documentos",
-            icon: "folder",
-            content: (
+            icon: "folder" as const,
+            render: () => (
               <ScreenEmbed>
                 <RecursosScreen />
               </ScreenEmbed>
             ),
           },
-          {
-            value: "marca",
-            label: "Identidad de marca",
-            icon: "palette",
-            content: (
-              <ScreenEmbed>
-                <MarcaScreen />
-              </ScreenEmbed>
-            ),
-          },
-        ]}
+        ]
+      : []),
+    {
+      value: "marca",
+      label: "Identidad de marca",
+      icon: "palette" as const,
+      render: () => (
+        <ScreenEmbed>
+          <MarcaScreen />
+        </ScreenEmbed>
+      ),
+    },
+  ];
+
+  const activeTab = tabs.some((t) => t.value === tab) ? tab : (tabs[0]?.value ?? "marca");
+
+  return (
+    <View className="flex-1 bg-background">
+      <SwipeableTabs
+        header={<ProjectHeader title="Empresa" />}
+        value={activeTab}
+        onValueChange={setTab}
+        variant="secondary"
+        tabs={tabs}
       />
     </View>
   );

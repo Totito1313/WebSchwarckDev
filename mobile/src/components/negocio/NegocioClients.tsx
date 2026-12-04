@@ -36,6 +36,7 @@ import {
   NG_CURRENCY_CODES,
   NG_DOC_STATUS,
   NG_PROJECT_STATUS,
+  allCustomerStats,
   customerStats,
   docCounts,
   docStatus,
@@ -58,7 +59,7 @@ import { useNegocio } from "@/lib/negocio-store";
 import type { NgCatalogItem, NgCustomer, NgData } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
-import { LAYOUT, NgList, NgRow, useNgUi } from "./NegocioKit";
+import { NgList, NgRow, useNgUi } from "./NegocioKit";
 import { useToast } from "@/components/PortalToast";
 
 function CustomerAvatar({ name, size = 36 }: { name: string; size?: number }): JSX.Element {
@@ -82,7 +83,7 @@ export function ClientesSection({ data }: { data: NgData }): JSX.Element {
   const base = data.settings.currency || "USD";
   const year = todayIso().slice(0, 4);
 
-  const stats = useMemo(() => new Map(data.customers.map((c) => [c.id, customerStats(data, c.id)])), [data]);
+  const stats = useMemo(() => allCustomerStats(data), [data]);
   const owing = data.customers.filter((c) => (stats.get(c.id)?.due || 0) > 0);
   const owed = round2(owing.reduce((s, c) => s + (stats.get(c.id)?.due || 0), 0));
   const yearDocs = data.docs.filter((d) => d.type === "invoice" && docCounts(d) && (d.issueDate || "").startsWith(year));
@@ -127,7 +128,7 @@ export function ClientesSection({ data }: { data: NgData }): JSX.Element {
           />
           <SearchBar value={q} onChangeText={setQ} placeholder="Nombre, empresa, correo o teléfono…" />
           {customers.length ? (
-            <Animated.View layout={LAYOUT}>
+            <Animated.View>
               <NgList>
                 {customers.map((c) => {
                   const s = stats.get(c.id);

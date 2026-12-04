@@ -43,6 +43,8 @@ import {
 } from "@/lib/format";
 import { NegocioHomeWidget } from "@/components/negocio/NegocioHomeWidget";
 import { SHORTCUT_CATALOG } from "@/lib/home-catalog";
+import { activeRatingMonth } from "@/lib/portal-perms";
+import type { PortalPermKey } from "@/lib/portal-perms";
 import { usePortal } from "@/lib/portal-store";
 
 export default function InicioScreen(): JSX.Element {
@@ -56,10 +58,12 @@ export default function InicioScreen(): JSX.Element {
     refresh,
     studio,
     portals,
+    userId,
     userName,
     unreadCount,
     homeWidgets,
     homeShortcuts,
+    can,
     openOverlay,
     openResourceUrl,
     cycleWorkStatus,
@@ -95,8 +99,13 @@ export default function InicioScreen(): JSX.Element {
     .filter((c) => (c.date || "") >= today && c.status !== "idea")
     .slice(0, 4);
   const latestPosts = (data?.posts ?? []).slice(0, 5);
-  const thisMonth = `${today.slice(0, 7)}-01`;
-  const ratedThisMonth = (data?.ratings ?? []).some((r) => r.month === thisMonth);
+  const ratingTarget = activeRatingMonth();
+  const ratedTargetMonth = Boolean(
+    ratingTarget &&
+      (data?.ratings ?? []).some(
+        (r) => r.month === ratingTarget && (!userId || !r.user_id || r.user_id === userId),
+      ),
+  );
   const latestTotalMetric = [...(data?.metrics ?? [])]
     .filter((m) => m.channel === "total")
     .sort((a, b) => b.month.localeCompare(a.month))[0];
@@ -196,11 +205,26 @@ export default function InicioScreen(): JSX.Element {
     );
   }
 
+  function shortcutAllowed(id: string): boolean {
+    if (studio) return true;
+    const permByShortcut: Partial<Record<string, PortalPermKey>> = {
+      proyecto: "project.view",
+      informe: "metrics.view",
+      calendario: "content.view",
+      peticiones: "tasks.view",
+      enviar: "send",
+    };
+    if (id === "recursos") return can("resources.view") || can("docs.view");
+    if (id === "cronologia") return can("timeline.view") || can("report.view");
+    const perm = permByShortcut[id];
+    return perm ? can(perm) : true;
+  }
+
   function renderShortcutsWidget(): ReactNode {
     const activeShortcuts = homeShortcuts
       .map((id) => SHORTCUT_CATALOG.find((s) => s.id === id))
       .filter((x): x is (typeof SHORTCUT_CATALOG)[number] => Boolean(x))
-      .filter((x) => studio || !x.studioOnly);
+      .filter((x) => (studio || !x.studioOnly) && shortcutAllowed(x.id));
 
     return (
       <Widget
@@ -537,7 +561,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "proyecto" && project) {
+    if (id === "proyecto" && can("project.view") && project) {
       return (
         <Widget
           key="proyecto"
@@ -570,11 +594,11 @@ export default function InicioScreen(): JSX.Element {
   function renderClientWidget(id: string): ReactNode {
     if (!data) return null;
 
-    if (id === "valoracion" && !ratedThisMonth) {
+    if (id === "valoracion" && can("rating.send") && ratingTarget && !ratedTargetMonth) {
       return (
         <Widget
           key="valoracion"
-          title="¿Cómo te fue este mes?"
+          title={`¿Cómo te fue en ${formatMonthFull(ratingTarget)}?`}
           description="Toca una estrella para valorar al equipo"
         >
           <View className="flex-row items-center justify-between px-2 py-1">
@@ -593,7 +617,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "informe" && latestTotalMetric) {
+    if (id === "informe" && can("metrics.view") && latestTotalMetric) {
       return (
         <ScalePressable
           key="informe"
@@ -625,48 +649,66 @@ export default function InicioScreen(): JSX.Element {
     }
 
     if (id === "resumen") {
-      return (
-        <Widget key="resumen" title="Tu resumen">
-          <KpiGrid
-            items={[
+      const kpis = [
+        ...(can("report.view")
+          ? [
               {
                 label: "Hoy",
                 value: `${doneToday.length}/${workToday.length}`,
                 sub: minsToday ? formatMinutes(minsToday) : "Tareas del día",
-                tone:
-                  doneToday.length > 0 && doneToday.length === workToday.length
-                    ? "success"
-                    : "default",
+                tone: (doneToday.length > 0 && doneToday.length === workToday.length
+                  ? "success"
+                  : "default") as "success" | "default",
                 onPress: () => router.navigate("/agenda"),
               },
+            ]
+          : []),
+        ...(can("content.view")
+          ? [
               {
                 label: "Por aprobar",
                 value: toReview.length,
                 sub: toReview.length ? "Esperan tu visto bueno" : "Todo aprobado",
-                tone: toReview.length ? "accent" : "default",
-                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
+                tone: (toReview.length ? "accent" : "default") as "accent" | "default",
+                onPress: () =>
+                  router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href),
               },
+            ]
+          : []),
+        ...(can("tasks.view")
+          ? [
               {
                 label: "Te pedimos",
                 value: asks.length,
                 sub: asks.length ? "Pendientes de entrega" : "Nada pendiente",
-                tone: asks.length ? "warning" : "default",
-                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href),
+                tone: (asks.length ? "warning" : "default") as "warning" | "default",
+                onPress: () =>
+                  router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href),
               },
+            ]
+          : []),
+        ...(can("docs.view")
+          ? [
               {
                 label: "Documentos",
                 value: openDocs.length,
                 sub: openDocs.length ? "Esperan algo de ti" : "Todo al día",
-                tone: openDocs.length ? "warning" : "default",
-                onPress: () => router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href),
+                tone: (openDocs.length ? "warning" : "default") as "warning" | "default",
+                onPress: () =>
+                  router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href),
               },
-            ]}
-          />
+            ]
+          : []),
+      ];
+      if (kpis.length === 0) return null;
+      return (
+        <Widget key="resumen" title="Tu resumen">
+          <KpiGrid items={kpis} />
         </Widget>
       );
     }
 
-    if (id === "hoy") {
+    if (id === "hoy" && can("report.view")) {
       return (
         <Widget
           key="hoy"
@@ -735,7 +777,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "tablon") {
+    if (id === "tablon" && can("timeline.view")) {
       return (
         <Widget
           key="tablon"
@@ -743,13 +785,15 @@ export default function InicioScreen(): JSX.Element {
           description="Avisos para tu equipo y para el estudio"
           flush={board.length > 0}
           action={
-            <PillButton
-              label="Publicar"
-              icon="add"
-              size="sm"
-              variant="secondary"
-              onPress={() => openOverlay({ type: "crear", kind: "post" })}
-            />
+            can("posts.create") ? (
+              <PillButton
+                label="Publicar"
+                icon="add"
+                size="sm"
+                variant="secondary"
+                onPress={() => openOverlay({ type: "crear", kind: "post" })}
+              />
+            ) : undefined
           }
         >
           {board.length === 0 ? (
@@ -789,7 +833,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "aprobar" && toReview.length > 0) {
+    if (id === "aprobar" && can("content.view") && can("content.approve") && toReview.length > 0) {
       return (
         <Widget
           key="aprobar"
@@ -826,7 +870,8 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "pedimos" && asks.length > 0) {
+    if (id === "pedimos" && can("tasks.view") && asks.length > 0) {
+      const canSubmitTask = can("tasks.submit") || can("send");
       return (
         <Widget
           key="pedimos"
@@ -849,7 +894,11 @@ export default function InicioScreen(): JSX.Element {
               return (
                 <ScalePressable
                   key={t.id}
-                  onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
+                  onPress={() =>
+                    canSubmitTask
+                      ? openOverlay({ type: "enviar", taskId: t.id })
+                      : openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title })
+                  }
                   scaleTo={0.98}
                   className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
                 >
@@ -870,7 +919,9 @@ export default function InicioScreen(): JSX.Element {
                       {d.text}
                     </Text>
                   </View>
-                  <Tone label="Entregar" tone={t.priority === "high" ? "danger" : "warning"} />
+                  {canSubmitTask ? (
+                    <Tone label="Entregar" tone={t.priority === "high" ? "danger" : "warning"} />
+                  ) : null}
                 </ScalePressable>
               );
             })}
@@ -879,7 +930,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "documentos" && openDocs.length > 0) {
+    if (id === "documentos" && can("docs.view") && openDocs.length > 0) {
       return (
         <Widget key="documentos" title="Facturas y documentos" description="Esperan algo de ti" flush>
           <View className="gap-1">
@@ -977,7 +1028,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "proyecto" && project) {
+    if (id === "proyecto" && can("project.view") && project) {
       return (
         <Widget
           key="proyecto"
@@ -1027,7 +1078,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "calendario" && upcoming.length > 0) {
+    if (id === "calendario" && can("content.view") && upcoming.length > 0) {
       return (
         <Widget
           key="calendario"
@@ -1078,7 +1129,7 @@ export default function InicioScreen(): JSX.Element {
       );
     }
 
-    if (id === "ultimo" && latestPosts.length > 0) {
+    if (id === "ultimo" && can("timeline.view") && latestPosts.length > 0) {
       return (
         <Widget
           key="ultimo"
@@ -1188,45 +1239,52 @@ export default function InicioScreen(): JSX.Element {
 
           <OfflineBanner offline={offline} onRetry={() => void refresh()} />
 
-          {!studio && (toReview.length > 0 || asks.length > 0) ? (
-            <ScalePressable
-              onPress={() =>
-                toReview.length > 0
-                  ? openOverlay({ type: "pieza", id: toReview[0].id })
-                  : openOverlay({ type: "enviar", taskId: asks[0].id })
-              }
-              scaleTo={0.98}
-              style={{
-                backgroundColor: hexWithAlpha(toReview.length > 0 ? accent : "#ff9800", 0.12),
-                borderColor: hexWithAlpha(toReview.length > 0 ? accent : "#ff9800", 0.32),
-              }}
-              className="flex-row items-center gap-3 rounded-[22px] border p-3.5"
-            >
-              <Bubble
-                icon={toReview.length > 0 ? "sparkles-outline" : "file-tray-outline"}
-                color={toReview.length > 0 ? accent : "#ff9800"}
-                size={40}
-              />
-              <View className="min-w-0 flex-1">
-                <Text className="text-[11px] font-bold uppercase tracking-[0.7px] text-accent">
-                  Siguiente acción sugerida
-                </Text>
-                <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
-                  {toReview.length > 0
-                    ? `Revisar «${toReview[0].title}»`
-                    : `Entregar «${asks[0].title}»`}
-                </Text>
-                <Text className="text-[11.5px] text-muted" numberOfLines={1}>
-                  {toReview.length > 0
-                    ? `${toReview.length} ${toReview.length === 1 ? "publicación lista" : "publicaciones listas"} para tu visto bueno`
-                    : `${asks.length} ${asks.length === 1 ? "petición pendiente" : "peticiones pendientes"} del equipo`}
-                </Text>
-              </View>
-              <PortalIcon name="chevron-right" size={14} color={muted} />
-            </ScalePressable>
+          {!studio &&
+          ((can("content.view") && can("content.approve") && toReview.length > 0) ||
+            (can("tasks.view") && (can("tasks.submit") || can("send")) && asks.length > 0)) ? (
+            (() => {
+              const reviewFirst = can("content.view") && can("content.approve") && toReview.length > 0;
+              return (
+                <ScalePressable
+                  onPress={() =>
+                    reviewFirst
+                      ? openOverlay({ type: "pieza", id: toReview[0].id })
+                      : openOverlay({ type: "enviar", taskId: asks[0].id })
+                  }
+                  scaleTo={0.98}
+                  style={{
+                    backgroundColor: hexWithAlpha(reviewFirst ? accent : "#ff9800", 0.12),
+                    borderColor: hexWithAlpha(reviewFirst ? accent : "#ff9800", 0.32),
+                  }}
+                  className="flex-row items-center gap-3 rounded-[22px] border p-3.5"
+                >
+                  <Bubble
+                    icon={reviewFirst ? "sparkles-outline" : "file-tray-outline"}
+                    color={reviewFirst ? accent : "#ff9800"}
+                    size={40}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[11px] font-bold uppercase tracking-[0.7px] text-accent">
+                      Siguiente acción sugerida
+                    </Text>
+                    <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+                      {reviewFirst
+                        ? `Revisar «${toReview[0].title}»`
+                        : `Entregar «${asks[0].title}»`}
+                    </Text>
+                    <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+                      {reviewFirst
+                        ? `${toReview.length} ${toReview.length === 1 ? "publicación lista" : "publicaciones listas"} para tu visto bueno`
+                        : `${asks.length} ${asks.length === 1 ? "petición pendiente" : "peticiones pendientes"} del equipo`}
+                    </Text>
+                  </View>
+                  <PortalIcon name="chevron-right" size={14} color={muted} />
+                </ScalePressable>
+              );
+            })()
           ) : null}
 
-          {!studio && pinned ? (
+          {!studio && can("timeline.view") && pinned ? (
             <ScalePressable
               onPress={() =>
                 openOverlay({ type: "hilo", target: "post", id: pinned.id, title: pinned.title })

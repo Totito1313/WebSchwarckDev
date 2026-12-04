@@ -33,7 +33,7 @@ import { useNegocio } from "@/lib/negocio-store";
 import type { NgData, NgPage } from "@/lib/negocio-types";
 import { hapticSuccess } from "@/lib/portal-store";
 
-import { LAYOUT, NgList, NgPills, NgRow } from "./NegocioKit";
+import { NgList, NgPills, NgRow } from "./NegocioKit";
 
 /** Elige plantilla y crea la página; devuelve la nueva por `onCreated`. */
 export function PageTemplateHoja({
@@ -230,7 +230,7 @@ export function PaginasSection({ data }: { data: NgData }): JSX.Element {
       <SearchBar value={q} onChangeText={setQ} placeholder="Buscar en títulos y contenido…" />
 
       {roots.length ? (
-        <Animated.View layout={LAYOUT} className="gap-2">
+        <Animated.View className="gap-2">
           <Text className="px-1 text-[11px] font-bold uppercase tracking-[0.8px] text-muted">
             {q.trim() ? `Resultados · ${roots.length}` : `Páginas · ${roots.length}`}
           </Text>

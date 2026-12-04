@@ -91,7 +91,7 @@ import { useNegocio } from "@/lib/negocio-store";
 import type { NgBrand, NgData, NgLead, NgLeadStage } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
-import { LAYOUT, NgAmount, NgBlockTitle, NgList, NgPills, NgRow, useNgUi } from "./NegocioKit";
+import { NgAmount, NgBlockTitle, NgList, NgPills, NgRow, useNgUi } from "./NegocioKit";
 
 const LATE = "#ff3b30";
 const TODAY = "#ff9800";
@@ -112,7 +112,7 @@ function LeadAvatar({ lead, size = 40 }: { lead: NgLead; size?: number }): JSX.E
   );
 }
 
-function BrandMark({ brand, size = 18 }: { brand: NgBrand; size?: number }): JSX.Element {
+export function BrandMark({ brand, size = 18 }: { brand: NgBrand; size?: number }): JSX.Element {
   const c = brandColor(brand);
   return (
     <View
@@ -211,7 +211,7 @@ function LeadCard({ lead, data, today }: { lead: NgLead; data: NgData; today: st
   const advance = nextStage(lead);
   const late = followTone(lead, today) === "late";
   return (
-    <Animated.View layout={LAYOUT}>
+    <Animated.View>
       <ScalePressable
         onPress={() => {
           void hapticTap();
@@ -552,7 +552,7 @@ function Funnel({
         const shown = closed ? items.slice(0, 5) : items;
         const { sum } = sumLeadValues(items, base);
         return (
-          <Animated.View key={stage} layout={LAYOUT} className="gap-2">
+          <Animated.View key={stage} className="gap-2">
             <View className="flex-row items-center gap-2 px-1">
               <View style={{ backgroundColor: meta.color }} className="h-2 w-2 rounded-full" />
               <Text className="text-[11px] font-bold uppercase tracking-[0.8px] text-muted">
@@ -706,6 +706,7 @@ function LeadList({
 }
 
 function Analysis({ data, list, period }: { data: NgData; list: NgLead[]; period: NgPeriod }): JSX.Element {
+  const ui = useNgUi();
   const base = data.settings.currency || "USD";
   const a = useMemo(() => leadAnalysis(data, list, period, base), [data, list, period, base]);
   return (
@@ -754,12 +755,26 @@ function Analysis({ data, list, period }: { data: NgData; list: NgLead[]; period
                 description={`${c.leads} lead${c.leads === 1 ? "" : "s"} · ${c.won} ganado${c.won === 1 ? "" : "s"}`}
                 right={c.cpl != null ? ngMoney(c.cpl, c.currency) : "—"}
                 rightSub={`por lead · ${ngMoneyShort(c.wonValue, base)} ganado`}
+                onPress={() => ui.open({ kind: "campaign", id: c.id })}
               />
             ))}
           </NgList>
         ) : (
           <Widget>
-            <Text className="text-[12.5px] text-muted">Crea campañas en el panel web y asígnalas a tus leads.</Text>
+            <EmptyCard
+              icon="rocket"
+              title="Sin campañas todavía"
+              description="Crea una campaña desde aquí y asígnala a tus publicaciones y leads para medir el retorno."
+              action={
+                <PillButton
+                  label="Nueva campaña"
+                  icon="plus"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => ui.open({ kind: "campaign" })}
+                />
+              }
+            />
           </Widget>
         )}
       </View>
@@ -792,11 +807,15 @@ export function LeadHoja({
   stage,
   source,
   brandId,
+  campaignId,
+  postId,
 }: {
   id?: string | null;
   stage?: string;
   source?: string;
   brandId?: string;
+  campaignId?: string;
+  postId?: string;
 }): JSX.Element {
   const { data, put, remove } = useNegocio();
   const ui = useNgUi();
@@ -814,6 +833,8 @@ export function LeadHoja({
       stage: st,
       ...(source ? { source } : null),
       ...(brandId ? { brandId } : null),
+      ...(campaignId ? { campaignId } : null),
+      ...(postId ? { postId } : null),
     });
   });
   const [dirty, setDirty] = useState(false);
@@ -1372,7 +1393,7 @@ export function LeadHoja({
             const info: { label: string; icon: PortalIconName } =
               a.type === "stage" ? { label: "Etapa", icon: "funnel" } : LEAD_ACTIVITIES[a.type] || LEAD_ACTIVITIES.note;
             return (
-              <Animated.View key={a.id} layout={LAYOUT} className="flex-row items-start gap-2.5">
+              <Animated.View key={a.id} className="flex-row items-start gap-2.5">
                 <View
                   style={{ backgroundColor: hexWithAlpha(a.type === "stage" ? accent : muted, 0.14) }}
                   className="mt-0.5 h-7 w-7 items-center justify-center rounded-full"

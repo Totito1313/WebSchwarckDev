@@ -1,6 +1,6 @@
 import { Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -240,39 +240,48 @@ export function SlideButton({
     return () => clearTimeout(t);
   }, [done, autoReset, autoResetDelay]);
 
-  const finish = () => {
+  const finish = useCallback(() => {
     setDone(true);
     void hapticSuccess();
     onComplete?.();
-  };
-  const tick = () => void hapticTap();
+  }, [onComplete]);
+  const tick = useCallback(() => void hapticTap(), []);
 
-  const pan = Gesture.Pan()
-    .enabled(!isDisabled && !done && !isLoading)
-    .activeOffsetX([-6, 6])
-    .onBegin(() => {
-      runOnJS(tick)();
-    })
-    .onUpdate((e) => {
-      const max = Math.max(1, track.value - thumb - PAD * 2);
-      x.set(Math.max(0, Math.min(max, e.translationX)));
-    })
-    .onEnd(() => {
-      const max = Math.max(1, track.value - thumb - PAD * 2);
-      if (x.value / max >= completionThreshold) {
-        x.set(
-          withTiming(max, TIMING_FAST, (finished) => {
-            if (finished) runOnJS(finish)();
-          })
-        );
-      } else {
-        x.set(withTiming(0, TIMING_SMOOTH));
-      }
-    });
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!isDisabled && !done && !isLoading)
+        .activeOffsetX([-6, 6])
+        .onBegin(() => {
+          runOnJS(tick)();
+        })
+        .onUpdate((e) => {
+          const max = Math.max(1, track.value - thumb - PAD * 2);
+          x.set(Math.max(0, Math.min(max, e.translationX)));
+        })
+        .onEnd(() => {
+          const max = Math.max(1, track.value - thumb - PAD * 2);
+          if (x.value / max >= completionThreshold) {
+            x.set(
+              withTiming(max, TIMING_FAST, (finished) => {
+                if (finished) runOnJS(finish)();
+              }),
+            );
+          } else {
+            x.set(withTiming(0, TIMING_SMOOTH));
+          }
+        }),
+    [isDisabled, done, isLoading, completionThreshold, thumb, track, x, tick, finish],
+  );
 
   const thumbStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  // El relleno nace justo detrás del pulgar y crece con él (una píldora que se alarga).
-  const fillStyle = useAnimatedStyle(() => ({ width: x.value + thumb }));
+  // Relleno 100% en GPU (translateX sobre pista recortada) en vez de animar layout `width`.
+  const fillStyle = useAnimatedStyle(() => {
+    const innerW = Math.max(thumb, track.value - PAD * 2);
+    return {
+      transform: [{ translateX: x.value + thumb - innerW }],
+    };
+  });
   const underlayStyle = useAnimatedStyle(() => {
     const max = Math.max(1, track.value - thumb - PAD * 2);
     return { opacity: interpolate(x.value / max, [0, 0.6], [1, 0], "clamp") };
@@ -311,18 +320,19 @@ export function SlideButton({
         </Text>
       </Animated.View>
 
-      {/* Relleno de progreso desde la izquierda */}
-      <Animated.View
+      {/* Relleno de progreso desde la izquierda (recortado en pista, sin relayout de width) */}
+      <View
         pointerEvents="none"
-        style={[
-          fillStyle,
-          { backgroundColor: c.solid, position: "absolute", left: PAD, top: PAD, bottom: PAD },
-        ]}
+        style={{ position: "absolute", left: PAD, right: PAD, top: PAD, bottom: PAD }}
         className="overflow-hidden rounded-full"
       >
         <Animated.View
+          style={[fillStyle, { backgroundColor: c.solid, width: "100%", height: "100%" }]}
+          className="rounded-full"
+        />
+        <Animated.View
           style={overlayLabelStyle}
-          className="h-full flex-row items-center justify-center gap-2 pr-12"
+          className="absolute inset-0 flex-row items-center justify-center gap-2 pr-12"
         >
           <Text
             numberOfLines={1}
@@ -332,7 +342,7 @@ export function SlideButton({
             {completedLabel || label}
           </Text>
         </Animated.View>
-      </Animated.View>
+      </View>
 
       <GestureDetector gesture={pan}>
         <Animated.View

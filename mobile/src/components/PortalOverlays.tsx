@@ -2,8 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
-import type { JSX } from "react";
-import { useEffect, useMemo, useState } from "react";
+import type { JSX, MutableRefObject } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Image, Linking, Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
@@ -78,13 +78,62 @@ import { pickPhoto } from "@/lib/negocio-media";
 import type { PickedPhoto } from "@/lib/negocio-media";
 import { ChoicePopover } from "@/components/PortalFlow";
 import { ngUid } from "@/lib/negocio-calc";
-import { usePortal } from "@/lib/portal-store";
+import { targetRatingMonth } from "@/lib/portal-perms";
+import { usePortal, usePortalOverlay } from "@/lib/portal-store";
 import { useToast } from "@/components/PortalToast";
+
+/** Lo que se escribe solo cuando el mensaje es una foto o una mención (la web lee este texto). */
+function autoBody(photos: number, refs: ChatRef[]): string {
+  if (photos) return photos > 1 ? "Fotos adjuntas" : "Foto adjunta";
+  if (refs.length) return `Sobre ${refs.map((r) => `«${r.title}»`).join(", ")}`;
+  return "";
+}
+
+const REF_META: Record<ChatRef["target"], { icon: IoniconName; color: string; label: string }> = {
+  content: { icon: "sparkles", color: "#00b8d4", label: "Pieza" },
+  task: { icon: "tray", color: "#ff9800", label: "Petición" },
+  post: { icon: "megaphone", color: "#9c27b0", label: "Anuncio" },
+  meeting: { icon: "video", color: "#7c4dff", label: "Reunión" },
+};
+
+function ChatPhotoViewerHoja({
+  uri,
+  onClose,
+}: {
+  uri: string | null;
+  onClose: () => void;
+}): JSX.Element {
+  return (
+    <HojaPresence presenceKey={uri ? "viewer" : null}>
+      {uri ? (
+        <Hoja
+          open
+          onClose={onClose}
+          eyebrow="Chat"
+          title="Foto"
+          footer={
+            <PillButton
+              label="Compartir"
+              icon="arrow-shape-turn-up-right"
+              variant="secondary"
+              onPress={() => void Share.share({ url: uri, message: uri })}
+            />
+          }
+        >
+          <View className="overflow-hidden rounded-2xl bg-default">
+            <Image source={{ uri }} resizeMode="contain" style={{ width: "100%", height: 420 }} />
+          </View>
+        </Hoja>
+      ) : null}
+    </HojaPresence>
+  );
+}
 
 function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const {
     data,
     studio,
+    can,
     closeOverlay,
     openOverlay,
     verdictContent,
@@ -101,6 +150,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
   const [comment, setComment] = useState("");
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [viewer, setViewer] = useState<string | null>(null);
 
   const item = (data?.content ?? []).find((c) => c.id === id);
   const comments = useMemo(
@@ -135,7 +185,13 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
     : current.channel
       ? [current.channel]
       : [];
-  const canDecide = !studio && (current.status === "review" || !current.client_verdict || changing);
+  const canApprove = can("content.approve");
+  const canReject = can("content.reject");
+  const canComment = can("comment");
+  const canDecide =
+    !studio &&
+    (canApprove || canReject) &&
+    (current.status === "review" || !current.client_verdict || changing);
   const prod = (current.production || {}) as {
     headline?: string;
     design_notes?: string;
@@ -188,7 +244,25 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
     }
   }
 
+  const openChatRef = (r: ChatRef) => {
+    if (r.target === "content") openOverlay({ type: "pieza", id: r.id });
+    else if (r.target === "task") {
+      const task = data?.tasks.find((t) => t.id === r.id) || null;
+      if (studio) openOverlay({ type: "crear", kind: "task", task });
+      else if (can("tasks.submit") || can("send")) openOverlay({ type: "enviar", taskId: r.id });
+      else openOverlay({ type: "chat", target: "task", targetId: r.id });
+    } else if (r.target === "meeting") {
+      const m = data?.meetings.find((x) => x.id === r.id);
+      openOverlay(
+        studio && m?.status === "requested" ? { type: "confirmar-reunion", id: r.id } : { type: "reuniones" },
+      );
+    } else {
+      openOverlay({ type: "chat", target: "post", targetId: r.id });
+    }
+  };
+
   return (
+    <>
     <Hoja
       open
       onClose={closeOverlay}
@@ -468,7 +542,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         </FormCard>
       ) : null}
 
-      {!studio ? (
+      {!studio && (canApprove || canReject || item.client_verdict) ? (
         <ApprovalCard
           media={
             <Bubble
@@ -506,17 +580,17 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
           rejectLabel="Descartar"
           isBusy={busy}
           onApprove={
-            canDecide && (!item.client_verdict || changing)
+            canDecide && canApprove && (!item.client_verdict || changing)
               ? () => void decide("approved")
               : undefined
           }
           onReject={
-            canDecide && (!item.client_verdict || changing)
+            canDecide && canReject && (!item.client_verdict || changing)
               ? () => void decide("rejected")
               : undefined
           }
           middle={
-            canDecide && (!item.client_verdict || changing)
+            canDecide && canApprove && (!item.client_verdict || changing)
               ? { label: "Pedir cambios", onPress: () => void decide("changes") }
               : undefined
           }
@@ -527,7 +601,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               onChangeText={setNote}
               placeholder="Comentario opcional si pides ajustes…"
             />
-          ) : item.client_verdict && !changing ? (
+          ) : item.client_verdict && !changing && (canApprove || canReject) ? (
             <View className="flex-row items-center justify-between">
               <Text className="text-[12px] text-muted">¿Quieres actualizar tu decisión?</Text>
               <PillButton
@@ -537,7 +611,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
                 onPress={() => setChanging(true)}
               />
             </View>
-          ) : (
+          ) : item.client_verdict ? null : (
             <Text className="text-[12px] text-muted">
               El estudio está preparando esta pieza.
             </Text>
@@ -546,53 +620,86 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
       ) : null}
 
       <View className="gap-2.5 pt-1">
-        <Text className="text-[13px] font-semibold text-foreground">
-          Conversación ({comments.length})
-        </Text>
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="text-[13px] font-semibold text-foreground">
+            Conversación ({comments.length})
+          </Text>
+          <ScalePressable
+            onPress={() => openOverlay({ type: "chat", target: "content", targetId: id })}
+            scaleTo={0.96}
+            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+          >
+            <PortalIcon name="comments" size={12} color={accent} />
+            <Text className="text-[11.5px] font-semibold text-accent">Abrir en Chat</Text>
+          </ScalePressable>
+        </View>
         {comments.length === 0 ? (
           <Text className="text-[12px] text-muted">Todavía no hay comentarios en esta pieza.</Text>
         ) : (
           <ChatThread>
             {comments.map((c) => {
               const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+              const photos = (c.attachments ?? []).map((a, i) => ({
+                key: `${c.id}-${i}`,
+                uri: a.uri || null,
+                path: a.path || null,
+                width: a.width,
+                height: a.height,
+              }));
+              const cRefs = c.refs ?? [];
+              const shownText =
+                c.body === autoBody(photos.length, photos.length ? [] : cRefs) ? "" : c.body;
               return (
                 <ChatMessage
                   key={c.id}
                   mine={mine}
                   author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
                   time={formatAgo(c.created_at)}
-                  text={c.body}
+                  text={shownText}
                   accentColor={accent}
+                  images={photos}
+                  refs={cRefs.map((r) => ({
+                    key: `${r.target}:${r.id}`,
+                    label: r.title,
+                    icon: REF_META[r.target]?.icon || "link",
+                    color: REF_META[r.target]?.color || accent,
+                    onPress: () => openChatRef(r),
+                  }))}
+                  onImagePress={setViewer}
                 />
               );
             })}
           </ChatThread>
         )}
 
-        <View className="flex-row items-center gap-2 pt-1">
-          <View className="flex-1">
-            <FieldBox
-              value={comment}
-              onChangeText={setComment}
-              placeholder="Escribe un comentario…"
-              returnKeyType="send"
-              onSubmitEditing={() => void sendComment()}
+        {canComment ? (
+          <View className="flex-row items-center gap-2 pt-1">
+            <View className="flex-1">
+              <FieldBox
+                value={comment}
+                onChangeText={setComment}
+                placeholder="Escribe un comentario…"
+                returnKeyType="send"
+                onSubmitEditing={() => void sendComment()}
+              />
+            </View>
+            <PillButton
+              icon="paper-plane"
+              variant="primary"
+              disabled={busy || !comment.trim()}
+              onPress={() => void sendComment()}
             />
           </View>
-          <PillButton
-            icon="paper-plane"
-            variant="primary"
-            disabled={busy || !comment.trim()}
-            onPress={() => void sendComment()}
-          />
-        </View>
+        ) : null}
       </View>
     </Hoja>
+    <ChatPhotoViewerHoja uri={viewer} onClose={() => setViewer(null)} />
+    </>
   );
 }
 
 function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.Element {
-  const { data, studio, closeOverlay, openOverlay, submitDelivery } = usePortal();
+  const { data, studio, can, closeOverlay, openOverlay, submitDelivery } = usePortal();
   const { toast } = useToast();
 
   const pending = useMemo(
@@ -609,8 +716,13 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const muted = useThemeColor("muted");
+  const canSubmitHere = studio || (taskId ? can("tasks.submit") || can("send") : can("send"));
 
   async function handleSend(): Promise<void> {
+    if (!canSubmitHere) {
+      toast.show({ label: "Tu rol no tiene permiso para realizar envíos.", variant: "warning" });
+      return;
+    }
     if (kind === "message" && !body.trim()) {
       toast.show({ label: "Escribe un mensaje primero.", variant: "warning" });
       return;
@@ -663,12 +775,13 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
             label={busy ? "Enviando…" : task ? "Entregar" : "Enviar"}
             icon="paper-plane-outline"
             isLoading={busy}
+            disabled={!canSubmitHere}
             onPress={() => void handleSend()}
           />
         </>
       }
     >
-      {!task && !studio ? (
+      {!task && !studio && can("meetings.request") ? (
         <Pressable
           onPress={() => openOverlay({ type: "reuniones" })}
           className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5 active:opacity-80"
@@ -781,7 +894,7 @@ function MarkedText({
 
 function BuscarHoja(): JSX.Element {
   const router = useRouter();
-  const { data, studio, closeOverlay, openOverlay, openResourceUrl } = usePortal();
+  const { data, studio, can, closeOverlay, openOverlay, openResourceUrl } = usePortal();
   const [q, setQ] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState<string>("todos");
@@ -818,7 +931,8 @@ function BuscarHoja(): JSX.Element {
     void AsyncStorage.removeItem(RECENT_SEARCH_KEY).catch(() => {});
   }
 
-  const words = useMemo(() => foldText(q.trim()).split(/\s+/).filter(Boolean), [q]);
+  const deferredQ = useDeferredValue(q);
+  const words = useMemo(() => foldText(deferredQ.trim()).split(/\s+/).filter(Boolean), [deferredQ]);
 
   const hits = useMemo(() => {
     if (!words.length || !data) return [];
@@ -837,169 +951,188 @@ function BuscarHoja(): JSX.Element {
       return words.every((w) => f.includes(w));
     };
 
-    for (const c of data.content) {
-      const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
-      if (
-        match(
-          `${c.title} ${c.caption || ""} ${c.hashtags || ""} ${c.pillar || ""} ${c.format || ""} ${c.campaign || ""} ${chs.map((k) => CHANNEL_META[k]?.label || k).join(" ")}`,
-        )
-      ) {
-        out.push({
-          id: `c-${c.id}`,
-          group: "Publicaciones",
-          title: c.title,
-          sub: [CONTENT_STATUS_META[c.status]?.label || c.status, c.format, formatShortDate(c.date)]
-            .filter(Boolean)
-            .join(" · "),
-          icon: "sparkles-outline",
-          color: CHANNEL_META[chs[0] || ""]?.color || "#00b8d4",
-          at: c.date || "",
-          onPress: () => {
-            rememberSearch(q);
-            openOverlay({ type: "pieza", id: c.id });
-          },
-        });
+    if (can("content.view")) {
+      for (const c of data.content) {
+        const chs = c.channels?.length ? c.channels : c.channel ? [c.channel] : [];
+        if (
+          match(
+            `${c.title} ${c.caption || ""} ${c.hashtags || ""} ${c.pillar || ""} ${c.format || ""} ${c.campaign || ""} ${chs.map((k) => CHANNEL_META[k]?.label || k).join(" ")}`,
+          )
+        ) {
+          out.push({
+            id: `c-${c.id}`,
+            group: "Publicaciones",
+            title: c.title,
+            sub: [CONTENT_STATUS_META[c.status]?.label || c.status, c.format, formatShortDate(c.date)]
+              .filter(Boolean)
+              .join(" · "),
+            icon: "sparkles-outline",
+            color: CHANNEL_META[chs[0] || ""]?.color || "#00b8d4",
+            at: c.date || "",
+            onPress: () => {
+              rememberSearch(q);
+              openOverlay({ type: "pieza", id: c.id });
+            },
+          });
+        }
       }
     }
 
-    for (const w of data.work) {
-      if (match(`${w.title} ${w.category || ""} ${w.description || ""}`)) {
-        out.push({
-          id: `w-${w.id}`,
-          group: "Trabajo",
-          title: w.title,
-          sub: [formatShortDate(w.day), w.category, w.minutes ? formatMinutes(w.minutes) : null]
-            .filter(Boolean)
-            .join(" · "),
-          icon: "checkmark-done-outline",
-          color: "#34c759",
-          at: w.day || "",
-          onPress: () => {
-            rememberSearch(q);
-            if (studio) {
-              openOverlay({ type: "crear", kind: "work", work: w });
-            } else {
-              closeOverlay();
-              router.navigate("/agenda");
-            }
-          },
-        });
+    if (can("report.view")) {
+      for (const w of data.work) {
+        if (match(`${w.title} ${w.category || ""} ${w.description || ""}`)) {
+          out.push({
+            id: `w-${w.id}`,
+            group: "Trabajo",
+            title: w.title,
+            sub: [formatShortDate(w.day), w.category, w.minutes ? formatMinutes(w.minutes) : null]
+              .filter(Boolean)
+              .join(" · "),
+            icon: "checkmark-done-outline",
+            color: "#34c759",
+            at: w.day || "",
+            onPress: () => {
+              rememberSearch(q);
+              if (studio) {
+                openOverlay({ type: "crear", kind: "work", work: w });
+              } else {
+                closeOverlay();
+                router.navigate("/agenda");
+              }
+            },
+          });
+        }
       }
     }
 
-    for (const p of data.posts) {
-      const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
-      if (match(`${p.title} ${p.body || ""} ${p.author || ""} ${meta.label}`)) {
-        out.push({
-          id: `p-${p.id}`,
-          group: "Anuncios y avances",
-          title: p.title,
-          sub: `${meta.label} · ${formatShortDate(p.occurred_at)}`,
-          icon:
-            p.kind === "delivery"
-              ? "gift-outline"
-              : p.kind === "milestone"
-                ? "trophy-outline"
-                : "megaphone-outline",
-          color: meta.color,
-          at: p.occurred_at || "",
-          onPress: () => {
-            rememberSearch(q);
-            openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title });
-          },
-        });
+    if (can("timeline.view")) {
+      for (const p of data.posts) {
+        const meta = POST_KIND_META[p.kind || "announcement"] || POST_KIND_META.announcement;
+        if (match(`${p.title} ${p.body || ""} ${p.author || ""} ${meta.label}`)) {
+          out.push({
+            id: `p-${p.id}`,
+            group: "Anuncios y avances",
+            title: p.title,
+            sub: `${meta.label} · ${formatShortDate(p.occurred_at)}`,
+            icon:
+              p.kind === "delivery"
+                ? "gift-outline"
+                : p.kind === "milestone"
+                  ? "trophy-outline"
+                  : "megaphone-outline",
+            color: meta.color,
+            at: p.occurred_at || "",
+            onPress: () => {
+              rememberSearch(q);
+              openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title });
+            },
+          });
+        }
       }
     }
 
-    for (const t of data.tasks) {
-      if (match(`${t.title} ${t.description || ""} ${t.client_note || ""}`)) {
-        out.push({
-          id: `t-${t.id}`,
-          group: "Peticiones",
-          title: t.title,
-          sub:
-            t.status === "done"
-              ? "Revisada"
-              : t.status === "submitted"
-                ? "En revisión"
-                : t.due_date
-                  ? `Por hacer · ${formatShortDate(t.due_date)}`
-                  : "Por hacer",
-          icon: "file-tray-outline",
-          color: "#ff9800",
-          at: t.due_date || t.created_at || "",
-          onPress: () => {
-            rememberSearch(q);
-            if (studio) {
-              openOverlay({ type: "crear", kind: "task", task: t });
-            } else if (t.status === "pending") {
-              openOverlay({ type: "enviar", taskId: t.id });
-            } else {
-              openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title });
-            }
-          },
-        });
+    if (can("tasks.view")) {
+      for (const t of data.tasks) {
+        if (match(`${t.title} ${t.description || ""} ${t.client_note || ""}`)) {
+          out.push({
+            id: `t-${t.id}`,
+            group: "Peticiones",
+            title: t.title,
+            sub:
+              t.status === "done"
+                ? "Revisada"
+                : t.status === "submitted"
+                  ? "En revisión"
+                  : t.due_date
+                    ? `Por hacer · ${formatShortDate(t.due_date)}`
+                    : "Por hacer",
+            icon: "file-tray-outline",
+            color: "#ff9800",
+            at: t.due_date || t.created_at || "",
+            onPress: () => {
+              rememberSearch(q);
+              if (studio) {
+                openOverlay({ type: "crear", kind: "task", task: t });
+              } else if (t.status === "pending" && (can("tasks.submit") || can("send"))) {
+                openOverlay({ type: "enviar", taskId: t.id });
+              } else {
+                openOverlay({ type: "chat", target: "task", targetId: t.id });
+              }
+            },
+          });
+        }
       }
     }
 
-    for (const r of data.resources) {
-      if (match(`${r.title} ${r.description || ""} ${r.category || ""} ${r.url || ""}`)) {
-        out.push({
-          id: `r-${r.id}`,
-          group: "Recursos",
-          title: r.title,
-          sub: [RESOURCE_KIND_META[r.kind || "link"]?.label, r.category].filter(Boolean).join(" · "),
-          icon: "folder-outline",
-          color: RESOURCE_KIND_META[r.kind || "link"]?.color || "#387aff",
-          at: r.created_at || "",
-          onPress: () => {
-            rememberSearch(q);
-            if (r.url || r.storage_path) {
-              void openResourceUrl(r.url, r.storage_path);
-            } else {
-              closeOverlay();
-              router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
-            }
-          },
-        });
+    if (can("resources.view")) {
+      for (const r of data.resources) {
+        if (match(`${r.title} ${r.description || ""} ${r.category || ""} ${r.url || ""}`)) {
+          out.push({
+            id: `r-${r.id}`,
+            group: "Recursos",
+            title: r.title,
+            sub: [RESOURCE_KIND_META[r.kind || "link"]?.label, r.category].filter(Boolean).join(" · "),
+            icon: "folder-outline",
+            color: RESOURCE_KIND_META[r.kind || "link"]?.color || "#387aff",
+            at: r.created_at || "",
+            onPress: () => {
+              rememberSearch(q);
+              if (r.url || r.storage_path) {
+                void openResourceUrl(r.url, r.storage_path);
+              } else {
+                closeOverlay();
+                router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
+              }
+            },
+          });
+        }
       }
     }
 
-    for (const d of data.documents) {
-      if (match(`${d.title || ""} ${d.number || ""} ${DOC_TYPE_META[d.type]?.label || ""}`)) {
-        out.push({
-          id: `d-${d.id}`,
-          group: "Documentos",
-          title: d.title || d.number || "Documento",
-          sub: `${DOC_TYPE_META[d.type]?.label || d.type} · ${formatMoney(d.total, d.currency || "USD")}`,
-          icon: "document-text-outline",
-          color: DOC_TYPE_META[d.type]?.color || "#387aff",
-          at: d.issue_date || "",
-          onPress: () => {
-            rememberSearch(q);
-            openOverlay({ type: "documento", id: d.id });
-          },
-        });
+    if (can("docs.view")) {
+      for (const d of data.documents) {
+        if (match(`${d.title || ""} ${d.number || ""} ${DOC_TYPE_META[d.type]?.label || ""}`)) {
+          out.push({
+            id: `d-${d.id}`,
+            group: "Documentos",
+            title: d.title || d.number || "Documento",
+            sub: `${DOC_TYPE_META[d.type]?.label || d.type} · ${formatMoney(d.total, d.currency || "USD")}`,
+            icon: "document-text-outline",
+            color: DOC_TYPE_META[d.type]?.color || "#387aff",
+            at: d.issue_date || "",
+            onPress: () => {
+              rememberSearch(q);
+              openOverlay({ type: "documento", id: d.id });
+            },
+          });
+        }
       }
     }
 
-    for (const l of data.leads) {
-      if (match(`${l.name} ${l.contact || ""} ${l.campaign || ""} ${l.source || ""} ${l.notes || ""}`)) {
-        out.push({
-          id: `l-${l.id}`,
-          group: "Leads",
-          title: l.name,
-          sub: [LEAD_STAGE_META[l.stage]?.label || l.stage, l.campaign, l.value ? formatMoney(l.value) : null]
-            .filter(Boolean)
-            .join(" · "),
-          icon: "people-outline",
-          color: "#9c27b0",
-          at: l.date || "",
-          onPress: () => {
-            rememberSearch(q);
-            openOverlay({ type: "crear", kind: "lead", lead: l });
-          },
-        });
+    if (can("leads.view")) {
+      for (const l of data.leads) {
+        if (match(`${l.name} ${l.contact || ""} ${l.campaign || ""} ${l.source || ""} ${l.notes || ""}`)) {
+          out.push({
+            id: `l-${l.id}`,
+            group: "Leads",
+            title: l.name,
+            sub: [LEAD_STAGE_META[l.stage]?.label || l.stage, l.campaign, l.value ? formatMoney(l.value) : null]
+              .filter(Boolean)
+              .join(" · "),
+            icon: "people-outline",
+            color: "#9c27b0",
+            at: l.date || "",
+            onPress: () => {
+              rememberSearch(q);
+              if (can("leads.edit")) {
+                openOverlay({ type: "crear", kind: "lead", lead: l });
+              } else {
+                closeOverlay();
+                router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href);
+              }
+            },
+          });
+        }
       }
     }
 
@@ -1026,7 +1159,7 @@ function BuscarHoja(): JSX.Element {
           at: m.starts_at || m.created_at || "",
           onPress: () => {
             rememberSearch(q);
-            if (m.status === "requested") {
+            if (studio && m.status === "requested") {
               openOverlay({ type: "confirmar-reunion", id: m.id });
             } else {
               openOverlay({ type: "reuniones" });
@@ -1047,7 +1180,9 @@ function BuscarHoja(): JSX.Element {
                 ? data.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
                 : cm.target === "task"
                   ? data.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
-                  : "Hilo";
+                  : cm.target === "meeting"
+                    ? data.meetings.find((x) => x.id === cm.target_id)?.topic || "Reunión"
+                    : "Hilo";
         out.push({
           id: `cm-${cm.id}`,
           group: "Conversaciones",
@@ -1058,20 +1193,14 @@ function BuscarHoja(): JSX.Element {
           at: cm.created_at || "",
           onPress: () => {
             rememberSearch(q);
-            if (cm.target === "portal") {
-              openOverlay({ type: "chat" });
-            } else if (cm.target === "content") {
-              openOverlay({ type: "pieza", id: cm.target_id });
-            } else {
-              openOverlay({ type: "hilo", target: cm.target, id: cm.target_id, title: targetTitle });
-            }
+            openOverlay({ type: "chat", target: cm.target, targetId: cm.target_id });
           },
         });
       }
     }
 
     return out.sort((a, b) => b.at.localeCompare(a.at));
-  }, [words, q, data, studio, accent, openOverlay, closeOverlay, openResourceUrl, router]);
+  }, [words, q, data, studio, can, accent, openOverlay, closeOverlay, openResourceUrl, router]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof hits>();
@@ -1140,21 +1269,25 @@ function BuscarHoja(): JSX.Element {
                 {
                   label: "Reuniones",
                   icon: "videocam-outline" as IoniconName,
+                  show: true,
                   onPress: () => openOverlay({ type: "reuniones" }),
                 },
                 {
                   label: "Informe del mes",
                   icon: "stats-chart-outline" as IoniconName,
+                  show: can("metrics.view"),
                   onPress: () => openOverlay({ type: "informe" }),
                 },
                 {
                   label: "Proyecto",
                   icon: "cube-outline" as IoniconName,
+                  show: can("project.view"),
                   onPress: () => openOverlay({ type: "proyecto" }),
                 },
                 {
                   label: "Calendario",
                   icon: "calendar-outline" as IoniconName,
+                  show: can("content.view"),
                   onPress: () => {
                     closeOverlay();
                     router.navigate({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href);
@@ -1163,6 +1296,7 @@ function BuscarHoja(): JSX.Element {
                 {
                   label: "Peticiones",
                   icon: "file-tray-outline" as IoniconName,
+                  show: can("tasks.view"),
                   onPress: () => {
                     closeOverlay();
                     router.navigate({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href);
@@ -1171,12 +1305,15 @@ function BuscarHoja(): JSX.Element {
                 {
                   label: "Recursos",
                   icon: "folder-outline" as IoniconName,
+                  show: can("resources.view") || can("docs.view"),
                   onPress: () => {
                     closeOverlay();
                     router.navigate({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href);
                   },
                 },
-              ].map((item) => (
+              ]
+                .filter((x) => x.show)
+                .map((item) => (
                 <ScalePressable
                   key={item.label}
                   onPress={item.onPress}
@@ -1273,13 +1410,16 @@ function BuscarHoja(): JSX.Element {
 }
 
 function NovedadesHoja(): JSX.Element {
-  const { data, closeOverlay, openOverlay, markPortalSeen } = usePortal();
+  const { data, can, closeOverlay, openOverlay, markPortalSeen } = usePortal();
   const { toast } = useToast();
 
-  const review = (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict);
-  const asks = (data?.tasks ?? []).filter((t) => t.status === "pending");
+  const review =
+    can("content.view") && can("content.approve")
+      ? (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict)
+      : [];
+  const asks = can("tasks.view") ? (data?.tasks ?? []).filter((t) => t.status === "pending") : [];
   const meetings = (data?.meetings ?? []).filter((m) => m.status === "confirmed").slice(0, 2);
-  const posts = (data?.posts ?? []).slice(0, 5);
+  const posts = can("timeline.view") ? (data?.posts ?? []).slice(0, 5) : [];
 
   return (
     <Hoja
@@ -1349,7 +1489,11 @@ function NovedadesHoja(): JSX.Element {
           {asks.map((t) => (
             <ScalePressable
               key={t.id}
-              onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
+              onPress={() =>
+                can("tasks.submit") || can("send")
+                  ? openOverlay({ type: "enviar", taskId: t.id })
+                  : openOverlay({ type: "chat", target: "task", targetId: t.id })
+              }
               scaleTo={0.98}
               className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary p-3"
             >
@@ -1360,7 +1504,11 @@ function NovedadesHoja(): JSX.Element {
                   {t.title}
                 </Text>
               </View>
-              <Tone label="Entregar" tone="warning" />
+              {can("tasks.submit") || can("send") ? (
+                <Tone label="Entregar" tone="warning" />
+              ) : (
+                <Tone label="Ver" tone="default" />
+              )}
             </ScalePressable>
           ))}
 
@@ -1577,25 +1725,26 @@ function RevisarHoja(): JSX.Element {
               </Text>
               {clientComments.map((cm) => {
                 const targetTitle =
-                  cm.target === "content"
-                    ? data?.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
-                    : cm.target === "post"
-                      ? data?.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
-                      : cm.target === "task"
-                        ? data?.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
-                        : "Conversación";
+                  cm.target === "portal"
+                    ? `Chat directo · ${data?.client.name || "Portal"}`
+                    : cm.target === "content"
+                      ? data?.content.find((x) => x.id === cm.target_id)?.title || "Publicación"
+                      : cm.target === "post"
+                        ? data?.posts.find((x) => x.id === cm.target_id)?.title || "Publicación"
+                        : cm.target === "task"
+                          ? data?.tasks.find((x) => x.id === cm.target_id)?.title || "Petición"
+                          : cm.target === "meeting"
+                            ? data?.meetings.find((x) => x.id === cm.target_id)?.topic || "Reunión"
+                            : "Conversación";
                 return (
                   <ScalePressable
                     key={cm.id}
                     onPress={() =>
-                      cm.target === "content"
-                        ? openOverlay({ type: "pieza", id: cm.target_id })
-                        : openOverlay({
-                            type: "hilo",
-                            target: cm.target,
-                            id: cm.target_id,
-                            title: targetTitle,
-                          })
+                      openOverlay({
+                        type: "chat",
+                        target: cm.target,
+                        targetId: cm.target_id,
+                      })
                     }
                     scaleTo={0.98}
                     className="flex-row items-start gap-3 rounded-2xl bg-surface-secondary p-3"
@@ -1630,19 +1779,38 @@ function HiloHoja({
   id: string;
   title: string;
 }): JSX.Element {
-  const { data, studio, closeOverlay, addComment } = usePortal();
+  const { data, studio, can, closeOverlay, openOverlay, addComment } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [viewer, setViewer] = useState<string | null>(null);
+  const canComment = can("comment");
 
   const comments = useMemo(
     () => (data?.comments ?? []).filter((c) => c.target === target && c.target_id === id),
     [data?.comments, target, id],
   );
 
+  const openChatRef = (r: ChatRef) => {
+    if (r.target === "content") openOverlay({ type: "pieza", id: r.id });
+    else if (r.target === "task") {
+      const task = data?.tasks.find((t) => t.id === r.id) || null;
+      if (studio) openOverlay({ type: "crear", kind: "task", task });
+      else if (can("tasks.submit") || can("send")) openOverlay({ type: "enviar", taskId: r.id });
+      else openOverlay({ type: "chat", target: "task", targetId: r.id });
+    } else if (r.target === "meeting") {
+      const m = data?.meetings.find((x) => x.id === r.id);
+      openOverlay(
+        studio && m?.status === "requested" ? { type: "confirmar-reunion", id: r.id } : { type: "reuniones" },
+      );
+    } else {
+      openOverlay({ type: "chat", target: "post", targetId: r.id });
+    }
+  };
+
   async function send(): Promise<void> {
-    if (!text.trim()) return;
+    if (!canComment || !text.trim()) return;
     setBusy(true);
     try {
       await addComment(target, id, text);
@@ -1655,55 +1823,89 @@ function HiloHoja({
   }
 
   return (
-    <Hoja
-      open
-      onClose={closeOverlay}
-      eyebrow="Conversación"
-      title={title}
-      subtitle={`${comments.length} ${comments.length === 1 ? "mensaje" : "mensajes"}`}
-      footer={
-        <View className="w-full flex-row items-center gap-2">
-          <View className="flex-1">
-            <FieldBox
-              value={text}
-              onChangeText={setText}
-              placeholder="Escribe tu mensaje…"
-              returnKeyType="send"
-              onSubmitEditing={() => void send()}
-            />
-          </View>
-          <PillButton
-            icon="send"
-            disabled={busy || !text.trim()}
-            onPress={() => void send()}
-          />
-        </View>
-      }
-    >
-      {comments.length === 0 ? (
-        <EmptyCard
-          icon="comments"
-          title="Empieza la conversación"
-          description="Lo que escribas aquí le llegará al equipo enseguida."
-        />
-      ) : (
-        <ChatThread>
-          {comments.map((c) => {
-            const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
-            return (
-              <ChatMessage
-                key={c.id}
-                mine={mine}
-                author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
-                time={formatAgo(c.created_at)}
-                text={c.body}
-                accentColor={accent}
+    <>
+      <Hoja
+        open
+        onClose={closeOverlay}
+        eyebrow="Conversación"
+        title={title}
+        subtitle={`${comments.length} ${comments.length === 1 ? "mensaje" : "mensajes"}`}
+        footer={
+          canComment ? (
+            <View className="w-full flex-row items-center gap-2">
+              <View className="flex-1">
+                <FieldBox
+                  value={text}
+                  onChangeText={setText}
+                  placeholder="Escribe tu mensaje…"
+                  returnKeyType="send"
+                  onSubmitEditing={() => void send()}
+                />
+              </View>
+              <PillButton
+                icon="send"
+                disabled={busy || !text.trim()}
+                onPress={() => void send()}
               />
-            );
-          })}
-        </ChatThread>
-      )}
-    </Hoja>
+            </View>
+          ) : undefined
+        }
+      >
+        <View className="flex-row items-center justify-end">
+          <ScalePressable
+            onPress={() => openOverlay({ type: "chat", target, targetId: id })}
+            scaleTo={0.96}
+            className="flex-row items-center gap-1 rounded-full bg-surface-secondary px-2.5 py-1"
+          >
+            <PortalIcon name="comments" size={12} color={accent} />
+            <Text className="text-[11.5px] font-semibold text-accent">Abrir en Chat completo</Text>
+          </ScalePressable>
+        </View>
+        {comments.length === 0 ? (
+          <EmptyCard
+            icon="comments"
+            title="Empieza la conversación"
+            description="Lo que escribas aquí le llegará al equipo enseguida."
+          />
+        ) : (
+          <ChatThread>
+            {comments.map((c) => {
+              const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
+              const photos = (c.attachments ?? []).map((a, i) => ({
+                key: `${c.id}-${i}`,
+                uri: a.uri || null,
+                path: a.path || null,
+                width: a.width,
+                height: a.height,
+              }));
+              const cRefs = c.refs ?? [];
+              const shownText =
+                c.body === autoBody(photos.length, photos.length ? [] : cRefs) ? "" : c.body;
+              return (
+                <ChatMessage
+                  key={c.id}
+                  mine={mine}
+                  author={mine ? "Tú" : c.author || (c.from_studio ? "Schwarck" : "Cliente")}
+                  time={formatAgo(c.created_at)}
+                  text={shownText}
+                  accentColor={accent}
+                  images={photos}
+                  refs={cRefs.map((r) => ({
+                    key: `${r.target}:${r.id}`,
+                    label: r.title,
+                    icon: REF_META[r.target]?.icon || "link",
+                    color: REF_META[r.target]?.color || accent,
+                    onPress: () => openChatRef(r),
+                  }))}
+                  onImagePress={setViewer}
+                />
+              );
+            })}
+          </ChatThread>
+        )}
+      </Hoja>
+      <ChatPhotoViewerHoja uri={viewer} onClose={() => setViewer(null)} />
+    </>
   );
 }
 
@@ -1767,20 +1969,6 @@ function chatTime(iso: string): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Lo que se escribe solo cuando el mensaje es una foto o una mención (la web lee este texto). */
-function autoBody(photos: number, refs: ChatRef[]): string {
-  if (photos) return photos > 1 ? "Fotos adjuntas" : "Foto adjunta";
-  if (refs.length) return `Sobre ${refs.map((r) => `«${r.title}»`).join(", ")}`;
-  return "";
-}
-
-const REF_META: Record<ChatRef["target"], { icon: IoniconName; color: string; label: string }> = {
-  content: { icon: "sparkles", color: "#00b8d4", label: "Pieza" },
-  task: { icon: "tray", color: "#ff9800", label: "Petición" },
-  post: { icon: "megaphone", color: "#9c27b0", label: "Anuncio" },
-  meeting: { icon: "video", color: "#7c4dff", label: "Reunión" },
-};
-
 type PendingMessage = {
   id: string;
   key: string;
@@ -1791,6 +1979,74 @@ type PendingMessage = {
 };
 
 /** Centro unificado de Chat del portal: hilos por canal, no leídos, contexto y acciones inline. */
+/**
+ * Compositor aislado del chat: guarda `draft` localmente para que escribir cada letra
+ * NO re-renderice los hilos ni la lista de mensajes de ChatHoja.
+ */
+function ChatDraftInputRow({
+  placeholder,
+  hasAttachments,
+  draftRef,
+  clearRef,
+  onOpenAttach,
+  onTyping,
+  onSend,
+}: {
+  placeholder: string;
+  hasAttachments: boolean;
+  draftRef: MutableRefObject<string>;
+  clearRef: MutableRefObject<() => void>;
+  onOpenAttach: () => void;
+  onTyping: () => void;
+  onSend: (text: string) => void;
+}): JSX.Element {
+  const [draft, setDraft] = useState("");
+  useLayoutEffect(() => {
+    clearRef.current = () => {
+      draftRef.current = "";
+      setDraft("");
+    };
+  }, [clearRef, draftRef]);
+  const canSend = Boolean(draft.trim() || hasAttachments);
+  const submit = () => {
+    if (!canSend) return;
+    const text = draft;
+    draftRef.current = "";
+    setDraft("");
+    onSend(text);
+  };
+  return (
+    <View className="w-full flex-row items-center gap-2">
+      <PillButton
+        icon="plus"
+        variant="secondary"
+        size="sm"
+        accessibilityLabel="Añadir una foto o mencionar algo del proyecto"
+        onPress={onOpenAttach}
+      />
+      <View className="flex-1">
+        <FieldBox
+          value={draft}
+          onChangeText={(v) => {
+            draftRef.current = v;
+            setDraft(v);
+            if (v.trim()) onTyping();
+          }}
+          placeholder={placeholder}
+          returnKeyType="send"
+          onSubmitEditing={submit}
+        />
+      </View>
+      <PillButton
+        icon="paper-plane"
+        accessibilityLabel="Enviar"
+        disabled={!canSend}
+        onPress={submit}
+      />
+    </View>
+  );
+}
+
 function ChatHoja({
   initialTarget,
   initialTargetId,
@@ -1805,12 +2061,16 @@ function ChatHoja({
     mode,
     userId,
     userName,
+    can,
     closeOverlay,
     openOverlay,
     addComment,
     uploadChatPhoto,
     verdictContent,
   } = usePortal();
+  const canComment = can("comment");
+  const canApproveContent = can("content.approve");
+  const canDeliverTask = can("tasks.submit") || can("send");
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -1822,7 +2082,6 @@ function ChatHoja({
   const [activeKey, setActiveKey] = useState<string>(
     initialTarget && initialTargetId ? `${initialTarget}:${initialTargetId}` : `portal:${clientId}`,
   );
-  const [draft, setDraft] = useState("");
   const [draftPhotos, setDraftPhotos] = useState<PickedPhoto[]>([]);
   const [draftRefs, setDraftRefs] = useState<ChatRef[]>([]);
   const [pending, setPending] = useState<PendingMessage[]>([]);
@@ -1830,6 +2089,12 @@ function ChatHoja({
   const [attachOpen, setAttachOpen] = useState(false);
   const [viewer, setViewer] = useState<string | null>(null);
   const [verdictBusy, setVerdictBusy] = useState(false);
+  const [msgLimitState, setMsgLimitState] = useState<{ key: string; n: number }>({
+    key: "",
+    n: 50,
+  });
+  const draftRef = useRef("");
+  const clearDraftRef = useRef<() => void>(() => {});
 
   const comments = useMemo(() => data?.comments ?? [], [data?.comments]);
   const unread = useMemo(() => unreadByThread(comments, read, studio), [comments, read, studio]);
@@ -1934,6 +2199,8 @@ function ChatHoja({
     thread: activeThreadKey,
   });
 
+  const msgLimit = msgLimitState.key === activeThreadKey ? msgLimitState.n : 50;
+
   // «Nuevos mensajes»: lo leído al abrir el hilo, para marcar dónde empieza lo nuevo.
   const [openedAt, setOpenedAt] = useState<{ key: string; at: string }>({ key: "", at: "" });
   if (activeThread && openedAt.key !== activeThread.key) {
@@ -1966,16 +2233,15 @@ function ChatHoja({
     }
   }
 
-  function sendMessage(override?: string): void {
+  function sendMessage(text?: string, quickReply = false): void {
     if (!activeThread) return;
-    const photos = override ? [] : draftPhotos;
-    const refs = override ? [] : draftRefs;
-    const body = (override ?? draft).trim() || autoBody(photos.length, refs);
+    const photos = quickReply ? [] : draftPhotos;
+    const refs = quickReply ? [] : draftRefs;
+    const body = (text ?? "").trim() || autoBody(photos.length, refs);
     if (!body) return;
     const p: PendingMessage = { id: `p-${ngUid()}`, key: activeThread.key, body, photos, refs };
     setPending((prev) => [...prev, p]);
-    if (!override) {
-      setDraft("");
+    if (!quickReply) {
       setDraftPhotos([]);
       setDraftRefs([]);
     }
@@ -1999,8 +2265,9 @@ function ChatHoja({
   async function verdict(contentId: string, v: "approved" | "changes"): Promise<void> {
     setVerdictBusy(true);
     try {
-      await verdictContent(contentId, v, v === "changes" ? draft.trim() || undefined : undefined);
-      if (v === "changes" && draft.trim()) setDraft("");
+      const noteText = draftRef.current.trim();
+      await verdictContent(contentId, v, v === "changes" ? noteText || undefined : undefined);
+      if (v === "changes" && noteText) clearDraftRef.current();
       toast.show({
         label: v === "approved" ? "Pieza aprobada" : "Pediste cambios en la pieza",
         variant: "success",
@@ -2059,7 +2326,7 @@ function ChatHoja({
     if (piece) {
       const st = CONTENT_STATUS_META[piece.status];
       const ver = piece.client_verdict ? VERDICT_META[piece.client_verdict] : null;
-      const canDecide = !studio && piece.status === "review" && !piece.client_verdict;
+      const canDecide = !studio && canApproveContent && piece.status === "review" && !piece.client_verdict;
       contextCard = (
         <View className="gap-2.5 rounded-[20px] border border-border bg-surface-secondary p-3">
           <ScalePressable
@@ -2129,7 +2396,7 @@ function ChatHoja({
             </View>
             <Tone label={st.label} tone={st.tone} />
           </View>
-          {!studio && task.status === "pending" ? (
+          {!studio && canDeliverTask && task.status === "pending" ? (
             <PillButton
               label="Entregar ahora"
               icon="arrow-up-from-line"
@@ -2230,13 +2497,32 @@ function ChatHoja({
     }
   }
 
-  // Conversación con separadores por día, «nuevos mensajes» y mensajes agrupados por autor.
+  // Conversación con ventana inicial de 50 mensajes (evita inflar 600 burbujas de golpe al abrir).
+  const hiddenCount = Math.max(0, messages.length - msgLimit);
+  const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages;
   const rows: JSX.Element[] = [];
+  if (hiddenCount > 0) {
+    rows.push(
+      <View key="load-older" className="items-center pb-1">
+        <PillButton
+          label={`Ver mensajes anteriores (${hiddenCount})`}
+          size="sm"
+          variant="secondary"
+          onPress={() =>
+            setMsgLimitState((prev) => ({
+              key: activeThreadKey,
+              n: (prev.key === activeThreadKey ? prev.n : 50) + 60,
+            }))
+          }
+        />
+      </View>,
+    );
+  }
   let prevDay = "";
   let prevAuthor = "";
   let prevAt = 0;
   let dividerShown = false;
-  for (const c of messages) {
+  for (const c of visibleMessages) {
     const day = chatDay(c.created_at);
     const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
     const authorKey = `${mine ? "me" : "other"}:${c.author || ""}`;
@@ -2317,7 +2603,9 @@ function ChatHoja({
   }
   if (live.typing) rows.push(<ChatTyping key="typing" name={live.typing} />);
 
-  const pickerItems = [
+  const pickerItems = !pickerMode
+    ? []
+    : [
     ...(data?.content ?? [])
       .filter((c) => c.status !== "published")
       .sort((a, b) => (a.status === "review" ? -1 : 0) - (b.status === "review" ? -1 : 0) || (b.date || "").localeCompare(a.date || ""))
@@ -2379,7 +2667,7 @@ function ChatHoja({
       icon: "comments" as const,
       color: "#ff9800",
     },
-    ...(!studio
+    ...(!studio && canDeliverTask
       ? [
           {
             id: "deliver",
@@ -2391,8 +2679,6 @@ function ChatHoja({
         ]
       : []),
   ];
-
-  const canSend = Boolean(draft.trim() || draftPhotos.length || draftRefs.length);
 
   return (
     <>
@@ -2408,7 +2694,7 @@ function ChatHoja({
             : `${messages.length} ${messages.length === 1 ? "mensaje" : "mensajes"}`
         }
         footer={
-          view === "chat" ? (
+          view === "chat" && canComment ? (
             <View className="w-full">
             <ChoicePopover
               isOpen={attachOpen}
@@ -2470,33 +2756,15 @@ function ChatHoja({
                     </View>
                   </HorizontalScrollShadow>
                 ) : null}
-                <View className="w-full flex-row items-center gap-2">
-                  <PillButton
-                    icon="plus"
-                    variant="secondary"
-                    size="sm"
-                    accessibilityLabel="Añadir una foto o mencionar algo del proyecto"
-                    onPress={() => setAttachOpen(true)}
-                  />
-                  <View className="flex-1">
-                    <FieldBox
-                      value={draft}
-                      onChangeText={(v) => {
-                        setDraft(v);
-                        if (v.trim()) live.notifyTyping();
-                      }}
-                      placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
-                      returnKeyType="send"
-                      onSubmitEditing={() => sendMessage()}
-                    />
-                  </View>
-                  <PillButton
-                    icon="paper-plane"
-                    accessibilityLabel="Enviar"
-                    disabled={!canSend}
-                    onPress={() => sendMessage()}
-                  />
-                </View>
+                <ChatDraftInputRow
+                  placeholder={`Escribir a ${studio ? data?.client.name || "cliente" : "Schwarck"}…`}
+                  hasAttachments={Boolean(draftPhotos.length || draftRefs.length)}
+                  draftRef={draftRef}
+                  clearRef={clearDraftRef}
+                  onOpenAttach={() => setAttachOpen(true)}
+                  onTyping={live.notifyTyping}
+                  onSend={(text) => sendMessage(text, false)}
+                />
               </View>
             </ChoicePopover>
             </View>
@@ -2623,25 +2891,27 @@ function ChatHoja({
               <ChatThread>{rows}</ChatThread>
             )}
 
-            <View className="gap-1.5 pt-1">
-              <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
-                Mensajes rápidos
-              </Text>
-              <HorizontalScrollShadow surface="surface" size={24}>
-                <View className="flex-row gap-1.5">
-                  {quickPrompts.map((prompt) => (
-                    <ScalePressable
-                      key={prompt}
-                      onPress={() => sendMessage(prompt)}
-                      scaleTo={0.96}
-                      className="rounded-full border border-border bg-surface-secondary px-3 py-1.5"
-                    >
-                      <Text className="text-[12px] font-medium text-foreground">{prompt}</Text>
-                    </ScalePressable>
-                  ))}
-                </View>
-              </HorizontalScrollShadow>
-            </View>
+            {canComment ? (
+              <View className="gap-1.5 pt-1">
+                <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  Mensajes rápidos
+                </Text>
+                <HorizontalScrollShadow surface="surface" size={24}>
+                  <View className="flex-row gap-1.5">
+                    {quickPrompts.map((prompt) => (
+                      <ScalePressable
+                        key={prompt}
+                        onPress={() => sendMessage(prompt, true)}
+                        scaleTo={0.96}
+                        className="rounded-full border border-border bg-surface-secondary px-3 py-1.5"
+                      >
+                        <Text className="text-[12px] font-medium text-foreground">{prompt}</Text>
+                      </ScalePressable>
+                    ))}
+                  </View>
+                </HorizontalScrollShadow>
+              </View>
+            ) : null}
           </View>
         )}
       </Hoja>
@@ -2702,28 +2972,7 @@ function ChatHoja({
         ) : null}
       </HojaPresence>
 
-      <HojaPresence presenceKey={viewer ? "viewer" : null}>
-        {viewer ? (
-          <Hoja
-            open
-            onClose={() => setViewer(null)}
-            eyebrow="Chat"
-            title="Foto"
-            footer={
-              <PillButton
-                label="Compartir"
-                icon="arrow-shape-turn-up-right"
-                variant="secondary"
-                onPress={() => void Share.share({ url: viewer, message: viewer })}
-              />
-            }
-          >
-            <View className="overflow-hidden rounded-2xl bg-default">
-              <Image source={{ uri: viewer }} resizeMode="contain" style={{ width: "100%", height: 420 }} />
-            </View>
-          </Hoja>
-        ) : null}
-      </HojaPresence>
+      <ChatPhotoViewerHoja uri={viewer} onClose={() => setViewer(null)} />
     </>
   );
 }
@@ -2752,6 +3001,7 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
   const [tags, setTags] = useState<string[]>([]);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const ratingMonthLabel = formatMonthFull(targetRatingMonth());
 
   function toggleTag(t: string): void {
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
@@ -2762,7 +3012,7 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Tu opinión cuenta"
-      title="¿Cómo te fue este mes?"
+      title={`¿Cómo te fue en ${ratingMonthLabel}?`}
       subtitle="Ayúdanos a mejorar el ritmo y los resultados."
       footer={
         <>
@@ -2838,7 +3088,7 @@ function ValorarHoja({ preset = 5 }: { preset?: number }): JSX.Element {
 }
 
 function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
-  const { data, studio, closeOverlay, openOverlay, openResourceUrl } = usePortal();
+  const { data, studio, can, closeOverlay, openOverlay, openResourceUrl } = usePortal();
   const doc = (data?.documents ?? []).find((d) => d.id === id);
   if (!doc) return null;
 
@@ -2862,12 +3112,16 @@ function DocumentoHoja({ id }: { id: string }): JSX.Element | null {
       subtitle={doc.issue_date ? `Emitido el ${formatShortDate(doc.issue_date)}` : undefined}
       footer={
         <>
-          {!studio ? (
+          {!studio && (can("send") || can("comment")) ? (
             <PillButton
               label="Consultar"
               icon="chatbubble-outline"
               variant="secondary"
-              onPress={() => openOverlay({ type: "enviar", taskId: null })}
+              onPress={() =>
+                can("send")
+                  ? openOverlay({ type: "enviar", taskId: null })
+                  : openOverlay({ type: "chat" })
+              }
             />
           ) : null}
           {doc.url ? (
@@ -3143,6 +3397,7 @@ function MetricasHoja(): JSX.Element {
 function PersonalizarInicioHoja(): JSX.Element {
   const {
     studio,
+    can,
     homeWidgets,
     homeShortcuts,
     dockShowLabels,
@@ -3155,6 +3410,18 @@ function PersonalizarInicioHoja(): JSX.Element {
   const { toast } = useToast();
   const fg = useThemeColor("foreground");
   const accent = useThemeColor("accent");
+
+  const shortcutAllowed = (id: string): boolean => {
+    if (studio) return true;
+    if (id === "proyecto") return can("project.view");
+    if (id === "recursos") return can("resources.view") || can("docs.view");
+    if (id === "informe") return can("metrics.view");
+    if (id === "calendario") return can("content.view");
+    if (id === "peticiones") return can("tasks.view");
+    if (id === "cronologia") return can("timeline.view") || can("report.view");
+    if (id === "enviar") return can("send");
+    return true;
+  };
 
   const catalog = studio ? STUDIO_WIDGET_CATALOG : CLIENT_WIDGET_CATALOG;
   const activeSet = new Set(homeWidgets);
@@ -3253,7 +3520,7 @@ function PersonalizarInicioHoja(): JSX.Element {
           Toca para activar o desactivar atajos y usa las flechas para elegir su orden.
         </Text>
         <View className="flex-row flex-wrap gap-1.5 pt-1">
-          {SHORTCUT_CATALOG.filter((s) => studio || !s.studioOnly).map((s) => (
+          {SHORTCUT_CATALOG.filter((s) => (studio || !s.studioOnly) && shortcutAllowed(s.id)).map((s) => (
             <TagPill
               key={s.id}
               label={s.label}
@@ -4067,7 +4334,7 @@ function overlayKey(o: NonNullable<ActiveOverlay>): string {
  * en lugar de desaparecer de golpe.
  */
 export function PortalOverlays(): JSX.Element | null {
-  const { overlay } = usePortal();
+  const overlay = usePortalOverlay();
   return (
     <HojaPresence presenceKey={overlay ? overlayKey(overlay) : null}>
       {overlay ? <OverlayRouter overlay={overlay} /> : null}
@@ -4086,6 +4353,7 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
     portals,
     activeEntry,
     studio,
+    can,
     userName,
     userEmail,
     enterDemo,
@@ -4266,13 +4534,17 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
           void setDockShowLabels(!dockShowLabels);
         },
       },
-      {
-        icon: "cube-outline" as IoniconName,
-        color: "#387aff",
-        title: "Tu proyecto",
-        sub: "Etapas, horas invertidas y avances",
-        onPress: () => openOverlay({ type: "proyecto" }),
-      },
+      ...(can("project.view")
+        ? [
+            {
+              icon: "cube-outline" as IoniconName,
+              color: "#387aff",
+              title: "Tu proyecto",
+              sub: "Etapas, horas invertidas y avances",
+              onPress: () => openOverlay({ type: "proyecto" }),
+            },
+          ]
+        : []),
       {
         icon: "calendar-outline" as IoniconName,
         color: "#34c759",
@@ -4280,13 +4552,17 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
         sub: "Próximas llamadas o pedir una nueva",
         onPress: () => openOverlay({ type: "reuniones" }),
       },
-      {
-        icon: "stats-chart-outline" as IoniconName,
-        color: "#9c27b0",
-        title: "Informe del mes",
-        sub: "Resumen ejecutivo de resultados",
-        onPress: () => openOverlay({ type: "informe" }),
-      },
+      ...(can("metrics.view")
+        ? [
+            {
+              icon: "stats-chart-outline" as IoniconName,
+              color: "#9c27b0",
+              title: "Informe del mes",
+              sub: "Resumen ejecutivo de resultados",
+              onPress: () => openOverlay({ type: "informe" }),
+            },
+          ]
+        : []),
     ];
 
     return (

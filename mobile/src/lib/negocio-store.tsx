@@ -119,21 +119,24 @@ function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return next;
 }
 
+interface NegocioSyncContextValue {
+  syncing: boolean;
+  pending: number;
+  offline: boolean;
+  lastSyncAt: string | null;
+  notice: string | null;
+  clearNotice: () => void;
+}
+
 interface NegocioContextValue {
   /** Solo el estudio ve Negocio. */
   available: boolean;
   source: NgSource;
   data: NgData | null;
   loading: boolean;
-  syncing: boolean;
-  pending: number;
-  offline: boolean;
   needsLogin: boolean;
   error: string | null;
-  notice: string | null;
-  lastSyncAt: string | null;
   rememberedLogin: boolean;
-  clearNotice: () => void;
   connect: (password: string, remember: boolean) => Promise<void>;
   disconnect: () => Promise<void>;
   previewDemo: (on: boolean) => Promise<void>;
@@ -176,6 +179,18 @@ export interface NgUploaded {
 const FILE_BYTES = 3_000_000;
 
 const NegocioContext = createContext<NegocioContextValue | null>(null);
+const NegocioSyncContext = createContext<NegocioSyncContextValue>({
+  syncing: false,
+  pending: 0,
+  offline: false,
+  lastSyncAt: null,
+  notice: null,
+  clearNotice: () => {},
+});
+
+export function useNegocioSync(): NegocioSyncContextValue {
+  return useContext(NegocioSyncContext);
+}
 
 export function NegocioProvider({ children }: { children: ReactNode }): JSX.Element {
   const { mode, studio, authenticated } = usePortal();
@@ -196,16 +211,6 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [pendingPhoto, setPendingPhoto] = useState<PickedPhoto | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    void recoverPendingPhoto().then((photo) => {
-      if (alive && photo) setPendingPhoto(photo);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const dataRef = useRef<NgData | null>(null);
   const queueRef = useRef(new Map<string, NgOp>());
   const busyRef = useRef(false);
@@ -216,6 +221,17 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const needsLoginRef = useRef(false);
 
   const available = authenticated && studio;
+
+  useEffect(() => {
+    if (!available) return;
+    let alive = true;
+    void recoverPendingPhoto().then((photo) => {
+      if (alive && photo) setPendingPhoto(photo);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [available]);
   const source: NgSource = !available
     ? "none"
     : mode === "demo-studio"
@@ -245,18 +261,20 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   }, []);
 
   // Al cambiar de origen (demo, conectado o nada) se empieza de cero.
-  const [loadedSource, setLoadedSource] = useState<NgSource | null>(null);
-  if (prefsReady && loadedSource !== source) {
-    setLoadedSource(source);
-    setData(source === "demo" ? buildNegocioDemo() : null);
+  const prevSourceRef = useRef<NgSource | null>(null);
+  useEffect(() => {
+    if (!prefsReady || prevSourceRef.current === source) return;
+    prevSourceRef.current = source;
+    commit(source === "demo" ? buildNegocioDemo() : null);
     setNeedsLogin(false);
     setOffline(false);
     setError(null);
-  }
+  }, [prefsReady, source, commit]);
 
-  // ── Preferencias guardadas ──
+  // ── Preferencias guardadas (solo cuando hay sesión de estudio) ──
 
   useEffect(() => {
+    if (!available || prefsReady) return;
     let alive = true;
     void (async () => {
       const [l, p, q] = await Promise.all([
@@ -281,23 +299,38 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     return () => {
       alive = false;
     };
-  }, []);
+  }, [available, prefsReady]);
 
+  const queuePersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const persistQueue = useCallback(() => {
-    const ops = [...queueRef.current.values()];
-    setPending(ops.length);
-    void AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(ops)).catch(() => {});
+    const size = queueRef.current.size;
+    setPending((prev) => (prev === size ? prev : size));
+    if (queuePersistTimer.current) clearTimeout(queuePersistTimer.current);
+    queuePersistTimer.current = setTimeout(() => {
+      queuePersistTimer.current = null;
+      const ops = [...queueRef.current.values()];
+      requestAnimationFrame(() => {
+        void AsyncStorage.setItem(QUEUE_KEY, JSON.stringify(ops)).catch(() => {});
+      });
+    }, 300);
   }, []);
 
-  // ── Caché local de la versión conectada ──
+  // ── Caché local de la versión conectada (con debounce + después de animaciones) ──
 
   const cacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (source !== "live" || !data) return;
     if (cacheTimer.current) clearTimeout(cacheTimer.current);
+    const snapshot = data;
     cacheTimer.current = setTimeout(() => {
-      void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(data)).catch(() => {});
-    }, 900);
+      cacheTimer.current = null;
+      requestAnimationFrame(() => {
+        void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)).catch(() => {});
+      });
+    }, 2200);
+    return () => {
+      if (cacheTimer.current) clearTimeout(cacheTimer.current);
+    };
   }, [data, source]);
 
   // ── Envío de la fila ──
@@ -744,21 +777,29 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     return photo;
   }, [pendingPhoto]);
 
+  const clearNotice = useCallback(() => setNotice(null), []);
+
+  const syncValue = useMemo<NegocioSyncContextValue>(
+    () => ({
+      syncing,
+      pending,
+      offline,
+      lastSyncAt,
+      notice,
+      clearNotice,
+    }),
+    [syncing, pending, offline, lastSyncAt, notice, clearNotice],
+  );
+
   const value = useMemo<NegocioContextValue>(
     () => ({
       available,
       source,
       data,
       loading,
-      syncing,
-      pending,
-      offline,
       needsLogin,
       error,
-      notice,
-      lastSyncAt,
       rememberedLogin,
-      clearNotice: () => setNotice(null),
       connect,
       disconnect,
       previewDemo,
@@ -784,13 +825,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       source,
       data,
       loading,
-      syncing,
-      pending,
-      offline,
       needsLogin,
       error,
-      notice,
-      lastSyncAt,
       rememberedLogin,
       connect,
       disconnect,
@@ -814,7 +850,11 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     ],
   );
 
-  return <NegocioContext.Provider value={value}>{children}</NegocioContext.Provider>;
+  return (
+    <NegocioContext.Provider value={value}>
+      <NegocioSyncContext.Provider value={syncValue}>{children}</NegocioSyncContext.Provider>
+    </NegocioContext.Provider>
+  );
 }
 
 export function useNegocio(): NegocioContextValue {

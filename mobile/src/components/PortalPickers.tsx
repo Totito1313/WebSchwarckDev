@@ -1,7 +1,7 @@
 import { Popover, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { FadeIn, runOnJS } from "react-native-reanimated";
 
@@ -71,6 +71,7 @@ export function CalendarMonth({
   range,
   onPickDay,
   marks,
+  dots,
   minIso,
 }: {
   viewYm: string;
@@ -80,6 +81,8 @@ export function CalendarMonth({
   onPickDay: (iso: string) => void;
   /** Días con algo agendado: se marcan con un punto. */
   marks?: ReadonlySet<string>;
+  /** Puntos de color por día (hasta tres), en lugar del punto único. */
+  dots?: ReadonlyMap<string, string[]>;
   minIso?: string;
 }): JSX.Element {
   const accent = useThemeColor("accent");
@@ -95,18 +98,25 @@ export function CalendarMonth({
   const lastRowNeeded = cells.slice(35).some((d) => d.slice(0, 7) === viewYm);
   const days = lastRowNeeded ? cells : cells.slice(0, 35);
 
-  const go = (delta: number) => {
-    void hapticTap();
-    onViewYmChange(shiftMonthYm(viewYm, delta));
-  };
+  const go = useCallback(
+    (delta: number) => {
+      void hapticTap();
+      onViewYmChange(shiftMonthYm(viewYm, delta));
+    },
+    [onViewYmChange, viewYm],
+  );
 
-  const swipe = Gesture.Pan()
-    .activeOffsetX([-16, 16])
-    .failOffsetY([-14, 14])
-    .onEnd((e) => {
-      if (e.translationX < -36) runOnJS(go)(1);
-      else if (e.translationX > 36) runOnJS(go)(-1);
-    });
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-16, 16])
+        .failOffsetY([-14, 14])
+        .onEnd((e) => {
+          if (e.translationX < -36) runOnJS(go)(1);
+          else if (e.translationX > 36) runOnJS(go)(-1);
+        }),
+    [go],
+  );
 
   const rs = range && isIso(range.start) ? range.start : "";
   const re = range && isIso(range.end) ? range.end : "";
@@ -225,14 +235,17 @@ export function CalendarMonth({
                         }}
                       />
                     ) : null}
-                    <ScalePressable
+                    <Pressable
                       disabled={disabled}
                       onPress={() => {
                         void hapticTap();
                         onPickDay(d);
                       }}
-                      scaleTo={0.9}
-                      style={selected ? { backgroundColor: accent } : undefined}
+                      accessibilityRole="button"
+                      style={({ pressed }) => ({
+                        backgroundColor: selected ? accent : undefined,
+                        opacity: pressed && !disabled ? 0.65 : 1,
+                      })}
                       className="h-[34px] w-[34px] items-center justify-center rounded-full"
                       accessibilityLabel={formatFullDay(d)}
                     >
@@ -246,13 +259,23 @@ export function CalendarMonth({
                       >
                         {Number(d.slice(8, 10))}
                       </Text>
-                      {marks?.has(d) || (isToday && !selected) ? (
+                      {dots?.get(d)?.length ? (
+                        <View className="absolute bottom-[2px] flex-row gap-[2px]">
+                          {(dots.get(d) || []).slice(0, 3).map((c, i) => (
+                            <View
+                              key={`${c}-${i}`}
+                              style={{ backgroundColor: selected ? accentFg : c }}
+                              className="h-[4px] w-[4px] rounded-full"
+                            />
+                          ))}
+                        </View>
+                      ) : marks?.has(d) || (isToday && !selected) ? (
                         <View
                           style={{ backgroundColor: selected ? accentFg : accent }}
                           className="absolute bottom-[3px] h-[3.5px] w-[3.5px] rounded-full"
                         />
                       ) : null}
-                    </ScalePressable>
+                    </Pressable>
                   </View>
                 );
               })}

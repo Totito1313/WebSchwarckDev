@@ -26,7 +26,7 @@ import {
 } from "heroui-native";
 import { PortalHost } from "heroui-native/portal";
 import type { ComponentRef, JSX, ReactNode } from "react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Image,
@@ -287,8 +287,7 @@ export function Widget({
   bodyClassName?: string;
 }): JSX.Element {
   return (
-    <Animated.View
-      layout={LinearTransition.duration(200).easing(Easing.out(Easing.cubic))}
+    <View
       className={`rounded-[26px] border border-border bg-surface-secondary p-1.5 ${className}`}
     >
       {title || action ? (
@@ -313,7 +312,7 @@ export function Widget({
       >
         {children}
       </View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -2036,13 +2035,13 @@ export function Hoja({
   const scale = useSharedValue(0.96);
   const isClosing = useSharedValue(0);
 
-  const finishDismiss = () => {
+  const finishDismiss = useCallback(() => {
     setExited(true);
     onClose();
-  };
-  const finishExit = () => setExited(true);
+  }, [onClose]);
+  const finishExit = useCallback(() => setExited(true), []);
 
-  const dismissAnimated = () => {
+  const dismissAnimated = useCallback(() => {
     if (isClosing.get() === 1) return;
     isClosing.set(1);
     backdrop.set(withTiming(0, TIMING_SHEET));
@@ -2050,9 +2049,9 @@ export function Hoja({
     translateY.set(
       withTiming(offY, TIMING_SHEET, (finished) => {
         if (finished) runOnJS(finishDismiss)();
-      })
+      }),
     );
-  };
+  }, [isClosing, backdrop, scale, translateY, offY, finishDismiss]);
 
   useEffect(() => {
     if (exited) return;
@@ -2073,39 +2072,43 @@ export function Hoja({
         })
       );
     }
-  }, [wantOpen, exited, offY, translateY, backdrop, scale, isClosing]);
+  }, [wantOpen, exited, offY, translateY, backdrop, scale, isClosing, finishExit]);
 
   // Ya fuera de la pantalla: el anfitrión puede desmontarla.
   useEffect(() => {
     if (exited && !wantOpen) presence.onExited();
   }, [exited, wantOpen, presence]);
 
-  const panGesture = Gesture.Pan()
-    .activeOffsetY(10)
-    .failOffsetX([-18, 18])
-    .onUpdate((e) => {
-      if (isClosing.get() === 1) return;
-      if (e.translationY > 0) {
-        translateY.set(e.translationY);
-        backdrop.set(Math.max(0.2, 1 - e.translationY / 340));
-      }
-    })
-    .onEnd((e) => {
-      if (isClosing.get() === 1) return;
-      if (e.translationY > 85 || e.velocityY > 600) {
-        isClosing.set(1);
-        backdrop.set(withTiming(0, TIMING_SHEET));
-        scale.set(withTiming(0.96, TIMING_SHEET));
-        translateY.set(
-          withTiming(offY, TIMING_SHEET, (finished) => {
-            if (finished) runOnJS(finishDismiss)();
-          })
-        );
-      } else {
-        translateY.set(withTiming(0, TIMING_SMOOTH));
-        backdrop.set(withTiming(1, TIMING_SMOOTH));
-      }
-    });
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY(10)
+        .failOffsetX([-18, 18])
+        .onUpdate((e) => {
+          if (isClosing.get() === 1) return;
+          if (e.translationY > 0) {
+            translateY.set(e.translationY);
+            backdrop.set(Math.max(0.2, 1 - e.translationY / 340));
+          }
+        })
+        .onEnd((e) => {
+          if (isClosing.get() === 1) return;
+          if (e.translationY > 85 || e.velocityY > 600) {
+            isClosing.set(1);
+            backdrop.set(withTiming(0, TIMING_SHEET));
+            scale.set(withTiming(0.96, TIMING_SHEET));
+            translateY.set(
+              withTiming(offY, TIMING_SHEET, (finished) => {
+                if (finished) runOnJS(finishDismiss)();
+              }),
+            );
+          } else {
+            translateY.set(withTiming(0, TIMING_SMOOTH));
+            backdrop.set(withTiming(1, TIMING_SMOOTH));
+          }
+        }),
+    [isClosing, translateY, backdrop, scale, offY, finishDismiss],
+  );
 
   const backdropStyle = useAnimatedStyle(() => ({
     opacity: backdrop.value,

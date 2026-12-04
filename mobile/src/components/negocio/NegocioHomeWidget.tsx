@@ -22,6 +22,21 @@ import { hapticTap } from "@/lib/portal-store";
 
 import { NgPendingPhotoBanner } from "./NegocioKit";
 
+function HomeClockText({
+  entry,
+  live,
+}: {
+  entry: NonNullable<ReturnType<typeof runningEntry>>;
+  live: boolean;
+}): JSX.Element {
+  const now = useTicker(live);
+  return (
+    <Text style={{ fontVariant: ["tabular-nums"] }} className="text-[14px] font-bold text-foreground">
+      {clockText(elapsedMs(entry, now))}
+    </Text>
+  );
+}
+
 export function NegocioHomeWidget(): JSX.Element | null {
   const router = useRouter();
   const ng = useNegocio();
@@ -29,7 +44,6 @@ export function NegocioHomeWidget(): JSX.Element | null {
   const muted = useThemeColor("muted");
   const running = runningEntry(ng.data);
   const live = Boolean(running?.resumedAt);
-  const now = useTicker(live);
   const summary = useMemo(() => (ng.data ? businessSummary(ng.data, "month") : null), [ng.data]);
 
   if (!ng.available) return null;
@@ -110,9 +124,7 @@ export function NegocioHomeWidget(): JSX.Element | null {
             <Text className="min-w-0 flex-1 text-[12.5px] font-semibold text-foreground" numberOfLines={1}>
               {projectName(ng.data, running.projectId) || running.note || "Cronometrando"}
             </Text>
-            <Text style={{ fontVariant: ["tabular-nums"] }} className="text-[14px] font-bold text-foreground">
-              {clockText(elapsedMs(running, now))}
-            </Text>
+            <HomeClockText entry={running} live={live} />
           </ScalePressable>
         ) : null}
 

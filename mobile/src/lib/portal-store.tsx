@@ -5,13 +5,31 @@ import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import type { JSX, ReactNode } from "react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "react-native";
 import { Uniwind } from "uniwind";
 
 import { buildDemoPortals } from "./demo";
 import { todayIso } from "./format";
 import type { ImportedContentRow } from "./importers";
+import {
+  isSectionVisible,
+  isVisibleContent,
+  isVisibleWork,
+  memberCan,
+  sanitizeDatasetForRole,
+  targetRatingMonth,
+} from "./portal-perms";
+import type { PortalPermKey } from "./portal-perms";
 import { BUCKET, friendlyError, supabase } from "./supabase";
 import type {
   ActiveOverlay,
@@ -103,6 +121,8 @@ interface PortalContextValue {
   mode: PortalMode;
   authenticated: boolean;
   studio: boolean;
+  can: (perm: PortalPermKey) => boolean;
+  sectionVisible: (section: string) => boolean;
   userEmail: string | null;
   userName: string;
   portals: PortalEntry[];
@@ -116,7 +136,6 @@ interface PortalContextValue {
   biometricAvailable: boolean;
   biometricEnabled: boolean;
   locked: boolean;
-  overlay: ActiveOverlay;
   unreadCount: number;
   homeWidgets: string[];
   homeShortcuts: string[];
@@ -329,7 +348,96 @@ interface PortalContextValue {
   openResourceUrl: (url?: string | null, storagePath?: string | null) => Promise<void>;
 }
 
+type TableKey =
+  | "posts"
+  | "content"
+  | "resources"
+  | "tasks"
+  | "submissions"
+  | "work"
+  | "metrics"
+  | "leads"
+  | "comments"
+  | "reports"
+  | "projects"
+  | "documents"
+  | "meetings"
+  | "ratings";
+
+const TABLE_SORT: Record<TableKey, [string, boolean]> = {
+  posts: ["occurred_at", false],
+  content: ["date", true],
+  resources: ["created_at", false],
+  tasks: ["created_at", false],
+  submissions: ["created_at", false],
+  work: ["day", false],
+  metrics: ["month", false],
+  leads: ["date", false],
+  comments: ["created_at", true],
+  reports: ["day", false],
+  projects: ["updated_at", false],
+  documents: ["issue_date", false],
+  meetings: ["created_at", false],
+  ratings: ["month", false],
+};
+
+function compareField(a: unknown, b: unknown, asc: boolean): number {
+  const sa = a == null ? "" : String(a);
+  const sb = b == null ? "" : String(b);
+  if (sa === sb) return 0;
+  const cmp = sa < sb ? -1 : 1;
+  return asc ? cmp : -cmp;
+}
+
+function sortRows<T>(rows: T[], col: string, asc: boolean): T[] {
+  return [...rows].sort((a, b) =>
+    compareField(
+      (a as Record<string, unknown>)[col],
+      (b as Record<string, unknown>)[col],
+      asc,
+    ),
+  );
+}
+
+function shallowEqualRow(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const ak = Object.keys(ao);
+  const bk = Object.keys(bo);
+  if (ak.length !== bk.length) return false;
+  for (const k of ak) {
+    const av = ao[k];
+    const bv = bo[k];
+    if (av === bv) continue;
+    if (av && bv && typeof av === "object" && typeof bv === "object") {
+      if (JSON.stringify(av) !== JSON.stringify(bv)) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function upsertRowById<T extends { id: string }>(
+  list: T[],
+  row: T,
+  table: TableKey,
+  replaceId?: string,
+): T[] {
+  const [col, asc] = TABLE_SORT[table];
+  const filtered = list.filter((item) => item.id !== row.id && (!replaceId || item.id !== replaceId));
+  filtered.push(row);
+  return sortRows(filtered, col, asc);
+}
+
 const PortalContext = createContext<PortalContextValue | null>(null);
+const PortalOverlayContext = createContext<ActiveOverlay>(null);
+
+export function usePortalOverlay(): ActiveOverlay {
+  return useContext(PortalOverlayContext);
+}
 
 export async function hapticSuccess(): Promise<void> {
   try {
@@ -370,16 +478,90 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
 
   const demoStoreRef = useRef<Record<string, PortalDataset>>({});
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dataRef = useRef<PortalDataset | null>(null);
+  const cacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingCacheRef = useRef<{ clientId: string; dataset: PortalDataset } | null>(null);
+
+  useLayoutEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const scheduleCacheWrite = useCallback((clientId: string, next: PortalDataset) => {
+    pendingCacheRef.current = { clientId, dataset: next };
+    if (cacheTimerRef.current) clearTimeout(cacheTimerRef.current);
+    cacheTimerRef.current = setTimeout(() => {
+      cacheTimerRef.current = null;
+      const pending = pendingCacheRef.current;
+      if (!pending) return;
+      pendingCacheRef.current = null;
+      requestAnimationFrame(() => {
+        void AsyncStorage.setItem(
+          `${CACHE_PREFIX}${pending.clientId}`,
+          JSON.stringify(pending.dataset),
+        ).catch(() => {});
+      });
+    }, 1200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (cacheTimerRef.current) clearTimeout(cacheTimerRef.current);
+    };
+  }, []);
+
+  const patchLive = useCallback(
+    (fn: (prev: PortalDataset) => PortalDataset) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        const next = fn(prev);
+        if (next === prev) return prev;
+        dataRef.current = next;
+        scheduleCacheWrite(prev.client.id, next);
+        return next;
+      });
+    },
+    [scheduleCacheWrite],
+  );
+
+  const applyOptimistic = useCallback(
+    (fn: (prev: PortalDataset) => PortalDataset): (() => void) => {
+      const snap = dataRef.current;
+      patchLive(fn);
+      return () => {
+        if (!snap) return;
+        dataRef.current = snap;
+        setData(snap);
+        scheduleCacheWrite(snap.client.id, snap);
+      };
+    },
+    [patchLive, scheduleCacheWrite],
+  );
 
   const isDemo = mode !== "live";
   const studio =
     mode === "demo-studio" || (mode === "live" && user?.app_metadata?.role === "admin");
+  const studioRef = useRef(studio);
+  useLayoutEffect(() => {
+    studioRef.current = studio;
+  }, [studio]);
   const authenticated = isDemo || Boolean(user);
   const homeWidgets = studio ? studioWidgets : clientWidgets;
 
   const activeEntry = useMemo(
     () => portals.find((p) => p.client.id === activeClientId) ?? portals[0] ?? null,
     [portals, activeClientId],
+  );
+
+  const can = useCallback(
+    (perm: PortalPermKey): boolean =>
+      memberCan(activeEntry?.member, data?.client ?? activeEntry?.client, perm, studio),
+    [activeEntry, data?.client, studio],
+  );
+
+  const sectionVisible = useCallback(
+    (section: string): boolean =>
+      isSectionVisible(activeEntry?.member, data?.client ?? activeEntry?.client, section, studio),
+    [activeEntry, data?.client, studio],
   );
 
   const userEmail = isDemo
@@ -472,14 +654,25 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (showSpinner) setLoadingData(true);
       setError(null);
 
-      try {
-        const cachedRaw = await AsyncStorage.getItem(`${CACHE_PREFIX}${clientId}`);
-        if (cachedRaw) {
-          const cached = JSON.parse(cachedRaw) as PortalDataset;
-          setData((prev) => prev ?? { ...cached, ratings: cached.ratings ?? [] });
+      // Solo leemos el caché de disco si aún no tenemos este portal en memoria.
+      if (!dataRef.current || dataRef.current.client.id !== clientId) {
+        try {
+          const cachedRaw = await AsyncStorage.getItem(`${CACHE_PREFIX}${clientId}`);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as PortalDataset;
+            setData((prev) => {
+              if (prev && prev.client.id === clientId) return prev;
+              const hydrated = sanitizeDatasetForRole(
+                { ...cached, ratings: cached.ratings ?? [] },
+                studioRef.current,
+              );
+              dataRef.current = hydrated;
+              return hydrated;
+            });
+          }
+        } catch {
+          // ignore cache read issues
         }
-      } catch {
-        // ignore cache read issues
       }
 
       try {
@@ -514,31 +707,33 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
 
         const extraRows = tableResults.slice(CORE_TABLES.length);
 
-        const next: PortalDataset = {
-          client: clientRes.data,
-          members: membersRes.data ?? [],
-          posts: (coreRows[0].data ?? []) as PortalPost[],
-          content: (coreRows[1].data ?? []) as PortalContent[],
-          resources: (coreRows[2].data ?? []) as PortalResource[],
-          tasks: (coreRows[3].data ?? []) as PortalTask[],
-          submissions: (coreRows[4].data ?? []) as PortalSubmission[],
-          work: (coreRows[5].data ?? []) as PortalWork[],
-          metrics: (coreRows[6].data ?? []) as PortalMetric[],
-          leads: (coreRows[7].data ?? []) as PortalLead[],
-          comments: (coreRows[8].data ?? []) as PortalComment[],
-          reports: (coreRows[9].data ?? []) as PortalReport[],
-          projects: (extraRows[0].error ? [] : (extraRows[0].data ?? [])) as PortalProject[],
-          documents: (extraRows[1].error ? [] : (extraRows[1].data ?? [])) as PortalDocument[],
-          meetings: (extraRows[2].error ? [] : (extraRows[2].data ?? [])) as PortalMeeting[],
-          ratings: (extraRows[3].error ? [] : (extraRows[3].data ?? [])) as PortalRating[],
-          syncedAt: new Date().toISOString(),
-        };
+        const next = sanitizeDatasetForRole(
+          {
+            client: clientRes.data,
+            members: membersRes.data ?? [],
+            posts: (coreRows[0].data ?? []) as PortalPost[],
+            content: (coreRows[1].data ?? []) as PortalContent[],
+            resources: (coreRows[2].data ?? []) as PortalResource[],
+            tasks: (coreRows[3].data ?? []) as PortalTask[],
+            submissions: (coreRows[4].data ?? []) as PortalSubmission[],
+            work: (coreRows[5].data ?? []) as PortalWork[],
+            metrics: (coreRows[6].data ?? []) as PortalMetric[],
+            leads: (coreRows[7].data ?? []) as PortalLead[],
+            comments: (coreRows[8].data ?? []) as PortalComment[],
+            reports: (coreRows[9].data ?? []) as PortalReport[],
+            projects: (extraRows[0].error ? [] : (extraRows[0].data ?? [])) as PortalProject[],
+            documents: (extraRows[1].error ? [] : (extraRows[1].data ?? [])) as PortalDocument[],
+            meetings: (extraRows[2].error ? [] : (extraRows[2].data ?? [])) as PortalMeeting[],
+            ratings: (extraRows[3].error ? [] : (extraRows[3].data ?? [])) as PortalRating[],
+            syncedAt: new Date().toISOString(),
+          },
+          studioRef.current,
+        );
 
+        dataRef.current = next;
         setData(next);
         setOffline(false);
-        await AsyncStorage.setItem(`${CACHE_PREFIX}${clientId}`, JSON.stringify(next)).catch(
-          () => {},
-        );
+        scheduleCacheWrite(clientId, next);
       } catch (e) {
         const msg = e instanceof Error ? e.message : "No se pudo actualizar el portal.";
         setOffline(true);
@@ -548,7 +743,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         setRefreshing(false);
       }
     },
-    [],
+    [scheduleCacheWrite],
   );
 
   useEffect(() => {
@@ -618,6 +813,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         const { data: sessionData } = await supabase.auth.getSession();
         const sessionUser = sessionData.session?.user ?? null;
         if (mounted && sessionUser) {
+          studioRef.current = sessionUser.app_metadata?.role === "admin";
           setUser(sessionUser);
           const list = await fetchLivePortals(sessionUser);
           if (mounted) {
@@ -655,7 +851,22 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   useEffect(() => {
     if (mode !== "live" || !activeClientId || !user) return;
     const channel = supabase.channel(`mobile-portal-${activeClientId}-${Date.now()}`);
-    const watched = ["posts", "content", "resources", "tasks", "submissions", "work", "comments"];
+    const watched: TableKey[] = [
+      "posts",
+      "content",
+      "resources",
+      "tasks",
+      "submissions",
+      "work",
+      "comments",
+      "metrics",
+      "leads",
+      "reports",
+      "projects",
+      "documents",
+      "meetings",
+      "ratings",
+    ];
     for (const t of watched) {
       channel.on(
         "postgres_changes",
@@ -665,11 +876,106 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           table: `portal_${t}`,
           filter: `client_id=eq.${activeClientId}`,
         },
-        () => {
+        (payload) => {
+          const ev = payload.eventType;
+          const nextRow = (payload.new ?? null) as Record<string, unknown> | null;
+          const oldRow = (payload.old ?? null) as Record<string, unknown> | null;
+          const rowId = typeof nextRow?.id === "string"
+            ? nextRow.id
+            : typeof oldRow?.id === "string"
+              ? oldRow.id
+              : null;
+
+          // Parche incremental de una sola fila (evita recargar 16 tablas en cada evento/eco).
+          if (rowId && t !== "reports" && t !== "ratings") {
+            patchLive((prev) => {
+              if (prev.client.id !== activeClientId) return prev;
+              const list = prev[t] as unknown as ({ id: string } & Record<string, unknown>)[];
+              if (ev === "DELETE") {
+                const filtered = list.filter((item) => item.id !== rowId);
+                if (filtered.length === list.length) return prev;
+                return { ...prev, [t]: filtered } as PortalDataset;
+              }
+              if (nextRow) {
+                const hiddenByRole =
+                  (t === "content" &&
+                    !isVisibleContent(nextRow as unknown as PortalContent, studioRef.current)) ||
+                  (t === "work" &&
+                    !isVisibleWork(nextRow as unknown as PortalWork, studioRef.current));
+                if (hiddenByRole) {
+                  const filtered = list.filter((item) => item.id !== rowId);
+                  if (filtered.length === list.length) return prev;
+                  return { ...prev, [t]: filtered } as PortalDataset;
+                }
+                const existing = list.find((item) => item.id === rowId);
+                if (existing && shallowEqualRow(existing, nextRow)) return prev;
+                const updated = upsertRowById(
+                  list,
+                  nextRow as { id: string } & Record<string, unknown>,
+                  t,
+                );
+                return { ...prev, [t]: updated } as PortalDataset;
+              }
+              return prev;
+            });
+            return;
+          }
+
+          // Tablas sin `id` estable (reports por day, ratings por month+user_id) o payload parcial.
+          if (t === "reports" && (nextRow?.day || oldRow?.day)) {
+            const targetDay = String(nextRow?.day ?? oldRow?.day);
+            patchLive((prev) => {
+              if (prev.client.id !== activeClientId) return prev;
+              if (ev === "DELETE") {
+                const filtered = prev.reports.filter((r) => r.day !== targetDay);
+                return filtered.length === prev.reports.length ? prev : { ...prev, reports: filtered };
+              }
+              if (nextRow) {
+                const existing = prev.reports.find((r) => r.day === targetDay);
+                if (existing && shallowEqualRow(existing, nextRow)) return prev;
+                const merged = sortRows(
+                  [...prev.reports.filter((r) => r.day !== targetDay), nextRow as unknown as PortalReport],
+                  "day",
+                  false,
+                );
+                return { ...prev, reports: merged };
+              }
+              return prev;
+            });
+            return;
+          }
+
+          if (t === "ratings" && (nextRow?.month || oldRow?.month)) {
+            const m = String(nextRow?.month ?? oldRow?.month);
+            const uid = String(nextRow?.user_id ?? oldRow?.user_id ?? "");
+            patchLive((prev) => {
+              if (prev.client.id !== activeClientId) return prev;
+              if (ev === "DELETE") {
+                const filtered = prev.ratings.filter((r) => !(r.month === m && (!uid || r.user_id === uid)));
+                return filtered.length === prev.ratings.length ? prev : { ...prev, ratings: filtered };
+              }
+              if (nextRow) {
+                const existing = prev.ratings.find((r) => r.month === m && r.user_id === uid);
+                if (existing && shallowEqualRow(existing, nextRow)) return prev;
+                const merged = sortRows(
+                  [
+                    ...prev.ratings.filter((r) => !(r.month === m && r.user_id === uid)),
+                    nextRow as unknown as PortalRating,
+                  ],
+                  "month",
+                  false,
+                );
+                return { ...prev, ratings: merged };
+              }
+              return prev;
+            });
+            return;
+          }
+
           if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
           realtimeTimerRef.current = setTimeout(() => {
             void fetchLiveDataset(activeClientId, false);
-          }, 450);
+          }, 600);
         },
       );
     }
@@ -678,7 +984,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
       void supabase.removeChannel(channel);
     };
-  }, [mode, activeClientId, user, fetchLiveDataset]);
+  }, [mode, activeClientId, user, fetchLiveDataset, patchLive]);
 
   const mutateDemo = useCallback((fn: (prev: PortalDataset) => PortalDataset) => {
     setData((prev) => {
@@ -698,6 +1004,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       });
       if (authErr) throw new Error(friendlyError(authErr.message));
       const signedUser = authRes.user;
+      studioRef.current = signedUser.app_metadata?.role === "admin";
       setMode("live");
       setUser(signedUser);
       setLocked(false);
@@ -714,7 +1021,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   );
 
   const signOut = useCallback(async (): Promise<void> => {
-    await hapticTap();
+    void hapticTap();
     setOverlay(null);
     if (mode === "live") {
       await supabase.auth.signOut().catch(() => {});
@@ -723,6 +1030,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     setUser(null);
     setPortals([]);
     setActiveClientId(null);
+    dataRef.current = null;
     setData(null);
     setLocked(false);
     setError(null);
@@ -731,12 +1039,19 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const enterDemo = useCallback((asStudio = false): void => {
     void hapticTap();
     const { entries, datasets } = buildDemoPortals(asStudio);
-    demoStoreRef.current = datasets;
+    const cleanedDatasets: Record<string, PortalDataset> = {};
+    for (const [k, ds] of Object.entries(datasets)) {
+      cleanedDatasets[k] = sanitizeDatasetForRole(ds, asStudio);
+    }
+    demoStoreRef.current = cleanedDatasets;
+    studioRef.current = asStudio;
     setMode(asStudio ? "demo-studio" : "demo-client");
     setPortals(entries);
     const firstId = entries[0]?.client.id ?? null;
     setActiveClientId(firstId);
-    setData(firstId ? datasets[firstId] : null);
+    const next = firstId ? cleanedDatasets[firstId] : null;
+    dataRef.current = next;
+    setData(next);
     setOffline(false);
     setError(null);
     setLocked(false);
@@ -745,15 +1060,37 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
 
   const selectPortal = useCallback(
     async (clientId: string): Promise<void> => {
-      await hapticTap();
+      void hapticTap();
       setActiveClientId(clientId);
       setOverlay(null);
       if (mode !== "live") {
-        setData(demoStoreRef.current[clientId] ?? null);
+        const next = demoStoreRef.current[clientId] ?? null;
+        dataRef.current = next;
+        setData(next);
         return;
       }
-      setData(null);
-      await fetchLiveDataset(clientId, true);
+      // Muestra caché local de inmediato para cambiar de portal sin pantallazo vacío.
+      let hydrated = false;
+      try {
+        const cachedRaw = await AsyncStorage.getItem(`${CACHE_PREFIX}${clientId}`);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw) as PortalDataset;
+          const next = sanitizeDatasetForRole(
+            { ...cached, ratings: cached.ratings ?? [] },
+            studioRef.current,
+          );
+          dataRef.current = next;
+          setData(next);
+          hydrated = true;
+        }
+      } catch {
+        // ignore
+      }
+      if (!hydrated) {
+        dataRef.current = null;
+        setData(null);
+      }
+      await fetchLiveDataset(clientId, !hydrated);
     },
     [mode, fetchLiveDataset],
   );
@@ -776,16 +1113,16 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   }, [activeClientId, mode, user, fetchLivePortals, portals, fetchLiveDataset]);
 
   const setThemePref = useCallback(async (pref: ThemePref): Promise<void> => {
-    await hapticTap();
+    void hapticTap();
     setThemePrefState(pref);
     Uniwind.setTheme(pref);
-    await AsyncStorage.setItem(THEME_STORAGE_KEY, pref).catch(() => {});
+    void AsyncStorage.setItem(THEME_STORAGE_KEY, pref).catch(() => {});
   }, []);
 
   const setDockShowLabels = useCallback(async (show: boolean): Promise<void> => {
-    await hapticTap();
+    void hapticTap();
     setDockShowLabelsState(show);
-    await AsyncStorage.setItem(DOCK_LABELS_KEY, show ? "1" : "0").catch(() => {});
+    void AsyncStorage.setItem(DOCK_LABELS_KEY, show ? "1" : "0").catch(() => {});
   }, []);
 
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
@@ -835,40 +1172,60 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       verdict: "approved" | "changes" | "rejected",
       note?: string,
     ): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: prev.content.map((c) =>
+          c.id === contentId
+            ? {
+                ...c,
+                client_verdict: verdict,
+                client_verdict_at: nowIso,
+                client_verdict_name: userName,
+                client_note: note?.trim() || c.client_note || null,
+                status: verdict === "approved" ? "approved" : c.status,
+              }
+            : c,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: prev.content.map((c) =>
-            c.id === contentId
-              ? {
-                  ...c,
-                  client_verdict: verdict,
-                  client_verdict_at: nowIso,
-                  client_verdict_name: userName,
-                  client_note: note?.trim() || c.client_note || null,
-                  status: verdict === "approved" ? "approved" : c.status,
-                }
-              : c,
-          ),
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      // El trigger SQL portal_content_cols permite a clientes solo client_verdict, client_note y client_verdict_at.
+      // (La base rellena client_verdict_name / estado automáticamente; enviar columnas restringidas causa 42501.)
       const patch: Record<string, unknown> = {
         client_verdict: verdict,
         client_verdict_at: nowIso,
-        client_verdict_name: userName,
       };
       if (note?.trim()) patch.client_note = note.trim();
-      if (verdict === "approved") patch.status = "approved";
-      const { error: err } = await supabase.from("portal_content").update(patch).eq("id", contentId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      if (studio) {
+        patch.client_verdict_name = userName;
+        if (verdict === "approved") patch.status = "approved";
+      }
+      const { data: saved, error: err } = await supabase
+        .from("portal_content")
+        .update(patch)
+        .eq("id", contentId)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          content: upsertRowById(prev.content, saved as PortalContent, "content"),
+        }));
+      }
     },
-    [data, mode, userName, mutateDemo, fetchLiveDataset],
+    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const addComment = useCallback(
@@ -878,44 +1235,62 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       body: string,
       extra?: { attachments?: ChatAttachment[]; refs?: ChatRef[] },
     ): Promise<void> => {
+      const current = dataRef.current;
       const clean = body.trim();
-      if (!data || !clean) return;
+      if (!current || !clean) return;
       const nowIso = new Date().toISOString();
       const attachments = extra?.attachments?.length ? extra.attachments : undefined;
       const refs = extra?.refs?.length ? extra.refs : undefined;
-      if (mode !== "live") {
-        const comment: PortalComment = {
-          id: `com-${Date.now()}`,
-          client_id: data.client.id,
-          target,
-          target_id: targetId,
-          author: userName,
-          from_studio: studio,
-          body: clean,
-          created_at: nowIso,
-          attachments: attachments ?? null,
-          refs: refs ?? null,
-        };
-        mutateDemo((prev) => ({ ...prev, comments: [...prev.comments, comment] }));
-        await hapticTap();
-        return;
-      }
-      const { error: err } = await supabase.from("portal_comments").insert({
-        client_id: data.client.id,
+      const tempId = mode !== "live" ? `com-${Date.now()}` : `opt-com-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticComment: PortalComment = {
+        id: tempId,
+        client_id: current.client.id,
         target,
         target_id: targetId,
-        body: clean,
-        from_studio: studio,
         author: userName,
-        // Solo si hay: así un texto se guarda también en un servidor sin estas columnas.
-        ...(attachments ? { attachments } : {}),
-        ...(refs ? { refs } : {}),
-      });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+        from_studio: studio,
+        body: clean,
+        created_at: nowIso,
+        attachments: attachments ?? null,
+        refs: refs ?? null,
+      };
+      if (mode !== "live") {
+        mutateDemo((prev) => ({ ...prev, comments: [...prev.comments, optimisticComment] }));
+        void hapticTap();
+        return;
+      }
+      const rollback = applyOptimistic((prev) => ({
+        ...prev,
+        comments: [...prev.comments, optimisticComment],
+      }));
+      void hapticTap();
+      const { data: saved, error: err } = await supabase
+        .from("portal_comments")
+        .insert({
+          client_id: current.client.id,
+          target,
+          target_id: targetId,
+          body: clean,
+          from_studio: studio,
+          author: userName,
+          // Solo si hay: así un texto se guarda también en un servidor sin estas columnas.
+          ...(attachments ? { attachments } : {}),
+          ...(refs ? { refs } : {}),
+        })
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          comments: upsertRowById(prev.comments, saved as PortalComment, "comments", tempId),
+        }));
+      }
     },
-    [data, mode, studio, userName, mutateDemo, fetchLiveDataset],
+    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const uploadChatPhoto = useCallback(
@@ -926,6 +1301,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       width?: number;
       height?: number;
     }): Promise<ChatAttachment> => {
+      const current = dataRef.current;
       const meta = {
         name: photo.name || "foto.jpg",
         mime: "image/jpeg",
@@ -933,21 +1309,21 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         height: photo.height,
       };
       // En la demo la foto se queda en el teléfono.
-      if (mode !== "live" || !data) return { path: "", uri: photo.uri, ...meta };
+      if (mode !== "live" || !current) return { path: "", uri: photo.uri, ...meta };
       if (!photo.base64) throw new Error("No se pudo leer la foto.");
       const uid = user?.id;
       if (!uid) throw new Error("Inicia sesión para mandar fotos.");
       const bin = atob(photo.base64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const path = `${data.client.id}/chat/${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const path = `${current.client.id}/chat/${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
       const { error: err } = await supabase.storage
         .from(BUCKET)
         .upload(path, bytes.buffer, { contentType: "image/jpeg", upsert: false });
       if (err) throw new Error(friendlyError(err.message));
       return { path, uri: photo.uri, ...meta };
     },
-    [mode, data, user?.id],
+    [mode, user?.id],
   );
 
   const submitDelivery = useCallback(
@@ -962,161 +1338,215 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       body?: string;
       url?: string;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
-      if (mode !== "live") {
-        const sub: PortalSubmission = {
-          id: `sub-${Date.now()}`,
-          client_id: data.client.id,
-          task_id: taskId ?? null,
-          kind,
-          body: body?.trim() || null,
-          url: url?.trim() || null,
-          author: userName,
-          seen_at: null,
-          created_at: nowIso,
-        };
-        mutateDemo((prev) => ({
-          ...prev,
-          submissions: [sub, ...prev.submissions],
-          tasks: taskId
-            ? prev.tasks.map((t) =>
-                t.id === taskId ? { ...t, status: "submitted", submitted_at: nowIso } : t,
-              )
-            : prev.tasks,
-        }));
-        await hapticSuccess();
-        return;
-      }
-      const { error: subErr } = await supabase.from("portal_submissions").insert({
-        client_id: data.client.id,
+      const tempId = mode !== "live" ? `sub-${Date.now()}` : `opt-sub-${Date.now()}`;
+      const sub: PortalSubmission = {
+        id: tempId,
+        client_id: current.client.id,
         task_id: taskId ?? null,
         kind,
         body: body?.trim() || null,
         url: url?.trim() || null,
         author: userName,
+        seen_at: null,
+        created_at: nowIso,
+      };
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        submissions: [sub, ...prev.submissions],
+        tasks: taskId
+          ? prev.tasks.map((t) =>
+              t.id === taskId ? { ...t, status: "submitted", submitted_at: nowIso } : t,
+            )
+          : prev.tasks,
       });
-      if (subErr) throw new Error(friendlyError(subErr.message));
+      if (mode !== "live") {
+        mutateDemo(applyLocal);
+        void hapticSuccess();
+        return;
+      }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: subErr } = await supabase
+        .from("portal_submissions")
+        .insert({
+          client_id: current.client.id,
+          task_id: taskId ?? null,
+          kind,
+          body: body?.trim() || null,
+          url: url?.trim() || null,
+          author: userName,
+        })
+        .select("*")
+        .maybeSingle();
+      if (subErr) {
+        rollback();
+        throw new Error(friendlyError(subErr.message));
+      }
+      let savedTask: PortalTask | null = null;
       if (taskId) {
-        await supabase
+        const { data: tRow } = await supabase
           .from("portal_tasks")
           .update({ status: "submitted", submitted_at: nowIso })
-          .eq("id", taskId);
+          .eq("id", taskId)
+          .select("*")
+          .maybeSingle();
+        if (tRow) savedTask = tRow as PortalTask;
       }
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      patchLive((prev) => ({
+        ...prev,
+        submissions: saved
+          ? upsertRowById(prev.submissions, saved as PortalSubmission, "submissions", tempId)
+          : prev.submissions,
+        tasks: savedTask
+          ? upsertRowById(prev.tasks, savedTask, "tasks")
+          : prev.tasks,
+      }));
     },
-    [data, mode, userName, mutateDemo, fetchLiveDataset],
+    [mode, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeSubmission = useCallback(
     async (submissionId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        submissions: prev.submissions.filter((s) => s.id !== submissionId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          submissions: prev.submissions.filter((s) => s.id !== submissionId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase
         .from("portal_submissions")
         .delete()
         .eq("id", submissionId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const markTaskSubmitted = useCallback(
     async (taskId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
       const nextStatus = studio ? "done" : "submitted";
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                status: nextStatus,
+                submitted_at: nextStatus === "submitted" ? nowIso : t.submitted_at,
+                done_at: nextStatus === "done" ? nowIso : t.done_at,
+              }
+            : t,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          tasks: prev.tasks.map((t) =>
-            t.id === taskId
-              ? {
-                  ...t,
-                  status: nextStatus,
-                  submitted_at: nextStatus === "submitted" ? nowIso : t.submitted_at,
-                  done_at: nextStatus === "done" ? nowIso : t.done_at,
-                }
-              : t,
-          ),
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
       const patch =
         nextStatus === "done"
           ? { status: "done", done_at: nowIso }
           : { status: "submitted", submitted_at: nowIso };
-      const { error: err } = await supabase.from("portal_tasks").update(patch).eq("id", taskId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const { data: saved, error: err } = await supabase
+        .from("portal_tasks")
+        .update(patch)
+        .eq("id", taskId)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          tasks: upsertRowById(prev.tasks, saved as PortalTask, "tasks"),
+        }));
+      }
     },
-    [data, mode, studio, mutateDemo, fetchLiveDataset],
+    [mode, studio, mutateDemo, applyOptimistic, patchLive],
   );
 
   const markSubmissionSeen = useCallback(
     async (submissionId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        submissions: prev.submissions.map((s) =>
+          s.id === submissionId ? { ...s, seen_at: nowIso } : s,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          submissions: prev.submissions.map((s) =>
-            s.id === submissionId ? { ...s, seen_at: nowIso } : s,
-          ),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase
         .from("portal_submissions")
         .update({ seen_at: nowIso })
         .eq("id", submissionId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const markAllSubmissionsSeen = useCallback(async (): Promise<void> => {
-    if (!data) return;
-    const ids = data.submissions.filter((s) => !s.seen_at).map((s) => s.id);
+    const current = dataRef.current;
+    if (!current) return;
+    const ids = current.submissions.filter((s) => !s.seen_at).map((s) => s.id);
     if (!ids.length) return;
     const nowIso = new Date().toISOString();
+    const idSet = new Set(ids);
+    const applyLocal = (prev: PortalDataset): PortalDataset => ({
+      ...prev,
+      submissions: prev.submissions.map((s) => (idSet.has(s.id) ? { ...s, seen_at: nowIso } : s)),
+    });
     if (mode !== "live") {
-      mutateDemo((prev) => ({
-        ...prev,
-        submissions: prev.submissions.map((s) =>
-          ids.includes(s.id) ? { ...s, seen_at: nowIso } : s,
-        ),
-      }));
-      await hapticSuccess();
+      mutateDemo(applyLocal);
+      void hapticSuccess();
       return;
     }
+    const rollback = applyOptimistic(applyLocal);
+    void hapticSuccess();
     const { error: err } = await supabase
       .from("portal_submissions")
       .update({ seen_at: nowIso })
       .in("id", ids);
-    if (err) throw new Error(friendlyError(err.message));
-    await hapticSuccess();
-    await fetchLiveDataset(data.client.id, false);
-  }, [data, mode, mutateDemo, fetchLiveDataset]);
+    if (err) {
+      rollback();
+      throw new Error(friendlyError(err.message));
+    }
+  }, [mode, mutateDemo, applyOptimistic]);
 
   const markPortalSeen = useCallback(async (): Promise<void> => {
     if (!activeEntry) return;
     const nowIso = new Date().toISOString();
+    void hapticTap();
     setPortals((prev) =>
       prev.map((p) =>
         p.client.id === activeEntry.client.id
@@ -1131,36 +1561,48 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         .eq("client_id", activeEntry.client.id)
         .eq("user_id", user.id);
     }
-    await hapticTap();
   }, [activeEntry, mode, user, studio]);
 
   const cycleWorkStatus = useCallback(
     async (workId: string): Promise<void> => {
-      if (!data) return;
-      const target = data.work.find((w) => w.id === workId);
+      const current = dataRef.current;
+      if (!current) return;
+      const target = current.work.find((w) => w.id === workId);
       if (!target) return;
       const order = ["planned", "doing", "done"];
       const next = order[(order.indexOf(target.status) + 1) % order.length];
       const nowIso = new Date().toISOString();
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        work: prev.work.map((w) =>
+          w.id === workId ? { ...w, status: next, done_at: next === "done" ? nowIso : null } : w,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          work: prev.work.map((w) =>
-            w.id === workId ? { ...w, status: next, done_at: next === "done" ? nowIso : null } : w,
-          ),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
+      const { data: saved, error: err } = await supabase
         .from("portal_work")
         .update({ status: next, done_at: next === "done" ? nowIso : null })
-        .eq("id", workId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+        .eq("id", workId)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          work: upsertRowById(prev.work, saved as PortalWork, "work"),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const createPost = useCallback(
@@ -1185,9 +1627,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notify?: boolean;
       notify_at?: string | null;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         kind,
         title: title.trim(),
         body: body?.trim() || null,
@@ -1198,52 +1641,76 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         // Solo si se programó: así la app sigue guardando en un servidor sin la columna.
         ...(notify_at !== undefined ? { notify_at } : {}),
       };
+      const tempId = id || (mode !== "live" ? `post-${Date.now()}` : `opt-post-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        posts: id
+          ? prev.posts.map((p) => (p.id === id ? { ...p, ...baseRow } : p))
+          : upsertRowById(
+              prev.posts,
+              {
+                id: tempId,
+                ...baseRow,
+                origin: studio ? "studio" : "client",
+                author: userName,
+              },
+              "posts",
+            ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          posts: id
-            ? prev.posts.map((p) => (p.id === id ? { ...p, ...baseRow } : p))
-            : [
-                {
-                  id: `post-${Date.now()}`,
-                  ...baseRow,
-                  origin: studio ? "studio" : "client",
-                  author: userName,
-                },
-                ...prev.posts,
-              ],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_posts").update(baseRow).eq("id", id)
-        : await supabase.from("portal_posts").insert({
-            ...baseRow,
-            origin: studio ? "studio" : "client",
-            author: userName,
-          });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase.from("portal_posts").update(baseRow).eq("id", id).select("*").maybeSingle()
+        : await supabase
+            .from("portal_posts")
+            .insert({
+              ...baseRow,
+              origin: studio ? "studio" : "client",
+              author: userName,
+            })
+            .select("*")
+            .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          posts: upsertRowById(prev.posts, saved as PortalPost, "posts", id ? undefined : tempId),
+        }));
+      }
     },
-    [data, mode, studio, userName, mutateDemo, fetchLiveDataset],
+    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removePost = useCallback(
     async (postId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        posts: prev.posts.filter((p) => p.id !== postId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({ ...prev, posts: prev.posts.filter((p) => p.id !== postId) }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_posts").delete().eq("id", postId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const createWork = useCallback(
@@ -1270,10 +1737,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notify?: boolean;
       notify_at?: string | null;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: title.trim(),
         category: category?.trim() || null,
         minutes: minutes || null,
@@ -1285,40 +1753,63 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         ...(notify_at !== undefined ? { notify_at } : {}),
         done_at: status === "done" ? nowIso : null,
       };
+      const tempId = id || (mode !== "live" ? `work-${Date.now()}` : `opt-work-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        work: id
+          ? prev.work.map((w) => (w.id === id ? { ...w, ...baseRow } : w))
+          : upsertRowById(prev.work, { id: tempId, ...baseRow, created_at: nowIso }, "work"),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          work: id
-            ? prev.work.map((w) => (w.id === id ? { ...w, ...baseRow } : w))
-            : [{ id: `work-${Date.now()}`, ...baseRow, created_at: nowIso }, ...prev.work],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_work").update(baseRow).eq("id", id)
-        : await supabase.from("portal_work").insert({ ...baseRow, created_at: nowIso });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase.from("portal_work").update(baseRow).eq("id", id).select("*").maybeSingle()
+        : await supabase
+            .from("portal_work")
+            .insert({ ...baseRow, created_at: nowIso })
+            .select("*")
+            .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          work: upsertRowById(prev.work, saved as PortalWork, "work", id ? undefined : tempId),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeWork = useCallback(
     async (workId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        work: prev.work.filter((w) => w.id !== workId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({ ...prev, work: prev.work.filter((w) => w.id !== workId) }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_work").delete().eq("id", workId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const updateClientInfo = useCallback(
@@ -1331,7 +1822,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       hours?: string;
       description?: string;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const clean = {
         industry: patch.industry?.trim() || null,
         website: patch.website?.trim() || null,
@@ -1341,20 +1833,32 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         hours: patch.hours?.trim() || null,
         description: patch.description?.trim() || null,
       };
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        client: { ...prev.client, ...clean },
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({ ...prev, client: { ...prev.client, ...clean } }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = await supabase
         .from("portal_clients")
         .update(clean)
-        .eq("id", data.client.id);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+        .eq("id", current.client.id)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({ ...prev, client: saved }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const saveReportDay = useCallback(
@@ -1375,13 +1879,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notify?: boolean;
       notify_at?: string | null;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const nowIso = new Date().toISOString();
       const targetDay = day?.trim() || todayIso();
       const workRows = lines
         .filter((l) => l.title.trim())
         .map((l) => ({
-          client_id: data.client.id,
+          client_id: current.client.id,
           title: l.title.trim(),
           status: l.status || "done",
           minutes: l.minutes || null,
@@ -1393,43 +1898,80 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         }));
       const hasNotes = Boolean(author?.trim() || blockers?.trim() || notes?.trim());
       const reportRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         day: targetDay,
         author: author?.trim() || null,
         blockers: blockers?.trim() || null,
         notes: notes?.trim() || null,
         sent_at: new Date().toTimeString().slice(0, 5),
       };
+      const stamp = Date.now();
+      const tempIds = workRows.map((_, i) =>
+        mode !== "live" ? `work-${stamp}-${i}` : `opt-work-${stamp}-${i}`,
+      );
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        work: sortRows(
+          [...workRows.map((r, i) => ({ id: tempIds[i], ...r })), ...prev.work],
+          "day",
+          false,
+        ),
+        reports: hasNotes
+          ? sortRows([reportRow, ...prev.reports.filter((r) => r.day !== targetDay)], "day", false)
+          : prev.reports,
+      });
 
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          work: [
-            ...workRows.map((r, i) => ({ id: `work-${Date.now()}-${i}`, ...r })),
-            ...prev.work,
-          ],
-          reports: hasNotes
-            ? [reportRow, ...prev.reports.filter((r) => r.day !== targetDay)]
-            : prev.reports,
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
 
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      let savedWork: PortalWork[] = [];
       if (workRows.length > 0) {
-        const { error: err } = await supabase.from("portal_work").insert(workRows);
-        if (err) throw new Error(friendlyError(err.message));
+        const { data: inserted, error: err } = await supabase
+          .from("portal_work")
+          .insert(workRows)
+          .select("*");
+        if (err) {
+          rollback();
+          throw new Error(friendlyError(err.message));
+        }
+        savedWork = (inserted ?? []) as PortalWork[];
       }
+      let savedReport: PortalReport | null = null;
       if (hasNotes) {
-        const { error: rErr } = await supabase
+        const { data: rep, error: rErr } = await supabase
           .from("portal_reports")
-          .upsert({ ...reportRow, source: "app" }, { onConflict: "client_id,day" });
-        if (rErr) throw new Error(friendlyError(rErr.message));
+          .upsert({ ...reportRow, source: "app" }, { onConflict: "client_id,day" })
+          .select("*")
+          .maybeSingle();
+        if (rErr) {
+          rollback();
+          throw new Error(friendlyError(rErr.message));
+        }
+        if (rep) savedReport = rep as PortalReport;
       }
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const tempSet = new Set(tempIds);
+      patchLive((prev) => {
+        let nextWork = prev.work;
+        if (savedWork.length > 0) {
+          const savedIds = new Set(savedWork.map((w) => w.id));
+          nextWork = sortRows(
+            [...savedWork, ...prev.work.filter((w) => !tempSet.has(w.id) && !savedIds.has(w.id))],
+            "day",
+            false,
+          );
+        }
+        const nextReports = savedReport
+          ? sortRows([savedReport, ...prev.reports.filter((r) => r.day !== targetDay)], "day", false)
+          : prev.reports;
+        return { ...prev, work: nextWork, reports: nextReports };
+      });
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const createContent = useCallback(
@@ -1480,10 +2022,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       status?: string;
       notify?: boolean;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const chList = channels && channels.length > 0 ? channels : [channel];
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: title.trim(),
         date: date || todayIso(),
         time: time?.trim() || null,
@@ -1506,36 +2049,57 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         status: status || (studio ? "review" : "idea"),
         notify,
       };
+      const tempId = id || (mode !== "live" ? `cnt-${Date.now()}` : `opt-cnt-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: id
+          ? sortRows(prev.content.map((c) => (c.id === id ? { ...c, ...baseRow } : c)), "date", true)
+          : upsertRowById(
+              prev.content,
+              {
+                id: tempId,
+                ...baseRow,
+                origin: studio ? "studio" : "client",
+                created_at: new Date().toISOString(),
+              },
+              "content",
+            ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: id
-            ? prev.content.map((c) => (c.id === id ? { ...c, ...baseRow } : c))
-            : [
-                {
-                  id: `cnt-${Date.now()}`,
-                  ...baseRow,
-                  origin: studio ? "studio" : "client",
-                  created_at: new Date().toISOString(),
-                },
-                ...prev.content,
-              ],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_content").update(baseRow).eq("id", id)
-        : await supabase.from("portal_content").insert({
-            ...baseRow,
-            origin: studio ? "studio" : "client",
-            created_at: new Date().toISOString(),
-          });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase.from("portal_content").update(baseRow).eq("id", id).select("*").maybeSingle()
+        : await supabase
+            .from("portal_content")
+            .insert({
+              ...baseRow,
+              origin: studio ? "studio" : "client",
+              created_at: new Date().toISOString(),
+            })
+            .select("*")
+            .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          content: upsertRowById(
+            prev.content,
+            saved as PortalContent,
+            "content",
+            id ? undefined : tempId,
+          ),
+        }));
+      }
     },
-    [data, mode, studio, mutateDemo, fetchLiveDataset],
+    [mode, studio, mutateDemo, applyOptimistic, patchLive],
   );
 
   const updateContent = useCallback(
@@ -1550,33 +2114,51 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         client_verdict_at?: string | null;
       },
     ): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: sortRows(
+          prev.content.map((c) => (c.id === contentId ? { ...c, ...patch } : c)),
+          "date",
+          true,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: prev.content.map((c) => (c.id === contentId ? { ...c, ...patch } : c)),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
+      const { data: saved, error: err } = await supabase
         .from("portal_content")
         .update(patch)
-        .eq("id", contentId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+        .eq("id", contentId)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          content: upsertRowById(prev.content, saved as PortalContent, "content"),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const duplicateContent = useCallback(
     async (contentId: string): Promise<void> => {
-      if (!data) return;
-      const orig = data.content.find((c) => c.id === contentId);
+      const current = dataRef.current;
+      if (!current) return;
+      const orig = current.content.find((c) => c.id === contentId);
       if (!orig) return;
       const copyRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: `${orig.title} (copia)`.slice(0, 180),
         date: orig.date || todayIso(),
         time: orig.time || null,
@@ -1600,28 +2182,44 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         notify: false,
         created_at: new Date().toISOString(),
       };
+      const tempId = mode !== "live" ? `cnt-${Date.now()}` : `opt-cnt-${Date.now()}`;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: upsertRowById(prev.content, { id: tempId, ...copyRow }, "content"),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: [{ id: `cnt-${Date.now()}`, ...copyRow }, ...prev.content],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = await supabase.from("portal_content").insert(copyRow);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = await supabase
+        .from("portal_content")
+        .insert(copyRow)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          content: upsertRowById(prev.content, saved as PortalContent, "content", tempId),
+        }));
+      }
     },
-    [data, mode, studio, mutateDemo, fetchLiveDataset],
+    [mode, studio, mutateDemo, applyOptimistic, patchLive],
   );
 
   const bulkCreateContent = useCallback(
     async (rows: ImportedContentRow[]): Promise<number> => {
-      if (!data || !rows.length) return 0;
+      const current = dataRef.current;
+      if (!current || !rows.length) return 0;
       const nowIso = new Date().toISOString();
       const payload = rows.map((r) => ({
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: r.title,
         date: r.date || todayIso(),
         time: r.time || null,
@@ -1644,47 +2242,78 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         origin: r.origin || "claude",
         notify: false,
       }));
-      if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: [
+      const stamp = Date.now();
+      const tempIds = payload.map((_, i) =>
+        mode !== "live" ? `cnt-imp-${stamp}-${i}` : `opt-cnt-imp-${stamp}-${i}`,
+      );
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: sortRows(
+          [
             ...prev.content,
-            ...payload.map((p, i) => ({
-              ...p,
-              id: `cnt-imp-${Date.now()}-${i}`,
-              created_at: nowIso,
-            })),
+            ...payload.map((p, i) => ({ ...p, id: tempIds[i], created_at: nowIso })),
           ],
-        }));
-        await hapticSuccess();
+          "date",
+          true,
+        ),
+      });
+      if (mode !== "live") {
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return payload.length;
       }
-      const { error: err } = await supabase.from("portal_content").insert(payload);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: savedRows, error: err } = await supabase
+        .from("portal_content")
+        .insert(payload)
+        .select("*");
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (savedRows?.length) {
+        const tempSet = new Set(tempIds);
+        const savedIds = new Set((savedRows as PortalContent[]).map((r) => r.id));
+        patchLive((prev) => ({
+          ...prev,
+          content: sortRows(
+            [
+              ...prev.content.filter((c) => !tempSet.has(c.id) && !savedIds.has(c.id)),
+              ...(savedRows as PortalContent[]),
+            ],
+            "date",
+            true,
+          ),
+        }));
+      }
       return payload.length;
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeContent = useCallback(
     async (contentId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        content: prev.content.filter((c) => c.id !== contentId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          content: prev.content.filter((c) => c.id !== contentId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_content").delete().eq("id", contentId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const createTask = useCallback(
@@ -1707,9 +2336,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       status?: string;
       notify?: boolean;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: title.trim(),
         description: description?.trim() || null,
         due_date: due_date?.trim() || null,
@@ -1718,43 +2348,67 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         notify,
         status: status || "pending",
       };
+      const tempId = id || (mode !== "live" ? `task-${Date.now()}` : `opt-task-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        tasks: id
+          ? prev.tasks.map((t) => (t.id === id ? { ...t, ...baseRow } : t))
+          : upsertRowById(
+              prev.tasks,
+              { id: tempId, ...baseRow, created_at: new Date().toISOString() },
+              "tasks",
+            ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          tasks: id
-            ? prev.tasks.map((t) => (t.id === id ? { ...t, ...baseRow } : t))
-            : [{ id: `task-${Date.now()}`, ...baseRow, created_at: new Date().toISOString() }, ...prev.tasks],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_tasks").update(baseRow).eq("id", id)
-        : await supabase.from("portal_tasks").insert({ ...baseRow, created_at: new Date().toISOString() });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase.from("portal_tasks").update(baseRow).eq("id", id).select("*").maybeSingle()
+        : await supabase
+            .from("portal_tasks")
+            .insert({ ...baseRow, created_at: new Date().toISOString() })
+            .select("*")
+            .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          tasks: upsertRowById(prev.tasks, saved as PortalTask, "tasks", id ? undefined : tempId),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeTask = useCallback(
     async (taskId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== taskId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          tasks: prev.tasks.filter((t) => t.id !== taskId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_tasks").delete().eq("id", taskId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const createResource = useCallback(
@@ -1777,9 +2431,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notify?: boolean;
       notify_at?: string | null;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         title: title.trim(),
         kind,
         category: category?.trim() || "General",
@@ -1788,55 +2443,86 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         notify,
         ...(notify_at !== undefined ? { notify_at } : {}),
       };
+      const tempId = id || (mode !== "live" ? `res-${Date.now()}` : `opt-res-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        resources: id
+          ? prev.resources.map((r) => (r.id === id ? { ...r, ...baseRow } : r))
+          : upsertRowById(
+              prev.resources,
+              {
+                id: tempId,
+                ...baseRow,
+                origin: studio ? "studio" : "client",
+                created_at: new Date().toISOString(),
+              },
+              "resources",
+            ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          resources: id
-            ? prev.resources.map((r) => (r.id === id ? { ...r, ...baseRow } : r))
-            : [
-                {
-                  id: `res-${Date.now()}`,
-                  ...baseRow,
-                  origin: studio ? "studio" : "client",
-                  created_at: new Date().toISOString(),
-                },
-                ...prev.resources,
-              ],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_resources").update(baseRow).eq("id", id)
-        : await supabase.from("portal_resources").insert({
-            ...baseRow,
-            origin: studio ? "studio" : "client",
-            created_at: new Date().toISOString(),
-          });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase
+            .from("portal_resources")
+            .update(baseRow)
+            .eq("id", id)
+            .select("*")
+            .maybeSingle()
+        : await supabase
+            .from("portal_resources")
+            .insert({
+              ...baseRow,
+              origin: studio ? "studio" : "client",
+              created_at: new Date().toISOString(),
+            })
+            .select("*")
+            .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          resources: upsertRowById(
+            prev.resources,
+            saved as PortalResource,
+            "resources",
+            id ? undefined : tempId,
+          ),
+        }));
+      }
     },
-    [data, mode, studio, mutateDemo, fetchLiveDataset],
+    [mode, studio, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeResource = useCallback(
     async (resourceId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        resources: prev.resources.filter((r) => r.id !== resourceId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          resources: prev.resources.filter((r) => r.id !== resourceId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_resources").delete().eq("id", resourceId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const saveLead = useCallback(
@@ -1861,9 +2547,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       campaign?: string;
       notes?: string;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const row = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         name: name.trim(),
         contact: contact?.trim() || null,
         source,
@@ -1873,43 +2560,59 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         notes: notes?.trim() || null,
         date: date?.trim() || todayIso(),
       };
+      const tempId = id || (mode !== "live" ? `lead-${Date.now()}` : `opt-lead-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        leads: id
+          ? prev.leads.map((l) => (l.id === id ? { ...l, ...row } : l))
+          : upsertRowById(prev.leads, { id: tempId, ...row }, "leads"),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          leads: id
-            ? prev.leads.map((l) => (l.id === id ? { ...l, ...row } : l))
-            : [{ id: `lead-${Date.now()}`, ...row }, ...prev.leads],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_leads").update(row).eq("id", id)
-        : await supabase.from("portal_leads").insert(row);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase.from("portal_leads").update(row).eq("id", id).select("*").maybeSingle()
+        : await supabase.from("portal_leads").insert(row).select("*").maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          leads: upsertRowById(prev.leads, saved as PortalLead, "leads", id ? undefined : tempId),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeLead = useCallback(
     async (leadId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        leads: prev.leads.filter((l) => l.id !== leadId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          leads: prev.leads.filter((l) => l.id !== leadId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_leads").delete().eq("id", leadId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const upsertMetrics = useCallback(
@@ -1927,11 +2630,12 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       spend?: number;
       posts?: number;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const month = params.month.length === 7 ? `${params.month}-01` : params.month;
       const channel = params.channel || "total";
       const row = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         month,
         channel,
         reach: params.reach ?? 0,
@@ -1945,42 +2649,68 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         spend: params.spend ?? 0,
         posts: params.posts ?? 0,
       };
-      if (mode !== "live") {
-        mutateDemo((prev) => {
-          const exists = prev.metrics.some((m) => m.month === month && m.channel === channel);
-          return {
-            ...prev,
-            metrics: exists
+      const tempId = mode !== "live" ? `met-${Date.now()}` : `opt-met-${Date.now()}`;
+      const applyLocal = (prev: PortalDataset): PortalDataset => {
+        const exists = prev.metrics.some((m) => m.month === month && m.channel === channel);
+        return {
+          ...prev,
+          metrics: sortRows(
+            exists
               ? prev.metrics.map((m) =>
                   m.month === month && m.channel === channel ? { ...m, ...row } : m,
                 )
-              : [{ id: `met-${Date.now()}`, ...row }, ...prev.metrics],
-          };
-        });
-        await hapticSuccess();
+              : [{ id: tempId, ...row }, ...prev.metrics],
+            "month",
+            false,
+          ),
+        };
+      };
+      if (mode !== "live") {
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = await supabase
         .from("portal_metrics")
-        .upsert(row, { onConflict: "client_id,month,channel" });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+        .upsert(row, { onConflict: "client_id,month,channel" })
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          metrics: sortRows(
+            [
+              saved as PortalMetric,
+              ...prev.metrics.filter(
+                (m) => m.id !== (saved as PortalMetric).id && !(m.month === month && m.channel === channel),
+              ),
+            ],
+            "month",
+            false,
+          ),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const setHomeWidgets = useCallback(
     async (next: string[]): Promise<void> => {
-      await hapticTap();
+      void hapticTap();
       if (studio) {
         setStudioWidgets(next);
-        await AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}studio`, JSON.stringify(next)).catch(
+        void AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}studio`, JSON.stringify(next)).catch(
           () => {},
         );
       } else {
         setClientWidgets(next);
-        await AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}client`, JSON.stringify(next)).catch(
+        void AsyncStorage.setItem(`${HOME_LAYOUT_PREFIX}client`, JSON.stringify(next)).catch(
           () => {},
         );
       }
@@ -1989,22 +2719,22 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   );
 
   const setHomeShortcuts = useCallback(async (next: string[]): Promise<void> => {
-    await hapticTap();
+    void hapticTap();
     setHomeShortcutsState(next);
-    await AsyncStorage.setItem(HOME_SHORTCUTS_KEY, JSON.stringify(next)).catch(() => {});
+    void AsyncStorage.setItem(HOME_SHORTCUTS_KEY, JSON.stringify(next)).catch(() => {});
   }, []);
 
   const resetHomeConfig = useCallback(async (): Promise<void> => {
-    await hapticSuccess();
+    void hapticSuccess();
     if (studio) {
       setStudioWidgets(DEFAULT_STUDIO_WIDGETS);
-      await AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => {});
+      void AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => {});
     } else {
       setClientWidgets(DEFAULT_CLIENT_WIDGETS);
-      await AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => {});
+      void AsyncStorage.removeItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => {});
     }
     setHomeShortcutsState(DEFAULT_SHORTCUTS);
-    await AsyncStorage.removeItem(HOME_SHORTCUTS_KEY).catch(() => {});
+    void AsyncStorage.removeItem(HOME_SHORTCUTS_KEY).catch(() => {});
   }, [studio]);
 
   const createMeeting = useCallback(
@@ -2031,14 +2761,16 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       notes?: string;
       status?: string;
     }): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
       const baseRow = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         topic: topic.trim(),
         mode: m,
         duration: duration || 45,
         starts_at: starts_at || null,
-        options: options && options.length > 0 ? options : null,
+        // portal_meetings.options es timestamptz[] NOT NULL DEFAULT '{}' en Postgres.
+        options: options && options.length > 0 ? options : [],
         link: link?.trim() || null,
         place: place?.trim() || null,
         notes: notes?.trim() || null,
@@ -2052,34 +2784,56 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             status: status || (studio ? "confirmed" : "requested"),
             created_at: new Date().toISOString(),
           };
+      const tempId = id || (mode !== "live" ? `meet-${Date.now()}` : `opt-meet-${Date.now()}`);
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        meetings: id
+          ? prev.meetings.map((item) => (item.id === id ? { ...item, ...baseRow } : item))
+          : upsertRowById(
+              prev.meetings,
+              {
+                id: tempId,
+                ...baseRow,
+                origin: studio ? "studio" : "client",
+                author: userName,
+                status: status || (studio ? "confirmed" : "requested"),
+                created_at: new Date().toISOString(),
+              },
+              "meetings",
+            ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          meetings: id
-            ? prev.meetings.map((item) => (item.id === id ? { ...item, ...baseRow } : item))
-            : [
-                {
-                  id: `meet-${Date.now()}`,
-                  ...baseRow,
-                  origin: studio ? "studio" : "client",
-                  author: userName,
-                  status: status || (studio ? "confirmed" : "requested"),
-                  created_at: new Date().toISOString(),
-                },
-                ...prev.meetings,
-              ],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = id
-        ? await supabase.from("portal_meetings").update(baseRow).eq("id", id)
-        : await supabase.from("portal_meetings").insert(row);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = id
+        ? await supabase
+            .from("portal_meetings")
+            .update(baseRow)
+            .eq("id", id)
+            .select("*")
+            .maybeSingle()
+        : await supabase.from("portal_meetings").insert(row).select("*").maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          meetings: upsertRowById(
+            prev.meetings,
+            saved as PortalMeeting,
+            "meetings",
+            id ? undefined : tempId,
+          ),
+        }));
+      }
     },
-    [data, mode, studio, userName, mutateDemo, fetchLiveDataset],
+    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const updateMeeting = useCallback(
@@ -2097,74 +2851,127 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         notes?: string | null;
       },
     ): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        meetings: prev.meetings.map((m) => (m.id === meetingId ? { ...m, ...patch } : m)),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          meetings: prev.meetings.map((m) => (m.id === meetingId ? { ...m, ...patch } : m)),
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = await supabase
         .from("portal_meetings")
         .update(patch)
-        .eq("id", meetingId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+        .eq("id", meetingId)
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          meetings: upsertRowById(prev.meetings, saved as PortalMeeting, "meetings"),
+        }));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeMeeting = useCallback(
     async (meetingId: string): Promise<void> => {
-      if (!data) return;
+      const current = dataRef.current;
+      if (!current) return;
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        meetings: prev.meetings.filter((m) => m.id !== meetingId),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          meetings: prev.meetings.filter((m) => m.id !== meetingId),
-        }));
-        await hapticTap();
+        mutateDemo(applyLocal);
+        void hapticTap();
         return;
       }
+      const rollback = applyOptimistic(applyLocal);
+      void hapticTap();
       const { error: err } = await supabase.from("portal_meetings").delete().eq("id", meetingId);
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticTap();
-      await fetchLiveDataset(data.client.id, false);
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
     },
-    [data, mode, mutateDemo, fetchLiveDataset],
+    [mode, mutateDemo, applyOptimistic],
   );
 
   const saveRating = useCallback(
     async ({ score, comment }: { score: number; comment?: string }): Promise<void> => {
-      if (!data) return;
-      const month = `${todayIso().slice(0, 7)}-01`;
+      const current = dataRef.current;
+      if (!current) return;
+      const month = targetRatingMonth();
+      const uid = user?.id || "demo-user";
       const row: PortalRating = {
-        client_id: data.client.id,
+        client_id: current.client.id,
         month,
-        user_id: user?.id || "demo-user",
+        user_id: uid,
         author: userName,
         score,
         comment: comment?.trim() || null,
         created_at: new Date().toISOString(),
       };
+      const applyLocal = (prev: PortalDataset): PortalDataset => ({
+        ...prev,
+        ratings: sortRows(
+          [row, ...prev.ratings.filter((r) => !(r.month === month && r.user_id === uid))],
+          "month",
+          false,
+        ),
+      });
       if (mode !== "live") {
-        mutateDemo((prev) => ({
-          ...prev,
-          ratings: [row, ...prev.ratings.filter((r) => r.month !== month)],
-        }));
-        await hapticSuccess();
+        mutateDemo(applyLocal);
+        void hapticSuccess();
         return;
       }
-      const { error: err } = await supabase
+      const rollback = applyOptimistic(applyLocal);
+      void hapticSuccess();
+      const { data: saved, error: err } = await supabase
         .from("portal_ratings")
-        .upsert(row, { onConflict: "client_id,month,user_id" });
-      if (err) throw new Error(friendlyError(err.message));
-      await hapticSuccess();
-      await fetchLiveDataset(data.client.id, false);
+        .upsert(
+          {
+            client_id: current.client.id,
+            month,
+            user_id: uid,
+            author: userName,
+            score,
+            comment: comment?.trim() || null,
+          },
+          { onConflict: "client_id,month,user_id" },
+        )
+        .select("*")
+        .maybeSingle();
+      if (err) {
+        rollback();
+        throw new Error(friendlyError(err.message));
+      }
+      if (saved) {
+        patchLive((prev) => ({
+          ...prev,
+          ratings: sortRows(
+            [
+              saved as PortalRating,
+              ...prev.ratings.filter((r) => !(r.month === month && r.user_id === uid)),
+            ],
+            "month",
+            false,
+          ),
+        }));
+      }
     },
-    [data, mode, user?.id, userName, mutateDemo, fetchLiveDataset],
+    [mode, user?.id, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const openResourceUrl = useCallback(
@@ -2192,6 +2999,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       mode,
       authenticated,
       studio,
+      can,
+      sectionVisible,
       userEmail,
       userName,
       portals,
@@ -2205,7 +3014,6 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       biometricAvailable,
       biometricEnabled,
       locked,
-      overlay,
       unreadCount,
       homeWidgets,
       homeShortcuts,
@@ -2264,6 +3072,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       mode,
       authenticated,
       studio,
+      can,
+      sectionVisible,
       userEmail,
       userName,
       portals,
@@ -2277,7 +3087,6 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       biometricAvailable,
       biometricEnabled,
       locked,
-      overlay,
       unreadCount,
       homeWidgets,
       homeShortcuts,
@@ -2333,7 +3142,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     ],
   );
 
-  return <PortalContext.Provider value={value}>{children}</PortalContext.Provider>;
+  return (
+    <PortalContext.Provider value={value}>
+      <PortalOverlayContext.Provider value={overlay}>{children}</PortalOverlayContext.Provider>
+    </PortalContext.Provider>
+  );
 }
 
 export function usePortal(): PortalContextValue {

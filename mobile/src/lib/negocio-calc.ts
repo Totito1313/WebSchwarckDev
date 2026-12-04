@@ -722,7 +722,10 @@ export type NgEventKind =
   | "project"
   | "expense"
   | "time"
-  | "page";
+  | "page"
+  | "lead"
+  | "post"
+  | "campaign";
 
 export interface NgEvent {
   id: string;
@@ -740,11 +743,33 @@ export interface NgEvent {
     | "briefcase"
     | "receipt"
     | "stopwatch"
-    | "square-article";
-  ref?: { col: "docs" | "tasks" | "projects" | "expenses" | "time" | "pages"; id: string };
+    | "square-article"
+    | "funnel"
+    | "megaphone"
+    | "rocket";
+  ref?: {
+    col: "docs" | "tasks" | "projects" | "expenses" | "time" | "pages" | "leads" | "posts" | "campaigns";
+    id: string;
+  };
 }
 
 export function buildActivity(data: NgData, limit = 120): NgEvent[] {
+  const customerById = new Map(data.customers.map((c) => [c.id, c]));
+  const projectById = new Map(data.projects.map((p) => [p.id, p]));
+  const brandById = new Map((data.brands || []).map((b) => [b.id, b]));
+  const fastBrand = (bid?: string): string => (bid ? brandById.get(bid)?.name || "" : "");
+  const fastCustomer = (d: NgDoc): string => {
+    const snap = d.customer?.name?.trim();
+    if (snap) return snap;
+    const found = d.customerId ? customerById.get(d.customerId) : undefined;
+    return found?.name?.trim() || "Sin cliente";
+  };
+  const fastProject = (pid?: string): string => (pid ? projectById.get(pid)?.name || "" : "");
+  const fastTaskKey = (t: NgTask): string => {
+    if (!t.num) return "";
+    const p = t.projectId ? projectById.get(t.projectId) : null;
+    return `${p ? projectCode(p) : NO_PROJECT_CODE}-${t.num}`;
+  };
   const base = data.settings.currency || "USD";
   const events: NgEvent[] = [];
 
@@ -755,7 +780,7 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
         kind: "doc",
         at: d.createdAt,
         title: `${DOC_WORD[d.type] || "Documento"} ${d.number || "nueva"}`,
-        detail: `${docCustomerName(d, data)} · ${ngMoney(docTotals(d).total, d.currency || base)}`,
+        detail: `${fastCustomer(d)} · ${ngMoney(docTotals(d).total, d.currency || base)}`,
         color: DOC_TYPE_COLOR[d.type] || "#387aff",
         icon: "file-dollar",
         ref: { col: "docs", id: d.id },
@@ -767,7 +792,7 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
         kind: "payment",
         at: p.date,
         title: `Cobro de ${ngMoney(Number(p.amount) || 0, d.currency || base)}`,
-        detail: `${d.number || DOC_WORD[d.type]} · ${docCustomerName(d, data)}${p.method ? ` · ${p.method}` : ""}`,
+        detail: `${d.number || DOC_WORD[d.type]} · ${fastCustomer(d)}${p.method ? ` · ${p.method}` : ""}`,
         color: "#34c759",
         icon: "circle-dollar",
         ref: { col: "docs", id: d.id },
@@ -782,7 +807,7 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
         kind: "task-done",
         at: t.doneAt,
         title: t.title || "Tarea",
-        detail: `${taskKey(t, data)}${t.projectId ? ` · ${projectName(data, t.projectId)}` : ""} · completada`,
+        detail: `${fastTaskKey(t)}${t.projectId ? ` · ${fastProject(t.projectId)}` : ""} · completada`,
         color: "#34c759",
         icon: "circle-check-fill",
         ref: { col: "tasks", id: t.id },
@@ -793,7 +818,7 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
         kind: "task-new",
         at: t.createdAt,
         title: t.title || "Tarea",
-        detail: `${taskKey(t, data)}${t.projectId ? ` · ${projectName(data, t.projectId)}` : ""} · creada`,
+        detail: `${fastTaskKey(t)}${t.projectId ? ` · ${fastProject(t.projectId)}` : ""} · creada`,
         color: "#8e8e93",
         icon: "circle-plus",
         ref: { col: "tasks", id: t.id },
@@ -850,7 +875,7 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
       kind: "time",
       at: e.end || e.createdAt || e.date,
       title: `${durationText(Number(e.minutes) || 0)} registradas`,
-      detail: [projectName(data, e.projectId), e.note].filter(Boolean).join(" · ") || "Sin proyecto",
+      detail: [fastProject(e.projectId), e.note].filter(Boolean).join(" · ") || "Sin proyecto",
       color: "#387aff",
       icon: "stopwatch",
       ref: { col: "time", id: e.id },
@@ -868,6 +893,77 @@ export function buildActivity(data: NgData, limit = 120): NgEvent[] {
       color: "#8e5bd6",
       icon: "square-article",
       ref: { col: "pages", id: pg.id },
+    });
+  }
+
+  for (const l of data.leads || []) {
+    const name = l.name?.trim() || l.company?.trim() || "Lead";
+    if (l.stage === "won" && l.wonAt) {
+      events.push({
+        id: `lead-won-${l.id}`,
+        kind: "lead",
+        at: l.wonAt,
+        title: `Lead ganado · ${name}`,
+        detail: [l.company && l.company !== name ? l.company : "", l.value ? ngMoney(Number(l.value) || 0, l.currency || base) : ""]
+          .filter(Boolean)
+          .join(" · ") || "Oportunidad cerrada",
+        color: "#34c759",
+        icon: "funnel",
+        ref: { col: "leads", id: l.id },
+      });
+    } else if (l.createdAt || l.createdOn) {
+      events.push({
+        id: `lead-${l.id}`,
+        kind: "lead",
+        at: l.createdAt || l.createdOn || "",
+        title: `Nuevo lead · ${name}`,
+        detail: [l.company && l.company !== name ? l.company : "", l.interest || l.source || ""].filter(Boolean).join(" · ") || "Embudo de ventas",
+        color: "#00b8d4",
+        icon: "funnel",
+        ref: { col: "leads", id: l.id },
+      });
+    }
+  }
+
+  for (const p of data.posts || []) {
+    const at =
+      (typeof p.updatedAt === "string" && p.updatedAt) ||
+      (typeof p.createdAt === "string" && p.createdAt) ||
+      p.date ||
+      "";
+    if (!at) continue;
+    events.push({
+      id: `post-${p.id}`,
+      kind: "post",
+      at,
+      title: p.title?.trim() || "Publicación",
+      detail: [fastBrand(p.brandId), p.status === "publicado" ? "Publicada" : p.status || "Marketing"]
+        .filter(Boolean)
+        .join(" · "),
+      color: p.status === "publicado" ? "#34c759" : "#e1306c",
+      icon: "megaphone",
+      ref: { col: "posts", id: p.id },
+    });
+  }
+
+  for (const c of data.campaigns || []) {
+    const at =
+      (typeof c.updatedAt === "string" && c.updatedAt) ||
+      (typeof c.createdAt === "string" && c.createdAt) ||
+      c.start ||
+      "";
+    if (!at) continue;
+    events.push({
+      id: `camp-${c.id}`,
+      kind: "campaign",
+      at,
+      title: c.name?.trim() || "Campaña",
+      detail: [fastBrand(c.brandId), c.goal || (c.status === "active" ? "Activa" : c.status === "done" ? "Cerrada" : "Planificada")]
+        .filter(Boolean)
+        .join(" · "),
+      color: c.color || "#f97316",
+      icon: "rocket",
+      ref: { col: "campaigns", id: c.id },
     });
   }
 
@@ -1087,24 +1183,61 @@ export interface NgCustomerStats {
   quotes: number;
 }
 
+function computeStatsFromDocs(docs: NgDoc[], base: string): NgCustomerStats {
+  let billed = 0;
+  let collected = 0;
+  let settled = 0;
+  let due = 0;
+  let openCount = 0;
+  let overdue = 0;
+  let quotes = 0;
+  for (const d of docs) {
+    if (d.type === "quote") quotes++;
+    if (d.type !== "invoice" || !docCounts(d)) continue;
+    const t = docTotals(d);
+    billed += inBase(d, t.total, base) ?? 0;
+    settled += inBase(d, t.paid, base) ?? 0;
+    for (const p of d.payments || []) collected += paymentBase(d, p, base) ?? 0;
+    if (t.due > 0) {
+      openCount++;
+      due += inBase(d, t.due, base) ?? 0;
+      if (docStatus(d) === "overdue") overdue++;
+    }
+  }
+  return {
+    docs,
+    billed: round2(billed),
+    collected: round2(collected),
+    settled: round2(settled),
+    due: round2(due),
+    pending: openCount - overdue,
+    overdue,
+    quotes,
+  };
+}
+
 /** Lo facturado, cobrado y pendiente de un cliente, en la moneda principal (como customerStats de la web). */
 export function customerStats(data: NgData, id: string): NgCustomerStats {
   const base = data.settings.currency || "USD";
   const docs = data.docs.filter((d) => d.customerId === id);
-  const invoices = docs.filter((d) => d.type === "invoice" && docCounts(d));
-  const sum = (values: number[]) => round2(values.reduce((s, v) => s + v, 0));
-  const open = invoices.filter((d) => docTotals(d).due > 0);
-  const overdue = open.filter((d) => docStatus(d) === "overdue").length;
-  return {
-    docs,
-    billed: sum(invoices.map((d) => inBase(d, docTotals(d).total, base) ?? 0)),
-    collected: sum(invoices.flatMap((d) => (d.payments || []).map((p) => paymentBase(d, p, base) ?? 0))),
-    settled: sum(invoices.map((d) => inBase(d, docTotals(d).paid, base) ?? 0)),
-    due: sum(open.map((d) => inBase(d, docTotals(d).due, base) ?? 0)),
-    pending: open.length - overdue,
-    overdue,
-    quotes: docs.filter((d) => d.type === "quote").length,
-  };
+  return computeStatsFromDocs(docs, base);
+}
+
+/** Calcula estadísticas de todos los clientes en una sola pasada O(D) en vez de O(C × D). */
+export function allCustomerStats(data: NgData): Map<string, NgCustomerStats> {
+  const base = data.settings.currency || "USD";
+  const byCustomer = new Map<string, NgDoc[]>();
+  for (const d of data.docs) {
+    if (!d.customerId) continue;
+    const arr = byCustomer.get(d.customerId);
+    if (arr) arr.push(d);
+    else byCustomer.set(d.customerId, [d]);
+  }
+  const out = new Map<string, NgCustomerStats>();
+  for (const c of data.customers) {
+    out.set(c.id, computeStatsFromDocs(byCustomer.get(c.id) || [], base));
+  }
+  return out;
 }
 
 export const initials = (name?: string): string =>

@@ -60,6 +60,7 @@ export default function PerfilScreen(): JSX.Element {
     selectPortal,
     enterDemo,
     refresh,
+    can,
     updateClientInfo,
     openResourceUrl,
     signOut,
@@ -199,7 +200,7 @@ export default function PerfilScreen(): JSX.Element {
             title="Datos del negocio"
             description={client.industry || "Información compartida con el estudio"}
             action={
-              editingBiz ? undefined : (
+              editingBiz || !can("business.edit") ? undefined : (
                 <PillButton
                   label="Editar"
                   icon="create-outline"
@@ -341,7 +342,9 @@ export default function PerfilScreen(): JSX.Element {
 
                 {!client.website && !client.instagram && !client.phone && !client.description ? (
                   <Text className="text-[12.5px] text-muted">
-                    Toca Editar para completar tu web, Instagram, teléfono u horarios.
+                    {can("business.edit")
+                      ? "Toca Editar para completar tu web, Instagram, teléfono u horarios."
+                      : "Sin datos del negocio registrados aún."}
                   </Text>
                 ) : null}
               </View>

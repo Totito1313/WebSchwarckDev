@@ -11,6 +11,7 @@ import { ScreenEmbed } from "@/components/ScreenEmbed";
 import { WEEK_SHORT, addMinutes, dayKey, fromDayTime, hhmm } from "@/lib/agenda";
 import type { AgendaEvent, AgendaView } from "@/lib/agenda";
 import { CHANNEL_META } from "@/lib/format";
+import type { PortalPermKey } from "@/lib/portal-perms";
 import { usePortal } from "@/lib/portal-store";
 import type { PortalDataset } from "@/lib/types";
 import CronologiaScreen from "@/screens/CronologiaScreen";
@@ -36,30 +37,36 @@ const CONTENT_STATUS_COLOR: Record<string, string> = {
 };
 
 /** Lo que tiene fecha en el proyecto, como eventos de la agenda. */
-function eventsOf(data: PortalDataset | null, studio: boolean): AgendaEvent[] {
+function eventsOf(
+  data: PortalDataset | null,
+  studio: boolean,
+  can: (perm: PortalPermKey) => boolean,
+): AgendaEvent[] {
   if (!data) return [];
   const out: AgendaEvent[] = [];
-  for (const c of data.content) {
-    const start = c.date ? fromDayTime(c.date, c.time) : null;
-    if (!start) continue;
-    const timed = Boolean(c.time);
-    out.push({
-      id: `content-${c.id}`,
-      kind: "content",
-      refId: c.id,
-      title: c.title || "Publicación",
-      start,
-      end: timed ? addMinutes(start, 30) : addMinutes(start, 24 * 60),
-      allDay: !timed,
-      color:
-        (c.channel && CHANNEL_META[c.channel]?.color) ||
-        CONTENT_STATUS_COLOR[c.status] ||
-        "#387aff",
-      status: c.status === "idea" ? "unconfirmed" : "confirmed",
-      readOnly: !studio || c.status === "published",
-      noResize: true,
-      subtitle: c.format || undefined,
-    });
+  if (can("content.view")) {
+    for (const c of data.content) {
+      const start = c.date ? fromDayTime(c.date, c.time) : null;
+      if (!start) continue;
+      const timed = Boolean(c.time);
+      out.push({
+        id: `content-${c.id}`,
+        kind: "content",
+        refId: c.id,
+        title: c.title || "Publicación",
+        start,
+        end: timed ? addMinutes(start, 30) : addMinutes(start, 24 * 60),
+        allDay: !timed,
+        color:
+          (c.channel && CHANNEL_META[c.channel]?.color) ||
+          CONTENT_STATUS_COLOR[c.status] ||
+          "#387aff",
+        status: c.status === "idea" ? "unconfirmed" : "confirmed",
+        readOnly: !studio || c.status === "published",
+        noResize: true,
+        subtitle: c.format || undefined,
+      });
+    }
   }
   for (const m of data.meetings) {
     if (!m.starts_at || m.status === "cancelled" || m.status === "declined") continue;
@@ -77,51 +84,57 @@ function eventsOf(data: PortalDataset | null, studio: boolean): AgendaEvent[] {
       readOnly: !studio || m.status === "done",
     });
   }
-  for (const p of data.posts) {
-    if (p.kind === "report" || !p.occurred_at) continue;
-    const start = new Date(p.occurred_at);
-    if (Number.isNaN(start.getTime())) continue;
-    out.push({
-      id: `post-${p.id}`,
-      kind: "post",
-      refId: p.id,
-      title: p.title,
-      start,
-      end: addMinutes(start, 20),
-      color: p.kind === "announcement" ? "#e1306c" : p.kind === "milestone" ? "#ff9800" : "#00b8d4",
-      readOnly: true,
-    });
+  if (can("timeline.view")) {
+    for (const p of data.posts) {
+      if (p.kind === "report" || !p.occurred_at) continue;
+      const start = new Date(p.occurred_at);
+      if (Number.isNaN(start.getTime())) continue;
+      out.push({
+        id: `post-${p.id}`,
+        kind: "post",
+        refId: p.id,
+        title: p.title,
+        start,
+        end: addMinutes(start, 20),
+        color: p.kind === "announcement" ? "#e1306c" : p.kind === "milestone" ? "#ff9800" : "#00b8d4",
+        readOnly: true,
+      });
+    }
   }
-  for (const t of data.tasks) {
-    if (!t.due_date || t.status === "done") continue;
-    const start = fromDayTime(t.due_date);
-    if (!start) continue;
-    out.push({
-      id: `task-${t.id}`,
-      kind: "task",
-      refId: t.id,
-      title: `Vence: ${t.title}`,
-      start,
-      end: addMinutes(start, 24 * 60),
-      allDay: true,
-      color: t.priority === "high" ? "#ff3b30" : "#ff9800",
-      readOnly: true,
-    });
+  if (can("tasks.view")) {
+    for (const t of data.tasks) {
+      if (!t.due_date || t.status === "done") continue;
+      const start = fromDayTime(t.due_date);
+      if (!start) continue;
+      out.push({
+        id: `task-${t.id}`,
+        kind: "task",
+        refId: t.id,
+        title: `Vence: ${t.title}`,
+        start,
+        end: addMinutes(start, 24 * 60),
+        allDay: true,
+        color: t.priority === "high" ? "#ff3b30" : "#ff9800",
+        readOnly: true,
+      });
+    }
   }
-  for (const w of data.work) {
-    const start = w.day ? fromDayTime(w.day) : null;
-    if (!start) continue;
-    out.push({
-      id: `work-${w.id}`,
-      kind: "work",
-      refId: w.id,
-      title: w.title,
-      start,
-      end: addMinutes(start, 24 * 60),
-      allDay: true,
-      color: w.status === "done" ? "#34c759" : "#8e8e93",
-      readOnly: true,
-    });
+  if (can("report.view")) {
+    for (const w of data.work) {
+      const start = w.day ? fromDayTime(w.day) : null;
+      if (!start) continue;
+      out.push({
+        id: `work-${w.id}`,
+        kind: "work",
+        refId: w.id,
+        title: w.title,
+        start,
+        end: addMinutes(start, 24 * 60),
+        allDay: true,
+        color: w.status === "done" ? "#34c759" : "#8e8e93",
+        readOnly: true,
+      });
+    }
   }
   return out;
 }
@@ -133,7 +146,7 @@ function eventsOf(data: PortalDataset | null, studio: boolean): AgendaEvent[] {
  */
 export default function AgendaTab(): JSX.Element {
   const insets = useSafeAreaInsets();
-  const { data, studio, openOverlay, updateContent, updateMeeting } = usePortal();
+  const { data, studio, can, openOverlay, updateContent, updateMeeting } = usePortal();
   const { toast } = useToast();
   const undo = useUndoToast();
   const [mode, setMode] = useState<"calendar" | "list">("calendar");
@@ -143,7 +156,16 @@ export default function AgendaTab(): JSX.Element {
     () => new Set<Kind>(["content", "meeting", "post", "task"])
   );
 
-  const all = eventsOf(data, studio);
+  const canTimeline = can("timeline.view") || can("report.view");
+  const visibleKinds = KINDS.filter((k) => {
+    if (k.id === "content") return can("content.view");
+    if (k.id === "post") return can("timeline.view");
+    if (k.id === "task") return can("tasks.view");
+    if (k.id === "work") return can("report.view");
+    return true;
+  });
+
+  const all = eventsOf(data, studio, can);
   const events = all.filter((e) => shown.has(e.kind as Kind));
   const counts = new Map<string, number>();
   for (const e of all) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
@@ -155,12 +177,13 @@ export default function AgendaTab(): JSX.Element {
       openOverlay(studio ? { type: "confirmar-reunion", id: e.refId } : { type: "reuniones" });
     else if (e.kind === "task") {
       const task = data.tasks.find((t) => t.id === e.refId) || null;
-      openOverlay(
-        studio ? { type: "crear", kind: "task", task } : { type: "enviar", taskId: e.refId }
-      );
-    } else if (e.kind === "post" && studio) {
+      if (studio) openOverlay({ type: "crear", kind: "task", task });
+      else if (can("tasks.submit") || can("send")) openOverlay({ type: "enviar", taskId: e.refId });
+      else openOverlay({ type: "hilo", target: "task", id: e.refId, title: task?.title || e.title });
+    } else if (e.kind === "post") {
       const post = data.posts.find((p) => p.id === e.refId) || null;
-      openOverlay({ type: "crear", kind: "post", post });
+      if (studio) openOverlay({ type: "crear", kind: "post", post });
+      else if (post) openOverlay({ type: "hilo", target: "post", id: post.id, title: post.title });
     } else if (e.kind === "work" && studio) {
       const work = data.work.find((w) => w.id === e.refId) || null;
       openOverlay({ type: "crear", kind: "work", work });
@@ -211,21 +234,25 @@ export default function AgendaTab(): JSX.Element {
       return next;
     });
 
+  const effectiveMode = canTimeline ? mode : "calendar";
+
   return (
     <View className="flex-1 bg-background">
       <ProjectHeader
         title="Agenda"
         action={
-          <PillButton
-            label={mode === "calendar" ? "Cronología" : "Calendario"}
-            icon={mode === "calendar" ? "list-timeline" : "calendar"}
-            size="sm"
-            variant="secondary"
-            onPress={() => setMode((m) => (m === "calendar" ? "list" : "calendar"))}
-          />
+          canTimeline ? (
+            <PillButton
+              label={effectiveMode === "calendar" ? "Cronología" : "Calendario"}
+              icon={effectiveMode === "calendar" ? "list-timeline" : "calendar"}
+              size="sm"
+              variant="secondary"
+              onPress={() => setMode((m) => (m === "calendar" ? "list" : "calendar"))}
+            />
+          ) : undefined
         }
       />
-      {mode === "calendar" ? (
+      {effectiveMode === "calendar" ? (
         <Agenda
           events={events}
           view={view}
@@ -241,7 +268,7 @@ export default function AgendaTab(): JSX.Element {
           accessory={
             <HorizontalScrollShadow surface="background" size={22} className="mb-1.5">
               <View className="flex-row gap-1.5 px-4">
-                {KINDS.map((k) => (
+                {visibleKinds.map((k) => (
                   <TagPill
                     key={k.id}
                     label={`${k.label}${counts.get(k.id) ? ` · ${counts.get(k.id)}` : ""}`}

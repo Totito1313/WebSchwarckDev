@@ -21,6 +21,7 @@ import {
 import { HojaPresence } from "@/components/HojaPresence";
 import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { LeadsSection } from "@/components/negocio/NegocioLeads";
+import { MarketingSection } from "@/components/negocio/NegocioMarketing";
 import { PaginasSection } from "@/components/negocio/NegocioPages";
 import { NegocioSheetHost } from "@/components/negocio/NegocioSheets";
 import {
@@ -45,7 +46,7 @@ import {
 import type { PortalIconName } from "@/components/PortalIcon";
 import { SwipeableTabs } from "@/components/SwipeableTabs";
 import { findTaskByKey, runningEntry } from "@/lib/negocio-calc";
-import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
+import { NEGOCIO_ORIGIN, useNegocio, useNegocioSync } from "@/lib/negocio-store";
 import type { NgSection } from "@/lib/negocio-types";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import { useToast } from "@/components/PortalToast";
@@ -55,6 +56,7 @@ const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "documentos", label: "Documentos", icon: "file-text" },
   { id: "clientes", label: "Clientes", icon: "persons" },
   { id: "leads", label: "Leads", icon: "funnel" },
+  { id: "marketing", label: "Marketing", icon: "megaphone" },
   { id: "gastos", label: "Gastos", icon: "receipt" },
   { id: "trabajo", label: "Trabajo", icon: "list-check" },
   { id: "horas", label: "Horas", icon: "stopwatch" },
@@ -81,13 +83,11 @@ export default function NegocioScreen(): JSX.Element {
     loading,
     needsLogin,
     error,
-    notice,
-    clearNotice,
     refresh,
     disconnect,
     previewDemo,
-    pending,
   } = useNegocio();
+  const { notice, clearNotice, pending } = useNegocioSync();
 
   const [section, setSection] = useState<NgSection>(isSection(params.s) ? params.s : "resumen");
   const [sheet, setSheet] = useState<NgSheet | null>(null);
@@ -125,13 +125,28 @@ export default function NegocioScreen(): JSX.Element {
     else if (nuevo === "cotizacion") first = { kind: "newdoc", type: "quote" };
     else if (nuevo === "propuesta") first = { kind: "newdoc", type: "proposal" };
     else if (params.id && params.s === "documentos") first = { kind: "doc", id: params.id };
-    else if (params.id && params.s === "trabajo") first = { kind: "task", id: params.id };
-    else if (params.id && params.s === "gastos") first = { kind: "expense", id: params.id };
+    else if (params.id && params.s === "trabajo") {
+      first = data.projects.some((p) => p.id === params.id)
+        ? { kind: "project", id: params.id }
+        : { kind: "task", id: params.id };
+    } else if (params.id && params.s === "gastos") first = { kind: "expense", id: params.id };
     else if (params.id && params.s === "proyectos") first = { kind: "project", id: params.id };
     else if (params.id && params.s === "clientes") first = { kind: "customer", id: params.id };
     else if (nuevo === "cliente") first = { kind: "customerForm" };
     else if (nuevo === "lead") first = { kind: "lead" };
     else if (params.id && params.s === "leads") first = { kind: "lead", id: params.id };
+    else if (nuevo === "publicacion") first = { kind: "post" };
+    else if (nuevo === "campana") first = { kind: "campaign" };
+    else if (nuevo === "marca") first = { kind: "brand" };
+    else if (params.id && params.s === "marketing") {
+      // El mismo enlace abre una campaña, una marca o una publicación.
+      const pid = params.id;
+      first = data.campaigns.some((c) => c.id === pid)
+        ? { kind: "campaign", id: pid }
+        : data.brands.some((b) => b.id === pid)
+          ? { kind: "brand", id: pid }
+          : { kind: "post", id: pid };
+    }
     else if (params.clave) {
       const task = findTaskByKey(data, params.clave);
       if (task) first = { kind: "task", id: task.id };
@@ -268,6 +283,7 @@ export default function NegocioScreen(): JSX.Element {
     if (id === "documentos") return <DocumentosSection data={data} />;
     if (id === "clientes") return <ClientesSection data={data} />;
     if (id === "leads") return <LeadsSection data={data} />;
+    if (id === "marketing") return <MarketingSection data={data} />;
     if (id === "gastos") return <GastosSection data={data} />;
     if (id === "trabajo") return <TrabajoSection data={data} />;
     if (id === "horas") return <HorasSection data={data} />;
@@ -318,7 +334,7 @@ export default function NegocioScreen(): JSX.Element {
               value: s.id,
               label: s.id === "horas" && running ? "Horas ●" : s.label,
               icon: s.icon,
-              content: page(sectionNode(s.id) ?? <View />),
+              render: () => page(sectionNode(s.id) ?? <View />),
             }))}
           />
         )}

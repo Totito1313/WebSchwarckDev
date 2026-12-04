@@ -5,8 +5,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import type { Href } from "expo-router";
 import { ListGroup, SearchField, Separator, useThemeColor } from "heroui-native";
-import type { JSX } from "react";
-import { useEffect, useState } from "react";
+import type { ComponentRef, JSX } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { useUniwind } from "uniwind";
@@ -31,7 +31,9 @@ import {
 } from "@/lib/negocio-calc";
 import { newPage, pageText, pageTitle } from "@/lib/negocio-pages";
 import { leadName, stageOf } from "@/lib/negocio-leads";
+import { campaignStatusOf, postStatusOf, postTitle } from "@/lib/negocio-marketing";
 import { useNegocio } from "@/lib/negocio-store";
+import { activeRatingMonth } from "@/lib/portal-perms";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 
 const RECENT_KEY = "schwarck:mobile:cmdk-recent:v1";
@@ -66,10 +68,20 @@ export function CommandPalette(): JSX.Element {
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
   const portal = usePortal();
-  const { data, studio, openOverlay, closeOverlay, setThemePref, portals, mode, enterDemo } = portal;
+  const { data, studio, can, openOverlay, closeOverlay, setThemePref, portals, mode, enterDemo } = portal;
   const ng = useNegocio();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const inputRef = useRef<ComponentRef<typeof SearchField.Input>>(null);
   const [recent, setRecent] = useState<string[]>([]);
+
+  // Espera a que la hoja termine de subir antes de levantar el teclado (evita el salto brusco en Android).
+  useEffect(() => {
+    const t = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 260);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -117,20 +129,34 @@ export function CommandPalette(): JSX.Element {
         add({ id: "todos", group: "Acciones", title: "Hoy en todos los clientes", icon: "sun", keywords: "resumen general", run: () => openOverlay({ type: "todos" }) });
       }
     } else {
-      add({ id: "enviar", group: "Acciones", title: "Enviar a Schwarck", subtitle: "Archivos, enlaces o notas", icon: "paper-plane", color: accent, keywords: "subir entregar compartir", run: () => openOverlay({ type: "enviar", taskId: null }) });
-      add({ id: "valorar", group: "Acciones", title: "Valorar el mes", icon: "star", color: "#ffca28", keywords: "opinion puntuar", run: () => openOverlay({ type: "valorar" }) });
+      if (can("send")) {
+        add({ id: "enviar", group: "Acciones", title: "Enviar a Schwarck", subtitle: "Archivos, enlaces o notas", icon: "paper-plane", color: accent, keywords: "subir entregar compartir", run: () => openOverlay({ type: "enviar", taskId: null }) });
+      }
+      if (can("rating.send") && activeRatingMonth()) {
+        add({ id: "valorar", group: "Acciones", title: "Valorar el mes", icon: "star", color: "#ffca28", keywords: "opinion puntuar", run: () => openOverlay({ type: "valorar" }) });
+      }
       add({ id: "novedades", group: "Acciones", title: "Ver novedades", icon: "bell", keywords: "avisos notificaciones", run: () => openOverlay({ type: "novedades" }) });
     }
     add({ id: "reuniones", group: "Acciones", title: "Reuniones", subtitle: "Agenda y solicitudes", icon: "calendar", keywords: "cita llamada", run: () => openOverlay({ type: "reuniones" }) });
-    add({ id: "informe", group: "Acciones", title: "Informe del mes", icon: "chart-column", keywords: "resultados resumen", run: () => openOverlay({ type: "informe" }) });
-    add({ id: "proyecto", group: "Acciones", title: "Proyecto y etapas", icon: "flag", keywords: "avance progreso", run: () => openOverlay({ type: "proyecto" }) });
+    if (can("metrics.view")) {
+      add({ id: "informe", group: "Acciones", title: "Informe del mes", icon: "chart-column", keywords: "resultados resumen", run: () => openOverlay({ type: "informe" }) });
+    }
+    if (can("project.view")) {
+      add({ id: "proyecto", group: "Acciones", title: "Proyecto y etapas", icon: "flag", keywords: "avance progreso", run: () => openOverlay({ type: "proyecto" }) });
+    }
 
     // ── Navegación ──
     add({ id: "ir-inicio", group: "Ir a", title: "Inicio", icon: "house", run: () => go("/") });
     add({ id: "ir-cronologia", group: "Ir a", title: "Cronología", icon: "list-timeline", keywords: "agenda calendario semana", run: () => go("/agenda") });
-    add({ id: "ir-marketing", group: "Ir a", title: "Marketing", icon: "chart-column", keywords: "publicaciones leads metricas", run: () => go({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href) });
-    add({ id: "ir-recursos", group: "Ir a", title: "Recursos", icon: "folder", keywords: "documentos archivos plantillas", run: () => go({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href) });
-    add({ id: "ir-peticiones", group: "Ir a", title: "Peticiones", icon: "tray", keywords: "entregas solicitudes", run: () => go({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href) });
+    if (can("content.view") || can("metrics.view") || can("leads.view")) {
+      add({ id: "ir-marketing", group: "Ir a", title: "Marketing", icon: "chart-column", keywords: "publicaciones leads metricas", run: () => go({ pathname: "/empresa", params: { tab: "marketing" } } as unknown as Href) });
+    }
+    if (can("resources.view") || can("docs.view")) {
+      add({ id: "ir-recursos", group: "Ir a", title: "Recursos", icon: "folder", keywords: "documentos archivos plantillas", run: () => go({ pathname: "/empresa", params: { tab: "documentos" } } as unknown as Href) });
+    }
+    if (can("tasks.view")) {
+      add({ id: "ir-peticiones", group: "Ir a", title: "Peticiones", icon: "tray", keywords: "entregas solicitudes", run: () => go({ pathname: "/empresa", params: { tab: "peticiones" } } as unknown as Href) });
+    }
     add({ id: "ir-marca", group: "Ir a", title: "Identidad de marca", icon: "palette", keywords: "logo colores tipografia diseño sistema marca", run: () => go({ pathname: "/empresa", params: { tab: "marca" } } as unknown as Href) });
     add({ id: "ir-perfil", group: "Ir a", title: "Perfil y ajustes", icon: "person", keywords: "cuenta biometria negocio", run: () => go("/perfil") });
 
@@ -142,6 +168,9 @@ export function CommandPalette(): JSX.Element {
       add({ id: "ng-propuesta", group: "Negocio", title: "Nueva propuesta", icon: "file-text", color: DOC_TYPE_COLOR.proposal, keywords: "comercial", run: () => negocio({ nuevo: "propuesta", s: "documentos" }) });
       add({ id: "ng-cliente", group: "Negocio", title: "Nuevo cliente", icon: "persons", color: "#387aff", keywords: "contacto empresa crm", run: () => negocio({ nuevo: "cliente", s: "clientes" }) });
       add({ id: "ng-lead", group: "Negocio", title: "Nuevo lead del estudio", subtitle: "Alguien que te escribió y aún no es cliente", icon: "funnel", color: "#00b8d4", keywords: "prospecto interesado embudo venta oportunidad", run: () => negocio({ nuevo: "lead", s: "leads" }) });
+      add({ id: "ng-publicacion", group: "Negocio", title: "Nueva publicación", subtitle: "Para el calendario de contenido de una marca", icon: "megaphone", color: "#e1306c", keywords: "post reel carrusel historia instagram facebook contenido redes marketing", run: () => negocio({ nuevo: "publicacion", s: "marketing" }) });
+      add({ id: "ng-campana", group: "Negocio", title: "Nueva campaña de marketing", subtitle: "Publicaciones y leads con un presupuesto", icon: "rocket", color: "#f97316", keywords: "campana anuncios lanzamiento promocion presupuesto", run: () => negocio({ nuevo: "campana", s: "marketing" }) });
+      add({ id: "ng-marca", group: "Negocio", title: "Nueva marca", subtitle: "Identidad, colores, pilares y hashtags", icon: "palette", color: "#9c27b0", keywords: "marca branding identidad colores marketing", run: () => negocio({ nuevo: "marca", s: "marketing" }) });
       add({ id: "ng-gasto", group: "Negocio", title: "Anotar gasto", icon: "receipt", color: "#ff3b30", keywords: "pago compra suscripcion", run: () => negocio({ nuevo: "gasto", s: "gastos" }) });
       add({ id: "ng-tarea", group: "Negocio", title: "Nueva tarea", icon: "square-check", color: "#8e5bd6", keywords: "pendiente todo", run: () => negocio({ nuevo: "tarea", s: "trabajo" }) });
       add({ id: "ng-proyecto", group: "Negocio", title: "Nuevo proyecto", icon: "briefcase", keywords: "cliente trabajo", run: () => negocio({ nuevo: "proyecto", s: "trabajo" }) });
@@ -174,7 +203,7 @@ export function CommandPalette(): JSX.Element {
       } else if (ng.data) {
         add({ id: "ng-iniciar", group: "Negocio", title: "Iniciar temporizador", subtitle: "Sin proyecto: lo eliges después", icon: "play-fill", color: accent, keywords: "cronometrar tiempo empezar", run: () => { ng.startTimer({}); negocio({ s: "horas" }); } });
       }
-      for (const [s, label] of [["documentos", "Documentos"], ["clientes", "Clientes"], ["leads", "Leads"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
+      for (const [s, label] of [["documentos", "Documentos"], ["clientes", "Clientes"], ["leads", "Leads"], ["marketing", "Marketing"], ["gastos", "Gastos"], ["trabajo", "Trabajo"], ["horas", "Horas"], ["paginas", "Páginas"], ["actividad", "Actividad"]] as const) {
         add({ id: `ng-ir-${s}`, group: "Ir a", title: `Negocio · ${label}`, icon: "briefcase", keywords: "negocio", run: () => negocio({ s }) });
       }
     }
@@ -188,89 +217,211 @@ export function CommandPalette(): JSX.Element {
     return list;
   })();
 
-  // Elementos que coinciden con lo escrito (piezas, peticiones, documentos, tareas…).
+  // Elementos que coinciden con lo escrito (usa deferredQuery para que teclear nunca se trabe).
   const results: Command[] = (() => {
-    const needle = fold(query.trim());
+    const trimmed = deferredQuery.trim();
+    const needle = fold(trimmed);
     if (needle.length < 2) return [];
     const out: Command[] = [];
     const tokens = needle.split(/\s+/).filter(Boolean);
     const hit = (text: string) => tokens.every((t) => fold(text).includes(t));
 
     // Clave de tarea exacta: «WEB-3» abre la tarea.
-    if (ng.data && /^[a-z][a-z0-9]{0,5}-\d{1,5}$/i.test(query.trim())) {
-      const t = findTaskByKey(ng.data, query.trim());
+    if (ng.data && /^[a-z][a-z0-9]{0,5}-\d{1,5}$/i.test(trimmed)) {
+      const t = findTaskByKey(ng.data, trimmed);
       if (t) {
         out.push({ id: `k-${t.id}`, group: "Resultados", title: t.title || "Tarea", subtitle: `${taskKey(t, ng.data)} · ${NG_TASK_STATUS[t.status]?.label || t.status}`, icon: "square-check", color: NG_TASK_STATUS[t.status]?.color, run: () => negocio({ s: "trabajo", id: t.id }) });
       }
     }
 
-    for (const c of data?.content ?? []) {
-      if (out.length > 14) break;
-      if (!hit(`${c.title} ${c.caption || ""} ${c.campaign || ""}`)) continue;
-      out.push({ id: `c-${c.id}`, group: "Resultados", title: c.title, subtitle: `Pieza · ${CONTENT_STATUS_META[c.status]?.label || c.status}${c.date ? ` · ${formatShortDate(c.date)}` : ""}`, icon: "sparkles", color: "#00b8d4", run: () => openOverlay({ type: "pieza", id: c.id }) });
-    }
-    for (const t of data?.tasks ?? []) {
-      if (out.length > 18) break;
-      if (!hit(`${t.title} ${t.description || ""}`)) continue;
-      out.push({
-        id: `t-${t.id}`,
-        group: "Resultados",
-        title: t.title,
-        subtitle: `Petición${t.due_date ? ` · ${formatShortDate(t.due_date)}` : ""}`,
-        icon: "tray",
-        color: "#ff9800",
-        run: () => (studio ? openOverlay({ type: "crear", kind: "task", task: t }) : openOverlay({ type: "enviar", taskId: t.id })),
+    const pushBucket = <T,>(items: readonly T[], cap: number, map: (item: T) => Command | null) => {
+      let added = 0;
+      for (const item of items) {
+        if (added >= cap) break;
+        const cmd = map(item);
+        if (!cmd) continue;
+        out.push(cmd);
+        added += 1;
+      }
+    };
+
+    if (can("content.view")) {
+      pushBucket(data?.content ?? [], 6, (c) => {
+        if (!hit(`${c.title} ${c.caption || ""} ${c.campaign || ""}`)) return null;
+        return {
+          id: `c-${c.id}`,
+          group: "Resultados",
+          title: c.title,
+          subtitle: `Pieza · ${CONTENT_STATUS_META[c.status]?.label || c.status}${c.date ? ` · ${formatShortDate(c.date)}` : ""}`,
+          icon: "sparkles",
+          color: "#00b8d4",
+          run: () => openOverlay({ type: "pieza", id: c.id }),
+        };
       });
     }
-    for (const p of data?.posts ?? []) {
-      if (out.length > 22) break;
-      if (!hit(`${p.title} ${p.body || ""}`)) continue;
-      out.push({ id: `p-${p.id}`, group: "Resultados", title: p.title, subtitle: `Cronología · ${formatShortDate(p.occurred_at)}`, icon: "megaphone", color: "#9c27b0", run: () => go("/agenda") });
+    if (can("tasks.view")) {
+      pushBucket(data?.tasks ?? [], 6, (t) => {
+        if (!hit(`${t.title} ${t.description || ""}`)) return null;
+        return {
+          id: `t-${t.id}`,
+          group: "Resultados",
+          title: t.title,
+          subtitle: `Petición${t.due_date ? ` · ${formatShortDate(t.due_date)}` : ""}`,
+          icon: "tray",
+          color: "#ff9800",
+          run: () =>
+            studio
+              ? openOverlay({ type: "crear", kind: "task", task: t })
+              : can("tasks.submit") || can("send")
+                ? openOverlay({ type: "enviar", taskId: t.id })
+                : openOverlay({ type: "chat", target: "task", targetId: t.id }),
+        };
+      });
+    }
+    if (can("timeline.view")) {
+      pushBucket(data?.posts ?? [], 5, (p) => {
+        if (!hit(`${p.title} ${p.body || ""}`)) return null;
+        return {
+          id: `p-${p.id}`,
+          group: "Resultados",
+          title: p.title,
+          subtitle: `Cronología · ${formatShortDate(p.occurred_at)}`,
+          icon: "megaphone",
+          color: "#9c27b0",
+          run: () => openOverlay({ type: "hilo", target: "post", id: p.id, title: p.title }),
+        };
+      });
     }
     if (ng.data) {
-      const base = ng.data.settings.currency || "USD";
-      for (const d of ng.data.docs) {
-        if (out.length > 28) break;
-        if (!hit(`${d.number || ""} ${d.title || ""} ${docCustomerName(d, ng.data)} ${DOC_WORD[d.type] || ""}`)) continue;
-        out.push({ id: `d-${d.id}`, group: "Resultados", title: `${d.number || "Borrador"} · ${docCustomerName(d, ng.data)}`, subtitle: `${DOC_WORD[d.type] || "Documento"} · ${ngMoney(docTotals(d).total, d.currency || base)}`, icon: "file-dollar", color: DOC_TYPE_COLOR[d.type], run: () => negocio({ s: "documentos", id: d.id }) });
-      }
-      for (const t of ng.data.tasks) {
-        if (out.length > 34) break;
-        if (out.some((x) => x.id === `k-${t.id}`)) continue;
-        if (!hit(`${t.title} ${taskKey(t, ng.data)}`)) continue;
-        out.push({ id: `nt-${t.id}`, group: "Resultados", title: t.title || "Tarea", subtitle: `${taskKey(t, ng.data)} · ${NG_TASK_STATUS[t.status]?.label || t.status}`, icon: "square-check", color: NG_TASK_STATUS[t.status]?.color, run: () => negocio({ s: "trabajo", id: t.id }) });
-      }
-      for (const p of ng.data.projects) {
-        if (out.length > 38) break;
-        if (!hit(`${p.name} ${p.code || ""}`)) continue;
-        out.push({ id: `pr-${p.id}`, group: "Resultados", title: p.name, subtitle: "Proyecto de Negocio", icon: "briefcase", run: () => negocio({ s: "proyectos", id: p.id }) });
-      }
-      for (const c of ng.data.customers) {
-        if (out.length > 32) break;
-        if (!hit(`${c.name} ${c.company || ""} ${c.email || ""}`)) continue;
-        out.push({ id: `cu-${c.id}`, group: "Resultados", title: c.company || c.name, subtitle: c.company ? `Cliente · ${c.name}` : "Cliente", icon: "persons", color: "#387aff", run: () => negocio({ s: "clientes", id: c.id }) });
-      }
-      for (const l of ng.data.leads) {
-        if (out.length > 36) break;
-        if (!hit(`${l.name} ${l.company || ""} ${l.email || ""} ${l.phone || ""} ${l.interest || ""}`)) continue;
-        out.push({ id: `ld-${l.id}`, group: "Resultados", title: leadName(l), subtitle: `Lead · ${stageOf(l).label}${l.interest ? ` · ${l.interest}` : ""}`, icon: "funnel", color: stageOf(l).color, run: () => negocio({ s: "leads", id: l.id }) });
-      }
-      for (const pg of ng.data.pages) {
-        if (out.length > 40) break;
-        if (!hit(pageText(pg))) continue;
-        out.push({ id: `pg-${pg.id}`, group: "Resultados", title: pageTitle(pg), subtitle: "Página de Negocio", icon: "square-article", color: "#8e5bd6", run: () => go({ pathname: "/pagina", params: { id: pg.id } } as unknown as Href) });
-      }
-      for (const e of ng.data.expenses) {
-        if (out.length > 42) break;
-        if (!hit(`${e.title} ${e.vendor || ""}`)) continue;
-        out.push({ id: `e-${e.id}`, group: "Resultados", title: e.title, subtitle: `Gasto · ${ngMoney(Number(e.amount) || 0, e.currency || base)} · ${formatShortDate(e.date)}`, icon: "receipt", color: "#ff3b30", run: () => negocio({ s: "gastos", id: e.id }) });
-      }
+      const ngData = ng.data;
+      const base = ngData.settings.currency || "USD";
+      pushBucket(ngData.docs, 6, (d) => {
+        if (!hit(`${d.number || ""} ${d.title || ""} ${docCustomerName(d, ngData)} ${DOC_WORD[d.type] || ""}`)) return null;
+        return {
+          id: `d-${d.id}`,
+          group: "Resultados",
+          title: `${d.number || "Borrador"} · ${docCustomerName(d, ngData)}`,
+          subtitle: `${DOC_WORD[d.type] || "Documento"} · ${ngMoney(docTotals(d).total, d.currency || base)}`,
+          icon: "file-dollar",
+          color: DOC_TYPE_COLOR[d.type],
+          run: () => negocio({ s: "documentos", id: d.id }),
+        };
+      });
+      pushBucket(ngData.tasks, 6, (t) => {
+        if (out.some((x) => x.id === `k-${t.id}`)) return null;
+        if (!hit(`${t.title} ${taskKey(t, ngData)}`)) return null;
+        return {
+          id: `nt-${t.id}`,
+          group: "Resultados",
+          title: t.title || "Tarea",
+          subtitle: `${taskKey(t, ngData)} · ${NG_TASK_STATUS[t.status]?.label || t.status}`,
+          icon: "square-check",
+          color: NG_TASK_STATUS[t.status]?.color,
+          run: () => negocio({ s: "trabajo", id: t.id }),
+        };
+      });
+      pushBucket(ngData.projects, 5, (p) => {
+        if (!hit(`${p.name} ${p.code || ""}`)) return null;
+        return {
+          id: `pr-${p.id}`,
+          group: "Resultados",
+          title: p.name,
+          subtitle: "Proyecto de Negocio",
+          icon: "briefcase",
+          run: () => negocio({ s: "trabajo", id: p.id }),
+        };
+      });
+      pushBucket(ngData.customers, 5, (c) => {
+        if (!hit(`${c.name} ${c.company || ""} ${c.email || ""}`)) return null;
+        return {
+          id: `cu-${c.id}`,
+          group: "Resultados",
+          title: c.company || c.name,
+          subtitle: c.company ? `Cliente · ${c.name}` : "Cliente",
+          icon: "persons",
+          color: "#387aff",
+          run: () => negocio({ s: "clientes", id: c.id }),
+        };
+      });
+      pushBucket(ngData.leads, 5, (l) => {
+        if (!hit(`${l.name} ${l.company || ""} ${l.email || ""} ${l.phone || ""} ${l.interest || ""}`)) return null;
+        return {
+          id: `ld-${l.id}`,
+          group: "Resultados",
+          title: leadName(l),
+          subtitle: `Lead · ${stageOf(l).label}${l.interest ? ` · ${l.interest}` : ""}`,
+          icon: "funnel",
+          color: stageOf(l).color,
+          run: () => negocio({ s: "leads", id: l.id }),
+        };
+      });
+      pushBucket(ngData.brands || [], 4, (b) => {
+        if (!hit(`${b.name} ${b.handle || ""} ${b.industry || ""} marca`)) return null;
+        return {
+          id: `br-${b.id}`,
+          group: "Resultados",
+          title: b.name,
+          subtitle: ["Marca", b.handle, b.industry].filter(Boolean).join(" · "),
+          icon: "palette",
+          color: (typeof b.colors?.primary === "string" && b.colors.primary) || "#9c27b0",
+          run: () => negocio({ s: "marketing", id: b.id }),
+        };
+      });
+      pushBucket(ngData.posts || [], 5, (p) => {
+        if (!hit(`${p.title || ""} ${p.copyIg || ""} ${p.hashtags || ""} ${p.category || ""}`)) return null;
+        const st = postStatusOf(p);
+        return {
+          id: `po-${p.id}`,
+          group: "Resultados",
+          title: postTitle(p),
+          subtitle: `Publicación · ${st.label}${p.date ? ` · ${formatShortDate(p.date)}` : ""}`,
+          icon: "megaphone",
+          color: st.color,
+          run: () => negocio({ s: "marketing", id: p.id }),
+        };
+      });
+      pushBucket(ngData.campaigns || [], 4, (c) => {
+        if (!hit(`${c.name || ""} ${c.goal || ""} campaña`)) return null;
+        return {
+          id: `cmp-${c.id}`,
+          group: "Resultados",
+          title: c.name || "Campaña",
+          subtitle: `Campaña · ${campaignStatusOf(c).label}`,
+          icon: "rocket",
+          color: c.color || "#387aff",
+          run: () => negocio({ s: "marketing", id: c.id }),
+        };
+      });
+      pushBucket(ngData.pages, 5, (pg) => {
+        if (!hit(pageText(pg))) return null;
+        return {
+          id: `pg-${pg.id}`,
+          group: "Resultados",
+          title: pageTitle(pg),
+          subtitle: "Página de Negocio",
+          icon: "square-article",
+          color: "#8e5bd6",
+          run: () => go({ pathname: "/pagina", params: { id: pg.id } } as unknown as Href),
+        };
+      });
+      pushBucket(ngData.expenses, 5, (e) => {
+        if (!hit(`${e.title} ${e.vendor || ""}`)) return null;
+        return {
+          id: `e-${e.id}`,
+          group: "Resultados",
+          title: e.title,
+          subtitle: `Gasto · ${ngMoney(Number(e.amount) || 0, e.currency || base)} · ${formatShortDate(e.date)}`,
+          icon: "receipt",
+          color: "#ff3b30",
+          run: () => negocio({ s: "gastos", id: e.id }),
+        };
+      });
     }
     return out;
   })();
 
   const sections = (() => {
-    const needle = fold(query.trim());
+    const needle = fold(deferredQuery.trim());
     const tokens = needle.split(/\s+/).filter(Boolean);
     let visible: Command[];
     if (!needle) {
@@ -320,7 +471,7 @@ export function CommandPalette(): JSX.Element {
             <PortalIcon name="magnifier" size={15} color={muted} />
           </SearchField.SearchIcon>
           <SearchField.Input
-            autoFocus
+            ref={inputRef}
             placeholder="Escribe un comando, una pieza o una clave (WEB-3)…"
             returnKeyType="go"
             onSubmitEditing={() => {

@@ -38,7 +38,7 @@ import {
   taskKey,
 } from "@/lib/negocio-calc";
 import { totalUnread, useChatRead } from "@/lib/chat-read";
-import { useNegocio, useTicker } from "@/lib/negocio-store";
+import { useNegocio, useNegocioSync, useTicker } from "@/lib/negocio-store";
 import { groupOf, groupPortals } from "@/lib/portal-groups";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { ActiveOverlay } from "@/lib/types";
@@ -115,6 +115,7 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
     mode,
     unreadCount,
     userName,
+    can,
     openOverlay,
     setThemePref,
     enterDemo,
@@ -128,6 +129,7 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
   const accent = useThemeColor("accent");
   const danger = useThemeColor("danger");
   const ng = useNegocio();
+  const ngSync = useNegocioSync();
   const ngRunning = runningEntry(ng.data);
   const ngSummary = useMemo(
     () => (ng.data && !ngRunning ? businessSummary(ng.data, "month") : null),
@@ -150,7 +152,9 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
 
   const openAfterClose = (overlay: ActiveOverlay) => {
     void hapticTap();
-    dismiss(() => openOverlay(overlay));
+    // Abre el destino al instante mientras el panel se pliega en paralelo (sin doble espera de 240ms).
+    dismiss();
+    openOverlay(overlay);
   };
 
   const chatRead = useChatRead(data?.client.id);
@@ -349,9 +353,9 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                         <Chip size="sm" variant="soft" color="default" className="px-2 py-0.5">
                           <Chip.Label className="text-[10px] font-bold">Demo</Chip.Label>
                         </Chip>
-                      ) : ng.pending ? (
+                      ) : ngSync.pending ? (
                         <Chip size="sm" variant="soft" color="warning" className="px-2 py-0.5">
-                          <Chip.Label className="text-[10px] font-bold">{ng.pending}</Chip.Label>
+                          <Chip.Label className="text-[10px] font-bold">{ngSync.pending}</Chip.Label>
                         </Chip>
                       ) : (
                         <PortalIcon name="chevron-right" size={14} color={muted} />
@@ -363,22 +367,26 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                 </>
               ) : null}
 
-              <ListGroup.Item onPress={() => openAfterClose({ type: "proyecto" })}>
-                <ListGroup.ItemPrefix>
-                  <PortalIcon name="sparkles" size={17} color={accent} />
-                </ListGroup.ItemPrefix>
-                <ListGroup.ItemContent>
-                  <ListGroup.ItemTitle className="text-[13.5px]">Proyecto</ListGroup.ItemTitle>
-                  <ListGroup.ItemDescription className="text-[11.5px]">
-                    {primaryProject
-                      ? `${primaryProject.name}${projectPct != null ? ` · ${projectPct}%` : ""}`
-                      : "Etapas, hitos y horas del mes"}
-                  </ListGroup.ItemDescription>
-                </ListGroup.ItemContent>
-                <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
-              </ListGroup.Item>
+              {can("project.view") ? (
+                <>
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "proyecto" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="sparkles" size={17} color={accent} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">Proyecto</ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        {primaryProject
+                          ? `${primaryProject.name}${projectPct != null ? ` · ${projectPct}%` : ""}`
+                          : "Etapas, hitos y horas del mes"}
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
 
-              <Separator className="mx-3.5" />
+                  <Separator className="mx-3.5" />
+                </>
+              ) : null}
 
               <ListGroup.Item onPress={() => openAfterClose({ type: "reuniones" })}>
                 <ListGroup.ItemPrefix>
@@ -401,22 +409,26 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                 </ListGroup.ItemSuffix>
               </ListGroup.Item>
 
-              <Separator className="mx-3.5" />
+              {can("metrics.view") ? (
+                <>
+                  <Separator className="mx-3.5" />
 
-              <ListGroup.Item onPress={() => openAfterClose({ type: "informe" })}>
-                <ListGroup.ItemPrefix>
-                  <PortalIcon name="chart-line" size={17} color={fg} />
-                </ListGroup.ItemPrefix>
-                <ListGroup.ItemContent>
-                  <ListGroup.ItemTitle className="text-[13.5px]">
-                    Informe del mes
-                  </ListGroup.ItemTitle>
-                  <ListGroup.ItemDescription className="text-[11.5px]">
-                    Resumen ejecutivo y compartir
-                  </ListGroup.ItemDescription>
-                </ListGroup.ItemContent>
-                <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
-              </ListGroup.Item>
+                  <ListGroup.Item onPress={() => openAfterClose({ type: "informe" })}>
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon name="chart-line" size={17} color={fg} />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        Informe del mes
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        Resumen ejecutivo y compartir
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+                </>
+              ) : null}
 
               <Separator className="mx-3.5" />
 
@@ -435,32 +447,36 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                 <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
               </ListGroup.Item>
 
-              <Separator className="mx-3.5" />
+              {studio || can("send") ? (
+                <>
+                  <Separator className="mx-3.5" />
 
-              <ListGroup.Item
-                onPress={() =>
-                  openAfterClose(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null })
-                }
-              >
-                <ListGroup.ItemPrefix>
-                  <PortalIcon
-                    name={studio ? "circle-plus" : "paper-plane"}
-                    size={17}
-                    color={accent}
-                  />
-                </ListGroup.ItemPrefix>
-                <ListGroup.ItemContent>
-                  <ListGroup.ItemTitle className="text-[13.5px]">
-                    {studio ? "Crear en el portal" : "Enviar a Schwarck"}
-                  </ListGroup.ItemTitle>
-                  <ListGroup.ItemDescription className="text-[11.5px]">
-                    {studio
-                      ? "Aviso, trabajo, pieza, petición o reunión"
-                      : "Comparte archivos, enlaces o notas"}
-                  </ListGroup.ItemDescription>
-                </ListGroup.ItemContent>
-                <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
-              </ListGroup.Item>
+                  <ListGroup.Item
+                    onPress={() =>
+                      openAfterClose(studio ? { type: "crear-menu" } : { type: "enviar", taskId: null })
+                    }
+                  >
+                    <ListGroup.ItemPrefix>
+                      <PortalIcon
+                        name={studio ? "circle-plus" : "paper-plane"}
+                        size={17}
+                        color={accent}
+                      />
+                    </ListGroup.ItemPrefix>
+                    <ListGroup.ItemContent>
+                      <ListGroup.ItemTitle className="text-[13.5px]">
+                        {studio ? "Crear en el portal" : "Enviar a Schwarck"}
+                      </ListGroup.ItemTitle>
+                      <ListGroup.ItemDescription className="text-[11.5px]">
+                        {studio
+                          ? "Aviso, trabajo, pieza, petición o reunión"
+                          : "Comparte archivos, enlaces o notas"}
+                      </ListGroup.ItemDescription>
+                    </ListGroup.ItemContent>
+                    <ListGroup.ItemSuffix iconProps={{ size: 15, color: muted }} />
+                  </ListGroup.Item>
+                </>
+              ) : null}
             </ListGroup>
           </View>
 
@@ -710,93 +726,171 @@ function ProjectSwitcher({
 }
 
 /**
- * Pestaña que se transforma (MorphTabs de HeroUI Pro): la activa se ensancha y
- * muestra su nombre; las demás quedan en icono. El cambio sigue una curva
- * cúbica (sin rebote) y se comparte entre todas con un solo valor animado.
+ * Pestañas de la barra inferior con píldora deslizante 100% en GPU (`translateX`),
+ * sin animar `flexGrow` ni `maxWidth` (cero relayout de Yoga por fotograma).
  */
-function MorphTrigger({
-  item,
-  index,
-  active,
-  badge,
-  onPress,
+function DockTabStrip({
+  activeIdx,
+  activeSV,
+  badges,
+  onSelect,
 }: {
-  item: (typeof TAB_ITEMS)[number];
-  index: number;
-  active: SharedValue<number>;
-  badge: number;
-  onPress: () => void;
+  activeIdx: number;
+  activeSV: SharedValue<number>;
+  badges: Record<string, number>;
+  onSelect: (name: string) => void;
 }): JSX.Element {
   const fg = useThemeColor("foreground");
   const bg = useThemeColor("background");
   const muted = useThemeColor("muted");
+  const slotW = useSharedValue(0);
 
-  const wrapStyle = useAnimatedStyle(() => {
-    const p = 1 - Math.min(1, Math.abs(active.value - index));
-    return { flexGrow: 0.001 + p };
-  });
-  const pillStyle = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, Math.abs(active.value - index)),
-  }));
-  const offIcon = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.abs(active.value - index)),
-  }));
-  const labelStyle = useAnimatedStyle(() => {
-    const p = 1 - Math.min(1, Math.abs(active.value - index));
-    return { maxWidth: p * 96, opacity: p * p };
+  const pillStyle = useAnimatedStyle(() => {
+    const w = slotW.value;
+    if (w <= 0) return { opacity: 0 };
+    return {
+      opacity: 1,
+      width: w,
+      transform: [{ translateX: activeSV.value * w }],
+    };
   });
 
   return (
-    <Animated.View style={[wrapStyle, { minWidth: 42 }]}>
-      <ScalePressable
-        onPress={onPress}
-        scaleTo={0.95}
-        accessibilityLabel={item.label}
-        className="h-[46px] flex-row items-center justify-center rounded-full px-2.5"
-      >
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            pillStyle,
-            {
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: 0,
-              right: 0,
-              borderRadius: 999,
-              backgroundColor: fg,
-            },
-          ]}
-        />
-        <View className="h-[19px] w-[19px] items-center justify-center">
-          <Animated.View style={[offIcon, { position: "absolute" }]}>
-            <PortalIcon name={item.icon} size={19} color={muted} />
-          </Animated.View>
-          <Animated.View style={[pillStyle, { position: "absolute" }]}>
-            <PortalIcon name={item.iconActive} size={19} color={bg} />
-          </Animated.View>
-        </View>
-        <Animated.View style={[labelStyle, { overflow: "hidden" }]}>
-          <Text
-            numberOfLines={1}
-            style={{ color: bg }}
-            className="pl-1.5 text-[12.5px] font-semibold"
+    <View
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0) slotW.value = w / TAB_ITEMS.length;
+      }}
+      className="min-w-0 flex-1 flex-row items-center"
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          {
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: 0,
+            borderRadius: 999,
+            backgroundColor: fg,
+          },
+          pillStyle,
+        ]}
+      />
+      {TAB_ITEMS.map((item, i) => {
+        const on = i === activeIdx;
+        const badge = badges[item.name] || 0;
+        return (
+          <Pressable
+            key={item.name}
+            onPress={() => onSelect(item.name)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={item.label}
+            style={({ pressed }) => (pressed ? { opacity: 0.72 } : undefined)}
+            className="h-[46px] flex-1 items-center justify-center rounded-full"
           >
-            {item.label}
-          </Text>
-        </Animated.View>
-      </ScalePressable>
-      {badge > 0 ? (
+            <PortalIcon
+              name={on ? item.iconActive : item.icon}
+              size={17}
+              color={on ? bg : muted}
+            />
+            <Text
+              numberOfLines={1}
+              style={{ color: on ? bg : muted }}
+              className="mt-0.5 text-[9.5px] font-semibold leading-[11px]"
+            >
+              {item.label}
+            </Text>
+            {badge > 0 ? (
+              <View
+                pointerEvents="none"
+                className="absolute right-1.5 top-0.5 min-w-[15px] items-center justify-center rounded-full border border-background bg-danger px-1"
+              >
+                <Text className="text-[8.5px] font-bold leading-[12px] text-white">
+                  {badge > 9 ? "9+" : badge}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Pastilla aislada para el cronómetro activo: solo este componente hoja se actualiza a 1 Hz. */
+function DockTimerPill({
+  sideStyle,
+  bottom,
+  shadow,
+}: {
+  sideStyle: ReturnType<typeof useAnimatedStyle>;
+  bottom: number;
+  shadow: {
+    shadowColor: string;
+    shadowOpacity: number;
+    shadowRadius: number;
+    shadowOffset: { width: number; height: number };
+    elevation: number;
+  };
+}): JSX.Element | null {
+  const router = useRouter();
+  const ng = useNegocio();
+  const accent = useThemeColor("accent");
+  const warningColor = useThemeColor("warning");
+  const running = runningEntry(ng.data);
+  const timerLive = Boolean(running?.resumedAt);
+  const now = useTicker(timerLive);
+
+  if (!running) return null;
+
+  const runningTask = running.taskId ? ng.data?.tasks.find((t) => t.id === running.taskId) : null;
+  const runningProject = running.projectId
+    ? ng.data?.projects.find((x) => x.id === running.projectId)
+    : null;
+  const runningLabel =
+    runningTask && ng.data
+      ? taskKey(runningTask, ng.data) + " · " + runningTask.title
+      : runningProject?.name || running.note || (timerLive ? "Cronometrando" : "En pausa");
+
+  return (
+    <Animated.View
+      pointerEvents="box-none"
+      style={[
+        sideStyle,
+        { position: "absolute", left: 0, right: 0, bottom: bottom + BAR_H + 10 },
+      ]}
+      className="items-center"
+    >
+      <ScalePressable
+        onPress={() => {
+          void hapticTap();
+          router.push({ pathname: "/negocio", params: { s: "horas" } });
+        }}
+        scaleTo={0.96}
+        accessibilityLabel="Temporizador en marcha: abrir horas"
+        style={{
+          borderColor: hexWithAlpha(timerLive ? accent : warningColor, 0.45),
+          ...shadow,
+        }}
+        className="max-w-[78%] flex-row items-center gap-2 overflow-hidden rounded-full border px-3 py-1.5"
+      >
+        <BlurSurface radius={999} />
         <View
-          pointerEvents="none"
-          className="absolute right-0.5 top-0.5 min-w-[16px] items-center justify-center rounded-full border border-background bg-danger px-1"
+          style={{ backgroundColor: timerLive ? accent : warningColor }}
+          className="h-2 w-2 rounded-full"
+        />
+        <Text
+          style={{ fontVariant: ["tabular-nums"] }}
+          className="text-[12.5px] font-bold text-foreground"
         >
-          <Text className="text-[8.5px] font-bold leading-[13px] text-white">
-            {badge > 9 ? "9+" : badge}
-          </Text>
-        </View>
-      ) : null}
+          {clockText(elapsedMs(running, now))}
+        </Text>
+        <Text className="shrink text-[11.5px] text-muted" numberOfLines={1}>
+          {runningLabel}
+        </Text>
+      </ScalePressable>
     </Animated.View>
   );
 }
@@ -807,12 +901,10 @@ const EDGE = 8;
 const GAP = 6;
 
 /**
- * Barra inferior estilo Linear (la de CeroFiao): a la izquierda, comandos; en
- * medio, una isla con desenfoque que lleva el proyecto activo (su logo) y las
- * pestañas que se transforman (Inicio, Agenda, Empresa); a la derecha, crear.
- * Tocar el proyecto despliega la isla hacia arriba hasta convertirse en el
- * panel (proyectos anidados, accesos, preferencias): es la misma pieza que
- * crece, sin otra capa encima, y vuelve a su sitio con la misma curva.
+ * Barra inferior estilo Linear: a la izquierda, comandos; en medio, una isla con
+ * el proyecto activo (su logo) y las pestañas deslizables (Inicio, Agenda, Empresa);
+ * a la derecha, crear/chat. Al tocar el proyecto, el panel emerge con transformaciones
+ * puramente en GPU (translateY + scale + opacity, sin relayout de Yoga por frame).
  */
 export function ProjectDock(): JSX.Element {
   const insets = useSafeAreaInsets();
@@ -820,28 +912,17 @@ export function ProjectDock(): JSX.Element {
   const pathname = usePathname();
   const { height: winH } = useWindowDimensions();
   const { theme } = useUniwind();
-  const { activeEntry, portals, data, studio, unreadCount, openOverlay } = usePortal();
-  const ng = useNegocio();
-  const accent = useThemeColor("accent");
+  const { activeEntry, portals, data, studio, unreadCount, can, openOverlay } = usePortal();
   const accentFg = useThemeColor("accent-foreground");
   const muted = useThemeColor("muted");
   const fg = useThemeColor("foreground");
-  const warningColor = useThemeColor("warning");
   const customerName = useCustomerName();
 
   const dockChatRead = useChatRead(data?.client.id);
-  const dockUnread = studio ? 0 : totalUnread(data?.comments ?? [], dockChatRead, false);
-  const running = runningEntry(ng.data);
-  const timerLive = Boolean(running?.resumedAt);
-  const now = useTicker(timerLive);
-  const runningTask = running?.taskId ? ng.data?.tasks.find((t) => t.id === running.taskId) : null;
-  const runningProject = running?.projectId
-    ? ng.data?.projects.find((x) => x.id === running.projectId)
-    : null;
-  const runningLabel =
-    runningTask && ng.data
-      ? taskKey(runningTask, ng.data) + " · " + runningTask.title
-      : runningProject?.name || running?.note || (timerLive ? "Cronometrando" : "En pausa");
+  const dockUnread = useMemo(
+    () => (studio ? 0 : totalUnread(data?.comments ?? [], dockChatRead, false)),
+    [studio, data?.comments, dockChatRead],
+  );
 
   const activeName = pathname.startsWith("/empresa")
     ? "empresa"
@@ -850,25 +931,31 @@ export function ProjectDock(): JSX.Element {
       : "index";
   const activeIdx = Math.max(
     0,
-    TAB_ITEMS.findIndex((t) => t.name === activeName)
+    TAB_ITEMS.findIndex((t) => t.name === activeName),
   );
   const activeSV = useSharedValue(activeIdx);
   useEffect(() => {
     activeSV.set(withTiming(activeIdx, TIMING_SMOOTH));
   }, [activeIdx, activeSV]);
 
-  const marketingBadge = studio
-    ? (data?.content ?? []).filter(
-        (c) => c.client_verdict === "changes" || c.client_verdict === "rejected"
-      ).length
-    : (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict).length;
-  const tasksBadge = studio
-    ? (data?.tasks ?? []).filter((t) => t.status === "submitted").length +
-      (data?.submissions ?? []).filter((s) => !s.seen_at && !s.task_id).length
-    : (data?.tasks ?? []).filter((t) => t.status === "pending").length;
-  const badges: Record<string, number> = { empresa: marketingBadge + tasksBadge };
+  const badges = useMemo(() => {
+    const marketingBadge = studio
+      ? (data?.content ?? []).filter(
+          (c) => c.client_verdict === "changes" || c.client_verdict === "rejected",
+        ).length
+      : can("content.view") && can("content.approve")
+        ? (data?.content ?? []).filter((c) => c.status === "review" && !c.client_verdict).length
+        : 0;
+    const tasksBadge = studio
+      ? (data?.tasks ?? []).filter((t) => t.status === "submitted").length +
+        (data?.submissions ?? []).filter((s) => !s.seen_at && !s.task_id).length
+      : can("tasks.view")
+        ? (data?.tasks ?? []).filter((t) => t.status === "pending").length
+        : 0;
+    return { empresa: marketingBadge + tasksBadge } as Record<string, number>;
+  }, [studio, can, data?.content, data?.tasks, data?.submissions]);
 
-  // ── Despliegue de la isla ──
+  // ── Despliegue del panel (GPU-only: translateY + scale + opacity, dimensiones fijas) ──
   const [expanded, setExpanded] = useState(false);
   const progress = useSharedValue(0);
   const bottom = Math.max(14, insets.bottom + 8);
@@ -885,7 +972,7 @@ export function ProjectDock(): JSX.Element {
         if (!finished) return;
         runOnJS(setExpanded)(false);
         if (after) runOnJS(after)();
-      })
+      }),
     );
   };
 
@@ -901,21 +988,23 @@ export function ProjectDock(): JSX.Element {
   }, [expanded]);
 
   const inset = EDGE + SIDE + GAP;
-  const islandStyle = useAnimatedStyle(() => ({
-    left: interpolate(progress.value, [0, 1], [inset, EDGE]),
-    right: interpolate(progress.value, [0, 1], [inset, EDGE]),
-    height: interpolate(progress.value, [0, 1], [BAR_H, panelH]),
-    borderRadius: interpolate(progress.value, [0, 1], [BAR_H / 2, 28]),
-  }));
-  const rowStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 0.35], [1, 0], "clamp"),
+  const barStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.45], [1, 0], "clamp"),
+    transform: [
+      { scale: interpolate(progress.value, [0, 1], [1, 0.94]) },
+      { translateY: interpolate(progress.value, [0, 1], [0, 10]) },
+    ],
   }));
   const panelStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0.4, 1], [0, 1], "clamp"),
+    opacity: interpolate(progress.value, [0, 0.8], [0, 1], "clamp"),
+    transform: [
+      { translateY: interpolate(progress.value, [0, 1], [36, 0]) },
+      { scale: interpolate(progress.value, [0, 1], [0.95, 1]) },
+    ],
   }));
   const sideStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 0.5], [1, 0], "clamp"),
-    transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.8]) }],
+    transform: [{ scale: interpolate(progress.value, [0, 1], [1, 0.82]) }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
 
@@ -928,17 +1017,24 @@ export function ProjectDock(): JSX.Element {
     router.navigate(name === "index" ? "/" : `/${name}`);
   };
 
-  const group = groupOf(groupPortals(portals, customerName), activeEntry?.client.id);
-  const others = portals.filter(
-    (p) => p.client.id !== activeEntry?.client.id && !p.client.archived
+  const group = useMemo(
+    () => groupOf(groupPortals(portals, customerName), activeEntry?.client.id),
+    [portals, customerName, activeEntry?.client.id],
   );
-  const shadow = {
-    shadowColor: "#000",
-    shadowOpacity: theme === "dark" ? 0.5 : 0.16,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
-  };
+  const others = useMemo(
+    () => portals.filter((p) => p.client.id !== activeEntry?.client.id && !p.client.archived),
+    [portals, activeEntry?.client.id],
+  );
+  const shadow = useMemo(
+    () => ({
+      shadowColor: "#000",
+      shadowOpacity: theme === "dark" ? 0.5 : 0.16,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 12,
+    }),
+    [theme],
+  );
 
   return (
     <>
@@ -955,45 +1051,7 @@ export function ProjectDock(): JSX.Element {
         </Animated.View>
       ) : null}
 
-      {running ? (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[
-            sideStyle,
-            { position: "absolute", left: 0, right: 0, bottom: bottom + BAR_H + 10 },
-          ]}
-          className="items-center"
-        >
-          <ScalePressable
-            onPress={() => {
-              void hapticTap();
-              router.push({ pathname: "/negocio", params: { s: "horas" } });
-            }}
-            scaleTo={0.96}
-            accessibilityLabel="Temporizador en marcha: abrir horas"
-            style={{
-              borderColor: hexWithAlpha(timerLive ? accent : warningColor, 0.45),
-              ...shadow,
-            }}
-            className="max-w-[78%] flex-row items-center gap-2 overflow-hidden rounded-full border px-3 py-1.5"
-          >
-            <BlurSurface radius={999} />
-            <View
-              style={{ backgroundColor: timerLive ? accent : warningColor }}
-              className="h-2 w-2 rounded-full"
-            />
-            <Text
-              style={{ fontVariant: ["tabular-nums"] }}
-              className="text-[12.5px] font-bold text-foreground"
-            >
-              {clockText(elapsedMs(running, now))}
-            </Text>
-            <Text className="shrink text-[11.5px] text-muted" numberOfLines={1}>
-              {runningLabel}
-            </Text>
-          </ScalePressable>
-        </Animated.View>
-      ) : null}
+      <DockTimerPill sideStyle={sideStyle} bottom={bottom} shadow={shadow} />
 
       {/* Comandos */}
       <Animated.View
@@ -1049,80 +1107,88 @@ export function ProjectDock(): JSX.Element {
         </ScalePressable>
       </Animated.View>
 
-      {/* La isla: barra que se despliega en panel */}
+      {/* La barra compacta (dimensiones fijas, GPU-only fade/scale al desplegar el panel) */}
       <Animated.View
-        style={[islandStyle, shadow, { position: "absolute", bottom }]}
-        className="overflow-hidden border border-border"
+        pointerEvents={expanded ? "none" : "auto"}
+        style={[
+          barStyle,
+          shadow,
+          {
+            position: "absolute",
+            left: inset,
+            right: inset,
+            bottom,
+            height: BAR_H,
+            borderRadius: BAR_H / 2,
+          },
+        ]}
+        className="flex-row items-center gap-1 overflow-hidden border border-border px-[5px]"
       >
-        <BlurSurface radius={28} />
-
-        {expanded ? (
-          <Animated.View
-            style={[panelStyle, { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }]}
-          >
-            <DockPanelContent dismiss={dismiss} />
-          </Animated.View>
-        ) : null}
-
-        <Animated.View
-          pointerEvents={expanded ? "none" : "auto"}
-          style={[rowStyle, { position: "absolute", left: 0, right: 0, bottom: 0, height: BAR_H }]}
-          className="flex-row items-center gap-1 px-[5px]"
+        <BlurSurface radius={BAR_H / 2} />
+        <ScalePressable
+          onPress={expand}
+          scaleTo={0.94}
+          accessibilityLabel={`Proyecto ${activeEntry?.client.name || ""}: abrir proyectos y ajustes`}
+          className="flex-row items-center gap-0.5 rounded-full py-1 pl-0.5 pr-1"
         >
-          <ScalePressable
-            onPress={expand}
-            scaleTo={0.94}
-            accessibilityLabel={`Proyecto ${activeEntry?.client.name || ""}: abrir proyectos y ajustes`}
-            className="flex-row items-center gap-0.5 rounded-full py-1 pl-0.5 pr-1"
-          >
-            <View className="flex-row-reverse items-center">
-              {others
-                .slice(0, 2)
-                .reverse()
-                .map((p, i, arr) => (
-                  <View
-                    key={p.client.id}
-                    style={{ marginLeft: -12, opacity: i === arr.length - 1 ? 0.9 : 0.6 }}
-                    className="rounded-full border-2 border-background"
-                  >
-                    <PortalLogo client={p.client} size={24} />
-                  </View>
-                ))}
-              <View>
-                <PortalLogo client={activeEntry?.client} size={36} />
-                {unreadCount > 0 ? (
-                  <View className="absolute -right-0.5 -top-0.5 min-w-[15px] items-center justify-center rounded-full border border-background bg-danger px-1">
-                    <Text className="text-[8.5px] font-bold leading-[12px] text-white">
-                      {unreadCount > 9 ? "9+" : unreadCount}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
+          <View className="flex-row-reverse items-center">
+            {others
+              .slice(0, 2)
+              .reverse()
+              .map((p, i, arr) => (
+                <View
+                  key={p.client.id}
+                  style={{ marginLeft: -12, opacity: i === arr.length - 1 ? 0.9 : 0.6 }}
+                  className="rounded-full border-2 border-background"
+                >
+                  <PortalLogo client={p.client} size={24} />
+                </View>
+              ))}
+            <View>
+              <PortalLogo client={activeEntry?.client} size={36} />
+              {unreadCount > 0 ? (
+                <View className="absolute -right-0.5 -top-0.5 min-w-[15px] items-center justify-center rounded-full border border-background bg-danger px-1">
+                  <Text className="text-[8.5px] font-bold leading-[12px] text-white">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </Text>
+                </View>
+              ) : null}
             </View>
-            <PortalIcon name="chevron-up" size={11} color={muted} />
-            {group?.title && group.items.length > 1 ? (
-              <View className="absolute -bottom-0.5 left-0 rounded-full bg-surface px-1">
-                <Text className="text-[7.5px] font-bold text-muted">
-                  {projectKey(activeEntry?.client.name)}
-                </Text>
-              </View>
-            ) : null}
-          </ScalePressable>
-          <View className="h-6 w-px bg-border" />
-          <View className="min-w-0 flex-1 flex-row items-center gap-1">
-            {TAB_ITEMS.map((item, i) => (
-              <MorphTrigger
-                key={item.name}
-                item={item}
-                index={i}
-                active={activeSV}
-                badge={badges[item.name] || 0}
-                onPress={() => go(item.name)}
-              />
-            ))}
           </View>
-        </Animated.View>
+          <PortalIcon name="chevron-up" size={11} color={muted} />
+          {group?.title && group.items.length > 1 ? (
+            <View className="absolute -bottom-0.5 left-0 rounded-full bg-surface px-1">
+              <Text className="text-[7.5px] font-bold text-muted">
+                {projectKey(activeEntry?.client.name)}
+              </Text>
+            </View>
+          ) : null}
+        </ScalePressable>
+        <View className="h-6 w-px bg-border" />
+        <DockTabStrip activeIdx={activeIdx} activeSV={activeSV} badges={badges} onSelect={go} />
       </Animated.View>
+
+      {/* Panel expandido estilo Linear (dimensiones fijas, GPU-only translateY + scale + opacity) */}
+      {expanded ? (
+        <Animated.View
+          style={[
+            panelStyle,
+            shadow,
+            {
+              position: "absolute",
+              left: EDGE,
+              right: EDGE,
+              bottom,
+              height: panelH,
+              borderRadius: 28,
+            },
+          ]}
+          className="overflow-hidden border border-border"
+        >
+          <BlurSurface radius={28} />
+          <DockPanelContent dismiss={dismiss} />
+        </Animated.View>
+      ) : null}
     </>
   );
 }

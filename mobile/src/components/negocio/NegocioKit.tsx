@@ -3,7 +3,7 @@
 
 import { Chip, ListGroup, Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, isValidElement, useContext, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import Animated, { Easing, FadeIn, LinearTransition } from "react-native-reanimated";
 
@@ -28,7 +28,7 @@ import {
   runningEntry,
   taskKey,
 } from "@/lib/negocio-calc";
-import { useNegocio, useTicker } from "@/lib/negocio-store";
+import { useNegocio, useNegocioSync, useTicker } from "@/lib/negocio-store";
 import type { NgSection } from "@/lib/negocio-types";
 import { hapticTap } from "@/lib/portal-store";
 
@@ -57,7 +57,18 @@ export type NgSheet =
   | { kind: "task"; id?: string | null; projectId?: string; status?: string }
   | { kind: "project"; id?: string | null; customerId?: string }
   | { kind: "time"; id?: string | null; projectId?: string; taskId?: string }
-  | { kind: "lead"; id?: string | null; stage?: string; source?: string; brandId?: string };
+  | {
+      kind: "lead";
+      id?: string | null;
+      stage?: string;
+      source?: string;
+      brandId?: string;
+      campaignId?: string;
+      postId?: string;
+    }
+  | { kind: "post"; id?: string | null; date?: string; brandId?: string; campaignId?: string; status?: string }
+  | { kind: "campaign"; id?: string | null; brandId?: string }
+  | { kind: "brand"; id?: string | null };
 
 interface NgUi {
   open: (sheet: NgSheet) => void;
@@ -88,7 +99,8 @@ export const LAYOUT = LinearTransition.duration(200).easing(Easing.out(Easing.cu
 // ── Estado de sincronización ──
 
 export function NgSyncChip(): JSX.Element {
-  const { source, syncing, pending, offline, needsLogin, loading, lastSyncAt } = useNegocio();
+  const { source, needsLogin, loading } = useNegocio();
+  const { syncing, pending, offline, lastSyncAt } = useNegocioSync();
   const warning = useThemeColor("warning");
   const success = useThemeColor("success");
   const muted = useThemeColor("muted");
@@ -201,17 +213,20 @@ export function NgBlockTitle({
   );
 }
 
-/** Lista nativa de HeroUI con separadores entre filas. */
+/** Lista nativa de HeroUI con separadores entre filas (preserva la key del hijo). */
 export function NgList({ children }: { children: ReactNode[] }): JSX.Element {
   const rows = children.filter(Boolean);
   return (
     <ListGroup variant="secondary" className="rounded-[20px] border border-border">
-      {rows.map((row, i) => (
-        <View key={i}>
-          {i > 0 ? <Separator className="mx-3.5" /> : null}
-          {row}
-        </View>
-      ))}
+      {rows.map((row, i) => {
+        const k = isValidElement(row) && row.key != null ? String(row.key) : String(i);
+        return (
+          <View key={k}>
+            {i > 0 ? <Separator className="mx-3.5" /> : null}
+            {row}
+          </View>
+        );
+      })}
     </ListGroup>
   );
 }
@@ -287,6 +302,24 @@ export function NgRow({
 
 // ── Temporizador ──
 
+function TimerClockText({
+  entry,
+  live,
+}: {
+  entry: NonNullable<ReturnType<typeof runningEntry>>;
+  live: boolean;
+}): JSX.Element {
+  const now = useTicker(live);
+  return (
+    <Text
+      style={{ fontVariant: ["tabular-nums"] }}
+      className="text-[20px] font-bold tracking-tight text-foreground"
+    >
+      {clockText(elapsedMs(entry, now))}
+    </Text>
+  );
+}
+
 export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Element | null {
   const { data, pauseTimer, resumeTimer, stopTimer, discardTimer } = useNegocio();
   const ui = useNgUi();
@@ -294,7 +327,6 @@ export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Ele
   const warning = useThemeColor("warning");
   const entry = runningEntry(data);
   const live = Boolean(entry?.resumedAt);
-  const now = useTicker(live);
 
   if (!entry || !data) return null;
   const project = projectName(data, entry.projectId);
@@ -303,7 +335,7 @@ export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Ele
   const color = live ? accent : warning;
 
   return (
-    <Animated.View entering={FadeIn.duration(180)} layout={LAYOUT}>
+    <Animated.View entering={FadeIn.duration(180)}>
       <View
         style={{
           borderColor: hexWithAlpha(color, 0.35),
@@ -326,12 +358,7 @@ export function NgTimerCard({ compact = false }: { compact?: boolean }): JSX.Ele
             {label}
           </Text>
         </View>
-        <Text
-          style={{ fontVariant: ["tabular-nums"] }}
-          className="text-[20px] font-bold tracking-tight text-foreground"
-        >
-          {clockText(elapsedMs(entry, now))}
-        </Text>
+        <TimerClockText entry={entry} live={live} />
       </View>
       {!compact ? (
         <View className="mt-2 flex-row items-center gap-2">

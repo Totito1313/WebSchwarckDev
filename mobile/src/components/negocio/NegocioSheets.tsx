@@ -93,6 +93,7 @@ import { NgAmount, NgList, NgRow, useNgUi } from "./NegocioKit";
 import { CatalogHoja, CustomerFormHoja, CustomerHoja } from "./NegocioClients";
 import { ProposalHoja, ProposalPreview } from "./NegocioProposal";
 import { LeadHoja } from "./NegocioLeads";
+import { BrandHoja, CampaignHoja, PostHoja } from "./NegocioMarketing";
 import { DocWizardHoja } from "./NegocioWizard";
 import { SheetPreviewModal } from "./SheetPreview";
 import { NgPanelImage } from "./NegocioRich";
@@ -2062,13 +2063,30 @@ function SheetRouter({ sheet }: { sheet: NgSheet }): JSX.Element | null {
     case "lead":
       return (
         <LeadHoja
-          key={`lead-${sheet.id || `new-${sheet.stage || ""}-${sheet.source || ""}-${sheet.brandId || ""}`}`}
+          key={`lead-${sheet.id || `new-${sheet.stage || ""}-${sheet.source || ""}-${sheet.brandId || ""}-${sheet.campaignId || ""}-${sheet.postId || ""}`}`}
           id={sheet.id}
           stage={sheet.stage}
           source={sheet.source}
           brandId={sheet.brandId}
+          campaignId={sheet.campaignId}
+          postId={sheet.postId}
         />
       );
+    case "post":
+      return (
+        <PostHoja
+          key={`post-${sheet.id || `new-${sheet.date || ""}-${sheet.brandId || ""}-${sheet.campaignId || ""}-${sheet.status || ""}`}`}
+          id={sheet.id}
+          date={sheet.date}
+          brandId={sheet.brandId}
+          campaignId={sheet.campaignId}
+          status={sheet.status}
+        />
+      );
+    case "campaign":
+      return <CampaignHoja key={`cmp-${sheet.id || `new-${sheet.brandId || ""}`}`} id={sheet.id} brandId={sheet.brandId} />;
+    case "brand":
+      return <BrandHoja key={`brd-${sheet.id || "new"}`} id={sheet.id} />;
     default:
       return null;
   }

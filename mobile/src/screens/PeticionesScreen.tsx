@@ -58,12 +58,16 @@ export default function PeticionesScreen(): JSX.Element {
     offline,
     refresh,
     studio,
+    can,
     openOverlay,
     markTaskSubmitted,
     markSubmissionSeen,
     removeSubmission,
     openResourceUrl,
   } = usePortal();
+  const canSubmitTask = can("tasks.submit");
+  const canSend = can("send");
+  const canComment = can("comment");
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -424,40 +428,48 @@ export default function PeticionesScreen(): JSX.Element {
                       ) : null}
 
                       <View className="flex-row flex-wrap items-center justify-between gap-2 pt-1">
-                        <ScalePressable
-                          onPress={() =>
-                            openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title })
-                          }
-                          scaleTo={0.96}
-                          className="flex-row items-center gap-1 py-1"
-                        >
-                          <PortalIcon name="comment" size={13.5} color={accent} />
-                          <Text className="text-[12.5px] font-semibold text-accent">
-                            {commentCount ? `${commentCount} comentarios` : "Comentar"}
-                          </Text>
-                        </ScalePressable>
+                        {canComment || commentCount > 0 ? (
+                          <ScalePressable
+                            onPress={() =>
+                              openOverlay({ type: "hilo", target: "task", id: t.id, title: t.title })
+                            }
+                            scaleTo={0.96}
+                            className="flex-row items-center gap-1 py-1"
+                          >
+                            <PortalIcon name="comment" size={13.5} color={accent} />
+                            <Text className="text-[12.5px] font-semibold text-accent">
+                              {commentCount ? `${commentCount} comentarios` : "Comentar"}
+                            </Text>
+                          </ScalePressable>
+                        ) : (
+                          <View />
+                        )}
 
                         <View className="flex-row items-center gap-2">
                           {t.status === "pending" && !studio ? (
                             <>
-                              <PillButton
-                                label="Ya lo envié"
-                                size="sm"
-                                variant="secondary"
-                                onPress={async () => {
-                                  await markTaskSubmitted(t.id);
-                                  toast.show({
-                                    label: "Marcada como enviada",
-                                    variant: "success",
-                                  });
-                                }}
-                              />
-                              <PillButton
-                                label="Entregar"
-                                icon="paper-plane-outline"
-                                size="sm"
-                                onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
-                              />
+                              {canSubmitTask ? (
+                                <PillButton
+                                  label="Ya lo envié"
+                                  size="sm"
+                                  variant="secondary"
+                                  onPress={async () => {
+                                    await markTaskSubmitted(t.id);
+                                    toast.show({
+                                      label: "Marcada como enviada",
+                                      variant: "success",
+                                    });
+                                  }}
+                                />
+                              ) : null}
+                              {canSubmitTask || canSend ? (
+                                <PillButton
+                                  label="Entregar"
+                                  icon="paper-plane-outline"
+                                  size="sm"
+                                  onPress={() => openOverlay({ type: "enviar", taskId: t.id })}
+                                />
+                              ) : null}
                             </>
                           ) : null}
 
@@ -531,7 +543,7 @@ export default function PeticionesScreen(): JSX.Element {
                           toast.show({ label: "Envío marcado como visto", variant: "success" });
                         }}
                       />
-                    ) : (
+                    ) : canSend ? (
                       <ScalePressable
                         onPress={() =>
                           confirmAction({
@@ -549,7 +561,7 @@ export default function PeticionesScreen(): JSX.Element {
                       >
                         <PortalIcon name="trash-bin" size={15} color={muted} />
                       </ScalePressable>
-                    )}
+                    ) : null}
                   </View>
                 ))}
               </View>

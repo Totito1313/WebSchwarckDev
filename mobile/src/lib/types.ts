@@ -15,6 +15,7 @@ export interface PortalClient {
   hours?: string | null;
   description?: string | null;
   perms?: Record<string, boolean> | null;
+  hidden?: string[] | null;
   /** Cliente de Negocio enlazado a este portal (documentos, proyectos). */
   crm_customer_id?: string | null;
   /** Identidad: accent2, font, radius, hero, theme, cover (ruta del bucket), app_name. */
@@ -33,6 +34,7 @@ export interface PortalMember {
   last_seen_at?: string | null;
   prefs?: Record<string, unknown> | null;
   perms?: Record<string, boolean> | null;
+  hidden?: string[] | null;
 }
 
 export interface PortalEntry {

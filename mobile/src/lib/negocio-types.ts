@@ -303,36 +303,103 @@ export interface NgLead {
   [key: string]: unknown;
 }
 
+export interface NgBrandAsset {
+  id: string;
+  title?: string;
+  url: string;
+  darkUrl?: string;
+  note?: string;
+}
+
+/** Marca: su identidad (colores, tono, público, pilares) y sus recursos. */
 export interface NgBrand {
   id: string;
   name: string;
+  handle?: string;
+  industry?: string;
+  tone?: string;
+  fonts?: string;
   logo?: string;
-  colors?: { primary?: string; secondary?: string; [key: string]: unknown };
+  colors?: { primary?: string; secondary?: string; accent?: string; [key: string]: unknown };
+  guidelines?: string;
+  audience?: string;
+  /** Pilares de contenido, uno por línea. */
+  pillars?: string;
+  hashtags?: string;
+  /** Grupos de hashtags: «Nombre: #uno #dos», uno por línea. */
+  hashtagSets?: string;
+  /** Publicaciones por semana que se quieren sacar. */
+  cadence?: number;
+  /** Seguidores, para la vista del feed. */
+  followers?: number;
+  cta?: string;
+  link?: string;
+  assets?: NgBrandAsset[];
   order?: number;
   [key: string]: unknown;
 }
 
+export type NgCampaignStatus = "planned" | "active" | "done";
+
+/** Campaña: junta las publicaciones y los leads de un objetivo, con fechas y presupuesto. */
 export interface NgCampaign {
   id: string;
   name: string;
   brandId?: string;
-  status?: string;
+  status?: NgCampaignStatus | string;
   start?: string;
   end?: string;
+  goal?: string;
   budget?: number;
   spent?: number;
   currency?: string;
+  leadsTarget?: number;
   color?: string;
+  notes?: string;
   [key: string]: unknown;
 }
 
+export type NgPostStatus = "idea" | "guion" | "diseno" | "aprobado" | "programado" | "publicado";
+export type NgPostRole = "tof" | "mof" | "bof" | "com";
+export type NgPostFormat = "reel" | "carrusel" | "imagen" | "historia" | "video";
+
+/** Resultados que se apuntan a mano al publicarla. */
+export interface NgPostMetrics {
+  reach?: number;
+  likes?: number;
+  comments?: number;
+  saves?: number;
+  shares?: number;
+  clicks?: number;
+  follows?: number;
+  [key: string]: number | undefined;
+}
+
+/** Publicación del calendario de contenido de una marca. */
 export interface NgPost {
   id: string;
   title?: string;
   brandId?: string;
   campaignId?: string;
   date?: string;
-  status?: string;
+  time?: string;
+  format?: NgPostFormat | string;
+  category?: string;
+  /** Su papel en el embudo: atracción, autoridad, conversión o comunidad. */
+  role?: NgPostRole | string;
+  status?: NgPostStatus | string;
+  assignee?: string;
+  /** Color de portada cuando no hay imagen. */
+  color?: string;
+  assetUrl?: string;
+  visualScript?: string;
+  copyIg?: string;
+  copyFb?: string;
+  hashtags?: string;
+  notes?: string;
+  pillar?: string;
+  url?: string;
+  metrics?: NgPostMetrics;
   [key: string]: unknown;
 }
 
@@ -388,4 +455,5 @@ export type NgSection =
   | "horas"
   | "paginas"
   | "leads"
+  | "marketing"
   | "actividad";

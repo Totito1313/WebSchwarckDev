@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from "react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /**
  * Presencia de las hojas (cajones) para que también se animen al cerrarse
@@ -93,20 +93,24 @@ export function HojaPresence({
   children: ReactNode;
 }): JSX.Element | null {
   const [kept, setKept] = useState<{ key: string; node: ReactNode } | null>(null);
-  // Guarda la hoja que se abre para poder seguir pintándola mientras sale.
   if (presenceKey !== null && kept?.key !== presenceKey) {
     setKept({ key: presenceKey, node: children });
   }
 
   const present = presenceKey !== null;
+  const presentRef = useRef(present);
+  useLayoutEffect(() => {
+    presentRef.current = present;
+  }, [present]);
+
+  const onExited = useCallback(() => {
+    if (!presentRef.current) setKept(null);
+  }, []);
+
+  const value = useMemo<PresenceValue>(() => ({ present, onExited }), [present, onExited]);
+
   const node = present ? children : kept ? kept.node : null;
   if (!node) return null;
 
-  const value: PresenceValue = {
-    present,
-    onExited: () => {
-      if (!present) setKept(null);
-    },
-  };
   return <HojaPresenceContext.Provider value={value}>{node}</HojaPresenceContext.Provider>;
 }

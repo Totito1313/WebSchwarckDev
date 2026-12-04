@@ -109,7 +109,7 @@ const NEXT_LEAD_STAGE: Record<string, { next: string; label: string }> = {
 
 export default function MarketingScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("marketing");
-  const { data, refreshing, offline, refresh, studio, openOverlay, saveLead } = usePortal();
+  const { data, refreshing, offline, refresh, studio, can, openOverlay, saveLead } = usePortal();
   const { toast } = useToast();
 
   const [tab, setTab] = useState("calendario");
@@ -258,6 +258,17 @@ export default function MarketingScreen(): JSX.Element {
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [allLeads]);
 
+  const segItems = [
+    ...(can("content.view") ? [{ id: "calendario", label: "Calendario" }] : []),
+    ...(can("metrics.view") ? [{ id: "rendimiento", label: "Rendimiento" }] : []),
+    ...(can("leads.view") ? [{ id: "leads", label: `Leads · ${allLeads.length}` }] : []),
+  ];
+  const activeTab = segItems.some((s) => s.id === tab) ? tab : (segItems[0]?.id ?? "");
+  const canProposeContent = studio || can("content.propose");
+  const canApproveContent = can("content.approve");
+  const canAddLead = can("leads.add");
+  const canEditLead = can("leads.edit");
+
   return (
     <View className="flex-1 bg-background">
       <ScrollShadow size={42} className="flex-1">
@@ -283,22 +294,26 @@ export default function MarketingScreen(): JSX.Element {
             title="Marketing"
             description="Calendario de publicaciones, resultados y embudo de leads."
             actions={
-              tab === "leads" ? (
-                <PillButton
-                  label="Lead"
-                  icon="add"
-                  size="sm"
-                  onPress={() => openOverlay({ type: "crear", kind: "lead", lead: null })}
-                />
-              ) : tab === "rendimiento" && studio ? (
-                <PillButton
-                  label="Cifras"
-                  icon="arrow-up-outline"
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => openOverlay({ type: "metricas" })}
-                />
-              ) : (
+              activeTab === "leads" ? (
+                canAddLead ? (
+                  <PillButton
+                    label="Lead"
+                    icon="add"
+                    size="sm"
+                    onPress={() => openOverlay({ type: "crear", kind: "lead", lead: null })}
+                  />
+                ) : undefined
+              ) : activeTab === "rendimiento" ? (
+                studio ? (
+                  <PillButton
+                    label="Cifras"
+                    icon="arrow-up-outline"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => openOverlay({ type: "metricas" })}
+                  />
+                ) : undefined
+              ) : activeTab === "calendario" && canProposeContent ? (
                 <View className="flex-row items-center gap-1.5">
                   {studio ? (
                     <PillButton
@@ -317,25 +332,29 @@ export default function MarketingScreen(): JSX.Element {
                     onPress={() => openOverlay({ type: "crear", kind: "content", date: anchor })}
                   />
                 </View>
-              )
+              ) : undefined
             }
           />
 
           <OfflineBanner offline={offline} onRetry={() => void refresh()} />
 
-          <Segment
-            items={[
-              { id: "calendario", label: "Calendario" },
-              { id: "rendimiento", label: "Rendimiento" },
-              { id: "leads", label: `Leads · ${allLeads.length}` },
-            ]}
-            value={tab}
-            onChange={setTab}
-          />
+          {segItems.length > 1 ? (
+            <Segment items={segItems} value={activeTab} onChange={setTab} />
+          ) : null}
 
-          {tab === "calendario" ? (
+          {segItems.length === 0 ? (
+            <Widget>
+              <EmptyCard
+                icon="bar-chart-outline"
+                title="Sección no habilitada"
+                description="Esta sección no está activa para tu perfil en el portal."
+              />
+            </Widget>
+          ) : null}
+
+          {activeTab === "calendario" ? (
             <Animated.View key="tab-cal" entering={FadeInDown.duration(180)} className="gap-3.5">
-              {!studio && pendingApprovalCount > 0 ? (
+              {!studio && canApproveContent && pendingApprovalCount > 0 ? (
                 <ScalePressable
                   onPress={() => openOverlay({ type: "pieza", id: pendingApprovalItems[0].id })}
                   scaleTo={0.98}
@@ -539,14 +558,16 @@ export default function MarketingScreen(): JSX.Element {
                             title={`Sin piezas el ${formatWeekDay(anchor)}`}
                             description="Toca otro día del mes o programa una publicación."
                             action={
-                              <PillButton
-                                label={studio ? "Añadir para este día" : "Proponer para este día"}
-                                icon="add"
-                                size="sm"
-                                onPress={() =>
-                                  openOverlay({ type: "crear", kind: "content", date: anchor })
-                                }
-                              />
+                              canProposeContent ? (
+                                <PillButton
+                                  label={studio ? "Añadir para este día" : "Proponer para este día"}
+                                  icon="add"
+                                  size="sm"
+                                  onPress={() =>
+                                    openOverlay({ type: "crear", kind: "content", date: anchor })
+                                  }
+                                />
+                              ) : undefined
                             }
                           />
                         )
@@ -672,14 +693,16 @@ export default function MarketingScreen(): JSX.Element {
                             title={`Sin piezas el ${formatWeekDay(anchor)}`}
                             description="Toca otro día de la cuadrilla o programa una publicación."
                             action={
-                              <PillButton
-                                label="Añadir para este día"
-                                icon="add"
-                                size="sm"
-                                onPress={() =>
-                                  openOverlay({ type: "crear", kind: "content", date: anchor })
-                                }
-                              />
+                              canProposeContent ? (
+                                <PillButton
+                                  label={studio ? "Añadir para este día" : "Proponer para este día"}
+                                  icon="add"
+                                  size="sm"
+                                  onPress={() =>
+                                    openOverlay({ type: "crear", kind: "content", date: anchor })
+                                  }
+                                />
+                              ) : undefined
                             }
                           />
                         )
@@ -723,14 +746,16 @@ export default function MarketingScreen(): JSX.Element {
                         title="Nada este día"
                         description="Cambia a Semana o Mes, o añade una nueva publicación."
                         action={
-                          <PillButton
-                            label="Añadir publicación"
-                            icon="add"
-                            size="sm"
-                            onPress={() =>
-                              openOverlay({ type: "crear", kind: "content", date: anchor })
-                            }
-                          />
+                          canProposeContent ? (
+                            <PillButton
+                              label={studio ? "Añadir publicación" : "Proponer publicación"}
+                              icon="add"
+                              size="sm"
+                              onPress={() =>
+                                openOverlay({ type: "crear", kind: "content", date: anchor })
+                              }
+                            />
+                          ) : undefined
                         }
                       />
                     )
@@ -770,7 +795,7 @@ export default function MarketingScreen(): JSX.Element {
             </Animated.View>
           ) : null}
 
-          {tab === "rendimiento" ? (
+          {activeTab === "rendimiento" ? (
             <Animated.View key="tab-rend" entering={FadeInDown.duration(200)} className="gap-3.5">
               {!nowM ? (
                 <Widget>
@@ -1013,18 +1038,20 @@ export default function MarketingScreen(): JSX.Element {
             </Animated.View>
           ) : null}
 
-          {tab === "leads" ? (
+          {activeTab === "leads" ? (
             <Animated.View key="tab-leads" entering={FadeInDown.duration(200)} className="gap-3.5">
               <Widget
                 title="Resumen de leads"
                 action={
-                  <PillButton
-                    label="Nuevo lead"
-                    icon="add"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() => openOverlay({ type: "crear", kind: "lead", lead: null })}
-                  />
+                  canAddLead ? (
+                    <PillButton
+                      label="Nuevo lead"
+                      icon="add"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => openOverlay({ type: "crear", kind: "lead", lead: null })}
+                    />
+                  ) : undefined
                 }
               >
                 <KpiGrid
@@ -1183,7 +1210,11 @@ export default function MarketingScreen(): JSX.Element {
               ) : (
                 <Widget
                   title="Listado"
-                  description={`${filteredLeads.length} ${filteredLeads.length === 1 ? "contacto" : "contactos"} · toca para editar o avanza de etapa`}
+                  description={
+                    canEditLead
+                      ? `${filteredLeads.length} ${filteredLeads.length === 1 ? "contacto" : "contactos"} · toca para editar o avanza de etapa`
+                      : `${filteredLeads.length} ${filteredLeads.length === 1 ? "contacto" : "contactos"}`
+                  }
                   flush
                 >
                   <View className="gap-1.5">
@@ -1200,6 +1231,7 @@ export default function MarketingScreen(): JSX.Element {
                           className="rounded-2xl border border-border bg-surface-secondary/50 p-2.5 gap-2"
                         >
                           <ScalePressable
+                            disabled={!canEditLead}
                             onPress={() => openOverlay({ type: "crear", kind: "lead", lead: l })}
                             scaleTo={0.98}
                             className="flex-row items-center gap-3"
@@ -1235,7 +1267,7 @@ export default function MarketingScreen(): JSX.Element {
                             <Tone label={st.label} tone={st.tone} />
                           </ScalePressable>
 
-                          {contactAct || nextStep ? (
+                          {contactAct || (nextStep && canEditLead) ? (
                             <View className="flex-row flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
                               {contactAct ? (
                                 <ScalePressable
@@ -1272,7 +1304,7 @@ export default function MarketingScreen(): JSX.Element {
                                 </Text>
                               )}
 
-                              {nextStep ? (
+                              {nextStep && canEditLead ? (
                                 <ScalePressable
                                   onPress={async () => {
                                     await saveLead({

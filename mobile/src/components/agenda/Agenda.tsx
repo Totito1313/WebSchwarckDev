@@ -1,7 +1,7 @@
 import { useThemeColor } from "heroui-native";
 import type { ComponentRef, JSX, ReactNode } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { Gesture, GestureDetector, ScrollView } from "react-native-gesture-handler";
 import Animated, {
   FadeIn,
@@ -78,38 +78,46 @@ function usePager(width: number, enabled: boolean, onShift: (dir: number) => voi
   const [index, setIndex] = useState(0);
   const tx = useSharedValue(0);
   const base = useSharedValue(0);
+
   useEffect(() => {
     tx.set(-index * width);
     base.set(-index * width);
   }, [index, width, tx, base]);
 
-  const commit = (dir: number) => {
-    setIndex((i) => i + dir);
-    onShift(dir);
-  };
-  const gesture = Gesture.Pan()
-    .enabled(enabled && width > 0)
-    .activeOffsetX([-16, 16])
-    .failOffsetY([-12, 12])
-    .onUpdate((e) => {
-      tx.set(base.value + Math.max(-width, Math.min(width, e.translationX)));
-    })
-    .onEnd((e) => {
-      const dx = e.translationX;
-      const dir =
-        dx < -width * 0.22 || e.velocityX < -650
-          ? 1
-          : dx > width * 0.22 || e.velocityX > 650
-            ? -1
-            : 0;
-      const target = base.value - dir * width;
-      tx.set(
-        withTiming(target, TIMING_SMOOTH, (finished) => {
-          if (finished && dir !== 0) runOnJS(commit)(dir);
+  const commit = useCallback(
+    (dir: number) => {
+      setIndex((i) => i + dir);
+      onShift(dir);
+    },
+    [onShift],
+  );
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(enabled && width > 0)
+        .activeOffsetX([-16, 16])
+        .failOffsetY([-12, 12])
+        .onUpdate((e) => {
+          tx.set(base.value + Math.max(-width, Math.min(width, e.translationX)));
         })
-      );
-      if (dir !== 0) runOnJS(hapticTap)();
-    });
+        .onEnd((e) => {
+          const dx = e.translationX;
+          const dir =
+            dx < -width * 0.22 || e.velocityX < -650
+              ? 1
+              : dx > width * 0.22 || e.velocityX > 650
+                ? -1
+                : 0;
+          const target = base.value - dir * width;
+          tx.set(
+            withTiming(target, TIMING_SMOOTH, (finished) => {
+              if (finished && dir !== 0) runOnJS(commit)(dir);
+            }),
+          );
+          if (dir !== 0) runOnJS(hapticTap)();
+        }),
+    [enabled, width, tx, base, commit],
+  );
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: tx.value }] }));
   return { index, gesture, style };
 }
@@ -166,110 +174,142 @@ function EventCard({
     lifted.set(withTiming(0, TIMING_FAST));
   }, [startMs, endMs, dx, dy, dh, lifted]);
 
-  const begin = () => {
+  const begin = useCallback(() => {
     void hapticTap();
     onDragState(true);
-  };
-  const finish = () => {
+  }, [onDragState]);
+  const finish = useCallback(() => {
     onDragState(false);
     setPreview(null);
-  };
-  const showPreview = (min: number, day: number, resize: number) =>
-    setPreview({ min, day, resize });
-  const commitMove = (day: number, min: number) => {
-    if (!day && !min) {
-      dx.set(withTiming(0, TIMING_FAST));
-      dy.set(withTiming(0, TIMING_FAST));
-      lifted.set(withTiming(0, TIMING_FAST));
-      return;
-    }
-    onMove?.(
-      event,
-      addMinutes(addDays(event.start, day), min),
-      addMinutes(addDays(event.end, day), min)
-    );
-    // Si no llega el cambio (error), vuelve sola.
-    setTimeout(() => {
-      dx.set(withTiming(0, TIMING_FAST));
-      dy.set(withTiming(0, TIMING_FAST));
-      lifted.set(withTiming(0, TIMING_FAST));
-    }, 2500);
-  };
-  const commitResize = (min: number) => {
-    const end = addMinutes(event.end, min);
-    if (!min || end.getTime() - event.start.getTime() < 15 * 60_000) {
-      dh.set(withTiming(0, TIMING_FAST));
-      return;
-    }
-    onResize?.(event, event.start, end);
-    setTimeout(() => dh.set(withTiming(0, TIMING_FAST)), 2500);
-  };
-
-  const move = Gesture.Pan()
-    .enabled(editable)
-    .activateAfterLongPress(260)
-    .onStart(() => {
-      dragging.set(1);
-      lifted.set(withTiming(1, TIMING_FAST));
-      lastSnap.set(0);
-      runOnJS(begin)();
-    })
-    .onUpdate((e) => {
-      const min = Math.round(e.translationY / pxPerMin / 15) * 15;
-      const day = canChangeDay ? Math.round(e.translationX / colWidth) : 0;
-      dy.set(min * pxPerMin);
-      dx.set(day * colWidth);
-      const key = min * 10 + day;
-      if (key !== lastSnap.value) {
-        lastSnap.set(key);
-        runOnJS(showPreview)(min, day, 0);
-        runOnJS(hapticTap)();
+  }, [onDragState]);
+  const showPreview = useCallback(
+    (min: number, day: number, resizeDelta: number) =>
+      setPreview({ min, day, resize: resizeDelta }),
+    [],
+  );
+  const commitMove = useCallback(
+    (day: number, min: number) => {
+      if (!day && !min) {
+        dx.set(withTiming(0, TIMING_FAST));
+        dy.set(withTiming(0, TIMING_FAST));
+        lifted.set(withTiming(0, TIMING_FAST));
+        return;
       }
-    })
-    .onEnd((e) => {
-      const min = Math.round(e.translationY / pxPerMin / 15) * 15;
-      const day = canChangeDay ? Math.round(e.translationX / colWidth) : 0;
-      runOnJS(commitMove)(day, min);
-    })
-    .onFinalize(() => {
-      dragging.set(0);
-      runOnJS(finish)();
-    });
-
-  const resize = Gesture.Pan()
-    .enabled(!event.readOnly && !event.noResize && Boolean(onResize))
-    .activeOffsetY([-3, 3])
-    .onStart(() => {
-      dragging.set(1);
-      lifted.set(withTiming(1, TIMING_FAST));
-      lastSnap.set(0);
-      runOnJS(begin)();
-    })
-    .onUpdate((e) => {
-      const min = Math.round(e.translationY / pxPerMin / 15) * 15;
-      const minH = 15 * pxPerMin - height;
-      dh.set(Math.max(minH, min * pxPerMin));
-      if (min !== lastSnap.value) {
-        lastSnap.set(min);
-        runOnJS(showPreview)(0, 0, min);
-        runOnJS(hapticTap)();
+      onMove?.(
+        event,
+        addMinutes(addDays(event.start, day), min),
+        addMinutes(addDays(event.end, day), min),
+      );
+      // Si no llega el cambio (error), vuelve sola.
+      setTimeout(() => {
+        dx.set(withTiming(0, TIMING_FAST));
+        dy.set(withTiming(0, TIMING_FAST));
+        lifted.set(withTiming(0, TIMING_FAST));
+      }, 2500);
+    },
+    [dx, dy, lifted, event, onMove],
+  );
+  const commitResize = useCallback(
+    (min: number) => {
+      const end = addMinutes(event.end, min);
+      if (!min || end.getTime() - event.start.getTime() < 15 * 60_000) {
+        dh.set(withTiming(0, TIMING_FAST));
+        return;
       }
-    })
-    .onEnd((e) => {
-      runOnJS(commitResize)(Math.round(e.translationY / pxPerMin / 15) * 15);
-    })
-    .onFinalize(() => {
-      dragging.set(0);
-      runOnJS(finish)();
-    });
+      onResize?.(event, event.start, end);
+      setTimeout(() => dh.set(withTiming(0, TIMING_FAST)), 2500);
+    },
+    [dh, event, onResize],
+  );
 
-  const press = () => onPress?.(event);
-  const tap = Gesture.Tap()
-    .maxDuration(320)
-    .onEnd(() => {
-      runOnJS(press)();
-    });
-  const gesture = Gesture.Exclusive(move, tap);
+  const press = useCallback(() => onPress?.(event), [event, onPress]);
+
+  const canResize = !event.readOnly && !event.noResize && Boolean(onResize);
+  const gesture = useMemo(() => {
+    const move = Gesture.Pan()
+      .enabled(editable)
+      .activateAfterLongPress(260)
+      .onStart(() => {
+        dragging.set(1);
+        lifted.set(withTiming(1, TIMING_FAST));
+        lastSnap.set(0);
+        runOnJS(begin)();
+      })
+      .onUpdate((e) => {
+        const min = Math.round(e.translationY / pxPerMin / 15) * 15;
+        const day = canChangeDay ? Math.round(e.translationX / colWidth) : 0;
+        dy.set(min * pxPerMin);
+        dx.set(day * colWidth);
+        const key = min * 10 + day;
+        if (key !== lastSnap.value) {
+          lastSnap.set(key);
+          runOnJS(showPreview)(min, day, 0);
+          runOnJS(hapticTap)();
+        }
+      })
+      .onEnd((e) => {
+        const min = Math.round(e.translationY / pxPerMin / 15) * 15;
+        const day = canChangeDay ? Math.round(e.translationX / colWidth) : 0;
+        runOnJS(commitMove)(day, min);
+      })
+      .onFinalize(() => {
+        dragging.set(0);
+        runOnJS(finish)();
+      });
+
+    const tap = Gesture.Tap()
+      .maxDuration(320)
+      .onEnd(() => {
+        runOnJS(press)();
+      });
+    return Gesture.Exclusive(move, tap);
+  }, [
+    editable,
+    pxPerMin,
+    canChangeDay,
+    colWidth,
+    dragging,
+    lifted,
+    lastSnap,
+    dy,
+    dx,
+    begin,
+    showPreview,
+    commitMove,
+    finish,
+    press,
+  ]);
+
+  const resize = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(canResize)
+        .activeOffsetY([-3, 3])
+        .onStart(() => {
+          dragging.set(1);
+          lifted.set(withTiming(1, TIMING_FAST));
+          lastSnap.set(0);
+          runOnJS(begin)();
+        })
+        .onUpdate((e) => {
+          const min = Math.round(e.translationY / pxPerMin / 15) * 15;
+          const minH = 15 * pxPerMin - height;
+          dh.set(Math.max(minH, min * pxPerMin));
+          if (min !== lastSnap.value) {
+            lastSnap.set(min);
+            runOnJS(showPreview)(0, 0, min);
+            runOnJS(hapticTap)();
+          }
+        })
+        .onEnd((e) => {
+          runOnJS(commitResize)(Math.round(e.translationY / pxPerMin / 15) * 15);
+        })
+        .onFinalize(() => {
+          dragging.set(0);
+          runOnJS(finish)();
+        }),
+    [canResize, pxPerMin, height, dragging, lifted, lastSnap, dh, begin, showPreview, commitResize, finish],
+  );
 
   const cardStyle = useAnimatedStyle(() => ({
     height: Math.max(18, height + dh.value),
@@ -675,16 +715,17 @@ function MonthPage({
               );
               const room = Math.max(0, maxRows - laneCount);
               return (
-                <ScalePressable
+                <Pressable
                   key={dayKey(d)}
                   onPress={() => onPickDay(d)}
-                  scaleTo={0.97}
+                  accessibilityRole="button"
                   accessibilityLabel={`${d.getDate()}: ${chips.length} con hora`}
-                  style={{
+                  style={({ pressed }) => ({
                     width: colW,
                     height: rowH,
                     backgroundColor: isSel ? hexWithAlpha(accent, 0.08) : undefined,
-                  }}
+                    opacity: pressed ? 0.65 : 1,
+                  })}
                   className="items-center pt-1"
                 >
                   <View
@@ -723,7 +764,7 @@ function MonthPage({
                       </Text>
                     ) : null}
                   </View>
-                </ScalePressable>
+                </Pressable>
               );
             })}
             {/* Barras de varios días (o de todo el día) por encima de las celdas */}
@@ -784,18 +825,22 @@ function MonthCalendar({
     transform: [{ translateY: -selRow * CAL_ROW * (1 - progress.value) }],
   }));
 
-  const swipe = Gesture.Pan()
-    .activeOffsetX([-18, 18])
-    .failOffsetY([-12, 12])
-    .onEnd((e) => {
-      const dir =
-        e.translationX < -40 || e.velocityX < -600
-          ? 1
-          : e.translationX > 40 || e.velocityX > 600
-            ? -1
-            : 0;
-      if (dir) runOnJS(onShift)(dir, progress.value > 0.5);
-    });
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-18, 18])
+        .failOffsetY([-12, 12])
+        .onEnd((e) => {
+          const dir =
+            e.translationX < -40 || e.velocityX < -600
+              ? 1
+              : e.translationX > 40 || e.velocityX > 600
+                ? -1
+                : 0;
+          if (dir) runOnJS(onShift)(dir, progress.value > 0.5);
+        }),
+    [progress, onShift],
+  );
 
   return (
     <View className="px-2">
@@ -824,11 +869,12 @@ function MonthCalendar({
                   const inMonth = d.getMonth() === date.getMonth();
                   const dots = busy.get(dayKey(d)) || [];
                   return (
-                    <ScalePressable
+                    <Pressable
                       key={dayKey(d)}
                       onPress={() => onPick(d)}
-                      scaleTo={0.9}
+                      accessibilityRole="button"
                       accessibilityLabel={`${d.getDate()}${dots.length ? ", con eventos" : ""}`}
+                      style={({ pressed }) => (pressed ? { opacity: 0.6 } : undefined)}
                       className="flex-1 items-center justify-center"
                     >
                       <View
@@ -857,7 +903,7 @@ function MonthCalendar({
                           ))}
                         </View>
                       </View>
-                    </ScalePressable>
+                    </Pressable>
                   );
                 })}
               </View>
@@ -1002,18 +1048,22 @@ export function Agenda({
     scrolledFor.current = view;
   }, [view, startHour, hourHeight]);
 
-  const drag = Gesture.Pan()
-    .activeOffsetY([-6, 6])
-    .onUpdate((e) => {
-      const from = expanded ? 1 : 0;
-      const range = 4 * CAL_ROW;
-      progress.set(Math.max(0, Math.min(1, from + e.translationY / range)));
-    })
-    .onEnd((e) => {
-      const target = e.velocityY > 500 ? 1 : e.velocityY < -500 ? 0 : progress.value > 0.5 ? 1 : 0;
-      progress.set(withTiming(target, TIMING_SMOOTH));
-      runOnJS(setExpanded)(target === 1);
-    });
+  const drag = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY([-6, 6])
+        .onUpdate((e) => {
+          const from = expanded ? 1 : 0;
+          const range = 4 * CAL_ROW;
+          progress.set(Math.max(0, Math.min(1, from + e.translationY / range)));
+        })
+        .onEnd((e) => {
+          const target = e.velocityY > 500 ? 1 : e.velocityY < -500 ? 0 : progress.value > 0.5 ? 1 : 0;
+          progress.set(withTiming(target, TIMING_SMOOTH));
+          runOnJS(setExpanded)(target === 1);
+        }),
+    [expanded, progress],
+  );
 
   const pagesFor = (pager: { index: number }) =>
     [-1, 0, 1].map((k) => ({ k, left: pager.index + k }));
