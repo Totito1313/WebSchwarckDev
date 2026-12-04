@@ -44,7 +44,7 @@ export async function studioSession() {
  * error lleva status 404 (hay que crearla). Devuelve la sesión nueva.
  */
 export async function autoStudioLogin() {
-  const { ticket } = await api('/portal-ticket', { method: 'POST' });
+  const { ticket } = await api('/portal-ticket', { method: 'POST', body: { purpose: 'ticket_login' } });
   const res = await fetch(`${SUPABASE_URL}/functions/v1/portal`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY },

@@ -145,6 +145,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const list = (v: unknown, max: number, each: number) => (Array.isArray(v) ? v.map((x) => text(x, each)).filter(Boolean).slice(0, max) : []);
 const validDate = (s: string) => DATE.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().startsWith(s);
+const safeHttp = (u: string) => {
+  try {
+    const parsed = new URL(u);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
 const host = (u: string) => {
   try {
     return new URL(u).hostname.replace(/^www\./, '');
@@ -186,7 +194,7 @@ function toRow(p: Row, prev?: Row): Row {
     ['hashtags', 'hashtags', 1000], ['guion', 'script', 8000], ['duracion', 'duration', 40], ['notas', 'notes', 5000],
   ];
   for (const [from, to, max] of fields) if (has(from)) row[to] = text(p[from], max);
-  if (has('referencias')) row.refs = list(p.referencias, 10, 500).filter((u) => /^https?:\/\//.test(u!)).map((u) => ({ url: u, label: host(u!) }));
+  if (has('referencias')) row.refs = list(p.referencias, 10, 500).filter((u) => safeHttp(u!)).map((u) => ({ url: u, label: host(u!) }));
   const prod: Row = { ...(prev?.production ?? {}) };
   let touched = false;
   const setProd = (k: string, v: unknown) => {
@@ -363,7 +371,13 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => undefined);
   if (body === undefined) return send(err(null, -32700, 'Parse error'), 400);
   const batch = Array.isArray(body);
-  const replies = (await Promise.all((batch ? body : [body]).map((m: Row) => handle(m, cid!)))).filter(Boolean);
+  if (batch && body.length > 20) return send(err(null, -32600, 'Demasiadas peticiones en un lote (máx. 20).'), 400);
+  const list = batch ? body : [body];
+  const replies: unknown[] = [];
+  for (const m of list) {
+    const r = await handle(m as Row, cid!);
+    if (r) replies.push(r);
+  }
   if (!replies.length) return new Response(null, { status: 202, headers: CORS });
   return send(batch ? replies : replies[0]);
 });

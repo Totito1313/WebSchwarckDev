@@ -1,13 +1,13 @@
 // Texto de Negocio con sus enlaces vivos (tareas, documentos, páginas y webs) y
 // los bloques de una página en modo lectura.
 
-import * as WebBrowser from "expo-web-browser";
 import { Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
 import { Image, Text, View } from "react-native";
 
 import { PortalIcon, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
+import { openSafeHttpUrl } from "@/lib/safe-url";
 import { DOC_WORD, NG_TASK_STATUS, taskKey } from "@/lib/negocio-calc";
 import { linkTarget, pageTitle, tokenize } from "@/lib/negocio-pages";
 import type { PageBlock } from "@/lib/negocio-pages";
@@ -76,7 +76,7 @@ export function NgRichText({
                 key={i}
                 accessibilityRole="link"
                 style={{ color: accent, textDecorationLine: "underline" }}
-                onPress={() => void WebBrowser.openBrowserAsync(seg.href)}
+                onPress={() => void openSafeHttpUrl(seg.href)}
               >
                 {seg.value}
               </Text>

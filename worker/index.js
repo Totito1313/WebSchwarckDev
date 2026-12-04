@@ -94,15 +94,41 @@ async function route(request, env, url) {
 
 // ── Portal de clientes ──
 
-/** La función `portal` de Supabase canjea aquí el pase: vale una vez y caduca en dos minutos. */
+/** La función `portal` de Supabase canjea aquí el pase: vale una vez, para un propósito y caduca en dos minutos. */
 async function redeemPortalTicket(request, env) {
   if (!env.SITE) throw new HttpError(503, 'Falta el almacén de datos.');
-  if (!(await burstOk(env.LOGIN_LIMIT, `ticket:${await caller(request, env)}`))) throw new HttpError(429, 'Demasiados intentos.');
-  const { ticket } = await readJson(request, 200);
+  if (env.PORTAL_TICKET_SECRET) {
+    const givenSecret = request.headers.get('X-Portal-Ticket-Secret') || '';
+    if (!givenSecret || !(await samePassword(givenSecret, env.PORTAL_TICKET_SECRET))) {
+      throw new HttpError(401, 'No autorizado.');
+    }
+  }
+  const { ticket, purpose } = await readJson(request, 256);
   if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{40,60}$/.test(ticket)) throw new HttpError(400, 'Pase no válido.');
+  if (purpose !== undefined && purpose !== 'claim' && purpose !== 'ticket_login') {
+    throw new HttpError(400, 'Propósito no válido.');
+  }
+  if (!(await burstOk(env.LOGIN_LIMIT, `ticket:${await caller(request, env)}`))) throw new HttpError(429, 'Demasiados intentos.');
   const key = `portal:ticket:${ticket}`;
-  if (!(await env.SITE.get(key))) throw new HttpError(404, 'El pase no existe o ya se usó.');
-  await env.SITE.delete(key);
+  const usedHash = hex(await crypto.subtle.digest('SHA-256', enc.encode(ticket))).slice(0, 32);
+  const usedKey = `portal:ticket:used:${usedHash}`;
+  const [raw, alreadyUsed] = await Promise.all([env.SITE.get(key), env.SITE.get(usedKey)]);
+  if (!raw || alreadyUsed) throw new HttpError(404, 'El pase no existe o ya se usó.');
+  if (raw !== '1') {
+    let stored = null;
+    try {
+      stored = JSON.parse(raw);
+    } catch {
+      stored = null;
+    }
+    if (stored?.purpose && purpose && stored.purpose !== purpose) {
+      throw new HttpError(403, 'Este pase no sirve para esa acción.');
+    }
+  }
+  await Promise.all([
+    env.SITE.delete(key),
+    env.SITE.put(usedKey, '1', { expirationTtl: 180 }),
+  ]);
   return json({ ok: true });
 }
 
@@ -581,9 +607,26 @@ async function writeCrm(env, ops) {
 }
 
 // Recibos de los gastos: imágenes o PDF, cada uno en su clave (crm:file:<id>).
-// Solo se sirven con su tipo de la lista: nada que el navegador pueda ejecutar.
+// Se comprueba la firma binaria (magic bytes) al subir y se sirve aislado con sandbox CSP.
 const FILE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
 const FILE_BYTES = 3_000_000;
+
+function sniffFileType(buffer) {
+  const b = new Uint8Array(buffer);
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) {
+    return 'image/png';
+  }
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    return 'image/webp';
+  }
+  if (b.length >= 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d) {
+    return 'application/pdf';
+  }
+  return null;
+}
 
 async function crmFile(request, env, method, id) {
   const key = `crm:file:${id}`;
@@ -591,7 +634,16 @@ async function crmFile(request, env, method, id) {
     const { value, metadata } = await env.SITE.getWithMetadata(key, 'arrayBuffer');
     if (!value) throw new HttpError(404, 'Ese archivo ya no existe.');
     const type = FILE_TYPES.includes(metadata?.type) ? metadata.type : 'application/octet-stream';
-    return new Response(value, { headers: { 'content-type': type, 'content-disposition': 'inline', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=86400' } });
+    const disposition = type.startsWith('image/') ? 'inline' : 'attachment';
+    return new Response(value, {
+      headers: {
+        'content-type': type,
+        'content-disposition': disposition,
+        'content-security-policy': "sandbox; default-src 'none'",
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'private, max-age=86400',
+      },
+    });
   }
   if (method === 'PUT') {
     const type = (request.headers.get('content-type') || '').split(';')[0].trim();
@@ -601,8 +653,10 @@ async function crmFile(request, env, method, id) {
     if (declared > FILE_BYTES) throw new HttpError(413, 'El archivo pasa de 3 MB.');
     const body = await request.arrayBuffer();
     if (body.byteLength > FILE_BYTES) throw new HttpError(413, 'El archivo pasa de 3 MB.');
-    await env.SITE.put(key, body, { metadata: { type, size: body.byteLength } });
-    return json({ ok: true, id, type, size: body.byteLength }, 201);
+    const sniffed = sniffFileType(body);
+    if (!sniffed || sniffed !== type) throw new HttpError(415, 'El contenido del archivo no coincide con un PNG, JPG, WebP o PDF válido.');
+    await env.SITE.put(key, body, { metadata: { type: sniffed, size: body.byteLength } });
+    return json({ ok: true, id, type: sniffed, size: body.byteLength }, 201);
   }
   if (method === 'DELETE') {
     await env.SITE.delete(key);
@@ -914,18 +968,36 @@ async function sessionKey(env) {
   return crypto.subtle.importKey('raw', material, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
+async function cookieRevokeKey(rawCookie) {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(rawCookie));
+  return `crm:revoked:${hex(digest).slice(0, 32)}`;
+}
+
+function readAdminCookie(request) {
+  const header = request.headers.get('Cookie') || '';
+  const m3 = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([A-Za-z0-9_-]{8,32})\\.([A-Za-z0-9_-]+)`).exec(header);
+  if (m3) return { raw: `${m3[1]}.${m3[2]}.${m3[3]}`, expires: Number(m3[1]), payload: `admin|${m3[1]}|${m3[2]}`, sig: m3[3] };
+  const m2 = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([A-Za-z0-9_-]+)`).exec(header);
+  if (m2) return { raw: `${m2[1]}.${m2[2]}`, expires: Number(m2[1]), payload: `admin|${m2[1]}`, sig: m2[2] };
+  return null;
+}
+
 async function issueCookie(env) {
   const expires = Date.now() + SESSION_HOURS * 3600 * 1000;
-  const signature = await crypto.subtle.sign('HMAC', await sessionKey(env), enc.encode(`admin|${expires}`));
-  return `${COOKIE}=${expires}.${b64url(signature)}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`;
+  const jti = b64url(crypto.getRandomValues(new Uint8Array(12)));
+  const signature = await crypto.subtle.sign('HMAC', await sessionKey(env), enc.encode(`admin|${expires}|${jti}`));
+  return `${COOKIE}=${expires}.${jti}.${b64url(signature)}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}`;
 }
 
 async function isAdmin(request, env) {
   if (!passwordOk(env)) return false;
-  const match = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([A-Za-z0-9_-]+)`).exec(request.headers.get('Cookie') || '');
-  if (!match || Number(match[1]) < Date.now()) return false;
+  const parsed = readAdminCookie(request);
+  if (!parsed || parsed.expires < Date.now()) return false;
   try {
-    return await crypto.subtle.verify('HMAC', await sessionKey(env), fromB64url(match[2]), enc.encode(`admin|${match[1]}`));
+    const valid = await crypto.subtle.verify('HMAC', await sessionKey(env), fromB64url(parsed.sig), enc.encode(parsed.payload));
+    if (!valid) return false;
+    if (env.SITE && (await env.SITE.get(await cookieRevokeKey(parsed.raw)))) return false;
+    return true;
   } catch {
     return false;
   }
@@ -962,6 +1034,14 @@ async function admin(request, env, url) {
   }
 
   if (path === '/logout' && method === 'POST') {
+    const parsed = readAdminCookie(request);
+    if (parsed && env.SITE && parsed.expires > Date.now() && passwordOk(env)) {
+      const valid = await crypto.subtle.verify('HMAC', await sessionKey(env), fromB64url(parsed.sig), enc.encode(parsed.payload)).catch(() => false);
+      if (valid) {
+        const ttl = Math.max(60, Math.ceil((parsed.expires - Date.now()) / 1000));
+        await env.SITE.put(await cookieRevokeKey(parsed.raw), '1', { expirationTtl: ttl });
+      }
+    }
     return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
   }
 
@@ -991,10 +1071,17 @@ async function admin(request, env, url) {
   }
 
   // Pase de un solo uso para el portal de clientes: prueba ante la función de Supabase
-  // que quien pide crear la cuenta del estudio tiene abierta la sesión del panel.
+  // que quien pide crear o abrir la cuenta del estudio tiene abierta la sesión del panel.
   if (path === '/portal-ticket' && method === 'POST') {
+    let purpose = 'claim';
+    const len = Number(request.headers.get('content-length'));
+    if (Number.isFinite(len) && len > 0) {
+      const body = await readJson(request, 200);
+      if (body.purpose === 'claim' || body.purpose === 'ticket_login') purpose = body.purpose;
+      else if (body.purpose !== undefined) throw new HttpError(400, 'Propósito no válido.');
+    }
     const ticket = b64url(crypto.getRandomValues(new Uint8Array(32)));
-    await env.SITE.put(`portal:ticket:${ticket}`, '1', { expirationTtl: 120 });
+    await env.SITE.put(`portal:ticket:${ticket}`, JSON.stringify({ purpose }), { expirationTtl: 120 });
     return json({ ticket });
   }
   if (path === '/crm' && method === 'GET') return json({ ...(await readCrm(env)), pub: await readPubSafe(env) });
@@ -1068,15 +1155,25 @@ async function cerofiaoAi(request, env) {
   if (!(await burstOk(env.AI_LIMIT, await caller(request, env)))) throw new HttpError(429, 'Demasiadas preguntas seguidas. Espera un minuto.');
 
   const body = await readJson(request, AI_MAX_BYTES);
-  const messages = (Array.isArray(body.messages) ? body.messages : []).map(aiMessage).filter(Boolean);
+  const messages = (Array.isArray(body.messages) ? body.messages : []).map((m, i) => aiMessage(m, i)).filter(Boolean);
   if (!messages.length || messages.length > AI_MAX_MESSAGES) throw new HttpError(400, 'Faltan los mensajes, o son demasiados.');
   const input = {
     messages,
     max_completion_tokens: Math.min(Math.max(Number(body.max_tokens) || 512, 1), AI_MAX_TOKENS),
     temperature: Math.min(Math.max(Number(body.temperature ?? 0.3) || 0, 0), 1.5),
   };
-  if (Array.isArray(body.tools) && body.tools.length) input.tools = body.tools.slice(0, AI_MAX_TOOLS);
-  if (body.response_format && typeof body.response_format === 'object') input.response_format = body.response_format;
+  if (Array.isArray(body.tools) && body.tools.length) {
+    const cleanTools = body.tools.slice(0, AI_MAX_TOOLS).map(aiTool).filter(Boolean);
+    if (cleanTools.length) input.tools = cleanTools;
+  }
+  if (body.response_format && typeof body.response_format === 'object') {
+    const rfType = body.response_format.type;
+    if (rfType === 'text' || rfType === 'json_object') {
+      input.response_format = { type: rfType };
+    } else if (rfType === 'json_schema' && body.response_format.json_schema && typeof body.response_format.json_schema === 'object') {
+      input.response_format = { type: 'json_schema', json_schema: body.response_format.json_schema };
+    }
+  }
 
   let result;
   try {
@@ -1090,17 +1187,30 @@ async function cerofiaoAi(request, env) {
 }
 
 /** Un mensaje de la conversación, solo con lo que el modelo necesita. */
-function aiMessage(m) {
+function aiMessage(m, idx = 0) {
   if (!m || typeof m !== 'object') return null;
   const role = String(m.role || '');
-  const content = typeof m.content === 'string' ? m.content : '';
-  if (role === 'system' || role === 'user') return { role, content };
+  const content = typeof m.content === 'string' ? m.content.slice(0, 16_000) : '';
+  // Solo se acepta un mensaje `system` al principio de la conversación.
+  if (role === 'system') return idx === 0 ? { role, content } : null;
+  if (role === 'user') return { role, content };
   if (role === 'assistant') {
-    const calls = Array.isArray(m.tool_calls) ? m.tool_calls.map(aiCall) : [];
+    const calls = Array.isArray(m.tool_calls) ? m.tool_calls.slice(0, 8).map(aiCall) : [];
     return calls.length ? { role, content, tool_calls: calls } : { role, content };
   }
-  if (role === 'tool') return { role, content, tool_call_id: String(m.tool_call_id || ''), ...(m.name ? { name: String(m.name) } : {}) };
+  if (role === 'tool') return { role, content, tool_call_id: String(m.tool_call_id || '').slice(0, 80), ...(m.name ? { name: String(m.name).slice(0, 64) } : {}) };
   return null;
+}
+
+/** Valida la forma de una herramienta para no reenviar propiedades arbitrarias a Workers AI. */
+function aiTool(t) {
+  if (!t || typeof t !== 'object' || t.type !== 'function' || !t.function || typeof t.function !== 'object') return null;
+  const name = String(t.function.name || '');
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name)) return null;
+  const out = { type: 'function', function: { name } };
+  if (typeof t.function.description === 'string') out.function.description = t.function.description.slice(0, 500);
+  if (t.function.parameters && typeof t.function.parameters === 'object') out.function.parameters = t.function.parameters;
+  return out;
 }
 
 /** Una llamada a una herramienta, como la escribe la API de OpenAI (la que sigue Workers AI). */

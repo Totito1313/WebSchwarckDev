@@ -15,12 +15,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { Uniwind } from "uniwind";
 
+import { runSignOutCleanups } from "./auth-cleanup";
 import { buildDemoPortals } from "./demo";
 import { todayIso } from "./format";
 import type { ImportedContentRow } from "./importers";
+import { clearPortalMediaCache } from "./portal-media";
 import {
   isSectionVisible,
   isVisibleContent,
@@ -30,6 +32,7 @@ import {
   targetRatingMonth,
 } from "./portal-perms";
 import type { PortalPermKey } from "./portal-perms";
+import { safePortalUrl } from "./safe-url";
 import { BUCKET, friendlyError, supabase } from "./supabase";
 import type {
   ActiveOverlay,
@@ -481,10 +484,18 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const dataRef = useRef<PortalDataset | null>(null);
   const cacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingCacheRef = useRef<{ clientId: string; dataset: PortalDataset } | null>(null);
+  const needsHydrateAfterUnlockRef = useRef(false);
+  const backgroundedAtRef = useRef<number | null>(null);
+  const biometricEnabledRef = useRef(false);
+  const lockedRef = useRef(false);
+  const authActiveRef = useRef(false);
 
   useLayoutEffect(() => {
     dataRef.current = data;
-  }, [data]);
+    biometricEnabledRef.current = biometricEnabled;
+    lockedRef.current = locked;
+    authActiveRef.current = mode !== "live" || Boolean(user);
+  }, [data, biometricEnabled, locked, mode, user]);
 
   const scheduleCacheWrite = useCallback((clientId: string, next: PortalDataset) => {
     pendingCacheRef.current = { clientId, dataset: next };
@@ -796,6 +807,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           }
         }
 
+        let shouldLock = false;
         if (Platform.OS !== "web") {
           const [hasHw, enrolled, pref] = await Promise.all([
             LocalAuthentication.hasHardwareAsync().catch(() => false),
@@ -806,7 +818,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             setBiometricAvailable(hasHw && enrolled);
             const isEnabled = hasHw && enrolled && pref === "1";
             setBiometricEnabledState(isEnabled);
-            if (isEnabled) setLocked(true);
+            shouldLock = isEnabled;
           }
         }
 
@@ -815,13 +827,19 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         if (mounted && sessionUser) {
           studioRef.current = sessionUser.app_metadata?.role === "admin";
           setUser(sessionUser);
-          const list = await fetchLivePortals(sessionUser);
-          if (mounted) {
-            setPortals(list);
-            const firstId = list[0]?.client.id ?? null;
-            setActiveClientId(firstId);
-            if (firstId) {
-              await fetchLiveDataset(firstId, true);
+          if (shouldLock) {
+            // No hidratar datos del cliente en memoria/UI hasta pasar la biometría.
+            needsHydrateAfterUnlockRef.current = true;
+            setLocked(true);
+          } else {
+            const list = await fetchLivePortals(sessionUser);
+            if (mounted) {
+              setPortals(list);
+              const firstId = list[0]?.client.id ?? null;
+              setActiveClientId(firstId);
+              if (firstId) {
+                await fetchLiveDataset(firstId, true);
+              }
             }
           }
         }
@@ -847,6 +865,31 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       authSub.subscription.unsubscribe();
     };
   }, [fetchLivePortals, fetchLiveDataset]);
+
+  // Re-bloqueo biométrico al volver desde segundo plano (>= 10 s fuera).
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background") {
+        if (biometricEnabledRef.current && authActiveRef.current) {
+          backgroundedAtRef.current = Date.now();
+        }
+      } else if (nextState === "active") {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (
+          bgAt !== null &&
+          biometricEnabledRef.current &&
+          authActiveRef.current &&
+          !lockedRef.current &&
+          Date.now() - bgAt >= 10_000
+        ) {
+          setLocked(true);
+        }
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (mode !== "live" || !activeClientId || !user) return;
@@ -1023,9 +1066,33 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const signOut = useCallback(async (): Promise<void> => {
     void hapticTap();
     setOverlay(null);
+    if (cacheTimerRef.current) {
+      clearTimeout(cacheTimerRef.current);
+      cacheTimerRef.current = null;
+    }
+    pendingCacheRef.current = null;
+    needsHydrateAfterUnlockRef.current = false;
+    backgroundedAtRef.current = null;
     if (mode === "live") {
       await supabase.auth.signOut().catch(() => {});
     }
+    await runSignOutCleanups();
+    clearPortalMediaCache();
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const sensitive = keys.filter(
+        (k) =>
+          k.startsWith(CACHE_PREFIX) ||
+          k.startsWith("schwarck_portal_") ||
+          k.startsWith("schwarck:chat-read:") ||
+          k.startsWith("schwarck:negocio:"),
+      );
+      if (sensitive.length) await AsyncStorage.multiRemove(sensitive);
+    } catch {
+      // ignore storage cleanup errors
+    }
+    studioRef.current = false;
+    demoStoreRef.current = {};
     setMode("live");
     setUser(null);
     setPortals([]);
@@ -1138,10 +1205,20 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     if (res.success) {
       await hapticSuccess();
       setLocked(false);
+      if (needsHydrateAfterUnlockRef.current && user) {
+        needsHydrateAfterUnlockRef.current = false;
+        const list = await fetchLivePortals(user).catch(() => []);
+        setPortals(list);
+        const firstId = list[0]?.client.id ?? null;
+        setActiveClientId(firstId);
+        if (firstId) {
+          await fetchLiveDataset(firstId, true);
+        }
+      }
       return true;
     }
     return false;
-  }, []);
+  }, [user, fetchLivePortals, fetchLiveDataset]);
 
   const setBiometricEnabled = useCallback(
     async (enabled: boolean): Promise<boolean> => {
@@ -1157,6 +1234,11 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         await hapticSuccess();
         return true;
       }
+      const res = await LocalAuthentication.authenticateAsync({
+        promptMessage: "Confirma tu biometría para desactivar el bloqueo",
+        cancelLabel: "Cancelar",
+      });
+      if (!res.success) return false;
       await SecureStore.deleteItemAsync(BIOMETRIC_KEY).catch(() => {});
       setBiometricEnabledState(false);
       setLocked(false);
@@ -1321,7 +1403,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         .from(BUCKET)
         .upload(path, bytes.buffer, { contentType: "image/jpeg", upsert: false });
       if (err) throw new Error(friendlyError(err.message));
-      return { path, uri: photo.uri, ...meta };
+      // Nunca persistir `uri` local (file://) en la base: todos los dispositivos firman `path`.
+      return { path, ...meta };
     },
     [mode, user?.id],
   );
@@ -2984,9 +3067,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         if (err) throw new Error(friendlyError(err.message));
         target = signed.signedUrl;
       }
-      if (!target) return;
+      const safeTarget = safePortalUrl(target);
+      if (!safeTarget) return;
       await hapticTap();
-      await WebBrowser.openBrowserAsync(target);
+      await WebBrowser.openBrowserAsync(safeTarget);
     },
     [mode],
   );

@@ -190,7 +190,7 @@ function connectCard(s, done) {
     say(mode === 'create' ? 'Creando tu cuenta…' : 'Entrando…', '');
     try {
       if (mode === 'create') {
-        const { ticket } = await api('/portal-ticket', { method: 'POST' });
+        const { ticket } = await api('/portal-ticket', { method: 'POST', body: { purpose: 'claim' } });
         const res = await fetch(FUNCTION_URL, { method: 'POST', headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY }, body: JSON.stringify({ action: 'claim', ticket, email: email.value.trim(), password: pass.value, name: name.value.trim() }) });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'No se pudo crear la cuenta.');

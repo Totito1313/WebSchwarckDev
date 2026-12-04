@@ -727,10 +727,20 @@ function TableBlock({ b, ed }) {
   );
 }
 
+function safeHttpHref(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Enlace web: una dirección con su título. */
 function BookmarkBlock({ b, ed }) {
   const [, force] = useReducer((x) => x + 1, 0);
-  if (!b.url)
+  const href = safeHttpHref(b.url);
+  if (!b.url || !href)
     return (
       <UrlInput
         placeholder="Pega un enlace: https://…"
@@ -749,7 +759,7 @@ function BookmarkBlock({ b, ed }) {
         <input
           value={b.text || ''}
           aria-label="Título del enlace"
-          placeholder={hostOf(b.url)}
+          placeholder={hostOf(href)}
           onChange={(e) => {
             b.text = e.target.value;
             ed.touch();
@@ -757,11 +767,11 @@ function BookmarkBlock({ b, ed }) {
           }}
           className="bg-transparent text-sm font-semibold outline-none"
         />
-        <a href={b.url} target="_blank" rel="noopener noreferrer" className="truncate text-xs text-muted hover:underline">
-          {b.url}
+        <a href={href} target="_blank" rel="noopener noreferrer" className="truncate text-xs text-muted hover:underline">
+          {href}
         </a>
       </div>
-      <Button isIconOnly size="sm" variant="ghost" aria-label="Abrir el enlace" onPress={() => window.open(b.url, '_blank', 'noopener')}>
+      <Button isIconOnly size="sm" variant="ghost" aria-label="Abrir el enlace" onPress={() => window.open(href, '_blank', 'noopener,noreferrer')}>
         <ArrowUpRightFromSquare />
       </Button>
     </div>

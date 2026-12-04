@@ -386,9 +386,12 @@ export function openPiece(id) {
     }))),
     kind === 'article' && prod.outline && infoBlock('Esquema', 'list', el('p', { class: 'cl-prose', text: prod.outline }), prod.keyword && el('span', { class: 'cl-chip' }, icon('search'), prod.keyword)),
     c.notes && infoBlock(kind === 'video' ? 'Notas de grabación' : 'Notas', 'doc', el('p', { class: 'cl-prose', text: c.notes })),
-    (c.refs?.length > 0 || safeUrl(c.link)) && infoBlock(['design', 'slides', 'frames'].includes(kind) ? 'Inspiración y enlaces' : 'Enlaces', 'link', el('div', { class: 'cl-ref-list' },
-      safeUrl(c.link) && el('a', { class: 'cl-link is-strong', href: safeUrl(c.link), target: '_blank', rel: 'noopener' }, icon('external'), 'Ver la pieza'),
-      (c.refs || []).map((r) => el('a', { class: 'cl-link', href: r.url, target: '_blank', rel: 'noopener' }, icon('link'), r.label || hostOf(r.url))),
+    ((c.refs || []).some((r) => safeUrl(r?.url)) || safeUrl(c.link)) && infoBlock(['design', 'slides', 'frames'].includes(kind) ? 'Inspiración y enlaces' : 'Enlaces', 'link', el('div', { class: 'cl-ref-list' },
+      safeUrl(c.link) && el('a', { class: 'cl-link is-strong', href: safeUrl(c.link), target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Ver la pieza'),
+      (c.refs || []).map((r) => {
+        const href = safeUrl(r?.url);
+        return href ? el('a', { class: 'cl-link', href, target: '_blank', rel: 'noopener noreferrer' }, icon('link'), r.label || hostOf(href)) : null;
+      }),
     )),
     (canApprove || canReject) && el('section', { class: 'cl-answer' }, el('h4', { class: 'cl-eyebrow', text: c.client_verdict ? 'Cambiar tu respuesta' : canApprove ? '¿Qué te parece?' : '¿No te convence?' }), note),
     isStudio() && el('section', { class: 'cl-answer' }, el('h4', { class: 'cl-eyebrow', text: 'Mover a' }), chips(STATUS_ORDER.map((k) => [k, CONTENT_STATUS[k][0], CONTENT_STATUS[k][1]]), c.status, (v) => { studio.setContentStatus(c, v); ui.close(); }, { scroll: true })),

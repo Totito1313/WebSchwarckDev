@@ -2,7 +2,13 @@
 // portal del cliente. Cada uno abre su hoja (/documento/#…) para pagarla o firmarla; el estado
 // lo mantiene Negocio. En Inicio sale lo que espera algo del cliente.
 
-import { el, icon, toast, sheet, chip, emptyBox, sectionHead, seg, cap, fDay, dayDate, dueText, ago, confirmSheet } from './kit.js';
+import { el, icon, toast, sheet, chip, emptyBox, sectionHead, seg, cap, fDay, dayDate, dueText, ago, confirmSheet, safeUrl } from './kit.js';
+
+const safeDocUrl = (u) => {
+  const s = String(u || '').trim();
+  if (/^\/[^/\\]/.test(s)) return s;
+  return safeUrl(s);
+};
 import { app, redraw, can, isStudio, has, DOC_TYPE, docState, docWaiting, pendingDocs } from './state.js';
 
 const money = (n, cur = 'USD') => {
@@ -81,8 +87,9 @@ function openDoc(d) {
   const [state, color] = docState(d);
   const waiting = docWaiting(d);
   const go = () => {
-    if (!d.url) return toast(app.backend.mode === 'demo' ? 'En la demostración no se abre el documento.' : 'Este documento ya no tiene enlace.', 'error');
-    window.open(d.url, '_blank', 'noopener');
+    const href = safeDocUrl(d.url);
+    if (!href) return toast(app.backend.mode === 'demo' ? 'En la demostración no se abre el documento.' : 'Este documento ya no tiene un enlace válido.', 'error');
+    window.open(href, '_blank', 'noopener,noreferrer');
   };
   let ui;
   ui = sheet(d.title || nameOf(d), el('div', { class: 'cl-detail' },

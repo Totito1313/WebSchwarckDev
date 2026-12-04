@@ -20,10 +20,11 @@ import {
   useState,
 } from "react";
 
+import { registerSignOutCleanup } from "./auth-cleanup";
 import { todayIso } from "./format";
 import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
 import { buildNegocioDemo } from "./negocio-demo";
-import { recoverPendingPhoto } from "./negocio-media";
+import { clearPanelImageCache, recoverPendingPhoto } from "./negocio-media";
 import type { PickedPhoto } from "./negocio-media";
 import type { NgCol, NgData, NgDoc, NgItem, NgOp, NgSettings, NgSource, NgTimeEntry } from "./negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
@@ -532,7 +533,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const disconnect = useCallback(async (): Promise<void> => {
     await api("/logout", { method: "POST", body: {} }).catch(() => {});
     await SecureStore.deleteItemAsync(SECRET_KEY).catch(() => {});
-    await AsyncStorage.multiRemove([LINKED_KEY, CACHE_KEY, QUEUE_KEY]);
+    await AsyncStorage.multiRemove([LINKED_KEY, CACHE_KEY, QUEUE_KEY, PREVIEW_KEY]);
+    clearPanelImageCache();
     queueRef.current.clear();
     setPending(0);
     setRememberedLogin(false);
@@ -540,6 +542,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     setNeedsLogin(false);
     commit(null);
   }, [commit]);
+
+  useEffect(() => registerSignOutCleanup(disconnect), [disconnect]);
 
   const previewDemo = useCallback(async (on: boolean): Promise<void> => {
     await AsyncStorage.setItem(PREVIEW_KEY, on ? "1" : "0");

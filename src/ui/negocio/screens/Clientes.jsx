@@ -235,10 +235,21 @@ export function Cliente({ id }) {
     return <Empty icon={Persons} title="Ese cliente ya no existe" action={<Button onPress={() => go('#/clientes')}>Ver clientes</Button>} />;
   }
   const docs = [...s.docs].sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+  const cleanEmail = c.email ? String(c.email).replace(/[\r\n\s?&]/g, '') : '';
+  const safeWeb = (() => {
+    if (!c.website) return '';
+    try {
+      const raw = String(c.website).trim();
+      const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^[^a-zA-Z0-9]+/, '')}`);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+    } catch {
+      return '';
+    }
+  })();
   const contact = [
-    [Envelope, c.email, c.email && `mailto:${c.email}`],
+    [Envelope, c.email, cleanEmail && `mailto:${cleanEmail}`],
     [Handset, c.phone, c.phone && `tel:${c.phone.replace(/[^\d+]/g, '')}`],
-    [Globe, c.website, c.website && `https://${c.website.replace(/^https?:\/\//, '')}`],
+    [Globe, c.website, safeWeb],
     [MapPin, c.address],
   ].filter(([, text]) => text);
 

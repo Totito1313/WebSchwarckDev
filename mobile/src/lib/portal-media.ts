@@ -13,18 +13,32 @@ const MARGIN_MS = 5 * 60 * 1000;
 const cache = new Map<string, { url: string; until: number }>();
 const pending = new Map<string, Promise<string | null>>();
 
-const isAbsolute = (v: string): boolean => /^(https?:|data:|file:)/i.test(v);
+/** Solo URLs remotas http(s): nunca confiar en file: o data: guardados en la base. */
+const isRemoteHttp = (v: string): boolean => /^https?:\/\//i.test(v);
+
+/** Comprueba que una ruta relativa del bucket no contenga traversal ni esquemas inyectados. */
+export function isSafeStoragePath(v: string): boolean {
+  if (!v || v.includes("..") || v.includes(":")) return false;
+  return /^[a-zA-Z0-9._/-]+$/.test(v);
+}
+
+/** Limpia URLs firmadas en memoria al cerrar sesión. */
+export function clearPortalMediaCache(): void {
+  cache.clear();
+  pending.clear();
+}
 
 function cached(path: string): string | null {
   const hit = cache.get(path);
   return hit && hit.until > Date.now() ? hit.url : null;
 }
 
-/** URL lista para <Image> de una ruta del bucket (o la misma si ya es absoluta). */
+/** URL lista para <Image> de una ruta del bucket (o la misma si ya es http/https). */
 export async function signedUrl(path?: string | null): Promise<string | null> {
   const p = String(path || "").trim();
   if (!p) return null;
-  if (isAbsolute(p)) return p;
+  if (isRemoteHttp(p)) return p;
+  if (!isSafeStoragePath(p)) return null;
   const hit = cached(p);
   if (hit) return hit;
   const running = pending.get(p);
@@ -48,11 +62,12 @@ export async function signedUrl(path?: string | null): Promise<string | null> {
 /** Hook: la URL firmada de una ruta del bucket; null mientras llega o si no hay. */
 export function useStorageUrl(path?: string | null): string | null {
   const p = String(path || "").trim();
-  const now = !p ? null : isAbsolute(p) ? p : cached(p);
+  const validPath = Boolean(p) && (isRemoteHttp(p) || isSafeStoragePath(p));
+  const now = !validPath ? null : isRemoteHttp(p) ? p : cached(p);
   const [state, setState] = useState<{ path: string; url: string | null }>({ path: p, url: now });
 
   useEffect(() => {
-    if (!p || isAbsolute(p) || cached(p)) return;
+    if (!validPath || isRemoteHttp(p) || cached(p)) return;
     let alive = true;
     void signedUrl(p).then((url) => {
       if (alive) setState({ path: p, url });
@@ -60,7 +75,7 @@ export function useStorageUrl(path?: string | null): string | null {
     return () => {
       alive = false;
     };
-  }, [p]);
+  }, [p, validPath]);
 
   if (now) return now;
   return state.path === p ? state.url : null;

@@ -70,7 +70,7 @@ import { PortalIcon } from "@/components/PortalIcon";
 import type { PortalIconName } from "@/components/PortalIcon";
 import { contrastText, formatCompact } from "@/lib/format";
 import type { SemanticTone } from "@/lib/format";
-import { useStorageUrl } from "@/lib/portal-media";
+import { isSafeStoragePath, useStorageUrl } from "@/lib/portal-media";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 import type { PortalClient } from "@/lib/types";
 
@@ -2432,8 +2432,11 @@ function ChatImage({
   single: boolean;
   onPress?: (uri: string) => void;
 }): JSX.Element {
-  const signed = useStorageUrl(item.uri ? null : item.path || null);
-  const uri = item.uri || signed;
+  const safePath = item.path && isSafeStoragePath(item.path) ? item.path : null;
+  const signed = useStorageUrl(safePath);
+  const localPreview =
+    !safePath && item.uri && /^(file|content):\/\//i.test(item.uri) ? item.uri : null;
+  const uri = signed || localPreview;
   const ratio = item.width && item.height ? item.width / item.height : 4 / 3;
   return (
     <ScalePressable

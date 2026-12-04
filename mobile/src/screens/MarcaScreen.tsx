@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { Image, Linking, ScrollView, Share, Text, View } from "react-native";
+import { Image, ScrollView, Share, Text, View } from "react-native";
 
 import { useHideOnScroll } from "@/components/PortalChrome";
 import {
@@ -18,6 +18,7 @@ import type { IoniconName } from "@/components/PortalUI";
 import { contrastText } from "@/lib/format";
 import { useStorageUrl } from "@/lib/portal-media";
 import { hapticTap, usePortal } from "@/lib/portal-store";
+import { openSafeContactUrl, openSafeHttpUrl, safeTelUrl, safeWebsiteUrl } from "@/lib/safe-url";
 import type { PortalResource } from "@/lib/types";
 import { useToast } from "@/components/PortalToast";
 
@@ -102,14 +103,19 @@ export default function MarcaScreen(): JSX.Element {
 
   const contact: { icon: IoniconName; label: string; value: string; open?: string }[] = [
     client?.website
-      ? { icon: "globe", label: "Web", value: client.website, open: client.website }
+      ? {
+          icon: "globe",
+          label: "Web",
+          value: client.website,
+          open: safeWebsiteUrl(client.website) || undefined,
+        }
       : null,
     client?.instagram
       ? {
           icon: "logo-instagram",
           label: "Instagram",
           value: client.instagram,
-          open: `https://instagram.com/${client.instagram.replace(/^@/, "")}`,
+          open: `https://instagram.com/${client.instagram.replace(/^@/, "").replace(/[^a-zA-Z0-9._]/g, "")}`,
         }
       : null,
     client?.phone
@@ -117,7 +123,7 @@ export default function MarcaScreen(): JSX.Element {
           icon: "handset",
           label: "Teléfono",
           value: client.phone,
-          open: `tel:${client.phone.replace(/\s/g, "")}`,
+          open: safeTelUrl(client.phone) || undefined,
         }
       : null,
     client?.address ? { icon: "map-pin", label: "Dirección", value: client.address } : null,
@@ -214,7 +220,7 @@ export default function MarcaScreen(): JSX.Element {
                   icon="arrow-up-right-from-square"
                   size="sm"
                   variant="secondary"
-                  onPress={() => void Linking.openURL(logoUrl)}
+                  onPress={() => void openSafeHttpUrl(logoUrl, { inApp: false })}
                 />
               </View>
             </View>
@@ -266,8 +272,9 @@ export default function MarcaScreen(): JSX.Element {
                   size="sm"
                   variant="ghost"
                   onPress={() =>
-                    void Linking.openURL(
-                      `https://fonts.google.com/specimen/${encodeURIComponent(font).replace(/%20/g, "+")}`
+                    void openSafeHttpUrl(
+                      `https://fonts.google.com/specimen/${encodeURIComponent(font).replace(/%20/g, "+")}`,
+                      { inApp: false }
                     )
                   }
                 />
@@ -373,7 +380,7 @@ export default function MarcaScreen(): JSX.Element {
                   <ScalePressable
                     key={c.label}
                     onPress={() =>
-                      c.open ? void Linking.openURL(c.open) : void copy(c.value, c.label)
+                      c.open ? void openSafeContactUrl(c.open) : void copy(c.value, c.label)
                     }
                     scaleTo={0.98}
                     accessibilityLabel={`${c.label}: ${c.value}`}

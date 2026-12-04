@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Calendar, Check, Clock, FileText, Handset, MapPin, Pencil, Play, Plus, Video, Xmark } from '@gravity-ui/icons';
 import { Button, Chip, Input, Label, TextArea, TextField, ToggleButton, ToggleButtonGroup, toast } from '@heroui/react';
-import { ago, cap, fDay, fTime } from '../../../portal/kit.js';
+import { ago, cap, fDay, fTime, safeUrl } from '../../../portal/kit.js';
 import { MEETING_MODE, MEETING_STATUS, app, can, has, isMine, myName, nextMeeting, upsertLocal } from '../../../portal/state.js';
 import { go, refresh, usePortal } from '../store.js';
 import { ConfirmDialog, FormModal } from '../../negocio/fields.jsx';
@@ -27,18 +27,19 @@ export const canRequest = () => has('meetings') && !app.studio && can('meetings.
 /** «Añadir al calendario»: un .ics con aviso 15 minutos antes. */
 export function downloadIcs(m) {
   const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-  const esc = (s) => String(s || '').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+  const esc = (s) => String(s || '').replace(/\r\n|\r|\n/g, '\n').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+  const safeLink = safeUrl(m.link)?.replace(/[\r\n]/g, '') || null;
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Schwarck//Portal//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${m.id}@schwarckdev.com`,
+    `UID:${String(m.id || '').replace(/[\r\n]/g, '')}@schwarckdev.com`,
     `DTSTAMP:${stamp(new Date())}`,
     `DTSTART:${stamp(new Date(m.starts_at))}`,
     `DTEND:${stamp(endOf(m))}`,
     `SUMMARY:${esc(`${m.topic} · Schwarck`)}`,
     m.notes && `DESCRIPTION:${esc(m.notes)}`,
-    (m.link || m.place) && `LOCATION:${esc(m.link || m.place)}`,
-    m.link && `URL:${m.link}`,
+    (safeLink || m.place) && `LOCATION:${esc(safeLink || m.place)}`,
+    safeLink && `URL:${safeLink}`,
     'BEGIN:VALARM', 'TRIGGER:-PT15M', 'ACTION:DISPLAY', 'DESCRIPTION:Reunión en 15 minutos', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
   ].filter(Boolean);
@@ -94,8 +95,8 @@ export function MeetingCard() {
             {fTime.format(new Date(next.starts_at))} · {MEETING_MODE[next.mode]?.[0]} · {durText(next.duration || 30)}
           </span>
           <div className="mt-1 flex flex-wrap gap-2">
-            {next.link && (
-              <Button size="sm" variant={live ? 'primary' : 'secondary'} onPress={() => window.open(next.link, '_blank', 'noopener')}>
+            {safeUrl(next.link) && (
+              <Button size="sm" variant={live ? 'primary' : 'secondary'} onPress={() => window.open(safeUrl(next.link), '_blank', 'noopener,noreferrer')}>
                 <Play />
                 {live ? 'Unirse ahora' : 'Enlace'}
               </Button>
@@ -276,8 +277,8 @@ function ReunionHoja({ m, onClose }) {
               Al calendario
             </Button>
           )}
-          {m.status === 'confirmed' && m.link && !isPast(m) && (
-            <Button onPress={() => window.open(m.link, '_blank', 'noopener')}>
+          {m.status === 'confirmed' && safeUrl(m.link) && !isPast(m) && (
+            <Button onPress={() => window.open(safeUrl(m.link), '_blank', 'noopener,noreferrer')}>
               <Play />
               Unirse
             </Button>

@@ -4,10 +4,11 @@ import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
 import type { JSX, MutableRefObject } from "react";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Image, Linking, Pressable, Share, Text, View } from "react-native";
+import { Image, Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
+import { openSafeHttpUrl } from "@/lib/safe-url";
 import type { ActiveOverlay, ChatAttachment, ChatRef } from "@/lib/types";
 import { CommandPalette } from "@/components/CommandPalette";
 import {
@@ -641,7 +642,7 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
               const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
               const photos = (c.attachments ?? []).map((a, i) => ({
                 key: `${c.id}-${i}`,
-                uri: a.uri || null,
+                uri: a.path ? null : a.uri || null,
                 path: a.path || null,
                 width: a.width,
                 height: a.height,
@@ -1873,7 +1874,7 @@ function HiloHoja({
               const mine = studio ? Boolean(c.from_studio) : !c.from_studio;
               const photos = (c.attachments ?? []).map((a, i) => ({
                 key: `${c.id}-${i}`,
-                uri: a.uri || null,
+                uri: a.path ? null : a.uri || null,
                 path: a.path || null,
                 width: a.width,
                 height: a.height,
@@ -2448,7 +2449,7 @@ function ChatHoja({
                 icon="video"
                 size="sm"
                 className="flex-1"
-                onPress={() => void Linking.openURL(m.link || "").catch(() => {})}
+                onPress={() => void openSafeHttpUrl(m.link, { inApp: false })}
               />
             ) : null}
             {studio && m.status === "requested" ? (
@@ -2555,7 +2556,7 @@ function ChatHoja({
     const grouped = authorKey === prevAuthor && at - prevAt < 6 * 60_000;
     const photos = (c.attachments ?? []).map((a, i) => ({
       key: `${c.id}-${i}`,
-      uri: a.uri || null,
+      uri: a.path ? null : a.uri || null,
       path: a.path || null,
       width: a.width,
       height: a.height,

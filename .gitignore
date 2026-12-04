@@ -13,7 +13,11 @@ mobile/dist/
 mobile/android/
 mobile/ios/
 mobile/*.jks
+mobile/*.keystore
 mobile/*.p8
 mobile/*.p12
 mobile/*.key
 mobile/*.mobileprovision
+keystore.properties
+*.jks
+*.keystore

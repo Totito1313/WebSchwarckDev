@@ -9,6 +9,8 @@ import { useMemo, useState } from "react";
 import { Linking, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
+import { safeMailtoUrl } from "@/lib/safe-url";
+
 import {
   ChipGroup,
   DropdownSelect,
@@ -974,7 +976,9 @@ export function LeadHoja({
       } else if (via === "call") {
         await Linking.openURL(`tel:${String(l.phone || "").replace(/[^\d+]/g, "")}`);
       } else {
-        await Linking.openURL(`mailto:${String(l.email || "").trim()}`);
+        const mailto = safeMailtoUrl(l.email);
+        if (!mailto) throw new Error("Correo no válido");
+        await Linking.openURL(mailto);
       }
     } catch {
       toast.show({ label: "No se pudo abrir la app en este teléfono.", variant: "danger" });

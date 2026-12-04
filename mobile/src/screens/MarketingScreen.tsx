@@ -1,8 +1,10 @@
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
+
+import { openSafeContactUrl } from "@/lib/safe-url";
 
 import { useHideOnScroll } from "@/components/PortalChrome";
 import {
@@ -1272,7 +1274,7 @@ export default function MarketingScreen(): JSX.Element {
                               {contactAct ? (
                                 <ScalePressable
                                   onPress={() =>
-                                    void Linking.openURL(contactAct.url).catch(() => {})
+                                    void openSafeContactUrl(contactAct.url)
                                   }
                                   scaleTo={0.96}
                                   className="flex-row items-center gap-1 rounded-full bg-surface px-2.5 py-1"

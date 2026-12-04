@@ -115,6 +115,21 @@ export async function recoverPendingPhoto(): Promise<PickedPhoto | null> {
 
 const cache = new Map<string, string>();
 const CACHE_MAX = 40;
+const PANEL_ORIGIN = new URL(NEGOCIO_ORIGIN).origin;
+
+/** Solo manda la cookie de sesión del panel a peticiones del mismo origen (schwarckdev.com). */
+function isSamePanelOrigin(abs: string): boolean {
+  try {
+    return new URL(abs).origin === PANEL_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+/** Vacía la caché en memoria de recibos y archivos del panel al desconectar. */
+export function clearPanelImageCache(): void {
+  cache.clear();
+}
 
 function remember(key: string, value: string): void {
   if (cache.size >= CACHE_MAX) {
@@ -145,7 +160,15 @@ export async function loadPanelImage(url: string): Promise<string | null> {
   try {
     const local = isLocalUri(url);
     const abs = local || /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
-    const res = await fetch(abs, local ? undefined : { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } });
+    const sameOrigin = !local && isSamePanelOrigin(abs);
+    const res = await fetch(
+      abs,
+      local
+        ? undefined
+        : sameOrigin
+          ? { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } }
+          : { credentials: "omit" },
+    );
     if (!local && !res.ok) return null;
     const blob = await res.blob();
     if (!local && !String(blob.type || "").startsWith("image/")) return null;
@@ -171,7 +194,13 @@ export function usePanelImage(url?: string | null): { uri: string | null; failed
     if (!url || local || cache.has(url)) return;
     let alive = true;
     const abs = /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
-    void fetch(abs, { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } })
+    const sameOrigin = isSamePanelOrigin(abs);
+    void fetch(
+      abs,
+      sameOrigin
+        ? { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } }
+        : { credentials: "omit" },
+    )
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         const type = res.headers.get("content-type") || "";

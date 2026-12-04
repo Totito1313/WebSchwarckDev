@@ -4,6 +4,8 @@ import type { JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Linking, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
 
+import { openSafeContactUrl, openSafeHttpUrl } from "@/lib/safe-url";
+
 import {
   Bubble,
   ChipGroup,
@@ -3088,7 +3090,7 @@ function LeadFormHoja({ lead }: { lead?: PortalLead | null }): JSX.Element {
                 }
                 size="sm"
                 variant="secondary"
-                onPress={() => void Linking.openURL(contactAction.url).catch(() => {})}
+                onPress={() => void openSafeContactUrl(contactAction.url)}
               />
             </View>
           ) : null}
@@ -3351,7 +3353,7 @@ function MeetingLinkCard({
                 icon="open-outline"
                 size="sm"
                 variant="secondary"
-                onPress={() => void Linking.openURL(link).catch(() => {})}
+                onPress={() => void openSafeHttpUrl(link, { inApp: false })}
               />
             ) : null}
           </View>

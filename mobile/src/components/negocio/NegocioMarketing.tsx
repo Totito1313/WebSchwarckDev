@@ -7,8 +7,10 @@ import * as Clipboard from "expo-clipboard";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Linking, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
+
+import { openSafeHttpUrl } from "@/lib/safe-url";
 
 import {
   ChipGroup,
@@ -1727,7 +1729,11 @@ export function PostHoja({
               icon="arrow-up-right-from-square"
               size="sm"
               variant="ghost"
-              onPress={() => void Linking.openURL(String(p.url)).catch(() => show("No se pudo abrir el enlace.", false))}
+              onPress={() =>
+                void openSafeHttpUrl(String(p.url), { inApp: false }).then((ok) => {
+                  if (!ok) show("No se pudo abrir el enlace.", false);
+                })
+              }
             />
           ) : null}
           {stored ? (

@@ -30,7 +30,36 @@ const named = (env: string, legacy: string) => {
 };
 const SECRET_KEY = named('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY');
 const PUBLISHABLE_KEY = named('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY');
+const PORTAL_TICKET_SECRET = Deno.env.get('PORTAL_TICKET_SECRET') ?? '';
+const ALLOWED_REDIRECT_ORIGINS = new Set(['https://schwarckdev.com', 'https://www.schwarckdev.com']);
+const testPushLast = new Map<string, number>();
 const enc = new TextEncoder();
+
+function isAllowedPushEndpoint(endpoint: string): boolean {
+  try {
+    const u = new URL(endpoint);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+    const h = u.hostname.toLowerCase();
+    if (h === 'fcm.googleapis.com' || h === 'android.googleapis.com') return true;
+    if (h === 'updates.push.services.mozilla.com' || h.endsWith('.push.services.mozilla.com')) return true;
+    if (h.endsWith('.push.apple.com')) return true;
+    if (h.endsWith('.notify.windows.com')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function safeRedirect(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    if (!ALLOWED_REDIRECT_ORIGINS.has(u.origin)) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -116,6 +145,11 @@ async function deliver(subs: Sub[], message: Message) {
   let failed = 0;
   const gone: string[] = [];
   await Promise.all(subs.map(async (sub) => {
+    if (!isAllowedPushEndpoint(sub.endpoint)) {
+      gone.push(sub.id);
+      failed++;
+      return;
+    }
     try {
       const status = await sendPush(s, sub, payload);
       if (status === 404 || status === 410) gone.push(sub.id);
@@ -196,11 +230,11 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
       if (byClient) {
         // Un anuncio del cliente: al estudio y al resto de su equipo.
         const who = clip(r.author || (await clientName(cid)), 40);
-        await toClient(cid, 'avisos', { title: `${who} publicó un anuncio`, body: clip(r.title), url: appUrl(cid, ''), tag: `post-${r.id}` }, undefined, r.created_by);
+        await toClient(cid, 'avisos', { title: `${who} publicó un anuncio`, body: clip(r.title), url: appUrl(cid, ''), tag: `post-${r.id}` }, 'timeline.view', r.created_by);
         return toStudio({ title: `${who} publicó un anuncio`, body: clip(r.title), url: appUrl(cid, ''), tag: `post-${r.id}` });
       }
       if (!r.notify || later(r)) return null;
-      return toClient(cid, 'avisos', { title: `${KIND[r.kind] ?? 'Novedad'}: ${clip(r.title, 80)}`, body: clip(r.body), url: appUrl(cid, 'cronologia'), tag: `post-${r.id}` });
+      return toClient(cid, 'avisos', { title: `${KIND[r.kind] ?? 'Novedad'}: ${clip(r.title, 80)}`, body: clip(r.body), url: appUrl(cid, 'cronologia'), tag: `post-${r.id}` }, 'timeline.view');
 
     case 'portal_resources':
       if (byClient) return toStudio({ title: `${await clientName(cid)} subió un recurso`, body: clip(r.title), url: appUrl(cid, 'recursos'), tag: `res-${r.id}` });
@@ -256,9 +290,16 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
       return toStudio({ title: `${name} te envió ${SENT[r.kind] ?? 'algo'}`, body: clip(r.file_name || r.url || r.body), url: appUrl(cid, ''), tag: `sub-${r.id}` });
     }
 
-    case 'portal_comments':
-      if (r.from_studio) return toClient(cid, 'mensajes', { title: 'Schwarck te respondió', body: clip(r.body), url: appUrl(cid, `hilo/${r.target}/${r.target_id}`), tag: `comment-${r.target_id}` });
+    case 'portal_comments': {
+      const commentPerm: Record<string, string | undefined> = {
+        content: 'content.view',
+        task: 'tasks.view',
+        post: 'timeline.view',
+        work: 'report.view',
+      };
+      if (r.from_studio) return toClient(cid, 'mensajes', { title: 'Schwarck te respondió', body: clip(r.body), url: appUrl(cid, `hilo/${r.target}/${r.target_id}`), tag: `comment-${r.target_id}` }, commentPerm[String(r.target ?? '')]);
       return toStudio({ title: `${clip(r.author || (await clientName(cid)), 40)} comentó`, body: clip(r.body), url: appUrl(cid, `hilo/${r.target}/${r.target_id}`), tag: `comment-${r.target_id}` });
+    }
 
     case 'portal_leads':
       if (!byClient) return null;
@@ -393,7 +434,8 @@ async function reminders() {
       const [w, a, t] = [count(week, p.id), count(review, p.id), count(pending, p.id)];
       if (!w && !a && !t) continue;
       const parts = [w && plural(w, 'publicación', 'publicaciones'), a && `${a} para aprobar`, t && plural(t, 'petición pendiente', 'peticiones pendientes')].filter(Boolean);
-      const r = await toClient(p.id, 'marketing', { title: 'Tu semana', body: parts.join(' · '), url: appUrl(p.id, ''), tag: `week-${p.id}` });
+      const weekPerm = (w || a) && !t ? 'content.view' : t && !w && !a ? 'tasks.view' : undefined;
+      const r = await toClient(p.id, 'marketing', { title: 'Tu semana', body: parts.join(' · '), url: appUrl(p.id, ''), tag: `week-${p.id}` }, weekPerm);
       sent += r.sent;
       weekly++;
     }
@@ -410,7 +452,8 @@ async function scheduled() {
   let items = 0;
   let sent = 0;
   for (const table of SCHEDULED_TABLES) {
-    const due = await rest(table, `?notify=is.true&notified_at=is.null&notify_at=lte.${new Date().toISOString()}&select=*&order=notify_at.asc&limit=200`);
+    const originFilter = table === 'portal_work' ? '' : '&origin=neq.client';
+    const due = await rest(table, `?notify=is.true&notified_at=is.null&notify_at=lte.${new Date().toISOString()}${originFilter}&select=*&order=notify_at.asc&limit=200`);
     for (const r of due) {
       const [mine] = await rest(table, `?id=eq.${r.id}&notified_at=is.null`, {
         method: 'PATCH',
@@ -529,13 +572,23 @@ async function createUser(body: Row) {
   return { user: { id: user.id, email, name, studio: isStudio(user) }, members, password: pass };
 }
 
+async function redeemTicket(ticket: string, purpose: 'claim' | 'ticket_login') {
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(ticket)) throw new Fail(400, 'Pase no válido.');
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (PORTAL_TICKET_SECRET) headers['x-portal-ticket-secret'] = PORTAL_TICKET_SECRET;
+  const check = await fetch('https://schwarckdev.com/api/portal-ticket', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ticket, purpose }),
+  });
+  if (!check.ok) throw new Fail(401, 'El pase no vale: vuelve a intentarlo desde el panel.');
+}
+
 /** Canjea el pase del panel (lo comprueba el Worker de schwarckdev.com) y deja lista la cuenta del estudio. */
 async function claim(body: Row) {
   const ticket = String(body.ticket ?? '');
-  if (!/^[A-Za-z0-9_-]{40,60}$/.test(ticket)) throw new Fail(400, 'Pase no válido.');
   if (typeof body.password !== 'string' || body.password.length < 8) throw new Fail(400, 'La contraseña tiene que tener al menos 8 caracteres.');
-  const check = await fetch('https://schwarckdev.com/api/portal-ticket', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket }) });
-  if (!check.ok) throw new Fail(401, 'El pase no vale: vuelve a intentarlo desde el panel.');
+  await redeemTicket(ticket, 'claim');
   const r = await createUser({ email: body.email, name: body.name || 'Schwarck', password: body.password, studio: true });
   return { ok: true, email: r.user.email };
 }
@@ -550,9 +603,7 @@ async function claim(body: Row) {
  */
 async function ticketLogin(body: Row) {
   const ticket = String(body.ticket ?? '');
-  if (!/^[A-Za-z0-9_-]{40,60}$/.test(ticket)) throw new Fail(400, 'Pase no válido.');
-  const check = await fetch('https://schwarckdev.com/api/portal-ticket', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket }) });
-  if (!check.ok) throw new Fail(401, 'El pase no vale: vuelve a intentarlo desde el panel.');
+  await redeemTicket(ticket, 'ticket_login');
   const studios = (await listUsers()).filter((u) => u.studio);
   if (!studios.length) throw new Fail(404, 'Todavía no hay cuenta del estudio.');
   const want = String(body.email ?? '').trim().toLowerCase();
@@ -590,7 +641,14 @@ Deno.serve(async (req) => {
 
     const who = await caller(req);
     if (action === 'test') {
-      const subs = await rest('portal_push', `?user_id=eq.${who.id}&select=id,endpoint,p256dh,auth,user_id`);
+      const now = Date.now();
+      const prev = testPushLast.get(who.id) ?? 0;
+      if (now - prev < 30_000) throw new Fail(429, 'Espera unos segundos antes de enviar otro aviso de prueba.');
+      testPushLast.set(who.id, now);
+      if (testPushLast.size > 500) {
+        for (const [k, ts] of testPushLast) if (now - ts > 60_000) testPushLast.delete(k);
+      }
+      const subs = await rest('portal_push', `?user_id=eq.${who.id}&select=id,endpoint,p256dh,auth,user_id&limit=10`);
       return json(await deliver(subs, { title: 'Así te llegarán los avisos', body: 'Todo listo: te avisaremos de cada novedad.', url: '/cliente/', tag: 'test' }));
     }
     if (!who.admin) throw new Fail(403, 'Solo el estudio puede hacer esto.');
@@ -632,8 +690,10 @@ Deno.serve(async (req) => {
     if (action === 'link') {
       const email = String(body.email ?? '').trim().toLowerCase();
       if (!EMAIL.test(email)) throw new Fail(400, 'Ese correo no parece válido.');
-      const redirect = String(body.redirect_to ?? '');
-      const data = await sb('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'magiclink', email, ...(redirect.startsWith('https://') ? { redirect_to: redirect } : {}) } });
+      const rawRedirect = typeof body.redirect_to === 'string' ? body.redirect_to.trim() : '';
+      const redirect = rawRedirect ? safeRedirect(rawRedirect) : null;
+      if (rawRedirect && !redirect) throw new Fail(400, 'Dirección de redirección no permitida.');
+      const data = await sb('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'magiclink', email, ...(redirect ? { redirect_to: redirect } : {}) } });
       const link = data?.action_link ?? data?.properties?.action_link;
       if (!link) throw new Fail(502, 'Supabase no devolvió el enlace.');
       return json({ link });
@@ -710,8 +770,10 @@ async function encryptPush(sub: Sub, payload: string) {
 }
 
 async function sendPush(s: Settings, sub: Sub, payload: string) {
+  if (!isAllowedPushEndpoint(sub.endpoint)) throw new Error('Disallowed push endpoint');
   const res = await fetch(sub.endpoint, {
     method: 'POST',
+    redirect: 'manual',
     headers: {
       authorization: await vapidHeader(s, sub.endpoint),
       'content-encoding': 'aes128gcm',

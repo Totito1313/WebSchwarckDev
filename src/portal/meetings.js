@@ -2,7 +2,7 @@
 // el estudio la confirma con uno de ellos, propone otra hora o dice que no puede. El estudio
 // también agenda directamente. La próxima sale en Inicio, con «Unirse» y «Añadir al calendario».
 
-import { el, fill, icon, toast, sheet, actionSheet, confirmSheet, field, input, textarea, seg, chip, emptyBox, sectionHead, cap, fDay, fTime, ago, burst } from './kit.js';
+import { el, fill, icon, toast, sheet, actionSheet, confirmSheet, field, input, textarea, seg, chip, emptyBox, sectionHead, cap, fDay, fTime, ago, burst, safeUrl } from './kit.js';
 import { react } from './feel.js';
 import { app, redraw, upsertLocal, can, isStudio, isMine, myName, MEETING_MODE, MEETING_STATUS, nextMeeting, has } from './state.js';
 import { formSheet, localInput } from './studio.js';
@@ -57,7 +57,7 @@ export function meetingCard() {
       ),
     ),
     el('div', { class: 'cl-meet-actions' },
-      next.link && el('a', { class: 'cl-btn sm', href: next.link, target: '_blank', rel: 'noopener' }, icon(next.mode === 'call' ? 'call' : 'play'), live ? 'Unirse ahora' : 'Enlace'),
+      safeUrl(next.link) && el('a', { class: 'cl-btn sm', href: safeUrl(next.link), target: '_blank', rel: 'noopener noreferrer' }, icon(next.mode === 'call' ? 'call' : 'play'), live ? 'Unirse ahora' : 'Enlace'),
       el('button', { type: 'button', class: 'cl-btn sm ghost', onclick: () => downloadIcs(next) }, icon('calendar'), 'Añadir al calendario'),
     ),
   );
@@ -127,7 +127,7 @@ function meetingSheet(m) {
         }
       } }, 'Cancelar'),
       m.status === 'confirmed' && !isPast(m) && el('button', { type: 'button', class: 'cl-btn ghost', onclick: () => downloadIcs(m) }, icon('calendar'), 'Al calendario'),
-      m.status === 'confirmed' && m.link && !isPast(m) && el('a', { class: 'cl-btn', href: m.link, target: '_blank', rel: 'noopener' }, icon('play'), 'Unirse'),
+      m.status === 'confirmed' && safeUrl(m.link) && !isPast(m) && el('a', { class: 'cl-btn', href: safeUrl(m.link), target: '_blank', rel: 'noopener noreferrer' }, icon('play'), 'Unirse'),
     ].filter(Boolean),
   });
 }
@@ -324,21 +324,22 @@ export function editMeeting(m = null) {
 // ── Al calendario del teléfono ──
 
 const icsDate = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const icsText = (s) => String(s || '').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+const icsText = (s) => String(s || '').replace(/\r\n|\r|\n/g, '\n').replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
 
 export function downloadIcs(m) {
   const start = new Date(m.starts_at);
+  const safeLink = safeUrl(m.link)?.replace(/[\r\n]/g, '') || null;
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Schwarck//Portal//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${m.id}@schwarckdev.com`,
+    `UID:${String(m.id || '').replace(/[\r\n]/g, '')}@schwarckdev.com`,
     `DTSTAMP:${icsDate(new Date())}`,
     `DTSTART:${icsDate(start)}`,
     `DTEND:${icsDate(endOf(m))}`,
     `SUMMARY:${icsText(`${m.topic} · ${isStudio() ? app.client.name : 'Schwarck'}`)}`,
     m.notes && `DESCRIPTION:${icsText(m.notes)}`,
-    (m.link || m.place) && `LOCATION:${icsText(m.link || m.place)}`,
-    m.link && `URL:${m.link}`,
+    (safeLink || m.place) && `LOCATION:${icsText(safeLink || m.place)}`,
+    safeLink && `URL:${safeLink}`,
     'BEGIN:VALARM', 'TRIGGER:-PT15M', 'ACTION:DISPLAY', 'DESCRIPTION:Reunión en 15 minutos', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',
   ].filter(Boolean);

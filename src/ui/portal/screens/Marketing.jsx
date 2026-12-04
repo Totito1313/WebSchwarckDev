@@ -649,7 +649,7 @@ function Pieza({ id }) {
                   )}
                 </Block>
               )}
-              {(c.refs?.length > 0 || link) && (
+              {((c.refs || []).some((r) => safeUrl(r?.url)) || link) && (
                 <Block title={['design', 'slides', 'frames'].includes(kind) ? 'Inspiración y enlaces' : 'Enlaces'}>
                   <div className="flex flex-col gap-1 text-sm">
                     {link && (
@@ -658,12 +658,16 @@ function Pieza({ id }) {
                         Ver la pieza
                       </a>
                     )}
-                    {(c.refs || []).map((r, i) => (
-                      <a key={i} href={r.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:underline">
-                        <LinkIcon className="size-3.5 text-muted" />
-                        {r.label || hostOf(r.url)}
-                      </a>
-                    ))}
+                    {(c.refs || []).map((r, i) => {
+                      const href = safeUrl(r?.url);
+                      if (!href) return null;
+                      return (
+                        <a key={i} href={href} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:underline">
+                          <LinkIcon className="size-3.5 text-muted" />
+                          {r.label || hostOf(href)}
+                        </a>
+                      );
+                    })}
                   </div>
                 </Block>
               )}

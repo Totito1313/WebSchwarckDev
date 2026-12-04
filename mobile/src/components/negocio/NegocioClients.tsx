@@ -2,7 +2,6 @@
 // de src/negocio-views.js): saldos por cliente, su ficha con documentos,
 // proyectos y páginas, y lo que vendes con su precio.
 
-import * as WebBrowser from "expo-web-browser";
 import { useRouter } from "expo-router";
 import { Avatar, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
@@ -30,6 +29,7 @@ import {
 import { useUndoToast } from "@/components/PortalFlow";
 import type { IoniconName } from "@/components/PortalUI";
 import { formatShortDate, todayIso } from "@/lib/format";
+import { openSafeHttpUrl, safeMailtoUrl, safeWebsiteUrl } from "@/lib/safe-url";
 import {
   DOC_TYPE_COLOR,
   DOC_WORD,
@@ -229,7 +229,8 @@ export function CustomerHoja({ id }: { id: string }): JSX.Element {
   const base = data.settings.currency || "USD";
   const s = customerStats(data, c.id);
   const phoneDigits = (c.phone || "").replace(/[^\d+]/g, "");
-  const web = c.website ? (/^https?:\/\//i.test(c.website) ? c.website : `https://${c.website}`) : "";
+  const mailto = safeMailtoUrl(c.email);
+  const web = safeWebsiteUrl(c.website);
   const projects = data.projects.filter((p) => p.customerId === c.id);
   const pages = data.pages.filter((p) => p.customerId === c.id);
   const docs = [...s.docs].sort((a, b) => (b.issueDate || b.createdAt || "").localeCompare(a.issueDate || a.createdAt || ""));
@@ -265,14 +266,14 @@ export function CustomerHoja({ id }: { id: string }): JSX.Element {
         </View>
       </View>
 
-      {phoneDigits || c.email || web ? (
+      {phoneDigits || mailto || web ? (
         <View className="flex-row gap-2">
           {phoneDigits ? <ContactButton icon="handset" label="Llamar" onPress={() => void Linking.openURL(`tel:${phoneDigits}`)} /> : null}
           {phoneDigits ? (
             <ContactButton icon="logo-whatsapp" label="WhatsApp" onPress={() => void Linking.openURL(`https://wa.me/${phoneDigits.replace(/^\+/, "")}`)} />
           ) : null}
-          {c.email ? <ContactButton icon="envelope" label="Correo" onPress={() => void Linking.openURL(`mailto:${c.email}`)} /> : null}
-          {web ? <ContactButton icon="globe" label="Web" onPress={() => void WebBrowser.openBrowserAsync(web)} /> : null}
+          {mailto ? <ContactButton icon="envelope" label="Correo" onPress={() => void Linking.openURL(mailto)} /> : null}
+          {web ? <ContactButton icon="globe" label="Web" onPress={() => void openSafeHttpUrl(web)} /> : null}
         </View>
       ) : null}
 

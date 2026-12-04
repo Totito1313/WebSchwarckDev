@@ -406,8 +406,9 @@ export function customerPage(id) {
     }
     const s = customerStats(id);
     const cur = base();
+    const cleanEmail = c.email ? String(c.email).replace(/[\r\n\s?&]/g, '') : '';
     const contact = [
-      c.email && ['mail', c.email, `mailto:${c.email}`],
+      cleanEmail && ['mail', c.email, `mailto:${cleanEmail}`],
       c.phone && ['phone', c.phone, `tel:${c.phone.replace(/[^\d+]/g, '')}`],
       c.website && ['globe', c.website, safeLink(/^https?:/i.test(c.website) ? c.website : `https://${c.website}`)],
       c.address && ['pin', c.address.split('\n').join(', ')],

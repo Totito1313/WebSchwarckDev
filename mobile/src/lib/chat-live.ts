@@ -50,6 +50,7 @@ export function useChatLive({
   useEffect(() => {
     if (!enabled || !clientId) return;
     let alive = true;
+    let broadcastChannel: RealtimeChannel | null = null;
     const load = async () => {
       const { data } = await supabase
         .from("portal_chat_reads")
@@ -59,27 +60,43 @@ export function useChatLive({
     };
     void load();
 
-    const channel = supabase
-      .channel(`portal-chat-${clientId}`)
-      .on("broadcast", { event: "typing" }, ({ payload }) => {
-        const p = payload as { thread?: string; name?: string; studio?: boolean; userId?: string };
-        if (!p || p.userId === userId || p.studio === studio || !p.thread) return;
-        setTyping({ name: p.name || (p.studio ? "Schwarck" : "El cliente"), thread: p.thread });
-        if (typingTimer.current) clearTimeout(typingTimer.current);
-        typingTimer.current = setTimeout(() => setTyping(null), TYPING_SHOWN);
-      })
+    const readsChannel = supabase
+      .channel(`portal-reads-${clientId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "portal_chat_reads", filter: `client_id=eq.${clientId}` },
         () => void load()
       )
       .subscribe();
-    channelRef.current = channel;
+
+    // Broadcast «escribiendo…» en canal privado autorizado por RLS en realtime.messages.
+    void (async () => {
+      try {
+        await supabase.realtime.setAuth();
+      } catch {
+        // Si aún no hay JWT listo, el canal privado rechazará de forma segura.
+      }
+      if (!alive) return;
+      const ch = supabase
+        .channel(`portal-chat-${clientId}`, { config: { private: true } })
+        .on("broadcast", { event: "typing" }, ({ payload }) => {
+          const p = payload as { thread?: string; name?: string; studio?: boolean; userId?: string };
+          if (!p || p.userId === userId || p.studio === studio || !p.thread) return;
+          setTyping({ name: p.name || (p.studio ? "Schwarck" : "El cliente"), thread: p.thread });
+          if (typingTimer.current) clearTimeout(typingTimer.current);
+          typingTimer.current = setTimeout(() => setTyping(null), TYPING_SHOWN);
+        })
+        .subscribe();
+      broadcastChannel = ch;
+      channelRef.current = ch;
+    })();
+
     return () => {
       alive = false;
       channelRef.current = null;
       if (typingTimer.current) clearTimeout(typingTimer.current);
-      void supabase.removeChannel(channel);
+      void supabase.removeChannel(readsChannel);
+      if (broadcastChannel) void supabase.removeChannel(broadcastChannel);
     };
   }, [enabled, clientId, userId, studio]);
 

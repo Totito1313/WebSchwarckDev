@@ -5,6 +5,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-CrfAz4JHR2sxTPGMjH7JxcBjSEjJLnjIU6rmzdVFs9s=' 'sha256-SPCKtJb7vbkE0oGUlUkbSW9lKlfV2+hrafPs14RM2sA=' 'sha256-IUPN1XHLWo+DZ2iLsxp7gVJ7he9xEnWa7YRyVpl2wXE=' 'sha256-OGBlslB0d0hB8nRch9T9RvuKqnmw0NCC3oTyqsdL44U='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https://zblcnysojrogwbflived.supabase.co; connect-src 'self' https://zblcnysojrogwbflived.supabase.co wss://zblcnysojrogwbflived.supabase.co; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com https://www.loom.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 
 # Vite pone una huella en el nombre de cada archivo: se pueden guardar para siempre.
 /assets/*
@@ -37,7 +38,8 @@
   Referrer-Policy: no-referrer
   ! X-Frame-Options
   X-Frame-Options: SAMEORIGIN
-  Content-Security-Policy: frame-ancestors 'self'
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-SPCKtJb7vbkE0oGUlUkbSW9lKlfV2+hrafPs14RM2sA='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https://zblcnysojrogwbflived.supabase.co; connect-src 'self' https://zblcnysojrogwbflived.supabase.co wss://zblcnysojrogwbflived.supabase.co; frame-src 'none'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
 
 /cliente/sw.js
   Cache-Control: no-cache
@@ -51,6 +53,10 @@
 /cliente-nuevo/*
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
+  ! X-Frame-Options
+  X-Frame-Options: SAMEORIGIN
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-IUPN1XHLWo+DZ2iLsxp7gVJ7he9xEnWa7YRyVpl2wXE='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https://zblcnysojrogwbflived.supabase.co; connect-src 'self' https://zblcnysojrogwbflived.supabase.co wss://zblcnysojrogwbflived.supabase.co; frame-src 'none'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
 
 /cliente-nuevo/sw.js
   Cache-Control: no-cache

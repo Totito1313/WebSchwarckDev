@@ -308,7 +308,7 @@ export function parseContactAction(contact?: string | null): {
 } | null {
   const raw = String(contact || "").trim();
   if (!raw) return null;
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
+  if (!/[\r\n\s?&<>]/.test(raw) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) {
     return { label: "Correo", kind: "email", url: `mailto:${raw}` };
   }
   if (raw.startsWith("@") && raw.length > 2) {
