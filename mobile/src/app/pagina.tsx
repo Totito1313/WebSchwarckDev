@@ -2,6 +2,7 @@
 // edita por bloques (texto, títulos, listas, pendientes, citas, destacados,
 // código, separadores y enlaces). Se guarda sola mientras escribes.
 
+import * as DocumentPicker from "expo-document-picker";
 import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollShadow, Separator, Spinner, useThemeColor } from "heroui-native";
@@ -41,18 +42,21 @@ import {
   ancestors,
   applyShortcut,
   backlinks,
+  blockHasVisibleContent,
   childrenOf,
   linkTarget,
   pageBlock,
   pageBlocks,
   pageFamily,
+  pageHeadings,
   pageTitle,
   renamePageRefs,
   toMarkdown,
   todoProgress,
 } from "@/lib/negocio-pages";
 import type { PageBlock, PageBlockKind } from "@/lib/negocio-pages";
-import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import { MAX_FILE_BYTES, chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import { formatFileSize } from "@/lib/portal-media";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type { NgPage } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
@@ -73,11 +77,18 @@ const QUICK_ADD: { kind: PageBlockKind; label: string }[] = [
   { kind: "h2", label: "Subtítulo" },
   { kind: "bullet", label: "Lista" },
   { kind: "todo", label: "Pendiente" },
+  { kind: "toggle", label: "Desplegable" },
+  { kind: "table", label: "Tabla" },
   { kind: "quote", label: "Cita" },
   { kind: "callout", label: "Destacado" },
   { kind: "divider", label: "Separador" },
   { kind: "link", label: "Enlace" },
+  { kind: "subpage", label: "Subpágina" },
+  { kind: "bookmark", label: "Enlace web" },
   { kind: "image", label: "Imagen" },
+  { kind: "video", label: "Vídeo" },
+  { kind: "file", label: "PDF" },
+  { kind: "toc", label: "Índice" },
 ];
 
 export default function PaginaScreen(): JSX.Element {
@@ -106,13 +117,13 @@ export default function PaginaScreen(): JSX.Element {
   }
 
   const [mode, setMode] = useState<"read" | "edit">(() =>
-    stored && pageBlocks(stored).some((b) => (b.text || "").trim() || b.kind === "link" || b.kind === "image") ? "read" : "edit",
+    stored && pageBlocks(stored).some(blockHasVisibleContent) ? "read" : "edit",
   );
   const [sheet, setSheet] = useState<NgSheet | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [blockMenu, setBlockMenu] = useState<string | null>(null);
   const [linkPicker, setLinkPicker] = useState(false);
-  const [newChild, setNewChild] = useState<{ title?: string } | null>(null);
+  const [newChild, setNewChild] = useState<{ title?: string; insertBlock?: boolean } | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
 
   // ── Guardado ──
@@ -226,6 +237,39 @@ export default function PaginaScreen(): JSX.Element {
       void hapticSuccess();
     } catch (e) {
       toast.show({ label: e instanceof Error ? e.message : "No se pudo subir la imagen.", variant: "danger" });
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function addPdfFile(replaceId?: string): Promise<void> {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: "application/pdf",
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (res.canceled || !res.assets?.length) return;
+      const asset = res.assets[0];
+      if (asset.size && asset.size > MAX_FILE_BYTES) {
+        toast.show({ label: "El PDF pasa de 3 MB.", variant: "warning" });
+        return;
+      }
+      setUploading(true);
+      const name = asset.name || "documento.pdf";
+      const up = await uploadFile({ uri: asset.uri, type: "application/pdf", name });
+      const url = up.localUri || fileUrl(up.id);
+      const size = up.size || asset.size || undefined;
+      if (replaceId) {
+        applyBlocks((list) =>
+          list.map((b) => (b.id === replaceId ? { ...b, url, text: b.text || name, size } : b)),
+        );
+      } else {
+        applyBlocks((list) => [...list, pageBlock("file", name, { url, size })]);
+      }
+      void hapticSuccess();
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo subir el PDF.", variant: "danger" });
     } finally {
       setUploading(false);
     }
@@ -412,9 +456,10 @@ export default function PaginaScreen(): JSX.Element {
                     data={data}
                     handlers={handlers}
                     onToggle={toggleTodo}
+                    allBlocks={blocks}
                   />
                 ))}
-                {!blocks.some((b) => (b.text || "").trim() || b.kind === "link" || b.kind === "image" || b.kind === "divider") ? (
+                {!blocks.some(blockHasVisibleContent) ? (
                   <EmptyCard
                     icon="pencil"
                     title="Página en blanco"
@@ -468,8 +513,14 @@ export default function PaginaScreen(): JSX.Element {
                       </View>
                     );
                   }
-                  if (b.kind === "link") {
-                    const target = linkTarget(data, b);
+                  if (b.kind === "link" || b.kind === "subpage") {
+                    const target =
+                      b.kind === "subpage"
+                        ? (() => {
+                            const sub = b.ref ? data.pages.find((x) => x.id === b.ref) : null;
+                            return sub ? { kind: "page" as const, id: sub.id, label: `[[${pageTitle(sub)}]]`, sub: "Subpágina" } : null;
+                          })()
+                        : linkTarget(data, b);
                     return (
                       <View key={b.id} className="flex-row items-start gap-2">
                         {menuButton}
@@ -482,6 +533,241 @@ export default function PaginaScreen(): JSX.Element {
                               : "Enlace a algo que ya no existe"}
                           </Text>
                           <Text className="text-[11px] text-muted">{target?.sub || ""}</Text>
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "toggle") {
+                    const isOpen = b.open !== false;
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1.5 rounded-2xl border border-border bg-surface-secondary p-2.5">
+                          <View className="flex-row items-center gap-1.5">
+                            <ScalePressable
+                              onPress={() => patchBlock(b.id, { open: !isOpen })}
+                              scaleTo={0.9}
+                              hitSlop={6}
+                              accessibilityLabel={isOpen ? "Plegar desplegable" : "Abrir desplegable"}
+                              className="h-6 w-6 items-center justify-center rounded-md"
+                            >
+                              <PortalIcon name={isOpen ? "chevron-down" : "chevron-right"} size={13} color={muted} />
+                            </ScalePressable>
+                            <TextInput
+                              value={b.text || ""}
+                              onChangeText={(v) => patchBlock(b.id, { text: v })}
+                              placeholder="Título del desplegable"
+                              placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                              autoFocus={focusId === b.id}
+                              onFocus={() => {
+                                if (focusId === b.id) setFocusId(null);
+                              }}
+                              style={{ flex: 1, color: fg, fontSize: 14.5, fontWeight: "600", paddingVertical: 2 }}
+                            />
+                          </View>
+                          {isOpen ? (
+                            <TextInput
+                              value={String(b.body || "")}
+                              onChangeText={(v) => patchBlock(b.id, { body: v })}
+                              placeholder="Contenido oculto…"
+                              placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                              multiline
+                              style={{
+                                color: fg,
+                                fontSize: 13.5,
+                                lineHeight: 20,
+                                paddingLeft: 28,
+                                paddingVertical: 2,
+                              }}
+                            />
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "table") {
+                    const rows =
+                      Array.isArray(b.rows) && b.rows.length
+                        ? b.rows
+                        : [
+                            ["", "", ""],
+                            ["", "", ""],
+                          ];
+                    const cols = Math.max(1, ...rows.map((r) => r.length));
+                    const headerOn = b.header !== false;
+                    const setCell = (ri: number, ci: number, val: string) => {
+                      const next = rows.map((r, rIdx) =>
+                        rIdx === ri ? r.map((c, cIdx) => (cIdx === ci ? val : c)) : r,
+                      );
+                      patchBlock(b.id, { rows: next });
+                    };
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1.5">
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            className="rounded-2xl border border-border bg-surface-secondary"
+                          >
+                            <View>
+                              {rows.map((row, ri) => (
+                                <View
+                                  key={ri}
+                                  className={`flex-row ${ri > 0 ? "border-t border-border/80" : ""} ${headerOn && ri === 0 ? "bg-surface" : ""}`}
+                                >
+                                  {row.map((cell, ci) => (
+                                    <TextInput
+                                      key={ci}
+                                      value={cell}
+                                      onChangeText={(v) => setCell(ri, ci, v)}
+                                      placeholder={headerOn && ri === 0 ? `Col ${ci + 1}` : "—"}
+                                      placeholderTextColor={hexWithAlpha(muted, 0.55)}
+                                      multiline
+                                      style={{
+                                        minWidth: 100,
+                                        maxWidth: 180,
+                                        color: fg,
+                                        fontSize: 13,
+                                        fontWeight: headerOn && ri === 0 ? "600" : "400",
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 7,
+                                        borderLeftWidth: ci > 0 ? 1 : 0,
+                                        borderLeftColor: hexWithAlpha(muted, 0.2),
+                                      }}
+                                    />
+                                  ))}
+                                </View>
+                              ))}
+                            </View>
+                          </ScrollView>
+                          <View className="flex-row flex-wrap gap-1.5">
+                            <ScalePressable
+                              onPress={() => patchBlock(b.id, { rows: [...rows, Array(cols).fill("")] })}
+                              scaleTo={0.95}
+                              className="rounded-full border border-border bg-surface-secondary px-2.5 py-1"
+                            >
+                              <Text className="text-[11px] font-semibold text-foreground">+ Fila</Text>
+                            </ScalePressable>
+                            <ScalePressable
+                              onPress={() => patchBlock(b.id, { rows: rows.map((r) => [...r, ""]) })}
+                              scaleTo={0.95}
+                              className="rounded-full border border-border bg-surface-secondary px-2.5 py-1"
+                            >
+                              <Text className="text-[11px] font-semibold text-foreground">+ Columna</Text>
+                            </ScalePressable>
+                            <ScalePressable
+                              onPress={() => patchBlock(b.id, { header: !headerOn })}
+                              scaleTo={0.95}
+                              className="rounded-full border border-border bg-surface-secondary px-2.5 py-1"
+                            >
+                              <Text className="text-[11px] font-semibold text-muted">
+                                {headerOn ? "Quitar cabecera" : "Con cabecera"}
+                              </Text>
+                            </ScalePressable>
+                            {rows.length > 1 ? (
+                              <ScalePressable
+                                onPress={() => patchBlock(b.id, { rows: rows.slice(0, -1) })}
+                                scaleTo={0.95}
+                                className="rounded-full border border-border bg-surface-secondary px-2.5 py-1"
+                              >
+                                <Text className="text-[11px] font-semibold text-muted">− Fila</Text>
+                              </ScalePressable>
+                            ) : null}
+                            {cols > 1 ? (
+                              <ScalePressable
+                                onPress={() => patchBlock(b.id, { rows: rows.map((r) => r.slice(0, -1)) })}
+                                scaleTo={0.95}
+                                className="rounded-full border border-border bg-surface-secondary px-2.5 py-1"
+                              >
+                                <Text className="text-[11px] font-semibold text-muted">− Col</Text>
+                              </ScalePressable>
+                            ) : null}
+                          </View>
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "bookmark" || b.kind === "video") {
+                    const isVideo = b.kind === "video";
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1.5 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
+                          <TextInput
+                            value={String(b.url || "")}
+                            onChangeText={(v) => patchBlock(b.id, { url: v })}
+                            placeholder={isVideo ? "https://youtube.com/… (o Vimeo / Loom)" : "https://…"}
+                            placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                            autoCapitalize="none"
+                            keyboardType="url"
+                            style={{ color: accent, fontSize: 13, paddingVertical: 2 }}
+                          />
+                          <TextInput
+                            value={b.text || ""}
+                            onChangeText={(v) => patchBlock(b.id, { text: v })}
+                            placeholder={isVideo ? "Pie del vídeo (opcional)" : "Título del enlace (opcional)"}
+                            placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                            style={{ color: fg, fontSize: 13.5, fontWeight: "500", paddingVertical: 2 }}
+                          />
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "file") {
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1.5 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
+                          <View className="flex-row items-center justify-between gap-2">
+                            <TextInput
+                              value={b.text || ""}
+                              onChangeText={(v) => patchBlock(b.id, { text: v })}
+                              placeholder="Nombre del PDF"
+                              placeholderTextColor={hexWithAlpha(muted, 0.65)}
+                              style={{ flex: 1, color: fg, fontSize: 13.5, fontWeight: "600", paddingVertical: 2 }}
+                            />
+                            <PillButton
+                              label={b.url ? "Cambiar" : "Subir PDF"}
+                              icon="paperclip"
+                              size="sm"
+                              variant="secondary"
+                              disabled={uploading}
+                              onPress={() => void addPdfFile(b.id)}
+                            />
+                          </View>
+                          <Text className="text-[11px] text-muted" numberOfLines={1}>
+                            {b.url
+                              ? [formatFileSize(b.size), "Adjunto listo"].filter(Boolean).join(" · ")
+                              : "Sin PDF adjunto (máx. 3 MB)"}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  }
+                  if (b.kind === "toc") {
+                    const headings = pageHeadings(blocks);
+                    return (
+                      <View key={b.id} className="flex-row items-start gap-2">
+                        {menuButton}
+                        <View className="min-w-0 flex-1 gap-1 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
+                          <Text className="text-[10.5px] font-bold uppercase tracking-[0.8px] text-muted">
+                            Índice ({headings.length})
+                          </Text>
+                          {headings.length ? (
+                            headings.map((h) => (
+                              <Text
+                                key={h.id}
+                                style={{ paddingLeft: (h.level - 1) * 10 }}
+                                className="text-[12.5px] text-foreground"
+                                numberOfLines={1}
+                              >
+                                {h.text}
+                              </Text>
+                            ))
+                          ) : (
+                            <Text className="text-[11.5px] text-muted">Se llena solo con los títulos de la página.</Text>
+                          )}
                         </View>
                       </View>
                     );
@@ -549,14 +835,33 @@ export default function PaginaScreen(): JSX.Element {
                     {QUICK_ADD.map((q) => (
                       <ScalePressable
                         key={q.kind}
-                        disabled={q.kind === "image" && uploading}
-                        onPress={() =>
-                          q.kind === "link"
-                            ? setLinkPicker(true)
-                            : q.kind === "image"
-                              ? void addImage()
-                              : addBlock(q.kind as PageBlockKind)
-                        }
+                        disabled={(q.kind === "image" || q.kind === "file") && uploading}
+                        onPress={() => {
+                          if (q.kind === "link") {
+                            setLinkPicker(true);
+                          } else if (q.kind === "image") {
+                            void addImage();
+                          } else if (q.kind === "file") {
+                            void addPdfFile();
+                          } else if (q.kind === "subpage") {
+                            setNewChild({ insertBlock: true });
+                          } else if (q.kind === "table") {
+                            addBlock("table", undefined, {
+                              rows: [
+                                ["", "", ""],
+                                ["", "", ""],
+                                ["", "", ""],
+                              ],
+                              header: true,
+                            });
+                          } else if (q.kind === "toggle") {
+                            addBlock("toggle", undefined, { open: true, body: "" });
+                          } else if (q.kind === "bookmark" || q.kind === "video") {
+                            addBlock(q.kind, undefined, { url: "" });
+                          } else {
+                            addBlock(q.kind);
+                          }
+                        }}
                         scaleTo={0.95}
                         className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface-secondary px-3 py-1.5"
                       >
@@ -568,7 +873,7 @@ export default function PaginaScreen(): JSX.Element {
                   {uploading ? (
                     <View className="flex-row items-center gap-2">
                       <Spinner size="sm" color={accent} />
-                      <Text className="text-[12px] text-muted">Subiendo imagen…</Text>
+                      <Text className="text-[12px] text-muted">Subiendo archivo…</Text>
                     </View>
                   ) : null}
                   <Text className="text-[11px] leading-[16px] text-muted">
@@ -777,7 +1082,21 @@ export default function PaginaScreen(): JSX.Element {
             title={newChild.title || ""}
             onClose={() => setNewChild(null)}
             onCreated={(page) => {
+              const shouldInsert = Boolean(newChild.insertBlock);
               setNewChild(null);
+              if (shouldInsert) {
+                const nextPage: NgPage = {
+                  ...draft,
+                  blocks: [
+                    ...blocks,
+                    pageBlock("link", "", { target: "page", ref: page.id }),
+                  ],
+                  updatedAt: nowIso(),
+                };
+                draftRef.current = nextPage;
+                dirtyRef.current = true;
+                setDraft(nextPage);
+              }
               persistRef.current();
               router.push({ pathname: "/pagina", params: { id: page.id } });
             }}

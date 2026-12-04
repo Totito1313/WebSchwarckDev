@@ -2,12 +2,14 @@
 // negocio-gastos.js de la web, para que el teléfono y el panel den las mismas cifras.
 
 import type { SemanticTone } from "./format";
-import { addDaysIso, todayIso } from "./format";
+import { addDaysIso, formatShortDate, todayIso } from "./format";
 import type {
   NgData,
   NgDoc,
+  NgDocItem,
   NgDocPub,
   NgExpense,
+  NgPayment,
   NgProject,
   NgTask,
   NgTimeEntry,
@@ -565,12 +567,19 @@ export function entryValue(e: NgTimeEntry, data: NgData): number {
   return round2((entryMinutes(e) / 60) * rateOf(e, data));
 }
 
+export function billedDocOf(
+  item: { invoiceId?: string } | null | undefined,
+  data: NgData,
+): NgDoc | null {
+  if (!item?.invoiceId) return null;
+  const doc = data.docs.find((d) => d.id === item.invoiceId) || null;
+  return doc && doc.status !== "void" ? doc : null;
+}
+
 export function isUnbilled(e: NgTimeEntry, data: NgData): boolean {
   const task = e.taskId ? data.tasks.find((t) => t.id === e.taskId) : null;
   if (e.running || e.billable === false || !(Number(e.minutes) > 0) || isFixedTask(task)) return false;
-  if (!e.invoiceId) return true;
-  const doc = data.docs.find((d) => d.id === e.invoiceId);
-  return !doc || doc.status === "void";
+  return !billedDocOf(e, data);
 }
 
 export const runningEntry = (data?: NgData | null): NgTimeEntry | null =>
@@ -583,14 +592,34 @@ export interface NgProjectStats {
   value: number;
   invoiced: number;
   progress: number;
+  unbilledMinutes: number;
+  unbilledTasksCount: number;
+  unbilledValue: number;
 }
 
 export function projectStats(p: NgProject, data: NgData): NgProjectStats {
   const tasks = data.tasks.filter((t) => t.projectId === p.id && !t.parentId);
+  const allProjectTasks = data.tasks.filter((t) => t.projectId === p.id);
   const entries = data.time.filter((e) => e.projectId === p.id);
-  const minutes = entries.reduce((s, e) => s + entryMinutes(e), 0);
-  const value = round2(entries.reduce((s, e) => s + entryValue(e, data), 0)) +
-    round2(tasks.filter(isFixedTask).reduce((s, t) => s + (Number(t.value) || 0), 0));
+  let minutes = 0;
+  let timeValue = 0;
+  let unbilledMinutes = 0;
+  let unbilledValue = 0;
+  for (const e of entries) {
+    const m = entryMinutes(e);
+    const v = entryValue(e, data);
+    minutes += m;
+    timeValue += v;
+    if (isUnbilled(e, data)) {
+      unbilledMinutes += m;
+      unbilledValue += v;
+    }
+  }
+  const fixedDone = allProjectTasks.filter((t) => t.status === "done" && isFixedTask(t));
+  const fixedValue = fixedDone.reduce((s, t) => s + (Number(t.value) || 0), 0);
+  const unbilledTasks = fixedDone.filter((t) => !billedDocOf(t, data));
+  unbilledValue += unbilledTasks.reduce((s, t) => s + (Number(t.value) || 0), 0);
+  const value = round2(timeValue + fixedValue);
   const invoiced = round2(
     data.docs
       .filter((d) => d.projectId === p.id && d.type === "invoice" && docCounts(d))
@@ -600,10 +629,148 @@ export function projectStats(p: NgProject, data: NgData): NgProjectStats {
     tasksTotal: tasks.length,
     tasksDone: tasks.filter((t) => t.status === "done").length,
     minutes: Math.round(minutes),
-    value: round2(value),
+    value,
     invoiced,
     progress: projectProgress(p, data),
+    unbilledMinutes: Math.round(unbilledMinutes),
+    unbilledTasksCount: unbilledTasks.length,
+    unbilledValue: round2(unbilledValue),
   };
+}
+
+// ── Facturar horas y tareas a precio fijo (como negocio-work.js) ──
+
+export type BillPeriod = "all" | "month" | "last" | "7d" | "30d";
+export type BillGroup = "task" | "day" | "entry";
+
+export const BILL_PERIODS: { id: BillPeriod; label: string }[] = [
+  { id: "all", label: "Todo lo pendiente" },
+  { id: "month", label: "Este mes" },
+  { id: "last", label: "El mes pasado" },
+  { id: "7d", label: "Últimos 7 días" },
+  { id: "30d", label: "Últimos 30 días" },
+];
+
+export function billPeriodRange(period: BillPeriod, today = todayIso()): [string, string] {
+  const d = new Date(`${today}T12:00:00`);
+  const iso = (x: Date) =>
+    `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  if (period === "month") return [`${today.slice(0, 7)}-01`, today];
+  if (period === "last") {
+    const first = new Date(d.getFullYear(), d.getMonth() - 1, 1, 12);
+    const last = new Date(d.getFullYear(), d.getMonth(), 0, 12);
+    return [iso(first), iso(last)];
+  }
+  if (period === "7d" || period === "30d") {
+    d.setDate(d.getDate() - (period === "7d" ? 6 : 29));
+    return [iso(d), today];
+  }
+  return ["", ""];
+}
+
+export function unbilledWork(
+  p: NgProject,
+  data: NgData,
+  period: BillPeriod = "all",
+  today = todayIso(),
+): { entries: NgTimeEntry[]; tasks: NgTask[]; minutes: number; total: number } {
+  const [from, to] = billPeriodRange(period, today);
+  const entries = data.time
+    .filter(
+      (e) =>
+        e.projectId === p.id &&
+        isUnbilled(e, data) &&
+        (!from || (e.date >= from && e.date <= to)),
+    )
+    .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.start || "").localeCompare(b.start || ""));
+  const tasks = data.tasks.filter(
+    (t) => t.projectId === p.id && t.status === "done" && isFixedTask(t) && !billedDocOf(t, data),
+  );
+  const minutes = entries.reduce((s, e) => s + (Number(e.minutes) || 0), 0);
+  const total = round2(
+    entries.reduce((s, e) => s + entryValue(e, data), 0) +
+      tasks.reduce((s, t) => s + (Number(t.value) || 0), 0),
+  );
+  return { entries, tasks, minutes: Math.round(minutes), total };
+}
+
+function rangeText(dates: string[]): string {
+  const sorted = [...dates].filter(Boolean).sort();
+  if (!sorted.length) return "";
+  if (sorted.length < 2 || sorted[0] === sorted[sorted.length - 1]) {
+    return formatShortDate(sorted[0]);
+  }
+  return `del ${formatShortDate(sorted[0])} al ${formatShortDate(sorted[sorted.length - 1])}`;
+}
+
+export function billLines(
+  p: NgProject,
+  data: NgData,
+  opts: { entries: NgTimeEntry[]; tasks?: NgTask[]; group?: BillGroup },
+): NgDocItem[] {
+  const group = opts.group || "task";
+  const taskTitle = (id?: string): string =>
+    (id && data.tasks.find((t) => t.id === id)?.title?.trim()) || "";
+  const groups = new Map<string, { list: NgTimeEntry[]; rate: number }>();
+  for (const e of opts.entries) {
+    const rate = rateOf(e, data);
+    const key = group === "entry" ? e.id : `${group === "day" ? e.date : e.taskId || ""}|${rate}`;
+    const existing = groups.get(key);
+    if (existing) existing.list.push(e);
+    else groups.set(key, { list: [e], rate });
+  }
+  const lines: NgDocItem[] = [];
+  for (const { list, rate } of groups.values()) {
+    const first = list[0];
+    const mins = list.reduce((s, e) => s + (Number(e.minutes) || 0), 0);
+    const notes = [...new Set(list.map((e) => e.note?.trim()).filter(Boolean))];
+    let name: string;
+    let detail: string;
+    if (group === "day") {
+      name = `Trabajo del ${formatShortDate(first.date)}`;
+      detail = [...new Set(list.map((e) => taskTitle(e.taskId) || e.note?.trim()).filter(Boolean))].join(" · ");
+    } else if (group === "entry") {
+      name = taskTitle(first.taskId) || first.note?.trim() || `Horas de ${p.name}`;
+      detail = [formatShortDate(first.date), taskTitle(first.taskId) && first.note?.trim()]
+        .filter(Boolean)
+        .join(" · ");
+    } else {
+      name = taskTitle(first.taskId) || `Horas de ${p.name || "proyecto"}`;
+      detail = [rangeText(list.map((e) => e.date)), notes.join(" · ")].filter(Boolean).join(" · ");
+    }
+    lines.push({
+      id: ngUid(),
+      name,
+      description: [durationText(mins), detail].filter(Boolean).join(" · ").slice(0, 600),
+      qty: round2(mins / 60),
+      price: rate,
+    });
+  }
+  for (const t of opts.tasks || []) {
+    lines.push({
+      id: ngUid(),
+      name: t.title?.trim() || "Tarea",
+      description: "Tarea terminada, a precio cerrado",
+      qty: 1,
+      price: Number(t.value) || 0,
+    });
+  }
+  return lines;
+}
+
+export function billWorkPlan(
+  p: NgProject,
+  data: NgData,
+  opts: { entries: NgTimeEntry[]; tasks?: NgTask[]; group?: BillGroup },
+  today = todayIso(),
+): { invoice: NgDoc; updatedEntries: NgTimeEntry[]; updatedTasks: NgTask[] } {
+  const invoice = newDocFor(data, "invoice", p.customerId || "", today);
+  invoice.currency = projectCurrency(p, data);
+  invoice.projectId = p.id;
+  invoice.items = billLines(p, data, opts);
+  const updatedEntries = opts.entries.map((e) => ({ ...e, invoiceId: invoice.id }));
+  const updatedTasks = (opts.tasks || []).map((t) => ({ ...t, invoiceId: invoice.id }));
+  return { invoice, updatedEntries, updatedTasks };
 }
 
 // ── Resumen del negocio ──
@@ -1138,11 +1305,6 @@ export function familyOf(data: NgData, task: NgTask): NgTask[] {
   return out;
 }
 
-const billedDocOf = (data: NgData, invoiceId?: string): NgDoc | null => {
-  const doc = invoiceId ? data.docs.find((d) => d.id === invoiceId) : null;
-  return doc && doc.status !== "void" ? doc : null;
-};
-
 /** Pasa la tarea (y sus subtareas) a otro proyecto con número nuevo; la clave vieja sigue valiendo. */
 export function moveTaskPlan(
   data: NgData,
@@ -1166,7 +1328,7 @@ export function moveTaskPlan(
     tasks.push(moved);
     work = { ...work, tasks: work.tasks.map((x) => (x.id === moved.id ? moved : x)) };
     for (const e of data.time) {
-      if (e.taskId === t.id && !billedDocOf(data, e.invoiceId)) time.push({ ...e, projectId });
+      if (e.taskId === t.id && !billedDocOf(e, data)) time.push({ ...e, projectId });
     }
   }
   return { tasks, time };
@@ -1299,3 +1461,126 @@ export const initials = (name?: string): string =>
     .join("")
     .slice(0, 2)
     .toUpperCase() || "?";
+
+// ── Recibos automáticos y conversión Cotización/Propuesta → Factura (como payments.jsx) ──
+
+export function receiptForDoc(doc: NgDoc, payment: NgPayment, balanceAfter: number): NgDoc {
+  return {
+    id: ngUid(),
+    type: "receipt",
+    status: "issued",
+    number: "",
+    issueDate: payment.date || todayIso(),
+    currency: doc.currency,
+    equiv: doc.equiv
+      ? {
+          ...doc.equiv,
+          date:
+            ((doc.equiv as Record<string, unknown>).date as string | undefined) ||
+            doc.issueDate ||
+            "",
+        }
+      : null,
+    customerId: doc.customerId,
+    customer: doc.customer ? { ...doc.customer } : undefined,
+    from: doc.from ? { ...(doc.from as Record<string, unknown>) } : undefined,
+    items: [
+      {
+        id: ngUid(),
+        name: `Pago de la factura ${doc.number || ""}`.trim(),
+        description: payment.note || "",
+        qty: 1,
+        price: payment.amount,
+      },
+    ],
+    invoiceId: doc.id,
+    invoiceNumber: doc.number || "",
+    paymentId: payment.id,
+    method: payment.method || "",
+    balanceAfter: round2(Math.max(0, balanceAfter)),
+    notes: "Gracias por tu pago.",
+    sections: [],
+    payments: [],
+    signature: doc.signature !== false,
+    style: doc.style ? { ...(doc.style as Record<string, unknown>) } : undefined,
+  };
+}
+
+export function convertDocToInvoice(
+  doc: NgDoc,
+  data: NgData,
+  opts: { project?: boolean } = {},
+  today = todayIso(),
+): { invoice: NgDoc; updatedSource: NgDoc; createdProject: NgProject | null } {
+  const baseInvoice = newDocFor(data, "invoice", doc.customerId || "", today);
+  const rawStyle = (doc.style as Record<string, unknown> | undefined) || {};
+  const settingsStyle = (data.settings.style as Record<string, unknown> | undefined) || {};
+  const clone: Record<string, unknown> = { ...doc };
+  delete clone.createdAt;
+  delete clone.updatedAt;
+  delete clone.blocks;
+  delete clone.title;
+
+  const invoice: NgDoc = {
+    ...(clone as NgDoc),
+    id: ngUid(),
+    type: "invoice",
+    status: "draft",
+    number: "",
+    issueDate: today,
+    dueDate: addDaysIso(today, Number(data.settings.dueDays) || 15),
+    validUntil: "",
+    equiv: doc.equiv
+      ? {
+          ...doc.equiv,
+          date:
+            ((doc.equiv as Record<string, unknown>).date as string | undefined) ||
+            doc.issueDate ||
+            "",
+        }
+      : null,
+    items: (doc.items || []).map((i) => ({ ...i, id: ngUid() })),
+    payments: [],
+    payment: doc.payment || baseInvoice.payment || null,
+    fromQuoteId: doc.id,
+    fromQuote: doc.number || "",
+    share: null,
+    style: { ...rawStyle, cover: (settingsStyle.cover as string) || "none" },
+  };
+
+  let createdProject: NgProject | null = null;
+  if (opts.project) {
+    const customer = doc.customerId ? data.customers.find((c) => c.id === doc.customerId) || null : null;
+    const pName =
+      doc.title?.trim() ||
+      `${doc.customer?.company || doc.customer?.name || customer?.company || customer?.name || "Cliente"}${doc.number ? ` · ${doc.number}` : ""}`;
+    const blocks = Array.isArray(doc.blocks)
+      ? (doc.blocks as { kind?: string; body?: string }[])
+      : [];
+    const intro = blocks.find((b) => b.kind === "intro")?.body || "";
+    createdProject = {
+      id: ngUid(),
+      name: pName,
+      code: codeFrom(pName, takenCodes(data)),
+      customerId: doc.customerId || "",
+      status: "active",
+      currency: doc.currency || customer?.currency || data.settings.currency || "USD",
+      budget: docTotals(doc).total,
+      rate: Number(data.settings.hourlyRate) || 0,
+      startDate: today,
+      dueDate: "",
+      description: intro,
+      stages: DEFAULT_STAGES.map((name) => ({ id: ngUid(), name, done: false })),
+    };
+    invoice.projectId = createdProject.id;
+  }
+
+  const updatedSource: NgDoc = {
+    ...doc,
+    status: "accepted",
+    invoiceId: invoice.id,
+    ...(createdProject ? { projectId: createdProject.id } : null),
+  };
+
+  return { invoice, updatedSource, createdProject };
+}

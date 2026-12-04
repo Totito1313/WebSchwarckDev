@@ -51,6 +51,8 @@ import {
   todayIso,
 } from "@/lib/format";
 import { claudeInstructions, parseCalendar, parseNexusReport } from "@/lib/importers";
+import { formatFileSize, pickPortalMedia } from "@/lib/portal-media";
+import type { PickedPortalFile } from "@/lib/portal-media";
 import { usePortal } from "@/lib/portal-store";
 import type {
   PortalContent,
@@ -214,10 +216,12 @@ function useCustomTemplates<T>(kind: "task" | "content"): {
   saveCustom: (name: string, data: T) => Promise<void>;
   removeCustom: (id: string) => Promise<void>;
 } {
+  const { mode, studio, loadTemplates, saveTemplate, removeTemplate } = usePortal();
   const [all, setAll] = useState<SavedTemplate[]>([]);
 
   useEffect(() => {
     let alive = true;
+    // Caché local inmediata (sin parpadeo) + sincronización con public.portal_templates en Supabase.
     AsyncStorage.getItem(TEMPLATES_STORAGE_KEY)
       .then((raw) => {
         if (!alive || !raw) return;
@@ -225,31 +229,65 @@ function useCustomTemplates<T>(kind: "task" | "content"): {
         if (Array.isArray(parsed)) setAll(parsed);
       })
       .catch(() => {});
+
+    if (mode === "live" && studio) {
+      loadTemplates()
+        .then((remote) => {
+          if (!alive) return;
+          const mapped: SavedTemplate[] = remote.map((r) => ({
+            id: r.id,
+            kind: r.kind,
+            name: r.name,
+            data: r.data,
+          }));
+          setAll(mapped);
+          void AsyncStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(mapped)).catch(() => {});
+        })
+        .catch(() => {});
+    }
     return () => {
       alive = false;
     };
-  }, []);
+  }, [mode, studio, loadTemplates]);
 
   const custom = useMemo(
     () => all.filter((t) => t.kind === kind) as SavedTemplate<T>[],
-    [all, kind]
+    [all, kind],
   );
 
   async function saveCustom(name: string, data: T): Promise<void> {
-    const clean = name.trim().slice(0, 60);
+    const clean = name.trim().slice(0, 120);
     if (!clean) return;
-    const item: SavedTemplate<T> = {
-      id: `tpl-${Date.now()}`,
-      kind,
-      name: clean,
-      data,
-    };
-    const next = [item, ...all.filter((x) => !(x.kind === kind && x.name === clean))].slice(0, 30);
+    let item: SavedTemplate<T>;
+    if (mode === "live" && studio) {
+      const saved = await saveTemplate({
+        kind,
+        name: clean,
+        data: data as Record<string, unknown>,
+      });
+      item = {
+        id: saved.id,
+        kind: saved.kind,
+        name: saved.name,
+        data: saved.data as T,
+      };
+    } else {
+      item = {
+        id: `tpl-${Date.now()}`,
+        kind,
+        name: clean,
+        data,
+      };
+    }
+    const next = [item, ...all.filter((x) => x.id !== item.id && !(x.kind === kind && x.name === clean))].slice(0, 40);
     setAll(next);
     await AsyncStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
   }
 
   async function removeCustom(id: string): Promise<void> {
+    if (mode === "live" && studio && /^[0-9a-f-]{36}$/i.test(id)) {
+      await removeTemplate(id);
+    }
     const next = all.filter((x) => x.id !== id);
     setAll(next);
     await AsyncStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
@@ -1650,17 +1688,19 @@ function ContentFormHoja({
   }>("content");
 
   function applyContentTemplate(tpl: {
-    title: string;
-    channels: string[];
-    format: string;
-    funnel: string;
+    title?: string;
+    channels?: string[];
+    channel?: string;
+    format?: string;
+    funnel?: string;
     duration?: string;
     script?: string;
     slides?: string[];
     cta?: string;
   }): void {
-    setTitle(tpl.title);
+    if (tpl.title) setTitle(tpl.title);
     if (tpl.channels?.length) setChannels(tpl.channels);
+    else if (tpl.channel) setChannels([tpl.channel]);
     if (tpl.format) setFormat(tpl.format);
     if (tpl.funnel) setFunnel(tpl.funnel);
     if (tpl.cta) setCta(tpl.cta);
@@ -2760,12 +2800,19 @@ const RESOURCE_CAT_OPTIONS: { id: string; label: string; icon: IoniconName; colo
 function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): JSX.Element {
   const { closeOverlay, createResource, removeResource, studio, data } = usePortal();
   const { toast } = useToast();
+  const accent = useThemeColor("accent");
+  const muted = useThemeColor("muted");
 
+  const [sourceMode, setSourceMode] = useState<"file" | "link">(
+    resource ? (resource.storage_path && !resource.url ? "file" : "link") : studio ? "link" : "file",
+  );
+  const [file, setFile] = useState<PickedPortalFile | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [url, setUrl] = useState(resource?.url || "");
   const [title, setTitle] = useState(resource?.title || "");
   const [kind, setKind] = useState(resource?.kind || "link");
   const [category, setCategory] = useState(
-    resource?.category || (studio ? "Marca" : "Del cliente")
+    resource?.category || (studio ? "Marca" : "Del cliente"),
   );
   const [description, setDescription] = useState(resource?.description || "");
   const [busy, setBusy] = useState(false);
@@ -2773,7 +2820,10 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
 
   const who = data?.client.name || "El cliente";
   const cleanUrl = url.trim();
-  const urlOk = Boolean(resource?.storage_path) || isValidUrl(cleanUrl);
+  const sourceOk =
+    sourceMode === "file"
+      ? Boolean(file || resource?.storage_path)
+      : isValidUrl(cleanUrl);
   const kindMeta = RESOURCE_KIND_OPTIONS.find((k) => k.id === kind) || RESOURCE_KIND_OPTIONS[0];
   const catMeta = RESOURCE_CAT_OPTIONS.find((c) => c.id === category);
   const shift = nextShiftStart();
@@ -2785,21 +2835,50 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
     else if (/\.(png|jpe?g|webp|svg)($|\?)/i.test(next)) setKind("image");
   }
 
+  async function pickResourceFile(source: "gallery" | "camera" | "document"): Promise<void> {
+    try {
+      const picked = await pickPortalMedia(source);
+      if (!picked) return;
+      setFile(picked);
+      setKind(picked.kind);
+      if (!title.trim()) {
+        setTitle(picked.name.replace(/\.[^.]+$/, ""));
+      }
+    } catch (e) {
+      toast.show({
+        label: e instanceof Error ? e.message : "No se pudo elegir el archivo",
+        variant: "warning",
+      });
+    }
+  }
+
   async function save(notify: boolean, notifyAt?: string): Promise<boolean> {
-    if (!urlOk) {
-      toast.show({ label: "Pega un enlace válido que empiece por https://", variant: "warning" });
+    if (!sourceOk) {
+      toast.show({
+        label:
+          sourceMode === "file"
+            ? "Elige una foto, vídeo o archivo primero."
+            : "Pega un enlace válido que empiece por https://",
+        variant: "warning",
+      });
       setStep(0);
       return false;
     }
-    const finalTitle = title.trim() || (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso");
+    const finalTitle =
+      title.trim() ||
+      (file ? file.name.replace(/\.[^.]+$/, "") : "") ||
+      (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso");
     setBusy(true);
+    if (sourceMode === "file" && file) setProgress(0);
     try {
       await createResource({
         id: resource?.id,
         title: finalTitle,
-        kind,
+        kind: sourceMode === "file" && file ? file.kind : kind,
         category: category.trim() || "General",
-        url: cleanUrl || undefined,
+        url: sourceMode === "link" ? cleanUrl || undefined : undefined,
+        file: sourceMode === "file" && file ? file : undefined,
+        onProgress: sourceMode === "file" && file ? (r) => setProgress(r) : undefined,
         description: description.trim() || undefined,
         notify,
         ...(notifyAt ? { notify_at: notifyAt } : {}),
@@ -2812,8 +2891,8 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
             : notifyAt
               ? `Compartido: le llega ${nextShiftStart().text}`
               : notify
-              ? `Compartido: ${who} ya tiene el aviso`
-              : "Recurso añadido sin avisar",
+                ? `Compartido: ${who} ya tiene el aviso`
+                : "Recurso añadido sin avisar",
         variant: "success",
       });
       closeOverlay();
@@ -2823,32 +2902,120 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
       return false;
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
   const steps: FlowStep[] = [
     {
       id: "enlace",
-      title: "El enlace",
-      icon: "link",
-      canContinue: urlOk,
-      hint: "Pega un enlace https://",
+      title: sourceMode === "file" ? "El archivo" : "El enlace",
+      icon: sourceMode === "file" ? "attach-outline" : "link",
+      canContinue: sourceOk,
+      hint: sourceMode === "file" ? "Elige un archivo hasta 50 MB" : "Pega un enlace https://",
       content: (
         <>
-          <FieldBox
-            label="Enlace (URL)"
-            value={url}
-            onChangeText={onUrlChange}
-            placeholder="https://drive.google.com/…"
-            autoCapitalize="none"
-            keyboardType="url"
-            hint="Detecta solo si es vídeo, documento o imagen."
+          <Segment
+            items={[
+              { id: "file", label: "Archivo" },
+              { id: "link", label: "Enlace" },
+            ]}
+            value={sourceMode}
+            onChange={(id) => setSourceMode(id as "file" | "link")}
           />
+          {sourceMode === "file" ? (
+            <View className="gap-2.5">
+              <View className="flex-row flex-wrap gap-2">
+                <PillButton
+                  label="Foto o vídeo"
+                  icon="image-outline"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onPress={() => void pickResourceFile("gallery")}
+                />
+                <PillButton
+                  label="Cámara"
+                  icon="camera"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onPress={() => void pickResourceFile("camera")}
+                />
+                <PillButton
+                  label="Documento"
+                  icon="attach-outline"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onPress={() => void pickResourceFile("document")}
+                />
+              </View>
+              {file ? (
+                <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
+                  <Bubble
+                    icon={
+                      file.kind === "video"
+                        ? "play-circle-outline"
+                        : file.kind === "image"
+                          ? "image-outline"
+                          : "document-text-outline"
+                    }
+                    color={accent}
+                    size={36}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                      {file.name}
+                    </Text>
+                    <Text className="text-[11.5px] text-muted">
+                      {[kindMeta.label, formatFileSize(file.size)].filter(Boolean).join(" · ")}
+                    </Text>
+                  </View>
+                  {!busy ? (
+                    <ScalePressable
+                      onPress={() => setFile(null)}
+                      scaleTo={0.9}
+                      hitSlop={8}
+                      accessibilityLabel="Quitar archivo"
+                      className="p-1.5"
+                    >
+                      <PortalIcon name="xmark" size={14} color={muted} />
+                    </ScalePressable>
+                  ) : null}
+                </View>
+              ) : resource?.storage_path ? (
+                <Text className="text-[12px] text-muted">
+                  Archivo actual: {resource.file_name || "adjunto subido"}. Elige otro si quieres reemplazarlo.
+                </Text>
+              ) : (
+                <Text className="text-[12px] text-muted">
+                  Hasta 50 MB (fotos, vídeos, PDF, manuales o carpetas ZIP).
+                </Text>
+              )}
+            </View>
+          ) : (
+            <FieldBox
+              label="Enlace (URL)"
+              value={url}
+              onChangeText={onUrlChange}
+              placeholder="https://drive.google.com/…"
+              autoCapitalize="none"
+              keyboardType="url"
+              hint="Detecta solo si es vídeo, documento o imagen."
+            />
+          )}
           <FieldBox
             label="Título"
             value={title}
             onChangeText={setTitle}
-            placeholder={cleanUrl ? hostOfUrl(cleanUrl) : "Manual de marca, carpeta de fotos…"}
+            placeholder={
+              file
+                ? file.name.replace(/\.[^.]+$/, "")
+                : cleanUrl
+                  ? hostOfUrl(cleanUrl)
+                  : "Manual de marca, carpeta de fotos…"
+            }
           />
           <DropdownSelect
             label="Tipo de recurso"
@@ -2884,11 +3051,31 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
             multiline
             placeholder="Qué contiene o instrucciones para usarlo…"
           />
+          {progress != null ? (
+            <View className="gap-1">
+              <View className="h-1.5 overflow-hidden rounded-full bg-surface-secondary">
+                <View
+                  style={{
+                    width: `${Math.max(4, Math.round(progress * 100))}%`,
+                    backgroundColor: accent,
+                  }}
+                  className="h-full rounded-full"
+                />
+              </View>
+              <Text className="text-[11px] text-muted">
+                Subiendo archivo… {Math.round(progress * 100)} %
+              </Text>
+            </View>
+          ) : null}
           <FlowSummary
             eyebrow={kindMeta.label}
             icon={kindMeta.icon}
             color={kindMeta.color}
-            title={title.trim() || (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso")}
+            title={
+              title.trim() ||
+              (file ? file.name : "") ||
+              (cleanUrl ? hostOfUrl(cleanUrl) : "Recurso")
+            }
             body={description.trim() || undefined}
             chips={[
               {
@@ -2896,7 +3083,16 @@ function ResourceFormHoja({ resource }: { resource?: PortalResource | null }): J
                 label: category.trim() || "General",
                 color: catMeta?.color,
               },
-              ...(cleanUrl ? [{ icon: "link" as const, label: hostOfUrl(cleanUrl) }] : []),
+              ...(file
+                ? [
+                    {
+                      icon: "attach-outline" as const,
+                      label: [file.name, formatFileSize(file.size)].filter(Boolean).join(" · "),
+                    },
+                  ]
+                : cleanUrl
+                  ? [{ icon: "link" as const, label: hostOfUrl(cleanUrl) }]
+                  : []),
             ]}
           />
           {!studio && !resource ? (

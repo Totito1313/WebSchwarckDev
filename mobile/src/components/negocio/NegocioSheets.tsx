@@ -30,6 +30,7 @@ import { DateField } from "@/components/PortalPickers";
 import { HojaPresence } from "@/components/HojaPresence";
 import { addDaysIso, dueInfo, formatAgo, formatShortDate, todayIso } from "@/lib/format";
 import {
+  BILL_PERIODS,
   DOC_TYPE_COLOR,
   DOC_WORD,
   NG_CURRENCY_CODES,
@@ -43,10 +44,12 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_STAGES,
   amountText,
+  billWorkPlan,
   categoryColor,
   cleanCode,
   codeFrom,
   convert,
+  convertDocToInvoice,
   docCustomerName,
   docStatus,
   docTotals,
@@ -67,6 +70,7 @@ import {
   projectStats,
   pubOf,
   rateOf,
+  receiptForDoc,
   removeProjectPlan,
   removeTaskPlan,
   round2,
@@ -76,8 +80,10 @@ import {
   taskKey,
   takenCodes,
   toggleStage,
+  unbilledWork,
   unitName,
 } from "@/lib/negocio-calc";
+import type { BillGroup, BillPeriod } from "@/lib/negocio-calc";
 import {
   collectTodayWorkForCustomer,
   docInPortal,
@@ -179,7 +185,11 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   const [payDate, setPayDate] = useState(todayIso());
   const [payMethod, setPayMethod] = useState("Zelle");
   const [payNote, setPayNote] = useState("");
-  const [payRate, setPayRate] = useState("");
+  const [payRate, setPayRate] = useState(() =>
+    doc?.equiv?.rate && doc.equiv.rate > 0 ? amountText(doc.equiv.rate) : "",
+  );
+  const [payRateSource, setPayRateSource] = useState<string>("BCV");
+  const [payReceipt, setPayReceipt] = useState(true);
   const [payErr, setPayErr] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -232,12 +242,35 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
   const methods = [
     ...new Set([...data.paytemplates.map((p) => p.name || "").filter(Boolean), ...PAY_METHODS]),
   ];
-  const needsRate = cur !== base && doc.equiv?.currency !== base;
+  const needsRate = cur !== base;
+  const convertedInvoice = doc.invoiceId ? data.docs.find((d) => d.id === doc.invoiceId) || null : null;
+  const fromQuoteDoc =
+    typeof doc.fromQuoteId === "string" && doc.fromQuoteId
+      ? data.docs.find((d) => d.id === doc.fromQuoteId) || null
+      : null;
 
   function update(next: NgDoc, message?: string): void {
     put("docs", next);
     void hapticSuccess();
     if (message) toast.show({ label: message, variant: "success" });
+  }
+
+  function convertToInvoice(withProject: boolean): void {
+    if (!doc || !data) return;
+    const { invoice, updatedSource, createdProject } = convertDocToInvoice(doc, data, {
+      project: withProject,
+    });
+    if (createdProject) put("projects", createdProject);
+    put("docs", updatedSource);
+    put("docs", invoice);
+    void hapticSuccess();
+    toast.show({
+      label: withProject
+        ? "Factura y proyecto creados."
+        : "Aceptada. Factura en borrador creada.",
+      variant: "success",
+    });
+    ui.open({ kind: "doc", id: invoice.id });
   }
 
   function registerPayment(): void {
@@ -247,9 +280,11 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
       setPayErr("Escribe un importe mayor que cero.");
       return;
     }
-    const r = parseAmount(payRate);
-    if (cur !== base && payRate && !(r > 0)) {
-      setPayErr(`La tasa para pasarlo a ${base} no es válida.`);
+    const fallbackRate =
+      doc.equiv?.currency === base && Number(doc.equiv.rate) > 0 ? Number(doc.equiv.rate) : 0;
+    const r = payRate.trim() ? parseAmount(payRate) : fallbackRate;
+    if (cur !== base && !(r > 0)) {
+      setPayErr(`Falta la tasa del día para pasarlo a ${base}.`);
       return;
     }
     const doIt = () => {
@@ -260,20 +295,24 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
         method: payMethod,
         note: payNote.trim(),
         receiptId: "",
-        ...(cur !== base && r > 0 ? { rate: r, rateBase: base, rateSource: "BCV" } : null),
+        ...(cur !== base && r > 0 ? { rate: r, rateBase: base, rateSource: payRateSource } : null),
       };
+      if (payReceipt) {
+        const rec = receiptForDoc(doc, payment, round2(Math.max(0, t.due - value)));
+        payment.receiptId = rec.id;
+        put("docs", rec);
+      }
       update(
         {
           ...doc,
           payments: [...(doc.payments || []), payment],
           status: doc.status === "draft" || doc.status === "void" ? "sent" : doc.status,
         },
-        "Pago registrado."
+        payReceipt ? "Pago registrado y recibo creado." : "Pago registrado.",
       );
       setPayOpen(false);
       setPayAmount("");
       setPayNote("");
-      setPayRate("");
       setPayErr(null);
     };
     // Un cero de más no debe dejar la factura «pagada» sin avisar.
@@ -586,19 +625,40 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
             onChange={(v) => setPayMethod(String(v))}
           />
           {needsRate ? (
-            <FieldBox
-              label={`Tasa del día (1 ${unitName(strongest(cur, base))} = ? ${unitName(strongest(cur, base) === cur ? base : cur)})`}
-              value={payRate}
-              onChangeText={setPayRate}
-              placeholder="Opcional, para tus informes"
-              keyboardType="decimal-pad"
-            />
+            <>
+              <FieldBox
+                label={`Tasa del día (1 ${unitName(strongest(cur, base))} = ? ${unitName(strongest(cur, base) === cur ? base : cur)})`}
+                value={payRate}
+                onChangeText={(v) => {
+                  setPayRate(v);
+                  setPayErr(null);
+                }}
+                placeholder={
+                  doc.equiv?.currency === base && doc.equiv.rate
+                    ? amountText(doc.equiv.rate)
+                    : "Ej. 36,50"
+                }
+                keyboardType="decimal-pad"
+              />
+              <ChipGroup
+                label="Fuente de la tasa"
+                options={RATE_SOURCES.map((s) => ({ id: s, label: s }))}
+                value={payRateSource}
+                onChange={(v) => setPayRateSource(String(v))}
+              />
+            </>
           ) : null}
           <FieldBox
             label="Nota"
             value={payNote}
             onChangeText={setPayNote}
             placeholder="Referencia o comentario"
+          />
+          <SwitchRow
+            label="Generar recibo"
+            description="Queda en Recibos, enlazado a este pago."
+            value={payReceipt}
+            onChange={setPayReceipt}
           />
           <View className="flex-row justify-end gap-2">
             <PillButton
@@ -608,6 +668,32 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
               onPress={() => setPayOpen(false)}
             />
             <PillButton label="Guardar pago" icon="check" size="sm" onPress={registerPayment} />
+          </View>
+        </FormCard>
+      ) : null}
+
+      {/* Pasar cotización o propuesta a factura */}
+      {isSignable(doc) && doc.status !== "void" && !convertedInvoice ? (
+        <FormCard title="Pasar a factura" icon="file-dollar">
+          <Text className="text-[12.5px] text-muted">
+            Crea una factura borrador con los mismos conceptos y marca esta{" "}
+            {DOC_WORD[doc.type]?.toLowerCase() || "oferta"} como aceptada.
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            <PillButton
+              label="Crear factura"
+              icon="file-dollar"
+              size="sm"
+              variant={st === "accepted" ? "primary" : "secondary"}
+              onPress={() => convertToInvoice(false)}
+            />
+            <PillButton
+              label="Factura + proyecto"
+              icon="briefcase"
+              size="sm"
+              variant="secondary"
+              onPress={() => convertToInvoice(true)}
+            />
           </View>
         </FormCard>
       ) : null}
@@ -692,6 +778,15 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
                     {[formatShortDate(p.date), p.method, p.note].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
+                {p.receiptId && data.docs.some((d) => d.id === p.receiptId) ? (
+                  <PillButton
+                    label="Recibo"
+                    icon="receipt"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => ui.open({ kind: "doc", id: p.receiptId! })}
+                  />
+                ) : null}
                 <ScalePressable
                   onPress={() =>
                     confirmAction({
@@ -719,19 +814,41 @@ export function DocHoja({ id }: { id: string }): JSX.Element {
         </FormCard>
       ) : null}
 
-      {/* Proyecto y estado */}
-      {project ? (
+      {/* Vínculos: proyecto, factura generada, factura cobrada o cotización de origen */}
+      {project || convertedInvoice || fromQuoteDoc ? (
         <NgList>
           {[
-            <NgRow
-              key="p"
-              icon="briefcase"
-              title={project.name}
-              description="Proyecto vinculado"
-              onPress={() => ui.open({ kind: "project", id: project.id })}
-              right={<PortalIcon name="chevron-right" size={14} color={muted} />}
-            />,
-          ]}
+            project ? (
+              <NgRow
+                key="p"
+                icon="briefcase"
+                title={project.name}
+                description="Proyecto vinculado"
+                onPress={() => ui.open({ kind: "project", id: project.id })}
+                right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+              />
+            ) : null,
+            convertedInvoice ? (
+              <NgRow
+                key="inv"
+                icon="file-dollar"
+                title={convertedInvoice.number || "Factura borrador"}
+                description={doc.type === "receipt" ? "Factura cobrada" : "Factura generada"}
+                onPress={() => ui.open({ kind: "doc", id: convertedInvoice.id })}
+                right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+              />
+            ) : null,
+            fromQuoteDoc ? (
+              <NgRow
+                key="src"
+                icon="file-text"
+                title={fromQuoteDoc.number || fromQuoteDoc.title || "Origen"}
+                description={`${DOC_WORD[fromQuoteDoc.type] || "Documento"} de origen`}
+                onPress={() => ui.open({ kind: "doc", id: fromQuoteDoc.id })}
+                right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+              />
+            ) : null,
+          ].filter(Boolean)}
         </NgList>
       ) : null}
 
@@ -1610,6 +1727,9 @@ export function ProjectHoja({
   const existing = id ? data?.projects.find((p) => p.id === id) || null : null;
   const [editOpen, setEditOpen] = useState(!existing);
   const [sendingReport, setSendingReport] = useState(false);
+  const [billOpen, setBillOpen] = useState(false);
+  const [billPeriod, setBillPeriod] = useState<BillPeriod>("all");
+  const [billGroup, setBillGroup] = useState<BillGroup>("task");
   const [form, setForm] = useState(() => ({
     name: existing?.name || "",
     code: existing?.code || "",
@@ -1918,6 +2038,91 @@ export function ProjectHoja({
           <Text className="text-[12px] text-muted">Este proyecto no tiene etapas.</Text>
         ) : null}
       </FormCard>
+
+      {/* Facturar horas y tareas a precio cerrado */}
+      {stats.unbilledMinutes > 0 || stats.unbilledTasksCount > 0 ? (() => {
+        const preview = unbilledWork(existing, data, billPeriod);
+        const nothing = preview.entries.length === 0 && preview.tasks.length === 0;
+        return (
+          <FormCard title="Trabajo sin facturar" icon="file-dollar">
+            <View className="flex-row items-center justify-between gap-2">
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-[14px] font-bold text-foreground">
+                  {ngMoney(stats.unbilledValue, cur)}
+                </Text>
+                <Text className="text-[12px] text-muted">
+                  {[
+                    stats.unbilledMinutes > 0 ? durationText(stats.unbilledMinutes) : "",
+                    stats.unbilledTasksCount > 0
+                      ? `${stats.unbilledTasksCount} ${stats.unbilledTasksCount === 1 ? "tarea cerrada" : "tareas cerradas"}`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+              <PillButton
+                label={billOpen ? "Cerrar" : "Facturar horas"}
+                icon={billOpen ? "xmark" : "file-dollar"}
+                size="sm"
+                variant={billOpen ? "ghost" : "primary"}
+                onPress={() => setBillOpen((v) => !v)}
+              />
+            </View>
+            {billOpen ? (
+              <View className="gap-3 pt-1">
+                <ChipGroup
+                  label="Qué horas"
+                  options={BILL_PERIODS.map((bp) => ({ id: bp.id, label: bp.label }))}
+                  value={billPeriod}
+                  onChange={(v) => setBillPeriod(v as BillPeriod)}
+                />
+                <ChipGroup
+                  label="Una línea por"
+                  options={[
+                    { id: "task", label: "Tarea" },
+                    { id: "day", label: "Día" },
+                    { id: "entry", label: "Entrada" },
+                  ]}
+                  value={billGroup}
+                  onChange={(v) => setBillGroup(v as BillGroup)}
+                />
+                <View className="rounded-2xl bg-surface-secondary px-3 py-2.5">
+                  <Text className="text-[12.5px] text-foreground">
+                    {nothing
+                      ? "No hay nada pendiente de facturar en ese tramo."
+                      : `${preview.entries.length} ${preview.entries.length === 1 ? "registro" : "registros"} (${durationText(preview.minutes)}) y ${preview.tasks.length} ${preview.tasks.length === 1 ? "tarea cerrada" : "tareas cerradas"} · ${ngMoney(preview.total, cur)}`}
+                  </Text>
+                </View>
+                <PillButton
+                  label="Crear factura con lo pendiente"
+                  icon="check"
+                  size="sm"
+                  disabled={nothing}
+                  onPress={() => {
+                    if (nothing) return;
+                    const plan = billWorkPlan(existing, data, {
+                      entries: preview.entries,
+                      tasks: preview.tasks,
+                      group: billGroup,
+                    });
+                    put("docs", plan.invoice);
+                    for (const entry of plan.updatedEntries) put("time", entry);
+                    for (const task of plan.updatedTasks) put("tasks", task);
+                    void hapticSuccess();
+                    toast.show({
+                      label: "Factura creada con las horas pendientes.",
+                      variant: "success",
+                    });
+                    setBillOpen(false);
+                    ui.open({ kind: "doc", id: plan.invoice.id });
+                  }}
+                />
+              </View>
+            ) : null}
+          </FormCard>
+        );
+      })() : null}
 
       {(() => {
         if (source !== "live" || !existing.customerId) return null;

@@ -18,12 +18,24 @@ export type PageBlockKind =
   | "code"
   | "divider"
   | "image"
-  | "link";
+  | "link"
+  | "subpage"
+  | "toggle"
+  | "table"
+  | "bookmark"
+  | "video"
+  | "file"
+  | "toc";
 
 export interface PageBlock {
   id: string;
   kind: PageBlockKind | string;
   text?: string;
+  body?: string;
+  open?: boolean;
+  rows?: string[][];
+  header?: boolean;
+  size?: number;
   checked?: boolean;
   emoji?: string;
   url?: string;
@@ -42,7 +54,13 @@ type GravityName =
   | "minus"
   | "picture"
   | "link"
-  | "square-article";
+  | "square-article"
+  | "chevron-right"
+  | "layout-cells-large"
+  | "globe"
+  | "video"
+  | "paperclip"
+  | "file-text";
 
 export const PAGE_KINDS: Record<string, { label: string; icon: GravityName; placeholder: string }> = {
   p: { label: "Texto", icon: "square-article", placeholder: "Escribe aquí. Usa # para títulos, - para listas o [] para pendientes" },
@@ -58,11 +76,86 @@ export const PAGE_KINDS: Record<string, { label: string; icon: GravityName; plac
   divider: { label: "Separador", icon: "minus", placeholder: "" },
   image: { label: "Imagen", icon: "picture", placeholder: "Pie de foto (opcional)" },
   link: { label: "Enlace", icon: "link", placeholder: "" },
+  subpage: { label: "Subpágina", icon: "file-text", placeholder: "" },
+  toggle: { label: "Desplegable", icon: "chevron-right", placeholder: "Título del desplegable" },
+  table: { label: "Tabla", icon: "layout-cells-large", placeholder: "" },
+  bookmark: { label: "Enlace web", icon: "globe", placeholder: "Título del enlace (opcional)" },
+  video: { label: "Vídeo", icon: "video", placeholder: "Pie del vídeo (opcional)" },
+  file: { label: "PDF", icon: "paperclip", placeholder: "Nombre del documento" },
+  toc: { label: "Índice", icon: "list-ul", placeholder: "" },
 };
 
-/** Los tipos que se pueden elegir al escribir en el teléfono (las imágenes se suben en la web). */
-export const EDITABLE_KINDS: PageBlockKind[] = ["p", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code", "divider"];
-export const TEXTUAL_KINDS = new Set(["p", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "callout", "code"]);
+/** Los tipos convertibles al editar en el teléfono. */
+export const EDITABLE_KINDS: PageBlockKind[] = [
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "bullet",
+  "number",
+  "todo",
+  "quote",
+  "callout",
+  "code",
+  "toggle",
+  "divider",
+];
+export const TEXTUAL_KINDS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "bullet",
+  "number",
+  "todo",
+  "quote",
+  "callout",
+  "code",
+  "toggle",
+]);
+
+export function blockHasVisibleContent(b: PageBlock): boolean {
+  if ((b.text || "").trim()) return true;
+  if (b.kind === "toggle" && (b.body || "").trim()) return true;
+  if (b.kind === "table" && Array.isArray(b.rows) && b.rows.length > 0) return true;
+  if (
+    b.kind === "link" ||
+    b.kind === "subpage" ||
+    b.kind === "image" ||
+    b.kind === "divider" ||
+    b.kind === "toc" ||
+    ((b.kind === "bookmark" || b.kind === "video" || b.kind === "file") && Boolean(b.url))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function pageHeadings(blocks: PageBlock[]): { id: string; level: 1 | 2 | 3; text: string }[] {
+  const out: { id: string; level: 1 | 2 | 3; text: string }[] = [];
+  for (const b of blocks) {
+    if ((b.kind === "h1" || b.kind === "h2" || b.kind === "h3") && (b.text || "").trim()) {
+      out.push({
+        id: b.id,
+        level: b.kind === "h1" ? 1 : b.kind === "h2" ? 2 : 3,
+        text: (b.text || "").trim(),
+      });
+    }
+  }
+  return out;
+}
+
+export function videoProvider(url?: string | null): string {
+  try {
+    const host = new URL(String(url || "").trim()).hostname.replace(/^www\.|^m\./, "");
+    if (host === "youtu.be" || host.endsWith("youtube.com")) return "YouTube";
+    if (host.endsWith("vimeo.com")) return "Vimeo";
+    if (host.endsWith("loom.com")) return "Loom";
+    return host || "Vídeo";
+  } catch {
+    return "Vídeo";
+  }
+}
 
 /** Al empezar una línea con #, ##, -, 1., [], > o ``` se convierte sola, como en la web. */
 const SHORTCUTS: [RegExp, PageBlockKind][] = [
@@ -384,7 +477,11 @@ export function backlinks(
     if (kind === "page" && p.id === id) continue;
     const named =
       mentionsIn(pageText(p), data)[kind].has(id) ||
-      pageBlocks(p).some((b) => b.kind === "link" && b.target === kind && b.ref === id);
+      pageBlocks(p).some(
+        (b) =>
+          (b.kind === "link" && b.target === kind && b.ref === id) ||
+          (kind === "page" && b.kind === "subpage" && b.ref === id),
+      );
     if (named) out.push({ kind: "page", item: p });
   }
   for (const t of data.tasks) {
@@ -459,6 +556,37 @@ export function toMarkdown(page: NgPage, data: NgData, origin: string): string {
       case "image":
         if (b.url) lines.push(`![${t}](${/^https?:/.test(b.url) ? b.url : origin + b.url})`, "");
         break;
+      case "toggle":
+        lines.push("<details>", `<summary>${t}</summary>`, "", String(b.body || ""), "", "</details>", "");
+        break;
+      case "table": {
+        const rows = Array.isArray(b.rows) ? b.rows : [];
+        if (rows.length) {
+          const esc = (c: unknown) => String(c || "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+          const rowLine = (r: string[]) => `| ${r.map(esc).join(" | ")} |`;
+          const headerOn = b.header !== false;
+          const head = headerOn ? rows[0] : rows[0].map(() => "");
+          const body = headerOn ? rows.slice(1) : rows;
+          lines.push(rowLine(head), `| ${head.map(() => "---").join(" | ")} |`, ...body.map(rowLine), "");
+        }
+        break;
+      }
+      case "bookmark":
+        if (b.url) lines.push(`[${t || b.url}](${b.url})`, "");
+        break;
+      case "video":
+        if (b.url) lines.push(b.url, ...(t ? [t] : []), "");
+        break;
+      case "file":
+        if (b.url) lines.push(`[${t || "Documento"}](${/^https?:/.test(b.url) ? b.url : origin + b.url})`, "");
+        break;
+      case "toc":
+        break;
+      case "subpage": {
+        const sub = b.ref ? data.pages.find((x) => x.id === b.ref) : null;
+        if (sub) lines.push(`[[${pageTitle(sub)}]]`, "");
+        break;
+      }
       case "link": {
         const target = linkTarget(data, b);
         if (target) lines.push(target.label, "");

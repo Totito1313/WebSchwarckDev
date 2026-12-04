@@ -1,17 +1,21 @@
 // Texto de Negocio con sus enlaces vivos (tareas, documentos, páginas y webs) y
 // los bloques de una página en modo lectura.
 
+import * as WebBrowser from "expo-web-browser";
 import { Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useState } from "react";
-import { Image, Text, View } from "react-native";
+import { Image, ScrollView, Text, View } from "react-native";
 
 import { PortalIcon, ScalePressable, hexWithAlpha } from "@/components/PortalUI";
+import { hostOf } from "@/lib/format";
 import { openSafeHttpUrl } from "@/lib/safe-url";
 import { DOC_WORD, NG_TASK_STATUS, taskKey } from "@/lib/negocio-calc";
-import { linkTarget, pageTitle, tokenize } from "@/lib/negocio-pages";
+import { NEGOCIO_ORIGIN } from "@/lib/negocio-config";
+import { linkTarget, pageHeadings, pageTitle, tokenize, videoProvider } from "@/lib/negocio-pages";
 import type { PageBlock } from "@/lib/negocio-pages";
 import { usePanelImage } from "@/lib/negocio-media";
+import { formatFileSize } from "@/lib/portal-media";
 import type { NgData } from "@/lib/negocio-types";
 import { hapticTap } from "@/lib/portal-store";
 
@@ -190,6 +194,47 @@ function BlockImage({ url, caption }: { url: string; caption?: string }): JSX.El
   return <NgPanelImage url={url} caption={caption} label="Imagen de la página" />;
 }
 
+function BlockToggle({
+  block,
+  data,
+  handlers,
+}: {
+  block: PageBlock;
+  data: NgData;
+  handlers: RichHandlers;
+}): JSX.Element {
+  const [open, setOpen] = useState(Boolean(block.open));
+  const muted = useThemeColor("muted");
+  const title = (block.text || "").trim() || "Desplegable";
+  const body = String(block.body || "");
+  return (
+    <View className="overflow-hidden rounded-2xl border border-border bg-surface-secondary">
+      <ScalePressable
+        onPress={() => {
+          void hapticTap();
+          setOpen((v) => !v);
+        }}
+        scaleTo={0.985}
+        className="flex-row items-center gap-2 px-3 py-2.5"
+      >
+        <PortalIcon name={open ? "chevron-down" : "chevron-right"} size={14} color={muted} />
+        <View className="min-w-0 flex-1">
+          <NgRichText text={title} data={data} handlers={handlers} className="text-[14.5px] font-semibold leading-[21px] text-foreground" />
+        </View>
+      </ScalePressable>
+      {open ? (
+        <View className="border-t border-border/70 px-3.5 py-2.5">
+          {body.trim() ? (
+            <NgRichText text={body} data={data} handlers={handlers} className="text-[14px] leading-[21px] text-foreground" />
+          ) : (
+            <Text className="text-[12.5px] text-muted">Sin contenido.</Text>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** Un bloque de página en modo lectura. */
 export function PageBlockView({
   block,
@@ -198,6 +243,7 @@ export function PageBlockView({
   data,
   handlers,
   onToggle,
+  allBlocks,
 }: {
   block: PageBlock;
   index: number;
@@ -205,6 +251,7 @@ export function PageBlockView({
   data: NgData;
   handlers: RichHandlers;
   onToggle: (id: string) => void;
+  allBlocks?: PageBlock[];
 }): JSX.Element | null {
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -284,6 +331,190 @@ export function PageBlockView({
       return <Separator className="my-1.5" />;
     case "image":
       return block.url ? <BlockImage url={String(block.url)} caption={text} /> : null;
+    case "toggle":
+      return <BlockToggle block={block} data={data} handlers={handlers} />;
+    case "table": {
+      const rows = Array.isArray(block.rows) ? block.rows : [];
+      if (!rows.length) return null;
+      const headerOn = block.header !== false;
+      return (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="rounded-2xl border border-border bg-surface-secondary"
+        >
+          <View>
+            {rows.map((row, ri) => (
+              <View
+                key={ri}
+                className={`flex-row ${ri > 0 ? "border-t border-border/80" : ""} ${headerOn && ri === 0 ? "bg-surface" : ""}`}
+              >
+                {row.map((cell, ci) => (
+                  <View
+                    key={ci}
+                    className={`min-w-[110px] max-w-[220px] px-3 py-2 ${ci > 0 ? "border-l border-border/70" : ""}`}
+                  >
+                    {cell ? (
+                      <NgRichText
+                        text={cell}
+                        data={data}
+                        handlers={handlers}
+                        className={`text-[13px] leading-[18px] ${headerOn && ri === 0 ? "font-semibold text-foreground" : "text-foreground"}`}
+                      />
+                    ) : (
+                      <Text className="text-[13px] text-muted">—</Text>
+                    )}
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      );
+    }
+    case "bookmark": {
+      const url = String(block.url || "").trim();
+      if (!url) return null;
+      return (
+        <ScalePressable
+          onPress={() => {
+            void hapticTap();
+            void openSafeHttpUrl(url);
+          }}
+          scaleTo={0.98}
+          className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5"
+        >
+          <View style={{ backgroundColor: hexWithAlpha(accent, 0.14) }} className="h-9 w-9 items-center justify-center rounded-xl">
+            <PortalIcon name="globe" size={16} color={accent} />
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {text || hostOf(url)}
+            </Text>
+            <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+              {url}
+            </Text>
+          </View>
+          <PortalIcon name="chevron-right" size={13} color={muted} />
+        </ScalePressable>
+      );
+    }
+    case "video": {
+      const url = String(block.url || "").trim();
+      if (!url) return null;
+      const provider = videoProvider(url);
+      return (
+        <ScalePressable
+          onPress={() => {
+            void hapticTap();
+            void openSafeHttpUrl(url);
+          }}
+          scaleTo={0.98}
+          className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-3"
+        >
+          <View style={{ backgroundColor: hexWithAlpha("#ff3b30", 0.14) }} className="h-10 w-10 items-center justify-center rounded-xl">
+            <PortalIcon name="play" size={16} color="#ff3b30" />
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {text || `Ver vídeo en ${provider}`}
+            </Text>
+            <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+              {provider} · {hostOf(url)}
+            </Text>
+          </View>
+          <PortalIcon name="chevron-right" size={13} color={muted} />
+        </ScalePressable>
+      );
+    }
+    case "file": {
+      const url = String(block.url || "").trim();
+      if (!url) return null;
+      const openDoc = () => {
+        void hapticTap();
+        if (/^https?:\/\//i.test(url)) {
+          void openSafeHttpUrl(url);
+        } else if (url.startsWith("/")) {
+          void WebBrowser.openBrowserAsync(`${NEGOCIO_ORIGIN}${url}`);
+        }
+      };
+      return (
+        <ScalePressable
+          onPress={openDoc}
+          scaleTo={0.98}
+          className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5"
+        >
+          <View style={{ backgroundColor: hexWithAlpha(accent, 0.14) }} className="h-9 w-9 items-center justify-center rounded-xl">
+            <PortalIcon name="paperclip" size={16} color={accent} />
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {text || "Documento adjunto"}
+            </Text>
+            <Text className="text-[11.5px] text-muted" numberOfLines={1}>
+              {[formatFileSize(block.size), /^https?:\/\//i.test(url) ? hostOf(url) : "PDF del panel"]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </View>
+          <PortalIcon name="chevron-right" size={13} color={muted} />
+        </ScalePressable>
+      );
+    }
+    case "toc": {
+      const headings = pageHeadings(allBlocks || []);
+      return (
+        <View className="gap-1.5 rounded-2xl border border-border bg-surface-secondary px-3.5 py-3">
+          <Text className="text-[10.5px] font-bold uppercase tracking-[0.8px] text-muted">Índice</Text>
+          {headings.length ? (
+            headings.map((h) => (
+              <Text
+                key={h.id}
+                style={{ paddingLeft: (h.level - 1) * 12 }}
+                className={`text-[13px] ${h.level === 1 ? "font-semibold text-foreground" : "text-muted"}`}
+                numberOfLines={1}
+              >
+                {h.text}
+              </Text>
+            ))
+          ) : (
+            <Text className="text-[12px] text-muted">Añade títulos en la página para ver el índice aquí.</Text>
+          )}
+        </View>
+      );
+    }
+    case "subpage": {
+      const sub = block.ref ? data.pages.find((x) => x.id === block.ref) : null;
+      if (!sub) {
+        return (
+          <View className="flex-row items-center gap-2 rounded-2xl border border-dashed border-border px-3 py-2.5">
+            <PortalIcon name="file-text" size={14} color={muted} />
+            <Text className="text-[12.5px] text-muted">Subpágina eliminada</Text>
+          </View>
+        );
+      }
+      return (
+        <ScalePressable
+          onPress={() => {
+            void hapticTap();
+            handlers.onPage(sub.id);
+          }}
+          scaleTo={0.98}
+          className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5"
+        >
+          <View style={{ backgroundColor: hexWithAlpha(accent, 0.14) }} className="h-8 w-8 items-center justify-center rounded-xl">
+            <PortalIcon name="file-text" size={15} color={accent} />
+          </View>
+          <View className="min-w-0 flex-1">
+            <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
+              {pageTitle(sub)}
+            </Text>
+            <Text className="text-[11.5px] text-muted">Subpágina</Text>
+          </View>
+          <PortalIcon name="chevron-right" size={13} color={muted} />
+        </ScalePressable>
+      );
+    }
     case "link": {
       const target = linkTarget(data, block);
       if (!target) {

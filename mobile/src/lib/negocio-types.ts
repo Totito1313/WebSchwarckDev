@@ -99,7 +99,7 @@ export interface NgDoc {
   dueDate?: string;
   validUntil?: string;
   currency?: string;
-  equiv?: { currency: string; rate: number } | null;
+  equiv?: { currency: string; rate: number; source?: string; date?: string } | null;
   customerId?: string;
   customer?: { name?: string; company?: string; email?: string; [key: string]: unknown };
   items?: NgDocItem[];

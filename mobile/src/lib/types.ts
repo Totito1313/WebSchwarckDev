@@ -123,10 +123,20 @@ export interface PortalResource {
   description?: string | null;
   url?: string | null;
   storage_path?: string | null;
+  file_name?: string | null;
   size?: number | null;
+  mime?: string | null;
   origin?: string | null;
   created_at?: string | null;
   notify_at?: string | null;
+}
+
+export interface PortalTemplate<T = Record<string, unknown>> {
+  id: string;
+  kind: "content" | "task";
+  name: string;
+  data: T;
+  created_at?: string | null;
 }
 
 export interface PortalTask {
@@ -154,6 +164,7 @@ export interface PortalSubmission {
   author?: string | null;
   file_name?: string | null;
   size?: number | null;
+  mime?: string | null;
   storage_path?: string | null;
   seen_at?: string | null;
   created_at: string;

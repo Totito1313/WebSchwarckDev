@@ -8,6 +8,8 @@ import { Image, Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
+import { formatFileSize, pickPortalMedia } from "@/lib/portal-media";
+import type { PickedPortalFile } from "@/lib/portal-media";
 import { openSafeHttpUrl } from "@/lib/safe-url";
 import type { ActiveOverlay, ChatAttachment, ChatRef } from "@/lib/types";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -709,19 +711,38 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
   );
   const task = initialTaskId ? pending.find((t) => t.id === initialTaskId) ?? null : null;
 
-  const [kind, setKind] = useState<"message" | "link">(
-    task?.expects === "link" ? "link" : "message",
+  const [kind, setKind] = useState<"file" | "link" | "message">(
+    task?.expects === "file" ? "file" : task?.expects === "link" ? "link" : "message",
   );
   const [taskId, setTaskId] = useState<string>(task?.id || "");
   const [body, setBody] = useState("");
   const [url, setUrl] = useState("");
+  const [file, setFile] = useState<PickedPortalFile | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
   const canSubmitHere = studio || (taskId ? can("tasks.submit") || can("send") : can("send"));
+
+  async function pickMedia(source: "gallery" | "camera" | "document"): Promise<void> {
+    try {
+      const picked = await pickPortalMedia(source);
+      if (picked) setFile(picked);
+    } catch (e) {
+      toast.show({
+        label: e instanceof Error ? e.message : "No se pudo elegir el archivo",
+        variant: "warning",
+      });
+    }
+  }
 
   async function handleSend(): Promise<void> {
     if (!canSubmitHere) {
       toast.show({ label: "Tu rol no tiene permiso para realizar envíos.", variant: "warning" });
+      return;
+    }
+    if (kind === "file" && !file) {
+      toast.show({ label: "Elige una foto, vídeo o archivo primero.", variant: "warning" });
       return;
     }
     if (kind === "message" && !body.trim()) {
@@ -736,12 +757,15 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
       return;
     }
     setBusy(true);
+    if (kind === "file" && file) setProgress(0);
     try {
       await submitDelivery({
         taskId: taskId || null,
-        kind,
+        kind: kind === "file" && file ? (file.kind === "video" ? "video" : "file") : kind,
         body: body.trim() || undefined,
         url: kind === "link" ? url.trim() : undefined,
+        file: kind === "file" && file ? file : undefined,
+        onProgress: kind === "file" ? (r) => setProgress(r) : undefined,
       });
       toast.show({
         label: taskId ? "Entregado. ¡Gracias!" : "Enviado a Schwarck",
@@ -755,6 +779,7 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
       });
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -767,13 +792,21 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
       subtitle={
         task
           ? task.description || "Al enviarlo esta petición quedará marcada en revisión."
-          : "Comparte un mensaje o pega un enlace (Drive, Canva, WeTransfer…)"
+          : "Sube fotos, vídeos o archivos, pega un enlace o escribe un mensaje"
       }
       footer={
         <>
           <PillButton label="Cancelar" variant="tertiary" disabled={busy} onPress={closeOverlay} />
           <PillButton
-            label={busy ? "Enviando…" : task ? "Entregar" : "Enviar"}
+            label={
+              busy
+                ? progress != null
+                  ? `Subiendo ${Math.round(progress * 100)} %`
+                  : "Enviando…"
+                : task
+                  ? "Entregar"
+                  : "Enviar"
+            }
             icon="paper-plane-outline"
             isLoading={busy}
             disabled={!canSubmitHere}
@@ -800,12 +833,107 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
 
       <Segment
         items={[
-          { id: "message", label: "Mensaje" },
+          { id: "file", label: "Archivo" },
           { id: "link", label: "Enlace" },
+          { id: "message", label: "Mensaje" },
         ]}
         value={kind}
-        onChange={(id) => setKind(id as "message" | "link")}
+        onChange={(id) => setKind(id as "file" | "link" | "message")}
       />
+
+      {kind === "file" ? (
+        <View className="gap-2.5">
+          <View className="flex-row flex-wrap gap-2">
+            <PillButton
+              label="Foto o vídeo"
+              icon="image-outline"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void pickMedia("gallery")}
+            />
+            <PillButton
+              label="Cámara"
+              icon="camera"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void pickMedia("camera")}
+            />
+            <PillButton
+              label="Documento"
+              icon="attach-outline"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void pickMedia("document")}
+            />
+          </View>
+          {file ? (
+            <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary px-3 py-2.5">
+              <Bubble
+                icon={
+                  file.kind === "video"
+                    ? "play-circle-outline"
+                    : file.kind === "image"
+                      ? "image-outline"
+                      : "document-text-outline"
+                }
+                color={accent}
+                size={36}
+              />
+              <View className="min-w-0 flex-1">
+                <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>
+                  {file.name}
+                </Text>
+                <Text className="text-[11.5px] text-muted">
+                  {[
+                    file.kind === "video"
+                      ? "Vídeo"
+                      : file.kind === "image"
+                        ? "Imagen"
+                        : "Archivo",
+                    formatFileSize(file.size),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+              {!busy ? (
+                <ScalePressable
+                  onPress={() => setFile(null)}
+                  scaleTo={0.9}
+                  hitSlop={8}
+                  accessibilityLabel="Quitar archivo"
+                  className="p-1.5"
+                >
+                  <PortalIcon name="xmark" size={14} color={muted} />
+                </ScalePressable>
+              ) : null}
+            </View>
+          ) : (
+            <Text className="text-[12px] text-muted">
+              Hasta 50 MB (fotos, vídeos, PDF, ZIP o cualquier documento).
+            </Text>
+          )}
+          {progress != null ? (
+            <View className="gap-1">
+              <View className="h-1.5 overflow-hidden rounded-full bg-surface-secondary">
+                <View
+                  style={{
+                    width: `${Math.max(4, Math.round(progress * 100))}%`,
+                    backgroundColor: accent,
+                  }}
+                  className="h-full rounded-full"
+                />
+              </View>
+              <Text className="text-[11px] text-muted">
+                Subiendo archivo… {Math.round(progress * 100)} %
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {kind === "link" ? (
         <FieldBox
@@ -819,11 +947,11 @@ function EnviarHoja({ initialTaskId }: { initialTaskId?: string | null }): JSX.E
       ) : null}
 
       <FieldBox
-        label={kind === "link" ? "Comentario (opcional)" : "Mensaje"}
+        label={kind === "message" ? "Mensaje" : "Comentario (opcional)"}
         value={body}
         onChangeText={setBody}
         placeholder={
-          kind === "link" ? "Algo que debamos saber…" : "Escribe tu mensaje para el estudio…"
+          kind === "message" ? "Escribe tu mensaje para el estudio…" : "Algo que debamos saber…"
         }
         multiline
       />
@@ -1617,20 +1745,33 @@ function RevisarHoja(): JSX.Element {
               <Bubble icon="paper-plane-outline" color="#34c759" size={36} />
               <View className="min-w-0 flex-1">
                 <Text className="text-[12px] font-semibold text-foreground">
-                  {s.author || "El cliente"} envió {s.kind === "link" ? "un enlace" : "un mensaje"}
+                  {s.author || "El cliente"} envió{" "}
+                  {s.kind === "video"
+                    ? "un vídeo"
+                    : s.kind === "file"
+                      ? "un archivo"
+                      : s.kind === "link"
+                        ? "un enlace"
+                        : "un mensaje"}
                 </Text>
                 <Text className="mt-0.5 text-[12.5px] text-muted" numberOfLines={3}>
-                  {s.body || s.url || s.file_name}
+                  {s.body || s.file_name || s.url}
                 </Text>
                 <View className="mt-1.5 flex-row items-center gap-2">
-                  {s.url ? (
+                  {s.url || s.storage_path ? (
                     <ScalePressable
-                      onPress={() => void openResourceUrl(s.url)}
+                      onPress={() => void openResourceUrl(s.url, s.storage_path)}
                       scaleTo={0.96}
                       className="flex-row items-center gap-1"
                     >
-                      <PortalIcon name="open-outline" size={12} color={accent} />
-                      <Text className="text-[11.5px] font-semibold text-accent">Abrir enlace</Text>
+                      <PortalIcon
+                        name={s.storage_path ? "arrow-down-to-line" : "open-outline"}
+                        size={12}
+                        color={accent}
+                      />
+                      <Text className="text-[11.5px] font-semibold text-accent">
+                        {s.storage_path ? s.file_name || "Descargar archivo" : "Abrir enlace"}
+                      </Text>
                     </ScalePressable>
                   ) : null}
                 </View>

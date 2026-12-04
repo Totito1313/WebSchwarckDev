@@ -24,6 +24,7 @@ import {
 } from "@/components/PortalUI";
 import { addDaysIso, dueInfo, foldText, formatAgo, hostOf, todayIso } from "@/lib/format";
 import { usePortal } from "@/lib/portal-store";
+import { formatFileSize } from "@/lib/portal-media";
 import type { PortalTask } from "@/lib/types";
 import { useToast } from "@/components/PortalToast";
 
@@ -387,19 +388,33 @@ export default function PeticionesScreen(): JSX.Element {
                               className="flex-row items-center justify-between gap-2"
                             >
                               <ScalePressable
-                                disabled={!s.url}
+                                disabled={!s.url && !s.storage_path}
                                 onPress={() => {
-                                  if (s.url) void openResourceUrl(s.url);
+                                  if (s.url || s.storage_path) {
+                                    void openResourceUrl(s.url, s.storage_path);
+                                  }
                                 }}
                                 scaleTo={0.98}
                                 className="min-w-0 flex-1 flex-row items-center gap-1.5"
                               >
-                                {s.url ? (
-                                  <PortalIcon name="open-outline" size={12.5} color={accent} />
+                                {s.url || s.storage_path ? (
+                                  <PortalIcon
+                                    name={
+                                      s.storage_path
+                                        ? s.kind === "video"
+                                          ? "play-circle-outline"
+                                          : "arrow-down-to-line"
+                                        : "open-outline"
+                                    }
+                                    size={12.5}
+                                    color={accent}
+                                  />
                                 ) : null}
                                 <Text
                                   className={`flex-1 text-[12.5px] ${
-                                    s.url ? "font-medium text-accent" : "text-foreground"
+                                    s.url || s.storage_path
+                                      ? "font-medium text-accent"
+                                      : "text-foreground"
                                   }`}
                                   numberOfLines={1}
                                 >
@@ -509,7 +524,15 @@ export default function PeticionesScreen(): JSX.Element {
                 {looseSubs.map((s) => (
                   <View key={s.id} className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5">
                     <Bubble
-                      icon={s.kind === "link" ? "link-outline" : "paper-plane-outline"}
+                      icon={
+                        s.kind === "video"
+                          ? "play-circle-outline"
+                          : s.kind === "file"
+                            ? "attach-outline"
+                            : s.kind === "link"
+                              ? "link-outline"
+                              : "paper-plane-outline"
+                      }
                       color="#00b8d4"
                       size={36}
                     />
@@ -520,15 +543,23 @@ export default function PeticionesScreen(): JSX.Element {
                       >
                         {s.file_name || (s.url ? hostOf(s.url) : "") || s.body || "Envío"}
                       </Text>
-                      <Text className="text-[11.5px] text-muted">{formatAgo(s.created_at)}</Text>
+                      <Text className="text-[11.5px] text-muted">
+                        {[formatAgo(s.created_at), formatFileSize(s.size)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
                     </View>
-                    {s.url ? (
+                    {s.url || s.storage_path ? (
                       <ScalePressable
-                        onPress={() => void openResourceUrl(s.url)}
+                        onPress={() => void openResourceUrl(s.url, s.storage_path)}
                         scaleTo={0.95}
                         className="p-2"
                       >
-                        <PortalIcon name="open-outline" size={16} color={accent} />
+                        <PortalIcon
+                          name={s.storage_path ? "arrow-down-to-line" : "open-outline"}
+                          size={16}
+                          color={accent}
+                        />
                       </ScalePressable>
                     ) : null}
                     {s.seen_at ? (

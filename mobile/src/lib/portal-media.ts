@@ -1,11 +1,173 @@
 // Archivos del bucket privado del portal (logos, portadas): la base guarda la ruta
 // y se muestran con una URL firmada, como hace el panel (createSignedUrl, 1 h).
 
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
 
-import { supabase } from "./supabase";
+import { BUCKET, SUPABASE_KEY, SUPABASE_URL, friendlyError, supabase } from "./supabase";
 
-const BUCKET = "portal";
+export const MAX_PORTAL_FILE_BYTES = 50 * 1024 * 1024;
+
+export interface PickedPortalFile {
+  uri: string;
+  name: string;
+  mime: string;
+  size?: number;
+  kind: "video" | "image" | "doc" | "file";
+}
+
+export function safePortalFileName(name?: string | null): string {
+  return (
+    String(name || "archivo")
+      .normalize("NFKD")
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/-+/g, "-")
+      .slice(-80) || "archivo"
+  );
+}
+
+export function inferPortalFileKind(
+  mime?: string | null,
+  name?: string | null,
+): "video" | "image" | "doc" | "file" {
+  const m = String(mime || "").toLowerCase();
+  const n = String(name || "").toLowerCase();
+  if (m.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv|avi)$/.test(n)) return "video";
+  if (m.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic|svg)$/.test(n)) return "image";
+  if (m === "application/pdf" || /\.(pdf|docx?|xlsx?|pptx?|txt|csv)$/.test(n)) return "doc";
+  return "file";
+}
+
+export function formatFileSize(bytes?: number | null): string {
+  const b = Number(bytes) || 0;
+  if (b <= 0) return "";
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+
+/** Elegir foto, vídeo o documento del teléfono (hasta 50 MB). Devuelve null si se cancela. */
+export async function pickPortalMedia(
+  mode: "gallery" | "camera" | "document",
+): Promise<PickedPortalFile | null> {
+  if (mode === "document") {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: "*/*",
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
+    if (res.canceled || !res.assets?.length) return null;
+    const a = res.assets[0];
+    if (a.size && a.size > MAX_PORTAL_FILE_BYTES) {
+      throw new Error("El archivo pasa de 50 MB. Compártelo mejor con un enlace de Drive.");
+    }
+    const name = a.name || `archivo-${Date.now()}`;
+    const mime = a.mimeType || "application/octet-stream";
+    return {
+      uri: a.uri,
+      name,
+      mime,
+      size: a.size ?? undefined,
+      kind: inferPortalFileKind(mime, name),
+    };
+  }
+
+  if (mode === "camera") {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      throw new Error("Sin permiso para la cámara: actívalo en los ajustes del teléfono.");
+    }
+  }
+
+  const options: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ["images", "videos"],
+    quality: 0.9,
+    allowsEditing: false,
+    videoMaxDuration: 300,
+  };
+  const res =
+    mode === "camera"
+      ? await ImagePicker.launchCameraAsync(options)
+      : await ImagePicker.launchImageLibraryAsync(options);
+  if (res.canceled || !res.assets?.length) return null;
+  const a = res.assets[0];
+  if (a.fileSize && a.fileSize > MAX_PORTAL_FILE_BYTES) {
+    throw new Error("El archivo pasa de 50 MB. Compártelo mejor con un enlace de Drive.");
+  }
+  const isVid = a.type === "video" || String(a.mimeType || "").startsWith("video/");
+  const fallbackExt = isVid ? "mp4" : "jpg";
+  const name = a.fileName || `${isVid ? "video" : "foto"}-${Date.now()}.${fallbackExt}`;
+  const mime = a.mimeType || (isVid ? "video/mp4" : "image/jpeg");
+  return {
+    uri: a.uri,
+    name,
+    mime,
+    size: a.fileSize ?? undefined,
+    kind: inferPortalFileKind(mime, name),
+  };
+}
+
+/** Sube un archivo al bucket privado del portal vía FormData nativo con progreso real. */
+export async function uploadPortalFile(params: {
+  clientId: string;
+  userId: string;
+  folder: "entregas" | "recursos";
+  file: PickedPortalFile;
+  onProgress?: (ratio: number) => void;
+}): Promise<string> {
+  const { clientId, userId, folder, file, onProgress } = params;
+  if (file.size && file.size > MAX_PORTAL_FILE_BYTES) {
+    throw new Error("El archivo pasa de 50 MB.");
+  }
+  const { data: ses } = await supabase.auth.getSession();
+  const token = ses.session?.access_token;
+  if (!token) throw new Error("Inicia sesión para subir archivos.");
+  const rand = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const path = `${clientId}/${folder}/${userId}/${rand}-${safePortalFileName(file.name)}`;
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+
+  const form = new FormData();
+  form.append("cacheControl", "3600");
+  form.append("", {
+    uri: file.uri,
+    name: file.name,
+    type: file.mime || "application/octet-stream",
+  } as unknown as Blob);
+
+  await new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${encoded}`);
+    xhr.setRequestHeader("apikey", SUPABASE_KEY);
+    xhr.setRequestHeader("authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("x-upsert", "false");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        onProgress?.(Math.min(1, e.loaded / e.total));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(1);
+        resolve();
+        return;
+      }
+      let msg = `No se pudo subir (${xhr.status}).`;
+      try {
+        const parsed = JSON.parse(xhr.responseText) as { message?: string; error?: string };
+        msg = parsed.message || parsed.error || msg;
+      } catch {
+        // sin JSON
+      }
+      reject(new Error(friendlyError(msg)));
+    };
+    xhr.onerror = () => reject(new Error("Sin conexión: no se pudo subir el archivo."));
+    xhr.send(form);
+  });
+
+  return path;
+}
+
 const TTL_S = 3600;
 /** Se renueva un poco antes de que caduque. */
 const MARGIN_MS = 5 * 60 * 1000;

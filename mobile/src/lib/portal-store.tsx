@@ -22,7 +22,8 @@ import { runSignOutCleanups } from "./auth-cleanup";
 import { buildDemoPortals } from "./demo";
 import { todayIso } from "./format";
 import type { ImportedContentRow } from "./importers";
-import { clearPortalMediaCache } from "./portal-media";
+import { clearPortalMediaCache, uploadPortalFile } from "./portal-media";
+import type { PickedPortalFile } from "./portal-media";
 import {
   isSectionVisible,
   isVisibleContent,
@@ -53,6 +54,7 @@ import type {
   PortalResource,
   PortalSubmission,
   PortalTask,
+  PortalTemplate,
   PortalWork,
   ThemePref,
 } from "./types";
@@ -180,9 +182,11 @@ interface PortalContextValue {
   userId: string | null;
   submitDelivery: (params: {
     taskId?: string | null;
-    kind: "message" | "link";
+    kind: "message" | "link" | "file" | "video";
     body?: string;
     url?: string;
+    file?: PickedPortalFile;
+    onProgress?: (ratio: number) => void;
   }) => Promise<void>;
   removeSubmission: (submissionId: string) => Promise<void>;
   markTaskSubmitted: (taskId: string) => Promise<void>;
@@ -290,6 +294,8 @@ interface PortalContextValue {
     category?: string;
     description?: string;
     url?: string;
+    file?: PickedPortalFile;
+    onProgress?: (ratio: number) => void;
     notify?: boolean;
     notify_at?: string | null;
   }) => Promise<void>;
@@ -349,6 +355,13 @@ interface PortalContextValue {
   removeMeeting: (meetingId: string) => Promise<void>;
   saveRating: (params: { score: number; comment?: string }) => Promise<void>;
   openResourceUrl: (url?: string | null, storagePath?: string | null) => Promise<void>;
+  loadTemplates: () => Promise<PortalTemplate[]>;
+  saveTemplate: (params: {
+    kind: "content" | "task";
+    name: string;
+    data: Record<string, unknown>;
+  }) => Promise<PortalTemplate>;
+  removeTemplate: (templateId: string) => Promise<void>;
 }
 
 type TableKey =
@@ -1415,23 +1428,48 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       kind,
       body,
       url,
+      file,
+      onProgress,
     }: {
       taskId?: string | null;
-      kind: "message" | "link";
+      kind: "message" | "link" | "file" | "video";
       body?: string;
       url?: string;
+      file?: PickedPortalFile;
+      onProgress?: (ratio: number) => void;
     }): Promise<void> => {
       const current = dataRef.current;
       if (!current) return;
       const nowIso = new Date().toISOString();
+      const finalKind: "message" | "link" | "file" | "video" = file
+        ? file.kind === "video"
+          ? "video"
+          : "file"
+        : kind;
+      let storagePath: string | null = null;
+      if (file && mode === "live") {
+        const uid = user?.id;
+        if (!uid) throw new Error("Inicia sesión para subir archivos.");
+        storagePath = await uploadPortalFile({
+          clientId: current.client.id,
+          userId: uid,
+          folder: "entregas",
+          file,
+          onProgress,
+        });
+      }
       const tempId = mode !== "live" ? `sub-${Date.now()}` : `opt-sub-${Date.now()}`;
       const sub: PortalSubmission = {
         id: tempId,
         client_id: current.client.id,
         task_id: taskId ?? null,
-        kind,
+        kind: finalKind,
         body: body?.trim() || null,
-        url: url?.trim() || null,
+        url: file ? null : url?.trim() || null,
+        storage_path: storagePath,
+        file_name: file?.name || null,
+        size: file?.size ?? null,
+        mime: file?.mime || null,
         author: userName,
         seen_at: null,
         created_at: nowIso,
@@ -1457,14 +1495,23 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         .insert({
           client_id: current.client.id,
           task_id: taskId ?? null,
-          kind,
+          kind: finalKind,
           body: body?.trim() || null,
-          url: url?.trim() || null,
+          url: file ? null : url?.trim() || null,
+          ...(storagePath
+            ? {
+                storage_path: storagePath,
+                file_name: file?.name || null,
+                size: file?.size ?? null,
+                mime: file?.mime || null,
+              }
+            : {}),
           author: userName,
         })
         .select("*")
         .maybeSingle();
       if (subErr) {
+        if (storagePath) void supabase.storage.from(BUCKET).remove([storagePath]).catch(() => {});
         rollback();
         throw new Error(friendlyError(subErr.message));
       }
@@ -1488,13 +1535,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           : prev.tasks,
       }));
     },
-    [mode, userName, mutateDemo, applyOptimistic, patchLive],
+    [mode, user?.id, userName, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeSubmission = useCallback(
     async (submissionId: string): Promise<void> => {
       const current = dataRef.current;
       if (!current) return;
+      const target = current.submissions.find((s) => s.id === submissionId);
       const applyLocal = (prev: PortalDataset): PortalDataset => ({
         ...prev,
         submissions: prev.submissions.filter((s) => s.id !== submissionId),
@@ -1513,6 +1561,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (err) {
         rollback();
         throw new Error(friendlyError(err.message));
+      }
+      if (target?.storage_path) {
+        void supabase.storage.from(BUCKET).remove([target.storage_path]).catch(() => {});
       }
     },
     [mode, mutateDemo, applyOptimistic],
@@ -2502,6 +2553,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       category,
       description,
       url,
+      file,
+      onProgress,
       notify = true,
       notify_at,
     }: {
@@ -2511,18 +2564,41 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       category?: string;
       description?: string;
       url?: string;
+      file?: PickedPortalFile;
+      onProgress?: (ratio: number) => void;
       notify?: boolean;
       notify_at?: string | null;
     }): Promise<void> => {
       const current = dataRef.current;
       if (!current) return;
+      let storagePath: string | null = null;
+      if (file && mode === "live") {
+        const uid = user?.id;
+        if (!uid) throw new Error("Inicia sesión para subir archivos.");
+        storagePath = await uploadPortalFile({
+          clientId: current.client.id,
+          userId: uid,
+          folder: "recursos",
+          file,
+          onProgress,
+        });
+      }
+      const finalKind = file ? file.kind : kind;
       const baseRow = {
         client_id: current.client.id,
         title: title.trim(),
-        kind,
+        kind: finalKind,
         category: category?.trim() || "General",
         description: description?.trim() || null,
-        url: url?.trim() || null,
+        url: file ? null : url?.trim() || null,
+        ...(file
+          ? {
+              ...(storagePath ? { storage_path: storagePath } : {}),
+              file_name: file.name,
+              size: file.size ?? null,
+              mime: file.mime || null,
+            }
+          : {}),
         notify,
         ...(notify_at !== undefined ? { notify_at } : {}),
       };
@@ -2566,6 +2642,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             .select("*")
             .maybeSingle();
       if (err) {
+        if (storagePath) void supabase.storage.from(BUCKET).remove([storagePath]).catch(() => {});
         rollback();
         throw new Error(friendlyError(err.message));
       }
@@ -2581,13 +2658,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         }));
       }
     },
-    [mode, studio, mutateDemo, applyOptimistic, patchLive],
+    [mode, studio, user?.id, mutateDemo, applyOptimistic, patchLive],
   );
 
   const removeResource = useCallback(
     async (resourceId: string): Promise<void> => {
       const current = dataRef.current;
       if (!current) return;
+      const target = current.resources.find((r) => r.id === resourceId);
       const applyLocal = (prev: PortalDataset): PortalDataset => ({
         ...prev,
         resources: prev.resources.filter((r) => r.id !== resourceId),
@@ -2603,6 +2681,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (err) {
         rollback();
         throw new Error(friendlyError(err.message));
+      }
+      if (target?.storage_path) {
+        void supabase.storage.from(BUCKET).remove([target.storage_path]).catch(() => {});
       }
     },
     [mode, mutateDemo, applyOptimistic],
@@ -3075,6 +3156,60 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [mode],
   );
 
+  const loadTemplates = useCallback(async (): Promise<PortalTemplate[]> => {
+    if (mode !== "live" || !studio) return [];
+    const { data: rows, error: err } = await supabase
+      .from("portal_templates")
+      .select("id,kind,name,data,created_at")
+      .order("created_at", { ascending: false });
+    if (err) throw new Error(friendlyError(err.message));
+    return (rows ?? []) as PortalTemplate[];
+  }, [mode, studio]);
+
+  const saveTemplate = useCallback(
+    async ({
+      kind,
+      name,
+      data: tplData,
+    }: {
+      kind: "content" | "task";
+      name: string;
+      data: Record<string, unknown>;
+    }): Promise<PortalTemplate> => {
+      const clean = name.trim().slice(0, 120);
+      if (!clean) throw new Error("Ponle un nombre a la plantilla.");
+      if (mode !== "live" || !studio) {
+        return {
+          id: `tpl-${Date.now()}`,
+          kind,
+          name: clean,
+          data: tplData,
+          created_at: new Date().toISOString(),
+        };
+      }
+      const { data: row, error: err } = await supabase
+        .from("portal_templates")
+        .insert({ kind, name: clean, data: tplData })
+        .select("id,kind,name,data,created_at")
+        .single();
+      if (err) throw new Error(friendlyError(err.message));
+      return row as PortalTemplate;
+    },
+    [mode, studio],
+  );
+
+  const removeTemplate = useCallback(
+    async (templateId: string): Promise<void> => {
+      if (mode !== "live" || !studio) return;
+      const { error: err } = await supabase
+        .from("portal_templates")
+        .delete()
+        .eq("id", templateId);
+      if (err) throw new Error(friendlyError(err.message));
+    },
+    [mode, studio],
+  );
+
   const chatUserId = user?.id ?? null;
 
   const value = useMemo<PortalContextValue>(
@@ -3150,6 +3285,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       removeMeeting,
       saveRating,
       openResourceUrl,
+      loadTemplates,
+      saveTemplate,
+      removeTemplate,
     }),
     [
       booting,
@@ -3223,6 +3361,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       removeMeeting,
       saveRating,
       openResourceUrl,
+      loadTemplates,
+      saveTemplate,
+      removeTemplate,
     ],
   );
 
