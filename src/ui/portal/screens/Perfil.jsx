@@ -5,7 +5,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightFromSquare,
-  ArrowUpRightFromSquare,
   Bell,
   Briefcase,
   Calendar,
@@ -461,7 +460,6 @@ export function Perfil({ onSignOut }) {
       <Group title="La app">
         <InstallRow />
         {live && <Row icon={Key} title="Cambiar contraseña" onPress={() => setPassword(true)} />}
-        <Row icon={ArrowUpRightFromSquare} title="Versión de siempre" text="La app anterior (y el modo estudio)" onPress={() => (location.href = `/cliente/${location.search}`)} />
       </Group>
 
       <Button variant="danger-soft" className="self-start" onPress={onSignOut}>

@@ -100,8 +100,8 @@ export function portalPage(sub = '', id = '') {
   const who = el('div', { class: 'pt-who' });
   const node = el('div', { class: 'ng-page pt' },
     head('Portal de clientes', 'La app de cada cliente: quién entra, qué ve y cómo se ve. El día a día lo llevas desde la app, en modo estudio.',
-      el('a', { class: 'pill ghost', href: '/cliente/?demo=estudio', target: '_blank' }, icon('eye'), 'Demo del estudio'),
-      el('a', { class: 'pill', href: '/cliente/', target: '_blank' }, icon('external'), 'Abrir el portal')),
+      el('a', { class: 'pill ghost', href: '/cliente-nuevo/?demo=estudio', target: '_blank' }, icon('eye'), 'Demo del estudio'),
+      el('a', { class: 'pill', href: '/cliente-nuevo/', target: '_blank' }, icon('external'), 'Abrir el portal')),
     el('div', { class: 'pt-bar' },
       el('nav', { class: 'ng-tabs', 'aria-label': 'Secciones del portal' }, TABS.map(([k, label, ico]) => el('a', { href: k ? `#/portal/${k}` : '#/portal', 'aria-current': k === sub ? 'page' : null }, icon(ico), label))),
       who,
@@ -256,7 +256,7 @@ function openInApp(group) {
     toast('No se pudo preparar el envío en este navegador.', 'error');
     return;
   }
-  window.open('/cliente/#/importar', '_blank');
+  window.open('/cliente-nuevo/#/importar', '_blank');
 }
 
 /** Mandar lo terminado hoy al reporte diario de su portal, directamente y sin repetir. */
@@ -293,7 +293,7 @@ function askToTask(item) {
   const task = newTask({ projectId: project?.id || '', status: 'request' });
   Object.assign(task, {
     title: item.title.slice(0, 200),
-    description: [item.detail, `Desde el portal de ${item.client}: ${location.origin}/cliente/?p=${item.clientId}${item.route || ''}`].filter(Boolean).join('\n\n'),
+    description: [item.detail, `Desde el portal de ${item.client}: ${location.origin}/cliente-nuevo/?p=${item.clientId}${item.route || ''}`].filter(Boolean).join('\n\n'),
     priority: 'medium',
     portal: { clientId: item.clientId, ref: item.ref, kind: item.ref.split(':')[0], at: new Date().toISOString() },
     createdAt: new Date().toISOString(),
@@ -319,7 +319,7 @@ function asksCard() {
           x.task
             ? el('a', { class: 'pill sm ghost', href: `#/tareas/${taskKey(x.task)}` }, icon('check'), taskKey(x.task))
             : el('button', { type: 'button', class: 'pill sm', onclick: () => { x.task = askToTask(x); draw(items); } }, icon('plus'), 'Crear tarea'),
-          el('a', { class: 'ng-ibtn', href: `/cliente/?p=${x.clientId}${x.route || ''}`, target: '_blank', 'aria-label': 'Abrir en la app', title: 'Abrir en la app' }, icon('external')),
+          el('a', { class: 'ng-ibtn', href: `/cliente-nuevo/?p=${x.clientId}${x.route || ''}`, target: '_blank', 'aria-label': 'Abrir en la app', title: 'Abrir en la app' }, icon('external')),
         ),
       )))
       : empty({ ico: 'inbox', title: 'Nada pendiente', text: 'Cuando un cliente te envíe algo, pida cambios, proponga una idea o pida una reunión, aparecerá aquí para convertirlo en tarea.' }));
@@ -382,7 +382,7 @@ function syncCard() {
 }
 
 async function summary(connected = false) {
-  const url = `${location.origin}/cliente/`;
+  const url = `${location.origin}/cliente-nuevo/`;
   const groups = todayWork();
   let stats = null;
   if (connected) {
@@ -456,7 +456,7 @@ async function clientsView(reload) {
       return el('article', { class: `pt-card${p.archived ? ' is-archived' : ''}`, style: { '--accent': p.accent, '--i': Math.min(i, 8) } },
         el('div', { class: 'pt-card-top' }, logoOf(p, logos),
           iconButton('more', 'Opciones', (e) => menu(e.currentTarget, [
-            { label: 'Abrir su app', icon: 'external', run: () => window.open(`/cliente/?p=${p.id}`, '_blank') },
+            { label: 'Abrir su app', icon: 'external', run: () => window.open(`/cliente-nuevo/?p=${p.id}`, '_blank') },
             { label: 'Permisos', icon: 'key', note: 'Qué puede ver y hacer su gente', run: () => permsDialog({ title: `Permisos de ${p.name}`, portal: p, onSave: async (perms) => { must(await (await sb()).from('portal_clients').update({ perms, hidden: [] }).eq('id', p.id)); toast('Permisos guardados.'); reload(); } }) },
             { label: 'Conectar Claude', icon: 'link', note: 'Que cargue su calendario', run: () => claudeDialog(p) },
             { label: p.archived ? 'Reactivar' : 'Archivar', icon: 'box', run: safely(async () => { must(await (await sb()).from('portal_clients').update({ archived: !p.archived }).eq('id', p.id)); toast(p.archived ? 'Activo otra vez.' : 'Archivado: su gente ya no lo ve.'); reload(); }) },
@@ -874,7 +874,7 @@ function userDialog(u, { clients, members, logos, session, reload }) {
         } }, icon('key'), 'Nueva contraseña'),
         el('button', { type: 'button', class: 'pill sm ghost', onclick: async () => {
           try {
-            copy((await fn('link', { email: u.email, redirect_to: `${location.origin}/cliente/` })).link, 'Enlace copiado: entra sin contraseña una vez y caduca en una hora.');
+            copy((await fn('link', { email: u.email, redirect_to: `${location.origin}/cliente-nuevo/` })).link, 'Enlace copiado: entra sin contraseña una vez y caduca en una hora.');
           } catch (err) {
             toast(err.message, 'error');
           }
@@ -899,7 +899,7 @@ function userDialog(u, { clients, members, logos, session, reload }) {
 }
 
 function credentialsDialog(u, password, portalName) {
-  const url = `${location.origin}/cliente/`;
+  const url = `${location.origin}/cliente-nuevo/`;
   const text = `Hola${u.name ? ` ${u.name.split(' ')[0]}` : ''}: ya tienes tu acceso${portalName ? ` al proyecto ${portalName}` : ''} con Schwarck.\n\n${url}\nCorreo: ${u.email}\nContraseña: ${password}\n\nÁbrelo en el teléfono, toca «Instalar» y activa las notificaciones.`;
   plain(ptDialog({
     title: 'Datos de acceso',
@@ -928,7 +928,7 @@ async function identityView(id) {
 
   // La app se dibuja al ancho de un teléfono de verdad y se encoge para caber aquí.
   const PHONE = 390;
-  const frame = el('iframe', { class: 'pt-phone-frame', src: '/cliente/?demo&preview', title: 'Vista previa de la app', style: { width: `${PHONE}px` } });
+  const frame = el('iframe', { class: 'pt-phone-frame', src: '/cliente-nuevo/?demo&preview', title: 'Vista previa de la app', style: { width: `${PHONE}px` } });
   const screen = el('div', { class: 'pt-phone-screen' }, frame);
   new ResizeObserver(() => {
     const k = Math.min(1, screen.clientWidth / PHONE) || 1;
@@ -1066,7 +1066,7 @@ async function identityView(id) {
   );
 
   const view = el('div', { class: 'pt-stack' },
-    el('div', { class: 'pt-actions' }, el('span', { class: 'pt-label', text: 'Portal' }), picker, el('span', { class: 'ng-grow' }), el('a', { class: 'pill sm ghost', href: `/cliente/?p=${p.id}`, target: '_blank' }, icon('external'), 'Abrir su app')),
+    el('div', { class: 'pt-actions' }, el('span', { class: 'pt-label', text: 'Portal' }), picker, el('span', { class: 'ng-grow' }), el('a', { class: 'pill sm ghost', href: `/cliente-nuevo/?p=${p.id}`, target: '_blank' }, icon('external'), 'Abrir su app')),
     el('div', { class: 'pt-identity' },
       controls,
       phone,

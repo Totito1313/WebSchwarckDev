@@ -222,8 +222,68 @@ function liveBackend(sb) {
       return Object.fromEntries(data.filter((x) => x.signedUrl).map((x) => [x.path, x.signedUrl]));
     },
 
-    async comment(clientId, target, targetId, body, { studio, author }) {
-      return must(await sb.from('portal_comments').insert({ client_id: clientId, target, target_id: targetId, body, from_studio: Boolean(studio), author }).select().single());
+    async comment(clientId, target, targetId, body, { studio, author, attachments, refs } = {}) {
+      const row = { client_id: clientId, target, target_id: targetId, body, from_studio: Boolean(studio), author };
+      if (Array.isArray(attachments) && attachments.length) {
+        row.attachments = attachments.slice(0, 4).map(({ path, name, mime, width, height }) => ({ path, name, mime, width, height }));
+      }
+      if (Array.isArray(refs) && refs.length) {
+        row.refs = refs.slice(0, 4).map(({ target: t, id: rid, title }) => ({ target: t, id: rid, title }));
+      }
+      return must(await sb.from('portal_comments').insert(row).select().single());
+    },
+
+    /** Chat en vivo: «escribiendo…» por Broadcast privado y «visto» por portal_chat_reads (compatible con móvil). */
+    chatLive(clientId, { userId, studio, onTyping, onReads }) {
+      let alive = true;
+      let broadcastChannel = null;
+      const loadReads = async () => {
+        const { data } = await sb.from('portal_chat_reads').select('thread,from_studio,read_at,user_id').eq('client_id', clientId);
+        if (alive && data) onReads?.(data);
+      };
+      void loadReads();
+
+      const readsChannel = sb
+        .channel(`portal-reads-web-${clientId}-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'portal_chat_reads', filter: `client_id=eq.${clientId}` }, () => void loadReads())
+        .subscribe();
+
+      void (async () => {
+        try {
+          await sb.realtime.setAuth();
+        } catch {
+          // Si falla setAuth, el canal privado rechaza de forma segura.
+        }
+        if (!alive) return;
+        broadcastChannel = sb
+          .channel(`portal-chat-${clientId}`, { config: { private: true } })
+          .on('broadcast', { event: 'typing' }, ({ payload }) => {
+            if (!payload || payload.userId === userId || payload.studio === studio || !payload.thread) return;
+            onTyping?.(payload);
+          })
+          .subscribe();
+      })();
+
+      let lastSent = 0;
+      return {
+        notifyTyping(thread, name) {
+          if (!broadcastChannel) return;
+          const now = Date.now();
+          if (now - lastSent < 2500) return;
+          lastSent = now;
+          void broadcastChannel.send({ type: 'broadcast', event: 'typing', payload: { thread, name, studio, userId } });
+        },
+        close() {
+          alive = false;
+          void sb.removeChannel(readsChannel);
+          if (broadcastChannel) void sb.removeChannel(broadcastChannel);
+        },
+      };
+    },
+
+    async markChatRead(clientId, thread, iso, studio) {
+      if (!clientId || !thread || !iso) return;
+      await sb.from('portal_chat_reads').upsert({ client_id: clientId, thread, from_studio: Boolean(studio), read_at: iso }, { onConflict: 'user_id,client_id,thread' }).then(() => undefined);
     },
 
     async submit({ clientId, taskId, kind, body, url, file, author, onProgress }) {
@@ -287,7 +347,7 @@ function liveBackend(sb) {
     mcpKey: (clientId) => call('mcp_key', { client_id: clientId }),
     mcpStatus: async (clientId) => (await call('mcp_status', { client_id: clientId })).status,
     mcpRevoke: (clientId) => call('mcp_revoke', { client_id: clientId }),
-    accessLink: (email) => call('link', { email, redirect_to: `${location.origin}/cliente/` }),
+    accessLink: (email) => call('link', { email, redirect_to: `${location.origin}/cliente-nuevo/` }),
   };
 }
 
@@ -557,9 +617,23 @@ function demoBackend(studio) {
     },
     async removeFiles() {},
     async fileUrls() { return {}; },
-    async comment(cid, target, targetId, body, { studio: fromStudio, author }) {
-      return this.save('comments', { client_id: cid, target, target_id: targetId, body, from_studio: Boolean(fromStudio), author, user_id: fromStudio ? 'studio' : 'demo-user' });
+    async comment(cid, target, targetId, body, { studio: fromStudio, author, attachments, refs } = {}) {
+      return this.save('comments', {
+        client_id: cid,
+        target,
+        target_id: targetId,
+        body,
+        from_studio: Boolean(fromStudio),
+        author,
+        user_id: fromStudio ? 'studio' : 'demo-user',
+        attachments: Array.isArray(attachments) ? attachments : [],
+        refs: Array.isArray(refs) ? refs : [],
+      });
     },
+    chatLive() {
+      return { notifyTyping() {}, close() {} };
+    },
+    async markChatRead() {},
     async submit({ clientId, taskId, kind, body, url, file, author, onProgress }) {
       if (file) await this.upload('', file, onProgress);
       return this.save('submissions', { client_id: clientId, task_id: taskId || null, kind, body, url, author, file_name: file?.name || null, size: file?.size || null, storage_path: file ? `demo/${file.name}` : null, user_id: 'demo-user', seen_at: null });
@@ -583,6 +657,6 @@ function demoBackend(studio) {
       return { member: m, password: 'demo-1234-abcd-ef', existed: false };
     },
     async resetPassword() { await wait(400); return { password: 'demo-5678-ghij-kl' }; },
-    async accessLink() { await wait(400); return { link: `${location.origin}/cliente/?demo` }; },
+    async accessLink() { await wait(400); return { link: `${location.origin}/cliente-nuevo/?demo` }; },
   };
 }

@@ -227,7 +227,13 @@ export function Cronologia({ filter = 'todo' }) {
                       it.title
                     ),
                     marker: { icon: Icon, color: it.color },
-                    badge: isNew ? { label: 'Nuevo', color: 'accent' } : it.label ? { label: it.label } : undefined,
+                    badge: it.notifyAt
+                      ? { label: `Programado · ${new Date(it.notifyAt).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`, color: 'warning' }
+                      : isNew
+                        ? { label: 'Nuevo', color: 'accent' }
+                        : it.label
+                          ? { label: it.label }
+                          : undefined,
                     trailing: ago(it.at),
                     description:
                       it.ref?.type === 'post' ? (

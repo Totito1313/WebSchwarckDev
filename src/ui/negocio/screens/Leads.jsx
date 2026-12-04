@@ -3,7 +3,7 @@
 // izquierda el siguiente paso, la etapa y los datos; a la derecha, lo hablado) con
 // «Pasar a cliente». Las reglas son las del panel de siempre.
 import { useMemo, useState } from 'react';
-import { ArrowRightArrowLeft, Circle, CircleCheck, CircleXmark, Clock, Comment, EllipsisVertical, Envelope, FileText, Funnel, Handset, PersonPlus, Persons, Plus, TrashBin } from '@gravity-ui/icons';
+import { ArrowRightArrowLeft, ArrowUpRightFromSquare, Circle, CircleCheck, CircleXmark, Clock, Comment, EllipsisVertical, Envelope, FileText, Funnel, Handset, PersonPlus, Persons, Plus, TrashBin } from '@gravity-ui/icons';
 import { getLocalTimeZone, parseDate, today as todayDate } from '@internationalized/date';
 import {
   AlertDialog,
@@ -39,6 +39,7 @@ import {
 } from '@heroui/react';
 import { addDays, find, put, remove } from '../../../negocio-core.js';
 import { Empty, PageHeader, Panel, Person, Stat } from '../../kit/parts.jsx';
+import { SelectField } from '../fields.jsx';
 import { go, useCrm } from '../store.js';
 import { useOpenAfterGesture } from '../../kit/hooks.js';
 import { ComposedChart, DonutChart, Kanban, KpiGroup, QuestionCard, Timeline, Widget } from '../../pro/index.js';
@@ -176,6 +177,9 @@ function StageMenu({ lead, onLost, trigger }) {
 
 function LeadCard({ lead }) {
   const value = leadValue(lead);
+  const brand = lead.brandId ? find('brands', lead.brandId) : null;
+  const campaign = lead.campaignId ? find('campaigns', lead.campaignId) : null;
+  const attrLabel = campaign?.name || brand?.name || '';
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="flex min-w-0 items-center gap-2 pe-6">
@@ -190,6 +194,11 @@ function LeadCard({ lead }) {
         <Chip size="sm" variant="tertiary">
           {SOURCES[lead.source] || 'Otro'}
         </Chip>
+        {attrLabel ? (
+          <Chip size="sm" variant="soft" color="accent" className="max-w-full">
+            <Chip.Label className="truncate">{attrLabel}</Chip.Label>
+          </Chip>
+        ) : null}
         <FollowChip lead={lead} />
       </div>
     </div>
@@ -278,7 +287,19 @@ function List({ leads }) {
                 <Table.Cell>
                   <StageChip lead={l} />
                 </Table.Cell>
-                <Table.Cell>{SOURCES[l.source] || 'Otro'}</Table.Cell>
+                <Table.Cell>
+                  {(() => {
+                    const brand = l.brandId ? find('brands', l.brandId) : null;
+                    const campaign = l.campaignId ? find('campaigns', l.campaignId) : null;
+                    const attr = [brand?.name, campaign?.name].filter(Boolean).join(' · ');
+                    return (
+                      <span className="flex min-w-0 flex-col">
+                        <span>{SOURCES[l.source] || 'Otro'}</span>
+                        {attr ? <span className="truncate text-xs text-muted">{attr}</span> : null}
+                      </span>
+                    );
+                  })()}
+                </Table.Cell>
                 <Table.Cell className="text-end tabular-nums">{leadValue(l) ? money(leadValue(l), l.currency || base()) : '—'}</Table.Cell>
                 <Table.Cell>
                   <span className="flex items-center gap-2">
@@ -394,7 +415,7 @@ function Analysis({ leads }) {
 
 /** Ficha del lead, en una ventana. Cada cambio se guarda solo. */
 function LeadDrawer({ id, onLost }) {
-  const [, v] = useCrm();
+  const [crm, v] = useCrm();
   const l = find('leads', id);
   const [note, setNote] = useState('');
   const [kind, setKind] = useState('message');
@@ -406,6 +427,16 @@ function LeadDrawer({ id, onLost }) {
   };
   const today = todayISO();
   const isNew = !l.name && !l.company && !(l.activities || []).length;
+  const allBrands = crm.brands || [];
+  const allCampaigns = crm.campaigns || [];
+  const allPosts = crm.posts || [];
+  const availCampaigns = allCampaigns.filter((c) => !l.brandId || !c.brandId || c.brandId === l.brandId || c.id === l.campaignId);
+  const availPosts = allPosts.filter(
+    (p) =>
+      p.id === l.postId ||
+      ((!l.brandId || !p.brandId || p.brandId === l.brandId) && (!l.campaignId || !p.campaignId || p.campaignId === l.campaignId)),
+  );
+  const hasMarketing = allBrands.length > 0 || allCampaigns.length > 0 || allPosts.length > 0;
 
   return (
     <Modal isOpen={ready} onOpenChange={(open) => ready && !open && go('#/leads')}>
@@ -566,6 +597,82 @@ function LeadDrawer({ id, onLost }) {
                     })}
                   </div>
                 </div>
+                {hasMarketing && (
+                  <Card variant="secondary" className="gap-3 p-4 sm:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="sw-eyebrow">Atribución de marketing</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {l.campaignId && (
+                          <Button size="sm" variant="ghost" onPress={() => go(`#/marketing/campanas/${l.campaignId}`)}>
+                            <ArrowUpRightFromSquare />
+                            Campaña
+                          </Button>
+                        )}
+                        {l.postId && (
+                          <Button size="sm" variant="ghost" onPress={() => go(`#/marketing/pieza/${l.postId}`)}>
+                            <ArrowUpRightFromSquare />
+                            Publicación
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {allBrands.length > 0 && (
+                        <SelectField
+                          label="Marca"
+                          value={l.brandId || '_none'}
+                          onChange={(k) => {
+                            const brandId = k === '_none' ? '' : k;
+                            const curCamp = l.campaignId ? find('campaigns', l.campaignId) : null;
+                            const keepCamp = !brandId || !curCamp?.brandId || curCamp.brandId === brandId;
+                            const nextCamp = keepCamp ? l.campaignId || '' : '';
+                            const curPost = l.postId ? find('posts', l.postId) : null;
+                            const keepPost =
+                              (!brandId || !curPost?.brandId || curPost.brandId === brandId) &&
+                              (!nextCamp || !curPost?.campaignId || curPost.campaignId === nextCamp);
+                            save({ brandId, campaignId: nextCamp, postId: keepPost ? l.postId || '' : '' });
+                          }}
+                          options={[['_none', 'Sin marca'], ...allBrands.map((b) => [b.id, b.name || 'Sin nombre'])]}
+                        />
+                      )}
+                      {availCampaigns.length > 0 && (
+                        <SelectField
+                          label="Campaña"
+                          value={l.campaignId || '_none'}
+                          onChange={(k) => {
+                            const campaignId = k === '_none' ? '' : k;
+                            const camp = campaignId ? find('campaigns', campaignId) : null;
+                            const nextBrand = l.brandId || camp?.brandId || '';
+                            const curPost = l.postId ? find('posts', l.postId) : null;
+                            const keepPost = !campaignId || !curPost?.campaignId || curPost.campaignId === campaignId;
+                            save({ brandId: nextBrand, campaignId, postId: keepPost ? l.postId || '' : '' });
+                          }}
+                          options={[['_none', 'Sin campaña'], ...availCampaigns.map((c) => [c.id, c.name || 'Sin nombre'])]}
+                        />
+                      )}
+                      {availPosts.length > 0 && (
+                        <SelectField
+                          label="Publicación"
+                          className="sm:col-span-2"
+                          value={l.postId || '_none'}
+                          onChange={(k) => {
+                            const postId = k === '_none' ? '' : k;
+                            const post = postId ? find('posts', postId) : null;
+                            save({
+                              postId,
+                              brandId: l.brandId || post?.brandId || '',
+                              campaignId: l.campaignId || post?.campaignId || '',
+                            });
+                          }}
+                          options={[
+                            ['_none', 'Sin publicación'],
+                            ...availPosts.map((p) => [p.id, p.title || 'Sin título', p.date ? shortDate(p.date) : undefined]),
+                          ]}
+                        />
+                      )}
+                    </div>
+                  </Card>
+                )}
                 <NumberField value={Number(l.value) || 0} minValue={0} onChange={(n) => save({ value: Number.isFinite(n) ? n : 0 })} formatOptions={{ maximumFractionDigits: 2 }}>
                   <Label>Valor ({l.currency || base()})</Label>
                   <NumberField.Group>

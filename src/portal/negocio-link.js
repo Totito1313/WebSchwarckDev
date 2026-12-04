@@ -165,7 +165,7 @@ export async function taskFromPortal(item, from) {
 }
 
 async function createTask(n, { title, description, projectId, priority, due, item }) {
-  const back = `${location.origin}/cliente/?p=${app.client.id}${item.route || ''}`;
+  const back = `${location.origin}/cliente-nuevo/?p=${app.client.id}${item.route || ''}`;
   const text = [description, `Desde el portal de ${app.client.name}: ${back}`].filter(Boolean).join('\n\n');
   if (!n) {
     await new Promise((r) => setTimeout(r, 350));

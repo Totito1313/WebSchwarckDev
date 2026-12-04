@@ -166,6 +166,9 @@ export function collectPaths(data) {
     if (c.image_url) paths.push(c.image_url);
     for (const a of c.assets || []) if (a.path) paths.push(a.path);
   }
+  for (const cm of data.comments || []) {
+    for (const a of cm.attachments || []) if (a?.path) paths.push(a.path);
+  }
   for (const m of data.members) if (m.avatar_path) paths.push(m.avatar_path);
   if (data.client?.logo_url) paths.push(data.client.logo_url);
   if (data.client?.brand?.cover) paths.push(data.client.brand.cover);
@@ -181,15 +184,19 @@ export function feed() {
   const out = [];
   const studio = app.studio;
   const see = (s) => studio || can(s);
+  const nowMs = Date.now();
+  const isScheduledFuture = (row) => Boolean(row?.notify_at) && Date.parse(row.notify_at) > nowMs;
   for (const p of d.posts) {
     const fromClient = p.origin === 'client';
-    out.push({ id: `p${p.id}`, at: p.occurred_at, group: p.kind === 'announcement' ? 'anuncios' : 'avances', kind: p.kind, label: fromClient ? `Anuncio de ${p.author || 'tu equipo'}` : POST_KIND[p.kind]?.[0], ico: POST_KIND[p.kind]?.[1], color: POST_KIND[p.kind]?.[2], title: p.title, body: p.body, link: p.link, pinned: p.pinned, mine: fromClient ? isMine(p) : studio, ref: { type: 'post', row: p } });
+    if (!studio && !fromClient && isScheduledFuture(p)) continue;
+    out.push({ id: `p${p.id}`, at: p.occurred_at, group: p.kind === 'announcement' ? 'anuncios' : 'avances', kind: p.kind, label: fromClient ? `Anuncio de ${p.author || 'tu equipo'}` : POST_KIND[p.kind]?.[0], ico: POST_KIND[p.kind]?.[1], color: POST_KIND[p.kind]?.[2], title: p.title, body: p.body, link: p.link, pinned: p.pinned, notifyAt: isScheduledFuture(p) ? p.notify_at : null, mine: fromClient ? isMine(p) : studio, ref: { type: 'post', row: p } });
   }
 
   // El trabajo de cada día se agrupa en un reporte.
   const days = new Map();
   for (const w of see('reporte') ? d.work : []) {
     if (w.status === 'planned') continue;
+    if (!studio && isScheduledFuture(w)) continue;
     if (!days.has(w.day)) days.set(w.day, []);
     days.get(w.day).push(w);
   }
@@ -222,7 +229,10 @@ export function feed() {
       out.push({ id: `cv${c.id}`, at: c.client_verdict_at, group: 'tuyo', label: studio ? `${c.client_verdict_name || 'El cliente'} ${verb}` : mineLabel, ico, color: studio ? color : 'var(--cf-fg-muted)', title: c.title, body: c.client_note, go: `#/marketing/pieza/${c.id}`, mine: !studio });
     }
   }
-  for (const r of see('recursos') ? d.resources : []) out.push({ id: `res${r.id}`, at: r.created_at, group: 'avances', label: 'Recurso nuevo', ico: RESOURCE_KIND[r.kind]?.[1] || 'folder', color: 'var(--cf-blue)', title: r.title, body: r.description, go: '#/recursos', mine: studio });
+  for (const r of see('recursos') ? d.resources : []) {
+    if (!studio && r.origin !== 'client' && isScheduledFuture(r)) continue;
+    out.push({ id: `res${r.id}`, at: r.created_at, group: 'avances', label: 'Recurso nuevo', ico: RESOURCE_KIND[r.kind]?.[1] || 'folder', color: 'var(--cf-blue)', title: r.title, body: r.description, notifyAt: isScheduledFuture(r) ? r.notify_at : null, go: '#/recursos', mine: studio });
+  }
   for (const m of see('rendimiento') ? d.metrics : []) if (m.channel === 'total') out.push({ id: `m${m.id}`, at: m.updated_at || m.created_at || `${m.month}T12:00:00`, group: 'marketing', label: 'Resultados', ico: 'chart', color: 'var(--cf-blue)', title: cap(fMonth.format(dayDate(m.month))), body: `${(m.reach || 0).toLocaleString('es')} de alcance · ${m.leads || 0} leads`, go: '#/marketing/rendimiento', mine: studio });
   for (const s of d.submissions) out.push({ id: `s${s.id}`, at: s.created_at, group: 'tuyo', label: studio ? `${s.author || 'El cliente'} envió ${SENT_KIND[s.kind]?.[0].toLowerCase() || 'algo'}` : `Enviaste: ${SENT_KIND[s.kind]?.[0].toLowerCase() || 'algo'}`, ico: SENT_KIND[s.kind]?.[1] || 'send', color: studio ? 'var(--cf-primary)' : 'var(--cf-fg-muted)', title: s.file_name || s.url || (s.body || '').slice(0, 90), body: s.file_name || s.url ? s.body : null, mine: !studio, ref: { type: 'submission', row: s } });
   for (const c of d.comments) {
@@ -256,6 +266,8 @@ export function feed() {
 }
 
 export function targetTitle(target, id) {
+  if (target === 'portal') return `Chat directo · ${app.client?.name || 'Portal'}`;
+  if (target === 'meeting') return app.data?.meetings?.find((x) => x.id === id)?.topic || 'Reunión';
   const list = { content: app.data.content, task: app.data.tasks, post: app.data.posts, work: app.data.work }[target] || [];
   return list.find((x) => x.id === id)?.title || 'Conversación';
 }

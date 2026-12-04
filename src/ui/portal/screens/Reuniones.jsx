@@ -13,6 +13,7 @@ import { ConfirmDialog, FormModal } from '../../negocio/fields.jsx';
 import { Empty, PageHeader } from '../../kit/parts.jsx';
 import { Widget } from '../../pro/index.js';
 import { Hoja, Tone } from '../ui.jsx';
+import { Conversacion } from './Hilo.jsx';
 import { edit, setMeetingStatus } from '../estudio/Editores.jsx';
 
 const DURATIONS = [30, 45, 60, 90];
@@ -328,6 +329,7 @@ function ReunionHoja({ m, onClose }) {
       )}
       {m.studio_note && <p className="rounded-2xl bg-accent/10 px-3 py-2.5 text-sm">«{m.studio_note}» — Schwarck</p>}
       <p className="text-xs text-muted">{m.origin === 'client' ? !app.studio && isMine(m) ? `La pediste ${ago(m.created_at)}` : `La pidió ${m.author || (app.studio ? 'el cliente' : 'tu equipo')} ${ago(m.created_at)}` : `La agendó Schwarck ${ago(m.created_at)}`}</p>
+      <Conversacion target="meeting" id={m.id} />
       <ConfirmDialog open={confirm} title="¿Cancelar la reunión?" text="Avisaremos al equipo." confirm="Cancelar la reunión" onConfirm={cancel} onClose={() => setConfirm(false)} />
     </Hoja>
   );

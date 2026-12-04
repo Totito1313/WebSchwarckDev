@@ -135,7 +135,7 @@ type Message = { title: string; body?: string; url?: string; tag?: string };
 type Sub = { id: string; endpoint: string; p256dh: string; auth: string; user_id: string | null };
 
 const day = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
-const appUrl = (clientId: string, route = '') => `/cliente/?p=${clientId}#/${route}`;
+const appUrl = (clientId: string, route = '') => `/cliente-nuevo/?p=${clientId}#/${route}`;
 
 async function deliver(subs: Sub[], message: Message) {
   const s = await loadSettings();
@@ -680,7 +680,7 @@ Deno.serve(async (req) => {
         for (const [k, ts] of testPushLast) if (now - ts > 60_000) testPushLast.delete(k);
       }
       const subs = await rest('portal_push', `?user_id=eq.${who.id}&select=id,endpoint,p256dh,auth,user_id&limit=10`);
-      return json(await deliver(subs, { title: 'Así te llegarán los avisos', body: 'Todo listo: te avisaremos de cada novedad.', url: '/cliente/', tag: 'test' }));
+      return json(await deliver(subs, { title: 'Así te llegarán los avisos', body: 'Todo listo: te avisaremos de cada novedad.', url: '/cliente-nuevo/', tag: 'test' }));
     }
     if (!who.admin) throw new Fail(403, 'Solo el estudio puede hacer esto.');
     if (action === 'invite') return json(await invite(body));

@@ -183,7 +183,7 @@ function askToTask(item) {
   const task = newTask({ projectId: project?.id || '', status: 'request' });
   Object.assign(task, {
     title: item.title.slice(0, 200),
-    description: [item.detail, `Desde el portal de ${item.client}: ${location.origin}/cliente/?p=${item.clientId}${item.route || ''}`].filter(Boolean).join('\n\n'),
+    description: [item.detail, `Desde el portal de ${item.client}: ${location.origin}/cliente-nuevo/?p=${item.clientId}${item.route || ''}`].filter(Boolean).join('\n\n'),
     priority: 'medium',
     portal: { clientId: item.clientId, ref: item.ref, kind: item.ref.split(':')[0], at: new Date().toISOString() },
   });
@@ -218,7 +218,7 @@ function Asks() {
         rejectLabel="Más tarde"
         onApprove={() => makeTask(next)}
         onReject={() => setSkipped((s) => new Set([...s, next.ref]))}
-        middle={{ label: 'Abrir en su app', onPress: () => window.open(`/cliente/?p=${next.clientId}${next.route || ''}`, '_blank', 'noopener') }}
+        middle={{ label: 'Abrir en su app', onPress: () => window.open(`/cliente-nuevo/?p=${next.clientId}${next.route || ''}`, '_blank', 'noopener') }}
       >
         {next.detail && <p className="line-clamp-4 whitespace-pre-line text-sm text-muted">{next.detail}</p>}
       </ApprovalCard>
@@ -255,7 +255,7 @@ function Asks() {
                     Crear tarea
                   </Button>
                 )}
-                <Button isIconOnly aria-label="Abrir en la app" onPress={() => window.open(`/cliente/?p=${x.clientId}${x.route || ''}`, '_blank', 'noopener')}>
+                <Button isIconOnly aria-label="Abrir en la app" onPress={() => window.open(`/cliente-nuevo/?p=${x.clientId}${x.route || ''}`, '_blank', 'noopener')}>
                   <ButtonGroup.Separator />
                   <ArrowUpRightFromSquare />
                 </Button>
@@ -635,7 +635,7 @@ function Portales() {
                       <Dropdown.Menu
                         aria-label={`Opciones de ${p.name}`}
                         onAction={(k) => {
-                          if (k === 'open') window.open(`/cliente/?p=${p.id}`, '_blank', 'noopener');
+                          if (k === 'open') window.open(`/cliente-nuevo/?p=${p.id}`, '_blank', 'noopener');
                           if (k === 'perms' || k === 'claude' || k === 'delete') setDialog({ kind: k, p });
                           if (k === 'archive') archive(p);
                         }}
@@ -691,7 +691,7 @@ function Portales() {
                   )}
                 </div>
                 <ButtonGroup size="sm" variant="secondary" className="mt-auto self-start">
-                  <Button onPress={() => window.open(`/cliente/?p=${p.id}`, '_blank', 'noopener')}>
+                  <Button onPress={() => window.open(`/cliente-nuevo/?p=${p.id}`, '_blank', 'noopener')}>
                     <ArrowUpRightFromSquare />
                     Abrir
                   </Button>
@@ -738,7 +738,7 @@ const PORTAL_TABS = [
 
 /** El portal en el teléfono: el código para escanear, en un botón discreto. */
 function PhoneQr() {
-  const url = `${location.origin}/cliente/`;
+  const url = `${location.origin}/cliente-nuevo/`;
   return (
     <Popover>
       <Button variant="secondary" size="sm">
@@ -794,7 +794,7 @@ export function Portal({ tab, arg }) {
           <div className="flex items-center gap-2">
             <PhoneQr />
             <ButtonGroup size="sm">
-              <Button size="sm" onPress={() => window.open('/cliente/', '_blank', 'noopener')}>
+              <Button size="sm" onPress={() => window.open('/cliente-nuevo/', '_blank', 'noopener')}>
                 <ArrowUpRightFromSquare />
                 Abrir el portal
               </Button>
@@ -805,18 +805,18 @@ export function Portal({ tab, arg }) {
                 </Button>
                 <Dropdown.Popover placement="bottom end" className="min-w-60">
                   <Dropdown.Menu aria-label="Abrir" onAction={(k) => window.open(String(k), '_blank', 'noopener')}>
-                    <Dropdown.Item id="/cliente-nuevo/" textValue="App nueva">
-                      <Smartphone className="size-4 text-muted" />
-                      <div className="flex flex-col">
-                        <Label>App nueva</Label>
-                        <Description>La versión que estamos estrenando</Description>
-                      </div>
-                    </Dropdown.Item>
-                    <Dropdown.Item id="/cliente/?demo=estudio" textValue="Demo del estudio">
+                    <Dropdown.Item id="/cliente-nuevo/?demo=estudio" textValue="Demo del estudio">
                       <Star className="size-4 text-muted" />
                       <div className="flex flex-col">
                         <Label>Demo del estudio</Label>
-                        <Description>Con datos de ejemplo, para enseñarla</Description>
+                        <Description>Con datos de ejemplo, en modo estudio</Description>
+                      </div>
+                    </Dropdown.Item>
+                    <Dropdown.Item id="/cliente-nuevo/?demo" textValue="Demo del cliente">
+                      <Smartphone className="size-4 text-muted" />
+                      <div className="flex flex-col">
+                        <Label>Demo del cliente</Label>
+                        <Description>Tal como la ve un cliente, con ejemplos</Description>
                       </div>
                     </Dropdown.Item>
                   </Dropdown.Menu>

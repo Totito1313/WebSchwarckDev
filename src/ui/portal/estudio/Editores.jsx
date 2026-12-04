@@ -174,8 +174,64 @@ function Num({ label, value, onChange, step = 1, min = 0, className = '', suffix
     </NumberField>
   );
 }
-function Notify({ value, onChange, description }) {
-  return <SwitchField className="sm:col-span-2" isSelected={value} onChange={onChange} label="Avisar a su teléfono" description={description} />;
+/** Próximas 9:00 a. m. hora de Venezuela (UTC-4): «cuando empiece su turno». */
+function nextShiftIso() {
+  const now = new Date();
+  const veDay = now.toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+  const veHour = Number(now.toLocaleTimeString('en-GB', { timeZone: 'America/Caracas', hour: '2-digit', hour12: false }));
+  const targetDay = veHour < 9 ? veDay : addDays(veDay, 1);
+  return new Date(`${targetDay}T09:00:00-04:00`).toISOString();
+}
+
+function Notify({ value, onChange, description, schedule = false, notifyAt = null, onNotifyAt }) {
+  const shiftIso = useMemo(() => nextShiftIso(), []);
+  const mode = !notifyAt ? 'now' : notifyAt === shiftIso ? 'shift' : 'custom';
+  return (
+    <div className="flex flex-col gap-2.5 sm:col-span-2">
+      <SwitchField isSelected={value} onChange={onChange} label="Avisar a su teléfono" description={description} />
+      {value && schedule && onNotifyAt && (
+        <div className="flex flex-col gap-2 rounded-2xl bg-surface-secondary p-3">
+          <span className="text-xs font-medium text-muted">¿Cuándo avisar?</span>
+          <ToggleButtonGroup
+            aria-label="Cuándo avisar"
+            selectionMode="single"
+            disallowEmptySelection
+            fullWidth
+            size="sm"
+            selectedKeys={new Set([mode])}
+            onSelectionChange={(k) => {
+              const next = String([...k][0]);
+              if (next === 'now') onNotifyAt(null);
+              else if (next === 'shift') onNotifyAt(shiftIso);
+              else onNotifyAt(notifyAt || shiftIso);
+            }}
+          >
+            <ToggleButton id="now">Ahora</ToggleButton>
+            <ToggleButtonGroup.Separator />
+            <ToggleButton id="shift">
+              <Clock className="size-3.5" />
+              9:00 a. m. (turno)
+            </ToggleButton>
+            <ToggleButtonGroup.Separator />
+            <ToggleButton id="custom">Otra hora</ToggleButton>
+          </ToggleButtonGroup>
+          {mode === 'shift' && (
+            <span className="text-xs text-muted">
+              Se programará para {cap(fDay.format(new Date(shiftIso)))} a las {fTime.format(new Date(shiftIso))} (hora Venezuela). El cliente no lo verá hasta entonces.
+            </span>
+          )}
+          {mode === 'custom' && (
+            <Input
+              type="datetime-local"
+              aria-label="Fecha y hora del aviso"
+              value={localInput(notifyAt || shiftIso)}
+              onChange={(e) => onNotifyAt(e.target.value ? new Date(e.target.value).toISOString() : null)}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 /** Borrar, con su confirmación, para el pie del formulario. */
 function Borrar({ what, onConfirm }) {
@@ -294,6 +350,7 @@ function PostModal({ post: p = null, onClose }) {
   const [when, setWhen] = useState(localInput(p?.occurred_at));
   const [pinned, setPinned] = useState(Boolean(p?.pinned));
   const [notify, setNotify] = useState(!p);
+  const [notifyAt, setNotifyAt] = useState(p?.notify_at || null);
   return (
     <FormModal
       title={p ? 'Editar publicación' : 'Publicar en su portal'}
@@ -303,9 +360,10 @@ function PostModal({ post: p = null, onClose }) {
       onSubmit={async () => {
         if (!txt(title)) return fail('Ponle un título.');
         if (txt(link) && !safeUrl(txt(link))) return fail('El enlace no vale', new Error('Tiene que empezar por https://'));
+        const scheduledAt = notify ? notifyAt : null;
         try {
-          await persist('posts', { kind, title: txt(title), body: orNull(body), link: safeUrl(txt(link)), pinned, notify, occurred_at: new Date(when || Date.now()).toISOString() }, p);
-          toast.success(p ? 'Guardado' : notify ? 'Publicado y avisado' : 'Publicado');
+          await persist('posts', { kind, title: txt(title), body: orNull(body), link: safeUrl(txt(link)), pinned, notify, notify_at: scheduledAt, occurred_at: new Date(when || Date.now()).toISOString() }, p);
+          toast.success(p ? 'Guardado' : scheduledAt ? 'Programado para su turno' : notify ? 'Publicado y avisado' : 'Publicado');
           return true;
         } catch (err) {
           return fail('No se publicó', err);
@@ -322,7 +380,7 @@ function PostModal({ post: p = null, onClose }) {
         <span className="text-xs text-muted">Su lugar en la cronología.</span>
       </label>
       <SwitchField className="sm:col-span-2" isSelected={pinned} onChange={setPinned} label="Fijar arriba de su Inicio" />
-      <Notify value={notify} onChange={setNotify} />
+      <Notify value={notify} onChange={setNotify} schedule notifyAt={notifyAt} onNotifyAt={setNotifyAt} />
     </FormModal>
   );
 }
@@ -361,6 +419,7 @@ function WorkModal({ work: w = null, onClose }) {
   const [description, setDescription] = useState(w?.description || '');
   const [link, setLink] = useState(w?.link || '');
   const [notify, setNotify] = useState(!w);
+  const [notifyAt, setNotifyAt] = useState(w?.notify_at || null);
   const cats = useMemo(() => [...new Set([...WORK_CATS, ...app.data.work.map((x) => x.category).filter(Boolean)])], []);
   return (
     <FormModal
@@ -369,9 +428,10 @@ function WorkModal({ work: w = null, onClose }) {
       extra={w && <Borrar what="este trabajo" onConfirm={async () => (await drop('work', w), onClose())} />}
       onSubmit={async () => {
         if (!txt(title)) return fail('¿Qué hiciste?');
+        const scheduledAt = notify ? notifyAt : null;
         try {
-          await persist('work', { title: txt(title), status, day: day || todayKey(), minutes: minutes || null, category: category || null, description: orNull(description), link: safeUrl(txt(link)), notify }, w);
-          toast.success(w ? 'Guardado' : 'Añadido al reporte');
+          await persist('work', { title: txt(title), status, day: day || todayKey(), minutes: minutes || null, category: category || null, description: orNull(description), link: safeUrl(txt(link)), notify, notify_at: scheduledAt }, w);
+          toast.success(w ? 'Guardado' : scheduledAt ? 'Programado para su turno' : 'Añadido al reporte');
           return true;
         } catch (err) {
           return fail('No se guardó', err);
@@ -385,7 +445,7 @@ function WorkModal({ work: w = null, onClose }) {
       <Chips label="Categoría" value={category} onChange={setCategory} allowEmpty options={cats.map((c) => [c, c])} />
       <Area label="Detalles (opcional)" value={description} onChange={setDescription} rows={2} />
       <Field label="Enlace (opcional)" value={link} onChange={setLink} type="url" inputMode="url" maxLength={2000} placeholder="https://…" />
-      <Notify value={notify} onChange={setNotify} description="Un solo aviso por día, que se va actualizando." />
+      <Notify value={notify} onChange={setNotify} description="Un solo aviso por día, que se va actualizando." schedule notifyAt={notifyAt} onNotifyAt={setNotifyAt} />
     </FormModal>
   );
 }
@@ -415,6 +475,7 @@ function ReportModal({ nexus = null, onClose }) {
   const [blockers, setBlockers] = useState(nexus?.meta?.blockers || prev?.blockers || '');
   const [notes, setNotes] = useState(nexus?.meta?.notes || prev?.notes || '');
   const [notify, setNotify] = useState(true);
+  const [notifyAt, setNotifyAt] = useState(null);
   const [pasting, setPasting] = useState(false);
   const [raw, setRaw] = useState('');
   const [, bump] = useState(0);
@@ -455,7 +516,8 @@ function ReportModal({ nexus = null, onClose }) {
         const hasNotes = Object.values(notesText).some(Boolean);
         if (!items.length && !hasNotes) return fail('Escribe al menos una línea.');
         try {
-          const saved = fresh.length ? await app.backend.saveMany('work', fresh.map((l) => ({ client_id: cid(), title: txt(l.title), status: l.status, minutes: l.minutes || null, day, notify, source: l.source || null }))) : [];
+          const scheduledAt = notify ? notifyAt : null;
+          const saved = fresh.length ? await app.backend.saveMany('work', fresh.map((l) => ({ client_id: cid(), title: txt(l.title), status: l.status, minutes: l.minutes || null, day, notify, notify_at: scheduledAt, source: l.source || null }))) : [];
           for (const w of saved) upsertLocal('work', w);
           if (hasNotes || meta) {
             const report = await app.backend.saveReport({ client_id: cid(), day, ...notesText, sent_at: meta?.sentAt || prev?.sent_at || new Date().toTimeString().slice(0, 5), source: meta ? 'nexus' : prev?.source || 'app' });
@@ -546,7 +608,7 @@ function ReportModal({ nexus = null, onClose }) {
           </Disclosure.Body>
         </Disclosure.Content>
       </Disclosure>
-      <Notify value={notify} onChange={setNotify} description="Un solo aviso con lo hecho ese día." />
+      <Notify value={notify} onChange={setNotify} description="Un solo aviso con lo hecho ese día." schedule notifyAt={notifyAt} onNotifyAt={setNotifyAt} />
     </FormModal>
   );
 }
@@ -1084,6 +1146,7 @@ function ResourceModal({ resource: r = null, onClose }) {
   const [category, setCategory] = useState(r?.category || '');
   const [description, setDescription] = useState(r?.description || '');
   const [notify, setNotify] = useState(!r);
+  const [notifyAt, setNotifyAt] = useState(r?.notify_at || null);
   const cats = useMemo(() => [...new Set(['Marca', 'Guías', 'Diseño', 'Fotos', 'Vídeos', 'Accesos', ...app.data.resources.map((x) => x.category).filter(Boolean)])], []);
   return (
     <FormModal
@@ -1091,7 +1154,8 @@ function ResourceModal({ resource: r = null, onClose }) {
       onClose={onClose}
       extra={r && <Borrar what={`«${r.title}»`} onConfirm={async () => (await drop('resources', r, r.storage_path ? [r.storage_path] : []), onClose())} />}
       onSubmit={async () => {
-        const row = { title: txt(title), kind, category: category || null, description: orNull(description), notify };
+        const scheduledAt = notify ? notifyAt : null;
+        const row = { title: txt(title), kind, category: category || null, description: orNull(description), notify, notify_at: scheduledAt };
         try {
           if (mode === 'link') {
             row.url = safeUrl(txt(url));
@@ -1151,7 +1215,7 @@ function ResourceModal({ resource: r = null, onClose }) {
       <Chips label="Tipo" value={kind} onChange={setKind} options={Object.entries(RESOURCE_KIND).map(([k, [l, , color]]) => [k, l, color])} />
       <Chips label="Categoría" value={category} onChange={setCategory} allowEmpty options={cats.map((x) => [x, x])} />
       <Field label="Descripción" value={description} onChange={setDescription} maxLength={2000} placeholder="Una línea que diga qué es" />
-      <Notify value={notify} onChange={setNotify} />
+      <Notify value={notify} onChange={setNotify} schedule notifyAt={notifyAt} onNotifyAt={setNotifyAt} />
     </FormModal>
   );
 }

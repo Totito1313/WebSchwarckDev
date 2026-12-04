@@ -9,7 +9,7 @@
 // (OVERLAYS en store.js): una conversación, Enviar, Buscar, Novedades, Valorar y, al
 // estudio, Para revisar y Hoy en todos.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightFromSquare, ArrowUpRightFromSquare, Bell, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Folder, Gear, House, ListTimeline, Magnifier, Moon, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
+import { ArrowRightFromSquare, Bell, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Comments, Folder, Gear, House, ListTimeline, Magnifier, Moon, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
 import { Alert, Avatar, Button, Chip, Description, Dropdown, FieldError, Form, Input, Label, TextField, Tooltip, useTheme } from '@heroui/react';
 import { Loader, ShimmerText } from '../pro/index.js';
 import { Empty } from '../kit/parts.jsx';
@@ -141,7 +141,8 @@ function Screen({ route, onSignOut }) {
 /** Lo que se abre encima (como hoja), según la ruta. */
 function Overlay({ route, onClose }) {
   const [section, a, b] = route;
-  if (section === 'hilo' && a && b) return <HiloHoja key={b} target={a} id={b} onClose={onClose} />;
+  if (section === 'chat') return <HiloHoja key={`portal:${app.client?.id}`} target="portal" id={app.client?.id} onClose={onClose} />;
+  if (section === 'hilo' && a && b) return <HiloHoja key={`${a}:${b}`} target={a} id={b} onClose={onClose} />;
   if (section === 'enviar') return <EnviarHoja key={a || 'nuevo'} taskId={a} onClose={onClose} />;
   if (section === 'buscar') return <BuscarHoja onClose={onClose} />;
   if (section === 'novedades') return <NovedadesHoja onClose={onClose} />;
@@ -263,6 +264,12 @@ function Shell({ onSignOut, demo }) {
             </Chip>
           )}
           <Tooltip delay={400}>
+            <Button isIconOnly size="sm" variant="ghost" className="rounded-full text-muted" aria-label="Chat directo" onPress={() => (location.hash = '#/chat')}>
+              <Comments className="size-[18px]" />
+            </Button>
+            <Tooltip.Content>Chat directo</Tooltip.Content>
+          </Tooltip>
+          <Tooltip delay={400}>
             <Button isIconOnly size="sm" variant="ghost" className="rounded-full text-muted" aria-label="Buscar" onPress={() => (location.hash = '#/buscar')}>
               <Magnifier className="size-[18px]" />
             </Button>
@@ -297,8 +304,7 @@ function Shell({ onSignOut, demo }) {
                 onAction={(k) => {
                   if (k === 'perfil') location.hash = '#/perfil';
                   if (k === 'theme') setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
-                  if (k === 'old') location.href = `/cliente/${location.search}`;
-                  if (k === 'negocio') window.open('/admin/negocio/#/portal/clientes', '_blank', 'noopener');
+                  if (k === 'negocio') window.open('/admin/negocio/#/portal/clientes', '_blank', 'noopener,noreferrer');
                   if (k === 'out') onSignOut();
                 }}
               >
@@ -322,10 +328,6 @@ function Shell({ onSignOut, demo }) {
                     </div>
                   </Dropdown.Item>
                 )}
-                <Dropdown.Item id="old" textValue="Versión de siempre">
-                  <ArrowUpRightFromSquare className="size-4 text-muted" />
-                  <Label>Versión de siempre</Label>
-                </Dropdown.Item>
                 <Dropdown.Item id="out" textValue="Salir" variant="danger">
                   <ArrowRightFromSquare className="size-4" />
                   <Label>Salir</Label>

@@ -184,7 +184,7 @@ async function share(month, { work, minutes, published, now, before, leads, won 
     published.length && `📣 ${published.length} publicaciones`,
     now?.reach && `👀 ${num(now.reach)} de alcance${before?.reach ? ` (${delta(now.reach, before.reach) >= 0 ? '+' : ''}${delta(now.reach, before.reach)}%)` : ''}`,
     (now?.leads || leads.length) && `🎯 ${now?.leads || leads.length} leads${won.length ? `, ${won.length} ganados` : ''}`,
-    `${location.origin}/cliente/#/informe/${month}`,
+    `${location.origin}/cliente-nuevo/#/informe/${month}`,
   ].filter(Boolean).join('\n');
   if (navigator.share) {
     try {

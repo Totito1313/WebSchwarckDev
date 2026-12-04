@@ -1182,7 +1182,7 @@ function upsertMember(m) {
 }
 
 function credentials(m, password) {
-  const url = `${location.origin}/cliente/`;
+  const url = `${location.origin}/cliente-nuevo/`;
   const text = `Hola${m.name ? ` ${m.name.split(' ')[0]}` : ''}: ya tienes tu app del proyecto ${app.client.name} con Schwarck.\n\n${url}\nCorreo: ${m.email}\nContraseña: ${password}\n\nÁbrela en el teléfono, toca «Instalar» y activa las notificaciones: ahí verás los avances, el calendario de contenido y lo que necesitamos de ti.`;
   sheet('Datos de acceso', el('div', { class: 'cl-form' },
     el('p', { class: 'cl-form-hint', text: 'La contraseña solo se ve ahora. Mándasela por WhatsApp o como prefieras; luego puede cambiarla desde su perfil.' }),

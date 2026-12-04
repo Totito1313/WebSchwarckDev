@@ -669,7 +669,7 @@ export function NewPortalDialog({ onClose }) {
 /* ── Accesos ────────────────────────────────────────────────────────────── */
 
 function CredentialsDialog({ u, password, portalName, onClose }) {
-  const url = `${location.origin}/cliente/`;
+  const url = `${location.origin}/cliente-nuevo/`;
   const text = `Hola${u.name ? ` ${u.name.split(' ')[0]}` : ''}: ya tienes tu acceso${portalName ? ` al proyecto ${portalName}` : ''} con Schwarck.\n\n${url}\nCorreo: ${u.email}\nContraseña: ${password}\n\nÁbrelo en el teléfono, toca «Instalar» y activa las notificaciones.`;
   return (
     <FormModal
@@ -918,7 +918,7 @@ function UserDialog({ u, data, session, onClose, reload, onCredentials }) {
           variant="secondary"
           onPress={async () => {
             try {
-              copy((await fn('link', { email: u.email, redirect_to: `${location.origin}/cliente/` })).link, 'Enlace copiado: entra sin contraseña una vez y caduca en una hora');
+              copy((await fn('link', { email: u.email, redirect_to: `${location.origin}/cliente-nuevo/` })).link, 'Enlace copiado: entra sin contraseña una vez y caduca en una hora');
             } catch (err) {
               toast.danger(err.message);
             }
@@ -1300,7 +1300,7 @@ function IdentityEditor({ p, clients }) {
           options={clients.map((x) => [x.id, x.archived ? `${x.name} (archivado)` : x.name])}
         />
         <span className="flex-1" />
-        <Button variant="secondary" onPress={() => window.open(`/cliente/?p=${p.id}`, '_blank', 'noopener')}>
+        <Button variant="secondary" onPress={() => window.open(`/cliente-nuevo/?p=${p.id}`, '_blank', 'noopener')}>
           <ArrowUpRightFromSquare />
           Abrir su app
         </Button>
@@ -1379,7 +1379,7 @@ function IdentityEditor({ p, clients }) {
             <div ref={screen} className="relative h-[620px] overflow-hidden rounded-[2rem] bg-white">
               <iframe
                 ref={frame}
-                src="/cliente/?demo&preview"
+                src="/cliente-nuevo/?demo&preview"
                 title="Vista previa de la app"
                 className="origin-top-left border-0"
                 style={{ width: PHONE, height: h, transform: `scale(${k})` }}
