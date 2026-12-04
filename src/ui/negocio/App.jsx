@@ -10,7 +10,10 @@ import {
   ArrowDownToSquare,
   ArrowRightFromSquare,
   ArrowUpRightFromSquare,
+  Bell,
+  BellSlash,
   ChevronDown,
+  CircleCheck,
   CircleExclamation,
   Clock,
   CloudCheck,
@@ -43,16 +46,17 @@ import {
   Tooltip,
   toast,
 } from '@heroui/react';
-import { bus, clockText, find } from '../../negocio-core.js';
+import { addDays, bus, clockText, find } from '../../negocio-core.js';
 import { elapsedMs, pauseTimer, resumeTimer, runningEntry, stopTimer, taskKey } from '../../negocio-work.js';
 import { startAutoSync } from '../../negocio-puente.js';
+import { getDndStatus, pauseUntilIso, readLocalDnd, writeLocalDnd } from '../../portal/dnd.js';
 import { Segment } from '../kit/Segment.jsx';
 import { Loader, ShimmerText } from '../pro/index.js';
 import { ThemeSwitch } from '../kit/ThemeSwitch.jsx';
 import { useInstall } from '../kit/install.js';
 import { Empty } from '../kit/parts.jsx';
 import { go, useCrm, useLifecycle, useRoute, useSaving, useSession } from './store.js';
-import { DOC_WORD, customerName, leadName } from './domain.js';
+import { DOC_WORD, customerName, docStatus, dueLeads, leadName, money, shortDate, todayISO, totals } from './domain.js';
 import { AREAS, CREATE, CREATE_HOME, SECTIONS, areaOf, lastSection, rememberSection, sectionOf } from './nav.js';
 import { Inicio } from './screens/Inicio.jsx';
 import { Cliente, Clientes, CustomerForm } from './screens/Clientes.jsx';
@@ -263,6 +267,145 @@ function AppRow() {
   );
 }
 
+/** Centro de alertas unificado de Negocio en la isla superior (firmas, vencimientos, leads, tareas + DND). */
+function AlertsPopover() {
+  const [state, v] = useCrm();
+  const [open, setOpen] = useState(false);
+  const [dnd, setDnd] = useState(() => readLocalDnd());
+  const dndStatus = getDndStatus(dnd);
+
+  const alerts = useMemo(() => {
+    const today = todayISO();
+    const soon = addDays(today, 3);
+    const cutoff14d = Date.now() - 14 * 86_400_000;
+    const cutoff48h = Date.now() - 48 * 3_600_000;
+    const baseCur = state.settings?.currency || 'USD';
+    const out = [];
+
+    for (const d of state.docs || []) {
+      if (d.type === 'receipt' || d.status === 'draft' || d.status === 'void') continue;
+      const pub = state.pub?.[d.id];
+      const st = docStatus(d);
+      const who = customerName(d);
+      const label = `${DOC_WORD[d.type] || 'Doc'} ${d.number || ''}`.trim();
+      const t = totals(d);
+      const amt = money(t.due > 0 ? t.due : t.total, d.currency || baseCur);
+
+      if (pub?.acceptedAt && Date.parse(pub.acceptedAt) >= cutoff14d) {
+        out.push({ id: `s-${d.id}`, group: 'urgent', title: `${pub.name || who} firmó ${label}`, sub: amt, href: `#/documentos/${d.id}`, tone: 'text-success', at: pub.acceptedAt });
+      } else if (pub?.declinedAt && Date.parse(pub.declinedAt) >= cutoff14d) {
+        out.push({ id: `x-${d.id}`, group: 'urgent', title: `${who} rechazó ${label}`, sub: pub.reason || amt, href: `#/documentos/${d.id}`, tone: 'text-danger', at: pub.declinedAt });
+      } else if (pub?.viewedAt && (st === 'viewed' || st === 'sent') && Date.parse(pub.viewedAt) >= cutoff48h) {
+        out.push({ id: `v-${d.id}`, group: 'recent', title: `Abrieron ${label}`, sub: `${who} · ${amt}`, href: `#/documentos/${d.id}`, tone: 'text-accent', at: pub.viewedAt });
+      }
+
+      if (d.type === 'invoice' && st === 'overdue') {
+        out.push({ id: `o-${d.id}`, group: 'urgent', title: `Vencida: ${label} · ${amt}`, sub: `${who}${d.dueDate ? ` · venció ${shortDate(d.dueDate)}` : ''}`, href: `#/documentos/${d.id}`, tone: 'text-danger', at: `${d.dueDate || today}T12:00:00Z` });
+      } else if (d.type === 'invoice' && (st === 'pending' || st === 'partial') && d.dueDate && d.dueDate >= today && d.dueDate <= soon) {
+        out.push({ id: `p-${d.id}`, group: 'today', title: `Por vencer: ${label} · ${amt}`, sub: `${who} · ${d.dueDate === today ? 'vence hoy' : `vence ${shortDate(d.dueDate)}`}`, href: `#/documentos/${d.id}`, tone: 'text-warning', at: `${d.dueDate}T12:00:00Z` });
+      }
+    }
+
+    for (const l of dueLeads()) {
+      const late = Boolean(l.nextAt && l.nextAt < today);
+      out.push({ id: `l-${l.id}`, group: late ? 'urgent' : 'today', title: `${late ? 'Lead atrasado' : 'Seguimiento hoy'}: ${leadName(l)}`, sub: l.nextNote || l.interest || 'Contactar', href: `#/leads/${l.id}`, tone: late ? 'text-danger' : 'text-warning', at: `${l.nextAt || today}T10:00:00Z` });
+    }
+
+    for (const tk of state.tasks || []) {
+      if (tk.status === 'done' || !tk.dueDate || tk.dueDate > today) continue;
+      const late = tk.dueDate < today;
+      out.push({ id: `t-${tk.id}`, group: late ? 'urgent' : 'today', title: `${taskKey(tk)} ${tk.title || 'Tarea'}`, sub: late ? `Venció ${shortDate(tk.dueDate)}` : 'Vence hoy', href: `#/tareas/${encodeURIComponent(tk.id)}`, tone: late ? 'text-danger' : 'text-accent', at: `${tk.dueDate}T11:00:00Z` });
+    }
+
+    return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  }, [v, state]);
+
+  const urgent = alerts.filter((a) => a.group === 'urgent');
+  const today = alerts.filter((a) => a.group === 'today');
+  const recent = alerts.filter((a) => a.group === 'recent');
+  const badge = urgent.length + today.length;
+
+  const toggleDnd = () => {
+    const next = dndStatus.active
+      ? { ...dnd, pausedUntil: null, ...(dndStatus.reason !== 'paused' ? { enabled: false } : {}) }
+      : { ...dnd, pausedUntil: pauseUntilIso('1h', dnd.end) };
+    writeLocalDnd(next);
+    setDnd(next);
+    toast.success(dndStatus.active ? 'Avisos reanudados' : 'Modo No molestar activado por 1 hora');
+  };
+
+  return (
+    <Popover isOpen={open} onOpenChange={setOpen}>
+      <Button isIconOnly size="sm" variant="ghost" aria-label={badge ? `${badge} alertas` : 'Centro de alertas'} className={`relative ${dndStatus.active ? 'text-warning' : ''}`}>
+        {dndStatus.active ? <BellSlash /> : <Bell />}
+        {badge > 0 && (
+          <span className={`absolute end-0.5 top-0.5 flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-4 ${dndStatus.active ? 'bg-warning text-warning-foreground' : 'bg-danger text-danger-foreground'}`}>
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
+      </Button>
+      <Popover.Content placement="bottom end" className="w-80 sm:w-96">
+        <Popover.Dialog className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold">Centro de alertas</p>
+              <p className="text-xs text-muted">{dndStatus.active ? dndStatus.summary : badge ? `${badge} pendientes (${urgent.length} urg.)` : 'Todo al día en Negocio'}</p>
+            </div>
+            <Button size="sm" variant="secondary" onPress={toggleDnd}>
+              {dndStatus.active ? 'Reanudar' : 'Pausar 1 h'}
+            </Button>
+          </div>
+          <ScrollShadow className="max-h-80" hideScrollBar size={16}>
+            {alerts.length ? (
+              <div className="flex flex-col gap-3">
+                {[
+                  ['Urgente', 'bg-danger', urgent],
+                  ['Hoy y próximo', 'bg-warning', today],
+                  ['Reciente', 'bg-muted', recent],
+                ]
+                  .filter(([, , list]) => list.length > 0)
+                  .map(([title, dot, list]) => (
+                    <div key={title} className="flex flex-col gap-1">
+                      <p className="flex items-center gap-1.5 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted">
+                        <span className={`size-1.5 rounded-full ${dot}`} aria-hidden />
+                        {title} · {list.length}
+                      </p>
+                      {list.slice(0, 12).map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            go(a.href);
+                          }}
+                          className="flex flex-col rounded-xl px-2.5 py-1.5 text-start transition-colors hover:bg-default"
+                        >
+                          <span className={`truncate text-xs font-semibold ${a.tone}`}>{a.title}</span>
+                          {a.sub && <span className="truncate text-[11px] text-muted">{a.sub}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-1.5 py-6 text-center">
+                <CircleCheck className="size-6 text-success" />
+                <p className="text-sm font-medium">Sin alertas urgentes</p>
+                <p className="text-xs text-muted">Facturas, firmas, leads y tareas están al día.</p>
+              </div>
+            )}
+          </ScrollShadow>
+          <Separator />
+          <a href="/cliente-nuevo/#/revisar" target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-xl px-2 py-1 text-xs font-medium text-accent hover:bg-default">
+            <span>Abrir bandeja de Portales y modo Turno</span>
+            <ArrowUpRightFromSquare className="size-3.5" />
+          </a>
+        </Popover.Dialog>
+      </Popover.Content>
+    </Popover>
+  );
+}
+
 function Account({ onLogout }) {
   return (
     <Popover>
@@ -379,6 +522,7 @@ function Island({ area, section, onSearch, onCreate, onLogout }) {
           </Button>
           <Tooltip.Content>Buscar · Ctrl K</Tooltip.Content>
         </Tooltip>
+        <AlertsPopover />
         <TimerPill />
         <SaveStatus />
         <CreateButton area={area} section={section} onCreate={onCreate} />

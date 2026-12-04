@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightFromSquare,
   Bell,
+  BellSlash,
   Briefcase,
   Calendar,
   Camera,
@@ -22,6 +23,7 @@ import {
   ListCheck,
   MapPin,
   Megaphone,
+  Moon,
   Palette,
   Person,
   Persons,
@@ -37,6 +39,7 @@ import { isIOS, useInstall } from '../../kit/install.js';
 import { safeUrl } from '../../../portal/kit.js';
 import { safeName } from '../../../portal/data.js';
 import { app, can, currentProject, has, isOwner, nextMeeting, pendingDocs, signPaths, urlOf } from '../../../portal/state.js';
+import { DND_PRESETS, currentPortalDnd, getDndStatus, normalizeDnd, pauseUntilIso, writeLocalDnd } from '../../../portal/dnd.js';
 import { ROLES } from '../../../portal/brand.js';
 import { openPortal, refresh, usePortal } from '../store.js';
 import { FormModal } from '../../negocio/fields.jsx';
@@ -130,6 +133,170 @@ function usePush() {
     return r.ok;
   };
   return [state, turnOn];
+}
+
+/** Guarda cambios del modo «No molestar / Turno» sincronizados con Supabase (y espejo local). */
+export async function savePortalDnd(patch) {
+  const cur = currentPortalDnd(app);
+  const next = normalizeDnd({ ...cur, ...patch });
+  writeLocalDnd(next);
+  if (app.studio) {
+    const updatedUser = await app.backend.updateUserDnd(next);
+    if (updatedUser) app.user = { ...app.user, user_metadata: { ...(app.user?.user_metadata || {}), dnd: next } };
+  } else if (app.client?.id) {
+    const prefs = { ...(app.member?.prefs || {}), dnd: next };
+    const saved = await app.backend.updateSelf(app.client.id, { prefs });
+    app.member = { ...app.member, ...saved, prefs };
+  }
+  refresh();
+  return next;
+}
+
+/** Banda compacta del estado «No molestar / Turno» para Novedades y Para revisar. */
+export function DndBanner({ onOpenSettings }) {
+  usePortal();
+  const [busy, setBusy] = useState(false);
+  const dnd = currentPortalDnd(app);
+  const status = getDndStatus(dnd);
+  const togglePause = async () => {
+    setBusy(true);
+    try {
+      if (status.active) {
+        await savePortalDnd({ pausedUntil: null, ...(status.reason !== 'paused' ? { enabled: false } : {}) });
+        toast.success('Avisos reanudados');
+      } else {
+        await savePortalDnd({ pausedUntil: pauseUntilIso('1h', dnd.end) });
+        toast.success('Avisos silenciados por 1 hora');
+      }
+    } catch (err) {
+      toast.danger('No se guardó', { description: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`flex flex-wrap items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 ${status.active ? 'border-warning/35 bg-warning/10' : 'border-border bg-surface-secondary'}`}>
+      <span className={`flex size-8 shrink-0 items-center justify-center rounded-xl ${status.active ? 'bg-warning/15 text-warning' : 'bg-accent/15 text-accent'}`}>
+        {status.active ? <BellSlash className="size-4" /> : <Moon className="size-4" />}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-xs font-semibold">{status.active ? 'No molestar activo' : 'Modo Turno / No molestar'}</span>
+        <span className="truncate text-[11px] text-muted">{status.summary}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button size="sm" variant="secondary" isPending={busy} onPress={togglePause}>
+          {status.active ? 'Reanudar' : 'Pausar 1 h'}
+        </Button>
+        <Button size="sm" variant="ghost" onPress={onOpenSettings}>
+          Turno
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Sección de horario silencioso dentro de Perfil › Notificaciones. */
+function DndSettingsBlock() {
+  const [busy, setBusy] = useState(false);
+  const dnd = currentPortalDnd(app);
+  const status = getDndStatus(dnd);
+  const isPaused = status.reason === 'paused';
+
+  const apply = async (patch, msg) => {
+    setBusy(true);
+    try {
+      await savePortalDnd(patch);
+      if (msg) toast.success(msg);
+    } catch (err) {
+      toast.danger('No se guardó', { description: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 px-4 py-3.5">
+      <div className="flex items-center gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl" style={{ background: `color-mix(in oklab, ${status.active ? 'var(--warning)' : 'var(--sw-purple)'} 14%, transparent)`, color: status.active ? 'var(--warning)' : 'var(--sw-purple)' }}>
+          {status.active ? <BellSlash className="size-4" /> : <Moon className="size-4" />}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-medium">No molestar / Turno</span>
+          <span className="truncate text-xs text-muted">{status.summary}</span>
+        </div>
+        <Switch aria-label="Horario silencioso automático" isDisabled={busy} isSelected={dnd.enabled} onChange={(on) => apply({ enabled: on, ...(on ? {} : { pausedUntil: null }) }, on ? 'Horario silencioso activado' : 'Horario silencioso desactivado')}>
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+          </Switch.Content>
+        </Switch>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {isPaused && (
+          <Button size="sm" variant="primary" isDisabled={busy} onPress={() => apply({ pausedUntil: null }, 'Avisos reanudados')}>
+            Reanudar ahora
+          </Button>
+        )}
+        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => apply({ pausedUntil: pauseUntilIso('1h', dnd.end) }, 'Silenciado por 1 hora')}>
+          Silenciar 1 h
+        </Button>
+        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => apply({ pausedUntil: pauseUntilIso('2h', dnd.end) }, 'Silenciado por 2 horas')}>
+          2 h
+        </Button>
+        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => apply({ pausedUntil: pauseUntilIso('tomorrow', dnd.end) }, `Silenciado hasta mañana ${dnd.end}`)}>
+          Hasta mañana {dnd.end}
+        </Button>
+      </div>
+
+      {dnd.enabled && (
+        <div className="flex flex-col gap-3 rounded-2xl bg-surface-secondary p-3">
+          <div className="flex flex-wrap gap-1.5">
+            {DND_PRESETS.map((p) => {
+              const active = dnd.start === p.patch.start && dnd.end === p.patch.end && dnd.weekends === Boolean(p.patch.weekends);
+              return (
+                <Button key={p.id} size="sm" variant={active ? 'primary' : 'tertiary'} isDisabled={busy} onPress={() => apply(p.patch, `Turno: ${p.label}`)}>
+                  {p.label}
+                </Button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-medium text-muted">Silenciar desde</span>
+              <input type="time" value={dnd.start} disabled={busy} onChange={(e) => e.target.value && apply({ start: e.target.value })} className="rounded-xl border border-border bg-surface px-3 py-1.5 text-sm font-medium outline-none focus:ring-2 focus:ring-focus" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="font-medium text-muted">Volver a avisar</span>
+              <input type="time" value={dnd.end} disabled={busy} onChange={(e) => e.target.value && apply({ end: e.target.value })} className="rounded-xl border border-border bg-surface px-3 py-1.5 text-sm font-medium outline-none focus:ring-2 focus:ring-focus" />
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-foreground">Silenciar fines de semana (sáb y dom)</span>
+            <Switch aria-label="Silenciar fines de semana" isDisabled={busy} isSelected={dnd.weekends} onChange={(on) => apply({ weekends: on })}>
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-foreground">Dejar pasar avisos urgentes (firmas, vencimientos)</span>
+            <Switch aria-label="Dejar pasar avisos urgentes" isDisabled={busy} isSelected={dnd.allowUrgent} onChange={(on) => apply({ allowUrgent: on })}>
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
+            </Switch>
+          </div>
+          <p className="text-[11px] text-muted">Zona horaria: {dnd.tz} · Sincronizado con la app móvil.</p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** En Inicio y en Novedades: invita a activar los avisos (con «Más tarde» por tres días). */
@@ -437,6 +604,7 @@ export function Perfil({ onSignOut }) {
             </Button>
           )}
         </Row>
+        <DndSettingsBlock />
         {!app.studio &&
           PREF_CATS.map(([k, label, Icon, tone]) => (
             <Row key={k} icon={Icon} tone={tone} title={label}>

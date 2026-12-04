@@ -34,6 +34,7 @@ import { leadName, stageOf } from "@/lib/negocio-leads";
 import { campaignStatusOf, postStatusOf, postTitle } from "@/lib/negocio-marketing";
 import { useNegocio } from "@/lib/negocio-store";
 import { activeRatingMonth } from "@/lib/portal-perms";
+import { pauseUntilIso } from "@/lib/notifications";
 import { hapticTap, usePortal } from "@/lib/portal-store";
 
 const RECENT_KEY = "schwarck:mobile:cmdk-recent:v1";
@@ -68,7 +69,20 @@ export function CommandPalette(): JSX.Element {
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
   const portal = usePortal();
-  const { data, studio, can, openOverlay, closeOverlay, setThemePref, portals, mode, enterDemo } = portal;
+  const {
+    data,
+    studio,
+    can,
+    dnd,
+    dndStatus,
+    openOverlay,
+    closeOverlay,
+    setThemePref,
+    updateDnd,
+    portals,
+    mode,
+    enterDemo,
+  } = portal;
   const ng = useNegocio();
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
@@ -111,6 +125,7 @@ export function CommandPalette(): JSX.Element {
     const add = (c: Omit<Command, "remember"> & { remember?: boolean }) => list.push({ remember: true, ...c });
 
     // ── Acciones del portal ──
+    add({ id: "notificaciones", group: "Acciones", title: "Centro de notificaciones", subtitle: dndStatus.active ? dndStatus.summary : "Bandeja unificada por urgencia", icon: dndStatus.active ? "bell-slash" : "bell", color: dndStatus.active ? "#ff9800" : "#ff3b30", keywords: "avisos bandeja alertas revisar novedades urgentes firmas", run: () => openOverlay({ type: "notificaciones" }) });
     add({ id: "chat", group: "Acciones", title: "Abrir chat", subtitle: studio ? `Con ${data?.client.name || "el cliente"}` : "Con el equipo de Schwarck", icon: "comments", color: accent, keywords: "mensaje conversacion hablar", run: () => openOverlay({ type: "chat" }) });
     add({ id: "buscar", group: "Acciones", title: "Buscar en el portal", icon: "magnifier", keywords: "encontrar", run: () => openOverlay({ type: "buscar" }) });
     if (studio) {
@@ -210,6 +225,8 @@ export function CommandPalette(): JSX.Element {
     }
 
     // ── Preferencias ──
+    add({ id: "dnd-toggle", group: "Preferencias", title: dndStatus.active ? "Reanudar notificaciones" : "Pausar notificaciones 1 hora", subtitle: dndStatus.summary, icon: dndStatus.active ? "bell" : "bell-slash", color: "#ff9800", keywords: "no molestar silencio turno dnd pausar", remember: false, run: () => { void updateDnd(dndStatus.active ? { pausedUntil: null, ...(dndStatus.reason !== "paused" ? { enabled: false } : {}) } : { pausedUntil: pauseUntilIso("1h", dnd.end) }); closeOverlay(); } });
+    add({ id: "dnd-config", group: "Preferencias", title: "Configurar modo No molestar / Turno", subtitle: dndStatus.summary, icon: "moon", keywords: "horario silencioso turno noches fines de semana dnd", run: () => openOverlay({ type: "notificaciones", openDnd: true }) });
     add({ id: "tema", group: "Preferencias", title: theme === "dark" ? "Usar tema claro" : "Usar tema oscuro", icon: theme === "dark" ? "sun" : "moon", keywords: "apariencia modo noche", run: () => { void setThemePref(theme === "dark" ? "light" : "dark"); closeOverlay(); } });
     add({ id: "personalizar", group: "Preferencias", title: "Personalizar Inicio", icon: "sliders-vertical", keywords: "widgets bloques", run: () => openOverlay({ type: "personalizar-inicio" }) });
     if (mode !== "live") {

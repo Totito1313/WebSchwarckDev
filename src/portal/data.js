@@ -73,6 +73,10 @@ function liveBackend(sb) {
     async updatePassword(password) {
       must(await sb.auth.updateUser({ password }));
     },
+    async updateUserDnd(dnd) {
+      const data = must(await sb.auth.updateUser({ data: { dnd } }));
+      return data?.user || null;
+    },
 
     /** Los portales de quien entra. Al estudio, todos, con lo que tiene pendiente cada uno. */
     async portals(user) {
@@ -590,6 +594,10 @@ function demoBackend(studio) {
       const m = members.find((x) => x.client_id === cid && x.user_id === 'demo-user');
       if (m) Object.assign(m, patch);
       return clone(m || patch);
+    },
+    async updateUserDnd(dnd) {
+      await wait(120);
+      return { id: 'demo-user', user_metadata: { dnd } };
     },
     async updateMember(cid, uid, patch) {
       await wait();

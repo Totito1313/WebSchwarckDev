@@ -8,6 +8,7 @@ import { Image, Pressable, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
+import { NotificationCenterHoja } from "@/components/NotificationCenterHoja";
 import { formatFileSize, pickPortalMedia } from "@/lib/portal-media";
 import type { PickedPortalFile } from "@/lib/portal-media";
 import { openSafeHttpUrl } from "@/lib/safe-url";
@@ -4514,6 +4515,14 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
   if (overlay.type === "comando") return <CommandPalette />;
   if (overlay.type === "novedades") return <NovedadesHoja />;
   if (overlay.type === "revisar") return <RevisarHoja />;
+  if (overlay.type === "notificaciones") {
+    return (
+      <NotificationCenterHoja
+        initialFilter={overlay.filter}
+        initialOpenDnd={overlay.openDnd}
+      />
+    );
+  }
   if (overlay.type === "chat") {
     return <ChatHoja initialTarget={overlay.target} initialTargetId={overlay.targetId} />;
   }

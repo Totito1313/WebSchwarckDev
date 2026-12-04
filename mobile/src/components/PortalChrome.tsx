@@ -37,6 +37,8 @@ import {
   runningEntry,
   taskKey,
 } from "@/lib/negocio-calc";
+import { dueLeads } from "@/lib/negocio-leads";
+import { todayIso } from "@/lib/format";
 import { totalUnread, useChatRead } from "@/lib/chat-read";
 import { useNegocio, useNegocioSync, useTicker } from "@/lib/negocio-store";
 import { groupOf, groupPortals } from "@/lib/portal-groups";
@@ -113,11 +115,14 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
     data,
     studio,
     mode,
-    unreadCount,
+    totalPortalAlerts,
+    dnd,
+    dndStatus,
     userName,
     can,
     openOverlay,
     setThemePref,
+    updateDnd,
     enterDemo,
     refresh,
     signOut,
@@ -128,13 +133,25 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
   const muted = useThemeColor("muted");
   const accent = useThemeColor("accent");
   const danger = useThemeColor("danger");
+  const warning = useThemeColor("warning");
   const ng = useNegocio();
   const ngSync = useNegocioSync();
   const ngRunning = runningEntry(ng.data);
   const ngSummary = useMemo(
-    () => (ng.data && !ngRunning ? businessSummary(ng.data, "month") : null),
-    [ng.data, ngRunning]
+    () => (ng.data ? businessSummary(ng.data, "month") : null),
+    [ng.data]
   );
+  const ngAlertCount = useMemo(() => {
+    if (!studio || !ng.data) return 0;
+    const today = todayIso();
+    const overdueInv = ngSummary?.overdueCount ?? 0;
+    const leads = dueLeads(ng.data, today).length;
+    const overdueTasks = ng.data.tasks.filter(
+      (t) => t.status !== "done" && Boolean(t.dueDate) && t.dueDate! <= today,
+    ).length;
+    return overdueInv + leads + overdueTasks;
+  }, [studio, ng.data, ngSummary?.overdueCount]);
+  const unifiedAlerts = totalPortalAlerts + ngAlertCount;
   const ngBase = ng.data?.settings.currency || "USD";
   const ngDescription = ngRunning
     ? "Cronometrando · " + clockText(elapsedMs(ngRunning))
@@ -291,18 +308,27 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
             </ScalePressable>
 
             <ScalePressable
-              onPress={() => openAfterClose({ type: studio ? "revisar" : "novedades" })}
+              onPress={() => openAfterClose({ type: "notificaciones" })}
               scaleTo={0.96}
               className="relative flex-1 items-center gap-1.5 rounded-[18px] border border-border bg-surface-secondary py-3"
             >
-              <PortalIcon name="bell" size={18} color={unreadCount > 0 ? danger : fg} />
+              <PortalIcon
+                name={dndStatus.active ? "bell-slash" : "bell"}
+                size={18}
+                color={dndStatus.active ? warning : unifiedAlerts > 0 ? danger : fg}
+              />
               <Text className="text-[11px] font-semibold text-foreground" numberOfLines={1}>
-                {studio ? "Revisar" : "Avisos"}
+                {studio ? "Bandeja" : "Avisos"}
               </Text>
-              {unreadCount > 0 ? (
-                <View className="absolute right-2 top-2 min-w-[16px] items-center justify-center rounded-full bg-danger px-1 py-0.5">
+              {unifiedAlerts > 0 ? (
+                <View
+                  style={dndStatus.active ? { backgroundColor: warning } : undefined}
+                  className={`absolute right-2 top-2 min-w-[16px] items-center justify-center rounded-full px-1 py-0.5 ${
+                    dndStatus.active ? "" : "bg-danger"
+                  }`}
+                >
                   <Text className="text-[9px] font-bold leading-[11px] text-white">
-                    {unreadCount > 9 ? "9+" : unreadCount}
+                    {unifiedAlerts > 99 ? "99+" : unifiedAlerts}
                   </Text>
                 </View>
               ) : null}
@@ -524,6 +550,42 @@ function DockPanelContent({ dismiss }: { dismiss: (after?: () => void) => void }
                     onSelectedChange={(next) => void setThemePref(next ? "dark" : "light")}
                     icons={{ on: "moon", off: "sun", offColor: "#f59e0b" }}
                     accessibilityLabel="Tema oscuro"
+                  />
+                </ListGroup.ItemSuffix>
+              </ListGroup.Item>
+
+              <Separator className="mx-3.5" />
+
+              <ListGroup.Item
+                onPress={() => openAfterClose({ type: "notificaciones", openDnd: true })}
+              >
+                <ListGroup.ItemPrefix>
+                  <PortalIcon
+                    name={dndStatus.active ? "bell-slash" : "bell"}
+                    size={17}
+                    color={dndStatus.active ? warning : fg}
+                  />
+                </ListGroup.ItemPrefix>
+                <ListGroup.ItemContent>
+                  <ListGroup.ItemTitle className="text-[13.5px]">
+                    No molestar / Turno
+                  </ListGroup.ItemTitle>
+                  <ListGroup.ItemDescription className="text-[11.5px]" numberOfLines={1}>
+                    {dndStatus.summary}
+                  </ListGroup.ItemDescription>
+                </ListGroup.ItemContent>
+                <ListGroup.ItemSuffix>
+                  <PortalSwitch
+                    isSelected={dndStatus.active || dnd.enabled}
+                    onSelectedChange={(next) =>
+                      void updateDnd(
+                        next
+                          ? { enabled: true }
+                          : { enabled: false, pausedUntil: null },
+                      )
+                    }
+                    icons={{ on: "bell-slash", off: "bell", onColor: warning }}
+                    accessibilityLabel="Modo No molestar"
                   />
                 </ListGroup.ItemSuffix>
               </ListGroup.Item>
@@ -932,10 +994,11 @@ export function ProjectDock(): JSX.Element {
   const pathname = usePathname();
   const { height: winH } = useWindowDimensions();
   const { theme } = useUniwind();
-  const { activeEntry, portals, data, studio, unreadCount, can, openOverlay } = usePortal();
+  const { activeEntry, portals, data, studio, totalPortalAlerts, dndStatus, can, openOverlay } = usePortal();
   const accentFg = useThemeColor("accent-foreground");
   const muted = useThemeColor("muted");
   const fg = useThemeColor("foreground");
+  const warning = useThemeColor("warning");
   const customerName = useCustomerName();
 
   const dockChatRead = useChatRead(data?.client.id);
@@ -1166,11 +1229,23 @@ export function ProjectDock(): JSX.Element {
               ))}
             <View>
               <PortalLogo client={activeEntry?.client} size={36} />
-              {unreadCount > 0 ? (
-                <View className="absolute -right-0.5 -top-0.5 min-w-[15px] items-center justify-center rounded-full border border-background bg-danger px-1">
+              {totalPortalAlerts > 0 ? (
+                <View
+                  style={dndStatus.active ? { backgroundColor: warning } : undefined}
+                  className={`absolute -right-0.5 -top-0.5 min-w-[15px] items-center justify-center rounded-full border border-background px-1 ${
+                    dndStatus.active ? "" : "bg-danger"
+                  }`}
+                >
                   <Text className="text-[8.5px] font-bold leading-[12px] text-white">
-                    {unreadCount > 9 ? "9+" : unreadCount}
+                    {totalPortalAlerts > 9 ? "9+" : totalPortalAlerts}
                   </Text>
+                </View>
+              ) : dndStatus.active ? (
+                <View
+                  style={{ backgroundColor: warning }}
+                  className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 items-center justify-center rounded-full border border-background"
+                >
+                  <PortalIcon name="moon" size={8} color="#fff" />
                 </View>
               ) : null}
             </View>

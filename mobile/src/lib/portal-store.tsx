@@ -25,6 +25,14 @@ import type { ImportedContentRow } from "./importers";
 import { clearPortalMediaCache, uploadPortalFile } from "./portal-media";
 import type { PickedPortalFile } from "./portal-media";
 import {
+  DEFAULT_DND,
+  DND_STORAGE_KEY,
+  NOTIF_DISMISSED_KEY,
+  getDndStatus,
+  normalizeDnd,
+} from "./notifications";
+import type { DndPrefs, DndStatus } from "./notifications";
+import {
   isSectionVisible,
   isVisibleContent,
   isVisibleWork,
@@ -142,6 +150,10 @@ interface PortalContextValue {
   biometricEnabled: boolean;
   locked: boolean;
   unreadCount: number;
+  totalPortalAlerts: number;
+  dnd: DndPrefs;
+  dndStatus: DndStatus;
+  mutedCategories: string[];
   homeWidgets: string[];
   homeShortcuts: string[];
   dockShowLabels: boolean;
@@ -149,12 +161,14 @@ interface PortalContextValue {
   setHomeShortcuts: (next: string[]) => Promise<void>;
   setDockShowLabels: (show: boolean) => Promise<void>;
   resetHomeConfig: () => Promise<void>;
+  updateDnd: (patch: Partial<DndPrefs>) => Promise<void>;
+  toggleMutedCategory: (category: string) => Promise<void>;
   openOverlay: (next: ActiveOverlay) => void;
   closeOverlay: () => void;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   enterDemo: (asStudio?: boolean) => void;
-  selectPortal: (clientId: string) => Promise<void>;
+  selectPortal: (clientId: string, nextOverlay?: ActiveOverlay) => Promise<void>;
   refresh: () => Promise<void>;
   setThemePref: (pref: ThemePref) => Promise<void>;
   setBiometricEnabled: (enabled: boolean) => Promise<boolean>;
@@ -491,6 +505,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const [studioWidgets, setStudioWidgets] = useState<string[]>(DEFAULT_STUDIO_WIDGETS);
   const [homeShortcuts, setHomeShortcutsState] = useState<string[]>(DEFAULT_SHORTCUTS);
   const [dockShowLabels, setDockShowLabelsState] = useState<boolean>(true);
+  const [dnd, setDndState] = useState<DndPrefs>(DEFAULT_DND);
+  const [dndTick, setDndTick] = useState(0);
+  const dndRef = useRef<DndPrefs>(DEFAULT_DND);
 
   const demoStoreRef = useRef<Record<string, PortalDataset>>({});
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -508,7 +525,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     biometricEnabledRef.current = biometricEnabled;
     lockedRef.current = locked;
     authActiveRef.current = mode !== "live" || Boolean(user);
-  }, [data, biometricEnabled, locked, mode, user]);
+    dndRef.current = dnd;
+  }, [data, biometricEnabled, locked, mode, user, dnd]);
+
+  useEffect(() => {
+    if (!dnd.enabled && !dnd.pausedUntil) return;
+    const id = setInterval(() => setDndTick((t) => t + 1), 60_000);
+    return () => clearInterval(id);
+  }, [dnd.enabled, dnd.pausedUntil]);
 
   const scheduleCacheWrite = useCallback((clientId: string, next: PortalDataset) => {
     pendingCacheRef.current = { clientId, dataset: next };
@@ -622,6 +646,30 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     const pendingTasks = data.tasks.filter((t) => t.status === "pending").length;
     return recentPosts + reviewPieces + pendingTasks;
   }, [data, studio, activeEntry]);
+
+  const totalPortalAlerts = useMemo(() => {
+    if (!studio) return unreadCount;
+    let sum = 0;
+    for (const p of portals) {
+      if (p.client.archived) continue;
+      if (p.client.id === activeEntry?.client.id) {
+        sum += Math.max(p.alerts || 0, unreadCount);
+      } else {
+        sum += p.alerts || 0;
+      }
+    }
+    return sum || unreadCount;
+  }, [studio, portals, activeEntry?.client.id, unreadCount]);
+
+  const dndStatus = useMemo(() => {
+    void dndTick;
+    return getDndStatus(dnd);
+  }, [dnd, dndTick]);
+
+  const mutedCategories = useMemo(() => {
+    const raw = (activeEntry?.member.prefs as { mute?: unknown } | null | undefined)?.mute;
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+  }, [activeEntry?.member.prefs]);
 
   const openOverlay = useCallback((next: ActiveOverlay) => {
     void hapticTap();
@@ -781,14 +829,19 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           Uniwind.setTheme(savedTheme);
         }
 
-        const [savedClientW, savedStudioW, savedShortcuts, savedDockLabels] = await Promise.all([
+        const [savedClientW, savedStudioW, savedShortcuts, savedDockLabels, savedDnd] = await Promise.all([
           AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}client`).catch(() => null),
           AsyncStorage.getItem(`${HOME_LAYOUT_PREFIX}studio`).catch(() => null),
           AsyncStorage.getItem(HOME_SHORTCUTS_KEY).catch(() => null),
           AsyncStorage.getItem(DOCK_LABELS_KEY).catch(() => null),
+          AsyncStorage.getItem(DND_STORAGE_KEY).catch(() => null),
         ]);
         if (mounted) {
           try {
+            if (savedDnd) {
+              const parsed = normalizeDnd(JSON.parse(savedDnd));
+              setDndState(parsed);
+            }
             if (savedClientW) {
               const parsed = JSON.parse(savedClientW);
               if (Array.isArray(parsed) && parsed.length > 0) setClientWidgets(parsed);
@@ -848,6 +901,15 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
             const list = await fetchLivePortals(sessionUser);
             if (mounted) {
               setPortals(list);
+              const serverDnd =
+                sessionUser.app_metadata?.role === "admin"
+                  ? sessionUser.user_metadata?.dnd
+                  : (list[0]?.member.prefs as { dnd?: unknown } | null | undefined)?.dnd;
+              if (serverDnd && typeof serverDnd === "object") {
+                const normalized = normalizeDnd(serverDnd);
+                setDndState(normalized);
+                void AsyncStorage.setItem(DND_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
+              }
               const firstId = list[0]?.client.id ?? null;
               setActiveClientId(firstId);
               if (firstId) {
@@ -1066,6 +1128,15 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       setLocked(false);
       const list = await fetchLivePortals(signedUser);
       setPortals(list);
+      const serverDnd =
+        signedUser.app_metadata?.role === "admin"
+          ? signedUser.user_metadata?.dnd
+          : (list[0]?.member.prefs as { dnd?: unknown } | null | undefined)?.dnd;
+      if (serverDnd && typeof serverDnd === "object") {
+        const normalized = normalizeDnd(serverDnd);
+        setDndState(normalized);
+        void AsyncStorage.setItem(DND_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
+      }
       const firstId = list[0]?.client.id ?? null;
       setActiveClientId(firstId);
       if (firstId) {
@@ -1098,7 +1169,9 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           k.startsWith(CACHE_PREFIX) ||
           k.startsWith("schwarck_portal_") ||
           k.startsWith("schwarck:chat-read:") ||
-          k.startsWith("schwarck:negocio:"),
+          k.startsWith("schwarck:negocio:") ||
+          k === DND_STORAGE_KEY ||
+          k === NOTIF_DISMISSED_KEY,
       );
       if (sensitive.length) await AsyncStorage.multiRemove(sensitive);
     } catch {
@@ -1110,6 +1183,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     setUser(null);
     setPortals([]);
     setActiveClientId(null);
+    setDndState(DEFAULT_DND);
     dataRef.current = null;
     setData(null);
     setLocked(false);
@@ -1139,10 +1213,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   }, []);
 
   const selectPortal = useCallback(
-    async (clientId: string): Promise<void> => {
+    async (clientId: string, nextOverlay?: ActiveOverlay): Promise<void> => {
       void hapticTap();
       setActiveClientId(clientId);
-      setOverlay(null);
+      setOverlay(nextOverlay ?? null);
       if (mode !== "live") {
         const next = demoStoreRef.current[clientId] ?? null;
         dataRef.current = next;
@@ -1205,6 +1279,75 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     void AsyncStorage.setItem(DOCK_LABELS_KEY, show ? "1" : "0").catch(() => {});
   }, []);
 
+  const updateDnd = useCallback(
+    async (patch: Partial<DndPrefs>): Promise<void> => {
+      void hapticTap();
+      const next = normalizeDnd({ ...dndRef.current, ...patch });
+      dndRef.current = next;
+      setDndState(next);
+      setDndTick((t) => t + 1);
+      void AsyncStorage.setItem(DND_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+
+      setPortals((prev) =>
+        prev.map((p) => ({
+          ...p,
+          member: {
+            ...p.member,
+            prefs: { ...(p.member.prefs || {}), dnd: next },
+          },
+        })),
+      );
+
+      if (mode !== "live" || !user) return;
+      if (studio) {
+        const { error: err } = await supabase.auth.updateUser({ data: { dnd: next } });
+        if (err) throw new Error(friendlyError(err.message));
+        return;
+      }
+      // Cliente: sincroniza prefs.dnd en todos los portales donde participa.
+      await Promise.all(
+        portals.map((p) =>
+          supabase
+            .from("portal_members")
+            .update({ prefs: { ...(p.member.prefs || {}), dnd: next } })
+            .eq("client_id", p.client.id)
+            .eq("user_id", user.id),
+        ),
+      );
+    },
+    [mode, studio, user, portals],
+  );
+
+  const toggleMutedCategory = useCallback(
+    async (category: string): Promise<void> => {
+      if (!activeEntry || studio) return;
+      void hapticTap();
+      const prevPrefs = (activeEntry.member.prefs || {}) as Record<string, unknown>;
+      const curMute = Array.isArray(prevPrefs.mute)
+        ? prevPrefs.mute.filter((x): x is string => typeof x === "string")
+        : [];
+      const set = new Set(curMute);
+      if (set.has(category)) set.delete(category);
+      else set.add(category);
+      const nextPrefs = { ...prevPrefs, push: true, mute: [...set] };
+      setPortals((prev) =>
+        prev.map((p) =>
+          p.client.id === activeEntry.client.id
+            ? { ...p, member: { ...p.member, prefs: nextPrefs } }
+            : p,
+        ),
+      );
+      if (mode !== "live" || !user) return;
+      const { error: err } = await supabase
+        .from("portal_members")
+        .update({ prefs: nextPrefs })
+        .eq("client_id", activeEntry.client.id)
+        .eq("user_id", user.id);
+      if (err) throw new Error(friendlyError(err.message));
+    },
+    [activeEntry, studio, mode, user],
+  );
+
   const unlockWithBiometrics = useCallback(async (): Promise<boolean> => {
     if (Platform.OS === "web") {
       setLocked(false);
@@ -1222,6 +1365,15 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         needsHydrateAfterUnlockRef.current = false;
         const list = await fetchLivePortals(user).catch(() => []);
         setPortals(list);
+        const serverDnd =
+          user.app_metadata?.role === "admin"
+            ? user.user_metadata?.dnd
+            : (list[0]?.member.prefs as { dnd?: unknown } | null | undefined)?.dnd;
+        if (serverDnd && typeof serverDnd === "object") {
+          const normalized = normalizeDnd(serverDnd);
+          setDndState(normalized);
+          void AsyncStorage.setItem(DND_STORAGE_KEY, JSON.stringify(normalized)).catch(() => {});
+        }
         const firstId = list[0]?.client.id ?? null;
         setActiveClientId(firstId);
         if (firstId) {
@@ -3234,6 +3386,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       biometricEnabled,
       locked,
       unreadCount,
+      totalPortalAlerts,
+      dnd,
+      dndStatus,
+      mutedCategories,
       homeWidgets,
       homeShortcuts,
       dockShowLabels,
@@ -3241,6 +3397,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       setHomeShortcuts,
       setDockShowLabels,
       resetHomeConfig,
+      updateDnd,
+      toggleMutedCategory,
       openOverlay,
       closeOverlay,
       signIn,
@@ -3310,6 +3468,10 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       biometricEnabled,
       locked,
       unreadCount,
+      totalPortalAlerts,
+      dnd,
+      dndStatus,
+      mutedCategories,
       homeWidgets,
       homeShortcuts,
       dockShowLabels,
@@ -3317,6 +3479,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       setHomeShortcuts,
       setDockShowLabels,
       resetHomeConfig,
+      updateDnd,
+      toggleMutedCategory,
       openOverlay,
       closeOverlay,
       signIn,

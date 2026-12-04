@@ -31,6 +31,7 @@ import { CONTENT_STATUS, SENT_KIND, VERDICT, app, attention, currentProject, pen
 import { openPortal, refresh, usePortal } from '../store.js';
 import { Bubble, Hoja, PortalLogo, openFile } from '../ui.jsx';
 import { MeetingCard } from '../screens/Reuniones.jsx';
+import { DndBanner } from '../screens/Perfil.jsx';
 import { Stars } from '../screens/Valoracion.jsx';
 import { StatusDot, approveTask, cycleWork, edit, pasteNexus } from './Editores.jsx';
 
@@ -342,18 +343,63 @@ function Item({ it, close }) {
   return <Row icon="chat" color="var(--cf-primary)" title={`${r.author || 'El cliente'} comentó`} text={r.body} meta={`En «${targetTitle(r.target, r.target_id)}» · ${when}`} href={`#/hilo/${r.target}/${r.target_id}`} onGo={close} />;
 }
 
+const URGENT_KINDS = new Set(['changes', 'rejected', 'meeting']);
+const TODAY_KINDS = new Set(['submission', 'task', 'comment']);
+
 export function RevisarHoja({ onClose }) {
   const [, v] = usePortal();
+  const [scope, setScope] = useState('current');
+  const [allData, setAllData] = useState(null);
+  const [loadingAll, setLoadingAll] = useState(false);
+  const [openingId, setOpeningId] = useState('');
   const items = attention();
   const unseen = items.filter((x) => x.kind === 'submission').map((x) => x.row.id);
+
+  useEffect(() => {
+    if (scope !== 'all' || allData || loadingAll) return;
+    let alive = true;
+    setLoadingAll(true);
+    app.backend
+      .overview()
+      .then((res) => alive && setAllData(res))
+      .catch(() => {})
+      .finally(() => alive && setLoadingAll(false));
+    return () => {
+      alive = false;
+    };
+  }, [scope, allData, loadingAll]);
+
+  const urgentItems = items.filter((x) => URGENT_KINDS.has(x.kind));
+  const todayItems = items.filter((x) => TODAY_KINDS.has(x.kind));
+  const recentItems = items.filter((x) => !URGENT_KINDS.has(x.kind) && !TODAY_KINDS.has(x.kind));
+  const groups = [
+    ['Urgente', 'bg-danger', urgentItems],
+    ['Hoy y pendiente', 'bg-warning', todayItems],
+    ['Ideas y reciente', 'bg-muted', recentItems],
+  ].filter(([, , list]) => list.length > 0);
+
+  const openPortalRoute = async (client, route, close) => {
+    const p = app.portals.find((x) => x.client.id === client.id);
+    if (!p) return toast.danger('Ese portal no está en tu lista');
+    setOpeningId(client.id);
+    try {
+      if (p.client.id !== app.client.id) await openPortal(p);
+      close(route);
+    } catch (err) {
+      toast.danger('No se abrió', { description: err.message });
+    } finally {
+      setOpeningId('');
+    }
+  };
+
   return (
     <Hoja
-      eyebrow="Para revisar"
-      title={app.client.name}
-      subtitle={items.length ? plural(items.length, 'cosa', 'cosas') : 'Nada pendiente'}
+      eyebrow="Bandeja unificada"
+      title={scope === 'all' ? 'Todos los portales' : app.client.name}
+      subtitle={items.length ? `${plural(items.length, 'pendiente', 'pendientes')}${urgentItems.length ? ` · ${urgentItems.length} urg.` : ''}` : 'Nada pendiente aquí'}
       onClose={onClose}
       footer={
-        unseen.length > 1 && (
+        unseen.length > 1 && scope === 'current' && (
           <Button variant="secondary" onPress={() => markSeen(unseen).then(() => toast.success('Envíos marcados como vistos'), (err) => toast.danger(err.message))}>
             <Check />
             Marcar los {unseen.length} envíos como vistos
@@ -361,17 +407,88 @@ export function RevisarHoja({ onClose }) {
         )
       }
     >
-      {(close) =>
-        items.length ? (
-          <ul className="flex flex-col divide-y divide-border" data-v={v}>
-            {items.map((it) => (
-              <Item key={it.id} it={it} close={close} />
-            ))}
-          </ul>
-        ) : (
-          <Empty icon={CircleCheck} title="Todo revisado" text={`Nada pendiente de ${app.client.name}.`} />
-        )
-      }
+      {(close) => (
+        <div className="flex flex-col gap-3.5" data-v={v}>
+          <DndBanner onOpenSettings={() => close('#/perfil')} />
+
+          {app.portals.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant={scope === 'current' ? 'primary' : 'secondary'} onPress={() => setScope('current')}>
+                {app.client.name} ({items.length})
+              </Button>
+              <Button size="sm" variant={scope === 'all' ? 'primary' : 'secondary'} onPress={() => setScope('all')}>
+                Todos los portales ({app.portals.reduce((s, p) => s + (p.client.archived ? 0 : p.alerts || 0), 0)})
+              </Button>
+              <a href="/admin/negocio/" target="_blank" rel="noopener noreferrer" className="ms-auto text-xs font-medium text-accent hover:underline">
+                Alertas de Negocio ↗
+              </a>
+            </div>
+          )}
+
+          {scope === 'all' ? (
+            loadingAll && !allData ? (
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-20 rounded-2xl" />
+                <Skeleton className="h-20 rounded-2xl" />
+              </div>
+            ) : allData ? (
+              (() => {
+                const busyClients = allData.clients
+                  .map((client) => ({ client, groups: groupsOf(allData, client) }))
+                  .map((s) => ({ ...s, total: s.groups.reduce((n, g) => n + g[3].length, 0) }))
+                  .filter((s) => s.total > 0)
+                  .sort((a, b) => b.total - a.total);
+                return busyClients.length ? (
+                  <div className="flex flex-col gap-2.5">
+                    {busyClients.map(({ client, groups: cGroups, total }) => (
+                      <section key={client.id} className="flex flex-col gap-2 rounded-2xl bg-surface-secondary p-3">
+                        <button type="button" disabled={openingId === client.id} onClick={() => openPortalRoute(client, '#/', close)} className="flex items-center gap-2.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus">
+                          <PortalLogo client={client} />
+                          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{client.name}</span>
+                          <span className="flex min-w-6 items-center justify-center rounded-full bg-danger px-1.5 text-xs font-semibold leading-6 text-danger-foreground">{total}</span>
+                        </button>
+                        {cGroups.map(([label, , color, list]) => (
+                          <div key={label} className="flex flex-col gap-0.5 rounded-xl bg-surface p-2">
+                            <span className="flex items-center gap-1.5 px-1 text-[11px] font-semibold" style={{ color }}>
+                              <span className="size-1.5 rounded-full" style={{ background: color }} aria-hidden />
+                              {label}
+                            </span>
+                            {list.slice(0, 4).map(([id, text, route]) => (
+                              <button key={id} type="button" disabled={openingId === client.id} onClick={() => openPortalRoute(client, route, close)} className="truncate rounded-lg px-1.5 py-1 text-start text-xs hover:bg-surface-secondary">
+                                {text}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                      </section>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty icon={CircleCheck} title="Todo revisado" text="Nada pendiente en ningún portal." />
+                );
+              })()
+            ) : null
+          ) : groups.length ? (
+            <div className="flex flex-col gap-3">
+              {groups.map(([label, dotCls, list]) => (
+                <section key={label} className="flex flex-col gap-1">
+                  <p className="flex items-center gap-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    <span className={`size-2 rounded-full ${dotCls}`} aria-hidden />
+                    {label} · {list.length}
+                  </p>
+                  <ul className="flex flex-col divide-y divide-border">
+                    {list.map((it) => (
+                      <Item key={it.id} it={it} close={close} />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          ) : (
+            <Empty icon={CircleCheck} title="Todo revisado" text={`Nada pendiente de ${app.client.name}.`} />
+          )}
+        </div>
+      )}
     </Hoja>
   );
 }

@@ -186,20 +186,102 @@ function memberCan(m: Row, portal: Row, k: string) {
 }
 
 /**
- * A los teléfonos del cliente, salvo a quien silenció esa categoría en su perfil, a quien no
- * tiene ese permiso (por ejemplo, no ve el calendario) y a quien lo hizo (`except`).
+ * Comprueba si un usuario está en horario silencioso («No molestar / Turno»).
+ * Respeta `pausedUntil`, `weekends`, ventana diaria `start`–`end` en su zona horaria
+ * y `allowUrgent` para dejar pasar avisos críticos (firmas, rechazos, peticiones urgentes).
  */
-async function toClient(clientId: string, category: string, message: Message, perm?: string, except?: string | null) {
+function parseHm(value: unknown, fallback: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallback;
+  return h * 60 + min;
+}
+
+function isDndActive(dnd: unknown, urgent = false, now = new Date()): boolean {
+  if (!dnd || typeof dnd !== 'object') return false;
+  const cfg = dnd as Record<string, unknown>;
+  const allowUrgent = cfg.allowUrgent !== false;
+  if (urgent && allowUrgent) return false;
+
+  if (typeof cfg.pausedUntil === 'string' && cfg.pausedUntil) {
+    const until = Date.parse(cfg.pausedUntil);
+    if (Number.isFinite(until) && until > now.getTime()) return true;
+  }
+  if (cfg.enabled !== true) return false;
+
+  const tz = typeof cfg.tz === 'string' && cfg.tz.trim() ? cfg.tz.trim() : 'America/Caracas';
+  let weekday = '';
+  let minutes = 0;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    weekday = get('weekday').toLowerCase();
+    const h = Number(get('hour')) % 24;
+    const m = Number(get('minute'));
+    minutes = h * 60 + m;
+  } catch {
+    return false;
+  }
+
+  if (cfg.weekends === true && (weekday.startsWith('sat') || weekday.startsWith('sun'))) {
+    return true;
+  }
+  const start = parseHm(cfg.start, 20 * 60);
+  const end = parseHm(cfg.end, 9 * 60);
+  if (start === end) return false;
+  return start > end ? minutes >= start || minutes < end : minutes >= start && minutes < end;
+}
+
+/**
+ * A los teléfonos del cliente, salvo a quien silenció esa categoría en su perfil, a quien está
+ * en modo «No molestar / Turno», a quien no tiene ese permiso y a quien lo hizo (`except`).
+ */
+async function toClient(clientId: string, category: string, message: Message, perm?: string, except?: string | null, opts?: { urgent?: boolean }) {
   const [subs, members, [portal]] = await Promise.all([
     rest('portal_push', `?client_id=eq.${clientId}&is_admin=is.false&select=id,endpoint,p256dh,auth,user_id`),
     rest('portal_members', `?client_id=eq.${clientId}&select=user_id,role,prefs,hidden,perms`),
     rest('portal_clients', `?id=eq.${clientId}&select=hidden,perms,archived`),
   ]);
   if (!portal || portal.archived) return { sent: 0, failed: 0 };
-  const allowed = new Set(members.filter((m: Row) => m.prefs?.push !== false && !m.prefs?.mute?.includes(category) && (!perm || memberCan(m, portal, perm)) && m.user_id !== except).map((m: Row) => m.user_id));
+  const urgent = Boolean(opts?.urgent);
+  const allowed = new Set(
+    members
+      .filter(
+        (m: Row) =>
+          m.prefs?.push !== false &&
+          !m.prefs?.mute?.includes(category) &&
+          !isDndActive(m.prefs?.dnd, urgent) &&
+          (!perm || memberCan(m, portal, perm)) &&
+          m.user_id !== except,
+      )
+      .map((m: Row) => m.user_id),
+  );
   return deliver(subs.filter((s: Sub) => allowed.has(s.user_id ?? '')), message);
 }
-const toStudio = async (message: Message) => deliver(await rest('portal_push', '?is_admin=is.true&select=id,endpoint,p256dh,auth,user_id'), message);
+
+const toStudio = async (message: Message, opts?: { urgent?: boolean }) => {
+  const subs: Sub[] = await rest('portal_push', '?is_admin=is.true&select=id,endpoint,p256dh,auth,user_id');
+  if (!subs.length) return { sent: 0, failed: 0 };
+  const urgent = Boolean(opts?.urgent);
+  const uids = [...new Set(subs.map((s) => s.user_id).filter((u): u is string => Boolean(u)))];
+  if (!uids.length) return deliver(subs, message);
+  const blocked = new Set<string>();
+  await Promise.all(
+    uids.map(async (uid) => {
+      const u = await sb(`/auth/v1/admin/users/${uid}`).catch(() => null);
+      if (isDndActive(u?.user_metadata?.dnd, urgent)) blocked.add(uid);
+    }),
+  );
+  return deliver(subs.filter((s) => !s.user_id || !blocked.has(s.user_id)), message);
+};
 
 const clip = (text: unknown, n = 140) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const KIND: Record<string, string> = { announcement: 'Anuncio', update: 'Avance', milestone: 'Hito', delivery: 'Entrega', report: 'Informe' };
@@ -245,7 +327,7 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
       if (op === 'INSERT') {
         if (!r.notify) return null;
         const due = r.due_date ? ` · para el ${new Date(`${r.due_date}T12:00:00`).toLocaleDateString('es', { weekday: 'long', day: 'numeric' })}` : '';
-        return toClient(cid, 'peticiones', { title: r.priority === 'high' ? 'Petición urgente' : 'Te necesitamos', body: `${clip(r.title, 100)}${due}`, url: appUrl(cid, 'peticiones'), tag: `task-${r.id}` }, 'tasks.view');
+        return toClient(cid, 'peticiones', { title: r.priority === 'high' ? 'Petición urgente' : 'Te necesitamos', body: `${clip(r.title, 100)}${due}`, url: appUrl(cid, 'peticiones'), tag: `task-${r.id}` }, 'tasks.view', null, { urgent: r.priority === 'high' });
       }
       if (!changed('status')) return null;
       if (byClient) {
@@ -316,7 +398,7 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
       if (r.status === 'paid') return toClient(cid, 'avisos', { title: '¡Pago recibido, gracias!', body: `${name} quedó pagada.`, url: appUrl(cid, 'documentos'), tag: `doc-${r.id}` }, 'docs.view');
       // La firma o el rechazo los hizo el cliente en la página del documento: se entera el estudio.
       if (r.status === 'accepted' || r.status === 'declined') {
-        return toStudio({ title: `${await clientName(cid)} ${r.status === 'accepted' ? 'firmó' : 'rechazó'} ${name.toLowerCase()}`, body: clip(r.title || r.number), url: appUrl(cid, 'documentos'), tag: `doc-${r.id}` });
+        return toStudio({ title: `${await clientName(cid)} ${r.status === 'accepted' ? 'firmó' : 'rechazó'} ${name.toLowerCase()}`, body: clip(r.title || r.number), url: appUrl(cid, 'documentos'), tag: `doc-${r.id}` }, { urgent: true });
       }
       return null;
     }
@@ -327,7 +409,7 @@ async function onEvent({ table, op, record: r, old, actor }: { table: string; op
         return toStudio({ title: `${clip(r.author || (await clientName(cid)), 40)} pide una reunión`, body: clip(r.topic), url: appUrl(cid, 'reuniones'), tag: `meet-${r.id}` });
       }
       if (byClient && changed('status') && r.status === 'cancelled') {
-        return toStudio({ title: `${await clientName(cid)} canceló una reunión`, body: clip(r.topic), url: appUrl(cid, 'reuniones'), tag: `meet-${r.id}` });
+        return toStudio({ title: `${await clientName(cid)} canceló una reunión`, body: clip(r.topic), url: appUrl(cid, 'reuniones'), tag: `meet-${r.id}` }, { urgent: true });
       }
       if (byClient) return null;
       if (r.status === 'confirmed' && (op === 'INSERT' || changed('status') || changed('starts_at'))) {
@@ -406,7 +488,7 @@ async function reminders() {
       body: `${first.number ?? 'La factura'}: ${moneyText(first.total - first.paid, first.currency)}.`,
       url: appUrl(cid, 'documentos'),
       tag: `due-${cid}`,
-    }, 'docs.view');
+    }, 'docs.view', null, { urgent: first.due_date < today });
     sent += r.sent;
   }
 
@@ -414,9 +496,9 @@ async function reminders() {
   const meetings = await rest('portal_meetings', `?status=eq.confirmed&starts_at=gte.${today}T00:00:00-04:00&starts_at=lt.${tomorrow}T00:00:00-04:00&select=client_id,topic,starts_at`).catch(() => []);
   for (const m of meetings) {
     const hour = new Date(m.starts_at).toLocaleTimeString('es', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', hour12: false });
-    const r = await toClient(m.client_id, 'avisos', { title: `Hoy a las ${hour}: reunión`, body: clip(m.topic), url: appUrl(m.client_id, 'reuniones'), tag: `meet-today-${m.client_id}` });
+    const r = await toClient(m.client_id, 'avisos', { title: `Hoy a las ${hour}: reunión`, body: clip(m.topic), url: appUrl(m.client_id, 'reuniones'), tag: `meet-today-${m.client_id}` }, undefined, null, { urgent: true });
     sent += r.sent;
-    await toStudio({ title: `Hoy a las ${hour}: reunión con ${await clientName(m.client_id)}`, body: clip(m.topic), url: appUrl(m.client_id, 'reuniones'), tag: `meet-today-${m.client_id}` });
+    await toStudio({ title: `Hoy a las ${hour}: reunión con ${await clientName(m.client_id)}`, body: clip(m.topic), url: appUrl(m.client_id, 'reuniones'), tag: `meet-today-${m.client_id}` }, { urgent: true });
   }
 
   // Los lunes, la semana de cada cliente.

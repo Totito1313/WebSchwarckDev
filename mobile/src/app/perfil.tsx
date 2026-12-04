@@ -21,7 +21,9 @@ import {
   hexWithAlpha,
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
+import { DndConfigPanel } from "@/components/NotificationCenterHoja";
 import { formatDateTime } from "@/lib/format";
+import { NOTIFICATION_CATEGORIES } from "@/lib/notifications";
 import { usePortal } from "@/lib/portal-store";
 import type { ThemePref } from "@/lib/types";
 import { useToast } from "@/components/PortalToast";
@@ -54,9 +56,12 @@ export default function PerfilScreen(): JSX.Element {
     dockShowLabels,
     biometricAvailable,
     biometricEnabled,
+    dndStatus,
+    mutedCategories,
     setThemePref,
     setDockShowLabels,
     setBiometricEnabled,
+    toggleMutedCategory,
     selectPortal,
     enterDemo,
     refresh,
@@ -437,6 +442,42 @@ export default function PerfilScreen(): JSX.Element {
                 })}
               </View>
             </View>
+          </View>
+        </Widget>
+
+        <Widget
+          title="Notificaciones y modo Turno"
+          description={dndStatus.summary}
+        >
+          <View className="gap-4">
+            <DndConfigPanel />
+
+            {!studio ? (
+              <View className="gap-2.5 border-t border-border pt-3">
+                <Text className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted">
+                  Categorías de avisos
+                </Text>
+                {NOTIFICATION_CATEGORIES.map((cat) => {
+                  const enabled = !mutedCategories.includes(cat.key);
+                  return (
+                    <SwitchRow
+                      key={cat.key}
+                      label={cat.label}
+                      description={cat.description}
+                      value={enabled}
+                      onChange={() => {
+                        void toggleMutedCategory(cat.key).catch((e) =>
+                          toast.show({
+                            label: e instanceof Error ? e.message : "No se guardó",
+                            variant: "danger",
+                          }),
+                        );
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         </Widget>
 

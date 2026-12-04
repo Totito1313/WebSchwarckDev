@@ -327,6 +327,7 @@ export type ActiveOverlay =
   | { type: "comando" }
   | { type: "novedades" }
   | { type: "revisar" }
+  | { type: "notificaciones"; filter?: string; openDnd?: boolean }
   | { type: "todos" }
   | { type: "chat"; target?: string; targetId?: string }
   | { type: "hilo"; target: string; id: string; title: string }

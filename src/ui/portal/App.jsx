@@ -9,11 +9,12 @@
 // (OVERLAYS en store.js): una conversación, Enviar, Buscar, Novedades, Valorar y, al
 // estudio, Para revisar y Hoy en todos.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightFromSquare, Bell, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Comments, Folder, Gear, House, ListTimeline, Magnifier, Moon, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
+import { ArrowRightFromSquare, Bell, BellSlash, Briefcase, ChartColumn, ChevronDown, CircleExclamation, Comments, Folder, Gear, House, ListTimeline, Magnifier, Moon, PaperPlane, Sun, Tray } from '@gravity-ui/icons';
 import { Alert, Avatar, Button, Chip, Description, Dropdown, FieldError, Form, Input, Label, TextField, Tooltip, useTheme } from '@heroui/react';
 import { Loader, ShimmerText } from '../pro/index.js';
 import { Empty } from '../kit/parts.jsx';
 import { app, can, pendingTasks, toReview, unread, urlOf } from '../../portal/state.js';
+import { currentPortalDnd, getDndStatus } from '../../portal/dnd.js';
 import { OVERLAYS, openPortal, useBoot, usePortal, useRoute } from './store.js';
 import { ensurePush } from './push.js';
 import { PortalLogo } from './ui.jsx';
@@ -219,7 +220,14 @@ function Shell({ onSignOut, demo }) {
   const at = tabs.findIndex((t) => t.id === tab);
   const badge = { inicio: unread().length, marketing: toReview().length, peticiones: pendingTasks().length };
   const others = app.portals.filter((p) => p.client.id !== app.client.id);
-  const news = unread().length;
+  const localNews = unread().length;
+  const news = app.studio
+    ? Math.max(
+        localNews,
+        app.portals.reduce((s, p) => s + (p.client.archived ? 0 : p.client.id === app.client.id ? Math.max(p.alerts || 0, localNews) : p.alerts || 0), 0),
+      )
+    : localNews;
+  const dndStatus = getDndStatus(currentPortalDnd(app));
   const showSend = !app.studio && can('send') && !overlay && !['pieza', 'pedir'].includes(route[1]);
   const showStudioCreate = app.studio && !overlay && route[1] !== 'pieza';
 
@@ -283,14 +291,31 @@ function Shell({ onSignOut, demo }) {
               <Tooltip.Content>Hoy en todos tus clientes</Tooltip.Content>
             </Tooltip>
           )}
-          <a
-            href={app.studio ? '#/revisar' : '#/novedades'}
-            aria-label={app.studio ? (news ? `${news} para revisar` : 'Para revisar') : news ? `${news} novedades` : 'Novedades'}
-            className="relative flex size-9 items-center justify-center rounded-full text-muted outline-none transition-colors hover:bg-default hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            <Bell className="size-[18px]" />
-            {news > 0 && <span className="absolute end-1 top-1 flex min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[9px] font-semibold leading-4 text-danger-foreground">{news > 9 ? '9+' : news}</span>}
-          </a>
+          <Tooltip delay={400}>
+            <a
+              href={app.studio ? '#/revisar' : '#/novedades'}
+              aria-label={
+                dndStatus.active
+                  ? `No molestar (${dndStatus.summary})${news ? ` · ${news} pendientes` : ''}`
+                  : app.studio
+                    ? news
+                      ? `${news} para revisar`
+                      : 'Para revisar'
+                    : news
+                      ? `${news} novedades`
+                      : 'Novedades'
+              }
+              className={`relative flex size-9 items-center justify-center rounded-full outline-none transition-colors hover:bg-default focus-visible:ring-2 focus-visible:ring-focus ${dndStatus.active ? 'text-warning' : 'text-muted hover:text-foreground'}`}
+            >
+              {dndStatus.active ? <BellSlash className="size-[18px]" /> : <Bell className="size-[18px]" />}
+              {news > 0 && (
+                <span className={`absolute end-1 top-1 flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-4 ${dndStatus.active ? 'bg-warning text-warning-foreground' : 'bg-danger text-danger-foreground'}`}>
+                  {news > 99 ? '99+' : news}
+                </span>
+              )}
+            </a>
+            <Tooltip.Content>{dndStatus.active ? dndStatus.summary : app.studio ? 'Bandeja unificada' : 'Centro de avisos'}</Tooltip.Content>
+          </Tooltip>
           <Dropdown>
             <Button isIconOnly size="sm" variant="ghost" className="rounded-full" aria-label="Tu perfil">
               <Avatar size="sm" color="accent" variant="soft">
