@@ -3,7 +3,7 @@
 // izquierda el siguiente paso, la etapa y los datos; a la derecha, lo hablado) con
 // «Pasar a cliente». Las reglas son las del panel de siempre.
 import { useMemo, useState } from 'react';
-import { ArrowRightArrowLeft, ArrowUpRightFromSquare, Circle, CircleCheck, CircleXmark, Clock, Comment, EllipsisVertical, Envelope, FileText, Funnel, Handset, PersonPlus, Persons, Plus, TrashBin } from '@gravity-ui/icons';
+import { ArrowRightArrowLeft, ArrowUpRightFromSquare, Circle, CircleCheck, CircleXmark, Clock, Comment, EllipsisVertical, Envelope, FileText, Funnel, Handset, PersonPlus, Persons, Plus, Rocket, TrashBin } from '@gravity-ui/icons';
 import { getLocalTimeZone, parseDate, today as todayDate } from '@internationalized/date';
 import {
   AlertDialog,
@@ -40,6 +40,7 @@ import {
 import { addDays, find, put, remove } from '../../../negocio-core.js';
 import { Empty, PageHeader, Panel, Person, Stat } from '../../kit/parts.jsx';
 import { SelectField } from '../fields.jsx';
+import { LeadOnboardingModal } from '../LeadOnboardingModal.jsx';
 import { go, useCrm } from '../store.js';
 import { useOpenAfterGesture } from '../../kit/hooks.js';
 import { ComposedChart, DonutChart, Kanban, KpiGroup, QuestionCard, Timeline, Widget } from '../../pro/index.js';
@@ -210,7 +211,7 @@ const ACTIVITY_ICON = { message: Comment, call: Handset, email: Envelope, meetin
 const colorVar = (c) => (c && c !== 'default' ? `var(--${c})` : 'var(--muted)');
 
 /** Embudo: una columna por etapa; se arrastra una tarjeta para cambiarla de etapa. */
-function Board({ leads, onLost }) {
+function Board({ leads, onLost, onOnboard }) {
   const columns = STAGE_ORDER.map((s) => {
     const { sum } = sumLeads(leads.filter((l) => l.stage === s));
     return { id: s, title: LEAD_STAGES[s][0], icon: STAGE_ICON[s] || Circle, color: colorVar(LEAD_STAGES[s][1]), meta: sum ? fmt(sum) : '' };
@@ -220,7 +221,12 @@ function Board({ leads, onLost }) {
     if (!lead || stage === lead.stage) return;
     if (stage === 'lost') return onLost(lead);
     setLeadStage(lead, stage);
-    toast(stage === 'won' ? '¡Ganado! Pásalo a cliente desde su ficha.' : `${leadName(lead)} → ${LEAD_STAGES[stage][0]}`);
+    if (stage === 'won') {
+      toast('¡Ganado! Puedes activar cliente, portal y propuesta ahora.');
+      onOnboard(lead);
+    } else {
+      toast(`${leadName(lead)} → ${LEAD_STAGES[stage][0]}`);
+    }
   };
   return (
     <Kanban
@@ -230,9 +236,18 @@ function Board({ leads, onLost }) {
       getColumn={(l) => l.stage}
       onMove={move}
       onOpen={(l) => go(`#/leads/${l.id}`)}
-      cardMenu={(l) => (l.stage === 'won' && !l.customerId ? [{ id: 'customer', label: 'Pasar a cliente', icon: PersonPlus }] : [])}
+      cardMenu={(l) =>
+        l.stage === 'won'
+          ? [
+              { id: 'onboard', label: 'Onboarding 1-clic', icon: Rocket },
+              ...(!l.customerId ? [{ id: 'customer', label: 'Solo pasar a cliente', icon: PersonPlus }] : []),
+            ]
+          : []
+      }
       onCardMenu={(id, l) => {
-        if (id === 'customer') {
+        if (id === 'onboard') {
+          onOnboard(l);
+        } else if (id === 'customer') {
           const [c, isNew] = leadToCustomer(l);
           toast(isNew ? `${c.name} ya es cliente` : `Vinculado a ${c.name}`);
         }
@@ -414,7 +429,7 @@ function Analysis({ leads }) {
 }
 
 /** Ficha del lead, en una ventana. Cada cambio se guarda solo. */
-function LeadDrawer({ id, onLost }) {
+function LeadDrawer({ id, onLost, onOnboard }) {
   const [crm, v] = useCrm();
   const l = find('leads', id);
   const [note, setNote] = useState('');
@@ -472,7 +487,12 @@ function LeadDrawer({ id, onLost }) {
                           if (on) return;
                           if (st === 'lost') return onLost(l);
                           setLeadStage(l, st);
-                          toast(st === 'won' ? '¡Ganado! Pásalo a cliente.' : `${leadName(l)} → ${LEAD_STAGES[st][0]}`);
+                          if (st === 'won') {
+                            toast('¡Ganado! Puedes activar cliente, portal y propuesta ahora.');
+                            onOnboard(l);
+                          } else {
+                            toast(`${leadName(l)} → ${LEAD_STAGES[st][0]}`);
+                          }
                         }}
                         className={`rounded-full px-3 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
                           on ? (st === 'won' ? 'bg-success text-success-foreground' : st === 'lost' ? 'bg-danger text-danger-foreground' : 'bg-foreground text-background') : 'text-muted hover:bg-surface hover:text-foreground'
@@ -485,6 +505,10 @@ function LeadDrawer({ id, onLost }) {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant={l.stage === 'won' ? 'primary' : 'secondary'} onPress={() => onOnboard(l)}>
+                  <Rocket />
+                  Onboarding 1-clic
+                </Button>
                 {l.customerId ? (
                   <Button size="sm" variant="tertiary" onPress={() => go(`#/clientes/${l.customerId}`)}>
                     Ver cliente
@@ -492,13 +516,14 @@ function LeadDrawer({ id, onLost }) {
                 ) : (
                   <Button
                     size="sm"
+                    variant="secondary"
                     onPress={() => {
                       const [c, created] = leadToCustomer(l);
                       toast.success(created ? `${c.name} ya está en tus clientes` : `${c.name} ya era cliente: quedó enlazado`);
                     }}
                   >
                     <PersonPlus />
-                    Pasar a cliente
+                    Solo pasar a cliente
                   </Button>
                 )}
               </div>
@@ -855,6 +880,7 @@ export function Leads({ id, tab }) {
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [losing, setLosing] = useState(null);
+  const [onboarding, setOnboarding] = useState(null);
   const [view, setView] = useState(() => (['embudo', 'lista', 'analisis'].includes(tab) ? tab : localStorage.getItem('negocio-leads-vista') || 'embudo'));
 
   const all = state.leads || [];
@@ -915,7 +941,7 @@ export function Leads({ id, tab }) {
             )}
           </div>
           <Tabs.Panel id="embudo" className="pt-4">
-            <Board leads={leads} onLost={setLosing} />
+            <Board leads={leads} onLost={setLosing} onOnboard={setOnboarding} />
           </Tabs.Panel>
           <Tabs.Panel id="lista" className="pt-4">
             <List leads={leads} />
@@ -925,7 +951,7 @@ export function Leads({ id, tab }) {
           </Tabs.Panel>
         </Tabs>
       )}
-      {id && id !== 'nuevo' && <LeadDrawer id={id} onLost={setLosing} />}
+      {id && id !== 'nuevo' && <LeadDrawer id={id} onLost={setLosing} onOnboard={setOnboarding} />}
       {(creating || id === 'nuevo') && (
         <NewLead
           onClose={() => {
@@ -935,6 +961,7 @@ export function Leads({ id, tab }) {
         />
       )}
       {losing && <LostDialog lead={losing} onClose={() => setLosing(null)} />}
+      {onboarding && <LeadOnboardingModal lead={onboarding} onClose={() => setOnboarding(null)} />}
     </div>
   );
 }

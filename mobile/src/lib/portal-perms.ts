@@ -33,6 +33,31 @@ export type PortalPermKey =
   | "rating.send"
   | "business.edit";
 
+export const ALL_PERM_KEYS: PortalPermKey[] = [
+  "timeline.view",
+  "report.view",
+  "content.view",
+  "metrics.view",
+  "leads.view",
+  "resources.view",
+  "tasks.view",
+  "project.view",
+  "docs.view",
+  "content.approve",
+  "content.reject",
+  "content.propose",
+  "posts.create",
+  "tasks.submit",
+  "resources.upload",
+  "leads.add",
+  "leads.edit",
+  "send",
+  "comment",
+  "meetings.request",
+  "rating.send",
+  "business.edit",
+];
+
 export const SECTION_PERM: Record<string, PortalPermKey> = {
   cronologia: "timeline.view",
   reporte: "report.view",

@@ -3,6 +3,8 @@
 // el análisis y la ficha de cada lead, que al ganarlo lo pasa a cliente y le
 // prepara la propuesta o la cotización.
 
+import * as Clipboard from "expo-clipboard";
+import { useRouter } from "expo-router";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
@@ -26,6 +28,7 @@ import {
   SearchBar,
   Segment,
   StatusStepper,
+  SwitchRow,
   Tone,
   Widget,
   confirmAction,
@@ -88,10 +91,17 @@ import {
   sumLeadValues,
 } from "@/lib/negocio-leads";
 import type { LeadBar, LeadFilter } from "@/lib/negocio-leads";
+import {
+  ONBOARDING_ACCENTS,
+  ONBOARDING_PRESETS,
+  runLeadOnboarding,
+} from "@/lib/negocio-onboarding";
+import type { OnboardingPresetId, OnboardingResult } from "@/lib/negocio-onboarding";
+import { PROPOSAL_TEMPLATES } from "@/lib/negocio-proposals";
 import { firstNameOf, openWhatsApp, waDigits } from "@/lib/negocio-send";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgBrand, NgData, NgLead, NgLeadStage } from "@/lib/negocio-types";
-import { hapticSuccess, hapticTap } from "@/lib/portal-store";
+import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
 
 import { NgAmount, NgBlockTitle, NgList, NgPills, NgRow, useNgUi } from "./NegocioKit";
 
@@ -819,7 +829,9 @@ export function LeadHoja({
   campaignId?: string;
   postId?: string;
 }): JSX.Element {
-  const { data, put, remove } = useNegocio();
+  const { data, source: ngSource, put, remove } = useNegocio();
+  const { mode: portalMode, studio, portals, userName, refresh: refreshPortal, selectPortal } = usePortal();
+  const router = useRouter();
   const ui = useNgUi();
   const { toast } = useToast();
   const muted = useThemeColor("muted");
@@ -852,6 +864,24 @@ export function LeadHoja({
   const [contactText, setContactText] = useState("");
   // Al borrarlo, la ficha sigue igual mientras sale (no «Lead no encontrado»).
   const [deleted, setDeleted] = useState(false);
+  // Flujo F1: Onboarding 1-clic (Cliente + Portal + Proyecto + Propuesta + Invitación).
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [obCreatePortal, setObCreatePortal] = useState(true);
+  const [obPortalName, setObPortalName] = useState("");
+  const [obPortalAccent, setObPortalAccent] = useState<string>(ONBOARDING_ACCENTS[0]);
+  const [obPortalPreset, setObPortalPreset] = useState<OnboardingPresetId>("base");
+  const [obWelcome, setObWelcome] = useState("");
+  const [obCreateProject, setObCreateProject] = useState(true);
+  const [obProjectName, setObProjectName] = useState("");
+  const [obCreateProposal, setObCreateProposal] = useState(true);
+  const [obProposalTpl, setObProposalTpl] = useState("blank");
+  const [obInvite, setObInvite] = useState(true);
+  const [obEmail, setObEmail] = useState("");
+  const [obContactName, setObContactName] = useState("");
+  const [obWelcomeChat, setObWelcomeChat] = useState(true);
+  const [obBusy, setObBusy] = useState(false);
+  const [obStep, setObStep] = useState("");
+  const [obResult, setObResult] = useState<OnboardingResult | null>(null);
 
   if (!data || !l) {
     return (
@@ -873,8 +903,96 @@ export function LeadHoja({
   const meta = stageOf(l);
   const open = isOpenLead(l);
   const customer = l.customerId ? data.customers.find((c) => c.id === l.customerId) : undefined;
+  const linkedPortal = customer
+    ? portals.find((p) => p.client.crm_customer_id === customer.id && !p.client.archived) || null
+    : null;
   const docs = leadDocs(data, l);
   const digits = waDigits(l.phone);
+
+  function openOnboarding(targetLead: NgLead = l!): void {
+    if (!data) return;
+    if (isBlankLead(targetLead)) {
+      setErr("Escribe al menos su nombre o empresa antes de activarlo.");
+      return;
+    }
+    const pName = targetLead.company?.trim() || targetLead.name?.trim() || "Cliente";
+    const linkedBrand = targetLead.brandId
+      ? data.brands.find((b) => b.id === targetLead.brandId)
+      : null;
+    const brandHex =
+      typeof linkedBrand?.colors?.primary === "string" && /^#[0-9a-f]{6}$/i.test(linkedBrand.colors.primary)
+        ? linkedBrand.colors.primary
+        : ONBOARDING_ACCENTS[0];
+    setObResult(null);
+    setObStep("");
+    setObCreatePortal(studio);
+    setObPortalName(linkedPortal?.client.name || pName);
+    setObPortalAccent(brandHex);
+    setObPortalPreset("base");
+    setObWelcome(
+      `Hola, ${pName}: aquí verás cada avance de tu proyecto, los entregables y lo que necesites de nosotros.`,
+    );
+    setObCreateProject(true);
+    setObProjectName(targetLead.interest?.trim() || `${pName} · Proyecto`);
+    setObCreateProposal(leadDocs(data, targetLead).length === 0);
+    setObProposalTpl("blank");
+    setObEmail(targetLead.email?.trim() || customer?.email?.trim() || "");
+    setObContactName(targetLead.name?.trim() || pName);
+    setObInvite(Boolean(targetLead.email?.trim() || customer?.email?.trim()));
+    setObWelcomeChat(true);
+    setOnboardingOpen(true);
+  }
+
+  async function executeOnboarding(): Promise<void> {
+    if (!data || !l) return;
+    setObBusy(true);
+    setObStep("Preparando onboarding…");
+    try {
+      const res = await runLeadOnboarding({
+        lead: l,
+        data,
+        source: ngSource,
+        portalLive: portalMode === "live",
+        studioName: data.settings.name || userName || "Schwarck",
+        createPortal: obCreatePortal,
+        portalName: obPortalName,
+        portalAccent: obPortalAccent,
+        portalPreset: obPortalPreset,
+        welcomeText: obWelcome,
+        createProject: obCreateProject,
+        projectName: obProjectName,
+        createProposal: obCreateProposal,
+        proposalTemplate: obProposalTpl,
+        inviteClient: obInvite,
+        contactEmail: obEmail,
+        contactName: obContactName,
+        sendWelcomeChat: obWelcomeChat,
+        put,
+        onStep: setObStep,
+      });
+      setL(res.lead);
+      setDirty(false);
+      setObResult(res);
+      void hapticSuccess();
+      if (res.portal?.created && portalMode === "live") {
+        void refreshPortal().catch(() => {});
+      }
+      toast.show({
+        label: res.warnings.length
+          ? "Onboarding completado con avisos."
+          : "¡Cliente activado y listo!",
+        variant: res.warnings.length ? "warning" : "success",
+      });
+    } catch (e) {
+      toast.show({
+        label: e instanceof Error ? e.message : "No se pudo completar el onboarding.",
+        variant: "danger",
+      });
+    } finally {
+      setObBusy(false);
+      setObStep("");
+    }
+  }
 
   /** Cambios de texto: se guardan al cerrar o con «Guardar». */
   const edit = (next: NgLead) => {
@@ -925,7 +1043,13 @@ export function LeadHoja({
     setLosing(false);
     const next = applyStage(l, s as NgLeadStage);
     act(next);
-    if (s === "won" && !next.customerId) toast.show({ label: "¡Ganado! Pásalo a cliente para facturarle.", variant: "success" });
+    if (s === "won") {
+      if (!next.customerId || !linkedPortal) {
+        openOnboarding(next);
+      } else {
+        toast.show({ label: "¡Ganado! Ya tiene cliente y portal enlazados.", variant: "success" });
+      }
+    }
   };
 
   const confirmLost = () => {
@@ -1010,6 +1134,344 @@ export function LeadHoja({
   })();
   const history = l.activities || [];
   const value = Number(l.value) || 0;
+
+  if (onboardingOpen) {
+    return (
+      <Hoja
+        open
+        onClose={() => {
+          if (obBusy) return;
+          setOnboardingOpen(false);
+        }}
+        eyebrow="Onboarding 1-clic"
+        title={obResult ? "¡Cliente activado!" : `Activar a ${leadName(l)}`}
+        subtitle={
+          obResult
+            ? "Todo quedó enlazado entre Negocio y el Portal"
+            : "Cliente, portal, proyecto, propuesta e invitación en un paso"
+        }
+        footer={
+          obResult ? (
+            <View className="w-full flex-row items-center justify-end gap-2">
+              <PillButton
+                label="Volver al lead"
+                size="sm"
+                variant="secondary"
+                onPress={() => setOnboardingOpen(false)}
+              />
+              <PillButton label="Listo" icon="check" size="sm" onPress={ui.close} />
+            </View>
+          ) : (
+            <View className="w-full flex-row items-center justify-between gap-2">
+              <PillButton
+                label="Volver"
+                size="sm"
+                variant="ghost"
+                disabled={obBusy}
+                onPress={() => setOnboardingOpen(false)}
+              />
+              <PillButton
+                label={obBusy ? obStep || "Activando…" : "Activar todo"}
+                icon="rocket"
+                size="sm"
+                isLoading={obBusy}
+                onPress={() => void executeOnboarding()}
+              />
+            </View>
+          )
+        }
+      >
+        {obResult ? (
+          <>
+            <View
+              style={{
+                backgroundColor: hexWithAlpha("#34c759", 0.1),
+                borderColor: hexWithAlpha("#34c759", 0.3),
+              }}
+              className="gap-2.5 rounded-[22px] border p-4"
+            >
+              <View className="flex-row items-center gap-2.5">
+                <View className="h-9 w-9 items-center justify-center rounded-2xl bg-success/20">
+                  <PortalIcon name="circle-check-fill" size={18} color="#34c759" />
+                </View>
+                <View className="min-w-0 flex-1">
+                  <Text className="text-[15px] font-bold text-foreground">
+                    {obResult.customer.company || obResult.customer.name}
+                  </Text>
+                  <Text className="text-[12px] text-muted">Onboarding completado</Text>
+                </View>
+              </View>
+              <View className="flex-row flex-wrap gap-1.5">
+                <Tone label={obResult.customerCreated ? "Cliente creado" : "Cliente enlazado"} tone="success" />
+                {obResult.portal ? (
+                  <Tone label={obResult.portal.created ? "Portal creado" : "Portal enlazado"} tone="success" />
+                ) : null}
+                {obResult.project ? <Tone label="Proyecto activo" tone="accent" /> : null}
+                {obResult.proposal ? <Tone label="Propuesta lista" tone="accent" /> : null}
+                {obResult.invite ? <Tone label="Acceso creado" tone="success" /> : null}
+              </View>
+              {obResult.warnings.length > 0 ? (
+                <View className="gap-1 rounded-xl bg-warning/15 p-2.5">
+                  {obResult.warnings.map((w, idx) => (
+                    <Text key={idx} className="text-[12px] text-foreground">
+                      • {w}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+
+            {obResult.portal ? (
+              <FormCard title="Mensaje de bienvenida y accesos" icon="paper-plane">
+                {obResult.invite ? (
+                  <View className="gap-1 rounded-2xl bg-surface-secondary p-3">
+                    <Text className="text-[12px] text-muted">
+                      Correo: <Text className="font-semibold text-foreground">{obResult.invite.email}</Text>
+                    </Text>
+                    {obResult.invite.password ? (
+                      <Text className="text-[12px] text-muted">
+                        Contraseña temporal:{" "}
+                        <Text className="font-semibold text-foreground">{obResult.invite.password}</Text>
+                      </Text>
+                    ) : null}
+                    {obResult.invite.magicLink ? (
+                      <Text className="text-[11.5px] text-success">
+                        Incluye enlace de entrada directa sin contraseña (válido 1 hora).
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+                <View className="flex-row flex-wrap gap-2">
+                  <PillButton
+                    label="Copiar mensaje"
+                    icon="copy"
+                    size="sm"
+                    variant="primary"
+                    onPress={async () => {
+                      await Clipboard.setStringAsync(obResult.welcomeMessage);
+                      void hapticSuccess();
+                      toast.show({ label: "Mensaje y accesos copiados.", variant: "success" });
+                    }}
+                  />
+                  {digits ? (
+                    <PillButton
+                      label="Enviar por WhatsApp"
+                      icon="logo-whatsapp"
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => void openWhatsApp(l.phone, obResult.welcomeMessage)}
+                    />
+                  ) : null}
+                  {obResult.invite?.magicLink ? (
+                    <PillButton
+                      label="Copiar enlace"
+                      icon="link"
+                      size="sm"
+                      variant="secondary"
+                      onPress={async () => {
+                        if (!obResult.invite?.magicLink) return;
+                        await Clipboard.setStringAsync(obResult.invite.magicLink);
+                        toast.show({ label: "Enlace mágico copiado.", variant: "success" });
+                      }}
+                    />
+                  ) : null}
+                </View>
+              </FormCard>
+            ) : null}
+
+            <NgList>
+              {[
+                obResult.portal && portalMode === "live" ? (
+                  <NgRow
+                    key="portal"
+                    icon="globe"
+                    color="#00b8d4"
+                    title={`Abrir portal de ${obResult.portal.name}`}
+                    description="Ir directo al espacio del cliente"
+                    onPress={async () => {
+                      await selectPortal(obResult.portal!.id);
+                      ui.close();
+                      router.push("/");
+                    }}
+                    right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+                  />
+                ) : null,
+                obResult.proposal ? (
+                  <NgRow
+                    key="prop"
+                    icon="file-text"
+                    color="#8e5bd6"
+                    title={obResult.proposal.title || "Propuesta borrador"}
+                    description="Revisar y enviar al cliente"
+                    onPress={() => ui.open({ kind: "doc", id: obResult.proposal!.id })}
+                    right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+                  />
+                ) : null,
+                obResult.project ? (
+                  <NgRow
+                    key="proj"
+                    icon="briefcase"
+                    color="#34c759"
+                    title={obResult.project.name}
+                    description="Proyecto inicial activo"
+                    onPress={() => ui.open({ kind: "project", id: obResult.project!.id })}
+                    right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+                  />
+                ) : null,
+                <NgRow
+                  key="cust"
+                  icon="persons"
+                  title={obResult.customer.company || obResult.customer.name}
+                  description="Ver ficha del cliente"
+                  onPress={() => ui.open({ kind: "customer", id: obResult.customer.id })}
+                  right={<PortalIcon name="chevron-right" size={14} color={muted} />}
+                />,
+              ].filter(Boolean)}
+            </NgList>
+          </>
+        ) : (
+          <>
+            <FormCard title="Portal del cliente" icon="globe">
+              <SwitchRow
+                label={linkedPortal ? `Usar portal «${linkedPortal.client.name}»` : "Crear portal en Supabase"}
+                description={
+                  linkedPortal
+                    ? "Ya existe un portal vinculado a este cliente."
+                    : "Espacio privado con avances, calendario, entregas y chat."
+                }
+                value={obCreatePortal}
+                onChange={setObCreatePortal}
+              />
+              {obCreatePortal && !linkedPortal ? (
+                <>
+                  <FieldBox
+                    label="Nombre en el portal"
+                    value={obPortalName}
+                    onChangeText={setObPortalName}
+                    placeholder="Nombre de la empresa o proyecto"
+                    maxLength={120}
+                  />
+                  <View className="gap-1.5">
+                    <Text className="text-[12px] font-semibold text-muted">Color del portal</Text>
+                    <View className="flex-row flex-wrap gap-2">
+                      {ONBOARDING_ACCENTS.map((hex) => {
+                        const on = obPortalAccent.toLowerCase() === hex.toLowerCase();
+                        return (
+                          <ScalePressable
+                            key={hex}
+                            onPress={() => setObPortalAccent(hex)}
+                            scaleTo={0.9}
+                            accessibilityLabel={`Color ${hex}`}
+                            style={{
+                              backgroundColor: hex,
+                              borderWidth: on ? 3 : 0,
+                              borderColor: "#ffffff",
+                            }}
+                            className="h-8 w-8 items-center justify-center rounded-full"
+                          >
+                            {on ? <PortalIcon name="check" size={13} color="#ffffff" /> : null}
+                          </ScalePressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <ChipGroup
+                    label="Permisos iniciales"
+                    options={ONBOARDING_PRESETS.map((p) => ({ id: p.id, label: p.label }))}
+                    value={obPortalPreset}
+                    onChange={(v) => setObPortalPreset(v as OnboardingPresetId)}
+                  />
+                  <FieldBox
+                    label="Texto de bienvenida"
+                    value={obWelcome}
+                    onChangeText={setObWelcome}
+                    multiline
+                    maxLength={500}
+                  />
+                </>
+              ) : null}
+            </FormCard>
+
+            <FormCard title="Proyecto y propuesta" icon="briefcase">
+              <SwitchRow
+                label="Crear proyecto inicial"
+                description="Con etapas estándar y sincronizado al portal."
+                value={obCreateProject}
+                onChange={setObCreateProject}
+              />
+              {obCreateProject ? (
+                <FieldBox
+                  label="Nombre del proyecto"
+                  value={obProjectName}
+                  onChangeText={setObProjectName}
+                  placeholder="Sitio web, gestión de redes…"
+                  maxLength={140}
+                />
+              ) : null}
+              <SwitchRow
+                label="Preparar propuesta borrador"
+                description={
+                  value
+                    ? `Precargada por ${ngMoney(value, l.currency || base)}.`
+                    : "Lista para completar precios y enviar."
+                }
+                value={obCreateProposal}
+                onChange={setObCreateProposal}
+              />
+              {obCreateProposal ? (
+                <ChipGroup
+                  label="Plantilla de propuesta"
+                  options={Object.entries(PROPOSAL_TEMPLATES).map(([k, t]) => ({
+                    id: k,
+                    label: t.label,
+                  }))}
+                  value={obProposalTpl}
+                  onChange={(v) => setObProposalTpl(String(v))}
+                />
+              ) : null}
+            </FormCard>
+
+            {obCreatePortal ? (
+              <FormCard title="Acceso e invitación" icon="key">
+                <SwitchRow
+                  label="Invitar cliente al portal"
+                  description="Crea cuenta de dueño (owner), contraseña y enlace directo."
+                  value={obInvite}
+                  onChange={setObInvite}
+                />
+                {obInvite ? (
+                  <>
+                    <FieldBox
+                      label="Correo del cliente"
+                      value={obEmail}
+                      onChangeText={setObEmail}
+                      placeholder="cliente@empresa.com"
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      maxLength={160}
+                    />
+                    <FieldBox
+                      label="Nombre del contacto"
+                      value={obContactName}
+                      onChangeText={setObContactName}
+                      placeholder="Nombre y apellido"
+                      maxLength={120}
+                    />
+                  </>
+                ) : null}
+                <SwitchRow
+                  label="Mensaje de bienvenida en el chat"
+                  description="Publica el primer saludo en el canal directo del portal."
+                  value={obWelcomeChat}
+                  onChange={setObWelcomeChat}
+                />
+              </FormCard>
+            ) : null}
+          </>
+        )}
+      </Hoja>
+    );
+  }
 
   return (
     <Hoja
@@ -1156,10 +1618,24 @@ export function LeadHoja({
                 : `Perdido${l.lostAt ? ` el ${formatShortDate(localDay(l.lostAt))}` : ""}`}
             </Text>
             <Text className="text-[12px] text-muted">
-              {l.stage === "won" ? (customer ? "Ya es cliente." : "Pásalo a cliente para facturarle.") : l.lostReason || "Sin motivo"}
+              {l.stage === "won"
+                ? linkedPortal
+                  ? `Cliente y portal «${linkedPortal.client.name}» activos.`
+                  : customer
+                    ? "Ya es cliente. Activa su portal e invitación en 1 toque."
+                    : "Activa cliente, portal, proyecto y propuesta en 1 toque."
+                : l.lostReason || "Sin motivo"}
             </Text>
           </View>
-          {l.stage === "lost" ? (
+          {l.stage === "won" ? (
+            <PillButton
+              label={linkedPortal ? "Onboarding" : "Activar todo"}
+              icon="rocket"
+              size="sm"
+              variant={linkedPortal ? "secondary" : "primary"}
+              onPress={() => openOnboarding(l)}
+            />
+          ) : l.stage === "lost" ? (
             <PillButton
               label="Reabrir"
               icon="arrow-rotate-right"
