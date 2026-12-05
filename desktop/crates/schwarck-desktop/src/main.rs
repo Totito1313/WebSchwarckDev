@@ -17,6 +17,10 @@ use schwarck_core::models::{
     Campaign, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Page, Task,
     TimeEntry, today_iso,
 };
+use schwarck_core::notifications::{
+    DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
+    pause_until_hours,
+};
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::export_doc_pdf_to_dir;
 use std::time::Instant;
@@ -28,6 +32,7 @@ use theme::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavSection {
     Resumen,
+    Bandeja,
     Clientes,
     Leads,
     Proyectos,
@@ -40,8 +45,9 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    const ALL: [NavSection; 10] = [
+    const ALL: [NavSection; 11] = [
         NavSection::Resumen,
+        NavSection::Bandeja,
         NavSection::Clientes,
         NavSection::Leads,
         NavSection::Proyectos,
@@ -56,6 +62,7 @@ impl NavSection {
     fn label(self) -> &'static str {
         match self {
             NavSection::Resumen => "Resumen",
+            NavSection::Bandeja => "Bandeja (F3)",
             NavSection::Clientes => "Clientes",
             NavSection::Leads => "Leads (F1)",
             NavSection::Proyectos => "Proyectos",
@@ -71,6 +78,7 @@ impl NavSection {
     fn shortcut(self) -> &'static str {
         match self {
             NavSection::Resumen => "1",
+            NavSection::Bandeja => "B",
             NavSection::Clientes => "2",
             NavSection::Leads => "3",
             NavSection::Proyectos => "4",
@@ -89,6 +97,9 @@ pub struct SchwarckApp {
     pub db_path: String,
     pub snapshot: DashboardSnapshot,
     pub stats: LocalDbStats,
+    pub notifications: Vec<StudioNotification>,
+    pub dnd_prefs: DndPrefs,
+    pub dnd_status: DndStatus,
     pub active_nav: NavSection,
     pub timer_started_at: Option<Instant>,
     pub palette_open: bool,
@@ -114,12 +125,19 @@ impl SchwarckApp {
         let _ = db.seed_demo_if_empty();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
+        let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
+        let dnd_status = evaluate_dnd(&dnd_prefs, chrono::Local::now());
+        let dismissed = db.load_dismissed_notifications().unwrap_or_default();
+        let notifications = build_unified_notifications(&snapshot, &dismissed);
 
         Self {
             db,
             db_path,
             snapshot,
             stats,
+            notifications,
+            dnd_prefs,
+            dnd_status,
             active_nav: NavSection::Resumen,
             timer_started_at: None,
             palette_open: false,
@@ -132,6 +150,10 @@ impl SchwarckApp {
     fn reload(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
         self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
         self.stats = self.db.stats().unwrap_or_default();
+        self.dnd_prefs = self.db.load_dnd_prefs().unwrap_or_default();
+        self.dnd_status = evaluate_dnd(&self.dnd_prefs, chrono::Local::now());
+        let dismissed = self.db.load_dismissed_notifications().unwrap_or_default();
+        self.notifications = build_unified_notifications(&self.snapshot, &dismissed);
         self.status_banner = msg.into();
         cx.notify();
     }
@@ -388,6 +410,61 @@ impl SchwarckApp {
         }
     }
 
+    pub fn dismiss_notification(&mut self, id: &str, cx: &mut Context<Self>) {
+        let _ = self.db.dismiss_notification(id);
+        self.reload("Alerta descartada", cx);
+    }
+
+    pub fn restore_notifications(&mut self, cx: &mut Context<Self>) {
+        let _ = self.db.clear_dismissed_notifications();
+        self.reload("Alertas descartadas restauradas", cx);
+    }
+
+    pub fn toggle_dnd_schedule(&mut self, cx: &mut Context<Self>) {
+        let mut p = self.dnd_prefs.clone();
+        p.enabled = !p.enabled;
+        p.start = "19:00".into();
+        p.end = "09:00".into();
+        p.weekends = true;
+        p.paused_until = None;
+        let _ = self.db.save_dnd_prefs(&p);
+        self.reload(
+            if p.enabled {
+                "Turno laboral activado (19:00–09:00 + fines de semana)"
+            } else {
+                "Horario silencioso desactivado"
+            },
+            cx,
+        );
+    }
+
+    pub fn pause_dnd_1h(&mut self, cx: &mut Context<Self>) {
+        let mut p = self.dnd_prefs.clone();
+        p.paused_until = Some(pause_until_hours(1));
+        let _ = self.db.save_dnd_prefs(&p);
+        self.reload("Notificaciones pausadas por 1 hora", cx);
+    }
+
+    pub fn resume_dnd(&mut self, cx: &mut Context<Self>) {
+        let mut p = self.dnd_prefs.clone();
+        p.enabled = false;
+        p.paused_until = None;
+        let _ = self.db.save_dnd_prefs(&p);
+        self.reload("Avisos reanudados", cx);
+    }
+
+    pub fn jump_to_section(&mut self, section: &str, cx: &mut Context<Self>) {
+        let target = match section {
+            "Documentos" => NavSection::Documentos,
+            "Leads" => NavSection::Leads,
+            "Proyectos" => NavSection::Proyectos,
+            "Marketing" => NavSection::Marketing,
+            "Clientes" => NavSection::Clientes,
+            _ => NavSection::Resumen,
+        };
+        self.set_nav(target, cx);
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
@@ -439,6 +516,7 @@ impl SchwarckApp {
         if !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt {
             match key {
                 "1" => self.set_nav(NavSection::Resumen, cx),
+                "b" | "B" => self.set_nav(NavSection::Bandeja, cx),
                 "2" => self.set_nav(NavSection::Clientes, cx),
                 "3" => self.set_nav(NavSection::Leads, cx),
                 "4" => self.set_nav(NavSection::Proyectos, cx),
@@ -461,6 +539,7 @@ impl Render for SchwarckApp {
 
         let body = match active {
             NavSection::Resumen => views::render_resumen(self, cx).into_any_element(),
+            NavSection::Bandeja => views::render_bandeja(self, cx).into_any_element(),
             NavSection::Clientes => views::render_clientes(self, cx).into_any_element(),
             NavSection::Leads => views::render_leads(self, cx).into_any_element(),
             NavSection::Proyectos => views::render_proyectos(self, cx).into_any_element(),
@@ -581,6 +660,20 @@ impl Render for SchwarckApp {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
+                                    .child(
+                                        pill_button(
+                                            "top-bandeja",
+                                            if self.dnd_status.active {
+                                                format!("🔕 Silencio ({})", self.notifications.len())
+                                            } else {
+                                                format!("🔔 Bandeja ({})", self.notifications.len())
+                                            },
+                                            self.dnd_status.active,
+                                        )
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.set_nav(NavSection::Bandeja, cx);
+                                        })),
+                                    )
                                     .child(
                                         pill_button(
                                             "top-timer",

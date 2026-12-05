@@ -4,12 +4,14 @@
 use crate::SchwarckApp;
 use crate::theme::{
     ACCENT, ACCENT_BG, BORDER, DANGER, DANGER_BG, DIM, ELEVATED, MUTED, SUCCESS, SUCCESS_BG,
-    SURFACE, TEXT, WARNING, badge, card, kpi_card, pill_button, section_header, status_badge,
+    SURFACE, TEXT, WARNING, WARNING_BG, badge, card, kpi_card, pill_button, section_header,
+    status_badge,
 };
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px, rgb,
 };
+use schwarck_core::notifications::Urgency;
 
 pub fn render_resumen(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
     let snap = &app.snapshot;
@@ -808,4 +810,151 @@ pub fn render_ajustes(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl 
                         ),
                 ),
         )
+}
+
+pub fn render_bandeja(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let notifs = app.notifications.clone();
+    let dnd = &app.dnd_prefs;
+    let dnd_status = &app.dnd_status;
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Centro de Notificaciones & Turno (F3)",
+            format!(
+                "{} alertas activas · {}",
+                notifs.len(),
+                dnd_status.summary
+            ),
+            Some(
+                pill_button("btn-restore-notifs", "Restaurar descartadas", false)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.restore_notifications(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        // Panel Modo Turno / No Molestar
+        .child(
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child("Modo «No molestar / Turno»"))
+                                .child(if dnd_status.active {
+                                    badge("SILENCIADO", WARNING, WARNING_BG)
+                                } else {
+                                    badge("ACTIVO", SUCCESS, SUCCESS_BG)
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format!(
+                                    "Horario: {}–{} · Fines de semana: {} · Urgentes: {}",
+                                    dnd.start,
+                                    dnd.end,
+                                    if dnd.weekends { "Silencio" } else { "Normal" },
+                                    if dnd.allow_urgent { "Permitidos" } else { "Silenciados" }
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(
+                            pill_button("btn-dnd-turno", "Turno 19:00–09:00", dnd.enabled)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.toggle_dnd_schedule(cx);
+                                })),
+                        )
+                        .child(
+                            pill_button("btn-dnd-pause", "Pausar 1 h", dnd_status.reason == Some("paused"))
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.pause_dnd_1h(cx);
+                                })),
+                        )
+                        .child(
+                            pill_button("btn-dnd-resume", "Reanudar", false)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.resume_dnd(cx);
+                                })),
+                        ),
+                ),
+        )
+        // Alertas agrupadas por urgencia
+        .children(notifs.into_iter().map(|n| {
+            let nid = n.id.clone();
+            let target = n.target_section.clone();
+            let (fg, bg) = match n.urgency {
+                Urgency::Urgent => (DANGER, DANGER_BG),
+                Urgency::Today => (WARNING, WARNING_BG),
+                Urgency::Recent => (ACCENT, ACCENT_BG),
+            };
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(badge(n.urgency.label(), fg, bg))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(n.title)),
+                        )
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(n.body)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(
+                            pill_button(
+                                gpui::ElementId::Name(format!("go-notif-{nid}").into()),
+                                format!("Ir a {target} →"),
+                                true,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.jump_to_section(&target, cx);
+                            })),
+                        )
+                        .child(
+                            div()
+                                .id(gpui::ElementId::Name(format!("dis-notif-{nid}").into()))
+                                .px(px(8.0))
+                                .py(px(5.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .text_color(rgb(MUTED))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.dismiss_notification(&nid, cx);
+                                }))
+                                .child("Descartar"),
+                        ),
+                )
+        }))
 }

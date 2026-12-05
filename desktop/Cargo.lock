@@ -5498,6 +5498,7 @@ dependencies = [
 name = "schwarck-desktop"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",

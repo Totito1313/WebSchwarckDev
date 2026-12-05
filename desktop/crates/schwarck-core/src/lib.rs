@@ -8,6 +8,7 @@
 pub mod db;
 pub mod finance;
 pub mod models;
+pub mod notifications;
 pub mod sync;
 
 use std::path::PathBuf;
