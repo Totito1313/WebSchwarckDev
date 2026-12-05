@@ -1,0 +1,11 @@
+[package]
+name = "schwarck-pdf"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+schwarck-core = { path = "../schwarck-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

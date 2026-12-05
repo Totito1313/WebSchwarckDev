@@ -1,0 +1,17 @@
+[package]
+name = "schwarck-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+schwarck-core = { path = "../schwarck-core" }
+schwarck-pdf = { path = "../schwarck-pdf" }
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui-component.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

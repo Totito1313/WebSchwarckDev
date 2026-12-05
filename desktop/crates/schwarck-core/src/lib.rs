@@ -1,0 +1,43 @@
+//! `schwarck-core` — Motor Offline-First compartido para Schwarck Desktop (Windows nativo).
+//!
+//! Contiene:
+//! - `finance`: cálculos canónicos de documentos, tasas y estados (paridad 0.00 con TypeScript).
+//! - `db`: persistencia SQLite en modo WAL (`sync_meta`, `crm_rows`, `portal_cache`, `outbox`, `media_outbox`).
+//! - `sync`: cliente Supabase Auth + RPCs delta (`crm_sync_pull`, `crm_sync_push`, `crm_issue_doc_number`).
+
+pub mod db;
+pub mod finance;
+pub mod sync;
+
+use std::path::PathBuf;
+use thiserror::Error;
+
+/// URL pública del proyecto Supabase unificado de Schwarck (`zblcnysojrogwbflived`).
+pub const DEFAULT_SUPABASE_URL: &str = "https://zblcnysojrogwbflived.supabase.co";
+
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("HTTP error: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Auth / API error ({status}): {message}")]
+    Api { status: u16, message: String },
+    #[error("{0}")]
+    Other(String),
+}
+
+pub type Result<T> = std::result::Result<T, CoreError>;
+
+/// Devuelve la ruta estándar del archivo SQLite en `%LOCALAPPDATA%\Schwarck\Desktop\schwarck_v2.db`.
+pub fn default_db_path() -> Result<PathBuf> {
+    let dirs = directories::ProjectDirs::from("dev", "Schwarck", "SchwarckDesktop")
+        .ok_or_else(|| CoreError::Other("No se pudo resolver el directorio de datos local".into()))?;
+    let data_dir = dirs.data_local_dir();
+    std::fs::create_dir_all(data_dir)?;
+    Ok(data_dir.join("schwarck_v2.db"))
+}

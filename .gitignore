@@ -21,3 +21,6 @@ mobile/*.mobileprovision
 keystore.properties
 *.jks
 *.keystore
+desktop/target/
+*.db-wal
+*.db-shm

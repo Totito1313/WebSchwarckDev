@@ -1,0 +1,343 @@
+//! Motor SQLite WAL local (`schwarck_v2.db`).
+//! Esquema 100 % simétrico con `mobile/src/lib/sync/db.ts`.
+
+use crate::Result;
+use chrono::Utc;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+const SCHEMA_SQL: &str = r#"
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA temp_store = MEMORY;
+
+CREATE TABLE IF NOT EXISTS sync_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS crm_rows (
+  tbl TEXT NOT NULL,
+  id TEXT NOT NULL,
+  json TEXT NOT NULL,
+  server_updated_at TEXT NOT NULL DEFAULT '',
+  deleted_at TEXT,
+  PRIMARY KEY (tbl, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_crm_rows_tbl_active
+  ON crm_rows(tbl) WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS portal_cache (
+  client_id TEXT PRIMARY KEY,
+  json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outbox (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  tbl TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  op TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  retries INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_outbox_scope_created
+  ON outbox(scope, created_at);
+
+CREATE TABLE IF NOT EXISTS media_outbox (
+  id TEXT PRIMARY KEY,
+  bucket TEXT NOT NULL,
+  local_uri TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  outbox_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL
+);
+"#;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutboxItem {
+    pub id: String,
+    pub scope: String,
+    pub tbl: String,
+    pub row_id: String,
+    pub op: String,
+    pub payload: Value,
+    pub created_at: String,
+    pub retries: i64,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LocalDbStats {
+    pub crm_active_rows: u64,
+    pub portal_cached_clients: u64,
+    pub pending_outbox: u64,
+    pub pending_media: u64,
+    pub journal_mode: String,
+}
+
+/// Handle thread-safe a la base SQLite WAL local.
+#[derive(Clone)]
+pub struct LocalDb {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl LocalDb {
+    /// Abre (o crea) la base SQLite en disco en modo WAL.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(SCHEMA_SQL)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// Abre una base SQLite en memoria (ideal para pruebas unitarias).
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(SCHEMA_SQL)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let val = conn
+            .query_row(
+                "SELECT value FROM sync_meta WHERE key = ?1",
+                params![key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(val)
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Inserta o actualiza una fila CRM y registra la mutación en `outbox` en una sola transacción.
+    pub fn upsert_crm_local(&self, tbl: &str, row_id: &str, payload: &Value) -> Result<String> {
+        let now = Utc::now().to_rfc3339();
+        let json = serde_json::to_string(payload)?;
+        let outbox_id = format!("crm:{tbl}:{row_id}");
+
+        let mut conn = self.conn.lock().expect("sqlite lock poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, NULL)
+             ON CONFLICT(tbl, id) DO UPDATE SET json = excluded.json, deleted_at = NULL",
+            params![tbl, row_id, json, now],
+        )?;
+        tx.execute(
+            "INSERT INTO outbox (id, scope, tbl, row_id, op, payload, created_at, retries, last_error)
+             VALUES (?1, 'crm', ?2, ?3, 'upsert', ?4, ?5, 0, NULL)
+             ON CONFLICT(id) DO UPDATE SET op = 'upsert', payload = excluded.payload, created_at = excluded.created_at, last_error = NULL",
+            params![outbox_id, tbl, row_id, json, now],
+        )?;
+        tx.commit()?;
+        Ok(outbox_id)
+    }
+
+    /// Marca soft-delete en SQLite y encola la baja en `outbox` en la misma transacción.
+    pub fn delete_crm_local(&self, tbl: &str, row_id: &str) -> Result<String> {
+        let now = Utc::now().to_rfc3339();
+        let outbox_id = format!("crm:{tbl}:{row_id}");
+
+        let mut conn = self.conn.lock().expect("sqlite lock poisoned");
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE crm_rows SET deleted_at = ?1 WHERE tbl = ?2 AND id = ?3",
+            params![now, tbl, row_id],
+        )?;
+        tx.execute(
+            "INSERT INTO outbox (id, scope, tbl, row_id, op, payload, created_at, retries, last_error)
+             VALUES (?1, 'crm', ?2, ?3, 'delete', '{}', ?4, 0, NULL)
+             ON CONFLICT(id) DO UPDATE SET op = 'delete', payload = '{}', created_at = excluded.created_at, last_error = NULL",
+            params![outbox_id, tbl, row_id, now],
+        )?;
+        tx.commit()?;
+        Ok(outbox_id)
+    }
+
+    /// Aplica una fila recibida desde `crm_sync_pull` (sin tocar `outbox`).
+    pub fn apply_remote_crm_row(
+        &self,
+        tbl: &str,
+        row_id: &str,
+        payload: &Value,
+        server_updated_at: &str,
+        deleted_at: Option<&str>,
+    ) -> Result<()> {
+        let json = serde_json::to_string(payload)?;
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        conn.execute(
+            "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(tbl, id) DO UPDATE SET
+               json = excluded.json,
+               server_updated_at = excluded.server_updated_at,
+               deleted_at = excluded.deleted_at",
+            params![tbl, row_id, json, server_updated_at, deleted_at],
+        )?;
+        Ok(())
+    }
+
+    /// Lista todas las filas activas (`deleted_at IS NULL`) de una tabla CRM.
+    pub fn list_crm_rows(&self, tbl: &str) -> Result<Vec<Value>> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT json FROM crm_rows WHERE tbl = ?1 AND deleted_at IS NULL ORDER BY server_updated_at DESC",
+        )?;
+        let rows = stmt.query_map(params![tbl], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for item in rows {
+            let raw = item?;
+            if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                out.push(v);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_outbox(&self, scope: &str) -> Result<Vec<OutboxItem>> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, scope, tbl, row_id, op, payload, created_at, retries, last_error
+             FROM outbox WHERE scope = ?1 ORDER BY created_at ASC",
+        )?;
+        let rows = stmt.query_map(params![scope], |r| {
+            let raw_payload: String = r.get(5)?;
+            Ok(OutboxItem {
+                id: r.get(0)?,
+                scope: r.get(1)?,
+                tbl: r.get(2)?,
+                row_id: r.get(3)?,
+                op: r.get(4)?,
+                payload: serde_json::from_str(&raw_payload).unwrap_or(Value::Null),
+                created_at: r.get(6)?,
+                retries: r.get(7)?,
+                last_error: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn ack_outbox(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn fail_outbox(&self, id: &str, err: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        conn.execute(
+            "UPDATE outbox SET retries = retries + 1, last_error = ?1 WHERE id = ?2",
+            params![err, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn stats(&self) -> Result<LocalDbStats> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let crm_active_rows = conn.query_row(
+            "SELECT COUNT(*) FROM crm_rows WHERE deleted_at IS NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64;
+        let portal_cached_clients = conn.query_row(
+            "SELECT COUNT(*) FROM portal_cache",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64;
+        let pending_outbox = conn.query_row(
+            "SELECT COUNT(*) FROM outbox",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64;
+        let pending_media = conn.query_row(
+            "SELECT COUNT(*) FROM media_outbox WHERE status != 'done'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? as u64;
+        let journal_mode: String =
+            conn.query_row("PRAGMA journal_mode;", [], |r| r.get(0))?;
+
+        Ok(LocalDbStats {
+            crm_active_rows,
+            portal_cached_clients,
+            pending_outbox,
+            pending_media,
+            journal_mode,
+        })
+    }
+
+    pub fn wipe_all(&self) -> Result<()> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        conn.execute_batch(
+            "DELETE FROM sync_meta; DELETE FROM crm_rows; DELETE FROM portal_cache; DELETE FROM outbox; DELETE FROM media_outbox;",
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sqlite_local_upsert_delete_and_outbox_cycle() {
+        let db = LocalDb::open_in_memory().expect("open_in_memory");
+        let id = db
+            .upsert_crm_local(
+                "crm_customers",
+                "m_test_cust1",
+                &json!({ "id": "m_test_cust1", "name": "Acme C.A." }),
+            )
+            .expect("upsert");
+        assert_eq!(id, "crm:crm_customers:m_test_cust1");
+
+        let rows = db.list_crm_rows("crm_customers").expect("list");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], "Acme C.A.");
+
+        let outbox = db.list_outbox("crm").expect("outbox");
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].op, "upsert");
+
+        db.delete_crm_local("crm_customers", "m_test_cust1")
+            .expect("delete");
+        assert!(db.list_crm_rows("crm_customers").expect("list").is_empty());
+
+        let outbox = db.list_outbox("crm").expect("outbox after delete");
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].op, "delete");
+
+        db.ack_outbox(&id).expect("ack");
+        assert_eq!(db.stats().expect("stats").pending_outbox, 0);
+    }
+}

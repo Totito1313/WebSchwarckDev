@@ -1,0 +1,16 @@
+[package]
+name = "schwarck-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+directories.workspace = true
+tracing.workspace = true

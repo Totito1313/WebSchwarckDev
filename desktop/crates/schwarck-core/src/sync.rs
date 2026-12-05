@@ -1,0 +1,228 @@
+//! Cliente de sincronización Supabase (Auth + RPCs `crm_sync_pull` / `crm_sync_push`).
+//! Comparte contrato con `shared/sync-contract.json` y `mobile/src/lib/sync/crm-sync.ts`.
+
+use crate::db::LocalDb;
+use crate::{CoreError, DEFAULT_SUPABASE_URL, Result};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+const CURSORS_META_KEY: &str = "crm:sync:cursors:v1";
+
+#[derive(Debug, Clone)]
+pub struct SupabaseClient {
+    http: Client,
+    base_url: String,
+    anon_key: String,
+    access_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthSession {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: i64,
+    pub user_email: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SyncReport {
+    pub pushed: usize,
+    pub pulled: usize,
+    pub remaining_outbox: usize,
+}
+
+impl SupabaseClient {
+    pub fn new(base_url: impl Into<String>, anon_key: impl Into<String>) -> Self {
+        Self {
+            http: Client::new(),
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            anon_key: anon_key.into(),
+            access_token: None,
+        }
+    }
+
+    pub fn for_schwarck(anon_key: impl Into<String>) -> Self {
+        Self::new(DEFAULT_SUPABASE_URL, anon_key)
+    }
+
+    pub fn set_access_token(&mut self, token: Option<String>) {
+        self.access_token = token;
+    }
+
+    fn bearer(&self) -> &str {
+        self.access_token.as_deref().unwrap_or(&self.anon_key)
+    }
+
+    /// Inicia sesión contra Supabase Auth (`/auth/v1/token?grant_type=password`).
+    pub async fn sign_in_password(&mut self, email: &str, password: &str) -> Result<AuthSession> {
+        let url = format!("{}/auth/v1/token?grant_type=password", self.base_url);
+        let res = self
+            .http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&json!({ "email": email, "password": password }))
+            .send()
+            .await?;
+
+        let status = res.status().as_u16();
+        let body: Value = res.json().await?;
+        if status >= 400 {
+            let msg = body["error_description"]
+                .as_str()
+                .or_else(|| body["msg"].as_str())
+                .unwrap_or("Error de autenticación")
+                .to_string();
+            return Err(CoreError::Api { status, message: msg });
+        }
+
+        let session = AuthSession {
+            access_token: body["access_token"].as_str().unwrap_or_default().to_string(),
+            refresh_token: body["refresh_token"].as_str().unwrap_or_default().to_string(),
+            expires_in: body["expires_in"].as_i64().unwrap_or(3600),
+            user_email: body["user"]["email"].as_str().map(str::to_string),
+        };
+        self.access_token = Some(session.access_token.clone());
+        Ok(session)
+    }
+
+    /// Envía las mutaciones en `outbox` mediante la RPC `crm_sync_push`.
+    pub async fn push_crm_outbox(&self, db: &LocalDb) -> Result<usize> {
+        let pending = db.list_outbox("crm")?;
+        if pending.is_empty() {
+            return Ok(0);
+        }
+        let ops: Vec<Value> = pending
+            .iter()
+            .map(|item| {
+                json!({
+                    "table": item.tbl,
+                    "op": item.op,
+                    "id": item.row_id,
+                    "row": item.payload,
+                })
+            })
+            .collect();
+
+        let url = format!("{}/rest/v1/rpc/crm_sync_push", self.base_url);
+        let res = self
+            .http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(self.bearer())
+            .json(&json!({ "p_ops": ops }))
+            .send()
+            .await?;
+
+        let status = res.status().as_u16();
+        if status >= 400 {
+            let text = res.text().await.unwrap_or_default();
+            for item in &pending {
+                let _ = db.fail_outbox(&item.id, &text);
+            }
+            return Err(CoreError::Api { status, message: text });
+        }
+
+        for item in &pending {
+            db.ack_outbox(&item.id)?;
+        }
+        Ok(pending.len())
+    }
+
+    /// Descarga deltas incrementales (`WHERE server_updated_at > cursor`) mediante `crm_sync_pull`.
+    pub async fn pull_crm_delta(&self, db: &LocalDb) -> Result<usize> {
+        let mut cursors: HashMap<String, String> = db
+            .get_meta(CURSORS_META_KEY)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let url = format!("{}/rest/v1/rpc/crm_sync_pull", self.base_url);
+        let res = self
+            .http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(self.bearer())
+            .json(&json!({ "p_cursors": cursors, "p_limit": 500 }))
+            .send()
+            .await?;
+
+        let status = res.status().as_u16();
+        let body: Value = res.json().await?;
+        if status >= 400 {
+            return Err(CoreError::Api {
+                status,
+                message: body.to_string(),
+            });
+        }
+
+        let mut changed = 0usize;
+        if let Some(tables) = body.get("tables").and_then(Value::as_object) {
+            for (tbl, rows_val) in tables {
+                if let Some(rows) = rows_val.as_array() {
+                    for row in rows {
+                        let id = row
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("default");
+                        let srv = row
+                            .get("server_updated_at")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let deleted = row.get("deleted_at").and_then(Value::as_str);
+                        db.apply_remote_crm_row(tbl, id, row, srv, deleted)?;
+                        changed += 1;
+                    }
+                }
+            }
+        }
+
+        if let Some(next_cursors) = body.get("cursors").and_then(Value::as_object) {
+            for (k, v) in next_cursors {
+                if let Some(ts) = v.as_str() {
+                    cursors.insert(k.clone(), ts.to_string());
+                }
+            }
+            let raw = serde_json::to_string(&cursors)?;
+            db.set_meta(CURSORS_META_KEY, &raw)?;
+        }
+
+        Ok(changed)
+    }
+
+    /// Ciclo completo Offline-First: Push `_outbox` -> Pull delta.
+    pub async fn sync_crm(&self, db: &LocalDb) -> Result<SyncReport> {
+        let pushed = self.push_crm_outbox(db).await?;
+        let pulled = self.pull_crm_delta(db).await?;
+        let remaining_outbox = db.list_outbox("crm")?.len();
+        Ok(SyncReport {
+            pushed,
+            pulled,
+            remaining_outbox,
+        })
+    }
+
+    /// Solicita correlativo atómico en Postgres (`crm_issue_doc_number`).
+    pub async fn issue_doc_number(&self, doc_id: &str) -> Result<String> {
+        let url = format!("{}/rest/v1/rpc/crm_issue_doc_number", self.base_url);
+        let mut body = Map::new();
+        body.insert("p_doc_id".into(), Value::String(doc_id.into()));
+        let res = self
+            .http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .bearer_auth(self.bearer())
+            .json(&Value::Object(body))
+            .send()
+            .await?;
+        let status = res.status().as_u16();
+        let val: Value = res.json().await?;
+        if status >= 400 {
+            return Err(CoreError::Api {
+                status,
+                message: val.to_string(),
+            });
+        }
+        Ok(val.as_str().unwrap_or_default().to_string())
+    }
+}
