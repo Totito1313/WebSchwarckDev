@@ -56,7 +56,8 @@
       { "name": "portal_documents", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
       { "name": "portal_meetings", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
       { "name": "portal_ratings", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
-      { "name": "portal_templates", "pk": "uuid", "mode": "lww", "rls": "admin_only" }
+      { "name": "portal_templates", "pk": "uuid", "mode": "lww", "rls": "admin_only" },
+      { "name": "portal_content_annotations", "pk": "text", "mode": "lww", "rls": "admin_only" }
     ]
   },
   "rpcs": {

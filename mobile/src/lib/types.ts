@@ -299,6 +299,21 @@ export interface PortalRating {
   created_at?: string | null;
 }
 
+/** Fase 4 — F7: anotación visual sobre imagen/video (paridad 1:1 con schwarck-core). */
+export interface PortalContentAnnotation {
+  id: string;
+  content_id: string;
+  client_id: string;
+  asset_idx: number;
+  x: number;
+  y: number;
+  timestamp_ms?: number | null;
+  author: string;
+  note: string;
+  resolved: boolean;
+  created_at: string;
+}
+
 export interface PortalDataset {
   client: PortalClient;
   members: PortalMember[];

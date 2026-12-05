@@ -14,6 +14,7 @@ use gpui::{
 use schwarck_core::chat::ChatMessage;
 use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
+use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     Campaign, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Page, Task,
     TimeEntry, build_whatsapp_reminder, today_iso,
@@ -35,6 +36,7 @@ pub enum NavSection {
     Resumen,
     Bandeja,
     Chat,
+    Revision,
     Clientes,
     Leads,
     Proyectos,
@@ -47,10 +49,11 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    const ALL: [NavSection; 12] = [
+    const ALL: [NavSection; 13] = [
         NavSection::Resumen,
         NavSection::Bandeja,
         NavSection::Chat,
+        NavSection::Revision,
         NavSection::Clientes,
         NavSection::Leads,
         NavSection::Proyectos,
@@ -67,6 +70,7 @@ impl NavSection {
             NavSection::Resumen => "Resumen",
             NavSection::Bandeja => "Bandeja (F3)",
             NavSection::Chat => "Chat v3 (F5)",
+            NavSection::Revision => "Revisión (F7)",
             NavSection::Clientes => "Clientes",
             NavSection::Leads => "Leads (F1)",
             NavSection::Proyectos => "Proyectos",
@@ -84,6 +88,7 @@ impl NavSection {
             NavSection::Resumen => "1",
             NavSection::Bandeja => "B",
             NavSection::Chat => "C",
+            NavSection::Revision => "R",
             NavSection::Clientes => "2",
             NavSection::Leads => "3",
             NavSection::Proyectos => "4",
@@ -107,6 +112,7 @@ pub struct SchwarckApp {
     pub dnd_status: DndStatus,
     pub chat_messages: Vec<ChatMessage>,
     pub chat_fts_filter: String,
+    pub annotations: Vec<VisualAnnotation>,
     pub active_nav: NavSection,
     pub timer_started_at: Option<Instant>,
     pub palette_open: bool,
@@ -131,6 +137,7 @@ impl SchwarckApp {
 
         let _ = db.seed_demo_if_empty();
         let _ = db.seed_demo_chat_if_empty();
+        let _ = db.seed_demo_annotations_if_empty();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
@@ -138,6 +145,7 @@ impl SchwarckApp {
         let dismissed = db.load_dismissed_notifications().unwrap_or_default();
         let notifications = build_unified_notifications(&snapshot, &dismissed);
         let chat_messages = db.list_chat_messages().unwrap_or_default();
+        let annotations = db.list_annotations().unwrap_or_default();
 
         Self {
             db,
@@ -149,6 +157,7 @@ impl SchwarckApp {
             dnd_status,
             chat_messages,
             chat_fts_filter: String::new(),
+            annotations,
             active_nav: NavSection::Resumen,
             timer_started_at: None,
             palette_open: false,
@@ -169,6 +178,7 @@ impl SchwarckApp {
             .db
             .search_chat_fts(&self.chat_fts_filter)
             .unwrap_or_default();
+        self.annotations = self.db.list_annotations().unwrap_or_default();
         self.status_banner = msg.into();
         cx.notify();
     }
@@ -554,6 +564,39 @@ impl SchwarckApp {
         }
     }
 
+    pub fn quick_add_annotation(&mut self, cx: &mut Context<Self>) {
+        let n = self.annotations.len() + 1;
+        let x = ((n as f64 * 0.23) % 0.80) + 0.10;
+        let y = ((n as f64 * 0.31) % 0.70) + 0.15;
+        let _ = self.db.save_annotation(VisualAnnotation {
+            content_id: "cnt_reel_lanzamiento".into(),
+            content_title: "Reel Lanzamiento — Café Ávila".into(),
+            client_id: "m_demo_cus_1".into(),
+            asset_idx: 0,
+            x,
+            y,
+            timestamp_ms: Some((n as u64) * 3_500),
+            author: "Schwarck Estudio".into(),
+            note: format!("Observación visual #{n} agregada sobre el lienzo."),
+            resolved: false,
+            ..Default::default()
+        });
+        self.reload(format!("Pin #{n} guardado en SQLite + outbox"), cx);
+    }
+
+    pub fn toggle_annotation(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(ann)) = self.db.toggle_annotation_resolved(id) {
+            self.reload(
+                if ann.resolved {
+                    "Anotación marcada como resuelta"
+                } else {
+                    "Anotación reabierta"
+                },
+                cx,
+            );
+        }
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
@@ -607,6 +650,7 @@ impl SchwarckApp {
                 "1" => self.set_nav(NavSection::Resumen, cx),
                 "b" | "B" => self.set_nav(NavSection::Bandeja, cx),
                 "c" | "C" => self.set_nav(NavSection::Chat, cx),
+                "r" | "R" => self.set_nav(NavSection::Revision, cx),
                 "2" => self.set_nav(NavSection::Clientes, cx),
                 "3" => self.set_nav(NavSection::Leads, cx),
                 "4" => self.set_nav(NavSection::Proyectos, cx),
@@ -631,6 +675,7 @@ impl Render for SchwarckApp {
             NavSection::Resumen => views::render_resumen(self, cx).into_any_element(),
             NavSection::Bandeja => views::render_bandeja(self, cx).into_any_element(),
             NavSection::Chat => views::render_chat(self, cx).into_any_element(),
+            NavSection::Revision => views::render_revision(self, cx).into_any_element(),
             NavSection::Clientes => views::render_clientes(self, cx).into_any_element(),
             NavSection::Leads => views::render_leads(self, cx).into_any_element(),
             NavSection::Proyectos => views::render_proyectos(self, cx).into_any_element(),

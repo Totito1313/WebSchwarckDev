@@ -8,6 +8,7 @@
 pub mod chat;
 pub mod db;
 pub mod finance;
+pub mod markup;
 pub mod models;
 pub mod notifications;
 pub mod sync;

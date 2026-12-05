@@ -1086,3 +1086,126 @@ pub fn render_chat(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl Int
                 .child(right)
         }))
 }
+
+pub fn render_revision(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let anns = app.annotations.clone();
+    let open_count = anns.iter().filter(|a| !a.resolved).count();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Revisión Visual Anotada — Markup (F7)",
+            format!(
+                "{} pines totales · {} abiertos · Coordenadas normalizadas (x, y) + timecode",
+                anns.len(),
+                open_count
+            ),
+            Some(
+                pill_button("btn-add-pin", "+ Nuevo pin en lienzo", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_annotation(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        // Lienzo visual GPU (480 x 210 px) con pines posicionados en (x, y)
+        .child(
+            card()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(div().text_sm().text_color(rgb(TEXT)).child("Lienzo activo: Reel Lanzamiento — Café Ávila"))
+                        .child(badge("16:9 · Asset #0", ACCENT, ACCENT_BG)),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w(px(560.0))
+                        .h(px(200.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(0x0d131d))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .children(anns.iter().enumerate().map(|(i, a)| {
+                            let left = (a.x as f32) * 524.0;
+                            let top = (a.y as f32) * 168.0;
+                            let aid = a.id.clone();
+                            let pin_bg = if a.resolved { SUCCESS } else { WARNING };
+                            div()
+                                .id(gpui::ElementId::Name(format!("pin-{aid}").into()))
+                                .absolute()
+                                .left(px(left))
+                                .top(px(top))
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(999.0))
+                                .bg(rgb(pin_bg))
+                                .text_color(rgb(0x090c10))
+                                .text_xs()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.toggle_annotation(&aid, cx);
+                                }))
+                                .child(format!("{}", i + 1))
+                        })),
+                ),
+        )
+        // Lista de anotaciones con resolución en 1 clic
+        .children(anns.into_iter().enumerate().map(|(i, a)| {
+            let aid = a.id.clone();
+            let tc = a
+                .timecode_label()
+                .map(|t| format!(" · ⏱ {t}"))
+                .unwrap_or_default();
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(badge(format!("#{}", i + 1), ACCENT, ACCENT_BG))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(a.author))
+                                .child(if a.resolved {
+                                    badge("RESUELTO", SUCCESS, SUCCESS_BG)
+                                } else {
+                                    badge("ABIERTO", WARNING, WARNING_BG)
+                                }),
+                        )
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(a.note))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!("Pos: ({:.0}%, {:.0}%){tc}", a.x * 100.0, a.y * 100.0)),
+                        ),
+                )
+                .child(
+                    pill_button(
+                        gpui::ElementId::Name(format!("res-ann-{aid}").into()),
+                        if a.resolved { "Reabrir" } else { "Resolver ✓" },
+                        !a.resolved,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.toggle_annotation(&aid, cx);
+                    })),
+                )
+        }))
+}
