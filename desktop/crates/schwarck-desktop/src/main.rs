@@ -6,16 +6,17 @@ mod theme;
 mod views;
 
 use gpui::{
-    App, AppContext, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, px, rgb,
-    size, InteractiveElement,
+    App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowBounds,
+    WindowOptions, div, px, rgb, size,
 };
 use schwarck_core::db::{LocalDb, LocalDbStats};
+use schwarck_core::finance::DocTax;
 use schwarck_core::models::{
-    Customer, DashboardSnapshot, Expense, Lead, Task, TimeEntry, today_iso,
+    Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Task, TimeEntry, today_iso,
 };
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_pdf::summarize_for_pdf;
+use schwarck_pdf::export_doc_pdf_to_dir;
 use std::time::Instant;
 use theme::{
     ACCENT, BG, BORDER, DIM, ELEVATED, MUTED, SIDEBAR, SUCCESS, SUCCESS_BG, SURFACE,
@@ -30,16 +31,18 @@ pub enum NavSection {
     Proyectos,
     Horas,
     Gastos,
+    Documentos,
 }
 
 impl NavSection {
-    const ALL: [NavSection; 6] = [
+    const ALL: [NavSection; 7] = [
         NavSection::Resumen,
         NavSection::Clientes,
         NavSection::Leads,
         NavSection::Proyectos,
         NavSection::Horas,
         NavSection::Gastos,
+        NavSection::Documentos,
     ];
 
     fn label(self) -> &'static str {
@@ -50,6 +53,7 @@ impl NavSection {
             NavSection::Proyectos => "Proyectos",
             NavSection::Horas => "Horas",
             NavSection::Gastos => "Gastos",
+            NavSection::Documentos => "Documentos (PDF)",
         }
     }
 
@@ -61,6 +65,7 @@ impl NavSection {
             NavSection::Proyectos => "4",
             NavSection::Horas => "5",
             NavSection::Gastos => "6",
+            NavSection::Documentos => "7",
         }
     }
 }
@@ -95,9 +100,6 @@ impl SchwarckApp {
         let _ = db.seed_demo_if_empty();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
-
-        // Verifica enlace vivo con `schwarck-pdf` (preparado para Typst en Fase 3C)
-        let _ = summarize_for_pdf(&Default::default());
 
         Self {
             db,
@@ -245,6 +247,77 @@ impl SchwarckApp {
         self.reload(format!("{label} (soft-delete + outbox)"), cx);
     }
 
+    pub fn quick_add_doc(&mut self, doc_type: &str, cx: &mut Context<Self>) {
+        let customer_id = self
+            .snapshot
+            .customers
+            .first()
+            .map(|c| c.id.clone())
+            .unwrap_or_default();
+        let label = if doc_type == "quote" { "Cotización" } else { "Factura" };
+        let _ = self.db.save_doc(DocRecord {
+            doc_type: doc_type.into(),
+            status: "draft".into(),
+            customer_id,
+            currency: "USD".into(),
+            issue_date: today_iso(),
+            notes: "Emitido desde Schwarck Desktop (Offline-First)".into(),
+            items: vec![DocLineItem {
+                description: format!("Servicio profesional ({label})"),
+                qty: 1.0,
+                price: 450.0,
+            }],
+            tax: Some(DocTax { rate: 16.0 }),
+            ..Default::default()
+        });
+        self.reload(format!("Borrador de {label} creado en crm_docs + outbox"), cx);
+    }
+
+    pub fn record_payment(&mut self, doc_id: &str, amount: f64, cx: &mut Context<Self>) {
+        if let Ok(Some(doc)) = self.db.record_doc_payment(doc_id, amount, "Transferencia / Zelle") {
+            let num = if doc.number.is_empty() { doc.id } else { doc.number };
+            self.reload(format!("Cobro de ${amount:.2} registrado en {num} (append-only)"), cx);
+        }
+    }
+
+    pub fn share_doc_link(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(url)) = self.db.ensure_doc_share_url(doc_id) {
+            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+            self.reload(format!("Enlace copiado al portapapeles: {url}"), cx);
+        }
+    }
+
+    pub fn export_and_open_pdf(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
+            return;
+        };
+        let cust = self
+            .snapshot
+            .customers
+            .iter()
+            .find(|c| c.id == doc.customer_id)
+            .cloned();
+        let pdf_dir = default_db_path()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("pdfs")))
+            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
+
+        match export_doc_pdf_to_dir(&pdf_dir, &doc, cust.as_ref()) {
+            Ok(path) => {
+                let p_str = path.display().to_string();
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &p_str])
+                    .spawn();
+                self.status_banner = format!("PDF vectorial generado y abierto: {p_str}");
+                cx.notify();
+            }
+            Err(err) => {
+                self.status_banner = format!("Error exportando PDF: {err}");
+                cx.notify();
+            }
+        }
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
@@ -301,6 +374,7 @@ impl SchwarckApp {
                 "4" => self.set_nav(NavSection::Proyectos, cx),
                 "5" => self.set_nav(NavSection::Horas, cx),
                 "6" => self.set_nav(NavSection::Gastos, cx),
+                "7" => self.set_nav(NavSection::Documentos, cx),
                 _ => {}
             }
         }
@@ -319,6 +393,7 @@ impl Render for SchwarckApp {
             NavSection::Proyectos => views::render_proyectos(self, cx).into_any_element(),
             NavSection::Horas => views::render_horas(self, cx).into_any_element(),
             NavSection::Gastos => views::render_gastos(self, cx).into_any_element(),
+            NavSection::Documentos => views::render_documentos(self, cx).into_any_element(),
         };
 
         let mut root = div()

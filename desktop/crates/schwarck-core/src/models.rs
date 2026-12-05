@@ -3,7 +3,10 @@
 
 use crate::Result;
 use crate::db::LocalDb;
-use crate::finance::{DocInput, doc_status, doc_totals};
+use crate::finance::{
+    DocDiscount, DocInput, DocItem, DocPayment, DocShipping, DocTax, DocTotals, DocWithholding,
+    doc_status, doc_totals,
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -154,6 +157,117 @@ pub struct Expense {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocLineItem {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub qty: f64,
+    #[serde(default)]
+    pub price: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocPaymentRecord {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocRecord {
+    pub id: String,
+    #[serde(rename = "type", default)]
+    pub doc_type: String, // "invoice" | "quote" | "proposal" | "receipt"
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub number: String,
+    #[serde(rename = "customerId", default)]
+    pub customer_id: String,
+    #[serde(rename = "projectId", default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(rename = "issueDate", default)]
+    pub issue_date: String,
+    #[serde(rename = "dueDate", default)]
+    pub due_date: Option<String>,
+    #[serde(rename = "validUntil", default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub items: Vec<DocLineItem>,
+    #[serde(default)]
+    pub discount: Option<DocDiscount>,
+    #[serde(default)]
+    pub tax: Option<DocTax>,
+    #[serde(default)]
+    pub withholding: Option<DocWithholding>,
+    #[serde(default)]
+    pub shipping: Option<DocShipping>,
+    #[serde(default)]
+    pub payments: Vec<DocPaymentRecord>,
+    #[serde(rename = "shareToken", default)]
+    pub share_token: Option<String>,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+impl DocRecord {
+    pub fn to_doc_input(&self) -> DocInput {
+        DocInput {
+            doc_type: self.doc_type.clone(),
+            status: self.status.clone(),
+            due_date: self.due_date.clone(),
+            valid_until: self.valid_until.clone(),
+            items: self
+                .items
+                .iter()
+                .map(|i| DocItem {
+                    qty: i.qty,
+                    price: i.price,
+                })
+                .collect(),
+            discount: self.discount.clone(),
+            tax: self.tax.clone(),
+            withholding: self.withholding.clone(),
+            shipping: self.shipping.clone(),
+            payments: self
+                .payments
+                .iter()
+                .map(|p| DocPayment { amount: p.amount })
+                .collect(),
+        }
+    }
+
+    pub fn totals(&self) -> DocTotals {
+        doc_totals(&self.to_doc_input())
+    }
+
+    pub fn computed_status(&self) -> String {
+        doc_status(&self.to_doc_input(), &today_iso(), None)
+    }
+
+    pub fn type_label(&self) -> &'static str {
+        match self.doc_type.as_str() {
+            "invoice" => "Factura",
+            "quote" => "Cotización",
+            "proposal" => "Propuesta",
+            "receipt" => "Recibo",
+            _ => "Documento",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub customers: Vec<Customer>,
@@ -162,6 +276,7 @@ pub struct DashboardSnapshot {
     pub tasks: Vec<Task>,
     pub time_entries: Vec<TimeEntry>,
     pub expenses: Vec<Expense>,
+    pub docs: Vec<DocRecord>,
     pub docs_count: usize,
     pub invoiced_total: f64,
     pub receivable_total: f64,
@@ -371,6 +486,92 @@ impl LocalDb {
         Ok(x)
     }
 
+    pub fn list_docs(&self) -> Result<Vec<DocRecord>> {
+        parse_rows(self.list_crm_rows("crm_docs")?)
+    }
+
+    pub fn save_doc(&self, mut d: DocRecord) -> Result<DocRecord> {
+        if d.id.is_empty() {
+            d.id = gen_crm_id("doc");
+        }
+        if d.doc_type.is_empty() {
+            d.doc_type = "invoice".into();
+        }
+        if d.status.is_empty() {
+            d.status = "draft".into();
+        }
+        if d.currency.is_empty() {
+            d.currency = "USD".into();
+        }
+        if d.issue_date.is_empty() {
+            d.issue_date = today_iso();
+        }
+        d.updated_at = now_iso();
+        self.upsert_crm_local("crm_docs", &d.id, &serde_json::to_value(&d)?)?;
+        Ok(d)
+    }
+
+    /// Registra un cobro append-only (`crm_doc_payments`) y actualiza el documento en SQLite + outbox.
+    pub fn record_doc_payment(&self, doc_id: &str, amount: f64, method: &str) -> Result<Option<DocRecord>> {
+        if !(amount > 0.0 && amount.is_finite()) {
+            return Ok(None);
+        }
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        let pay = DocPaymentRecord {
+            id: gen_crm_id("pay"),
+            amount,
+            date: today_iso(),
+            method: method.to_string(),
+            note: "Registrado desde Schwarck Desktop".into(),
+        };
+        self.upsert_crm_local(
+            "crm_doc_payments",
+            &pay.id,
+            &json!({
+                "id": pay.id,
+                "doc_id": doc.id,
+                "amount": pay.amount,
+                "date": pay.date,
+                "method": pay.method,
+                "note": pay.note,
+            }),
+        )?;
+        doc.payments.push(pay);
+        if doc.status == "draft" {
+            doc.status = "sent".into();
+        }
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Genera o reutiliza el enlace público `/documento/#token` (tabla `crm_doc_shares`).
+    pub fn ensure_doc_share_url(&self, doc_id: &str) -> Result<Option<String>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        let token = if let Some(existing) = doc.share_token.clone().filter(|t| !t.is_empty()) {
+            existing
+        } else {
+            let fresh = format!("tok_{}", gen_crm_id("shr"));
+            doc.share_token = Some(fresh.clone());
+            self.upsert_crm_local(
+                "crm_doc_shares",
+                &fresh,
+                &json!({
+                    "id": fresh,
+                    "doc_id": doc.id,
+                    "token": fresh,
+                    "created_at": now_iso(),
+                }),
+            )?;
+            let _ = self.save_doc(doc)?;
+            fresh
+        };
+        Ok(Some(format!("https://schwarckdev.com/documento/#{token}")))
+    }
+
     /// Calcula el snapshot operativo completo desde SQLite local (< 1 ms, 100 % offline).
     pub fn dashboard_snapshot(&self) -> Result<DashboardSnapshot> {
         let customers = self.list_customers()?;
@@ -379,22 +580,21 @@ impl LocalDb {
         let tasks = self.list_tasks()?;
         let time_entries = self.list_time_entries()?;
         let expenses = self.list_expenses()?;
-        let docs_raw = self.list_crm_rows("crm_docs")?;
+        let docs = self.list_docs()?;
         let today = today_iso();
 
         let mut invoiced_total = 0.0;
         let mut receivable_total = 0.0;
         let mut overdue_count = 0usize;
 
-        for raw in &docs_raw {
-            if let Ok(doc) = serde_json::from_value::<DocInput>(raw.clone()) {
-                if doc.doc_type == "invoice" && doc.status != "void" && doc.status != "draft" {
-                    let t = doc_totals(&doc);
-                    invoiced_total += t.total;
-                    receivable_total += t.due;
-                    if doc_status(&doc, &today, None) == "overdue" {
-                        overdue_count += 1;
-                    }
+        for doc in &docs {
+            let input = doc.to_doc_input();
+            if input.doc_type == "invoice" && input.status != "void" && input.status != "draft" {
+                let t = doc_totals(&input);
+                invoiced_total += t.total;
+                receivable_total += t.due;
+                if doc_status(&input, &today, None) == "overdue" {
+                    overdue_count += 1;
                 }
             }
         }
@@ -415,6 +615,7 @@ impl LocalDb {
 
         let total_expenses: f64 = expenses.iter().map(|e| e.amount).sum();
 
+        let docs_count = docs.len();
         Ok(DashboardSnapshot {
             customers,
             leads,
@@ -422,7 +623,8 @@ impl LocalDb {
             tasks,
             time_entries,
             expenses,
-            docs_count: docs_raw.len(),
+            docs,
+            docs_count,
             invoiced_total,
             receivable_total,
             overdue_count,

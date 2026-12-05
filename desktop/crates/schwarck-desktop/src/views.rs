@@ -518,3 +518,129 @@ pub fn render_gastos(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl I
                 )
         }))
 }
+
+pub fn render_documentos(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let docs = app.snapshot.docs.clone();
+    let customers = app.snapshot.customers.clone();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Documentos Comerciales & PDF Vectorial",
+            format!(
+                "{} documentos en crm_docs · Emisión PDF nativa (< 5 ms) + enlaces /documento/#token",
+                docs.len()
+            ),
+            Some(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        pill_button("btn-new-quote", "+ Cotización", false).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.quick_add_doc("quote", cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        pill_button("btn-new-invoice", "+ Factura", true).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.quick_add_doc("invoice", cx);
+                            },
+                        )),
+                    )
+                    .into_any_element(),
+            ),
+        ))
+        .children(docs.into_iter().map(|d| {
+            let did = d.id.clone();
+            let did_pay = d.id.clone();
+            let did_share = d.id.clone();
+            let totals = d.totals();
+            let status = d.computed_status();
+            let number = if d.number.is_empty() {
+                "BORRADOR".to_string()
+            } else {
+                d.number.clone()
+            };
+            let cust_name = customers
+                .iter()
+                .find(|c| c.id == d.customer_id)
+                .map(|c| format!("{} ({})", c.name, c.company))
+                .unwrap_or_else(|| "Cliente general".to_string());
+
+            let mut actions = div().flex().items_center().gap(px(8.0));
+            if totals.due > 0.005 {
+                let pay_amt = totals.due;
+                actions = actions.child(
+                    pill_button(
+                        gpui::ElementId::Name(format!("pay-doc-{did_pay}").into()),
+                        format!("Cobrar ${:.2}", pay_amt),
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.record_payment(&did_pay, pay_amt, cx);
+                    })),
+                );
+            }
+            actions = actions
+                .child(
+                    pill_button(
+                        gpui::ElementId::Name(format!("share-doc-{did_share}").into()),
+                        "Copiar enlace",
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.share_doc_link(&did_share, cx);
+                    })),
+                )
+                .child(
+                    pill_button(
+                        gpui::ElementId::Name(format!("pdf-doc-{did}").into()),
+                        "Exportar PDF",
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.export_and_open_pdf(&did, cx);
+                    })),
+                );
+
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(badge(d.type_label().to_uppercase(), ACCENT, ACCENT_BG))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(number))
+                                .child(status_badge(&status)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format!("{cust_name} · Emisión: {}", d.issue_date)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!(
+                                    "Total: {} {:.2}  ·  Pagado: {:.2}  ·  Saldo: {:.2}",
+                                    d.currency, totals.total, totals.paid, totals.due
+                                )),
+                        ),
+                )
+                .child(actions)
+        }))
+}
