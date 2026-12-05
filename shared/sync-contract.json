@@ -36,7 +36,8 @@
       { "name": "crm_brands", "kvCol": "brands", "pk": "text", "mode": "lww", "rls": "admin_only" },
       { "name": "crm_campaigns", "kvCol": "campaigns", "pk": "text", "mode": "lww", "rls": "admin_only" },
       { "name": "crm_posts", "kvCol": "posts", "pk": "text", "mode": "lww", "rls": "admin_only" },
-      { "name": "studio_notifications", "kvCol": null, "pk": "text", "mode": "lww", "rls": "admin_only" }
+      { "name": "studio_notifications", "kvCol": null, "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_payment_reminders", "kvCol": null, "pk": "text", "mode": "append_only", "rls": "admin_only" }
     ],
     "portal": [
       { "name": "portal_clients", "pk": "uuid", "mode": "lww", "rls": "member_or_admin" },

@@ -5,7 +5,7 @@ use crate::Result;
 use crate::db::LocalDb;
 use crate::finance::{
     DocDiscount, DocInput, DocItem, DocPayment, DocShipping, DocTax, DocTotals, DocWithholding,
-    doc_status, doc_totals,
+    convert, doc_status, doc_totals, round2,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -298,6 +298,64 @@ pub struct Page {
     pub blocks: Vec<Value>,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CustomerStatement {
+    pub customer: Customer,
+    pub invoices: Vec<DocRecord>,
+    pub total_invoiced_usd: f64,
+    pub total_paid_usd: f64,
+    pub total_due_usd: f64,
+    pub bcv_rate: f64,
+    pub total_due_ves: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PaymentReminder {
+    pub id: String,
+    pub doc_id: Option<String>,
+    pub customer_id: String,
+    pub channel: String,
+    pub amount_usd: f64,
+    pub bcv_rate: f64,
+    pub amount_ves: f64,
+    pub message: String,
+    pub sent_at: String,
+}
+
+pub fn encode_uri_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Construye el mensaje y enlace WhatsApp 1-toque con el saldo en USD y equivalente en VES (tasa BCV).
+pub fn build_whatsapp_reminder(st: &CustomerStatement) -> (String, String) {
+    let msg = format!(
+        "Hola {}, te compartimos tu estado de cuenta actualizado con Schwarck Developer.\nSaldo pendiente: USD {:.2} (equivalente a Bs. {:.2} a tasa BCV {:.2}).\nQuedamos atentos para cualquier consulta.",
+        st.customer.name, st.total_due_usd, st.total_due_ves, st.bcv_rate
+    );
+    let digits: String = st
+        .customer
+        .phone
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    let encoded = encode_uri_component(&msg);
+    let url = if digits.is_empty() {
+        format!("https://wa.me/?text={encoded}")
+    } else {
+        format!("https://wa.me/{digits}?text={encoded}")
+    };
+    (msg, url)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -639,6 +697,92 @@ impl LocalDb {
         p.updated_at = now_iso();
         self.upsert_crm_local("crm_pages", &p.id, &serde_json::to_value(&p)?)?;
         Ok(p)
+    }
+
+    pub fn load_bcv_rate(&self) -> Result<f64> {
+        let rate = self
+            .get_meta("f4:bcv_rate:v1")?
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|r| *r > 0.0 && r.is_finite())
+            .unwrap_or(52.40);
+        Ok(rate)
+    }
+
+    pub fn save_bcv_rate(&self, rate: f64) -> Result<f64> {
+        let safe = if rate > 0.0 && rate.is_finite() {
+            round2(rate)
+        } else {
+            52.40
+        };
+        self.set_meta("f4:bcv_rate:v1", &format!("{safe:.2}"))?;
+        let _ = self.upsert_crm_local(
+            "crm_settings",
+            "default",
+            &json!({ "id": "default", "bcv_rate": safe, "updatedAt": now_iso() }),
+        );
+        Ok(safe)
+    }
+
+    pub fn customer_statement(&self, customer_id: &str) -> Result<Option<CustomerStatement>> {
+        let Some(customer) = self
+            .list_customers()?
+            .into_iter()
+            .find(|c| c.id == customer_id)
+        else {
+            return Ok(None);
+        };
+        let bcv_rate = self.load_bcv_rate()?;
+        let invoices: Vec<DocRecord> = self
+            .list_docs()?
+            .into_iter()
+            .filter(|d| d.customer_id == customer_id && d.doc_type == "invoice" && d.status != "void")
+            .collect();
+
+        let mut total_invoiced_usd = 0.0;
+        let mut total_paid_usd = 0.0;
+        let mut total_due_usd = 0.0;
+        for inv in &invoices {
+            let t = inv.totals();
+            total_invoiced_usd += t.total;
+            total_paid_usd += t.paid;
+            total_due_usd += t.due;
+        }
+        let total_invoiced_usd = round2(total_invoiced_usd);
+        let total_paid_usd = round2(total_paid_usd);
+        let total_due_usd = round2(total_due_usd);
+        let total_due_ves = round2(convert(total_due_usd, "USD", "VES", bcv_rate).unwrap_or(0.0));
+
+        Ok(Some(CustomerStatement {
+            customer,
+            invoices,
+            total_invoiced_usd,
+            total_paid_usd,
+            total_due_usd,
+            bcv_rate,
+            total_due_ves,
+        }))
+    }
+
+    /// Registra un recordatorio append-only en `crm_payment_reminders` + outbox.
+    pub fn log_payment_reminder(
+        &self,
+        st: &CustomerStatement,
+        channel: &str,
+        message: &str,
+    ) -> Result<PaymentReminder> {
+        let rem = PaymentReminder {
+            id: gen_crm_id("rem"),
+            doc_id: st.invoices.first().map(|d| d.id.clone()),
+            customer_id: st.customer.id.clone(),
+            channel: channel.into(),
+            amount_usd: st.total_due_usd,
+            bcv_rate: st.bcv_rate,
+            amount_ves: st.total_due_ves,
+            message: message.into(),
+            sent_at: now_iso(),
+        };
+        self.upsert_crm_local("crm_payment_reminders", &rem.id, &serde_json::to_value(&rem)?)?;
+        Ok(rem)
     }
 
     /// Exporta una copia de seguridad completa de todas las tablas CRM en JSON formateado.

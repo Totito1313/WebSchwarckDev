@@ -4,7 +4,7 @@
 
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
 use schwarck_core::finance::{DocInput, DocTotals, doc_totals};
-use schwarck_core::models::{Customer, DocRecord};
+use schwarck_core::models::{Customer, CustomerStatement, DocRecord, today_iso};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -349,6 +349,158 @@ pub fn export_doc_pdf_to_dir(
     Ok(path)
 }
 
+/// Genera un Estado de Cuenta vectorial A4 en USD y VES (tasa BCV) para un cliente (Fase 4 — F4).
+pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    let catalog_id = Ref::new(1);
+    let page_tree_id = Ref::new(2);
+    let page_id = Ref::new(3);
+    let font_reg_id = Ref::new(4);
+    let font_bold_id = Ref::new(5);
+    let content_id = Ref::new(6);
+    let f_reg = Name(b"F1");
+    let f_bold = Name(b"F2");
+
+    pdf.catalog(catalog_id).pages(page_tree_id);
+    pdf.pages(page_tree_id).kids([page_id]).count(1);
+    let mut page = pdf.page(page_id);
+    page.media_box(Rect::new(0.0, 0.0, 595.0, 842.0));
+    page.parent(page_tree_id);
+    page.contents(content_id);
+    let mut resources = page.resources();
+    let mut fonts = resources.fonts();
+    fonts.pair(f_reg, font_reg_id);
+    fonts.pair(f_bold, font_bold_id);
+    fonts.finish();
+    resources.finish();
+    page.finish();
+
+    pdf.type1_font(font_reg_id)
+        .base_font(Name(b"Helvetica"))
+        .encoding_predefined(Name(b"WinAnsiEncoding"));
+    pdf.type1_font(font_bold_id)
+        .base_font(Name(b"Helvetica-Bold"))
+        .encoding_predefined(Name(b"WinAnsiEncoding"));
+
+    let mut c = Content::new();
+    let dark = (0.06, 0.08, 0.11);
+    let accent = (0.22, 0.74, 0.97);
+    let text_dark = (0.10, 0.13, 0.18);
+    let muted = (0.40, 0.46, 0.54);
+    let soft_bg = (0.95, 0.97, 0.99);
+    let line = (0.85, 0.89, 0.93);
+    let white = (1.0, 1.0, 1.0);
+
+    fill_rect(&mut c, 0.0, 742.0, 595.0, 100.0, dark);
+    fill_rect(&mut c, 0.0, 738.0, 595.0, 4.0, accent);
+    draw_text(&mut c, f_bold, 18.0, 44.0, 800.0, white, "ESTADO DE CUENTA");
+    draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), "Schwarck Developer · Resumen Financiero USD / VES");
+    draw_text(
+        &mut c,
+        f_bold,
+        10.0,
+        380.0,
+        800.0,
+        accent,
+        &format!("Fecha: {}", today_iso()),
+    );
+    draw_text(
+        &mut c,
+        f_reg,
+        9.5,
+        380.0,
+        782.0,
+        white,
+        &format!("Tasa BCV ref.: Bs. {:.2} / USD", st.bcv_rate),
+    );
+
+    fill_rect(&mut c, 44.0, 656.0, 507.0, 64.0, soft_bg);
+    draw_text(&mut c, f_bold, 11.5, 56.0, 698.0, text_dark, &truncate(&st.customer.name, 42));
+    draw_text(
+        &mut c,
+        f_reg,
+        9.0,
+        56.0,
+        682.0,
+        muted,
+        &truncate(&format!("{} · RIF: {}", st.customer.company, st.customer.tax_id), 52),
+    );
+    draw_text(
+        &mut c,
+        f_reg,
+        9.0,
+        56.0,
+        668.0,
+        muted,
+        &truncate(&format!("{} · {}", st.customer.email, st.customer.phone), 52),
+    );
+
+    draw_text(&mut c, f_bold, 11.0, 380.0, 698.0, text_dark, &format!("Saldo USD: ${:.2}", st.total_due_usd));
+    draw_text(&mut c, f_bold, 10.0, 380.0, 680.0, accent, &format!("Equiv. VES: Bs. {:.2}", st.total_due_ves));
+    draw_text(
+        &mut c,
+        f_reg,
+        8.5,
+        380.0,
+        666.0,
+        muted,
+        &format!("Facturado: ${:.2} · Pagado: ${:.2}", st.total_invoiced_usd, st.total_paid_usd),
+    );
+
+    let mut y = 626.0_f32;
+    fill_rect(&mut c, 44.0, y - 6.0, 507.0, 22.0, dark);
+    draw_text(&mut c, f_bold, 9.0, 52.0, y + 1.0, white, "DOCUMENTO");
+    draw_text(&mut c, f_bold, 9.0, 170.0, y + 1.0, white, "EMISIÓN");
+    draw_text(&mut c, f_bold, 9.0, 250.0, y + 1.0, white, "ESTADO");
+    draw_text(&mut c, f_bold, 9.0, 345.0, y + 1.0, white, "TOTAL");
+    draw_text(&mut c, f_bold, 9.0, 420.0, y + 1.0, white, "PAGADO");
+    draw_text(&mut c, f_bold, 9.0, 490.0, y + 1.0, white, "SALDO");
+    y -= 24.0;
+
+    for (idx, inv) in st.invoices.iter().take(20).enumerate() {
+        if idx % 2 == 1 {
+            fill_rect(&mut c, 44.0, y - 5.0, 507.0, 20.0, soft_bg);
+        }
+        let t = inv.totals();
+        let num = if inv.number.is_empty() { "BORRADOR" } else { inv.number.as_str() };
+        draw_text(&mut c, f_bold, 9.0, 52.0, y + 1.0, text_dark, num);
+        draw_text(&mut c, f_reg, 9.0, 170.0, y + 1.0, muted, &inv.issue_date);
+        draw_text(&mut c, f_reg, 9.0, 250.0, y + 1.0, muted, &inv.computed_status().to_uppercase());
+        draw_text(&mut c, f_reg, 9.0, 345.0, y + 1.0, text_dark, &format!("${:.2}", t.total));
+        draw_text(&mut c, f_reg, 9.0, 420.0, y + 1.0, text_dark, &format!("${:.2}", t.paid));
+        draw_text(&mut c, f_bold, 9.0, 490.0, y + 1.0, text_dark, &format!("${:.2}", t.due));
+        stroke_line(&mut c, 44.0, y - 5.0, 551.0, y - 5.0, 0.4, line);
+        y -= 20.0;
+    }
+
+    stroke_line(&mut c, 44.0, 56.0, 551.0, 56.0, 0.6, line);
+    draw_text(
+        &mut c,
+        f_reg,
+        8.0,
+        44.0,
+        40.0,
+        muted,
+        "Estado de cuenta generado nativamente por Schwarck Desktop · Referencia BCV.",
+    );
+
+    pdf.stream(content_id, &c.finish());
+    pdf.finish()
+}
+
+pub fn export_statement_pdf_to_dir(dir: impl AsRef<Path>, st: &CustomerStatement) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir.as_ref())?;
+    let safe_id: String = st
+        .customer
+        .id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+        .collect();
+    let path = dir.as_ref().join(format!("estado-cuenta-{safe_id}.pdf"));
+    std::fs::write(&path, render_statement_pdf_bytes(st))?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +562,29 @@ mod tests {
             "Generación PDF debe ser < 50 ms, tomó {:?}",
             elapsed
         );
+    }
+
+    #[test]
+    fn generates_customer_statement_pdf_usd_ves() {
+        let st = CustomerStatement {
+            customer: Customer {
+                id: "m_cus_1".into(),
+                name: "Elena Rojas".into(),
+                company: "Café Ávila Roasters".into(),
+                email: "elena@cafeavila.ve".into(),
+                phone: "+58 412 555 0142".into(),
+                tax_id: "J-40918273-1".into(),
+                ..Default::default()
+            },
+            invoices: vec![],
+            total_invoiced_usd: 1044.0,
+            total_paid_usd: 500.0,
+            total_due_usd: 544.0,
+            bcv_rate: 52.40,
+            total_due_ves: 28505.60,
+        };
+        let bytes = render_statement_pdf_bytes(&st);
+        assert!(bytes.starts_with(b"%PDF-1.7"));
+        assert!(bytes.len() > 1000);
     }
 }

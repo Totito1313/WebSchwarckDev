@@ -326,6 +326,26 @@ export const docCustomerName = (doc: NgDoc, data?: NgData | null): string =>
 export const docTitle = (doc: NgDoc): string =>
   `${DOC_WORD[doc.type] || "Documento"} ${doc.number || "(borrador)"}`;
 
+/** Fase 4 — F4: genera mensaje y enlace WhatsApp 1-toque USD/VES a tasa BCV (paridad con schwarck-core). */
+export function buildReminderWhatsAppUrl(params: {
+  customerName: string;
+  phone?: string | null;
+  dueUsd: number;
+  bcvRate: number;
+}): { message: string; url: string; dueVes: number } {
+  const dueUsd = round2(params.dueUsd);
+  const bcvRate = params.bcvRate > 0 ? round2(params.bcvRate) : 52.4;
+  const dueVes = round2(convert(dueUsd, "USD", "VES", bcvRate) ?? 0);
+  const message =
+    `Hola ${params.customerName}, te compartimos tu estado de cuenta actualizado con Schwarck Developer.\n` +
+    `Saldo pendiente: USD ${dueUsd.toFixed(2)} (equivalente a Bs. ${dueVes.toFixed(2)} a tasa BCV ${bcvRate.toFixed(2)}).\n` +
+    `Quedamos atentos para cualquier consulta.`;
+  const digits = String(params.phone || "").replace(/\D/g, "");
+  const encoded = encodeURIComponent(message);
+  const url = digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  return { message, url, dueVes };
+}
+
 // ── Gastos ──
 
 /** El gasto en la moneda principal, o null si está en otra moneda y no tiene tasa. */

@@ -15,14 +15,14 @@ use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
 use schwarck_core::models::{
     Campaign, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Page, Task,
-    TimeEntry, today_iso,
+    TimeEntry, build_whatsapp_reminder, today_iso,
 };
 use schwarck_core::notifications::{
     DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
     pause_until_hours,
 };
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_pdf::export_doc_pdf_to_dir;
+use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use std::time::Instant;
 use theme::{
     ACCENT, BG, BORDER, DIM, ELEVATED, MUTED, SIDEBAR, SUCCESS, SUCCESS_BG, SURFACE,
@@ -398,6 +398,52 @@ impl SchwarckApp {
                 cx.notify();
             }
         }
+    }
+
+    pub fn export_customer_statement_pdf(&mut self, customer_id: &str, cx: &mut Context<Self>) {
+        let Ok(Some(st)) = self.db.customer_statement(customer_id) else {
+            return;
+        };
+        let pdf_dir = default_db_path()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("pdfs")))
+            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
+        match export_statement_pdf_to_dir(&pdf_dir, &st) {
+            Ok(path) => {
+                let p_str = path.display().to_string();
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &p_str])
+                    .spawn();
+                self.status_banner = format!(
+                    "Estado de Cuenta PDF abierto ({} · ${:.2} / Bs. {:.2})",
+                    st.customer.name, st.total_due_usd, st.total_due_ves
+                );
+                cx.notify();
+            }
+            Err(err) => {
+                self.status_banner = format!("Error generando Estado de Cuenta: {err}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn send_whatsapp_reminder(&mut self, customer_id: &str, cx: &mut Context<Self>) {
+        let Ok(Some(st)) = self.db.customer_statement(customer_id) else {
+            return;
+        };
+        let (msg, url) = build_whatsapp_reminder(&st);
+        let _ = self.db.log_payment_reminder(&st, "whatsapp", &msg);
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn();
+        self.reload(
+            format!(
+                "Recordatorio WhatsApp abierto y registrado (${:.2} / Bs. {:.2} a tasa {:.2})",
+                st.total_due_usd, st.total_due_ves, st.bcv_rate
+            ),
+            cx,
+        );
     }
 
     pub fn open_data_dir(&mut self, cx: &mut Context<Self>) {

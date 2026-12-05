@@ -157,6 +157,8 @@ pub fn render_clientes(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl
         ))
         .children(customers.into_iter().map(|c| {
             let cid = c.id.clone();
+            let cid_st = c.id.clone();
+            let cid_wa = c.id.clone();
             card()
                 .flex()
                 .items_center()
@@ -187,6 +189,26 @@ pub fn render_clientes(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl
                         .items_center()
                         .gap(px(8.0))
                         .child(badge(c.currency, SUCCESS, SUCCESS_BG))
+                        .child(
+                            pill_button(
+                                gpui::ElementId::Name(format!("wa-cus-{cid_wa}").into()),
+                                "WhatsApp USD/VES",
+                                false,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.send_whatsapp_reminder(&cid_wa, cx);
+                            })),
+                        )
+                        .child(
+                            pill_button(
+                                gpui::ElementId::Name(format!("pdf-cus-{cid_st}").into()),
+                                "Estado PDF",
+                                true,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.export_customer_statement_pdf(&cid_st, cx);
+                            })),
+                        )
                         .child(
                             div()
                                 .id(gpui::ElementId::Name(format!("del-cus-{cid}").into()))
