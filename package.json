@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test:fixtures": "node scripts/verify-domain-fixtures.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.3.0",

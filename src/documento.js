@@ -7,16 +7,20 @@
 import { initTheme } from './theme.js';
 import { el, icon, toast, totals, dateText, safeLink, seg, todayISO } from './negocio-core.js';
 import { renderSheet, DOC_TITLE } from './negocio-sheet.js';
+import { SUPABASE_KEY, SUPABASE_URL } from './portal/config.js';
 
 initTheme();
 
+const PUBLIC_DOC_URL = `${SUPABASE_URL}/functions/v1/public-doc`;
 const app = document.querySelector('[data-app]');
 const token = location.hash.slice(1);
 // Abierto por el dueño desde su panel («Abrir»): no cuenta como visita del cliente.
 const own = new URLSearchParams(location.search).get('vista') === 'panel';
 let password = '';
+// Durante la ventana de transición (30 días), si el token aún vive solo en KV se usa el Worker como respaldo.
+let useLegacyFallback = false;
 
-async function call(action = '', body = {}) {
+async function callLegacy(action = '', body = {}) {
   const res = await fetch(`/api/public/doc/${token}${action ? `/${action}` : ''}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -24,6 +28,29 @@ async function call(action = '', body = {}) {
   });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data };
+}
+
+async function call(action = '', body = {}) {
+  if (useLegacyFallback) return callLegacy(action, body);
+  try {
+    const res = await fetch(PUBLIC_DOC_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY },
+      body: JSON.stringify({ token, action, ...body, password, ...(own && !action ? { own: true } : {}) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if ((res.status === 404 || res.status === 410) && !action) {
+      const legacy = await callLegacy(action, body);
+      if (legacy.ok || legacy.status === 401) {
+        useLegacyFallback = true;
+        return legacy;
+      }
+    }
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    useLegacyFallback = true;
+    return callLegacy(action, body);
+  }
 }
 
 function card(...kids) {

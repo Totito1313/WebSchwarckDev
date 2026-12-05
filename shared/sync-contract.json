@@ -1,0 +1,65 @@
+{
+  "version": "2.0.0",
+  "updatedAt": "2026-12-04",
+  "database": "supabase-postgres",
+  "localEngine": "sqlite-wal",
+  "cursorColumn": "server_updated_at",
+  "tombstoneColumn": "deleted_at",
+  "buckets": {
+    "portal": { "public": false, "maxBytes": 52428800 },
+    "negocio": { "public": false, "maxBytes": 10485760 }
+  },
+  "docSeries": {
+    "invoice": "FAC",
+    "quote": "COT",
+    "receipt": "REC",
+    "proposal": "PRO"
+  },
+  "tables": {
+    "crm": [
+      { "name": "crm_settings", "kvCol": "settings", "pk": "text", "mode": "singleton", "rls": "admin_only" },
+      { "name": "crm_customers", "kvCol": "customers", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_catalog", "kvCol": "catalog", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_paytemplates", "kvCol": "paytemplates", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_docs", "kvCol": "docs", "pk": "text", "mode": "lww_locked_if_signed", "rls": "admin_only" },
+      { "name": "crm_doc_payments", "kvCol": null, "pk": "text", "mode": "append_only", "rls": "admin_only" },
+      { "name": "crm_doc_shares", "kvCol": null, "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_doc_events", "kvCol": null, "pk": "text", "mode": "append_only", "rls": "admin_only" },
+      { "name": "crm_projects", "kvCol": "projects", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_tasks", "kvCol": "tasks", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_time_entries", "kvCol": "time", "pk": "text", "mode": "append_only", "rls": "admin_only" },
+      { "name": "crm_expenses", "kvCol": "expenses", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_vendors", "kvCol": "vendors", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_categories", "kvCol": "categories", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_pages", "kvCol": "pages", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_leads", "kvCol": "leads", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_brands", "kvCol": "brands", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_campaigns", "kvCol": "campaigns", "pk": "text", "mode": "lww", "rls": "admin_only" },
+      { "name": "crm_posts", "kvCol": "posts", "pk": "text", "mode": "lww", "rls": "admin_only" }
+    ],
+    "portal": [
+      { "name": "portal_clients", "pk": "uuid", "mode": "lww", "rls": "member_or_admin" },
+      { "name": "portal_members", "pk": "composite", "mode": "lww", "rls": "member_or_admin" },
+      { "name": "portal_posts", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_content", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_resources", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_tasks", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_submissions", "pk": "uuid", "mode": "append_only", "rls": "perm_based" },
+      { "name": "portal_work", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_metrics", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_leads", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_comments", "pk": "uuid", "mode": "append_only", "rls": "perm_based" },
+      { "name": "portal_reports", "pk": "composite", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_projects", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_documents", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_meetings", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_ratings", "pk": "uuid", "mode": "lww", "rls": "perm_based" },
+      { "name": "portal_templates", "pk": "uuid", "mode": "lww", "rls": "admin_only" }
+    ]
+  },
+  "rpcs": {
+    "pull": "crm_sync_pull",
+    "push": "crm_sync_push",
+    "nextDocNumber": "crm_issue_doc_number"
+  }
+}

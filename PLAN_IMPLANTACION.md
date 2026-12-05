@@ -1,0 +1,128 @@
+# Plan de Implantación, Arquitectura y Memoria de Cambios — Schwarck Platform v2
+
+> **Propósito de este documento:** Memoria técnica viva y archivero de decisiones, migraciones y entregas del ecosistema Schwarck. Toda fase ejecutada debe quedar registrada en la **Sección 6 (Registro de Implantación y Cambios)** con fecha, archivos clave, verificación y commit.
+
+---
+
+## 1. Decisión Arquitectónica Principal (ADR-001)
+
+- **Estado:** Aprobado (2026-12-04) · Línea base previa: `cd78ab5` (`B1–B3`, `C2–C4`, `F1`, `F2` completados).
+- **Decisión:** Consolidar **Supabase (Postgres + Auth + Storage + Realtime + Edge Functions)** como **única base de datos principal** para Negocio y Portales, congelar el mantenimiento del panel web administrativo (`/admin/negocio/`), y evolucionar únicamente sobre **dos clientes nativos Offline-First** basados en **SQLite (WAL)**:
+  1. **Android / iOS (Expo 58 + React Native + `expo-sqlite`)** — app móvil actual.
+  2. **Windows Nativo (Rust + GPUI + `rusqlite` + Typst · 0 % Chromium)** — nueva app de escritorio en GPU que sustituye a `/admin/negocio/`.
+
+### Política de Superficie Web (Congelamiento Controlado)
+
+| Ruta / Componente Web | Estado | Responsabilidad |
+|---|---|---|
+| `/admin/negocio/` y `/admin/` | **Congelado (deprecated)** | Sin nuevas features. Se mantiene como respaldo hasta validar MVP Windows (Fase 3B). |
+| `worker/index.js` (`/api/admin/crm/*`) | **Solo-lectura 30 días tras corte → Retiro** | Red de seguridad temporal tras migrar datos de KV a Supabase. |
+| `/documento/#token` (`src/documento.js`) | **Activo (mínimo)** | Ventanilla pública para que clientes vean/firmen cotizaciones, propuestas y facturas desde WhatsApp sin instalar app, conectada directo a la Edge Function `public-doc` de Supabase. |
+| `/cliente-nuevo/` | **Congelado estable** | Portal web de respaldo para clientes en PC/iOS sobre las mismas tablas `portal_*`. |
+| Landing (`/`, `/cerofiao/`, `/apps/`) | **Sin cambios** | Sitio público estático en Cloudflare Pages. |
+
+---
+
+## 2. Contratos de Ingeniería (Inmutables en Ambas Plataformas)
+
+### 2.1 Contrato Postgres (`supabase-postgres-best-practices`)
+1. **Primary keys ordenadas por tiempo:**
+   - Tablas `crm_*` conservan `id text primary key` (formato time-ordered `m<base36_ts><rand>` o ULID, compatible con `CRM_ID`), evitando remapear IDs históricos ni romper vínculos con `portal_clients.crm_customer_id`, `portal_projects.crm_project_id`, `portal_documents.crm_doc_id` o enlaces `[[página]]`.
+   - Tablas `portal_*` mantienen sus `uuid primary key`.
+2. **Cursor autoritativo del servidor:**
+   - Todas las tablas sincronizables incluyen `server_updated_at timestamptz not null default now()` (fijado por trigger `BEFORE INSERT OR UPDATE` usando `clock_timestamp()`). Ningún cliente confía en su reloj local para calcular deltas.
+3. **Soft Delete / Tombstones:**
+   - Columna `deleted_at timestamptz` en tablas sincronizables. El borrado marca `deleted_at = now()` para propagar bajas a clientes offline. Purga diferida (> 90 días) por mantenimiento.
+4. **RLS optimizada (`InitPlan`):**
+   - Todas las tablas `crm_*` usan `using ((select private.is_admin())) with check ((select private.is_admin()))` para evaluación única por consulta.
+5. **Índices de sincronización y consulta:**
+   - Índice compuesto `(server_updated_at, id)` para paginación *keyset* sin `OFFSET`.
+   - Índices parciales `WHERE deleted_at IS NULL` en claves foráneas activas (`customer_id`, `project_id`, `doc_id`, `status`).
+6. **Datos mutables vs. eventos append-only:**
+   - Fichas editables (`crm_customers`, `crm_projects`, `crm_tasks`, `crm_leads`, `crm_pages`, cabecera de `crm_docs`): *Last-Write-Wins* con bloqueo en servidor para documentos firmados.
+   - Eventos críticos (`crm_doc_payments`, `crm_time_entries`, `crm_doc_events`, `portal_comments`, `portal_submissions`): **append-only por fila**, evitando sobrescrituras entre dispositivos offline.
+7. **Numeración correlativa atómica (`FAC`, `COT`, `PRO`, `REC`):**
+   - Todo borrador offline nace con `number = ''` y `status = 'draft'`. Al emitir online, `private.crm_next_doc_number(doc_type, issue_year)` bloquea `crm_sequences` (`FOR UPDATE`) y asigna un correlativo único irrepetible.
+
+### 2.2 Contrato Offline-First Común (Android `expo-sqlite` ↔ Windows `rusqlite`)
+- **Lectura:** La UI lee exclusivamente desde SQLite local en modo WAL (arranque instantáneo, 0 pantallas en blanco).
+- **Escritura:** Mutación local en SQLite + registro en `_outbox` dentro de la misma transacción.
+- **Adjuntos:** Cola `_media_outbox` que persiste binarios localmente hasta subirlos a Storage (`portal` o `negocio`), reemplazando la ruta local por `storage_path` antes de despachar la fila (nunca `file://` en Postgres).
+- **Sincronización:** `Push _media_outbox` → `Push _outbox` (idempotente vía RPC `crm_sync_push` / upserts) → `Pull delta` (`WHERE server_updated_at > cursor` vía RPC `crm_sync_pull`) disparado al abrir, reconectar o recibir ping de Supabase Realtime.
+- **Paridad de dominio TS ↔ Rust:** Suite de pruebas canónicas en `shared/domain-fixtures/` validada tanto por Node/TS (`scripts/verify-domain-fixtures.mjs`) como por `cargo test` en Rust con tolerancia `0.00`.
+
+---
+
+## 3. Estructura Objetivo del Repositorio
+
+```text
+WebSchwarckDev/
+├── PLAN_IMPLANTACION.md                        # Este archivo (memoria viva y archivero)
+├── shared/
+│   ├── sync-contract.json                      # Contrato de tablas, columnas sync y versión
+│   └── domain-fixtures/                        # Fixtures JSON canónicos (TS + Rust)
+├── scripts/
+│   ├── verify-domain-fixtures.mjs              # Verificador de fixtures en Node/TS
+│   └── migrate-kv-to-supabase.mjs              # Migración idempotente KV -> Postgres + Storage
+├── supabase/
+│   ├── migrations/
+│   │   ├── ... (migraciones portal existentes)
+│   │   └── 20261205120000_crm_unified_core.sql # Tablas crm_*, sync columns, RLS, RPCs, triggers, Storage
+│   └── functions/
+│       ├── portal/
+│       ├── portal-mcp/
+│       └── public-doc/                         # Endpoint público /documento/#token sobre Supabase
+├── mobile/                                     # Android/iOS (Expo 58 + expo-sqlite)
+│   └── src/lib/sync/                           # Motor SQLite WAL + Outbox + Media Outbox
+├── desktop/                                    # Windows Nativo (Rust Cargo Workspace, 0 % Chromium)
+│   ├── Cargo.toml
+│   └── crates/
+│       ├── schwarck-core/                      # SQLite WAL, Sync Engine, Dominio, Auth
+│       ├── schwarck-pdf/                       # Plantillas Typst -> PDF vectorial + PNG preview
+│       └── schwarck-desktop/                   # UI GPU nativa (GPUI + gpui-component)
+└── src/ & worker/                              # Panel web congelado (solo /documento/ activo)
+```
+
+---
+
+## 4. Hoja de Ruta por Fases y Estado
+
+| Fase | Nombre | Alcance principal | Estado |
+|---|---|---|---|
+| **Fase 0** | **Preparación, Contratos y Freeze** | `PLAN_IMPLANTACION.md`, `shared/sync-contract.json`, `shared/domain-fixtures/`, verificador TS, freeze documental de `/admin/negocio/` | **Completado** *(28/28 fixtures OK)* |
+| **Fase 1** | **Supabase como BD Principal (`F10`)** | Migración SQL `crm_*` + sync columns en `portal_*`, RLS, RPCs `crm_sync_pull`/`crm_sync_push`, triggers puente, Storage `negocio`, Edge Function `public-doc`, reconexión `/documento/`, script migración KV → Supabase | **Código listo** *(pendiente aplicar SQL/Edge Function + `--apply` KV)* |
+| **Fase 2** | **Offline-First SQLite en Android (`F8`)** | `expo-sqlite` WAL, `mobile/src/lib/sync/` (`_outbox`, `_media_outbox`, `engine`), migración `negocio-store` a Supabase (adiós doble login/KV) y `portal-store` offline real | **Siguiente** |
+| **Fase 3A** | **Windows Rust: Spike GPUI + `schwarck-core`** | Instalar `rustup`/MSVC, Cargo workspace (`schwarck-core`, `schwarck-pdf`, `schwarck-desktop`), SQLite WAL + sync + fixtures 100 % verdes + validación GPU/RAM (< 80 MB) | Pendiente |
+| **Fase 3B** | **Windows Rust: MVP Operativo Diario** | Shell Linear (`Ctrl+K`, bandeja Windows + cronómetro), Resumen, Clientes, Leads + `F1`, Proyectos/Tareas/`billWork`, Horas, Gastos | Pendiente |
+| **Fase 3C** | **Windows Rust: Motor Documental Typst** | `schwarck-pdf` (Facturas, Cotizaciones, Propuestas, Recibos PDF < 50 ms + preview), cobros/recibos, enlaces `/documento/#token` | Pendiente |
+| **Fase 3D** | **Windows Rust: Módulos Secundarios y Empaquetado** | Marketing, Portal Admin + Chat v2, Páginas (20 bloques), Ajustes/Backups, instalador `.msi`/`.exe` | Pendiente |
+| **Fase 4** | **Cápsulas de Features Futuras** | Despliegue escalonado por contrato SQL + Android + Windows: `F3`, `F4`, `F5`, `C1*`, `F7`, `F9` (`F6` en banca) | Pendiente |
+
+---
+
+## 5. Encapsulación de Features Futuras (Fase 4)
+
+Cada cápsula sigue el mismo ciclo: **1. Migración SQL + RLS → 2. Contrato Sync + Fixtures → 3. Plataforma 1ª → 4. Plataforma 2ª**.
+
+| Orden | Cápsula | Contrato de Datos | 1ª Plataforma | 2ª Plataforma |
+|---|---|---|---|---|
+| 1 | **`F3` — Centro de Notificaciones + Turno** | `studio_notifications` + `quiet_hours` en `prefs`/`crm_settings` | Android | Windows (Native Toasts) |
+| 2 | **`F4` — Portal Financiero & Recordatorios (USD/VES)** | Vista `crm_customer_statement` + `crm_payment_reminders` + tasa BCV | Windows (PDF Typst) | Android (WhatsApp 1-toque) |
+| 3 | **`F5` — Chat v3 (Voz, Reply, FTS5, Msg → Tarea)** | `reply_to_id`, `audio_path`, `duration_ms` + índice FTS5 SQLite | Android | Windows |
+| 4 | **`C1*` — Push Nativas Android (FCM) + Live** | `provider` en `portal_push` + FCM v1 *(requiere `google-services.json`)* | Android | Windows *(cubierto en F3)* |
+| 5 | **`F7` — Revisión Visual Anotada (Markup)** | `portal_content_annotations` (`asset_idx`, `x`, `y`, `timestamp_ms`) | Android | Windows |
+| 6 | **`F9` — Widgets Android + Accesos Rápidos** | Lectura directa SQLite Android + App Shortcuts | Android | Windows *(System Tray en 3B)* |
+| — | ~~`F6` — Asistente IA / OCR~~ | Edge Function aislada | *En banca* | — |
+
+---
+
+## 6. Registro de Implantación y Cambios (Archivero Vivo)
+
+> Cada bloque implementado se añade aquí en orden cronológico inverso con su commit, archivos creados/modificados y verificación ejecutada.
+
+| Fecha | Fase | Cambio / Entregable | Archivos clave | Verificación | Commit |
+|---|---|---|---|---|---|
+| 2026-12-04 | **Fase 1C** | Script idempotente de migración y cuadre financiero KV → Supabase (`--dry-run` / `--apply`) | `scripts/migrate-kv-to-supabase.mjs` | `node --check` OK | *Este commit* |
+| 2026-12-04 | **Fase 1B** | Edge Function `public-doc` (PBKDF2, vistas, firma PNG en Storage, rechazo) + reconexión `/documento/` con fallback KV | `supabase/functions/public-doc/index.ts`, `src/documento.js` | `npm run build` + 14 hashes CSP OK | *Este commit* |
+| 2026-12-04 | **Fase 1A** | Migración SQL unificada: 19 tablas `crm_*` + `crm_sequences`, `server_updated_at`/`deleted_at` en `crm_*` y `portal_*`, RLS InitPlan, `crm_next_doc_number`, `crm_sync_pull`, `crm_sync_push`, trigger puente a `portal_documents`, Realtime y bucket privado `negocio` | `supabase/migrations/20261205120000_crm_unified_core.sql` | Revisión `supabase-postgres-best-practices` | *Este commit* |
+| 2026-12-04 | **Fase 0** | Memoria viva `PLAN_IMPLANTACION.md`, contrato de sync v2 y suite canónica de fixtures financieros TS/Rust | `PLAN_IMPLANTACION.md`, `shared/sync-contract.json`, `shared/domain-fixtures/finance.json`, `scripts/verify-domain-fixtures.mjs`, `package.json` | `npm run test:fixtures` (28/28 OK) | *Este commit* |

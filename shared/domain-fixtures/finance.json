@@ -1,0 +1,182 @@
+{
+  "version": "1.0.0",
+  "description": "Casos canónicos compartidos entre TypeScript (mobile/web) y Rust (schwarck-core). Tolerancia: 0.00.",
+  "docTotals": [
+    {
+      "name": "Factura simple sin impuestos ni pagos",
+      "doc": {
+        "items": [
+          { "qty": 2, "price": 150 },
+          { "qty": 1.5, "price": 80 }
+        ]
+      },
+      "expected": {
+        "subtotal": 420,
+        "discount": 0,
+        "base": 420,
+        "tax": 0,
+        "withholding": 0,
+        "shipping": 0,
+        "total": 420,
+        "paid": 0,
+        "due": 420
+      }
+    },
+    {
+      "name": "Factura Venezuela: descuento %, IVA 16 %, retención 75 % sobre IVA, pago parcial",
+      "doc": {
+        "items": [
+          { "qty": 1, "price": 1000 }
+        ],
+        "discount": { "type": "percent", "value": 10 },
+        "tax": { "rate": 16 },
+        "withholding": { "on": "tax", "rate": 75 },
+        "shipping": { "amount": 25 },
+        "payments": [
+          { "amount": 500 },
+          { "amount": 150.5 }
+        ]
+      },
+      "expected": {
+        "subtotal": 1000,
+        "discount": 100,
+        "base": 900,
+        "tax": 144,
+        "withholding": 108,
+        "shipping": 25,
+        "total": 961,
+        "paid": 650.5,
+        "due": 310.5
+      }
+    },
+    {
+      "name": "Factura con descuento fijo y retención ISLR 3 % sobre base + sobrepago (due = 0)",
+      "doc": {
+        "items": [
+          { "qty": 3, "price": 33.33 }
+        ],
+        "discount": { "type": "amount", "value": 10 },
+        "tax": { "rate": 16 },
+        "withholding": { "on": "base", "rate": 3 },
+        "payments": [
+          { "amount": 120 }
+        ]
+      },
+      "expected": {
+        "subtotal": 99.99,
+        "discount": 10,
+        "base": 89.99,
+        "tax": 14.4,
+        "withholding": 2.7,
+        "shipping": 0,
+        "total": 101.69,
+        "paid": 120,
+        "due": 0
+      }
+    },
+    {
+      "name": "Borrador vacío sin ítems",
+      "doc": { "items": [] },
+      "expected": {
+        "subtotal": 0,
+        "discount": 0,
+        "base": 0,
+        "tax": 0,
+        "withholding": 0,
+        "shipping": 0,
+        "total": 0,
+        "paid": 0,
+        "due": 0
+      }
+    }
+  ],
+  "convert": [
+    { "name": "USD a VES con tasa BCV 52.40", "amount": 100, "from": "USD", "to": "VES", "rate": 52.4, "expected": 5240 },
+    { "name": "VES a USD con tasa BCV 52.40", "amount": 5240, "from": "VES", "to": "USD", "rate": 52.4, "expected": 100 },
+    { "name": "EUR a USD con tasa 1.08", "amount": 50, "from": "EUR", "to": "USD", "rate": 1.08, "expected": 54 },
+    { "name": "USD a EUR con tasa 1.08", "amount": 108, "from": "USD", "to": "EUR", "rate": 1.08, "expected": 100 },
+    { "name": "Misma moneda ignora tasa", "amount": 75.5, "from": "USD", "to": "USD", "rate": 0, "expected": 75.5 },
+    { "name": "Tasa 0 o faltante devuelve null", "amount": 100, "from": "USD", "to": "VES", "rate": 0, "expected": null }
+  ],
+  "docStatus": [
+    {
+      "name": "Recibo siempre es issued",
+      "today": "2026-12-04",
+      "doc": { "type": "receipt", "status": "draft" },
+      "pub": null,
+      "expected": "issued"
+    },
+    {
+      "name": "Factura pagada dentro de tolerancia 0.005",
+      "today": "2026-12-04",
+      "doc": { "type": "invoice", "status": "sent", "dueDate": "2026-11-01", "items": [{ "qty": 1, "price": 100 }], "payments": [{ "amount": 99.996 }] },
+      "pub": null,
+      "expected": "paid"
+    },
+    {
+      "name": "Factura vencida con pago parcial",
+      "today": "2026-12-04",
+      "doc": { "type": "invoice", "status": "sent", "dueDate": "2026-12-01", "items": [{ "qty": 1, "price": 200 }], "payments": [{ "amount": 50 }] },
+      "pub": null,
+      "expected": "overdue"
+    },
+    {
+      "name": "Factura al día con pago parcial",
+      "today": "2026-12-04",
+      "doc": { "type": "invoice", "status": "sent", "dueDate": "2026-12-20", "items": [{ "qty": 1, "price": 200 }], "payments": [{ "amount": 50 }] },
+      "pub": null,
+      "expected": "partial"
+    },
+    {
+      "name": "Factura pendiente sin pagos",
+      "today": "2026-12-04",
+      "doc": { "type": "invoice", "status": "sent", "dueDate": "2026-12-20", "items": [{ "qty": 1, "price": 200 }], "payments": [] },
+      "pub": null,
+      "expected": "pending"
+    },
+    {
+      "name": "Propuesta firmada en /documento/ prevalece sobre status sent",
+      "today": "2026-12-04",
+      "doc": { "type": "proposal", "status": "sent", "validUntil": "2026-11-01" },
+      "pub": { "acceptedAt": "2026-11-02T10:00:00Z", "views": 3 },
+      "expected": "accepted"
+    },
+    {
+      "name": "Cotización rechazada en /documento/ prevalece sobre status sent",
+      "today": "2026-12-04",
+      "doc": { "type": "quote", "status": "sent", "validUntil": "2026-12-30" },
+      "pub": { "declinedAt": "2026-12-03T15:00:00Z" },
+      "expected": "declined"
+    },
+    {
+      "name": "Cotización vista en /documento/ pasa a viewed",
+      "today": "2026-12-04",
+      "doc": { "type": "quote", "status": "sent", "validUntil": "2026-12-30" },
+      "pub": { "viewedAt": "2026-12-04T09:00:00Z", "views": 1 },
+      "expected": "viewed"
+    },
+    {
+      "name": "Cotización vencida sin firma ni rechazo pasa a expired",
+      "today": "2026-12-04",
+      "doc": { "type": "quote", "status": "sent", "validUntil": "2026-12-01" },
+      "pub": { "viewedAt": "2026-11-29T09:00:00Z", "views": 2 },
+      "expected": "expired"
+    },
+    {
+      "name": "Borrador y anulada mantienen su estado",
+      "today": "2026-12-04",
+      "doc": { "type": "invoice", "status": "void", "dueDate": "2026-10-01", "items": [{ "qty": 1, "price": 500 }] },
+      "pub": null,
+      "expected": "void"
+    }
+  ],
+  "parseAmount": [
+    { "input": "1.234,56", "expected": 1234.56 },
+    { "input": "1234.56", "expected": 1234.56 },
+    { "input": "1234,5", "expected": 1234.5 },
+    { "input": "1.234", "expected": 1234 },
+    { "input": "12.5", "expected": 12.5 },
+    { "input": "$ 2.500,00", "expected": 2500 },
+    { "input": "", "expected": 0 }
+  ]
+}

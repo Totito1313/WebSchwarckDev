@@ -1,0 +1,373 @@
+// Edge Function `public-doc` — Ventanilla pública para /documento/#token sobre Supabase.
+// Reemplaza /api/public/doc/* de Cloudflare Worker KV sin romper ningún enlace existente.
+//
+// Contrato POST JSON:
+//   { token, action?: '' | 'accept' | 'decline', password?, own?, name?, mode?, drawn?, reason? }
+
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
+const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+const NEGOCIO_BUCKET = 'negocio';
+
+const SHARE_TOKEN = /^[A-Za-z0-9_-]{32}$/;
+const SIGNABLE = new Set(['quote', 'proposal']);
+const VIEW_GAP_MS = 30 * 60 * 1000;
+const PUBLIC_FIELDS = [
+  'type', 'number', 'status', 'issueDate', 'dueDate', 'validUntil', 'currency', 'equiv',
+  'customer', 'from', 'items', 'discount', 'tax', 'withholding', 'shipping', 'payment',
+  'notes', 'sections', 'signature', 'style', 'title', 'blocks', 'method', 'balanceAfter',
+  'invoiceNumber',
+];
+
+const ALLOWED_ORIGINS = new Set([
+  'https://schwarckdev.com',
+  'https://www.schwarckdev.com',
+]);
+
+const enc = new TextEncoder();
+const pwAttempts = new Map<string, { count: number; until: number }>();
+
+class Fail extends Error {
+  status: number;
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, extra?: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function corsHeaders(req: Request): HeadersInit {
+  const origin = req.headers.get('origin') || '';
+  const allow =
+    ALLOWED_ORIGINS.has(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+      ? origin
+      : 'https://schwarckdev.com';
+  return {
+    'access-control-allow-origin': allow,
+    'access-control-allow-methods': 'POST, OPTIONS',
+    'access-control-allow-headers': 'content-type, apikey',
+    'vary': 'Origin',
+    'cache-control': 'no-store',
+  };
+}
+
+function jsonRes(req: Request, body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', ...corsHeaders(req) },
+  });
+}
+
+function hex(buf: ArrayBuffer): string {
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashSharePassword(password: string, salt: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 100_000 },
+    key,
+    256,
+  );
+  return hex(bits);
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function checkRateLimit(key: string): boolean {
+  const now = Date.now();
+  const hit = pwAttempts.get(key);
+  if (!hit || hit.until < now) {
+    pwAttempts.set(key, { count: 1, until: now + 60_000 });
+    return true;
+  }
+  hit.count += 1;
+  if (pwAttempts.size > 1000) {
+    for (const [k, v] of pwAttempts) if (v.until < now) pwAttempts.delete(k);
+  }
+  return hit.count <= 8;
+}
+
+async function rest<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: SERVICE_KEY,
+      authorization: `Bearer ${SERVICE_KEY}`,
+      'content-type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Fail(500, `Error de base de datos (${res.status}): ${txt.slice(0, 140)}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+async function signNegocioPath(storagePath: string): Promise<string | null> {
+  const clean = storagePath.replace(/^negocio\//, '').trim();
+  if (!clean || clean.includes('..')) return null;
+  const encoded = clean.split('/').map(encodeURIComponent).join('/');
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${NEGOCIO_BUCKET}/${encoded}`, {
+    method: 'POST',
+    headers: {
+      apikey: SERVICE_KEY,
+      authorization: `Bearer ${SERVICE_KEY}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ expiresIn: 3600 }),
+  });
+  if (!res.ok) return null;
+  const out = (await res.json()) as { signedURL?: string };
+  return out.signedURL ? `${SUPABASE_URL}/storage/v1${out.signedURL}` : null;
+}
+
+async function uploadSignaturePng(docId: string, dataUri: string): Promise<string> {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUri);
+  if (!m) throw new Fail(400, 'La firma no es una imagen PNG válida.');
+  const raw = atob(m[1]);
+  if (raw.length > 160_000) throw new Fail(413, 'La firma pesa demasiado.');
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const path = `signatures/${docId}.png`;
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${NEGOCIO_BUCKET}/${path}`, {
+    method: 'POST',
+    headers: {
+      apikey: SERVICE_KEY,
+      authorization: `Bearer ${SERVICE_KEY}`,
+      'content-type': 'image/png',
+      'x-upsert': 'true',
+    },
+    body: bytes,
+  });
+  if (!res.ok) throw new Fail(500, 'No se pudo guardar la firma.');
+  return path;
+}
+
+function buildPublicDoc(docRow: Record<string, unknown>, payments: Record<string, unknown>[]): Record<string, unknown> {
+  const src = (docRow.data && typeof docRow.data === 'object' ? docRow.data : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of PUBLIC_FIELDS) {
+    if (src[key] !== undefined) out[key] = src[key];
+  }
+  out.type = docRow.type || src.type;
+  out.number = docRow.number || src.number || '';
+  out.status = docRow.status || src.status || 'sent';
+  const payList = payments.length
+    ? payments.map((p) => ({ amount: Number(p.amount) || 0, date: String(p.date || '') }))
+    : Array.isArray(src.payments)
+      ? (src.payments as Record<string, unknown>[]).map((p) => ({ amount: Number(p.amount) || 0, date: String(p.date || '') }))
+      : [];
+  out.payments = payList;
+  return out;
+}
+
+async function exposeStorageRefs(payload: unknown): Promise<unknown> {
+  let text = JSON.stringify(payload);
+  const paths = new Set<string>();
+  for (const m of text.matchAll(/negocio\/([A-Za-z0-9._/-]{3,200})/g)) {
+    paths.add(m[0]);
+  }
+  for (const full of paths) {
+    const signed = await signNegocioPath(full);
+    if (signed) text = text.replaceAll(full, signed);
+  }
+  return JSON.parse(text);
+}
+
+function summarizeEvents(events: Record<string, unknown>[]) {
+  let viewedAt = '';
+  let lastViewAt = 0;
+  let views = 0;
+  let acceptedAt = '';
+  let name = '';
+  let mode = '';
+  let signaturePath = '';
+  let declinedAt = '';
+  let reason = '';
+
+  for (const ev of events) {
+    const t = String(ev.event_type || '');
+    const at = String(ev.occurred_at || ev.created_at || '');
+    if (t === 'viewed') {
+      views += 1;
+      if (!viewedAt || at < viewedAt) viewedAt = at;
+      const ms = Date.parse(at) || 0;
+      if (ms > lastViewAt) lastViewAt = ms;
+    } else if (t === 'accepted') {
+      acceptedAt = at;
+      name = String(ev.actor_name || '');
+      mode = String(ev.mode || 'typed');
+      signaturePath = String(ev.signature_path || '');
+    } else if (t === 'declined') {
+      declinedAt = at;
+      reason = String(ev.reason || '');
+    }
+  }
+  return {
+    views,
+    viewedAt,
+    lastViewAt,
+    acceptedAt,
+    name,
+    mode,
+    signaturePath,
+    declinedAt,
+    reason,
+    publicResponse: { acceptedAt, name, mode, declinedAt },
+  };
+}
+
+function newEventId(): string {
+  return `ev${Date.now().toString(36)}${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(req) });
+  if (req.method !== 'POST') return jsonRes(req, { error: 'Método no permitido.' }, 405);
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const token = String(body.token || '').trim();
+    const action = String(body.action || '').trim();
+    if (!SHARE_TOKEN.test(token)) throw new Fail(404, 'Este enlace no es válido.');
+    if (action && action !== 'accept' && action !== 'decline') throw new Fail(400, 'Acción no válida.');
+
+    const shares = await rest<Record<string, unknown>[]>(
+      `crm_doc_shares?id=eq.${encodeURIComponent(token)}&deleted_at=is.null&limit=1`,
+    );
+    const share = shares[0];
+    if (!share || share.revoked_at) {
+      throw new Fail(410, 'Este enlace ya no está disponible. Pide uno nuevo a quien te lo envió.');
+    }
+    if (share.expires_at && Date.parse(String(share.expires_at)) < Date.now()) {
+      throw new Fail(410, 'Este enlace caducó. Pide uno nuevo a quien te lo envió.');
+    }
+
+    const passwordHash = String(share.password_hash || '');
+    if (passwordHash) {
+      const given = String(body.password ?? '');
+      if (!given) return jsonRes(req, { needsPassword: true }, 401);
+      const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'anon';
+      if (!checkRateLimit(`${ip}|${token}`)) {
+        throw new Fail(429, 'Demasiados intentos. Espera un minuto.');
+      }
+      const computed = await hashSharePassword(given, String(share.salt || ''));
+      if (!constantTimeEqual(computed, passwordHash)) {
+        return jsonRes(req, { needsPassword: true, error: 'Contraseña incorrecta.' }, 401);
+      }
+    }
+
+    const docId = String(share.doc_id || '');
+    const [docs, payments, events, settingsRows] = await Promise.all([
+      rest<Record<string, unknown>[]>(`crm_docs?id=eq.${encodeURIComponent(docId)}&deleted_at=is.null&limit=1`),
+      rest<Record<string, unknown>[]>(`crm_doc_payments?doc_id=eq.${encodeURIComponent(docId)}&deleted_at=is.null&order=date.asc`),
+      rest<Record<string, unknown>[]>(`crm_doc_events?doc_id=eq.${encodeURIComponent(docId)}&deleted_at=is.null&order=occurred_at.asc`),
+      rest<Record<string, unknown>[]>(`crm_settings?id=eq.default&limit=1`),
+    ]);
+
+    const doc = docs[0];
+    if (!doc) throw new Fail(410, 'Este documento ya no existe.');
+    const summary = summarizeEvents(events);
+    const docType = String(doc.type || '');
+
+    if (!action) {
+      const now = Date.now();
+      if (body.own !== true && (!summary.lastViewAt || now - summary.lastViewAt > VIEW_GAP_MS)) {
+        await rest('crm_doc_events', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: newEventId(),
+            doc_id: docId,
+            event_type: 'viewed',
+            occurred_at: new Date(now).toISOString(),
+          }),
+        }).catch(() => {});
+      }
+      const settingsData = (settingsRows[0]?.data || {}) as Record<string, unknown>;
+      const drawn =
+        summary.acceptedAt && summary.mode === 'drawn' && summary.signaturePath
+          ? await signNegocioPath(summary.signaturePath)
+          : null;
+      const payload = {
+        doc: buildPublicDoc(doc, payments),
+        business: { name: String(settingsData.name || ''), logo: String(settingsData.logo || '') },
+        response: summary.publicResponse,
+        drawn,
+      };
+      return jsonRes(req, await exposeStorageRefs(payload));
+    }
+
+    if (!SIGNABLE.has(docType)) throw new Fail(400, 'Este documento no se firma.');
+    if (doc.status === 'void' || doc.status === 'draft') throw new Fail(400, 'Este documento ya no está disponible para responder.');
+    if (summary.acceptedAt || summary.declinedAt) throw new Fail(409, 'Este documento ya fue respondido.');
+
+    const nowIso = new Date().toISOString();
+
+    if (action === 'accept') {
+      const signerName = String(body.name || '').trim().slice(0, 80);
+      if (!signerName) throw new Fail(400, 'Escribe tu nombre completo.');
+      const mode = body.mode === 'drawn' ? 'drawn' : 'typed';
+      let signaturePath = '';
+      if (mode === 'drawn') {
+        signaturePath = await uploadSignaturePng(docId, String(body.drawn || ''));
+      }
+      await rest('crm_doc_events', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: newEventId(),
+          doc_id: docId,
+          event_type: 'accepted',
+          actor_name: signerName,
+          mode,
+          signature_path: signaturePath,
+          occurred_at: nowIso,
+        }),
+      });
+      await rest(`crm_docs?id=eq.${encodeURIComponent(docId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: 'accepted' }),
+      });
+      const drawnUrl = signaturePath ? await signNegocioPath(signaturePath) : null;
+      return jsonRes(req, {
+        ok: true,
+        response: { acceptedAt: nowIso, name: signerName, mode, declinedAt: '' },
+        drawn: drawnUrl,
+      });
+    }
+
+    // action === 'decline'
+    const reason = String(body.reason || '').trim().slice(0, 500);
+    await rest('crm_doc_events', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: newEventId(),
+        doc_id: docId,
+        event_type: 'declined',
+        reason,
+        occurred_at: nowIso,
+      }),
+    });
+    await rest(`crm_docs?id=eq.${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'declined' }),
+    });
+    return jsonRes(req, {
+      ok: true,
+      response: { acceptedAt: '', name: '', mode: '', declinedAt: nowIso },
+    });
+  } catch (err) {
+    if (err instanceof Fail) {
+      return jsonRes(req, { error: err.message, ...(err.extra || {}) }, err.status);
+    }
+    console.error('public-doc', err);
+    return jsonRes(req, { error: 'No se pudo procesar la solicitud.' }, 500);
+  }
+});
