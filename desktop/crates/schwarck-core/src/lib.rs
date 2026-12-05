@@ -7,6 +7,7 @@
 
 pub mod db;
 pub mod finance;
+pub mod models;
 pub mod sync;
 
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ use thiserror::Error;
 
 /// URL pública del proyecto Supabase unificado de Schwarck (`zblcnysojrogwbflived`).
 pub const DEFAULT_SUPABASE_URL: &str = "https://zblcnysojrogwbflived.supabase.co";
+/// Clave pública publishable (anon) de Supabase para clientes nativos.
+pub const DEFAULT_SUPABASE_KEY: &str = "sb_publishable_hxX91IjQd5CsKYN4rkf31w_QICMqcC0";
 
 #[derive(Debug, Error)]
 pub enum CoreError {

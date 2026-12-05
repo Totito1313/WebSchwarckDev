@@ -1,181 +1,542 @@
 //! `schwarck-desktop` — App de escritorio nativa en Windows (Rust + GPUI, 0 % Chromium).
-//! Spike Fase 3A: shell nativo GPU conectado en vivo a `schwarck-core` (SQLite WAL + dominio financiero).
+//! Fase 3B: MVP Operativo Diario con shell Linear, paleta rápida `Ctrl+K`, cronómetro,
+//! SQLite WAL en vivo y sincronización Supabase.
+
+mod theme;
+mod views;
 
 use gpui::{
-    App, AppContext, Bounds, Context, IntoElement, ParentElement, Render, Styled,
-    Window, WindowBounds, WindowOptions, div, px, rgb, size,
+    App, AppContext, Bounds, Context, FocusHandle, IntoElement, KeyDownEvent, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, px, rgb,
+    size, InteractiveElement,
 };
 use schwarck_core::db::{LocalDb, LocalDbStats};
-use schwarck_core::default_db_path;
-use schwarck_core::finance::{DocDiscount, DocInput, DocItem, DocPayment, DocShipping, DocTax, DocWithholding};
+use schwarck_core::models::{
+    Customer, DashboardSnapshot, Expense, Lead, Task, TimeEntry, today_iso,
+};
+use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::summarize_for_pdf;
+use std::time::Instant;
+use theme::{
+    ACCENT, BG, BORDER, DIM, ELEVATED, MUTED, SIDEBAR, SUCCESS, SUCCESS_BG, SURFACE,
+    TEXT, WARNING, WARNING_BG, badge, pill_button,
+};
 
-struct SchwarckShell {
-    db_path: String,
-    stats: LocalDbStats,
-    sample_total_usd: f64,
-    sample_due_usd: f64,
-    active_nav: &'static str,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavSection {
+    Resumen,
+    Clientes,
+    Leads,
+    Proyectos,
+    Horas,
+    Gastos,
 }
 
-impl SchwarckShell {
-    fn new(_cx: &mut Context<Self>) -> Self {
-        let (db_path, stats) = match default_db_path().and_then(|p| {
-            let path_str = p.display().to_string();
-            let db = LocalDb::open(&p)?;
-            let stats = db.stats()?;
-            Ok((path_str, stats))
-        }) {
-            Ok(v) => v,
-            Err(err) => (format!("Error SQLite: {err}"), LocalDbStats::default()),
-        };
+impl NavSection {
+    const ALL: [NavSection; 6] = [
+        NavSection::Resumen,
+        NavSection::Clientes,
+        NavSection::Leads,
+        NavSection::Proyectos,
+        NavSection::Horas,
+        NavSection::Gastos,
+    ];
 
-        // Demostración en vivo del motor financiero canónico (misma fórmula que Android/TS)
-        let sample = DocInput {
-            doc_type: "invoice".into(),
-            status: "sent".into(),
-            items: vec![DocItem { qty: 1.0, price: 1000.0 }],
-            discount: Some(DocDiscount { kind: "percent".into(), value: 10.0 }),
-            tax: Some(DocTax { rate: 16.0 }),
-            withholding: Some(DocWithholding { on: "tax".into(), rate: 75.0 }),
-            shipping: Some(DocShipping { amount: 25.0 }),
-            payments: vec![DocPayment { amount: 650.5 }],
-            ..Default::default()
-        };
-        let summary = summarize_for_pdf(&sample);
-        let totals = summary.totals;
+    fn label(self) -> &'static str {
+        match self {
+            NavSection::Resumen => "Resumen",
+            NavSection::Clientes => "Clientes",
+            NavSection::Leads => "Leads (F1)",
+            NavSection::Proyectos => "Proyectos",
+            NavSection::Horas => "Horas",
+            NavSection::Gastos => "Gastos",
+        }
+    }
 
-        Self {
-            db_path,
-            stats,
-            sample_total_usd: totals.total,
-            sample_due_usd: totals.due,
-            active_nav: "Resumen",
+    fn shortcut(self) -> &'static str {
+        match self {
+            NavSection::Resumen => "1",
+            NavSection::Clientes => "2",
+            NavSection::Leads => "3",
+            NavSection::Proyectos => "4",
+            NavSection::Horas => "5",
+            NavSection::Gastos => "6",
         }
     }
 }
 
-impl Render for SchwarckShell {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let nav_items = [
-            "Resumen",
-            "Clientes",
-            "Leads",
-            "Documentos",
-            "Proyectos",
-            "Horas",
-            "Gastos",
-            "Portal",
-        ];
+pub struct SchwarckApp {
+    pub db: LocalDb,
+    pub db_path: String,
+    pub snapshot: DashboardSnapshot,
+    pub stats: LocalDbStats,
+    pub active_nav: NavSection,
+    pub timer_started_at: Option<Instant>,
+    pub palette_open: bool,
+    pub status_banner: String,
+    pub syncing: bool,
+    focus_handle: FocusHandle,
+}
 
-        div()
+impl SchwarckApp {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let (db, db_path) = match default_db_path().and_then(|p| {
+            let s = p.display().to_string();
+            let db = LocalDb::open(&p)?;
+            Ok((db, s))
+        }) {
+            Ok(v) => v,
+            Err(_) => (
+                LocalDb::open_in_memory().expect("SQLite in-memory fallback"),
+                ":memory:".to_string(),
+            ),
+        };
+
+        let _ = db.seed_demo_if_empty();
+        let snapshot = db.dashboard_snapshot().unwrap_or_default();
+        let stats = db.stats().unwrap_or_default();
+
+        // Verifica enlace vivo con `schwarck-pdf` (preparado para Typst en Fase 3C)
+        let _ = summarize_for_pdf(&Default::default());
+
+        Self {
+            db,
+            db_path,
+            snapshot,
+            stats,
+            active_nav: NavSection::Resumen,
+            timer_started_at: None,
+            palette_open: false,
+            status_banner: "Offline-First activo · SQLite WAL listo (Ctrl+K para comandos)".into(),
+            syncing: false,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    fn reload(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
+        self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
+        self.stats = self.db.stats().unwrap_or_default();
+        self.status_banner = msg.into();
+        cx.notify();
+    }
+
+    pub fn set_nav(&mut self, nav: NavSection, cx: &mut Context<Self>) {
+        self.active_nav = nav;
+        self.palette_open = false;
+        cx.notify();
+    }
+
+    pub fn quick_add_customer(&mut self, cx: &mut Context<Self>) {
+        let n = self.snapshot.customers.len() + 1;
+        let _ = self.db.save_customer(Customer {
+            name: format!("Nuevo Cliente #{n}"),
+            company: format!("Empresa {n} C.A."),
+            email: format!("contacto{n}@cliente.ve"),
+            phone: "+58 412 000 0000".into(),
+            tax_id: "J-00000000-0".into(),
+            currency: "USD".into(),
+            ..Default::default()
+        });
+        self.reload(format!("Cliente #{n} guardado en SQLite + encolado en outbox"), cx);
+    }
+
+    pub fn quick_add_lead(&mut self, cx: &mut Context<Self>) {
+        let n = self.snapshot.leads.len() + 1;
+        let _ = self.db.save_lead(Lead {
+            name: format!("Prospecto #{n}"),
+            company: format!("Estudio Aliado #{n}"),
+            stage: "new".into(),
+            source: "WhatsApp".into(),
+            value: 650.0,
+            currency: "USD".into(),
+            notes: "Capturado desde Schwarck Desktop".into(),
+            ..Default::default()
+        });
+        self.reload(format!("Lead #{n} guardado en SQLite + outbox"), cx);
+    }
+
+    pub fn convert_lead(&mut self, lead_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(c)) = self.db.convert_lead_to_customer(lead_id) {
+            self.reload(format!("Lead convertido en cliente: {} ({})", c.name, c.company), cx);
+        }
+    }
+
+    pub fn quick_add_task(&mut self, cx: &mut Context<Self>) {
+        let prj_id = self
+            .snapshot
+            .projects
+            .first()
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
+        let n = self.snapshot.tasks.len() + 1;
+        let _ = self.db.save_task(Task {
+            project_id: prj_id,
+            title: format!("Entregable operativo #{n}"),
+            status: "todo".into(),
+            priority: "normal".into(),
+            due_date: today_iso(),
+            ..Default::default()
+        });
+        self.reload(format!("Tarea #{n} creada en SQLite + outbox"), cx);
+    }
+
+    pub fn cycle_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(t)) = self.db.cycle_task_status(task_id) {
+            self.reload(format!("Tarea '{}' → {}", t.title, t.status.to_uppercase()), cx);
+        }
+    }
+
+    pub fn bill_project_hours(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        match self.db.bill_unbilled_hours(project_id) {
+            Ok(Some(doc_id)) => self.reload(
+                format!("billWork OK: borrador de factura {doc_id} creado en crm_docs + outbox"),
+                cx,
+            ),
+            _ => self.reload("No hay horas facturables pendientes en este proyecto", cx),
+        }
+    }
+
+    pub fn toggle_timer(&mut self, cx: &mut Context<Self>) {
+        if let Some(started) = self.timer_started_at.take() {
+            let mins = (started.elapsed().as_secs() / 60).max(1);
+            self.quick_add_time(mins, cx);
+        } else {
+            self.timer_started_at = Some(Instant::now());
+            self.status_banner = "Cronómetro activo · Pulsa nuevamente para detener y guardar".into();
+            cx.notify();
+        }
+    }
+
+    pub fn quick_add_time(&mut self, minutes: u64, cx: &mut Context<Self>) {
+        let (prj_id, rate) = self
+            .snapshot
+            .projects
+            .first()
+            .map(|p| (p.id.clone(), p.hourly_rate.max(50.0)))
+            .unwrap_or_else(|| (String::new(), 50.0));
+        let _ = self.db.save_time_entry(TimeEntry {
+            project_id: prj_id,
+            description: "Sesión de desarrollo / diseño (Desktop)".into(),
+            date: today_iso(),
+            minutes,
+            rate,
+            billable: true,
+            ..Default::default()
+        });
+        self.reload(format!("+{minutes} min registrados en crm_time_entries + outbox"), cx);
+    }
+
+    pub fn quick_add_expense(&mut self, cx: &mut Context<Self>) {
+        let n = self.snapshot.expenses.len() + 1;
+        let _ = self.db.save_expense(Expense {
+            concept: format!("Gasto operativo #{n}"),
+            category: "Operación".into(),
+            vendor: "Proveedor local".into(),
+            date: today_iso(),
+            amount: 25.0,
+            currency: "USD".into(),
+            ..Default::default()
+        });
+        self.reload(format!("Gasto #{n} ($25.00) guardado en SQLite + outbox"), cx);
+    }
+
+    pub fn delete_row(&mut self, tbl: &str, id: &str, label: &str, cx: &mut Context<Self>) {
+        let _ = self.db.delete_crm_local(tbl, id);
+        self.reload(format!("{label} (soft-delete + outbox)"), cx);
+    }
+
+    pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
+        if self.syncing {
+            return;
+        }
+        self.syncing = true;
+        self.status_banner = "Sincronizando outbox contra Supabase (crm_sync_push / pull)...".into();
+        cx.notify();
+
+        let db = self.db.clone();
+        let res = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let Ok(rt) = rt else {
+                return Err("No se pudo iniciar Tokio".to_string());
+            };
+            rt.block_on(async move {
+                let client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
+                client
+                    .sync_crm(&db)
+                    .await
+                    .map(|r| format!("Sync OK: {} subidos, {} descargados", r.pushed, r.pulled))
+                    .map_err(|e| format!("Modo local seguro (Supabase pendiente de login/SQL): {e}"))
+            })
+        })
+        .join();
+
+        self.syncing = false;
+        let msg = match res {
+            Ok(Ok(ok)) => ok,
+            Ok(Err(err)) => err,
+            Err(_) => "Error interno de hilo de sincronización".into(),
+        };
+        self.reload(msg, cx);
+    }
+
+    fn on_key_down(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        if ev.keystroke.modifiers.control && key.eq_ignore_ascii_case("k") {
+            self.palette_open = !self.palette_open;
+            cx.notify();
+            return;
+        }
+        if key == "escape" && self.palette_open {
+            self.palette_open = false;
+            cx.notify();
+            return;
+        }
+        if !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt {
+            match key {
+                "1" => self.set_nav(NavSection::Resumen, cx),
+                "2" => self.set_nav(NavSection::Clientes, cx),
+                "3" => self.set_nav(NavSection::Leads, cx),
+                "4" => self.set_nav(NavSection::Proyectos, cx),
+                "5" => self.set_nav(NavSection::Horas, cx),
+                "6" => self.set_nav(NavSection::Gastos, cx),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Render for SchwarckApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.active_nav;
+        let pending = self.stats.pending_outbox;
+
+        let body = match active {
+            NavSection::Resumen => views::render_resumen(self, cx).into_any_element(),
+            NavSection::Clientes => views::render_clientes(self, cx).into_any_element(),
+            NavSection::Leads => views::render_leads(self, cx).into_any_element(),
+            NavSection::Proyectos => views::render_proyectos(self, cx).into_any_element(),
+            NavSection::Horas => views::render_horas(self, cx).into_any_element(),
+            NavSection::Gastos => views::render_gastos(self, cx).into_any_element(),
+        };
+
+        let mut root = div()
+            .key_context("SchwarckApp")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .relative()
             .flex()
             .size_full()
-            .bg(rgb(0x0b0e14))
-            .text_color(rgb(0xe6edf3))
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
             // Sidebar estilo Linear
             .child(
                 div()
-                    .w(px(230.0))
+                    .w(px(236.0))
                     .h_full()
-                    .bg(rgb(0x11161f))
+                    .bg(rgb(SIDEBAR))
                     .border_r_1()
-                    .border_color(rgb(0x1f2937))
+                    .border_color(rgb(BORDER))
                     .p(px(16.0))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .justify_between()
                     .child(
                         div()
-                            .text_lg()
-                            .text_color(rgb(0xffffff))
-                            .mb(px(12.0))
-                            .child("Schwarck Desktop"),
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .child(div().text_lg().text_color(rgb(TEXT)).child("Schwarck Desktop"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(DIM))
+                                    .mb(px(12.0))
+                                    .child("Rust + GPUI · 0 % Chromium"),
+                            )
+                            .children(NavSection::ALL.iter().copied().map(|nav| {
+                                let is_active = nav == active;
+                                div()
+                                    .id(gpui::ElementId::Name(format!("nav-{}", nav.label()).into()))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .cursor_pointer()
+                                    .bg(rgb(if is_active { ELEVATED } else { SIDEBAR }))
+                                    .text_color(rgb(if is_active { ACCENT } else { MUTED }))
+                                    .hover(|s| s.bg(rgb(ELEVATED)))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.set_nav(nav, cx);
+                                    }))
+                                    .child(div().text_sm().child(nav.label()))
+                                    .child(div().text_xs().text_color(rgb(DIM)).child(nav.shortcut()))
+                            })),
                     )
+                    // Pie del sidebar: estado SQLite + atajo Ctrl+K
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(0x64748b))
-                            .mb(px(8.0))
-                            .child("Rust + GPUI · 0 % Chromium"),
-                    )
-                    .children(nav_items.iter().map(|&label| {
-                        let active = label == self.active_nav;
-                        div()
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .bg(if active { rgb(0x1e293b) } else { rgb(0x11161f) })
-                            .text_color(if active { rgb(0x38bdf8) } else { rgb(0x94a3b8) })
-                            .text_sm()
-                            .child(label)
-                    })),
+                            .pt(px(12.0))
+                            .border_t_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().text_xs().text_color(rgb(MUTED)).child("Cola Outbox"))
+                                    .child(if pending > 0 {
+                                        badge(format!("{pending} pend."), WARNING, WARNING_BG)
+                                    } else {
+                                        badge("Al día", SUCCESS, SUCCESS_BG)
+                                    }),
+                            )
+                            .child(
+                                pill_button("btn-open-palette", "⌘ Paleta rápida (Ctrl+K)", false)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.palette_open = !this.palette_open;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
             )
-            // Área principal
+            // Contenedor derecho: barra superior + vista activa
             .child(
                 div()
                     .flex_1()
                     .h_full()
-                    .p(px(28.0))
                     .flex()
                     .flex_col()
-                    .gap(px(18.0))
+                    // Top bar
                     .child(
                         div()
-                            .text_2xl()
-                            .text_color(rgb(0xffffff))
-                            .child("Spike Fase 3A — Motor Nativo Offline-First"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x94a3b8))
-                            .child(format!("SQLite WAL activo en: {}", self.db_path)),
-                    )
-                    // Tarjetas KPI
-                    .child(
-                        div()
+                            .h(px(52.0))
+                            .px(px(22.0))
+                            .bg(rgb(SIDEBAR))
+                            .border_b_1()
+                            .border_color(rgb(BORDER))
                             .flex()
-                            .gap(px(14.0))
-                            .child(kpi_card(
-                                "Modo SQLite",
-                                self.stats.journal_mode.to_uppercase(),
-                                "Cero latencia de lectura",
-                            ))
-                            .child(kpi_card(
-                                "Filas CRM locales",
-                                self.stats.crm_active_rows.to_string(),
-                                "Tabla crm_rows activa",
-                            ))
-                            .child(kpi_card(
-                                "Cola Outbox",
-                                self.stats.pending_outbox.to_string(),
-                                "Pendientes por subir",
-                            ))
-                            .child(kpi_card(
-                                "Fixture VE (Total / Saldo)",
-                                format!("${:.2} / ${:.2}", self.sample_total_usd, self.sample_due_usd),
-                                "Paridad 0.00 con Android",
-                            )),
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_xs().text_color(rgb(MUTED)).child(self.status_banner.clone()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        pill_button(
+                                            "top-timer",
+                                            if self.timer_started_at.is_some() {
+                                                "● Cronómetro activo"
+                                            } else {
+                                                "▶ Cronómetro"
+                                            },
+                                            self.timer_started_at.is_some(),
+                                        )
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.toggle_timer(cx);
+                                        })),
+                                    )
+                                    .child(
+                                        pill_button(
+                                            "top-sync",
+                                            if self.syncing { "Sincronizando..." } else { "↻ Sincronizar" },
+                                            true,
+                                        )
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.trigger_sync(cx);
+                                        })),
+                                    ),
+                            ),
+                    )
+                    // Contenido scrolleable
+                    .child(
+                        div()
+                            .flex_1()
+                            .p(px(24.0))
+                            .overflow_hidden()
+                            .child(body),
                     ),
-            )
-    }
-}
+            );
 
-fn kpi_card(title: &'static str, value: String, subtitle: &'static str) -> impl IntoElement {
-    div()
-        .flex_1()
-        .bg(rgb(0x11161f))
-        .border_1()
-        .border_color(rgb(0x1f2937))
-        .rounded(px(12.0))
-        .p(px(16.0))
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(div().text_xs().text_color(rgb(0x94a3b8)).child(title))
-        .child(div().text_xl().text_color(rgb(0x38bdf8)).child(value))
-        .child(div().text_xs().text_color(rgb(0x64748b)).child(subtitle))
+        // Paleta rápida Ctrl+K (overlay nativo GPU)
+        if self.palette_open {
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(gpui::hsla(0.0, 0.0, 0.0, 0.65))
+                    .flex()
+                    .items_start()
+                    .justify_center()
+                    .pt(px(96.0))
+                    .child(
+                        div()
+                            .w(px(460.0))
+                            .bg(rgb(SURFACE))
+                            .border_1()
+                            .border_color(rgb(ACCENT))
+                            .rounded(px(14.0))
+                            .p(px(16.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_between()
+                                    .items_center()
+                                    .child(div().text_sm().text_color(rgb(TEXT)).child("Paleta de Comandos (Ctrl+K)"))
+                                    .child(badge("ESC para cerrar", MUTED, ELEVATED)),
+                            )
+                            .child(
+                                pill_button("cmd-cus", "+ Crear cliente rápido", false).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.palette_open = false;
+                                        this.active_nav = NavSection::Clientes;
+                                        this.quick_add_customer(cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button("cmd-lead", "+ Crear lead rápido", false).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.palette_open = false;
+                                        this.active_nav = NavSection::Leads;
+                                        this.quick_add_lead(cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button("cmd-task", "+ Crear tarea rápida", false).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.palette_open = false;
+                                        this.active_nav = NavSection::Proyectos;
+                                        this.quick_add_task(cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                pill_button("cmd-sync", "↻ Sincronizar SQLite ↔ Supabase", true).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.palette_open = false;
+                                        this.trigger_sync(cx);
+                                    }),
+                                ),
+                            ),
+                    ),
+            );
+        }
+
+        root
+    }
 }
 
 fn main() {
@@ -188,13 +549,18 @@ fn main() {
 
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
-        let bounds = Bounds::centered(None, size(px(1160.0), px(720.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1240.0), px(760.0)), cx);
         let _ = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_window, cx| cx.new(SchwarckShell::new),
+            |window, cx| {
+                let view = cx.new(SchwarckApp::new);
+                let focus = view.read(cx).focus_handle.clone();
+                window.focus(&focus, cx);
+                view
+            },
         );
     });
 }

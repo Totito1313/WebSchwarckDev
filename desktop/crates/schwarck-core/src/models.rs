@@ -1,0 +1,654 @@
+//! Modelos de dominio CRM tipados para Schwarck Desktop (`schwarck-core`).
+//! Compatibles 1:1 con los JSON de `crm_*` en Supabase y `mobile/src/lib/negocio-types.ts`.
+
+use crate::Result;
+use crate::db::LocalDb;
+use crate::finance::{DocInput, doc_status, doc_totals};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ID_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Genera un ID ordenado por tiempo compatible con `CRM_ID = /^[A-Za-z0-9_-]{6,64}$/`.
+pub fn gen_crm_id(prefix: &str) -> String {
+    let ms = Utc::now().timestamp_millis() as u64;
+    let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("m{prefix}_{ms:x}_{seq:x}")
+}
+
+pub fn today_iso() -> String {
+    Utc::now().format("%Y-%m-%d").to_string()
+}
+
+pub fn now_iso() -> String {
+    Utc::now().to_rfc3339()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Customer {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(rename = "taxId", default)]
+    pub tax_id: String,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Lead {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub stage: String, // "new" | "contacted" | "proposal" | "won" | "lost"
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub value: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(rename = "convertedCustomerId", default)]
+    pub converted_customer_id: Option<String>,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "customerId", default)]
+    pub customer_id: String,
+    #[serde(default)]
+    pub status: String, // "active" | "paused" | "done"
+    #[serde(default)]
+    pub budget: f64,
+    #[serde(rename = "hourlyRate", default)]
+    pub hourly_rate: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(rename = "dueDate", default)]
+    pub due_date: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Task {
+    pub id: String,
+    #[serde(rename = "projectId", default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: String, // "todo" | "doing" | "done"
+    #[serde(default)]
+    pub priority: String, // "low" | "normal" | "high"
+    #[serde(rename = "dueDate", default)]
+    pub due_date: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TimeEntry {
+    pub id: String,
+    #[serde(rename = "projectId", default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub minutes: u64,
+    #[serde(default)]
+    pub rate: f64,
+    #[serde(default)]
+    pub billable: bool,
+    #[serde(rename = "billedDocId", default)]
+    pub billed_doc_id: Option<String>,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Expense {
+    pub id: String,
+    #[serde(default)]
+    pub concept: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub vendor: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(rename = "projectId", default)]
+    pub project_id: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DashboardSnapshot {
+    pub customers: Vec<Customer>,
+    pub leads: Vec<Lead>,
+    pub projects: Vec<Project>,
+    pub tasks: Vec<Task>,
+    pub time_entries: Vec<TimeEntry>,
+    pub expenses: Vec<Expense>,
+    pub docs_count: usize,
+    pub invoiced_total: f64,
+    pub receivable_total: f64,
+    pub overdue_count: usize,
+    pub pipeline_value: f64,
+    pub unbilled_hours: f64,
+    pub unbilled_amount: f64,
+    pub total_expenses: f64,
+}
+
+impl LocalDb {
+    pub fn list_customers(&self) -> Result<Vec<Customer>> {
+        parse_rows(self.list_crm_rows("crm_customers")?)
+    }
+
+    pub fn save_customer(&self, mut c: Customer) -> Result<Customer> {
+        if c.id.is_empty() {
+            c.id = gen_crm_id("cus");
+        }
+        if c.currency.is_empty() {
+            c.currency = "USD".into();
+        }
+        c.updated_at = now_iso();
+        self.upsert_crm_local("crm_customers", &c.id, &serde_json::to_value(&c)?)?;
+        Ok(c)
+    }
+
+    pub fn list_leads(&self) -> Result<Vec<Lead>> {
+        parse_rows(self.list_crm_rows("crm_leads")?)
+    }
+
+    pub fn save_lead(&self, mut l: Lead) -> Result<Lead> {
+        if l.id.is_empty() {
+            l.id = gen_crm_id("led");
+        }
+        if l.stage.is_empty() {
+            l.stage = "new".into();
+        }
+        if l.currency.is_empty() {
+            l.currency = "USD".into();
+        }
+        l.updated_at = now_iso();
+        self.upsert_crm_local("crm_leads", &l.id, &serde_json::to_value(&l)?)?;
+        Ok(l)
+    }
+
+    /// Conversión rápida F1: crea un `Customer` a partir de un `Lead` y marca el lead como `won`.
+    pub fn convert_lead_to_customer(&self, lead_id: &str) -> Result<Option<Customer>> {
+        let leads = self.list_leads()?;
+        let Some(mut lead) = leads.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        let customer = self.save_customer(Customer {
+            id: gen_crm_id("cus"),
+            name: lead.name.clone(),
+            company: lead.company.clone(),
+            email: lead.email.clone(),
+            phone: lead.phone.clone(),
+            currency: if lead.currency.is_empty() {
+                "USD".into()
+            } else {
+                lead.currency.clone()
+            },
+            notes: format!("Convertido desde lead ({})", lead.source),
+            ..Default::default()
+        })?;
+        lead.stage = "won".into();
+        lead.converted_customer_id = Some(customer.id.clone());
+        self.save_lead(lead)?;
+        Ok(Some(customer))
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<Project>> {
+        parse_rows(self.list_crm_rows("crm_projects")?)
+    }
+
+    pub fn save_project(&self, mut p: Project) -> Result<Project> {
+        if p.id.is_empty() {
+            p.id = gen_crm_id("prj");
+        }
+        if p.status.is_empty() {
+            p.status = "active".into();
+        }
+        if p.currency.is_empty() {
+            p.currency = "USD".into();
+        }
+        p.updated_at = now_iso();
+        self.upsert_crm_local("crm_projects", &p.id, &serde_json::to_value(&p)?)?;
+        Ok(p)
+    }
+
+    pub fn list_tasks(&self) -> Result<Vec<Task>> {
+        parse_rows(self.list_crm_rows("crm_tasks")?)
+    }
+
+    pub fn save_task(&self, mut t: Task) -> Result<Task> {
+        if t.id.is_empty() {
+            t.id = gen_crm_id("tsk");
+        }
+        if t.status.is_empty() {
+            t.status = "todo".into();
+        }
+        if t.priority.is_empty() {
+            t.priority = "normal".into();
+        }
+        t.updated_at = now_iso();
+        self.upsert_crm_local("crm_tasks", &t.id, &serde_json::to_value(&t)?)?;
+        Ok(t)
+    }
+
+    pub fn cycle_task_status(&self, task_id: &str) -> Result<Option<Task>> {
+        let tasks = self.list_tasks()?;
+        let Some(mut task) = tasks.into_iter().find(|t| t.id == task_id) else {
+            return Ok(None);
+        };
+        task.status = match task.status.as_str() {
+            "todo" => "doing".into(),
+            "doing" => "done".into(),
+            _ => "todo".into(),
+        };
+        Ok(Some(self.save_task(task)?))
+    }
+
+    pub fn list_time_entries(&self) -> Result<Vec<TimeEntry>> {
+        parse_rows(self.list_crm_rows("crm_time_entries")?)
+    }
+
+    pub fn save_time_entry(&self, mut e: TimeEntry) -> Result<TimeEntry> {
+        if e.id.is_empty() {
+            e.id = gen_crm_id("tim");
+        }
+        if e.date.is_empty() {
+            e.date = today_iso();
+        }
+        e.updated_at = now_iso();
+        self.upsert_crm_local("crm_time_entries", &e.id, &serde_json::to_value(&e)?)?;
+        Ok(e)
+    }
+
+    /// `billWork`: agrupa horas facturables sin facturar de un proyecto en un borrador de factura `crm_docs`.
+    pub fn bill_unbilled_hours(&self, project_id: &str) -> Result<Option<String>> {
+        let projects = self.list_projects()?;
+        let Some(project) = projects.into_iter().find(|p| p.id == project_id) else {
+            return Ok(None);
+        };
+        let entries: Vec<TimeEntry> = self
+            .list_time_entries()?
+            .into_iter()
+            .filter(|e| e.project_id == project_id && e.billable && e.billed_doc_id.is_none() && e.minutes > 0)
+            .collect();
+        if entries.is_empty() {
+            return Ok(None);
+        }
+
+        let doc_id = gen_crm_id("doc");
+        let items: Vec<Value> = entries
+            .iter()
+            .map(|e| {
+                let hrs = ((e.minutes as f64 / 60.0) * 100.0).round() / 100.0;
+                let rate = if e.rate > 0.0 { e.rate } else { project.hourly_rate.max(45.0) };
+                json!({
+                    "description": format!("{} ({})", e.description, e.date),
+                    "qty": hrs,
+                    "price": rate,
+                })
+            })
+            .collect();
+
+        let doc = json!({
+            "id": doc_id,
+            "type": "invoice",
+            "status": "draft",
+            "number": "",
+            "customerId": project.customer_id,
+            "projectId": project.id,
+            "currency": if project.currency.is_empty() { "USD" } else { &project.currency },
+            "issueDate": today_iso(),
+            "items": items,
+            "payments": [],
+            "updatedAt": now_iso(),
+        });
+        self.upsert_crm_local("crm_docs", &doc_id, &doc)?;
+
+        for mut entry in entries {
+            entry.billed_doc_id = Some(doc_id.clone());
+            self.save_time_entry(entry)?;
+        }
+        Ok(Some(doc_id))
+    }
+
+    pub fn list_expenses(&self) -> Result<Vec<Expense>> {
+        parse_rows(self.list_crm_rows("crm_expenses")?)
+    }
+
+    pub fn save_expense(&self, mut x: Expense) -> Result<Expense> {
+        if x.id.is_empty() {
+            x.id = gen_crm_id("exp");
+        }
+        if x.date.is_empty() {
+            x.date = today_iso();
+        }
+        if x.currency.is_empty() {
+            x.currency = "USD".into();
+        }
+        x.updated_at = now_iso();
+        self.upsert_crm_local("crm_expenses", &x.id, &serde_json::to_value(&x)?)?;
+        Ok(x)
+    }
+
+    /// Calcula el snapshot operativo completo desde SQLite local (< 1 ms, 100 % offline).
+    pub fn dashboard_snapshot(&self) -> Result<DashboardSnapshot> {
+        let customers = self.list_customers()?;
+        let leads = self.list_leads()?;
+        let projects = self.list_projects()?;
+        let tasks = self.list_tasks()?;
+        let time_entries = self.list_time_entries()?;
+        let expenses = self.list_expenses()?;
+        let docs_raw = self.list_crm_rows("crm_docs")?;
+        let today = today_iso();
+
+        let mut invoiced_total = 0.0;
+        let mut receivable_total = 0.0;
+        let mut overdue_count = 0usize;
+
+        for raw in &docs_raw {
+            if let Ok(doc) = serde_json::from_value::<DocInput>(raw.clone()) {
+                if doc.doc_type == "invoice" && doc.status != "void" && doc.status != "draft" {
+                    let t = doc_totals(&doc);
+                    invoiced_total += t.total;
+                    receivable_total += t.due;
+                    if doc_status(&doc, &today, None) == "overdue" {
+                        overdue_count += 1;
+                    }
+                }
+            }
+        }
+
+        let pipeline_value: f64 = leads
+            .iter()
+            .filter(|l| !matches!(l.stage.as_str(), "won" | "lost"))
+            .map(|l| l.value)
+            .sum();
+
+        let (unbilled_mins, unbilled_amount) = time_entries
+            .iter()
+            .filter(|t| t.billable && t.billed_doc_id.is_none())
+            .fold((0u64, 0.0f64), |(mins, amt), t| {
+                let hrs = t.minutes as f64 / 60.0;
+                (mins + t.minutes, amt + hrs * t.rate)
+            });
+
+        let total_expenses: f64 = expenses.iter().map(|e| e.amount).sum();
+
+        Ok(DashboardSnapshot {
+            customers,
+            leads,
+            projects,
+            tasks,
+            time_entries,
+            expenses,
+            docs_count: docs_raw.len(),
+            invoiced_total,
+            receivable_total,
+            overdue_count,
+            pipeline_value,
+            unbilled_hours: (unbilled_mins as f64) / 60.0,
+            unbilled_amount,
+            total_expenses,
+        })
+    }
+
+    /// Carga datos de demostración locales (sin ensuciar `outbox`) solo si la BD está vacía.
+    pub fn seed_demo_if_empty(&self) -> Result<bool> {
+        if self.stats()?.crm_active_rows > 0 {
+            return Ok(false);
+        }
+        let now = now_iso();
+        let today = today_iso();
+
+        let c1 = Customer {
+            id: "m_demo_cus_1".into(),
+            name: "Elena Rojas".into(),
+            company: "Café Ávila Roasters".into(),
+            email: "elena@cafeavila.ve".into(),
+            phone: "+58 412 555 0142".into(),
+            tax_id: "J-40918273-1".into(),
+            currency: "USD".into(),
+            notes: "Retainer mensual de branding y pauta".into(),
+            updated_at: now.clone(),
+        };
+        let c2 = Customer {
+            id: "m_demo_cus_2".into(),
+            name: "Carlos Mendoza".into(),
+            company: "Clínica Dental Sonrisa+".into(),
+            email: "direccion@sonrisaplus.com".into(),
+            phone: "+58 414 555 0198".into(),
+            tax_id: "J-50112233-4".into(),
+            currency: "USD".into(),
+            notes: "Web + automatización WhatsApp".into(),
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_customers", &c1.id, &serde_json::to_value(&c1)?, &now, None)?;
+        self.apply_remote_crm_row("crm_customers", &c2.id, &serde_json::to_value(&c2)?, &now, None)?;
+
+        let l1 = Lead {
+            id: "m_demo_led_1".into(),
+            name: "Andrea Silva".into(),
+            company: "Norte Logística C.A.".into(),
+            email: "andrea@nortelogistica.ve".into(),
+            phone: "+58 424 555 0110".into(),
+            stage: "proposal".into(),
+            source: "Instagram".into(),
+            value: 1450.0,
+            currency: "USD".into(),
+            notes: "Interesada en rediseño web + CRM".into(),
+            converted_customer_id: None,
+            updated_at: now.clone(),
+        };
+        let l2 = Lead {
+            id: "m_demo_led_2".into(),
+            name: "Mateo Vargas".into(),
+            company: "Bistró Maracaibo".into(),
+            email: "mateo@bistromcbo.com".into(),
+            phone: "+58 412 555 0177".into(),
+            stage: "contacted".into(),
+            source: "Referido".into(),
+            value: 850.0,
+            currency: "USD".into(),
+            notes: "Menú QR + fotografía de producto".into(),
+            converted_customer_id: None,
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_leads", &l1.id, &serde_json::to_value(&l1)?, &now, None)?;
+        self.apply_remote_crm_row("crm_leads", &l2.id, &serde_json::to_value(&l2)?, &now, None)?;
+
+        let p1 = Project {
+            id: "m_demo_prj_1".into(),
+            name: "Rebranding + Tienda Online".into(),
+            customer_id: c1.id.clone(),
+            status: "active".into(),
+            budget: 1800.0,
+            hourly_rate: 55.0,
+            currency: "USD".into(),
+            due_date: today.clone(),
+            updated_at: now.clone(),
+        };
+        let p2 = Project {
+            id: "m_demo_prj_2".into(),
+            name: "Embudo WhatsApp + Landing".into(),
+            customer_id: c2.id.clone(),
+            status: "active".into(),
+            budget: 1200.0,
+            hourly_rate: 50.0,
+            currency: "USD".into(),
+            due_date: today.clone(),
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_projects", &p1.id, &serde_json::to_value(&p1)?, &now, None)?;
+        self.apply_remote_crm_row("crm_projects", &p2.id, &serde_json::to_value(&p2)?, &now, None)?;
+
+        let tasks = [
+            Task {
+                id: "m_demo_tsk_1".into(),
+                project_id: p1.id.clone(),
+                title: "Definir paleta y tipografía final".into(),
+                status: "done".into(),
+                priority: "high".into(),
+                due_date: today.clone(),
+                updated_at: now.clone(),
+            },
+            Task {
+                id: "m_demo_tsk_2".into(),
+                project_id: p1.id.clone(),
+                title: "Integrar pasarela de pagos USD/VES".into(),
+                status: "doing".into(),
+                priority: "high".into(),
+                due_date: today.clone(),
+                updated_at: now.clone(),
+            },
+            Task {
+                id: "m_demo_tsk_3".into(),
+                project_id: p2.id.clone(),
+                title: "Configurar webhook de citas en Kapso".into(),
+                status: "todo".into(),
+                priority: "normal".into(),
+                due_date: today.clone(),
+                updated_at: now.clone(),
+            },
+        ];
+        for t in tasks {
+            self.apply_remote_crm_row("crm_tasks", &t.id, &serde_json::to_value(&t)?, &now, None)?;
+        }
+
+        let t1 = TimeEntry {
+            id: "m_demo_tim_1".into(),
+            project_id: p1.id.clone(),
+            description: "Arquitectura de catálogo y diseño Figma".into(),
+            date: today.clone(),
+            minutes: 150,
+            rate: 55.0,
+            billable: true,
+            billed_doc_id: None,
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_time_entries", &t1.id, &serde_json::to_value(&t1)?, &now, None)?;
+
+        let exp = Expense {
+            id: "m_demo_exp_1".into(),
+            concept: "Renovación dominio y servidor Supabase Pro".into(),
+            category: "Infraestructura".into(),
+            vendor: "Cloudflare / Supabase".into(),
+            date: today.clone(),
+            amount: 45.0,
+            currency: "USD".into(),
+            project_id: p1.id.clone(),
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_expenses", &exp.id, &serde_json::to_value(&exp)?, &now, None)?;
+
+        let doc_demo = json!({
+            "id": "m_demo_doc_1",
+            "type": "invoice",
+            "status": "sent",
+            "number": "FAC-2026-0041",
+            "customerId": c1.id,
+            "projectId": p1.id,
+            "currency": "USD",
+            "issueDate": today,
+            "dueDate": "2026-12-20",
+            "items": [
+                { "description": "Sprint 1 — Identidad y Diseño UI", "qty": 1, "price": 900.0 }
+            ],
+            "tax": { "rate": 16.0 },
+            "payments": [
+                { "amount": 500.0 }
+            ],
+            "updatedAt": now,
+        });
+        self.apply_remote_crm_row("crm_docs", "m_demo_doc_1", &doc_demo, &now, None)?;
+
+        Ok(true)
+    }
+}
+
+fn parse_rows<T: for<'de> Deserialize<'de>>(rows: Vec<Value>) -> Result<Vec<T>> {
+    let mut out = Vec::with_capacity(rows.len());
+    for v in rows {
+        if let Ok(parsed) = serde_json::from_value::<T>(v) {
+            out.push(parsed);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lead_conversion_and_bill_work_end_to_end() {
+        let db = LocalDb::open_in_memory().expect("db");
+        assert!(db.seed_demo_if_empty().expect("seed"));
+        assert!(!db.seed_demo_if_empty().expect("idempotent seed"));
+
+        let snap = db.dashboard_snapshot().expect("snap");
+        assert_eq!(snap.customers.len(), 2);
+        assert_eq!(snap.leads.len(), 2);
+        assert!(snap.unbilled_hours > 2.0);
+        assert!(snap.receivable_total > 500.0);
+
+        // Conversión F1 Lead -> Cliente
+        let converted = db
+            .convert_lead_to_customer("m_demo_led_1")
+            .expect("convert")
+            .expect("customer");
+        assert_eq!(converted.name, "Andrea Silva");
+        assert_eq!(db.list_customers().expect("customers").len(), 3);
+
+        // billWork -> genera factura borrador en crm_docs y marca las horas como facturadas
+        let doc_id = db
+            .bill_unbilled_hours("m_demo_prj_1")
+            .expect("bill")
+            .expect("doc_id");
+        assert!(doc_id.starts_with("mdoc_"));
+        let snap2 = db.dashboard_snapshot().expect("snap2");
+        assert_eq!(snap2.unbilled_hours, 0.0);
+        assert_eq!(snap2.docs_count, 2);
+        assert!(db.stats().expect("stats").pending_outbox >= 3);
+    }
+}

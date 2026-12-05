@@ -1,0 +1,520 @@
+//! Vistas operativas del MVP Fase 3B:
+//! Resumen, Clientes, Leads (+ conversión F1), Proyectos/Tareas (+ billWork), Horas (cronómetro) y Gastos.
+
+use crate::SchwarckApp;
+use crate::theme::{
+    ACCENT, ACCENT_BG, BORDER, DANGER, DANGER_BG, DIM, ELEVATED, MUTED, SUCCESS, SUCCESS_BG,
+    SURFACE, TEXT, WARNING, badge, card, kpi_card, pill_button, section_header, status_badge,
+};
+use gpui::{
+    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px, rgb,
+};
+
+pub fn render_resumen(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let snap = &app.snapshot;
+    let open_tasks: Vec<_> = snap.tasks.iter().filter(|t| t.status != "done").take(6).cloned().collect();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(section_header(
+            "Resumen Operativo",
+            format!(
+                "SQLite WAL ({}) · {} clientes · {} proyectos · {} documentos",
+                app.stats.journal_mode.to_uppercase(),
+                snap.customers.len(),
+                snap.projects.len(),
+                snap.docs_count
+            ),
+            None,
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .child(kpi_card(
+                    "Por cobrar (USD)",
+                    format!("${:.2}", snap.receivable_total),
+                    format!("Facturado: ${:.2} · {} vencidas", snap.invoiced_total, snap.overdue_count),
+                    if snap.overdue_count > 0 { WARNING } else { SUCCESS },
+                ))
+                .child(kpi_card(
+                    "Pipeline Leads",
+                    format!("${:.2}", snap.pipeline_value),
+                    format!("{} leads activos", snap.leads.iter().filter(|l| l.stage != "won" && l.stage != "lost").count()),
+                    ACCENT,
+                ))
+                .child(kpi_card(
+                    "Horas sin facturar",
+                    format!("{:.1} h", snap.unbilled_hours),
+                    format!("Estimado: ${:.2} listos para billWork", snap.unbilled_amount),
+                    WARNING,
+                ))
+                .child(kpi_card(
+                    "Gastos registrados",
+                    format!("${:.2}", snap.total_expenses),
+                    format!("{} registros en SQLite", snap.expenses.len()),
+                    DANGER,
+                )),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(14.0))
+                // Columna izquierda: tareas pendientes con clic directo para ciclar estado
+                .child(
+                    card()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(div().text_sm().text_color(rgb(TEXT)).child("Tareas pendientes (clic para avanzar estado)"))
+                                .child(badge(format!("{}", open_tasks.len()), ACCENT, ACCENT_BG)),
+                        )
+                        .children(open_tasks.into_iter().map(|t| {
+                            let tid = t.id.clone();
+                            div()
+                                .id(gpui::ElementId::Name(format!("home-task-{tid}").into()))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(rgb(ELEVATED))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x233046)))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.cycle_task(&tid, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_sm().text_color(rgb(TEXT)).child(t.title))
+                                        .child(div().text_xs().text_color(rgb(DIM)).child(format!("Vence: {}", t.due_date))),
+                                )
+                                .child(status_badge(&t.status))
+                        })),
+                )
+                // Columna derecha: proyectos activos
+                .child(
+                    card()
+                        .w(px(340.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(div().text_sm().text_color(rgb(TEXT)).child("Proyectos activos"))
+                        .children(snap.projects.iter().take(5).map(|p| {
+                            div()
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(rgb(ELEVATED))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().text_sm().text_color(rgb(TEXT)).child(p.name.clone()))
+                                        .child(div().text_xs().text_color(rgb(MUTED)).child(format!("${:.0} · ${:.0}/h", p.budget, p.hourly_rate))),
+                                )
+                                .child(status_badge(&p.status))
+                        })),
+                ),
+        )
+}
+
+pub fn render_clientes(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let customers = app.snapshot.customers.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Clientes",
+            format!("{} registros activos en crm_customers (Offline-First)", customers.len()),
+            Some(
+                pill_button("btn-add-customer", "+ Nuevo cliente", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_customer(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .children(customers.into_iter().map(|c| {
+            let cid = c.id.clone();
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(c.name))
+                                .child(badge(c.company, ACCENT, ACCENT_BG)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format!("{} · {} · RIF: {}", c.email, c.phone, c.tax_id)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(badge(c.currency, SUCCESS, SUCCESS_BG))
+                        .child(
+                            div()
+                                .id(gpui::ElementId::Name(format!("del-cus-{cid}").into()))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(DANGER_BG))
+                                .text_color(rgb(DANGER))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.delete_row("crm_customers", &cid, "Cliente archivado", cx);
+                                }))
+                                .child("Archivar"),
+                        ),
+                )
+        }))
+}
+
+pub fn render_leads(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let leads = app.snapshot.leads.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Leads & Pipeline (F1)",
+            format!(
+                "Valor abierto: ${:.2} · Conversión a cliente en 1 clic sin salir de SQLite",
+                app.snapshot.pipeline_value
+            ),
+            Some(
+                pill_button("btn-add-lead", "+ Nuevo lead", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_lead(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .children(leads.into_iter().map(|l| {
+            let lid = l.id.clone();
+            let already_won = l.stage == "won";
+            let mut right = div().flex().items_center().gap(px(8.0))
+                .child(div().text_sm().text_color(rgb(SUCCESS)).child(format!("${:.0}", l.value)))
+                .child(status_badge(&l.stage));
+
+            if !already_won {
+                right = right.child(
+                    pill_button(
+                        gpui::ElementId::Name(format!("conv-lead-{lid}").into()),
+                        "Convertir a cliente →",
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.convert_lead(&lid, cx);
+                    })),
+                );
+            }
+
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(l.name))
+                                .child(div().text_xs().text_color(rgb(MUTED)).child(l.company)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!("Fuente: {} · {}", l.source, l.notes)),
+                        ),
+                )
+                .child(right)
+        }))
+}
+
+pub fn render_proyectos(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let projects = app.snapshot.projects.clone();
+    let tasks = app.snapshot.tasks.clone();
+    let time_entries = app.snapshot.time_entries.clone();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Proyectos, Tareas y billWork",
+            format!("{} proyectos · {} tareas · Facturación directa de horas acumuladas", projects.len(), tasks.len()),
+            Some(
+                pill_button("btn-add-task", "+ Nueva tarea", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_task(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .child(
+            div()
+                .flex()
+                .gap(px(12.0))
+                .children(projects.into_iter().map(|p| {
+                    let pid = p.id.clone();
+                    let unbilled_mins: u64 = time_entries
+                        .iter()
+                        .filter(|e| e.project_id == p.id && e.billable && e.billed_doc_id.is_none())
+                        .map(|e| e.minutes)
+                        .sum();
+                    let mut footer = div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .mt(px(8.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format!("Sin facturar: {:.1} h", unbilled_mins as f64 / 60.0)),
+                        );
+                    if unbilled_mins > 0 {
+                        footer = footer.child(
+                            pill_button(
+                                gpui::ElementId::Name(format!("bill-{pid}").into()),
+                                "Facturar horas (billWork)",
+                                true,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.bill_project_hours(&pid, cx);
+                            })),
+                        );
+                    }
+                    card()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(p.name))
+                                .child(status_badge(&p.status)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!("Presupuesto: ${:.0} · Tarifa: ${:.0}/h", p.budget, p.hourly_rate)),
+                        )
+                        .child(footer)
+                })),
+        )
+        .child(
+            card()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(div().text_sm().text_color(rgb(TEXT)).child("Todas las tareas (clic para cambiar estado)"))
+                .children(tasks.into_iter().map(|t| {
+                    let tid = t.id.clone();
+                    div()
+                        .id(gpui::ElementId::Name(format!("prj-task-{tid}").into()))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(ELEVATED))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(0x233046)))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.cycle_task(&tid, cx);
+                        }))
+                        .child(div().text_sm().text_color(rgb(TEXT)).child(t.title))
+                        .child(status_badge(&t.status))
+                })),
+        )
+}
+
+pub fn render_horas(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let entries = app.snapshot.time_entries.clone();
+    let timer_running = app.timer_started_at.is_some();
+    let timer_label = if let Some(started) = app.timer_started_at {
+        let secs = started.elapsed().as_secs();
+        format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    } else {
+        "00:00:00".to_string()
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Control de Horas & Cronómetro",
+            format!("Sin facturar: {:.1} h (${:.2})", app.snapshot.unbilled_hours, app.snapshot.unbilled_amount),
+            Some(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        pill_button("btn-add-30m", "+ 30 min rápido", false).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.quick_add_time(30, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        pill_button(
+                            "btn-toggle-timer",
+                            if timer_running {
+                                format!("Detener y guardar ({timer_label})")
+                            } else {
+                                "▶ Iniciar cronómetro".to_string()
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.toggle_timer(cx);
+                        })),
+                    )
+                    .into_any_element(),
+            ),
+        ))
+        .children(entries.into_iter().map(|e| {
+            let hrs = e.minutes as f64 / 60.0;
+            let amt = hrs * e.rate;
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(div().text_sm().text_color(rgb(TEXT)).child(e.description))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!("{} · {} min · ${:.0}/h", e.date, e.minutes, e.rate)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().text_sm().text_color(rgb(ACCENT)).child(format!("${:.2}", amt)))
+                        .child(if e.billed_doc_id.is_some() {
+                            badge("FACTURADO", SUCCESS, SUCCESS_BG)
+                        } else {
+                            badge("PENDIENTE", WARNING, 0x33250c)
+                        }),
+                )
+        }))
+}
+
+pub fn render_gastos(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let expenses = app.snapshot.expenses.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Gastos Operativos",
+            format!("Total acumulado: ${:.2} USD ({} registros)", app.snapshot.total_expenses, expenses.len()),
+            Some(
+                pill_button("btn-add-expense", "+ Registrar gasto", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_expense(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .children(expenses.into_iter().map(|x| {
+            let xid = x.id.clone();
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(div().text_sm().text_color(rgb(TEXT)).child(x.concept))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(DIM))
+                                .child(format!("{} · {} · {}", x.date, x.category, x.vendor)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().text_sm().text_color(rgb(DANGER)).child(format!("-${:.2} {}", x.amount, x.currency)))
+                        .child(
+                            div()
+                                .id(gpui::ElementId::Name(format!("del-exp-{xid}").into()))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded(px(6.0))
+                                .bg(rgb(SURFACE))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .text_color(rgb(MUTED))
+                                .text_xs()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.delete_row("crm_expenses", &xid, "Gasto eliminado", cx);
+                                }))
+                                .child("Borrar"),
+                        ),
+                )
+        }))
+}
