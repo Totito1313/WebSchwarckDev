@@ -65,6 +65,7 @@ export default function PeticionesScreen(): JSX.Element {
     markSubmissionSeen,
     removeSubmission,
     openResourceUrl,
+    pendingOutbox,
   } = usePortal();
   const canSubmitTask = can("tasks.submit");
   const canSend = can("send");
@@ -164,7 +165,7 @@ export default function PeticionesScreen(): JSX.Element {
             }
           />
 
-          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+          <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
           <Widget
             title="En resumen"

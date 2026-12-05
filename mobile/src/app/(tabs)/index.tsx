@@ -67,6 +67,7 @@ export default function InicioScreen(): JSX.Element {
     openOverlay,
     openResourceUrl,
     cycleWorkStatus,
+    pendingOutbox,
   } = usePortal();
 
   const accent = useThemeColor("accent");
@@ -1237,7 +1238,7 @@ export default function InicioScreen(): JSX.Element {
             }
           />
 
-          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+          <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
           {!studio &&
           ((can("content.view") && can("content.approve") && toReview.length > 0) ||

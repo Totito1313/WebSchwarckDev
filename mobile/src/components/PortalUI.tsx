@@ -2382,24 +2382,38 @@ export function SearchBar({
 /** Banner compacto de modo sin conexión con HeroUI Native Alert. */
 export function OfflineBanner({
   offline,
+  pending = 0,
   onRetry,
 }: {
   offline: boolean;
+  pending?: number;
   onRetry: () => void;
 }): JSX.Element | null {
-  if (!offline) return null;
+  if (!offline && pending <= 0) return null;
+  const title = offline
+    ? "Sin conexión"
+    : `${pending} ${pending === 1 ? "envío pendiente" : "envíos pendientes"}`;
+  const desc =
+    pending > 0
+      ? offline
+        ? `${pending} ${pending === 1 ? "cambio guardado" : "cambios guardados"} en cola; se enviarán al volver la señal.`
+        : "Listos para sincronizar con el servidor."
+      : "Mostrando la última copia guardada";
   return (
     <HeroAlert status="warning" className="rounded-2xl border border-warning/35 bg-warning/10">
       <HeroAlert.Indicator>
         <PortalIcon name="cloud-slash" size={16} color="#ff9800" />
       </HeroAlert.Indicator>
       <HeroAlert.Content>
-        <HeroAlert.Title className="text-[12.5px]">Sin conexión</HeroAlert.Title>
-        <HeroAlert.Description className="text-[11.5px]">
-          Mostrando la última copia guardada
-        </HeroAlert.Description>
+        <HeroAlert.Title className="text-[12.5px]">{title}</HeroAlert.Title>
+        <HeroAlert.Description className="text-[11.5px]">{desc}</HeroAlert.Description>
       </HeroAlert.Content>
-      <PillButton label="Reintentar" size="sm" variant="secondary" onPress={onRetry} />
+      <PillButton
+        label={pending > 0 && !offline ? "Sincronizar" : "Reintentar"}
+        size="sm"
+        variant="secondary"
+        onPress={onRetry}
+      />
     </HeroAlert>
   );
 }

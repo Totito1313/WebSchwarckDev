@@ -25,6 +25,14 @@ import type { ImportedContentRow } from "./importers";
 import { clearPortalMediaCache, uploadPortalFile } from "./portal-media";
 import type { PickedPortalFile } from "./portal-media";
 import {
+  countPortalOutbox,
+  enqueuePortalOutbox,
+  flushPortalOutbox,
+  readPortalCacheFromSqlite,
+  writePortalCacheToSqlite,
+} from "./sync/portal-offline";
+import type { PortalOutboxItem } from "./sync/portal-offline";
+import {
   DEFAULT_DND,
   DND_STORAGE_KEY,
   NOTIF_DISMISSED_KEY,
@@ -144,6 +152,8 @@ interface PortalContextValue {
   loadingData: boolean;
   refreshing: boolean;
   offline: boolean;
+  pendingOutbox: number;
+  flushOfflineQueue: () => Promise<number>;
   error: string | null;
   themePref: ThemePref;
   biometricAvailable: boolean;
@@ -495,6 +505,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
   const [loadingData, setLoadingData] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [pendingOutbox, setPendingOutbox] = useState(() => countPortalOutbox());
   const [error, setError] = useState<string | null>(null);
   const [themePref, setThemePrefState] = useState<ThemePref>("system");
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -543,10 +554,14 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (!pending) return;
       pendingCacheRef.current = null;
       requestAnimationFrame(() => {
-        void AsyncStorage.setItem(
-          `${CACHE_PREFIX}${pending.clientId}`,
-          JSON.stringify(pending.dataset),
-        ).catch(() => {});
+        try {
+          writePortalCacheToSqlite(pending.clientId, pending.dataset);
+        } catch {
+          void AsyncStorage.setItem(
+            `${CACHE_PREFIX}${pending.clientId}`,
+            JSON.stringify(pending.dataset),
+          ).catch(() => {});
+        }
       });
     }, 1200);
   }, []);
@@ -726,12 +741,17 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       if (showSpinner) setLoadingData(true);
       setError(null);
 
-      // Solo leemos el caché de disco si aún no tenemos este portal en memoria.
+      // Solo leemos el caché local si aún no tenemos este portal en memoria.
       if (!dataRef.current || dataRef.current.client.id !== clientId) {
         try {
-          const cachedRaw = await AsyncStorage.getItem(`${CACHE_PREFIX}${clientId}`);
-          if (cachedRaw) {
-            const cached = JSON.parse(cachedRaw) as PortalDataset;
+          const sqlCached = readPortalCacheFromSqlite(clientId);
+          const cached =
+            sqlCached ??
+            (await AsyncStorage.getItem(`${CACHE_PREFIX}${clientId}`).then((raw) =>
+              raw ? (JSON.parse(raw) as PortalDataset) : null,
+            ));
+          if (cached) {
+            if (!sqlCached) writePortalCacheToSqlite(clientId, cached);
             setData((prev) => {
               if (prev && prev.client.id === clientId) return prev;
               const hydrated = sanitizeDatasetForRole(
@@ -1249,6 +1269,81 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
     [mode, fetchLiveDataset],
   );
 
+  const flushOfflineQueue = useCallback(async (): Promise<number> => {
+    if (mode !== "live" || !user?.id) return 0;
+    const { flushed, remaining } = await flushPortalOutbox({
+      userId: user.id,
+      dispatch: async (item: PortalOutboxItem, uploadedPath?: string | null) => {
+        const p = item.payload;
+        if (item.kind === "comment") {
+          const { error: e } = await supabase.from("portal_comments").insert({
+            client_id: item.clientId,
+            target: p.target,
+            target_id: p.targetId,
+            body: p.body,
+            from_studio: Boolean(p.from_studio),
+            author: p.author,
+            ...(Array.isArray(p.attachments) && p.attachments.length ? { attachments: p.attachments } : {}),
+            ...(Array.isArray(p.refs) && p.refs.length ? { refs: p.refs } : {}),
+          });
+          if (e) throw new Error(friendlyError(e.message));
+        } else if (item.kind === "verdict") {
+          const { error: e } = await supabase
+            .from("portal_content")
+            .update(p.patch as Record<string, unknown>)
+            .eq("id", String(p.contentId));
+          if (e) throw new Error(friendlyError(e.message));
+        } else if (item.kind === "submission") {
+          const { error: e } = await supabase.from("portal_submissions").insert({
+            client_id: item.clientId,
+            task_id: p.task_id ?? null,
+            kind: p.kind,
+            body: p.body ?? null,
+            url: uploadedPath ? null : (p.url ?? null),
+            ...(uploadedPath
+              ? {
+                  storage_path: uploadedPath,
+                  file_name: p.file_name ?? null,
+                  size: p.size ?? null,
+                  mime: p.mime ?? null,
+                }
+              : {}),
+            author: p.author ?? null,
+          });
+          if (e) throw new Error(friendlyError(e.message));
+          if (p.task_id) {
+            await supabase
+              .from("portal_tasks")
+              .update({ status: "submitted", submitted_at: String(p.submitted_at || new Date().toISOString()) })
+              .eq("id", String(p.task_id));
+          }
+        } else if (item.kind === "resource") {
+          const { error: e } = await supabase.from("portal_resources").insert({
+            ...(p.row as Record<string, unknown>),
+            ...(uploadedPath ? { storage_path: uploadedPath, url: null } : {}),
+          });
+          if (e) throw new Error(friendlyError(e.message));
+        }
+      },
+    });
+    setPendingOutbox(remaining);
+    if (flushed > 0) setOffline(false);
+    return flushed;
+  }, [mode, user]);
+
+  // Al volver la app a primer plano, drenar cola offline del Portal si hay pendientes.
+  useEffect(() => {
+    if (Platform.OS === "web" || mode !== "live") return;
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st === "active" && countPortalOutbox() > 0) {
+        void flushOfflineQueue().then((n) => {
+          if (n > 0 && activeClientId) void fetchLiveDataset(activeClientId, false);
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [mode, flushOfflineQueue, activeClientId, fetchLiveDataset]);
+
   const refresh = useCallback(async (): Promise<void> => {
     if (!activeClientId) return;
     setRefreshing(true);
@@ -1259,12 +1354,15 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       }, 300);
       return;
     }
+    if (countPortalOutbox() > 0) {
+      await flushOfflineQueue().catch(() => {});
+    }
     if (user) {
       const list = await fetchLivePortals(user).catch(() => portals);
       setPortals(list);
     }
     await fetchLiveDataset(activeClientId, false);
-  }, [activeClientId, mode, user, fetchLivePortals, portals, fetchLiveDataset]);
+  }, [activeClientId, mode, user, fetchLivePortals, portals, fetchLiveDataset, flushOfflineQueue]);
 
   const setThemePref = useCallback(async (pref: ThemePref): Promise<void> => {
     void hapticTap();
@@ -1527,6 +1625,25 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         .select("*")
         .maybeSingle();
       if (err) {
+        if (/network|fetch|sin conexión|timeout|failed/i.test(err.message || "")) {
+          enqueuePortalOutbox({
+            clientId: current.client.id,
+            kind: "comment",
+            payload: {
+              target,
+              targetId,
+              body: clean,
+              from_studio: studio,
+              author: userName,
+              attachments: attachments ?? null,
+              refs: refs ?? null,
+            },
+          });
+          setPendingOutbox(countPortalOutbox());
+          setOffline(true);
+          if (dataRef.current) scheduleCacheWrite(current.client.id, dataRef.current);
+          return;
+        }
         rollback();
         throw new Error(friendlyError(err.message));
       }
@@ -1537,7 +1654,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         }));
       }
     },
-    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive],
+    [mode, studio, userName, mutateDemo, applyOptimistic, patchLive, scheduleCacheWrite],
   );
 
   const uploadChatPhoto = useCallback(
@@ -1599,16 +1716,26 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           : "file"
         : kind;
       let storagePath: string | null = null;
+      let queuedOfflineMedia = false;
       if (file && mode === "live") {
         const uid = user?.id;
         if (!uid) throw new Error("Inicia sesión para subir archivos.");
-        storagePath = await uploadPortalFile({
-          clientId: current.client.id,
-          userId: uid,
-          folder: "entregas",
-          file,
-          onProgress,
-        });
+        try {
+          storagePath = await uploadPortalFile({
+            clientId: current.client.id,
+            userId: uid,
+            folder: "entregas",
+            file,
+            onProgress,
+          });
+        } catch (upErr) {
+          const msg = upErr instanceof Error ? upErr.message : "";
+          if (/network|fetch|sin conexión|timeout|failed/i.test(msg)) {
+            queuedOfflineMedia = true;
+          } else {
+            throw upErr;
+          }
+        }
       }
       const tempId = mode !== "live" ? `sub-${Date.now()}` : `opt-sub-${Date.now()}`;
       const sub: PortalSubmission = {
@@ -1642,6 +1769,28 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       }
       const rollback = applyOptimistic(applyLocal);
       void hapticSuccess();
+      if (queuedOfflineMedia && file) {
+        enqueuePortalOutbox({
+          clientId: current.client.id,
+          kind: "submission",
+          payload: {
+            task_id: taskId ?? null,
+            kind: finalKind,
+            body: body?.trim() || null,
+            url: null,
+            file_name: file.name,
+            size: file.size ?? null,
+            mime: file.mime || null,
+            author: userName,
+            submitted_at: nowIso,
+          },
+          media: { folder: "entregas", file },
+        });
+        setPendingOutbox(countPortalOutbox());
+        setOffline(true);
+        if (dataRef.current) scheduleCacheWrite(current.client.id, dataRef.current);
+        return;
+      }
       const { data: saved, error: subErr } = await supabase
         .from("portal_submissions")
         .insert({
@@ -1663,6 +1812,28 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
         .select("*")
         .maybeSingle();
       if (subErr) {
+        if (/network|fetch|sin conexión|timeout|failed/i.test(subErr.message || "")) {
+          enqueuePortalOutbox({
+            clientId: current.client.id,
+            kind: "submission",
+            payload: {
+              task_id: taskId ?? null,
+              kind: finalKind,
+              body: body?.trim() || null,
+              url: file ? null : url?.trim() || null,
+              file_name: file?.name || null,
+              size: file?.size ?? null,
+              mime: file?.mime || null,
+              author: userName,
+              submitted_at: nowIso,
+            },
+            ...(file && !storagePath ? { media: { folder: "entregas" as const, file } } : {}),
+          });
+          setPendingOutbox(countPortalOutbox());
+          setOffline(true);
+          if (dataRef.current) scheduleCacheWrite(current.client.id, dataRef.current);
+          return;
+        }
         if (storagePath) void supabase.storage.from(BUCKET).remove([storagePath]).catch(() => {});
         rollback();
         throw new Error(friendlyError(subErr.message));
@@ -1687,7 +1858,7 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
           : prev.tasks,
       }));
     },
-    [mode, user?.id, userName, mutateDemo, applyOptimistic, patchLive],
+    [mode, user?.id, userName, mutateDemo, applyOptimistic, patchLive, scheduleCacheWrite],
   );
 
   const removeSubmission = useCallback(
@@ -3380,6 +3551,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       loadingData,
       refreshing,
       offline,
+      pendingOutbox,
+      flushOfflineQueue,
       error,
       themePref,
       biometricAvailable,
@@ -3462,6 +3635,8 @@ export function PortalProvider({ children }: { children: ReactNode }): JSX.Eleme
       loadingData,
       refreshing,
       offline,
+      pendingOutbox,
+      flushOfflineQueue,
       error,
       themePref,
       biometricAvailable,

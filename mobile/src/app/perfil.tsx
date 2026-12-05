@@ -69,6 +69,7 @@ export default function PerfilScreen(): JSX.Element {
     updateClientInfo,
     openResourceUrl,
     signOut,
+    pendingOutbox,
   } = usePortal();
 
   const client = data?.client ?? activeEntry?.client;
@@ -151,7 +152,7 @@ export default function PerfilScreen(): JSX.Element {
           description="Cuenta, datos del negocio, apariencia y seguridad del dispositivo."
         />
 
-        <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+        <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
         <Widget title="Cuenta activa">
           <View className="gap-3">

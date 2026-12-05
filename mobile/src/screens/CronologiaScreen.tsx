@@ -199,7 +199,7 @@ function DayReportCard({ work, meta }: { work: PortalWork[]; meta?: PortalReport
 
 export default function CronologiaScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("cronologia");
-  const { data, refreshing, offline, refresh, studio, can, openOverlay, removePost, openResourceUrl } =
+  const { data, refreshing, offline, pendingOutbox, refresh, studio, can, openOverlay, removePost, openResourceUrl } =
     usePortal();
   const { toast } = useToast();
   const [filter, setFilter] = useState("todo");
@@ -403,7 +403,7 @@ export default function CronologiaScreen(): JSX.Element {
             }
           />
 
-          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+          <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
           <SearchBar
             value={query}

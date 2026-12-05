@@ -111,7 +111,7 @@ const NEXT_LEAD_STAGE: Record<string, { next: string; label: string }> = {
 
 export default function MarketingScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("marketing");
-  const { data, refreshing, offline, refresh, studio, can, openOverlay, saveLead } = usePortal();
+  const { data, refreshing, offline, pendingOutbox, refresh, studio, can, openOverlay, saveLead } = usePortal();
   const { toast } = useToast();
 
   const [tab, setTab] = useState("calendario");
@@ -338,7 +338,7 @@ export default function MarketingScreen(): JSX.Element {
             }
           />
 
-          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+          <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
           {segItems.length > 1 ? (
             <Segment items={segItems} value={activeTab} onChange={setTab} />

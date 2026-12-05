@@ -42,6 +42,16 @@ import type {
   NgTimeEntry,
 } from "./negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "./portal-store";
+import { supabase } from "./supabase";
+import {
+  applyLocalCrmMutation,
+  countCrmOutbox,
+  probeSupabaseCrm,
+  pullCrmDeltaFromSupabase,
+  pushCrmOutboxToSupabase,
+  readCrmSnapshotFromSqlite,
+  writeCrmSnapshotToSqlite,
+} from "./sync/crm-sync";
 
 import { NEGOCIO_ORIGIN } from "./negocio-config";
 
@@ -102,7 +112,7 @@ async function api<T>(path: string, init: { method?: string; body?: unknown } = 
 }
 
 function normalize(
-  raw: Partial<NgData> & Record<string, unknown>,
+  raw: Partial<NgData>,
   prevPub?: Record<string, NgDocPub>
 ): NgData {
   const out = { settings: (raw.settings as NgData["settings"]) || {} } as NgData;
@@ -249,6 +259,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
   const bridgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastBridgeAtRef = useRef(0);
   const lastPubCheckRef = useRef(0);
+  const supabaseCrmRef = useRef(false);
 
   const available = authenticated && studio;
 
@@ -307,29 +318,36 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     if (!available || prefsReady) return;
     let alive = true;
     void (async () => {
-      const [l, p, q] = await Promise.all([
+      const [l, p, q, hasSbCrm] = await Promise.all([
         AsyncStorage.getItem(LINKED_KEY),
         AsyncStorage.getItem(PREVIEW_KEY),
         AsyncStorage.getItem(QUEUE_KEY),
+        mode === "live" ? probeSupabaseCrm() : Promise.resolve(false),
       ]);
       const secret = await SecureStore.getItemAsync(SECRET_KEY).catch(() => null);
       if (!alive) return;
-      setLinked(l === "1");
-      setPreview(p === "1");
+      supabaseCrmRef.current = hasSbCrm;
+      // Con Supabase unificado activo, la sesión del estudio basta (adiós doble login/cookie).
+      setLinked(hasSbCrm ? true : l === "1");
+      setPreview(hasSbCrm ? false : p === "1");
       setRememberedLogin(Boolean(secret));
-      try {
-        const ops = q ? (JSON.parse(q) as NgOp[]) : [];
-        for (const op of ops) queueRef.current.set(`${op.col}:${op.id}`, op);
-        setPending(queueRef.current.size);
-      } catch {
-        // Una fila ilegible no debe impedir abrir Negocio.
+      if (hasSbCrm) {
+        setPending(countCrmOutbox());
+      } else {
+        try {
+          const ops = q ? (JSON.parse(q) as NgOp[]) : [];
+          for (const op of ops) queueRef.current.set(`${op.col}:${op.id}`, op);
+          setPending(queueRef.current.size);
+        } catch {
+          // Una fila ilegible no debe impedir abrir Negocio.
+        }
       }
       setPrefsReady(true);
     })();
     return () => {
       alive = false;
     };
-  }, [available, prefsReady]);
+  }, [available, prefsReady, mode]);
 
   const queuePersistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const persistQueue = useCallback(() => {
@@ -345,7 +363,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     }, 300);
   }, []);
 
-  // ── Caché local de la versión conectada (con debounce + después de animaciones) ──
+  // ── Caché local SQLite WAL (reemplaza el blob gigante en AsyncStorage) ──
 
   const cacheTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -355,9 +373,13 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     cacheTimer.current = setTimeout(() => {
       cacheTimer.current = null;
       requestAnimationFrame(() => {
-        void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)).catch(() => {});
+        try {
+          writeCrmSnapshotToSqlite(snapshot);
+        } catch {
+          void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(snapshot)).catch(() => {});
+        }
       });
-    }, 2200);
+    }, 900);
     return () => {
       if (cacheTimer.current) clearTimeout(cacheTimer.current);
     };
@@ -372,6 +394,42 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       timerRef.current = null;
     }
     if (sourceRef.current !== "live" || needsLoginRef.current || busyRef.current) return;
+
+    // Modo Supabase unificado (SQLite _outbox -> RPC crm_sync_push)
+    if (supabaseCrmRef.current) {
+      if (countCrmOutbox() === 0) return;
+      busyRef.current = true;
+      setSyncing(true);
+      try {
+        const { pushed, assignedNumbers } = await pushCrmOutboxToSupabase();
+        retryRef.current = 0;
+        setOffline(false);
+        if (pushed > 0 && Object.keys(assignedNumbers).length > 0 && dataRef.current) {
+          const cur = dataRef.current;
+          commit({
+            ...cur,
+            docs: cur.docs.map((d) =>
+              assignedNumbers[d.id] ? { ...d, number: assignedNumbers[d.id] } : d,
+            ),
+          });
+        }
+        setLastSyncAt(nowIso());
+      } catch {
+        setOffline(true);
+        retryRef.current = Math.min(retryRef.current + 1, 5);
+        const wait = [3000, 6000, 15000, 30000, 60000][retryRef.current - 1] || 60000;
+        timerRef.current = setTimeout(() => void flushRef.current(), wait);
+      } finally {
+        busyRef.current = false;
+        setSyncing(false);
+        setPending(countCrmOutbox());
+      }
+      if (countCrmOutbox() > 0 && !timerRef.current) {
+        timerRef.current = setTimeout(() => void flushRef.current(), 250);
+      }
+      return;
+    }
+
     const ops = [...queueRef.current.values()].slice(0, batchRef.current);
     if (!ops.length) return;
     busyRef.current = true;
@@ -463,8 +521,34 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       setLoading(true);
       try {
         if (fromCache && !dataRef.current) {
-          const cached = await AsyncStorage.getItem(CACHE_KEY);
-          if (cached) commit(normalize(JSON.parse(cached)));
+          const sqlCached = readCrmSnapshotFromSqlite();
+          if (sqlCached) {
+            commit(normalize(sqlCached));
+          } else {
+            const cached = await AsyncStorage.getItem(CACHE_KEY);
+            if (cached) {
+              const parsed = normalize(JSON.parse(cached));
+              commit(parsed);
+              try {
+                writeCrmSnapshotToSqlite(parsed);
+              } catch {
+                // sin impacto
+              }
+            }
+          }
+        }
+        // Modo Supabase unificado (delta pull incremental sobre crm_*)
+        if (supabaseCrmRef.current) {
+          if (countCrmOutbox() > 0) await flush();
+          const pulled = await pullCrmDeltaFromSupabase();
+          if (pulled.data) commit(normalize(pulled.data));
+          setNeedsLogin(false);
+          needsLoginRef.current = false;
+          setOffline(false);
+          setError(null);
+          setLastSyncAt(nowIso());
+          setPending(countCrmOutbox());
+          return;
         }
         const fetchCrm = () => api<Partial<NgData> & Record<string, unknown>>("/crm");
         let raw: Partial<NgData> & Record<string, unknown>;
@@ -628,6 +712,37 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     }
   }, [commit, scheduleBridgeSync]);
 
+  // Suscripción Realtime a tablas crm_* cuando el backend unificado Supabase está activo.
+  useEffect(() => {
+    if (Platform.OS === "web" || source !== "live" || !supabaseCrmRef.current) return;
+    let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+    const triggerDelta = () => {
+      if (deltaTimer) clearTimeout(deltaTimer);
+      deltaTimer = setTimeout(() => {
+        deltaTimer = null;
+        void pullCrmDeltaFromSupabase()
+          .then((res) => {
+            if (res.changed > 0 && res.data) commit(normalize(res.data));
+          })
+          .catch(() => {});
+      }, 600);
+    };
+    const channel = supabase
+      .channel("crm-delta-mobile")
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_docs" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_doc_events" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_doc_payments" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_projects" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_tasks" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_time_entries" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_leads" }, triggerDelta)
+      .subscribe();
+    return () => {
+      if (deltaTimer) clearTimeout(deltaTimer);
+      void supabase.removeChannel(channel);
+    };
+  }, [source, commit]);
+
   // Al volver a la app en primer plano, revisa si algún cliente vio, firmó o rechazó un enlace.
   useEffect(() => {
     if (Platform.OS === "web" || source !== "live") return;
@@ -650,22 +765,29 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       const next = { ...current, [col]: upsert(current[col] as { id: string }[], item) } as NgData;
       commit(next);
       if (sourceRef.current === "live") {
-        const before = (current[col] as { id: string; updatedAt?: string }[]).find((x) => x.id === item.id);
-        const op: NgOp = {
-          op: "put",
-          col,
-          id: item.id,
-          item,
-          ...(col === "docs" && before?.updatedAt ? { base: before.updatedAt } : null),
-        };
-        queueRef.current.set(`${col}:${item.id}`, op);
-        schedule();
+        if (supabaseCrmRef.current) {
+          applyLocalCrmMutation(col, "upsert", item.id, item as unknown as Record<string, unknown>);
+          setPending(countCrmOutbox());
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => void flush(), FLUSH_DELAY);
+        } else {
+          const before = (current[col] as { id: string; updatedAt?: string }[]).find((x) => x.id === item.id);
+          const op: NgOp = {
+            op: "put",
+            col,
+            id: item.id,
+            item,
+            ...(col === "docs" && before?.updatedAt ? { base: before.updatedAt } : null),
+          };
+          queueRef.current.set(`${col}:${item.id}`, op);
+          schedule();
+        }
         if (col === "docs" || col === "projects" || col === "tasks" || col === "time") {
           scheduleBridgeSync();
         }
       }
     },
-    [commit, schedule, scheduleBridgeSync],
+    [commit, flush, schedule, scheduleBridgeSync],
   );
 
   const syncPortalsNow = useCallback(
@@ -691,14 +813,21 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       } as NgData;
       commit(next);
       if (sourceRef.current === "live") {
-        queueRef.current.set(`${col}:${id}`, { op: "delete", col, id });
-        schedule();
+        if (supabaseCrmRef.current) {
+          applyLocalCrmMutation(col, "delete", id);
+          setPending(countCrmOutbox());
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => void flush(), FLUSH_DELAY);
+        } else {
+          queueRef.current.set(`${col}:${id}`, { op: "delete", col, id });
+          schedule();
+        }
         if (col === "docs" || col === "projects" || col === "tasks" || col === "time") {
           scheduleBridgeSync();
         }
       }
     },
-    [commit, schedule, scheduleBridgeSync],
+    [commit, flush, schedule, scheduleBridgeSync],
   );
 
   /** Los recibos de los gastos viven aparte (crm:file:<id>); se borran con su gasto. */
@@ -751,15 +880,26 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       if (!current) return;
       commit({ ...current, settings });
       if (sourceRef.current === "live") {
-        queueRef.current.set("settings:settings", { op: "put", col: "settings", id: "settings", item: settings });
-        schedule();
+        if (supabaseCrmRef.current) {
+          applyLocalCrmMutation("settings", "upsert", "default", settings as unknown as Record<string, unknown>);
+          setPending(countCrmOutbox());
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => void flush(), FLUSH_DELAY);
+        } else {
+          queueRef.current.set("settings:settings", { op: "put", col: "settings", id: "settings", item: settings });
+          schedule();
+        }
       }
     },
-    [commit, schedule],
+    [commit, flush, schedule],
   );
 
   const syncNow = useCallback(async (): Promise<boolean> => {
     if (sourceRef.current !== "live") return sourceRef.current === "demo";
+    if (supabaseCrmRef.current) {
+      await flushRef.current();
+      return countCrmOutbox() === 0;
+    }
     const deadline = Date.now() + 20000;
     while (queueRef.current.size && Date.now() < deadline) {
       if (needsLoginRef.current) return false;

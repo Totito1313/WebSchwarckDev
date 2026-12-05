@@ -49,7 +49,7 @@ function docIcon(type?: string): IoniconName {
 
 export default function RecursosScreen(): JSX.Element {
   const { topPadding, scrollRef } = useHideOnScroll("recursos");
-  const { data, refreshing, offline, refresh, studio, can, openOverlay, openResourceUrl } = usePortal();
+  const { data, refreshing, offline, pendingOutbox, refresh, studio, can, openOverlay, openResourceUrl } = usePortal();
   const { toast } = useToast();
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
@@ -154,7 +154,7 @@ export default function RecursosScreen(): JSX.Element {
             }
           />
 
-          <OfflineBanner offline={offline} onRetry={() => void refresh()} />
+          <OfflineBanner offline={offline} pending={pendingOutbox} onRetry={() => void refresh()} />
 
           {!canViewDocs && !canViewResources ? (
             <Widget>
