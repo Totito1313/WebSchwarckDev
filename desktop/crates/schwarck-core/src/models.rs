@@ -268,6 +268,38 @@ impl DocRecord {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Campaign {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub status: String, // "planned" | "active" | "paused" | "done"
+    #[serde(default)]
+    pub budget: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Page {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub blocks: Vec<Value>,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub customers: Vec<Customer>,
@@ -277,6 +309,8 @@ pub struct DashboardSnapshot {
     pub time_entries: Vec<TimeEntry>,
     pub expenses: Vec<Expense>,
     pub docs: Vec<DocRecord>,
+    pub campaigns: Vec<Campaign>,
+    pub pages: Vec<Page>,
     pub docs_count: usize,
     pub invoiced_total: f64,
     pub receivable_total: f64,
@@ -572,6 +606,59 @@ impl LocalDb {
         Ok(Some(format!("https://schwarckdev.com/documento/#{token}")))
     }
 
+    pub fn list_campaigns(&self) -> Result<Vec<Campaign>> {
+        parse_rows(self.list_crm_rows("crm_campaigns")?)
+    }
+
+    pub fn save_campaign(&self, mut c: Campaign) -> Result<Campaign> {
+        if c.id.is_empty() {
+            c.id = gen_crm_id("cmp");
+        }
+        if c.status.is_empty() {
+            c.status = "active".into();
+        }
+        if c.currency.is_empty() {
+            c.currency = "USD".into();
+        }
+        c.updated_at = now_iso();
+        self.upsert_crm_local("crm_campaigns", &c.id, &serde_json::to_value(&c)?)?;
+        Ok(c)
+    }
+
+    pub fn list_pages(&self) -> Result<Vec<Page>> {
+        parse_rows(self.list_crm_rows("crm_pages")?)
+    }
+
+    pub fn save_page(&self, mut p: Page) -> Result<Page> {
+        if p.id.is_empty() {
+            p.id = gen_crm_id("pag");
+        }
+        if p.icon.is_empty() {
+            p.icon = "📄".into();
+        }
+        p.updated_at = now_iso();
+        self.upsert_crm_local("crm_pages", &p.id, &serde_json::to_value(&p)?)?;
+        Ok(p)
+    }
+
+    /// Exporta una copia de seguridad completa de todas las tablas CRM en JSON formateado.
+    pub fn export_json_backup(&self) -> Result<String> {
+        let backup = json!({
+            "version": "2.0.0",
+            "exportedAt": now_iso(),
+            "customers": self.list_crm_rows("crm_customers")?,
+            "leads": self.list_crm_rows("crm_leads")?,
+            "projects": self.list_crm_rows("crm_projects")?,
+            "tasks": self.list_crm_rows("crm_tasks")?,
+            "time": self.list_crm_rows("crm_time_entries")?,
+            "expenses": self.list_crm_rows("crm_expenses")?,
+            "docs": self.list_crm_rows("crm_docs")?,
+            "campaigns": self.list_crm_rows("crm_campaigns")?,
+            "pages": self.list_crm_rows("crm_pages")?,
+        });
+        Ok(serde_json::to_string_pretty(&backup)?)
+    }
+
     /// Calcula el snapshot operativo completo desde SQLite local (< 1 ms, 100 % offline).
     pub fn dashboard_snapshot(&self) -> Result<DashboardSnapshot> {
         let customers = self.list_customers()?;
@@ -581,6 +668,8 @@ impl LocalDb {
         let time_entries = self.list_time_entries()?;
         let expenses = self.list_expenses()?;
         let docs = self.list_docs()?;
+        let campaigns = self.list_campaigns()?;
+        let pages = self.list_pages()?;
         let today = today_iso();
 
         let mut invoiced_total = 0.0;
@@ -624,6 +713,8 @@ impl LocalDb {
             time_entries,
             expenses,
             docs,
+            campaigns,
+            pages,
             docs_count,
             invoiced_total,
             receivable_total,
@@ -803,6 +894,27 @@ impl LocalDb {
             "updatedAt": now,
         });
         self.apply_remote_crm_row("crm_docs", "m_demo_doc_1", &doc_demo, &now, None)?;
+
+        let cmp = Campaign {
+            id: "m_demo_cmp_1".into(),
+            name: "Lanzamiento Apps Nativas 2026".into(),
+            channel: "Instagram + WhatsApp".into(),
+            status: "active".into(),
+            budget: 350.0,
+            currency: "USD".into(),
+            updated_at: now.clone(),
+        };
+        self.apply_remote_crm_row("crm_campaigns", &cmp.id, &serde_json::to_value(&cmp)?, &now, None)?;
+
+        let pg = Page {
+            id: "m_demo_pag_1".into(),
+            title: "SOP — Onboarding de Clientes".into(),
+            icon: "📘".into(),
+            summary: "Checklist estándar de arranque: briefing, contrato, anticipo 50 % y alta en Portal.".into(),
+            blocks: vec![],
+            updated_at: now,
+        };
+        self.apply_remote_crm_row("crm_pages", &pg.id, &serde_json::to_value(&pg)?, &pg.updated_at, None)?;
 
         Ok(true)
     }

@@ -644,3 +644,168 @@ pub fn render_documentos(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> im
                 .child(actions)
         }))
 }
+
+pub fn render_marketing(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let campaigns = app.snapshot.campaigns.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Marketing & Campañas",
+            format!("{} campañas registradas en crm_campaigns", campaigns.len()),
+            Some(
+                pill_button("btn-add-cmp", "+ Nueva campaña", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_campaign(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .children(campaigns.into_iter().map(|c| {
+            let cid = c.id.clone();
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(c.name))
+                                .child(status_badge(&c.status)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .child(format!("Canal: {} · Presupuesto: {} {:.2}", c.channel, c.currency, c.budget)),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("del-cmp-{cid}").into()))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(SURFACE))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_color(rgb(MUTED))
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.delete_row("crm_campaigns", &cid, "Campaña archivada", cx);
+                        }))
+                        .child("Archivar"),
+                )
+        }))
+}
+
+pub fn render_paginas(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let pages = app.snapshot.pages.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Páginas & Base de Conocimiento",
+            format!("{} páginas locales en crm_pages (Offline-First)", pages.len()),
+            Some(
+                pill_button("btn-add-page", "+ Nueva página", true)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.quick_add_page(cx);
+                    }))
+                    .into_any_element(),
+            ),
+        ))
+        .children(pages.into_iter().map(|p| {
+            let pid = p.id.clone();
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().text_sm().text_color(rgb(TEXT)).child(format!("{} {}", p.icon, p.title))),
+                        )
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(p.summary)),
+                )
+                .child(
+                    div()
+                        .id(gpui::ElementId::Name(format!("del-pag-{pid}").into()))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(rgb(SURFACE))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_color(rgb(MUTED))
+                        .text_xs()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.delete_row("crm_pages", &pid, "Página archivada", cx);
+                        }))
+                        .child("Archivar"),
+                )
+        }))
+}
+
+pub fn render_ajustes(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Ajustes, SQLite WAL y Backups",
+            "Diagnóstico local, respaldo JSON portátil y estado de sincronización con Supabase",
+            None,
+        ))
+        .child(
+            card()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(div().text_sm().text_color(rgb(TEXT)).child("Base de datos local"))
+                .child(div().text_xs().text_color(rgb(MUTED)).child(format!("Ruta SQLite: {}", app.db_path)))
+                .child(div().text_xs().text_color(rgb(DIM)).child(format!(
+                    "Modo: {} · Filas activas: {} · Cola outbox: {} · Media outbox: {}",
+                    app.stats.journal_mode.to_uppercase(),
+                    app.stats.crm_active_rows,
+                    app.stats.pending_outbox,
+                    app.stats.pending_media
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .mt(px(8.0))
+                        .child(
+                            pill_button("btn-export-backup", "Exportar Backup JSON", true)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.export_backup_json(cx);
+                                })),
+                        )
+                        .child(
+                            pill_button("btn-open-data-dir", "Abrir carpeta de datos", false)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.open_data_dir(cx);
+                                })),
+                        ),
+                ),
+        )
+}

@@ -1,6 +1,7 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! `schwarck-desktop` — App de escritorio nativa en Windows (Rust + GPUI, 0 % Chromium).
-//! Fase 3B: MVP Operativo Diario con shell Linear, paleta rápida `Ctrl+K`, cronómetro,
-//! SQLite WAL en vivo y sincronización Supabase.
+//! Fase 3D: Suite completa (10 secciones), PDF vectorial, backups JSON y binario GUI sin consola.
 
 mod theme;
 mod views;
@@ -13,7 +14,8 @@ use gpui::{
 use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
 use schwarck_core::models::{
-    Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Task, TimeEntry, today_iso,
+    Campaign, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead, Page, Task,
+    TimeEntry, today_iso,
 };
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::export_doc_pdf_to_dir;
@@ -32,10 +34,13 @@ pub enum NavSection {
     Horas,
     Gastos,
     Documentos,
+    Marketing,
+    Paginas,
+    Ajustes,
 }
 
 impl NavSection {
-    const ALL: [NavSection; 7] = [
+    const ALL: [NavSection; 10] = [
         NavSection::Resumen,
         NavSection::Clientes,
         NavSection::Leads,
@@ -43,6 +48,9 @@ impl NavSection {
         NavSection::Horas,
         NavSection::Gastos,
         NavSection::Documentos,
+        NavSection::Marketing,
+        NavSection::Paginas,
+        NavSection::Ajustes,
     ];
 
     fn label(self) -> &'static str {
@@ -54,6 +62,9 @@ impl NavSection {
             NavSection::Horas => "Horas",
             NavSection::Gastos => "Gastos",
             NavSection::Documentos => "Documentos (PDF)",
+            NavSection::Marketing => "Marketing",
+            NavSection::Paginas => "Páginas",
+            NavSection::Ajustes => "Ajustes & Backups",
         }
     }
 
@@ -66,6 +77,9 @@ impl NavSection {
             NavSection::Horas => "5",
             NavSection::Gastos => "6",
             NavSection::Documentos => "7",
+            NavSection::Marketing => "8",
+            NavSection::Paginas => "9",
+            NavSection::Ajustes => "0",
         }
     }
 }
@@ -318,6 +332,62 @@ impl SchwarckApp {
         }
     }
 
+    pub fn quick_add_campaign(&mut self, cx: &mut Context<Self>) {
+        let n = self.snapshot.campaigns.len() + 1;
+        let _ = self.db.save_campaign(Campaign {
+            name: format!("Campaña Digital #{n}"),
+            channel: "Instagram + Meta Ads".into(),
+            status: "active".into(),
+            budget: 250.0,
+            currency: "USD".into(),
+            ..Default::default()
+        });
+        self.reload(format!("Campaña #{n} creada en crm_campaigns + outbox"), cx);
+    }
+
+    pub fn quick_add_page(&mut self, cx: &mut Context<Self>) {
+        let n = self.snapshot.pages.len() + 1;
+        let _ = self.db.save_page(Page {
+            title: format!("Nota operativa #{n}"),
+            icon: "📝".into(),
+            summary: "Documento interno sincronizado vía SQLite WAL.".into(),
+            ..Default::default()
+        });
+        self.reload(format!("Página #{n} guardada en crm_pages + outbox"), cx);
+    }
+
+    pub fn export_backup_json(&mut self, cx: &mut Context<Self>) {
+        let dir = default_db_path()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("backups")))
+            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_backups"));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("schwarck-backup-{}.json", today_iso()));
+        match self.db.export_json_backup().and_then(|json| {
+            std::fs::write(&path, json)?;
+            Ok(())
+        }) {
+            Ok(()) => {
+                self.status_banner = format!("Backup JSON guardado en: {}", path.display());
+                cx.notify();
+            }
+            Err(err) => {
+                self.status_banner = format!("Error exportando backup: {err}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn open_data_dir(&mut self, cx: &mut Context<Self>) {
+        if let Ok(p) = default_db_path()
+            && let Some(dir) = p.parent()
+        {
+            let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+            self.status_banner = format!("Carpeta abierta: {}", dir.display());
+            cx.notify();
+        }
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
@@ -375,6 +445,9 @@ impl SchwarckApp {
                 "5" => self.set_nav(NavSection::Horas, cx),
                 "6" => self.set_nav(NavSection::Gastos, cx),
                 "7" => self.set_nav(NavSection::Documentos, cx),
+                "8" => self.set_nav(NavSection::Marketing, cx),
+                "9" => self.set_nav(NavSection::Paginas, cx),
+                "0" => self.set_nav(NavSection::Ajustes, cx),
                 _ => {}
             }
         }
@@ -394,6 +467,9 @@ impl Render for SchwarckApp {
             NavSection::Horas => views::render_horas(self, cx).into_any_element(),
             NavSection::Gastos => views::render_gastos(self, cx).into_any_element(),
             NavSection::Documentos => views::render_documentos(self, cx).into_any_element(),
+            NavSection::Marketing => views::render_marketing(self, cx).into_any_element(),
+            NavSection::Paginas => views::render_paginas(self, cx).into_any_element(),
+            NavSection::Ajustes => views::render_ajustes(self, cx).into_any_element(),
         };
 
         let mut root = div()
