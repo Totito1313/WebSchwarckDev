@@ -63,6 +63,21 @@ CREATE TABLE IF NOT EXISTS media_outbox (
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  author TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  reply_to_id TEXT,
+  audio_path TEXT,
+  duration_ms INTEGER,
+  converted_task_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts
+  USING fts5(id UNINDEXED, author, body);
 "#;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,9 +313,13 @@ impl LocalDb {
     pub fn wipe_all(&self) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");
         conn.execute_batch(
-            "DELETE FROM sync_meta; DELETE FROM crm_rows; DELETE FROM portal_cache; DELETE FROM outbox; DELETE FROM media_outbox;",
+            "DELETE FROM sync_meta; DELETE FROM crm_rows; DELETE FROM portal_cache; DELETE FROM outbox; DELETE FROM media_outbox; DELETE FROM chat_messages; DELETE FROM chat_messages_fts;",
         )?;
         Ok(())
+    }
+
+    pub(crate) fn conn(&self) -> &Arc<Mutex<Connection>> {
+        &self.conn
     }
 }
 

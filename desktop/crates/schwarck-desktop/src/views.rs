@@ -980,3 +980,109 @@ pub fn render_bandeja(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl 
                 )
         }))
 }
+
+pub fn render_chat(app: &SchwarckApp, cx: &mut Context<SchwarckApp>) -> impl IntoElement {
+    let msgs = app.chat_messages.clone();
+    let active_filter = app.chat_fts_filter.clone();
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(section_header(
+            "Chat v3 — Voz, Reply, FTS5 y Mensaje → Tarea (F5)",
+            format!(
+                "{} mensajes indexados en SQLite FTS5 · Filtro: {}",
+                msgs.len(),
+                if active_filter.is_empty() {
+                    "Todos"
+                } else {
+                    active_filter.as_str()
+                }
+            ),
+            Some(
+                div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        pill_button("fts-all", "Todos", active_filter.is_empty()).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.set_chat_fts_filter("", cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        pill_button("fts-bs", "FTS5: bolívares", active_filter == "bolívares")
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.set_chat_fts_filter("bolívares", cx);
+                            })),
+                    )
+                    .child(
+                        pill_button("fts-voz", "FTS5: voz", active_filter == "voz").on_click(
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.set_chat_fts_filter("voz", cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        pill_button("btn-new-msg", "+ Respuesta rápida", true).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.quick_send_chat(cx);
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
+            ),
+        ))
+        .children(msgs.into_iter().map(|m| {
+            let mid = m.id.clone();
+            let has_task = m.converted_task_id.is_some();
+            let mut meta_row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().text_sm().text_color(rgb(TEXT)).child(m.author));
+            if m.reply_to_id.is_some() {
+                meta_row = meta_row.child(badge("↳ REPLY", ACCENT, ACCENT_BG));
+            }
+            if let Some(ms) = m.duration_ms {
+                let secs = ms / 1000;
+                meta_row = meta_row.child(badge(
+                    format!("🎙️ 0:{secs:02}"),
+                    WARNING,
+                    WARNING_BG,
+                ));
+            }
+            if has_task {
+                meta_row = meta_row.child(badge("TAREA CREADA", SUCCESS, SUCCESS_BG));
+            }
+
+            let right = if has_task {
+                badge("Enlazado", SUCCESS, SUCCESS_BG).into_any_element()
+            } else {
+                pill_button(
+                    gpui::ElementId::Name(format!("msg-task-{mid}").into()),
+                    "Mensaje → Tarea",
+                    true,
+                )
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.convert_chat_to_task(&mid, cx);
+                }))
+                .into_any_element()
+            };
+
+            card()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(meta_row)
+                        .child(div().text_xs().text_color(rgb(MUTED)).child(m.body)),
+                )
+                .child(right)
+        }))
+}

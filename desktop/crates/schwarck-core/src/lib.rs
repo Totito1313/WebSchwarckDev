@@ -5,6 +5,7 @@
 //! - `db`: persistencia SQLite en modo WAL (`sync_meta`, `crm_rows`, `portal_cache`, `outbox`, `media_outbox`).
 //! - `sync`: cliente Supabase Auth + RPCs delta (`crm_sync_pull`, `crm_sync_push`, `crm_issue_doc_number`).
 
+pub mod chat;
 pub mod db;
 pub mod finance;
 pub mod models;

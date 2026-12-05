@@ -11,6 +11,7 @@ use gpui::{
     KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowBounds,
     WindowOptions, div, px, rgb, size,
 };
+use schwarck_core::chat::ChatMessage;
 use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
 use schwarck_core::models::{
@@ -33,6 +34,7 @@ use theme::{
 pub enum NavSection {
     Resumen,
     Bandeja,
+    Chat,
     Clientes,
     Leads,
     Proyectos,
@@ -45,9 +47,10 @@ pub enum NavSection {
 }
 
 impl NavSection {
-    const ALL: [NavSection; 11] = [
+    const ALL: [NavSection; 12] = [
         NavSection::Resumen,
         NavSection::Bandeja,
+        NavSection::Chat,
         NavSection::Clientes,
         NavSection::Leads,
         NavSection::Proyectos,
@@ -63,6 +66,7 @@ impl NavSection {
         match self {
             NavSection::Resumen => "Resumen",
             NavSection::Bandeja => "Bandeja (F3)",
+            NavSection::Chat => "Chat v3 (F5)",
             NavSection::Clientes => "Clientes",
             NavSection::Leads => "Leads (F1)",
             NavSection::Proyectos => "Proyectos",
@@ -79,6 +83,7 @@ impl NavSection {
         match self {
             NavSection::Resumen => "1",
             NavSection::Bandeja => "B",
+            NavSection::Chat => "C",
             NavSection::Clientes => "2",
             NavSection::Leads => "3",
             NavSection::Proyectos => "4",
@@ -100,6 +105,8 @@ pub struct SchwarckApp {
     pub notifications: Vec<StudioNotification>,
     pub dnd_prefs: DndPrefs,
     pub dnd_status: DndStatus,
+    pub chat_messages: Vec<ChatMessage>,
+    pub chat_fts_filter: String,
     pub active_nav: NavSection,
     pub timer_started_at: Option<Instant>,
     pub palette_open: bool,
@@ -123,12 +130,14 @@ impl SchwarckApp {
         };
 
         let _ = db.seed_demo_if_empty();
+        let _ = db.seed_demo_chat_if_empty();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
         let dnd_status = evaluate_dnd(&dnd_prefs, chrono::Local::now());
         let dismissed = db.load_dismissed_notifications().unwrap_or_default();
         let notifications = build_unified_notifications(&snapshot, &dismissed);
+        let chat_messages = db.list_chat_messages().unwrap_or_default();
 
         Self {
             db,
@@ -138,6 +147,8 @@ impl SchwarckApp {
             notifications,
             dnd_prefs,
             dnd_status,
+            chat_messages,
+            chat_fts_filter: String::new(),
             active_nav: NavSection::Resumen,
             timer_started_at: None,
             palette_open: false,
@@ -154,6 +165,10 @@ impl SchwarckApp {
         self.dnd_status = evaluate_dnd(&self.dnd_prefs, chrono::Local::now());
         let dismissed = self.db.load_dismissed_notifications().unwrap_or_default();
         self.notifications = build_unified_notifications(&self.snapshot, &dismissed);
+        self.chat_messages = self
+            .db
+            .search_chat_fts(&self.chat_fts_filter)
+            .unwrap_or_default();
         self.status_banner = msg.into();
         cx.notify();
     }
@@ -511,6 +526,34 @@ impl SchwarckApp {
         self.set_nav(target, cx);
     }
 
+    pub fn set_chat_fts_filter(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.chat_fts_filter = q.to_string();
+        let label = if q.is_empty() {
+            "FTS5: mostrando todos los mensajes".to_string()
+        } else {
+            format!("FTS5 activo: '{q}'")
+        };
+        self.reload(label, cx);
+    }
+
+    pub fn quick_send_chat(&mut self, cx: &mut Context<Self>) {
+        let reply_to = self.chat_messages.first().map(|m| m.id.clone());
+        let _ = self.db.save_chat_message(ChatMessage {
+            client_id: "m_demo_cus_1".into(),
+            author: "Schwarck Estudio".into(),
+            body: "Actualización enviada desde Schwarck Desktop (indexada en FTS5).".into(),
+            reply_to_id: reply_to,
+            ..Default::default()
+        });
+        self.reload("Respuesta guardada e indexada en SQLite FTS5", cx);
+    }
+
+    pub fn convert_chat_to_task(&mut self, msg_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(task)) = self.db.convert_message_to_task(msg_id) {
+            self.reload(format!("Mensaje convertido en tarea: '{}'", task.title), cx);
+        }
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing {
             return;
@@ -563,6 +606,7 @@ impl SchwarckApp {
             match key {
                 "1" => self.set_nav(NavSection::Resumen, cx),
                 "b" | "B" => self.set_nav(NavSection::Bandeja, cx),
+                "c" | "C" => self.set_nav(NavSection::Chat, cx),
                 "2" => self.set_nav(NavSection::Clientes, cx),
                 "3" => self.set_nav(NavSection::Leads, cx),
                 "4" => self.set_nav(NavSection::Proyectos, cx),
@@ -586,6 +630,7 @@ impl Render for SchwarckApp {
         let body = match active {
             NavSection::Resumen => views::render_resumen(self, cx).into_any_element(),
             NavSection::Bandeja => views::render_bandeja(self, cx).into_any_element(),
+            NavSection::Chat => views::render_chat(self, cx).into_any_element(),
             NavSection::Clientes => views::render_clientes(self, cx).into_any_element(),
             NavSection::Leads => views::render_leads(self, cx).into_any_element(),
             NavSection::Proyectos => views::render_proyectos(self, cx).into_any_element(),
