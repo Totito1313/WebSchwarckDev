@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/schwarck-core",
     "crates/schwarck-pdf",
+    "crates/schwarck-ui",
     "crates/schwarck-desktop",
 ]
 

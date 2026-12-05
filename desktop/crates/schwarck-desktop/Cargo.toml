@@ -7,6 +7,7 @@ authors.workspace = true
 [dependencies]
 schwarck-core = { path = "../schwarck-core" }
 schwarck-pdf = { path = "../schwarck-pdf" }
+schwarck-ui = { path = "../schwarck-ui" }
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true

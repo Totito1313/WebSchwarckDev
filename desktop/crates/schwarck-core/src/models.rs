@@ -358,6 +358,53 @@ pub fn build_whatsapp_reminder(st: &CustomerStatement) -> (String, String) {
     (msg, url)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CatalogItem {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub price: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PayTemplate {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub details: String,
+    #[serde(rename = "isDefault", default)]
+    pub is_default: bool,
+    #[serde(rename = "updatedAt", default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MonthlyPoint {
+    pub key: String,   // "YYYY-MM"
+    pub label: String, // "ene", "feb", ...
+    pub collected: f64,
+    pub billed: f64,
+    pub spent: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AgingSummary {
+    pub current: f64,
+    pub days_1_30: f64,
+    pub days_31_60: f64,
+    pub days_60_plus: f64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub customers: Vec<Customer>,
@@ -367,9 +414,14 @@ pub struct DashboardSnapshot {
     pub time_entries: Vec<TimeEntry>,
     pub expenses: Vec<Expense>,
     pub docs: Vec<DocRecord>,
+    pub catalog: Vec<CatalogItem>,
+    pub pay_templates: Vec<PayTemplate>,
     pub campaigns: Vec<Campaign>,
     pub pages: Vec<Page>,
+    pub monthly_12m: Vec<MonthlyPoint>,
+    pub aging: AgingSummary,
     pub docs_count: usize,
+    pub collected_total: f64,
     pub invoiced_total: f64,
     pub receivable_total: f64,
     pub overdue_count: usize,
@@ -439,6 +491,59 @@ impl LocalDb {
         lead.converted_customer_id = Some(customer.id.clone());
         self.save_lead(lead)?;
         Ok(Some(customer))
+    }
+
+    pub fn set_lead_stage(&self, lead_id: &str, stage: &str) -> Result<Option<Lead>> {
+        let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        lead.stage = stage.to_string();
+        Ok(Some(self.save_lead(lead)?))
+    }
+
+    pub fn list_catalog(&self) -> Result<Vec<CatalogItem>> {
+        parse_rows(self.list_crm_rows("crm_catalog")?)
+    }
+
+    pub fn save_catalog_item(&self, mut item: CatalogItem) -> Result<CatalogItem> {
+        if item.id.is_empty() {
+            item.id = gen_crm_id("cat");
+        }
+        if item.currency.is_empty() {
+            item.currency = "USD".into();
+        }
+        item.updated_at = now_iso();
+        self.upsert_crm_local("crm_catalog", &item.id, &serde_json::to_value(&item)?)?;
+        Ok(item)
+    }
+
+    pub fn list_pay_templates(&self) -> Result<Vec<PayTemplate>> {
+        parse_rows(self.list_crm_rows("crm_paytemplates")?)
+    }
+
+    pub fn save_pay_template(&self, mut tpl: PayTemplate) -> Result<PayTemplate> {
+        if tpl.id.is_empty() {
+            tpl.id = gen_crm_id("payt");
+        }
+        tpl.updated_at = now_iso();
+        self.upsert_crm_local("crm_paytemplates", &tpl.id, &serde_json::to_value(&tpl)?)?;
+        Ok(tpl)
+    }
+
+    pub fn set_task_status(&self, task_id: &str, status: &str) -> Result<Option<Task>> {
+        let Some(mut task) = self.list_tasks()?.into_iter().find(|t| t.id == task_id) else {
+            return Ok(None);
+        };
+        task.status = status.to_string();
+        Ok(Some(self.save_task(task)?))
+    }
+
+    pub fn add_doc_line_item(&self, doc_id: &str, item: DocLineItem) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.items.push(item);
+        Ok(Some(self.save_doc(doc)?))
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
@@ -812,22 +917,51 @@ impl LocalDb {
         let time_entries = self.list_time_entries()?;
         let expenses = self.list_expenses()?;
         let docs = self.list_docs()?;
+        let catalog = self.list_catalog()?;
+        let pay_templates = self.list_pay_templates()?;
         let campaigns = self.list_campaigns()?;
         let pages = self.list_pages()?;
         let today = today_iso();
 
+        let mut collected_total = 0.0;
         let mut invoiced_total = 0.0;
         let mut receivable_total = 0.0;
         let mut overdue_count = 0usize;
+        let mut aging = AgingSummary::default();
+
+        // Serie de los últimos 12 meses (para ComposedChart de Inicio y Cobros)
+        let mut monthly_12m = last_12_month_buckets();
 
         for doc in &docs {
             let input = doc.to_doc_input();
             if input.doc_type == "invoice" && input.status != "void" && input.status != "draft" {
                 let t = doc_totals(&input);
                 invoiced_total += t.total;
+                collected_total += t.paid;
                 receivable_total += t.due;
+                if doc.issue_date.len() >= 7 {
+                    if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &doc.issue_date[..7]) {
+                        m.billed = round2(m.billed + t.total);
+                    }
+                }
+                for pay in &doc.payments {
+                    let ym = if pay.date.len() >= 7 { &pay.date[..7] } else { "" };
+                    if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == ym) {
+                        m.collected = round2(m.collected + pay.amount);
+                    }
+                }
                 if doc_status(&input, &today, None) == "overdue" {
                     overdue_count += 1;
+                    aging.days_31_60 = round2(aging.days_31_60 + t.due);
+                } else if t.due > 0.0 {
+                    aging.current = round2(aging.current + t.due);
+                }
+            }
+        }
+        for exp in &expenses {
+            if exp.date.len() >= 7 {
+                if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &exp.date[..7]) {
+                    m.spent = round2(m.spent + exp.amount);
                 }
             }
         }
@@ -857,11 +991,16 @@ impl LocalDb {
             time_entries,
             expenses,
             docs,
+            catalog,
+            pay_templates,
             campaigns,
             pages,
+            monthly_12m,
+            aging,
             docs_count,
-            invoiced_total,
-            receivable_total,
+            collected_total: round2(collected_total),
+            invoiced_total: round2(invoiced_total),
+            receivable_total: round2(receivable_total),
             overdue_count,
             pipeline_value,
             unbilled_hours: (unbilled_mins as f64) / 60.0,
@@ -1062,6 +1201,30 @@ impl LocalDb {
 
         Ok(true)
     }
+}
+
+fn last_12_month_buckets() -> Vec<MonthlyPoint> {
+    use chrono::Datelike;
+    const ES_MONTHS: [&str; 12] = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    let now = Utc::now();
+    let cur_year = now.year();
+    let cur_month = now.month() as i32; // 1..=12
+    let mut out = Vec::with_capacity(12);
+    for back in (0..12).rev() {
+        let total = cur_year * 12 + (cur_month - 1) - back;
+        let y = total.div_euclid(12);
+        let m0 = total.rem_euclid(12) as usize;
+        out.push(MonthlyPoint {
+            key: format!("{y:04}-{:02}", m0 + 1),
+            label: ES_MONTHS[m0].to_string(),
+            collected: 0.0,
+            billed: 0.0,
+            spent: 0.0,
+        });
+    }
+    out
 }
 
 fn parse_rows<T: for<'de> Deserialize<'de>>(rows: Vec<Value>) -> Result<Vec<T>> {

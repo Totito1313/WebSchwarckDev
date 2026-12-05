@@ -7,8 +7,8 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
 $desktopDir = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $desktopDir
 try {
-    cargo test -p schwarck-core -p schwarck-pdf
-    if ($LASTEXITCODE -ne 0) { throw "Tests de schwarck-core / schwarck-pdf fallaron" }
+    cargo test -p schwarck-core -p schwarck-pdf -p schwarck-ui
+    if ($LASTEXITCODE -ne 0) { throw "Tests de schwarck-core / schwarck-pdf / schwarck-ui fallaron" }
 
     cargo build -p schwarck-desktop --release
     if ($LASTEXITCODE -ne 0) { throw "Compilación release de schwarck-desktop falló" }
