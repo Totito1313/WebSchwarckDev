@@ -9,6 +9,22 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 const CURSORS_META_KEY: &str = "crm:sync:cursors:v1";
+const AUTH_SESSION_META_KEY: &str = "auth:session:v1";
+
+impl LocalDb {
+    pub fn load_auth_session(&self) -> Result<Option<AuthSession>> {
+        let raw = self.get_meta(AUTH_SESSION_META_KEY)?;
+        Ok(raw.and_then(|s| serde_json::from_str::<AuthSession>(&s).ok()))
+    }
+
+    pub fn save_auth_session(&self, session: &AuthSession) -> Result<()> {
+        self.set_meta(AUTH_SESSION_META_KEY, &serde_json::to_string(session)?)
+    }
+
+    pub fn clear_auth_session(&self) -> Result<()> {
+        self.set_meta(AUTH_SESSION_META_KEY, "")
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct SupabaseClient {
@@ -77,6 +93,37 @@ impl SupabaseClient {
             return Err(CoreError::Api { status, message: msg });
         }
 
+        let session = AuthSession {
+            access_token: body["access_token"].as_str().unwrap_or_default().to_string(),
+            refresh_token: body["refresh_token"].as_str().unwrap_or_default().to_string(),
+            expires_in: body["expires_in"].as_i64().unwrap_or(3600),
+            user_email: body["user"]["email"].as_str().map(str::to_string),
+        };
+        self.access_token = Some(session.access_token.clone());
+        Ok(session)
+    }
+
+    /// Renueva la sesión usando `refresh_token` cuando el JWT caduca.
+    pub async fn refresh_session(&mut self, refresh_token: &str) -> Result<AuthSession> {
+        let url = format!("{}/auth/v1/token?grant_type=refresh_token", self.base_url);
+        let res = self
+            .http
+            .post(&url)
+            .header("apikey", &self.anon_key)
+            .json(&json!({ "refresh_token": refresh_token }))
+            .send()
+            .await?;
+
+        let status = res.status().as_u16();
+        let body: Value = res.json().await?;
+        if status >= 400 {
+            let msg = body["error_description"]
+                .as_str()
+                .or_else(|| body["msg"].as_str())
+                .unwrap_or("Sesión expirada")
+                .to_string();
+            return Err(CoreError::Api { status, message: msg });
+        }
         let session = AuthSession {
             access_token: body["access_token"].as_str().unwrap_or_default().to_string(),
             refresh_token: body["refresh_token"].as_str().unwrap_or_default().to_string(),
