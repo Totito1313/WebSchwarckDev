@@ -36,7 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_crm_payment_reminders_customer
 DROP TRIGGER IF EXISTS trg_crm_payment_reminders_srv_ts ON public.crm_payment_reminders;
 CREATE TRIGGER trg_crm_payment_reminders_srv_ts
   BEFORE INSERT OR UPDATE ON public.crm_payment_reminders
-  FOR EACH ROW EXECUTE FUNCTION private.set_server_updated_at();
+  FOR EACH ROW EXECUTE FUNCTION private.touch_server_updated_at();
 
 -- Vista de estado de cuenta por cliente (security_invoker respeta RLS del usuario autenticado)
 CREATE OR REPLACE VIEW public.crm_customer_statement
@@ -47,9 +47,9 @@ SELECT
   c.company AS customer_company,
   c.currency AS currency,
   count(d.id) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL) AS invoices_count,
-  coalesce(sum(d.total) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_invoiced,
-  coalesce(sum(d.paid) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_paid,
-  coalesce(sum(greatest(0, d.total - d.paid)) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_due
+  coalesce(sum(coalesce((d.data->>'total')::numeric, 0)) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_invoiced,
+  coalesce(sum(coalesce((d.data->>'paid')::numeric, 0)) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_paid,
+  coalesce(sum(greatest(0, coalesce((d.data->>'total')::numeric, 0) - coalesce((d.data->>'paid')::numeric, 0))) FILTER (WHERE d.type = 'invoice' AND d.status NOT IN ('draft', 'void') AND d.deleted_at IS NULL), 0)::numeric(14,2) AS total_due
 FROM public.crm_customers c
 LEFT JOIN public.crm_docs d ON d.customer_id = c.id
 WHERE c.deleted_at IS NULL

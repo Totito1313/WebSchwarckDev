@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS idx_studio_notifications_active
 DROP TRIGGER IF EXISTS trg_studio_notifications_srv_ts ON public.studio_notifications;
 CREATE TRIGGER trg_studio_notifications_srv_ts
   BEFORE INSERT OR UPDATE ON public.studio_notifications
-  FOR EACH ROW EXECUTE FUNCTION private.set_server_updated_at();
+  FOR EACH ROW EXECUTE FUNCTION private.touch_server_updated_at();
 
 -- Preferencias de horario silencioso ("No molestar / Turno") sincronizadas entre Android y Windows
 ALTER TABLE public.crm_settings

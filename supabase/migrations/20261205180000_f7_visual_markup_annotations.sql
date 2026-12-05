@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_portal_content_annotations_content_open
 DROP TRIGGER IF EXISTS trg_portal_content_annotations_srv_ts ON public.portal_content_annotations;
 CREATE TRIGGER trg_portal_content_annotations_srv_ts
   BEFORE INSERT OR UPDATE ON public.portal_content_annotations
-  FOR EACH ROW EXECUTE FUNCTION private.set_server_updated_at();
+  FOR EACH ROW EXECUTE FUNCTION private.touch_server_updated_at();
 
 DO $$
 BEGIN
