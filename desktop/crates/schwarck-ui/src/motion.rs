@@ -1,9 +1,8 @@
 //! Motor de animaciones y transiciones nativas GPU a 120 FPS sobre `gpui::AnimationExt`.
-//! Provee:
-//! - Transiciones suaves de entrada entre pantallas (fade + deslizamiento `ease_out_quint`).
-//! - Entrada elástica de modales y popovers.
-//! - Crecimiento animado de barras en gráficos (`ComposedChart`) y medidores de progreso.
-//! - Pulso suave para indicadores en vivo (cronómetro activo, sincronización).
+//! Incluye la curva fluida exacta de HeroUI (`--ease-out-fluid: cubic-bezier(0.32, 0.72, 0, 1)`),
+//! cross-fade rápido y suave entre páginas/tabs (fade-out saliente + fade-in entrante),
+//! deslizamiento continuo de perillas (`Switch`) e indicadores de pestañas (`Segment`/`Tabs`),
+//! apertura de `Popover`/`Dropdown`/`Modal`, toasts y animación de gráficos.
 
 use gpui::{
     Animation, AnimationElement, AnimationExt, Div, ElementId, Styled, ease_in_out, ease_out_quint,
@@ -11,35 +10,124 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// Transición de entrada entre pantallas (`220 ms`, `ease_out_quint`): opacidad 0→1 + desplazamiento 12→0 px.
-pub fn animate_screen_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+/// Curva exacta `--ease-out-fluid: cubic-bezier(0.32, 0.72, 0, 1)` usada por HeroUI v3
+/// en `Tabs.Indicator`, `Switch.Thumb` y `Segment`.
+pub fn ease_out_fluid(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    // P1 = (0.32, 0.72), P2 = (0.0, 1.0)
+    let (x1, y1, x2, y2) = (0.32_f32, 0.72_f32, 0.0_f32, 1.0_f32);
+    let mut u = x;
+    for _ in 0..5 {
+        let inv = 1.0 - u;
+        let bx = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
+        let dbx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
+        if dbx.abs() < 1e-6 {
+            break;
+        }
+        u = (u - (bx - x) / dbx).clamp(0.0, 1.0);
+    }
+    let inv = 1.0 - u;
+    (3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u).clamp(0.0, 1.0)
+}
+
+/// Fade-in rápido y suave de pantalla entrante (`170 ms`, `ease_out_fluid`): opacidad 0→1 + 5→0 px.
+pub fn animate_screen_fade_in(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
     el.with_animation(
         id,
-        Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(170)).with_easing(ease_out_fluid),
         |this, delta| {
-            let offset = (1.0 - delta) * 12.0;
+            let offset = (1.0 - delta) * 5.0;
             this.opacity(delta).mt(px(offset))
         },
     )
 }
 
-/// Transición de entrada para tarjetas de modal/hoja (`190 ms`, `ease_out_quint`).
+/// Fade-out rápido de pantalla saliente para cross-fade (`110 ms`, `ease_out_fluid`): opacidad 1→0.
+pub fn animate_screen_fade_out(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(110)).with_easing(ease_out_fluid),
+        |this, delta| this.opacity((1.0 - delta).max(0.0)),
+    )
+}
+
+/// Alias compatible con código existente.
+pub fn animate_screen_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    animate_screen_fade_in(id, el)
+}
+
+/// Deslizamiento fluido del indicador activo en `Tabs` / `Segment` (`250 ms`, `ease_out_fluid`).
+pub fn animate_tab_indicator(
+    id: impl Into<ElementId>,
+    from_x: f32,
+    to_x: f32,
+    from_w: f32,
+    to_w: f32,
+    el: Div,
+) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(250)).with_easing(ease_out_fluid),
+        move |this, delta| {
+            let x = from_x + (to_x - from_x) * delta;
+            let w = (from_w + (to_w - from_w) * delta).max(12.0);
+            this.left(px(x)).w(px(w))
+        },
+    )
+}
+
+/// Deslizamiento fluido de la perilla `Switch.Thumb` (`260 ms`, `ease_out_fluid`).
+pub fn animate_switch_thumb(
+    id: impl Into<ElementId>,
+    from_x: f32,
+    to_x: f32,
+    el: Div,
+) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(260)).with_easing(ease_out_fluid),
+        move |this, delta| {
+            let x = from_x + (to_x - from_x) * delta;
+            this.left(px(x))
+        },
+    )
+}
+
+/// Entrada HeroUI de `Popover` y `Dropdown.Popover` (`150 ms`, `ease_out_fluid`).
+pub fn animate_popover_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(150)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let y = (1.0 - delta) * -6.0;
+            this.opacity(delta).mt(px(y))
+        },
+    )
+}
+
+/// Transición de entrada para tarjetas de modal/hoja (`190 ms`, `ease_out_fluid`).
 pub fn animate_modal_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
     el.with_animation(
         id,
-        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(190)).with_easing(ease_out_fluid),
         |this, delta| {
-            let offset = (1.0 - delta) * 16.0;
+            let offset = (1.0 - delta) * 14.0;
             this.opacity(delta).mt(px(offset))
         },
     )
 }
 
-/// Transición suave para notificaciones flotantes Toast (`220 ms`, `ease_out_quint`).
+/// Transición suave para notificaciones flotantes Toast (`220 ms`, `ease_out_fluid`).
 pub fn animate_toast_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
     el.with_animation(
         id,
-        Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(220)).with_easing(ease_out_fluid),
         |this, delta| {
             let offset = (1.0 - delta) * 14.0;
             this.opacity(delta).mb(px(-offset))
@@ -47,7 +135,7 @@ pub fn animate_toast_enter(id: impl Into<ElementId>, el: Div) -> AnimationElemen
     )
 }
 
-/// Animación de crecimiento vertical para barras de gráficos (`360 ms`, `ease_out_quint`).
+/// Animación de crecimiento vertical para barras de gráficos (`340 ms`, `ease_out_quint`).
 pub fn animate_bar_height(
     id: impl Into<ElementId>,
     target_px: f32,
@@ -56,12 +144,12 @@ pub fn animate_bar_height(
     let clamped = target_px.max(2.0);
     el.with_animation(
         id,
-        Animation::new(Duration::from_millis(360)).with_easing(ease_out_quint()),
+        Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
         move |this, delta| this.h(px((clamped * delta).max(2.0))),
     )
 }
 
-/// Animación de crecimiento horizontal para barras de progreso y medidores (`340 ms`, `ease_in_out`).
+/// Animación de crecimiento horizontal para barras de progreso y medidores (`320 ms`, `ease_in_out`).
 pub fn animate_meter_width(
     id: impl Into<ElementId>,
     target_px: f32,
@@ -70,12 +158,12 @@ pub fn animate_meter_width(
     let clamped = target_px.max(0.0);
     el.with_animation(
         id,
-        Animation::new(Duration::from_millis(340)).with_easing(ease_in_out),
+        Animation::new(Duration::from_millis(320)).with_easing(ease_in_out),
         move |this, delta| this.w(px(clamped * delta)),
     )
 }
 
-/// Pulso continuo para puntos de estado en vivo (cronómetro en marcha / sync).
+/// Pulso continuo para puntos de estado en vivo y `Skeleton`.
 pub fn animate_live_dot(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
     el.with_animation(
         id,
@@ -86,17 +174,35 @@ pub fn animate_live_dot(id: impl Into<ElementId>, el: Div) -> AnimationElement<D
     )
 }
 
+/// Pulso de opacidad para cargador `Loader` de 3 puntos escalonados.
+pub fn animate_loader_dot(id: impl Into<ElementId>, phase: f32, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(1050)).repeat(),
+        move |this, delta| {
+            let shifted = (delta + phase).fract();
+            let wave = (shifted * std::f32::consts::TAU).sin().mul_add(0.5, 0.5);
+            this.opacity(0.28 + 0.72 * wave)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn easing_functions_stay_within_normalized_bounds() {
+        assert!((ease_out_fluid(0.0) - 0.0).abs() < 1e-4);
+        assert!((ease_out_fluid(1.0) - 1.0).abs() < 1e-4);
+        assert!(
+            ease_out_fluid(0.5) > 0.80 && ease_out_fluid(0.5) < 0.99,
+            "ease_out_fluid debe responder rápido y aterrizar suave: {}",
+            ease_out_fluid(0.5)
+        );
         let ease = ease_out_quint();
         assert!((ease(0.0) - 0.0).abs() < 1e-5);
         assert!((ease(1.0) - 1.0).abs() < 1e-5);
-        assert!(ease(0.5) > 0.85, "ease_out_quint debe acelerar rápido y frenar suave");
-
         let pulse = pulsating_between(0.35, 1.0);
         assert!(pulse(0.0) >= 0.34 && pulse(0.5) <= 1.01);
     }

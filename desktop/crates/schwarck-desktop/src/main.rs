@@ -1,16 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! `schwarck-desktop` — Réplica completa en Rust + GPUI de `/admin/negocio/` (0 % Chromium).
-//! Construido sobre el crate reutilizable `schwarck-ui` (HeroUI Schwarck, 120 FPS `AnimationExt`,
-//! transiciones entre pantallas, toasts flotantes, cronómetro vivo cada segundo y Catálogo UI).
+//! `schwarck-desktop` — Paridad HeroUI v3 + `@gravity-ui/icons` de `/admin/negocio/` en Rust + GPUI (0 % Chromium).
+//! - Isla flotante superior con 6 zonas deslizantes (`Segment` 120 FPS), `AlertsPopover`, `TimerPill`,
+//!   `CreateButton` multifunción (`SplitButton` + `Dropdown.Popover`) y `Account` Popover (`ThemeSwitch` + Catálogo UI).
+//! - Transiciones suaves Cross-Fade (fade-out saliente + fade-in entrante) entre páginas y pestañas.
+//! - Cero emojis: 88 iconos SVG vectoriales `@gravity-ui/icons` y gráficos vectoriales GPU (Sparkline, Line/Area, Composed, Donut).
 
 mod catalog_view;
 mod views;
 
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, hsla, px, size,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, ElementId, Entity, FocusHandle,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Root, Theme as ComponentTheme, ThemeMode as ComponentThemeMode};
@@ -29,9 +31,12 @@ use schwarck_core::notifications::{
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
-    AppTheme, BtnVariant, Palette, Tone, animate_live_dot, animate_modal_enter,
-    animate_screen_enter, close_button, hero_button, icon_pill, kbd, segment_pill, segment_tray,
-    toast_banner,
+    AppTheme, BtnSize, BtnVariant, IconName, Palette, TabsRegistry, TabsVariant, Tone,
+    animate_live_dot, animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out,
+    badge_anchor, button_group, button_group_separator, close_button, dropdown_item,
+    dropdown_section_header, group_segment_button, hero_button, hero_button_icon, icon, icon_pill,
+    kbd, popover_surface, separator_h, sliding_tabs, spinner_icon, split_button_shell, tab_item,
+    toast_banner, toggle_button_group, toggle_group_item,
 };
 use std::time::{Duration, Instant};
 
@@ -66,9 +71,21 @@ impl Area {
         }
     }
 
+    fn icon(self) -> IconName {
+        match self {
+            Area::Inicio => IconName::House,
+            Area::Ventas => IconName::Funnel,
+            Area::Trabajo => IconName::Folder,
+            Area::Dinero => IconName::Wallet,
+            Area::Crecer => IconName::Megaphone,
+            Area::Negocio => IconName::Gear,
+        }
+    }
+
+    /// Organización exacta de `src/ui/negocio/nav.js` (sin Catálogo UI en las pestañas principales).
     fn sections(self) -> &'static [Section] {
         match self {
-            Area::Inicio => &[Section::Resumen, Section::Alertas],
+            Area::Inicio => &[Section::Resumen],
             Area::Ventas => &[
                 Section::Leads,
                 Section::Clientes,
@@ -84,12 +101,8 @@ impl Area {
                 Section::Paginas,
             ],
             Area::Dinero => &[Section::Cobros, Section::Gastos],
-            Area::Crecer => &[Section::Marketing, Section::Chat, Section::Revision],
-            Area::Negocio => &[
-                Section::MiNegocio,
-                Section::FormasCobro,
-                Section::CatalogoUi,
-            ],
+            Area::Crecer => &[Section::Marketing, Section::Portal],
+            Area::Negocio => &[Section::MiNegocio, Section::FormasCobro, Section::Copia],
         }
     }
 }
@@ -97,7 +110,6 @@ impl Area {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Resumen,
-    Alertas,
     Leads,
     Clientes,
     Propuestas,
@@ -111,18 +123,16 @@ pub enum Section {
     Cobros,
     Gastos,
     Marketing,
-    Chat,
-    Revision,
+    Portal,
     MiNegocio,
     FormasCobro,
-    CatalogoUi,
+    Copia,
 }
 
 impl Section {
     fn label(self) -> &'static str {
         match self {
             Section::Resumen => "Resumen",
-            Section::Alertas => "Alertas (F3)",
             Section::Leads => "Leads",
             Section::Clientes => "Clientes",
             Section::Propuestas => "Propuestas",
@@ -136,17 +146,39 @@ impl Section {
             Section::Cobros => "Cobros",
             Section::Gastos => "Gastos",
             Section::Marketing => "Marketing",
-            Section::Chat => "Chat v3",
-            Section::Revision => "Revisión",
+            Section::Portal => "Portal de clientes",
             Section::MiNegocio => "Mi negocio",
             Section::FormasCobro => "Formas de cobro",
-            Section::CatalogoUi => "Catálogo UI",
+            Section::Copia => "Copia de seguridad",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Section::Resumen => IconName::House,
+            Section::Leads => IconName::Funnel,
+            Section::Clientes => IconName::Persons,
+            Section::Propuestas => IconName::PaperPlane,
+            Section::Cotizaciones => IconName::FileText,
+            Section::Facturas => IconName::Receipt,
+            Section::Catalogo => IconName::Box,
+            Section::Proyectos => IconName::Folder,
+            Section::Tareas => IconName::ListCheck,
+            Section::Horas => IconName::Clock,
+            Section::Paginas => IconName::SquareArticle,
+            Section::Cobros => IconName::CircleDollar,
+            Section::Gastos => IconName::Wallet,
+            Section::Marketing => IconName::Megaphone,
+            Section::Portal => IconName::Smartphone,
+            Section::MiNegocio => IconName::Gear,
+            Section::FormasCobro => IconName::CreditCard,
+            Section::Copia => IconName::ArrowDownToLine,
         }
     }
 
     fn area(self) -> Area {
         match self {
-            Section::Resumen | Section::Alertas => Area::Inicio,
+            Section::Resumen => Area::Inicio,
             Section::Leads
             | Section::Clientes
             | Section::Propuestas
@@ -157,28 +189,35 @@ impl Section {
                 Area::Trabajo
             }
             Section::Cobros | Section::Gastos => Area::Dinero,
-            Section::Marketing | Section::Chat | Section::Revision => Area::Crecer,
-            Section::MiNegocio | Section::FormasCobro | Section::CatalogoUi => Area::Negocio,
+            Section::Marketing | Section::Portal => Area::Crecer,
+            Section::MiNegocio | Section::FormasCobro | Section::Copia => Area::Negocio,
         }
     }
 
     fn primary_create(self) -> (&'static str, ModalKind) {
         match self {
-            Section::Leads => ("+ Nuevo lead", ModalKind::NewLead),
-            Section::Clientes => ("+ Nuevo cliente", ModalKind::NewCustomer),
-            Section::Propuestas => ("+ Nueva propuesta", ModalKind::NewDoc("proposal")),
-            Section::Cotizaciones => ("+ Nueva cotización", ModalKind::NewDoc("quote")),
-            Section::Catalogo => ("+ Nuevo servicio", ModalKind::NewCatalogItem),
-            Section::Proyectos => ("+ Nuevo proyecto", ModalKind::NewProject),
-            Section::Tareas => ("+ Nueva tarea", ModalKind::NewTask),
-            Section::Paginas => ("+ Nueva página", ModalKind::NewPage),
-            Section::Gastos => ("+ Nuevo gasto", ModalKind::NewExpense),
-            Section::Marketing => ("+ Nueva campaña", ModalKind::NewCampaign),
-            Section::Chat => ("+ Nuevo mensaje", ModalKind::NewChat),
-            Section::FormasCobro => ("+ Forma de cobro", ModalKind::NewPayTemplate),
-            _ => ("+ Nueva factura", ModalKind::NewDoc("invoice")),
+            Section::Leads => ("Nuevo lead", ModalKind::NewLead),
+            Section::Clientes => ("Nuevo cliente", ModalKind::NewCustomer),
+            Section::Propuestas => ("Nueva propuesta", ModalKind::NewDoc("proposal")),
+            Section::Cotizaciones => ("Nueva cotización", ModalKind::NewDoc("quote")),
+            Section::Catalogo => ("Nuevo servicio", ModalKind::NewCatalogItem),
+            Section::Proyectos => ("Nuevo proyecto", ModalKind::NewProject),
+            Section::Tareas => ("Nueva tarea", ModalKind::NewTask),
+            Section::Paginas => ("Nueva página", ModalKind::NewPage),
+            Section::Gastos => ("Nuevo gasto", ModalKind::NewExpense),
+            Section::Marketing => ("Nueva campaña", ModalKind::NewCampaign),
+            Section::Portal => ("Nuevo mensaje", ModalKind::NewChat),
+            Section::FormasCobro => ("Forma de cobro", ModalKind::NewPayTemplate),
+            _ => ("Nueva factura", ModalKind::NewDoc("invoice")),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IslandPopover {
+    Alerts,
+    Create,
+    Account,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,21 +253,41 @@ pub struct SchwarckApp {
     pub session_email: Option<String>,
     pub theme: AppTheme,
     pub active_section: Section,
+    pub prev_section: Option<Section>,
+    pub show_ui_catalog: bool,
     pub home_period: &'static str,
+    pub home_chart_table: bool,
     pub leads_kanban: bool,
     pub tasks_kanban: bool,
     pub cobros_history: bool,
+    pub portal_tab_markup: bool,
     pub selected_customer_id: Option<String>,
     pub editing_doc_id: Option<String>,
-    pub catalog_toggle: bool,
+    pub active_popover: Option<IslandPopover>,
+    pub popover_seq: u64,
     pub timer_started_at: Option<Instant>,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
-    // Secuencias para disparar animaciones GPU en cada transición/modal/toast
+    // Registro de pestañas deslizantes 120 FPS y secuencias de animación GPU
+    pub tabs_reg: TabsRegistry,
     pub nav_seq: u64,
+    pub switch_seq: u64,
     pub modal_seq: u64,
     pub toast_seq: u64,
     pub toast: Option<(u64, String, Tone)>,
+    // Estado interactivo del Catálogo UI (en Configuración)
+    pub catalog_tab: usize,
+    pub catalog_toggle: bool,
+    pub catalog_dropdown_open: bool,
+    pub catalog_switch_a: bool,
+    pub catalog_switch_b: bool,
+    pub catalog_check: bool,
+    pub catalog_radio: usize,
+    pub catalog_stepper: f64,
+    pub catalog_color_idx: usize,
+    pub catalog_chart_table: bool,
+    pub catalog_accordion: Option<usize>,
+    pub catalog_page: usize,
     in_1: Entity<InputState>,
     in_2: Entity<InputState>,
     in_3: Entity<InputState>,
@@ -300,20 +359,39 @@ impl SchwarckApp {
             session_email,
             theme,
             active_section: Section::Resumen,
+            prev_section: None,
+            show_ui_catalog: false,
             home_period: "year",
+            home_chart_table: false,
             leads_kanban: true,
             tasks_kanban: true,
             cobros_history: false,
+            portal_tab_markup: false,
             selected_customer_id: None,
             editing_doc_id: None,
-            catalog_toggle: false,
+            active_popover: None,
+            popover_seq: 0,
             timer_started_at: None,
             active_modal: None,
             syncing: false,
+            tabs_reg: TabsRegistry::new(),
             nav_seq: 1,
+            switch_seq: 0,
             modal_seq: 1,
             toast_seq: 0,
             toast: None,
+            catalog_tab: 0,
+            catalog_toggle: false,
+            catalog_dropdown_open: false,
+            catalog_switch_a: true,
+            catalog_switch_b: false,
+            catalog_check: true,
+            catalog_radio: 0,
+            catalog_stepper: 125.0,
+            catalog_color_idx: 0,
+            catalog_chart_table: false,
+            catalog_accordion: Some(0),
+            catalog_page: 2,
             in_1,
             in_2,
             in_3,
@@ -368,37 +446,70 @@ impl SchwarckApp {
         self.push_toast(msg, tone, cx);
     }
 
+    /// Navegación con Cross-Fade rápido y suave (fade-out saliente 110ms + fade-in entrante 170ms).
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        if self.active_section != section {
+        self.active_popover = None;
+        self.active_modal = None;
+        let leaving_catalog = self.show_ui_catalog;
+        self.show_ui_catalog = false;
+
+        if self.active_section != section || leaving_catalog {
+            let old = self.active_section;
+            self.prev_section = if self.active_section != section {
+                Some(old)
+            } else {
+                None
+            };
             self.active_section = section;
             self.nav_seq += 1;
+            let seq = self.nav_seq;
+            if self.prev_section.is_some() {
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor().timer(Duration::from_millis(165)).await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.nav_seq == seq {
+                            this.prev_section = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
         }
-        self.active_modal = None;
         cx.notify();
     }
 
     pub fn go_area(&mut self, area: Area, cx: &mut Context<Self>) {
-        if self.active_section.area() != area
-            && let Some(&first) = area.sections().first()
-        {
-            self.active_section = first;
-            self.nav_seq += 1;
+        if let Some(&first) = area.sections().first() {
+            if self.active_section.area() != area || self.show_ui_catalog {
+                self.go_section(first, cx);
+            } else {
+                self.active_popover = None;
+                cx.notify();
+            }
         }
-        self.active_modal = None;
+    }
+
+    pub fn toggle_popover(&mut self, pop: IslandPopover, cx: &mut Context<Self>) {
+        if self.active_popover == Some(pop) {
+            self.active_popover = None;
+        } else {
+            self.popover_seq += 1;
+            self.active_popover = Some(pop);
+        }
         cx.notify();
     }
 
-    pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.theme = if self.theme.is_dark() {
-            AppTheme::Light
-        } else {
-            AppTheme::Dark
-        };
+    pub fn set_theme(&mut self, next: AppTheme, window: &mut Window, cx: &mut Context<Self>) {
+        if self.theme == next {
+            return;
+        }
+        self.theme = next;
         let _ = self
             .db
-            .set_meta("ui:theme:v1", if self.theme.is_dark() { "dark" } else { "light" });
+            .set_meta("ui:theme:v1", if next.is_dark() { "dark" } else { "light" });
         ComponentTheme::change(
-            if self.theme.is_dark() {
+            if next.is_dark() {
                 ComponentThemeMode::Dark
             } else {
                 ComponentThemeMode::Light
@@ -407,7 +518,7 @@ impl SchwarckApp {
             cx,
         );
         self.push_toast(
-            if self.theme.is_dark() {
+            if next.is_dark() {
                 "Tema Oscuro AMOLED activado"
             } else {
                 "Tema Claro Schwarck activado"
@@ -417,7 +528,17 @@ impl SchwarckApp {
         );
     }
 
+    pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if self.theme.is_dark() {
+            AppTheme::Light
+        } else {
+            AppTheme::Dark
+        };
+        self.set_theme(next, window, cx);
+    }
+
     pub fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_popover = None;
         let default_1 = match kind {
             ModalKind::SetBcvRate => format!("{:.2}", self.bcv_rate),
             ModalKind::Login => self.session_email.clone().unwrap_or_default(),
@@ -461,7 +582,7 @@ impl SchwarckApp {
         match kind {
             ModalKind::Login => {
                 if v1.is_empty() || vp.is_empty() {
-                    self.push_toast("Escribe tu correo y contraseña de Supabase", Tone::Warning, cx);
+                    self.push_toast("Escribe correo y contraseña de Supabase", Tone::Warning, cx);
                     return;
                 }
                 let db = self.db.clone();
@@ -508,7 +629,6 @@ impl SchwarckApp {
                     currency: "USD".into(),
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Clientes, cx);
                 self.reload(format!("Cliente '{v1}' guardado"), Tone::Success, cx);
             }
@@ -526,13 +646,11 @@ impl SchwarckApp {
                     currency: "USD".into(),
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Leads, cx);
                 self.reload(format!("Lead '{v1}' añadido al embudo"), Tone::Success, cx);
             }
             ModalKind::NewCatalogItem => {
                 if v1.is_empty() {
-                    self.push_toast("Escribe el nombre del servicio", Tone::Warning, cx);
                     return;
                 }
                 let _ = self.db.save_catalog_item(CatalogItem {
@@ -542,13 +660,11 @@ impl SchwarckApp {
                     currency: if v4.is_empty() { "USD".into() } else { v4 },
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Catalogo, cx);
-                self.reload(format!("Servicio '{v1}' añadido al Catálogo"), Tone::Success, cx);
+                self.reload(format!("Servicio '{v1}' guardado"), Tone::Success, cx);
             }
             ModalKind::NewPayTemplate => {
                 if v1.is_empty() {
-                    self.push_toast("Escribe el nombre de la forma de cobro", Tone::Warning, cx);
                     return;
                 }
                 let _ = self.db.save_pay_template(PayTemplate {
@@ -558,13 +674,11 @@ impl SchwarckApp {
                     is_default: false,
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::FormasCobro, cx);
                 self.reload(format!("Forma de cobro '{v1}' guardada"), Tone::Success, cx);
             }
             ModalKind::NewProject => {
                 if v1.is_empty() {
-                    self.push_toast("El nombre del proyecto es obligatorio", Tone::Warning, cx);
                     return;
                 }
                 let cust_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
@@ -578,13 +692,11 @@ impl SchwarckApp {
                     due_date: if v4.is_empty() { today_iso() } else { v4 },
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Proyectos, cx);
                 self.reload(format!("Proyecto '{v1}' creado"), Tone::Success, cx);
             }
             ModalKind::NewTask => {
                 if v1.is_empty() {
-                    self.push_toast("Escribe el título de la tarea", Tone::Warning, cx);
                     return;
                 }
                 let prj_id = self.snapshot.projects.first().map(|p| p.id.clone()).unwrap_or_default();
@@ -596,9 +708,8 @@ impl SchwarckApp {
                     due_date: if v2.is_empty() { today_iso() } else { v2 },
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Tareas, cx);
-                self.reload(format!("Tarea '{v1}' añadida al tablero"), Tone::Success, cx);
+                self.reload(format!("Tarea '{v1}' creada"), Tone::Success, cx);
             }
             ModalKind::NewDoc(doc_type) => {
                 let desc = if v1.is_empty() { "Servicio profesional".into() } else { v1 };
@@ -616,14 +727,13 @@ impl SchwarckApp {
                     tax: if tax_rate > 0.0 { Some(DocTax { rate: tax_rate }) } else { None },
                     ..Default::default()
                 });
-                self.active_modal = None;
                 let sec = match doc_type {
                     "quote" => Section::Cotizaciones,
                     "proposal" => Section::Propuestas,
                     _ => Section::Facturas,
                 };
                 self.go_section(sec, cx);
-                self.reload("Documento creado en SQLite + outbox", Tone::Success, cx);
+                self.reload("Documento guardado en SQLite + outbox", Tone::Success, cx);
             }
             ModalKind::AddDocLine => {
                 if let Some(doc_id) = self.editing_doc_id.clone()
@@ -638,7 +748,6 @@ impl SchwarckApp {
             }
             ModalKind::NewExpense => {
                 if v1.is_empty() {
-                    self.push_toast("Describe el concepto del gasto", Tone::Warning, cx);
                     return;
                 }
                 let _ = self.db.save_expense(Expense {
@@ -650,7 +759,6 @@ impl SchwarckApp {
                     currency: "USD".into(),
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Gastos, cx);
                 self.reload(format!("Gasto '{v1}' registrado"), Tone::Success, cx);
             }
@@ -666,7 +774,6 @@ impl SchwarckApp {
                     currency: "USD".into(),
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Marketing, cx);
                 self.reload(format!("Campaña '{v1}' creada"), Tone::Success, cx);
             }
@@ -676,11 +783,10 @@ impl SchwarckApp {
                 }
                 let _ = self.db.save_page(Page {
                     title: v1.clone(),
-                    icon: "📝".into(),
+                    icon: "article".into(),
                     summary: v2,
                     ..Default::default()
                 });
-                self.active_modal = None;
                 self.go_section(Section::Paginas, cx);
                 self.reload(format!("Página '{v1}' guardada"), Tone::Success, cx);
             }
@@ -694,8 +800,8 @@ impl SchwarckApp {
                     body: v2,
                     ..Default::default()
                 });
-                self.active_modal = None;
-                self.go_section(Section::Chat, cx);
+                self.portal_tab_markup = false;
+                self.go_section(Section::Portal, cx);
                 self.reload("Mensaje guardado e indexado en FTS5", Tone::Success, cx);
             }
             ModalKind::SetBcvRate => {
@@ -711,15 +817,8 @@ impl SchwarckApp {
     }
 
     pub fn inject_catalog_line(&mut self, doc_id: &str, name: &str, price: f64, cx: &mut Context<Self>) {
-        let _ = self.db.add_doc_line_item(
-            doc_id,
-            DocLineItem {
-                description: name.to_string(),
-                qty: 1.0,
-                price,
-            },
-        );
-        self.reload(format!("Añadido '{name}' (${price:.2}) desde Catálogo"), Tone::Success, cx);
+        let _ = self.db.add_doc_line_item(doc_id, DocLineItem { description: name.to_string(), qty: 1.0, price });
+        self.reload(format!("Añadido '{name}' (${price:.2})"), Tone::Success, cx);
     }
 
     pub fn move_lead_stage(&mut self, lead_id: &str, stage: &str, cx: &mut Context<Self>) {
@@ -750,7 +849,7 @@ impl SchwarckApp {
         match self.db.bill_unbilled_hours(project_id) {
             Ok(Some(doc_id)) => {
                 self.go_section(Section::Facturas, cx);
-                self.reload(format!("billWork: borrador {doc_id} creado en Facturas"), Tone::Success, cx);
+                self.reload(format!("billWork: borrador {doc_id} creado"), Tone::Success, cx);
             }
             _ => self.push_toast("Sin horas facturables pendientes", Tone::Warning, cx),
         }
@@ -763,7 +862,6 @@ impl SchwarckApp {
         } else {
             self.timer_started_at = Some(Instant::now());
             self.push_toast("Cronómetro en marcha", Tone::Accent, cx);
-            // Ticker vivo de 1 segundo mientras el cronómetro siga corriendo
             cx.spawn(async move |weak, cx| loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = weak
@@ -843,11 +941,7 @@ impl SchwarckApp {
         if let Ok(path) = export_statement_pdf_to_dir(&pdf_dir, &st) {
             let p_str = path.display().to_string();
             let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p_str]).spawn();
-            self.push_toast(
-                format!("Estado de cuenta PDF abierto ({})", st.customer.name),
-                Tone::Success,
-                cx,
-            );
+            self.push_toast(format!("Estado PDF abierto ({})", st.customer.name), Tone::Success, cx);
         }
     }
 
@@ -859,26 +953,12 @@ impl SchwarckApp {
         let _ = self.db.log_payment_reminder(&st, "whatsapp", &msg);
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
         let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
-        self.reload(
-            format!("WhatsApp abierto (${:.2} / Bs. {:.2})", st.total_due_usd, st.total_due_ves),
-            Tone::Success,
-            cx,
-        );
+        self.reload(format!("WhatsApp listo (${:.2} / Bs. {:.2})", st.total_due_usd, st.total_due_ves), Tone::Success, cx);
     }
 
     pub fn delete_row(&mut self, tbl: &str, id: &str, label: &str, cx: &mut Context<Self>) {
         let _ = self.db.delete_crm_local(tbl, id);
         self.reload(label, Tone::Default, cx);
-    }
-
-    pub fn dismiss_notification(&mut self, id: &str, cx: &mut Context<Self>) {
-        let _ = self.db.dismiss_notification(id);
-        self.reload("Aviso descartado", Tone::Default, cx);
-    }
-
-    pub fn restore_notifications(&mut self, cx: &mut Context<Self>) {
-        let _ = self.db.clear_dismissed_notifications();
-        self.reload("Avisos restaurados", Tone::Accent, cx);
     }
 
     pub fn toggle_dnd_schedule(&mut self, cx: &mut Context<Self>) {
@@ -909,7 +989,7 @@ impl SchwarckApp {
         let mut p = self.dnd_prefs.clone();
         p.paused_until = Some(pause_until_hours(1));
         let _ = self.db.save_dnd_prefs(&p);
-        self.reload("Avisos pausados por 1 hora", Tone::Warning, cx);
+        self.reload("Modo No molestar activado por 1 hora", Tone::Warning, cx);
     }
 
     pub fn resume_dnd(&mut self, cx: &mut Context<Self>) {
@@ -918,18 +998,6 @@ impl SchwarckApp {
         p.paused_until = None;
         let _ = self.db.save_dnd_prefs(&p);
         self.reload("Avisos reanudados", Tone::Success, cx);
-    }
-
-    pub fn jump_to_section(&mut self, section: &str, cx: &mut Context<Self>) {
-        let target = match section {
-            "Documentos" => Section::Facturas,
-            "Leads" => Section::Leads,
-            "Proyectos" => Section::Proyectos,
-            "Marketing" => Section::Marketing,
-            "Clientes" => Section::Clientes,
-            _ => Section::Resumen,
-        };
-        self.go_section(target, cx);
     }
 
     pub fn convert_chat_to_task(&mut self, msg_id: &str, cx: &mut Context<Self>) {
@@ -959,7 +1027,7 @@ impl SchwarckApp {
         }
     }
 
-    pub fn export_backup_json(&mut self, cx: &mut Context<Self>) {
+    pub fn export_backup(&mut self, cx: &mut Context<Self>) {
         let dir = default_db_path()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("backups")))
@@ -969,22 +1037,14 @@ impl SchwarckApp {
         if let Ok(json) = self.db.export_json_backup()
             && std::fs::write(&path, json).is_ok()
         {
-            self.push_toast("Backup JSON exportado correctamente", Tone::Success, cx);
+            self.push_toast("Respaldo JSON exportado", Tone::Success, cx);
         }
     }
 
-    pub fn open_data_dir(&mut self, cx: &mut Context<Self>) {
-        if let Ok(p) = default_db_path()
-            && let Some(dir) = p.parent()
-        {
-            let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
-        }
-        cx.notify();
-    }
-
-    pub fn wipe_local_database(&mut self, cx: &mut Context<Self>) {
-        let _ = self.db.wipe_all();
-        self.reload("SQLite local reiniciada a 0 filas", Tone::Warning, cx);
+    pub fn logout(&mut self, cx: &mut Context<Self>) {
+        let _ = self.db.clear_auth_session();
+        self.active_popover = None;
+        self.reload("Sesión Supabase cerrada", Tone::Default, cx);
     }
 
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
@@ -1040,9 +1100,324 @@ impl SchwarckApp {
             }
             return;
         }
-        if key == "escape" && self.active_modal.is_some() {
-            self.close_modal(cx);
+        if key == "escape" {
+            if self.active_modal.is_some() {
+                self.close_modal(cx);
+            } else if self.active_popover.is_some() {
+                self.active_popover = None;
+                cx.notify();
+            }
         }
+    }
+
+    fn render_section_body(&self, sec: Section, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match sec {
+            Section::Resumen => views::render_home(self, p, cx).into_any_element(),
+            Section::Leads => views::render_leads(self, p, cx).into_any_element(),
+            Section::Clientes => views::render_customers(self, p, cx).into_any_element(),
+            Section::Propuestas => views::render_documents(
+                self,
+                "proposal",
+                "Propuestas",
+                "Nueva propuesta",
+                IconName::PaperPlane,
+                p,
+                cx,
+            )
+            .into_any_element(),
+            Section::Cotizaciones => views::render_documents(
+                self,
+                "quote",
+                "Cotizaciones",
+                "Nueva cotización",
+                IconName::FileText,
+                p,
+                cx,
+            )
+            .into_any_element(),
+            Section::Facturas => views::render_documents(
+                self,
+                "invoice",
+                "Facturas",
+                "Nueva factura",
+                IconName::Receipt,
+                p,
+                cx,
+            )
+            .into_any_element(),
+            Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
+            Section::Proyectos => views::render_projects(self, p, cx).into_any_element(),
+            Section::Tareas => views::render_tasks(self, p, cx).into_any_element(),
+            Section::Horas => views::render_hours(self, p, cx).into_any_element(),
+            Section::Paginas => views::render_pages(self, p, cx).into_any_element(),
+            Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
+            Section::Gastos => views::render_gastos(self, p, cx).into_any_element(),
+            Section::Marketing => views::render_marketing(self, p, cx).into_any_element(),
+            Section::Portal => views::render_portal(self, p, cx).into_any_element(),
+            Section::MiNegocio => views::render_settings(self, p, cx).into_any_element(),
+            Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
+            Section::Copia => views::render_backup(self, p, cx).into_any_element(),
+        }
+    }
+
+    fn render_island_popover(
+        &self,
+        pop: IslandPopover,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let anim_id = ElementId::Name(format!("isl-pop-{}", self.popover_seq).into());
+        let (right_px, content) = match pop {
+            IslandPopover::Alerts => {
+                let mut col = div().w(px(340.0)).p(px(8.0)).flex().flex_col().gap(px(10.0)).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Centro de alertas"))
+                                .child(div().text_xs().text_color(p.muted).child(if self.dnd_status.active {
+                                    self.dnd_status.summary.clone()
+                                } else if self.notifications.is_empty() {
+                                    "Todo al día en Negocio".into()
+                                } else {
+                                    format!("{} pendientes", self.notifications.len())
+                                })),
+                        )
+                        .child(
+                            hero_button(
+                                "pop-dnd-btn",
+                                if self.dnd_status.active { "Reanudar" } else { "Pausar 1 h" },
+                                BtnVariant::Secondary,
+                                p,
+                            )
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if this.dnd_status.active {
+                                    this.resume_dnd(cx);
+                                } else {
+                                    this.pause_dnd_1h(cx);
+                                }
+                            })),
+                        ),
+                );
+                if self.notifications.is_empty() {
+                    col = col.child(
+                        div()
+                            .py(px(18.0))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(icon(IconName::CircleCheck, 22.0, p.success))
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Sin alertas urgentes"))
+                            .child(div().text_xs().text_color(p.muted).child("Facturas, leads y tareas están al día.")),
+                    );
+                } else {
+                    for n in self.notifications.iter().take(6) {
+                        col = col.child(
+                            div()
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .rounded(px(12.0))
+                                .bg(p.surface_secondary)
+                                .flex()
+                                .flex_col()
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(n.title.clone()))
+                                .child(div().text_xs().text_color(p.muted).child(n.body.clone())),
+                        );
+                    }
+                }
+                col = col.child(separator_h(p)).child(
+                    dropdown_item(
+                        "pop-open-dnd",
+                        Some(IconName::Sliders),
+                        "Configurar Modo Turno (F3)",
+                        None,
+                        None,
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                );
+                (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
+            }
+            IslandPopover::Create => {
+                let groups: [(&str, &[(&str, IconName, ModalKind)]); 4] = [
+                    (
+                        "Ventas",
+                        &[
+                            ("Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
+                            ("Nueva cotización", IconName::FileText, ModalKind::NewDoc("quote")),
+                            ("Nueva propuesta", IconName::PaperPlane, ModalKind::NewDoc("proposal")),
+                            ("Nuevo lead", IconName::Funnel, ModalKind::NewLead),
+                            ("Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
+                            ("Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
+                        ],
+                    ),
+                    (
+                        "Trabajo",
+                        &[
+                            ("Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
+                            ("Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
+                            ("Nueva página", IconName::SquareArticle, ModalKind::NewPage),
+                        ],
+                    ),
+                    ("Dinero", &[("Nuevo gasto", IconName::Wallet, ModalKind::NewExpense)]),
+                    ("Crecer", &[("Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign)]),
+                ];
+                let mut col = div().w(px(236.0)).flex().flex_col().gap(px(2.0));
+                for (gi, (zone, items)) in groups.into_iter().enumerate() {
+                    if gi > 0 {
+                        col = col.child(div().my(px(3.0)).child(separator_h(p)));
+                    }
+                    col = col.child(dropdown_section_header(zone, p));
+                    for (ii, (lbl, ico, modal)) in items.iter().enumerate() {
+                        let m = *modal;
+                        col = col.child(
+                            dropdown_item(
+                                ElementId::Name(format!("cr-drop-{gi}-{ii}").into()),
+                                Some(*ico),
+                                *lbl,
+                                None,
+                                None,
+                                false,
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(m, w, cx))),
+                        );
+                    }
+                }
+                (70.0, popover_surface(anim_id, 248.0, col.into_any_element(), p).into_any_element())
+            }
+            IslandPopover::Account => {
+                let theme_grp = toggle_button_group(
+                    vec![
+                        toggle_group_item("acc-th-l", Some(IconName::Sun), None, !self.theme.is_dark(), p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.set_theme(AppTheme::Light, w, cx)))
+                            .into_any_element(),
+                        toggle_group_item("acc-th-d", Some(IconName::Moon), None, self.theme.is_dark(), p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.set_theme(AppTheme::Dark, w, cx)))
+                            .into_any_element(),
+                    ],
+                    p,
+                );
+                let mut col = div()
+                    .w(px(252.0))
+                    .p(px(6.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Tema"))
+                            .child(theme_grp),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(8.0))
+                            .rounded(px(14.0))
+                            .bg(p.surface_secondary)
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(IconName::Display, 16.0, p.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Schwarck Desktop"))
+                                    .child(div().text_xs().text_color(p.muted).child(
+                                        self.session_email
+                                            .clone()
+                                            .unwrap_or_else(|| "Modo local SQLite WAL".into()),
+                                    )),
+                            ),
+                    )
+                    .child(separator_h(p))
+                    .child(
+                        dropdown_item(
+                            "acc-open-settings",
+                            Some(IconName::Gear),
+                            "Mi negocio y ajustes",
+                            None,
+                            None,
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                    )
+                    .child(
+                        dropdown_item(
+                            "acc-open-catalog",
+                            Some(IconName::Palette),
+                            "Catálogo de componentes",
+                            Some("HeroUI v3 · Desarrollador".into()),
+                            None,
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.active_popover = None;
+                            this.show_ui_catalog = true;
+                            cx.notify();
+                        })),
+                    );
+
+                if self.session_email.is_some() {
+                    col = col.child(
+                        dropdown_item(
+                            "acc-logout",
+                            Some(IconName::ArrowRightFromSquare),
+                            "Cerrar sesión",
+                            None,
+                            None,
+                            true,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.logout(cx))),
+                    );
+                } else {
+                    col = col.child(
+                        dropdown_item(
+                            "acc-login",
+                            Some(IconName::CloudCheck),
+                            "Conectar Supabase",
+                            None,
+                            None,
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::Login, w, cx))),
+                    );
+                }
+                (28.0, popover_surface(anim_id, 264.0, col.into_any_element(), p).into_any_element())
+            }
+        };
+
+        div()
+            .id("popover-dismiss-layer")
+            .absolute()
+            .inset_0()
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                this.active_popover = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(66.0))
+                    .right(px(right_px))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(content),
+            )
     }
 
     fn render_modal(&self, kind: ModalKind, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1059,7 +1434,7 @@ impl SchwarckApp {
             let card = div()
                 .w(px(540.0))
                 .rounded(px(28.0))
-                .bg(p.surface)
+                .bg(p.overlay)
                 .border_1()
                 .border_color(p.border)
                 .p(px(20.0))
@@ -1072,7 +1447,14 @@ impl SchwarckApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Buscar en Negocio"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(icon(IconName::Magnifier, 16.0, p.muted))
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Buscar en Negocio")),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -1088,9 +1470,10 @@ impl SchwarckApp {
                         .flex()
                         .flex_wrap()
                         .gap(px(6.0))
-                        .children(all_sections.into_iter().take(16).map(|sec| {
-                            hero_button(
+                        .children(all_sections.into_iter().take(18).map(|sec| {
+                            hero_button_icon(
                                 ElementId::Name(format!("pal-{}", sec.label()).into()),
+                                sec.icon(),
                                 format!("{} · {}", sec.area().label(), sec.label()),
                                 BtnVariant::Tertiary,
                                 p,
@@ -1119,7 +1502,7 @@ impl SchwarckApp {
             ),
             ModalKind::NewCustomer => (
                 "Nuevo cliente",
-                "Se guarda al instante en SQLite WAL + Supabase.",
+                "Se guarda al instante en SQLite WAL + outbox.",
                 vec![
                     ("Nombre completo *", &self.in_1),
                     ("Empresa", &self.in_2),
@@ -1129,7 +1512,7 @@ impl SchwarckApp {
             ),
             ModalKind::NewLead => (
                 "Nuevo lead",
-                "Entra al embudo Kanban en Ventas › Leads.",
+                "Entra al embudo comercial en Ventas › Leads.",
                 vec![
                     ("Nombre *", &self.in_1),
                     ("Empresa", &self.in_2),
@@ -1139,7 +1522,7 @@ impl SchwarckApp {
             ),
             ModalKind::NewCatalogItem => (
                 "Nuevo servicio del Catálogo",
-                "Disponible en 1 clic al armar facturas y cotizaciones.",
+                "Reutilizable en 1 clic en facturas y cotizaciones.",
                 vec![
                     ("Nombre del servicio *", &self.in_1),
                     ("Descripción breve", &self.in_2),
@@ -1149,16 +1532,16 @@ impl SchwarckApp {
             ),
             ModalKind::NewPayTemplate => (
                 "Nueva forma de cobro",
-                "Zelle, Pago Móvil, Binance USDT o transferencia.",
+                "Zelle, Pago Móvil, Binance Pay o transferencia.",
                 vec![
-                    ("Nombre (ej. Zelle Estudio) *", &self.in_1),
+                    ("Nombre *", &self.in_1),
                     ("Método", &self.in_2),
                     ("Datos / cuenta / titular", &self.in_3),
                 ],
             ),
             ModalKind::NewProject => (
                 "Nuevo proyecto",
-                "Configura presupuesto y tarifa por hora para billWork.",
+                "Presupuesto y tarifa por hora para billWork.",
                 vec![
                     ("Nombre del proyecto *", &self.in_1),
                     ("Presupuesto (USD)", &self.in_2),
@@ -1181,7 +1564,7 @@ impl SchwarckApp {
                     "proposal" => "Nueva propuesta",
                     _ => "Nueva factura",
                 },
-                "Nace como borrador y puedes añadir más líneas en el editor.",
+                "Nace como borrador y puedes inyectar servicios del Catálogo.",
                 vec![
                     ("Concepto principal *", &self.in_1),
                     ("Monto (USD)", &self.in_2),
@@ -1191,7 +1574,7 @@ impl SchwarckApp {
             ),
             ModalKind::AddDocLine => (
                 "Añadir línea al documento",
-                "Se recalcula Subtotal, IVA, Total y Saldo al instante.",
+                "Recalcula Subtotal, IVA, Total y Saldo al instante.",
                 vec![
                     ("Descripción *", &self.in_1),
                     ("Cantidad", &self.in_2),
@@ -1200,7 +1583,7 @@ impl SchwarckApp {
             ),
             ModalKind::NewExpense => (
                 "Nuevo gasto",
-                "Registra una salida operativa en USD.",
+                "Se reflejará en la tendencia mensual y gráfico circular.",
                 vec![
                     ("Concepto *", &self.in_1),
                     ("Categoría", &self.in_2),
@@ -1219,7 +1602,7 @@ impl SchwarckApp {
             ),
             ModalKind::NewPage => (
                 "Nueva página",
-                "SOP, guía o nota operativa.",
+                "Brief, SOP o nota del estudio.",
                 vec![("Título *", &self.in_1), ("Resumen / contenido", &self.in_2)],
             ),
             ModalKind::NewChat => (
@@ -1228,8 +1611,8 @@ impl SchwarckApp {
                 vec![("Autor", &self.in_1), ("Mensaje *", &self.in_2)],
             ),
             ModalKind::SetBcvRate => (
-                "Tasa BCV de referencia (F4)",
-                "Usada en Estados de Cuenta PDF y recordatorios WhatsApp USD/VES.",
+                "Tasa BCV de referencia",
+                "Conversión USD/VES para Estados PDF y WhatsApp.",
                 vec![("Bolívares por 1 USD (ej. 52.40)", &self.in_1)],
             ),
             ModalKind::CommandPalette => unreachable!(),
@@ -1238,7 +1621,7 @@ impl SchwarckApp {
         let card = div()
             .w(px(470.0))
             .rounded(px(28.0))
-            .bg(p.surface)
+            .bg(p.overlay)
             .border_1()
             .border_color(p.border)
             .p(px(24.0))
@@ -1280,8 +1663,9 @@ impl SchwarckApp {
                             .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))),
                     )
                     .child(
-                        hero_button(
+                        hero_button_icon(
                             "m-submit",
+                            IconName::FloppyDisk,
                             if kind == ModalKind::Login { "Entrar y sincronizar" } else { "Guardar" },
                             BtnVariant::Primary,
                             p,
@@ -1307,41 +1691,149 @@ impl Render for SchwarckApp {
         let p = self.theme.palette();
         let active_sec = self.active_section;
         let active_area = active_sec.area();
+        let active_area_idx = Area::ALL.iter().position(|a| *a == active_area).unwrap_or(0);
+        let area_sections = active_area.sections();
+        let active_sec_idx = area_sections.iter().position(|s| *s == active_sec).unwrap_or(0);
         let (create_label, create_kind) = active_sec.primary_create();
         let alerts_count = self.notifications.len();
         let timer_running = self.timer_started_at.is_some();
 
-        let body = match active_sec {
-            Section::Resumen => views::render_inicio(self, p, cx).into_any_element(),
-            Section::Alertas => views::render_alertas(self, p, cx).into_any_element(),
-            Section::Leads => views::render_leads(self, p, cx).into_any_element(),
-            Section::Clientes => views::render_clientes(self, p, cx).into_any_element(),
-            Section::Propuestas => {
-                views::render_documentos(self, "proposal", "Propuestas", p, cx).into_any_element()
-            }
-            Section::Cotizaciones => {
-                views::render_documentos(self, "quote", "Cotizaciones", p, cx).into_any_element()
-            }
-            Section::Facturas => {
-                views::render_documentos(self, "invoice", "Facturas", p, cx).into_any_element()
-            }
-            Section::Catalogo => views::render_catalogo(self, p, cx).into_any_element(),
-            Section::Proyectos => views::render_proyectos(self, p, cx).into_any_element(),
-            Section::Tareas => views::render_tareas(self, p, cx).into_any_element(),
-            Section::Horas => views::render_horas(self, p, cx).into_any_element(),
-            Section::Paginas => views::render_paginas(self, p, cx).into_any_element(),
-            Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
-            Section::Gastos => views::render_gastos(self, p, cx).into_any_element(),
-            Section::Marketing => views::render_marketing(self, p, cx).into_any_element(),
-            Section::Chat => views::render_chat(self, p, cx).into_any_element(),
-            Section::Revision => views::render_revision(self, p, cx).into_any_element(),
-            Section::MiNegocio => views::render_negocio_ajustes(self, p, cx).into_any_element(),
-            Section::FormasCobro => views::render_formas_cobro(self, p, cx).into_any_element(),
-            Section::CatalogoUi => catalog_view::render_ui_catalog(self, p, cx).into_any_element(),
+        // Isla superior: 6 zonas deslizantes (`Segment` con iconos `@gravity-ui/icons`)
+        let zone_tabs = sliding_tabs(
+            &self.tabs_reg,
+            "island-zones",
+            active_area_idx,
+            TabsVariant::Track,
+            Area::ALL
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(i, area)| {
+                    tab_item(
+                        ElementId::Name(format!("zone-{}", area.label()).into()),
+                        Some(area.icon()),
+                        area.label(),
+                        i == active_area_idx,
+                        TabsVariant::Track,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.go_area(area, cx)))
+                    .into_any_element()
+                })
+                .collect(),
+            p,
+        );
+
+        // Temporizador HeroUI `ButtonGroup` cuando está activo; icono limpio cuando está detenido
+        let timer_el: AnyElement = if timer_running {
+            button_group(
+                vec![
+                    div()
+                        .id("isl-tm-open")
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
+                        .child(animate_live_dot("isl-t-dot", div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.success)))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(self.timer_clock_text()))
+                        .into_any_element(),
+                    button_group_separator(false, p).into_any_element(),
+                    group_segment_button("isl-tm-stop", Some(IconName::Square), None, BtnVariant::Tertiary, BtnSize::Sm, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx)))
+                        .into_any_element(),
+                ],
+                BtnVariant::Tertiary,
+                p,
+            )
+            .into_any_element()
+        } else {
+            icon_pill("isl-tm-start", IconName::Clock, None, false, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx)))
+                .into_any_element()
         };
 
-        let area_sections = active_area.sections();
-        let screen_anim_id = ElementId::Name(format!("scr-anim-{}", self.nav_seq).into());
+        // Botón multifunción «Crear» (`SplitButton`: acción principal + flecha `Dropdown`)
+        let create_split = split_button_shell(
+            group_segment_button(
+                "isl-create-main",
+                Some(IconName::Plus),
+                Some(create_label.into()),
+                BtnVariant::Primary,
+                BtnSize::Sm,
+                p,
+            )
+            .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
+            .into_any_element(),
+            group_segment_button(
+                "isl-create-more",
+                Some(IconName::ChevronDown),
+                None,
+                BtnVariant::Primary,
+                BtnSize::Sm,
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
+            .into_any_element(),
+            true,
+            BtnVariant::Primary,
+            p,
+        );
+
+        // Estado Sync (`CloudCheck` o `spinner_icon` GPU girando)
+        let sync_btn = div()
+            .id("isl-sync")
+            .w(px(32.0))
+            .h(px(32.0))
+            .rounded_full()
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |s| s.bg(p.surface_tertiary))
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                if this.session_email.is_some() {
+                    this.trigger_sync(cx);
+                } else {
+                    this.open_modal(ModalKind::Login, w, cx);
+                }
+            }))
+            .child(if self.syncing {
+                spinner_icon(15.0, p.accent).into_any_element()
+            } else {
+                icon(IconName::CloudCheck, 16.0, if self.session_email.is_some() { p.success } else { p.muted })
+                    .into_any_element()
+            });
+
+        // Contenido principal + Cross-Fade (Fade-Out saliente + Fade-In entrante)
+        let incoming_body = if self.show_ui_catalog {
+            catalog_view::render_ui_catalog(self, p, cx).into_any_element()
+        } else {
+            self.render_section_body(active_sec, p, cx)
+        };
+
+        let in_anim_id = ElementId::Name(format!("scr-in-{}-{}", self.nav_seq, self.show_ui_catalog).into());
+        let mut stage = div()
+            .relative()
+            .w_full()
+            .child(animate_screen_fade_in(in_anim_id, div().w_full().child(incoming_body)));
+
+        if let Some(prev) = self.prev_section
+            && !self.show_ui_catalog
+        {
+            let out_body = self.render_section_body(prev, p, cx);
+            let out_anim_id = ElementId::Name(format!("scr-out-{}", self.nav_seq).into());
+            stage = stage.child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .child(animate_screen_fade_out(out_anim_id, div().w_full().child(out_body))),
+            );
+        }
 
         let mut root = div()
             .key_context("SchwarckApp")
@@ -1353,7 +1845,7 @@ impl Render for SchwarckApp {
             .text_color(p.fg)
             .flex()
             .flex_col()
-            // ── Isla Flotante Superior (`/admin/negocio/`) ──
+            // ── Isla Flotante Superior (1:1 con `src/ui/negocio/App.jsx`) ──
             .child(
                 div()
                     .w_full()
@@ -1365,7 +1857,7 @@ impl Render for SchwarckApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(1380.0))
+                            .max_w(px(1440.0))
                             .rounded_full()
                             .bg(p.glass)
                             .border_1()
@@ -1378,11 +1870,11 @@ impl Render for SchwarckApp {
                             .child(
                                 div()
                                     .id("brand-logo")
-                                    .w(px(34.0))
-                                    .h(px(34.0))
+                                    .w(px(32.0))
+                                    .h(px(32.0))
                                     .rounded_full()
-                                    .bg(p.accent)
-                                    .text_color(p.accent_fg)
+                                    .bg(p.brand_gradient())
+                                    .text_color(gpui::rgb(0xffffff))
                                     .text_sm()
                                     .font_weight(FontWeight::EXTRA_BOLD)
                                     .cursor_pointer()
@@ -1394,116 +1886,42 @@ impl Render for SchwarckApp {
                                     }))
                                     .child("S"),
                             )
-                            .child(segment_tray(
-                                Area::ALL
-                                    .iter()
-                                    .copied()
-                                    .map(|area| {
-                                        let is_cur = area == active_area;
-                                        segment_pill(
-                                            ElementId::Name(format!("zone-{}", area.label()).into()),
-                                            area.label(),
-                                            is_cur,
-                                            p,
-                                        )
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            this.go_area(area, cx);
-                                        }))
-                                        .into_any_element()
-                                    })
-                                    .collect(),
-                                p,
-                            ))
+                            .child(zone_tabs)
                             .child(div().flex_1())
                             .child(
-                                icon_pill("isl-search", "🔍 Ctrl+K", false, p).on_click(cx.listener(
-                                    |this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx),
-                                )),
+                                icon_pill("isl-search", IconName::Magnifier, None, false, p)
+                                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
                             )
-                            .child(
+                            .child(badge_anchor(
                                 icon_pill(
                                     "isl-alerts",
-                                    if self.dnd_status.active {
-                                        format!("🔕 {alerts_count}")
-                                    } else if alerts_count > 0 {
-                                        format!("🔔 {alerts_count}")
-                                    } else {
-                                        "🔔".into()
-                                    },
-                                    self.dnd_status.active || alerts_count > 0,
+                                    if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell },
+                                    None,
+                                    self.active_popover == Some(IslandPopover::Alerts),
                                     p,
                                 )
-                                .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Alertas, cx))),
-                            )
-                            // Temporizador vivo con punto pulsante 120 FPS
-                            .child(
-                                div()
-                                    .id("isl-timer")
-                                    .h(px(34.0))
-                                    .px(px(11.0))
-                                    .rounded_full()
-                                    .bg(if timer_running {
-                                        p.tone_soft_bg(Tone::Success)
-                                    } else {
-                                        hsla(0.0, 0.0, 0.0, 0.0)
-                                    })
-                                    .text_color(if timer_running { p.success } else { p.fg })
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .hover(move |s| s.bg(p.surface_tertiary))
-                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx)))
-                                    .child(if timer_running {
-                                        animate_live_dot("isl-t-dot", div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.success)).into_any_element()
-                                    } else {
-                                        div().child("⏱").into_any_element()
-                                    })
-                                    .child(if timer_running {
-                                        self.timer_clock_text()
-                                    } else {
-                                        String::new()
-                                    }),
-                            )
+                                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
+                                .into_any_element(),
+                                (alerts_count > 0).then(|| alerts_count.to_string().into()),
+                                if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
+                                p,
+                            ))
+                            .child(timer_el)
+                            .child(sync_btn)
+                            .child(create_split)
                             .child(
                                 icon_pill(
-                                    "isl-sync",
-                                    if self.syncing {
-                                        "↻ ..."
-                                    } else if self.session_email.is_some() {
-                                        "☁ Sync"
-                                    } else {
-                                        "☁ Entrar"
-                                    },
-                                    false,
+                                    "isl-account",
+                                    IconName::Display,
+                                    None,
+                                    self.active_popover == Some(IslandPopover::Account),
                                     p,
                                 )
-                                .on_click(cx.listener(|this, _ev, w, cx| {
-                                    if this.session_email.is_some() {
-                                        this.trigger_sync(cx);
-                                    } else {
-                                        this.open_modal(ModalKind::Login, w, cx);
-                                    }
-                                })),
-                            )
-                            .child(
-                                hero_button("isl-create", create_label, BtnVariant::Primary, p)
-                                    .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx))),
-                            )
-                            .child(
-                                icon_pill(
-                                    "isl-theme",
-                                    if self.theme.is_dark() { "☀ Claro" } else { "☾ Oscuro" },
-                                    false,
-                                    p,
-                                )
-                                .on_click(cx.listener(|this, _ev, w, cx| this.toggle_theme(w, cx))),
+                                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
                             ),
                     ),
             )
-            // ── Contenido central scrolleable con AreaTabs + transición animada de pantalla ──
+            // ── Contenido scrolleable con AreaTabs deslizantes + Cross-Fade ──
             .child(
                 div()
                     .id("main-scroll")
@@ -1518,49 +1936,49 @@ impl Render for SchwarckApp {
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(1240.0))
+                            .max_w(px(1260.0))
                             .flex()
                             .flex_col()
                             .gap(px(18.0))
                             .pt(px(8.0))
-                            .child(if area_sections.len() > 1 {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(segment_tray(
-                                        area_sections
-                                            .iter()
-                                            .copied()
-                                            .map(|sec| {
-                                                let is_cur = sec == active_sec;
-                                                segment_pill(
-                                                    ElementId::Name(format!("tab-{}", sec.label()).into()),
-                                                    sec.label(),
-                                                    is_cur,
-                                                    p,
-                                                )
-                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                    this.go_section(sec, cx);
-                                                }))
-                                                .into_any_element()
-                                            })
-                                            .collect(),
-                                        p,
-                                    ))
-                                    .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            })
-                            .child(animate_screen_enter(screen_anim_id, div().w_full().child(body))),
+                            .children((!self.show_ui_catalog && area_sections.len() > 1).then(|| {
+                                sliding_tabs(
+                                    &self.tabs_reg,
+                                    "area-tabs",
+                                    active_sec_idx,
+                                    TabsVariant::Track,
+                                    area_sections
+                                        .iter()
+                                        .copied()
+                                        .enumerate()
+                                        .map(|(i, sec)| {
+                                            tab_item(
+                                                ElementId::Name(format!("tab-{}", sec.label()).into()),
+                                                Some(sec.icon()),
+                                                sec.label(),
+                                                i == active_sec_idx,
+                                                TabsVariant::Track,
+                                                p,
+                                            )
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
+                                            .into_any_element()
+                                        })
+                                        .collect(),
+                                    p,
+                                )
+                            }))
+                            .child(stage),
                     ),
             );
+
+        if let Some(pop) = self.active_popover {
+            root = root.child(self.render_island_popover(pop, p, cx));
+        }
 
         if let Some(modal) = self.active_modal {
             root = root.child(self.render_modal(modal, p, cx));
         }
 
-        // Toast flotante animado HeroUI (esquina inferior derecha; clic para descartar)
         if let Some((seq, ref msg, tone)) = self.toast {
             root = root.child(
                 div()
@@ -1591,7 +2009,7 @@ fn main() {
 
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
-        let bounds = Bounds::centered(None, size(px(1360.0), px(840.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1380.0), px(860.0)), cx);
         let _ = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
