@@ -123,6 +123,30 @@ pub fn animate_modal_enter(id: impl Into<ElementId>, el: Div) -> AnimationElemen
     )
 }
 
+/// Entrada HeroUI de `Drawer` lateral derecho (`220 ms`, `ease_out_fluid`): desliza desde la derecha.
+pub fn animate_drawer_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(220)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let offset = (1.0 - delta) * 44.0;
+            this.opacity(delta).mr(px(-offset))
+        },
+    )
+}
+
+/// Entrada HeroUI Pro de `ActionBar` flotante inferior (`220 ms`, `ease_out_fluid`, `.sw-action-bar`).
+pub fn animate_action_bar_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(220)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let offset = (1.0 - delta) * 14.0;
+            this.opacity(delta).mb(px(-offset))
+        },
+    )
+}
+
 /// Transición suave para notificaciones flotantes Toast (`220 ms`, `ease_out_fluid`).
 pub fn animate_toast_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
     el.with_animation(

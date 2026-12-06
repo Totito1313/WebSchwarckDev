@@ -1,12 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! `schwarck-desktop` — Paridad HeroUI v3 + `@gravity-ui/icons` de `/admin/negocio/` en Rust + GPUI (0 % Chromium).
-//! - Isla flotante superior con 6 zonas deslizantes (`Segment` 120 FPS), `AlertsPopover`, `TimerPill`,
-//!   `CreateButton` multifunción (`SplitButton` + `Dropdown.Popover`) y `Account` Popover (`ThemeSwitch` + Catálogo UI).
-//! - Transiciones suaves Cross-Fade (fade-out saliente + fade-in entrante) entre páginas y pestañas.
-//! - Cero emojis: 88 iconos SVG vectoriales `@gravity-ui/icons` y gráficos vectoriales GPU (Sparkline, Line/Area, Composed, Donut).
+//! `schwarck-desktop` — Paridad HeroUI v3 + Pro de `/admin/negocio/` en Rust + GPUI (0 % Chromium).
+//! - Isla flotante con 6 zonas deslizantes (`Segment` 120 FPS), `AlertsPopover`, `TimerPill`,
+//!   `CreateButton` multifunción (`SplitButton` + `Dropdown`) y `Account` Popover (`ThemeSwitch` + Catálogo UI).
+//! - Fase P1: Gráficos vectoriales interactivos (globos + foco en anillo), `DataGrid` Pro y `ActionBar` flotante.
+//! - Fase P2: Tablero `Inicio` personalizable (`Personalizar` + Galería de 10 widgets en SQLite) y `DocEditor` tipo hoja.
+//! - Fase P3: `Select`, `DatePicker`/`Calendar`, `Drawer` lateral derecho (fichas Clientes/Leads) y `AlertDialog` destructivo.
 
 mod catalog_view;
+mod doc_editor;
 mod views;
 
 use gpui::{
@@ -21,8 +23,9 @@ use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::{DocTax, parse_amount};
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
-    Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense, Lead,
-    Page, PayTemplate, Project, Task, TimeEntry, build_whatsapp_reminder, today_iso,
+    Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense,
+    HomeWidgetSlot, Lead, Page, PayTemplate, Project, Task, TimeEntry, build_whatsapp_reminder,
+    default_home_layout, today_iso,
 };
 use schwarck_core::notifications::{
     DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
@@ -31,13 +34,16 @@ use schwarck_core::notifications::{
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
-    AppTheme, BtnSize, BtnVariant, IconName, Palette, TabsRegistry, TabsVariant, Tone,
-    animate_live_dot, animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out,
-    badge_anchor, button_group, button_group_separator, close_button, dropdown_item,
-    dropdown_section_header, group_segment_button, hero_button, hero_button_icon, icon, icon_pill,
-    kbd, popover_surface, separator_h, sliding_tabs, spinner_icon, split_button_shell, tab_item,
-    toast_banner, toggle_button_group, toggle_group_item,
+    AppTheme, BtnSize, BtnVariant, IconName, Palette, SortDir, TabsRegistry, TabsVariant, Tone,
+    alert_dialog_shell, animate_live_dot, animate_modal_enter, animate_screen_fade_in,
+    animate_screen_fade_out, badge_anchor, button_group, button_group_separator, close_button,
+    drawer_right_shell, dropdown_item, dropdown_section_header, floating_action_bar,
+    group_segment_button, hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_pill,
+    kbd, person_avatar, popover_surface, separator_h, sliding_tabs, soft_chip, spinner_icon,
+    split_button_shell, status_chip, tab_item, toast_banner, toggle_button_group,
+    toggle_group_item,
 };
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +88,6 @@ impl Area {
         }
     }
 
-    /// Organización exacta de `src/ui/negocio/nav.js` (sin Catálogo UI en las pestañas principales).
     fn sections(self) -> &'static [Section] {
         match self {
             Area::Inicio => &[Section::Resumen],
@@ -211,6 +216,15 @@ impl Section {
             _ => ("Nueva factura", ModalKind::NewDoc("invoice")),
         }
     }
+
+    fn bulk_table(self) -> Option<&'static str> {
+        match self {
+            Section::Clientes => Some("crm_customers"),
+            Section::Propuestas | Section::Cotizaciones | Section::Facturas => Some("crm_docs"),
+            Section::Gastos => Some("crm_expenses"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +232,22 @@ pub enum IslandPopover {
     Alerts,
     Create,
     Account,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawerTarget {
+    Customer(String),
+    Lead(String),
+    CatalogDemo,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConfirmDelete {
+    pub table: &'static str,
+    pub ids: Vec<String>,
+    pub heading: String,
+    pub message: String,
+    pub close_editor: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +267,7 @@ pub enum ModalKind {
     NewChat,
     SetBcvRate,
     CommandPalette,
+    WidgetGallery,
 }
 
 pub struct SchwarckApp {
@@ -255,20 +286,38 @@ pub struct SchwarckApp {
     pub active_section: Section,
     pub prev_section: Option<Section>,
     pub show_ui_catalog: bool,
+    // Fase P2: tablero personalizable Inicio + DocEditor
     pub home_period: &'static str,
+    pub home_layout: Vec<HomeWidgetSlot>,
+    pub home_editing: bool,
     pub home_chart_table: bool,
+    pub home_chart_focus: Option<usize>,
+    pub home_donut_focus: Option<usize>,
+    pub gastos_chart_focus: Option<usize>,
+    pub gastos_donut_focus: Option<usize>,
+    pub editing_doc_id: Option<String>,
+    pub doc_editor_panel_tab: usize,
+    pub doc_editor_menu_open: bool,
+    // Fase P1: DataGrid + ActionBar
+    pub grid_sort_col: &'static str,
+    pub grid_sort_dir: SortDir,
+    pub selected_ids: BTreeSet<String>,
+    pub action_bar_seq: u64,
+    // Fase P3: Drawer + AlertDialog
+    pub active_drawer: Option<DrawerTarget>,
+    pub drawer_seq: u64,
+    pub confirm_delete: Option<ConfirmDelete>,
+    pub alert_seq: u64,
+    // Subvistas
     pub leads_kanban: bool,
     pub tasks_kanban: bool,
     pub cobros_history: bool,
     pub portal_tab_markup: bool,
-    pub selected_customer_id: Option<String>,
-    pub editing_doc_id: Option<String>,
     pub active_popover: Option<IslandPopover>,
     pub popover_seq: u64,
     pub timer_started_at: Option<Instant>,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
-    // Registro de pestañas deslizantes 120 FPS y secuencias de animación GPU
     pub tabs_reg: TabsRegistry,
     pub nav_seq: u64,
     pub switch_seq: u64,
@@ -279,6 +328,12 @@ pub struct SchwarckApp {
     pub catalog_tab: usize,
     pub catalog_toggle: bool,
     pub catalog_dropdown_open: bool,
+    pub catalog_select_open: bool,
+    pub catalog_currency: &'static str,
+    pub catalog_date_open: bool,
+    pub catalog_cal_year: i32,
+    pub catalog_cal_month: u32,
+    pub catalog_cal_day: u32,
     pub catalog_switch_a: bool,
     pub catalog_switch_b: bool,
     pub catalog_check: bool,
@@ -286,6 +341,9 @@ pub struct SchwarckApp {
     pub catalog_stepper: f64,
     pub catalog_color_idx: usize,
     pub catalog_chart_table: bool,
+    pub catalog_chart_focus: Option<usize>,
+    pub catalog_donut_focus: Option<usize>,
+    pub catalog_grid_selected: BTreeSet<String>,
     pub catalog_accordion: Option<usize>,
     pub catalog_page: usize,
     in_1: Entity<InputState>,
@@ -315,15 +373,12 @@ impl SchwarckApp {
             _ => AppTheme::Light,
         };
         ComponentTheme::change(
-            if theme.is_dark() {
-                ComponentThemeMode::Dark
-            } else {
-                ComponentThemeMode::Light
-            },
+            if theme.is_dark() { ComponentThemeMode::Dark } else { ComponentThemeMode::Light },
             Some(window),
             cx,
         );
 
+        let home_layout = db.load_home_layout();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
@@ -333,11 +388,7 @@ impl SchwarckApp {
         let chat_messages = db.list_chat_messages().unwrap_or_default();
         let annotations = db.list_annotations().unwrap_or_default();
         let bcv_rate = db.load_bcv_rate().unwrap_or(52.40);
-        let session_email = db
-            .load_auth_session()
-            .ok()
-            .flatten()
-            .and_then(|s| s.user_email);
+        let session_email = db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
 
         let in_1 = cx.new(|cx| InputState::new(window, cx));
         let in_2 = cx.new(|cx| InputState::new(window, cx));
@@ -362,13 +413,28 @@ impl SchwarckApp {
             prev_section: None,
             show_ui_catalog: false,
             home_period: "year",
+            home_layout,
+            home_editing: false,
             home_chart_table: false,
+            home_chart_focus: None,
+            home_donut_focus: None,
+            gastos_chart_focus: None,
+            gastos_donut_focus: None,
+            editing_doc_id: None,
+            doc_editor_panel_tab: 0,
+            doc_editor_menu_open: false,
+            grid_sort_col: "date",
+            grid_sort_dir: SortDir::Desc,
+            selected_ids: BTreeSet::new(),
+            action_bar_seq: 0,
+            active_drawer: None,
+            drawer_seq: 0,
+            confirm_delete: None,
+            alert_seq: 0,
             leads_kanban: true,
             tasks_kanban: true,
             cobros_history: false,
             portal_tab_markup: false,
-            selected_customer_id: None,
-            editing_doc_id: None,
             active_popover: None,
             popover_seq: 0,
             timer_started_at: None,
@@ -383,6 +449,12 @@ impl SchwarckApp {
             catalog_tab: 0,
             catalog_toggle: false,
             catalog_dropdown_open: false,
+            catalog_select_open: false,
+            catalog_currency: "USD",
+            catalog_date_open: false,
+            catalog_cal_year: 2026,
+            catalog_cal_month: 12,
+            catalog_cal_day: 11,
             catalog_switch_a: true,
             catalog_switch_b: false,
             catalog_check: true,
@@ -390,6 +462,9 @@ impl SchwarckApp {
             catalog_stepper: 125.0,
             catalog_color_idx: 0,
             catalog_chart_table: false,
+            catalog_chart_focus: Some(5),
+            catalog_donut_focus: None,
+            catalog_grid_selected: BTreeSet::new(),
             catalog_accordion: Some(0),
             catalog_page: 2,
             in_1,
@@ -437,29 +512,23 @@ impl SchwarckApp {
         self.chat_messages = self.db.list_chat_messages().unwrap_or_default();
         self.annotations = self.db.list_annotations().unwrap_or_default();
         self.bcv_rate = self.db.load_bcv_rate().unwrap_or(52.40);
-        self.session_email = self
-            .db
-            .load_auth_session()
-            .ok()
-            .flatten()
-            .and_then(|s| s.user_email);
+        self.session_email = self.db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
         self.push_toast(msg, tone, cx);
     }
 
-    /// Navegación con Cross-Fade rápido y suave (fade-out saliente 110ms + fade-in entrante 170ms).
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.active_popover = None;
         self.active_modal = None;
+        self.active_drawer = None;
+        self.editing_doc_id = None;
+        self.doc_editor_menu_open = false;
+        self.selected_ids.clear();
         let leaving_catalog = self.show_ui_catalog;
         self.show_ui_catalog = false;
 
         if self.active_section != section || leaving_catalog {
             let old = self.active_section;
-            self.prev_section = if self.active_section != section {
-                Some(old)
-            } else {
-                None
-            };
+            self.prev_section = if self.active_section != section { Some(old) } else { None };
             self.active_section = section;
             self.nav_seq += 1;
             let seq = self.nav_seq;
@@ -481,7 +550,7 @@ impl SchwarckApp {
 
     pub fn go_area(&mut self, area: Area, cx: &mut Context<Self>) {
         if let Some(&first) = area.sections().first() {
-            if self.active_section.area() != area || self.show_ui_catalog {
+            if self.active_section.area() != area || self.show_ui_catalog || self.editing_doc_id.is_some() {
                 self.go_section(first, cx);
             } else {
                 self.active_popover = None;
@@ -489,6 +558,178 @@ impl SchwarckApp {
             }
         }
     }
+
+    /* ── Fase P1: DataGrid Sort & Selection + ActionBar ──────────────────── */
+
+    pub fn toggle_sort(&mut self, col: &'static str, cx: &mut Context<Self>) {
+        if self.grid_sort_col == col {
+            self.grid_sort_dir = self.grid_sort_dir.flip();
+        } else {
+            self.grid_sort_col = col;
+            self.grid_sort_dir = SortDir::Asc;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_select_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        let was_empty = self.selected_ids.is_empty();
+        if !self.selected_ids.remove(id) {
+            self.selected_ids.insert(id.to_string());
+        }
+        if was_empty && !self.selected_ids.is_empty() {
+            self.action_bar_seq += 1;
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_select_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let all_selected = !ids.is_empty() && ids.iter().all(|id| self.selected_ids.contains(id));
+        if all_selected {
+            self.selected_ids.clear();
+        } else {
+            let was_empty = self.selected_ids.is_empty();
+            for id in ids {
+                self.selected_ids.insert(id.clone());
+            }
+            if was_empty && !self.selected_ids.is_empty() {
+                self.action_bar_seq += 1;
+            }
+        }
+        cx.notify();
+    }
+
+    /* ── Fase P2: Inicio Personalizable & DocEditor ──────────────────────── */
+
+    pub fn move_home_widget(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from < self.home_layout.len() && to < self.home_layout.len() {
+            let w = self.home_layout.remove(from);
+            self.home_layout.insert(to, w);
+            let _ = self.db.save_home_layout(&self.home_layout);
+            cx.notify();
+        }
+    }
+
+    pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
+        if let Some(w) = self.home_layout.iter_mut().find(|w| w.id == id) {
+            w.size = size.to_string();
+            let _ = self.db.save_home_layout(&self.home_layout);
+            cx.notify();
+        }
+    }
+
+    pub fn remove_home_widget(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.home_layout.retain(|w| w.id != id);
+        let _ = self.db.save_home_layout(&self.home_layout);
+        self.push_toast("Widget quitado de Inicio", Tone::Default, cx);
+    }
+
+    pub fn add_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
+        if !self.home_layout.iter().any(|w| w.id == id) {
+            self.home_layout.push(HomeWidgetSlot { id: id.into(), size: size.into() });
+            let _ = self.db.save_home_layout(&self.home_layout);
+            self.active_modal = None;
+            self.push_toast("Widget añadido a Inicio", Tone::Success, cx);
+        }
+    }
+
+    pub fn reset_home_layout(&mut self, cx: &mut Context<Self>) {
+        self.home_layout = default_home_layout();
+        let _ = self.db.save_home_layout(&self.home_layout);
+        self.push_toast("Tablero Inicio restablecido", Tone::Accent, cx);
+    }
+
+    pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        self.editing_doc_id = Some(doc_id.to_string());
+        self.doc_editor_menu_open = false;
+        self.selected_ids.clear();
+        self.nav_seq += 1;
+        cx.notify();
+    }
+
+    pub fn duplicate_doc(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(dup)) = self.db.duplicate_doc(doc_id) {
+            self.editing_doc_id = Some(dup.id);
+            self.reload("Documento duplicado como borrador", Tone::Success, cx);
+        }
+    }
+
+    pub fn convert_doc_to_invoice(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(inv)) = self.db.convert_doc_to_invoice(doc_id) {
+            self.active_section = Section::Facturas;
+            self.editing_doc_id = Some(inv.id);
+            self.reload("Convertido a factura borrador", Tone::Success, cx);
+        }
+    }
+
+    pub fn set_doc_status(&mut self, doc_id: &str, status: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(_)) = self.db.set_doc_status(doc_id, status) {
+            self.reload("Estado del documento actualizado", Tone::Accent, cx);
+        }
+    }
+
+    pub fn remove_doc_line(&mut self, doc_id: &str, idx: usize, cx: &mut Context<Self>) {
+        if let Ok(Some(_)) = self.db.remove_doc_line_item(doc_id, idx) {
+            self.reload("Línea eliminada", Tone::Default, cx);
+        }
+    }
+
+    pub fn set_doc_customer(&mut self, doc_id: &str, customer_id: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(_)) = self.db.set_doc_customer(doc_id, customer_id) {
+            self.reload("Cliente del documento actualizado", Tone::Accent, cx);
+        }
+    }
+
+    pub fn set_doc_currency(&mut self, doc_id: &str, currency: &str, cx: &mut Context<Self>) {
+        if let Ok(Some(_)) = self.db.set_doc_currency(doc_id, currency) {
+            self.reload(format!("Moneda cambiada a {currency}"), Tone::Accent, cx);
+        }
+    }
+
+    /* ── Fase P3: Drawer lateral & AlertDialog destructivo ───────────────── */
+
+    pub fn open_drawer(&mut self, target: DrawerTarget, cx: &mut Context<Self>) {
+        self.active_popover = None;
+        self.drawer_seq += 1;
+        self.active_drawer = Some(target);
+        cx.notify();
+    }
+
+    pub fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        self.active_drawer = None;
+        cx.notify();
+    }
+
+    pub fn request_delete(&mut self, req: ConfirmDelete, cx: &mut Context<Self>) {
+        self.alert_seq += 1;
+        self.confirm_delete = Some(req);
+        cx.notify();
+    }
+
+    pub fn confirm_delete_now(&mut self, cx: &mut Context<Self>) {
+        let Some(req) = self.confirm_delete.take() else {
+            return;
+        };
+        if req.table == "__demo__" {
+            self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
+            return;
+        }
+        let n = req.ids.len();
+        for id in &req.ids {
+            let _ = self.db.delete_crm_local(req.table, id);
+            self.selected_ids.remove(id);
+        }
+        if req.close_editor {
+            self.editing_doc_id = None;
+        }
+        self.active_drawer = None;
+        self.reload(
+            if n == 1 { "Registro eliminado".into() } else { format!("{n} registros eliminados") },
+            Tone::Default,
+            cx,
+        );
+    }
+
+    /* ── Acciones estándar de app ────────────────────────────────────────── */
 
     pub fn toggle_popover(&mut self, pop: IslandPopover, cx: &mut Context<Self>) {
         if self.active_popover == Some(pop) {
@@ -505,35 +746,21 @@ impl SchwarckApp {
             return;
         }
         self.theme = next;
-        let _ = self
-            .db
-            .set_meta("ui:theme:v1", if next.is_dark() { "dark" } else { "light" });
+        let _ = self.db.set_meta("ui:theme:v1", if next.is_dark() { "dark" } else { "light" });
         ComponentTheme::change(
-            if next.is_dark() {
-                ComponentThemeMode::Dark
-            } else {
-                ComponentThemeMode::Light
-            },
+            if next.is_dark() { ComponentThemeMode::Dark } else { ComponentThemeMode::Light },
             Some(window),
             cx,
         );
         self.push_toast(
-            if next.is_dark() {
-                "Tema Oscuro AMOLED activado"
-            } else {
-                "Tema Claro Schwarck activado"
-            },
+            if next.is_dark() { "Tema Oscuro AMOLED activado" } else { "Tema Claro Schwarck activado" },
             Tone::Accent,
             cx,
         );
     }
 
     pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = if self.theme.is_dark() {
-            AppTheme::Light
-        } else {
-            AppTheme::Dark
-        };
+        let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
         self.set_theme(next, window, cx);
     }
 
@@ -587,25 +814,13 @@ impl SchwarckApp {
                 }
                 let db = self.db.clone();
                 let res = std::thread::spawn(move || {
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|e| e.to_string())?;
+                    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                     rt.block_on(async move {
-                        let mut client =
-                            schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
-                        let session = client
-                            .sign_in_password(&v1, &vp)
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
+                        let session = client.sign_in_password(&v1, &vp).await.map_err(|e| e.to_string())?;
                         db.save_auth_session(&session).map_err(|e| e.to_string())?;
                         let rep = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
-                        Ok::<String, String>(format!(
-                            "Conectado ({}) · Sync {}↑ / {}↓",
-                            session.user_email.unwrap_or(v1),
-                            rep.pushed,
-                            rep.pulled
-                        ))
+                        Ok::<String, String>(format!("Conectado ({}) · Sync {}↑ / {}↓", session.user_email.unwrap_or(v1), rep.pushed, rep.pulled))
                     })
                 })
                 .join();
@@ -621,14 +836,7 @@ impl SchwarckApp {
                     self.push_toast("El nombre del cliente es obligatorio", Tone::Warning, cx);
                     return;
                 }
-                let _ = self.db.save_customer(Customer {
-                    name: v1.clone(),
-                    company: v2,
-                    email: v3,
-                    phone: v4,
-                    currency: "USD".into(),
-                    ..Default::default()
-                });
+                let _ = self.db.save_customer(Customer { name: v1.clone(), company: v2, email: v3, phone: v4, currency: "USD".into(), ..Default::default() });
                 self.go_section(Section::Clientes, cx);
                 self.reload(format!("Cliente '{v1}' guardado"), Tone::Success, cx);
             }
@@ -637,77 +845,33 @@ impl SchwarckApp {
                     self.push_toast("El nombre del lead es obligatorio", Tone::Warning, cx);
                     return;
                 }
-                let _ = self.db.save_lead(Lead {
-                    name: v1.clone(),
-                    company: v2,
-                    value: parse_amount(&v3),
-                    source: if v4.is_empty() { "Directo".into() } else { v4 },
-                    stage: "new".into(),
-                    currency: "USD".into(),
-                    ..Default::default()
-                });
+                let _ = self.db.save_lead(Lead { name: v1.clone(), company: v2, value: parse_amount(&v3), source: if v4.is_empty() { "Directo".into() } else { v4 }, stage: "new".into(), currency: "USD".into(), ..Default::default() });
                 self.go_section(Section::Leads, cx);
                 self.reload(format!("Lead '{v1}' añadido al embudo"), Tone::Success, cx);
             }
             ModalKind::NewCatalogItem => {
-                if v1.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_catalog_item(CatalogItem {
-                    name: v1.clone(),
-                    description: v2,
-                    price: parse_amount(&v3),
-                    currency: if v4.is_empty() { "USD".into() } else { v4 },
-                    ..Default::default()
-                });
+                if v1.is_empty() { return; }
+                let _ = self.db.save_catalog_item(CatalogItem { name: v1.clone(), description: v2, price: parse_amount(&v3), currency: if v4.is_empty() { "USD".into() } else { v4 }, ..Default::default() });
                 self.go_section(Section::Catalogo, cx);
                 self.reload(format!("Servicio '{v1}' guardado"), Tone::Success, cx);
             }
             ModalKind::NewPayTemplate => {
-                if v1.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_pay_template(PayTemplate {
-                    name: v1.clone(),
-                    method: if v2.is_empty() { "Transferencia".into() } else { v2 },
-                    details: v3,
-                    is_default: false,
-                    ..Default::default()
-                });
+                if v1.is_empty() { return; }
+                let _ = self.db.save_pay_template(PayTemplate { name: v1.clone(), method: if v2.is_empty() { "Transferencia".into() } else { v2 }, details: v3, is_default: false, ..Default::default() });
                 self.go_section(Section::FormasCobro, cx);
                 self.reload(format!("Forma de cobro '{v1}' guardada"), Tone::Success, cx);
             }
             ModalKind::NewProject => {
-                if v1.is_empty() {
-                    return;
-                }
+                if v1.is_empty() { return; }
                 let cust_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
-                let _ = self.db.save_project(Project {
-                    name: v1.clone(),
-                    customer_id: cust_id,
-                    status: "active".into(),
-                    budget: parse_amount(&v2),
-                    hourly_rate: parse_amount(&v3).max(40.0),
-                    currency: "USD".into(),
-                    due_date: if v4.is_empty() { today_iso() } else { v4 },
-                    ..Default::default()
-                });
+                let _ = self.db.save_project(Project { name: v1.clone(), customer_id: cust_id, status: "active".into(), budget: parse_amount(&v2), hourly_rate: parse_amount(&v3).max(40.0), currency: "USD".into(), due_date: if v4.is_empty() { today_iso() } else { v4 }, ..Default::default() });
                 self.go_section(Section::Proyectos, cx);
                 self.reload(format!("Proyecto '{v1}' creado"), Tone::Success, cx);
             }
             ModalKind::NewTask => {
-                if v1.is_empty() {
-                    return;
-                }
+                if v1.is_empty() { return; }
                 let prj_id = self.snapshot.projects.first().map(|p| p.id.clone()).unwrap_or_default();
-                let _ = self.db.save_task(Task {
-                    project_id: prj_id,
-                    title: v1.clone(),
-                    status: "todo".into(),
-                    priority: if v3.is_empty() { "normal".into() } else { v3 },
-                    due_date: if v2.is_empty() { today_iso() } else { v2 },
-                    ..Default::default()
-                });
+                let _ = self.db.save_task(Task { project_id: prj_id, title: v1.clone(), status: "todo".into(), priority: if v3.is_empty() { "normal".into() } else { v3 }, due_date: if v2.is_empty() { today_iso() } else { v2 }, ..Default::default() });
                 self.go_section(Section::Tareas, cx);
                 self.reload(format!("Tarea '{v1}' creada"), Tone::Success, cx);
             }
@@ -716,7 +880,7 @@ impl SchwarckApp {
                 let price = parse_amount(&v2);
                 let tax_rate = parse_amount(&v3);
                 let customer_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
-                let _ = self.db.save_doc(DocRecord {
+                let saved = self.db.save_doc(DocRecord {
                     doc_type: doc_type.into(),
                     status: "draft".into(),
                     customer_id,
@@ -733,7 +897,10 @@ impl SchwarckApp {
                     _ => Section::Facturas,
                 };
                 self.go_section(sec, cx);
-                self.reload("Documento guardado en SQLite + outbox", Tone::Success, cx);
+                if let Ok(doc) = saved {
+                    self.editing_doc_id = Some(doc.id);
+                }
+                self.reload("Documento creado y abierto en DocEditor", Tone::Success, cx);
             }
             ModalKind::AddDocLine => {
                 if let Some(doc_id) = self.editing_doc_id.clone()
@@ -743,63 +910,30 @@ impl SchwarckApp {
                     let price = parse_amount(&v3);
                     let _ = self.db.add_doc_line_item(&doc_id, DocLineItem { description: v1, qty, price });
                     self.active_modal = None;
-                    self.reload("Línea añadida al documento", Tone::Success, cx);
+                    self.reload("Línea añadida a la hoja", Tone::Success, cx);
                 }
             }
             ModalKind::NewExpense => {
-                if v1.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_expense(Expense {
-                    concept: v1.clone(),
-                    category: if v2.is_empty() { "Operación".into() } else { v2 },
-                    vendor: if v3.is_empty() { "General".into() } else { v3 },
-                    date: today_iso(),
-                    amount: parse_amount(&v4),
-                    currency: "USD".into(),
-                    ..Default::default()
-                });
+                if v1.is_empty() { return; }
+                let _ = self.db.save_expense(Expense { concept: v1.clone(), category: if v2.is_empty() { "Operación".into() } else { v2 }, vendor: if v3.is_empty() { "General".into() } else { v3 }, date: today_iso(), amount: parse_amount(&v4), currency: "USD".into(), ..Default::default() });
                 self.go_section(Section::Gastos, cx);
                 self.reload(format!("Gasto '{v1}' registrado"), Tone::Success, cx);
             }
             ModalKind::NewCampaign => {
-                if v1.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_campaign(Campaign {
-                    name: v1.clone(),
-                    channel: if v2.is_empty() { "Instagram".into() } else { v2 },
-                    budget: parse_amount(&v3),
-                    status: "active".into(),
-                    currency: "USD".into(),
-                    ..Default::default()
-                });
+                if v1.is_empty() { return; }
+                let _ = self.db.save_campaign(Campaign { name: v1.clone(), channel: if v2.is_empty() { "Instagram".into() } else { v2 }, budget: parse_amount(&v3), status: "active".into(), currency: "USD".into(), ..Default::default() });
                 self.go_section(Section::Marketing, cx);
                 self.reload(format!("Campaña '{v1}' creada"), Tone::Success, cx);
             }
             ModalKind::NewPage => {
-                if v1.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_page(Page {
-                    title: v1.clone(),
-                    icon: "article".into(),
-                    summary: v2,
-                    ..Default::default()
-                });
+                if v1.is_empty() { return; }
+                let _ = self.db.save_page(Page { title: v1.clone(), icon: "article".into(), summary: v2, ..Default::default() });
                 self.go_section(Section::Paginas, cx);
                 self.reload(format!("Página '{v1}' guardada"), Tone::Success, cx);
             }
             ModalKind::NewChat => {
-                if v2.is_empty() {
-                    return;
-                }
-                let _ = self.db.save_chat_message(ChatMessage {
-                    client_id: String::new(),
-                    author: if v1.is_empty() { "Schwarck Estudio".into() } else { v1 },
-                    body: v2,
-                    ..Default::default()
-                });
+                if v2.is_empty() { return; }
+                let _ = self.db.save_chat_message(ChatMessage { client_id: String::new(), author: if v1.is_empty() { "Schwarck Estudio".into() } else { v1 }, body: v2, ..Default::default() });
                 self.portal_tab_markup = false;
                 self.go_section(Section::Portal, cx);
                 self.reload("Mensaje guardado e indexado en FTS5", Tone::Success, cx);
@@ -812,7 +946,7 @@ impl SchwarckApp {
                     self.reload(format!("Tasa BCV actualizada: Bs. {rate:.2} / USD"), Tone::Success, cx);
                 }
             }
-            ModalKind::CommandPalette => self.close_modal(cx),
+            ModalKind::CommandPalette | ModalKind::WidgetGallery => self.close_modal(cx),
         }
     }
 
@@ -829,6 +963,7 @@ impl SchwarckApp {
 
     pub fn convert_lead(&mut self, lead_id: &str, cx: &mut Context<Self>) {
         if let Ok(Some(c)) = self.db.convert_lead_to_customer(lead_id) {
+            self.active_drawer = None;
             self.reload(format!("Lead convertido en cliente: {}", c.name), Tone::Success, cx);
         }
     }
@@ -849,7 +984,8 @@ impl SchwarckApp {
         match self.db.bill_unbilled_hours(project_id) {
             Ok(Some(doc_id)) => {
                 self.go_section(Section::Facturas, cx);
-                self.reload(format!("billWork: borrador {doc_id} creado"), Tone::Success, cx);
+                self.editing_doc_id = Some(doc_id.clone());
+                self.reload(format!("billWork: borrador {doc_id} abierto"), Tone::Success, cx);
             }
             _ => self.push_toast("Sin horas facturables pendientes", Tone::Warning, cx),
         }
@@ -866,38 +1002,18 @@ impl SchwarckApp {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = weak
                     .update(cx, |this, cx| {
-                        if this.timer_started_at.is_some() {
-                            cx.notify();
-                            true
-                        } else {
-                            false
-                        }
+                        if this.timer_started_at.is_some() { cx.notify(); true } else { false }
                     })
                     .unwrap_or(false);
-                if !keep {
-                    break;
-                }
+                if !keep { break; }
             })
             .detach();
         }
     }
 
     pub fn quick_add_time(&mut self, minutes: u64, cx: &mut Context<Self>) {
-        let (prj_id, rate) = self
-            .snapshot
-            .projects
-            .first()
-            .map(|p| (p.id.clone(), p.hourly_rate.max(50.0)))
-            .unwrap_or_else(|| (String::new(), 50.0));
-        let _ = self.db.save_time_entry(TimeEntry {
-            project_id: prj_id,
-            description: "Bloque de trabajo registrado".into(),
-            date: today_iso(),
-            minutes,
-            rate,
-            billable: true,
-            ..Default::default()
-        });
+        let (prj_id, rate) = self.snapshot.projects.first().map(|p| (p.id.clone(), p.hourly_rate.max(50.0))).unwrap_or_else(|| (String::new(), 50.0));
+        let _ = self.db.save_time_entry(TimeEntry { project_id: prj_id, description: "Bloque de trabajo registrado".into(), date: today_iso(), minutes, rate, billable: true, ..Default::default() });
         self.reload(format!("+{minutes} min registrados"), Tone::Success, cx);
     }
 
@@ -915,14 +1031,9 @@ impl SchwarckApp {
     }
 
     pub fn export_and_open_pdf(&mut self, doc_id: &str, cx: &mut Context<Self>) {
-        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
-            return;
-        };
+        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else { return; };
         let cust = self.snapshot.customers.iter().find(|c| c.id == doc.customer_id).cloned();
-        let pdf_dir = default_db_path()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("pdfs")))
-            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
+        let pdf_dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("pdfs"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
         if let Ok(path) = export_doc_pdf_to_dir(&pdf_dir, &doc, cust.as_ref()) {
             let p_str = path.display().to_string();
             let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p_str]).spawn();
@@ -931,13 +1042,8 @@ impl SchwarckApp {
     }
 
     pub fn export_customer_statement_pdf(&mut self, customer_id: &str, cx: &mut Context<Self>) {
-        let Ok(Some(st)) = self.db.customer_statement(customer_id) else {
-            return;
-        };
-        let pdf_dir = default_db_path()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("pdfs")))
-            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
+        let Ok(Some(st)) = self.db.customer_statement(customer_id) else { return; };
+        let pdf_dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("pdfs"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
         if let Ok(path) = export_statement_pdf_to_dir(&pdf_dir, &st) {
             let p_str = path.display().to_string();
             let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p_str]).spawn();
@@ -946,19 +1052,12 @@ impl SchwarckApp {
     }
 
     pub fn send_whatsapp_reminder(&mut self, customer_id: &str, cx: &mut Context<Self>) {
-        let Ok(Some(st)) = self.db.customer_statement(customer_id) else {
-            return;
-        };
+        let Ok(Some(st)) = self.db.customer_statement(customer_id) else { return; };
         let (msg, url) = build_whatsapp_reminder(&st);
         let _ = self.db.log_payment_reminder(&st, "whatsapp", &msg);
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
         let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
         self.reload(format!("WhatsApp listo (${:.2} / Bs. {:.2})", st.total_due_usd, st.total_due_ves), Tone::Success, cx);
-    }
-
-    pub fn delete_row(&mut self, tbl: &str, id: &str, label: &str, cx: &mut Context<Self>) {
-        let _ = self.db.delete_crm_local(tbl, id);
-        self.reload(label, Tone::Default, cx);
     }
 
     pub fn toggle_dnd_schedule(&mut self, cx: &mut Context<Self>) {
@@ -1028,10 +1127,7 @@ impl SchwarckApp {
     }
 
     pub fn export_backup(&mut self, cx: &mut Context<Self>) {
-        let dir = default_db_path()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("backups")))
-            .unwrap_or_else(|| std::env::temp_dir().join("schwarck_backups"));
+        let dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("backups"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_backups"));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join(format!("schwarck-backup-{}.json", today_iso()));
         if let Ok(json) = self.db.export_json_backup()
@@ -1048,29 +1144,20 @@ impl SchwarckApp {
     }
 
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
-        if self.syncing {
-            return;
-        }
+        if self.syncing { return; }
         self.syncing = true;
         cx.notify();
         let db = self.db.clone();
         let res = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             rt.block_on(async move {
-                let mut client =
-                    schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
+                let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
                 if let Ok(Some(sess)) = db.load_auth_session() {
                     client.set_access_token(Some(sess.access_token.clone()));
                     match client.sync_crm(&db).await {
                         Ok(r) => return Ok(format!("Sync OK: {}↑ · {}↓", r.pushed, r.pulled)),
                         Err(_) if !sess.refresh_token.is_empty() => {
-                            let renewed = client
-                                .refresh_session(&sess.refresh_token)
-                                .await
-                                .map_err(|e| e.to_string())?;
+                            let renewed = client.refresh_session(&sess.refresh_token).await.map_err(|e| e.to_string())?;
                             let _ = db.save_auth_session(&renewed);
                             let r = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
                             return Ok(format!("Sync OK: {}↑ · {}↓", r.pushed, r.pulled));
@@ -1101,10 +1188,18 @@ impl SchwarckApp {
             return;
         }
         if key == "escape" {
-            if self.active_modal.is_some() {
+            if self.confirm_delete.is_some() {
+                self.confirm_delete = None;
+                cx.notify();
+            } else if self.active_modal.is_some() {
                 self.close_modal(cx);
+            } else if self.active_drawer.is_some() {
+                self.close_drawer(cx);
             } else if self.active_popover.is_some() {
                 self.active_popover = None;
+                cx.notify();
+            } else if !self.selected_ids.is_empty() {
+                self.selected_ids.clear();
                 cx.notify();
             }
         }
@@ -1115,36 +1210,9 @@ impl SchwarckApp {
             Section::Resumen => views::render_home(self, p, cx).into_any_element(),
             Section::Leads => views::render_leads(self, p, cx).into_any_element(),
             Section::Clientes => views::render_customers(self, p, cx).into_any_element(),
-            Section::Propuestas => views::render_documents(
-                self,
-                "proposal",
-                "Propuestas",
-                "Nueva propuesta",
-                IconName::PaperPlane,
-                p,
-                cx,
-            )
-            .into_any_element(),
-            Section::Cotizaciones => views::render_documents(
-                self,
-                "quote",
-                "Cotizaciones",
-                "Nueva cotización",
-                IconName::FileText,
-                p,
-                cx,
-            )
-            .into_any_element(),
-            Section::Facturas => views::render_documents(
-                self,
-                "invoice",
-                "Facturas",
-                "Nueva factura",
-                IconName::Receipt,
-                p,
-                cx,
-            )
-            .into_any_element(),
+            Section::Propuestas => views::render_documents(self, "proposal", "Propuestas", "Nueva propuesta", IconName::PaperPlane, p, cx).into_any_element(),
+            Section::Cotizaciones => views::render_documents(self, "quote", "Cotizaciones", "Nueva cotización", IconName::FileText, p, cx).into_any_element(),
+            Section::Facturas => views::render_documents(self, "invoice", "Facturas", "Nueva factura", IconName::Receipt, p, cx).into_any_element(),
             Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
             Section::Proyectos => views::render_projects(self, p, cx).into_any_element(),
             Section::Tareas => views::render_tasks(self, p, cx).into_any_element(),
@@ -1160,12 +1228,169 @@ impl SchwarckApp {
         }
     }
 
-    fn render_island_popover(
-        &self,
-        pop: IslandPopover,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_drawer(&self, target: &DrawerTarget, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let close = close_button("dr-close", p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.close_drawer(cx)))
+            .into_any_element();
+
+        match target {
+            DrawerTarget::Customer(cid) => {
+                let Some(c) = self.snapshot.customers.iter().find(|x| &x.id == cid) else {
+                    return div().into_any_element();
+                };
+                let docs: Vec<&DocRecord> = self.snapshot.docs.iter().filter(|d| d.customer_id == c.id).collect();
+                let due: f64 = docs.iter().map(|d| d.totals().due).sum();
+                let cid_pdf = c.id.clone();
+                let cid_wa = c.id.clone();
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(person_avatar(&c.name, p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).child(c.name.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(format!("{} · {} · {}", c.company, c.email, c.phone))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(18.0))
+                            .bg(p.surface_secondary)
+                            .p(px(14.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().text_color(p.muted).child("Saldo pendiente"))
+                                    .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("${due:.2}"))),
+                            )
+                            .child(soft_chip(format!("Bs. {:.2}", due * self.bcv_rate), Tone::Warning, p)),
+                    )
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(format!("DOCUMENTOS ({})", docs.len())))
+                    .children(docs.into_iter().map(|d| {
+                        let did = d.id.clone();
+                        let t = d.totals();
+                        div()
+                            .id(ElementId::Name(format!("dr-doc-{}", d.id).into()))
+                            .px(px(12.0))
+                            .py(px(9.0))
+                            .rounded(px(14.0))
+                            .bg(p.surface_secondary)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_tertiary))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.active_drawer = None;
+                                this.open_doc_editor(&did, cx);
+                            }))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(if d.number.is_empty() { "Borrador".into() } else { d.number.clone() }))
+                            .child(div().flex().items_center().gap(px(6.0)).child(div().text_xs().child(format!("${:.2}", t.total))).child(status_chip(&d.computed_status(), p)))
+                    }))
+                    .into_any_element();
+
+                let footer = div()
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        hero_button_icon("dr-cu-pdf", IconName::FileText, "Estado PDF", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.export_customer_statement_pdf(&cid_pdf, cx))),
+                    )
+                    .child(
+                        hero_button_icon("dr-cu-wa", IconName::PaperPlane, "WhatsApp USD/VES", BtnVariant::Primary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.send_whatsapp_reminder(&cid_wa, cx))),
+                    )
+                    .into_any_element();
+
+                drawer_right_shell(self.drawer_seq, "FICHA DE CLIENTE", c.name.clone(), close, body, Some(footer), p)
+                    .into_any_element()
+            }
+            DrawerTarget::Lead(lid) => {
+                let Some(l) = self.snapshot.leads.iter().find(|x| &x.id == lid) else {
+                    return div().into_any_element();
+                };
+                let step_i = match l.stage.as_str() {
+                    "contacted" => 1,
+                    "proposal" => 2,
+                    "won" => 3,
+                    _ => 0,
+                };
+                let lid_conv = l.id.clone();
+                let lid_adv = l.id.clone();
+                let next_st = match l.stage.as_str() {
+                    "new" => "contacted",
+                    "contacted" => "proposal",
+                    _ => "won",
+                };
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(person_avatar(&l.name, p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).child(l.name.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(format!("{} · Fuente: {}", l.company, l.source))),
+                            ),
+                    )
+                    .child(soft_chip(format!("Valor estimado: ${:.0} {}", l.value, l.currency), Tone::Accent, p))
+                    .child(hero_stepper_horizontal(&[("Nuevo", ""), ("Contacto", ""), ("Propuesta", ""), ("Ganado", "")], step_i, p))
+                    .into_any_element();
+
+                let footer = div()
+                    .flex()
+                    .gap(px(8.0))
+                    .children((l.stage != "won").then(|| {
+                        hero_button("dr-ld-adv", "Avanzar etapa", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.move_lead_stage(&lid_adv, next_st, cx)))
+                    }))
+                    .child(
+                        hero_button_icon("dr-ld-conv", IconName::PersonPlus, "Convertir a cliente", BtnVariant::Primary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.convert_lead(&lid_conv, cx))),
+                    )
+                    .into_any_element();
+
+                drawer_right_shell(self.drawer_seq, "FICHA DE LEAD", l.name.clone(), close, body, Some(footer), p)
+                    .into_any_element()
+            }
+            DrawerTarget::CatalogDemo => {
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(div().text_sm().child("Este es el Drawer lateral derecho nativo de HeroUI v3 (220 ms ease-out-fluid)."))
+                    .child(div().text_xs().text_color(p.muted).child("Se usa en Ventas › Clientes y Ventas › Leads para inspeccionar fichas sin abandonar la tabla o el embudo."))
+                    .child(hero_stepper_horizontal(&[("Lead", ""), ("Propuesta", ""), ("Cliente", "")], 1, p))
+                    .into_any_element();
+                let footer = hero_button("dr-demo-ok", "Entendido", BtnVariant::Primary, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.close_drawer(cx)))
+                    .into_any_element();
+                drawer_right_shell(self.drawer_seq, "CATÁLOGO HEROUI V3", "Laura Díaz · Instagram", close, body, Some(footer), p)
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_island_popover(&self, pop: IslandPopover, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let anim_id = ElementId::Name(format!("isl-pop-{}", self.popover_seq).into());
         let (right_px, content) = match pop {
             IslandPopover::Alerts => {
@@ -1188,19 +1413,10 @@ impl SchwarckApp {
                                 })),
                         )
                         .child(
-                            hero_button(
-                                "pop-dnd-btn",
-                                if self.dnd_status.active { "Reanudar" } else { "Pausar 1 h" },
-                                BtnVariant::Secondary,
-                                p,
-                            )
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                if this.dnd_status.active {
-                                    this.resume_dnd(cx);
-                                } else {
-                                    this.pause_dnd_1h(cx);
-                                }
-                            })),
+                            hero_button("pop-dnd-btn", if self.dnd_status.active { "Reanudar" } else { "Pausar 1 h" }, BtnVariant::Secondary, p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if this.dnd_status.active { this.resume_dnd(cx); } else { this.pause_dnd_1h(cx); }
+                                })),
                         ),
                 );
                 if self.notifications.is_empty() {
@@ -1231,62 +1447,38 @@ impl SchwarckApp {
                     }
                 }
                 col = col.child(separator_h(p)).child(
-                    dropdown_item(
-                        "pop-open-dnd",
-                        Some(IconName::Sliders),
-                        "Configurar Modo Turno (F3)",
-                        None,
-                        None,
-                        false,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                    dropdown_item("pop-open-dnd", Some(IconName::Sliders), "Configurar Modo Turno (F3)", None, None, false, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
                 );
                 (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
             }
             IslandPopover::Create => {
                 let groups: [(&str, &[(&str, IconName, ModalKind)]); 4] = [
-                    (
-                        "Ventas",
-                        &[
-                            ("Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
-                            ("Nueva cotización", IconName::FileText, ModalKind::NewDoc("quote")),
-                            ("Nueva propuesta", IconName::PaperPlane, ModalKind::NewDoc("proposal")),
-                            ("Nuevo lead", IconName::Funnel, ModalKind::NewLead),
-                            ("Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
-                            ("Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
-                        ],
-                    ),
-                    (
-                        "Trabajo",
-                        &[
-                            ("Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
-                            ("Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
-                            ("Nueva página", IconName::SquareArticle, ModalKind::NewPage),
-                        ],
-                    ),
+                    ("Ventas", &[
+                        ("Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
+                        ("Nueva cotización", IconName::FileText, ModalKind::NewDoc("quote")),
+                        ("Nueva propuesta", IconName::PaperPlane, ModalKind::NewDoc("proposal")),
+                        ("Nuevo lead", IconName::Funnel, ModalKind::NewLead),
+                        ("Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
+                        ("Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
+                    ]),
+                    ("Trabajo", &[
+                        ("Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
+                        ("Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
+                        ("Nueva página", IconName::SquareArticle, ModalKind::NewPage),
+                    ]),
                     ("Dinero", &[("Nuevo gasto", IconName::Wallet, ModalKind::NewExpense)]),
                     ("Crecer", &[("Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign)]),
                 ];
                 let mut col = div().w(px(236.0)).flex().flex_col().gap(px(2.0));
                 for (gi, (zone, items)) in groups.into_iter().enumerate() {
-                    if gi > 0 {
-                        col = col.child(div().my(px(3.0)).child(separator_h(p)));
-                    }
+                    if gi > 0 { col = col.child(div().my(px(3.0)).child(separator_h(p))); }
                     col = col.child(dropdown_section_header(zone, p));
                     for (ii, (lbl, ico, modal)) in items.iter().enumerate() {
                         let m = *modal;
                         col = col.child(
-                            dropdown_item(
-                                ElementId::Name(format!("cr-drop-{gi}-{ii}").into()),
-                                Some(*ico),
-                                *lbl,
-                                None,
-                                None,
-                                false,
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(m, w, cx))),
+                            dropdown_item(ElementId::Name(format!("cr-drop-{gi}-{ii}").into()), Some(*ico), *lbl, None, None, false, p)
+                                .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(m, w, cx))),
                         );
                     }
                 }
@@ -1310,15 +1502,7 @@ impl SchwarckApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Tema"))
-                            .child(theme_grp),
-                    )
+                    .child(div().px(px(6.0)).flex().items_center().justify_between().child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Tema")).child(theme_grp))
                     .child(
                         div()
                             .px(px(8.0))
@@ -1334,68 +1518,33 @@ impl SchwarckApp {
                                     .flex_1()
                                     .min_w(px(0.0))
                                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Schwarck Desktop"))
-                                    .child(div().text_xs().text_color(p.muted).child(
-                                        self.session_email
-                                            .clone()
-                                            .unwrap_or_else(|| "Modo local SQLite WAL".into()),
-                                    )),
+                                    .child(div().text_xs().text_color(p.muted).child(self.session_email.clone().unwrap_or_else(|| "Modo local SQLite WAL".into()))),
                             ),
                     )
                     .child(separator_h(p))
                     .child(
-                        dropdown_item(
-                            "acc-open-settings",
-                            Some(IconName::Gear),
-                            "Mi negocio y ajustes",
-                            None,
-                            None,
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                        dropdown_item("acc-open-settings", Some(IconName::Gear), "Mi negocio y ajustes", None, None, false, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
                     )
                     .child(
-                        dropdown_item(
-                            "acc-open-catalog",
-                            Some(IconName::Palette),
-                            "Catálogo de componentes",
-                            Some("HeroUI v3 · Desarrollador".into()),
-                            None,
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                            this.active_popover = None;
-                            this.show_ui_catalog = true;
-                            cx.notify();
-                        })),
+                        dropdown_item("acc-open-catalog", Some(IconName::Palette), "Catálogo de componentes", Some("HeroUI v3 · Desarrollador".into()), None, false, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.active_popover = None;
+                                this.editing_doc_id = None;
+                                this.show_ui_catalog = true;
+                                cx.notify();
+                            })),
                     );
 
                 if self.session_email.is_some() {
                     col = col.child(
-                        dropdown_item(
-                            "acc-logout",
-                            Some(IconName::ArrowRightFromSquare),
-                            "Cerrar sesión",
-                            None,
-                            None,
-                            true,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.logout(cx))),
+                        dropdown_item("acc-logout", Some(IconName::ArrowRightFromSquare), "Cerrar sesión", None, None, true, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.logout(cx))),
                     );
                 } else {
                     col = col.child(
-                        dropdown_item(
-                            "acc-login",
-                            Some(IconName::CloudCheck),
-                            "Conectar Supabase",
-                            None,
-                            None,
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::Login, w, cx))),
+                        dropdown_item("acc-login", Some(IconName::CloudCheck), "Conectar Supabase", None, None, false, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::Login, w, cx))),
                     );
                 }
                 (28.0, popover_surface(anim_id, 264.0, col.into_any_element(), p).into_any_element())
@@ -1423,6 +1572,102 @@ impl SchwarckApp {
     fn render_modal(&self, kind: ModalKind, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let modal_id = ElementId::Name(format!("modal-anim-{}", self.modal_seq).into());
 
+        if kind == ModalKind::WidgetGallery {
+            let card = div()
+                .w(px(720.0))
+                .rounded(px(28.0))
+                .bg(p.overlay)
+                .border_1()
+                .border_color(p.border)
+                .p(px(22.0))
+                .shadow(p.overlay_shadow())
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().text_lg().font_weight(FontWeight::BOLD).child("Añadir un widget a Inicio"))
+                                .child(div().text_xs().text_color(p.muted).child("Elige qué quieres ver. Luego lo cambias de tamaño (S/M/L/XL) o de orden.")),
+                        )
+                        .child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(10.0))
+                        .children(views::HOME_WIDGETS_CATALOG.iter().map(|w| {
+                            let used = self.home_layout.iter().any(|s| s.id == w.id);
+                            let wid = w.id;
+                            let def_sz = w.default_size;
+                            div()
+                                .id(ElementId::Name(format!("wg-add-{wid}").into()))
+                                .w(px(330.0))
+                                .rounded(px(18.0))
+                                .bg(p.surface_secondary)
+                                .p(px(12.0))
+                                .opacity(if used { 0.60 } else { 1.0 })
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(if used { p.surface_secondary } else { p.surface_tertiary }))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if !used {
+                                        this.add_home_widget(wid, def_sz, cx);
+                                    }
+                                }))
+                                .flex()
+                                .items_start()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(36.0))
+                                        .h(px(36.0))
+                                        .rounded(px(12.0))
+                                        .bg(p.surface)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(w.icon, 17.0, p.accent_soft_fg)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(w.title))
+                                                .children(used.then(|| soft_chip("Ya está", Tone::Success, p))),
+                                        )
+                                        .child(div().text_xs().text_color(p.muted).child(w.desc)),
+                                )
+                                .children((!used).then(|| icon(IconName::Plus, 15.0, p.muted)))
+                        })),
+                );
+
+            return div()
+                .id("modal-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(p.backdrop)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(animate_modal_enter(modal_id, card));
+        }
+
         if kind == ModalKind::CommandPalette {
             let q = self.in_1.read(cx).value().to_lowercase();
             let all_sections: Vec<Section> = Area::ALL
@@ -1447,22 +1692,8 @@ impl SchwarckApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(icon(IconName::Magnifier, 16.0, p.muted))
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Buscar en Negocio")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(kbd("ESC", p))
-                                .child(close_button("pal-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
-                        ),
+                        .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Magnifier, 16.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Buscar en Negocio")))
+                        .child(div().flex().items_center().gap(px(6.0)).child(kbd("ESC", p)).child(close_button("pal-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))),
                 )
                 .child(Input::new(&self.in_1))
                 .child(
@@ -1471,14 +1702,8 @@ impl SchwarckApp {
                         .flex_wrap()
                         .gap(px(6.0))
                         .children(all_sections.into_iter().take(18).map(|sec| {
-                            hero_button_icon(
-                                ElementId::Name(format!("pal-{}", sec.label()).into()),
-                                sec.icon(),
-                                format!("{} · {}", sec.area().label(), sec.label()),
-                                BtnVariant::Tertiary,
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
+                            hero_button_icon(ElementId::Name(format!("pal-{}", sec.label()).into()), sec.icon(), format!("{} · {}", sec.area().label(), sec.label()), BtnVariant::Tertiary, p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
                         })),
                 );
 
@@ -1495,127 +1720,25 @@ impl SchwarckApp {
         }
 
         let (heading, subtitle, fields): (&str, &str, Vec<(&str, &Entity<InputState>)>) = match kind {
-            ModalKind::Login => (
-                "Entrar a Schwarck Supabase",
-                "Usa tu correo y contraseña de administrador.",
-                vec![("Correo electrónico", &self.in_1), ("Contraseña", &self.in_pass)],
-            ),
-            ModalKind::NewCustomer => (
-                "Nuevo cliente",
-                "Se guarda al instante en SQLite WAL + outbox.",
-                vec![
-                    ("Nombre completo *", &self.in_1),
-                    ("Empresa", &self.in_2),
-                    ("Correo electrónico", &self.in_3),
-                    ("Teléfono (WhatsApp)", &self.in_4),
-                ],
-            ),
-            ModalKind::NewLead => (
-                "Nuevo lead",
-                "Entra al embudo comercial en Ventas › Leads.",
-                vec![
-                    ("Nombre *", &self.in_1),
-                    ("Empresa", &self.in_2),
-                    ("Valor estimado (USD)", &self.in_3),
-                    ("Fuente (WhatsApp, Instagram, Referido)", &self.in_4),
-                ],
-            ),
-            ModalKind::NewCatalogItem => (
-                "Nuevo servicio del Catálogo",
-                "Reutilizable en 1 clic en facturas y cotizaciones.",
-                vec![
-                    ("Nombre del servicio *", &self.in_1),
-                    ("Descripción breve", &self.in_2),
-                    ("Precio unitario", &self.in_3),
-                    ("Moneda (USD / VES)", &self.in_4),
-                ],
-            ),
-            ModalKind::NewPayTemplate => (
-                "Nueva forma de cobro",
-                "Zelle, Pago Móvil, Binance Pay o transferencia.",
-                vec![
-                    ("Nombre *", &self.in_1),
-                    ("Método", &self.in_2),
-                    ("Datos / cuenta / titular", &self.in_3),
-                ],
-            ),
-            ModalKind::NewProject => (
-                "Nuevo proyecto",
-                "Presupuesto y tarifa por hora para billWork.",
-                vec![
-                    ("Nombre del proyecto *", &self.in_1),
-                    ("Presupuesto (USD)", &self.in_2),
-                    ("Tarifa por hora (USD)", &self.in_3),
-                    ("Fecha de entrega (YYYY-MM-DD)", &self.in_4),
-                ],
-            ),
-            ModalKind::NewTask => (
-                "Nueva tarea",
-                "Aparece en el tablero Kanban de Trabajo › Tareas.",
-                vec![
-                    ("Título de la tarea *", &self.in_1),
-                    ("Fecha de entrega (YYYY-MM-DD)", &self.in_2),
-                    ("Prioridad (normal / high)", &self.in_3),
-                ],
-            ),
+            ModalKind::Login => ("Entrar a Schwarck Supabase", "Usa tu correo y contraseña de administrador.", vec![("Correo electrónico", &self.in_1), ("Contraseña", &self.in_pass)]),
+            ModalKind::NewCustomer => ("Nuevo cliente", "Se guarda al instante en SQLite WAL + outbox.", vec![("Nombre completo *", &self.in_1), ("Empresa", &self.in_2), ("Correo electrónico", &self.in_3), ("Teléfono (WhatsApp)", &self.in_4)]),
+            ModalKind::NewLead => ("Nuevo lead", "Entra al embudo comercial en Ventas › Leads.", vec![("Nombre *", &self.in_1), ("Empresa", &self.in_2), ("Valor estimado (USD)", &self.in_3), ("Fuente (WhatsApp, Instagram, Referido)", &self.in_4)]),
+            ModalKind::NewCatalogItem => ("Nuevo servicio del Catálogo", "Reutilizable en 1 clic desde el DocEditor.", vec![("Nombre del servicio *", &self.in_1), ("Descripción breve", &self.in_2), ("Precio unitario", &self.in_3), ("Moneda (USD / VES)", &self.in_4)]),
+            ModalKind::NewPayTemplate => ("Nueva forma de cobro", "Zelle, Pago Móvil, Binance Pay o transferencia.", vec![("Nombre *", &self.in_1), ("Método", &self.in_2), ("Datos / cuenta / titular", &self.in_3)]),
+            ModalKind::NewProject => ("Nuevo proyecto", "Presupuesto y tarifa por hora para billWork.", vec![("Nombre del proyecto *", &self.in_1), ("Presupuesto (USD)", &self.in_2), ("Tarifa por hora (USD)", &self.in_3), ("Fecha de entrega (YYYY-MM-DD)", &self.in_4)]),
+            ModalKind::NewTask => ("Nueva tarea", "Aparece en el tablero Kanban de Trabajo › Tareas.", vec![("Título de la tarea *", &self.in_1), ("Fecha de entrega (YYYY-MM-DD)", &self.in_2), ("Prioridad (normal / high)", &self.in_3)]),
             ModalKind::NewDoc(t) => (
-                match t {
-                    "quote" => "Nueva cotización",
-                    "proposal" => "Nueva propuesta",
-                    _ => "Nueva factura",
-                },
-                "Nace como borrador y puedes inyectar servicios del Catálogo.",
-                vec![
-                    ("Concepto principal *", &self.in_1),
-                    ("Monto (USD)", &self.in_2),
-                    ("IVA % (0 si exento)", &self.in_3),
-                    ("Notas / condiciones", &self.in_4),
-                ],
+                match t { "quote" => "Nueva cotización", "proposal" => "Nueva propuesta", _ => "Nueva factura" },
+                "Se abrirá directamente en el Editor visual tipo Hoja (DocEditor).",
+                vec![("Concepto principal *", &self.in_1), ("Monto (USD)", &self.in_2), ("IVA % (0 si exento)", &self.in_3), ("Notas / condiciones", &self.in_4)],
             ),
-            ModalKind::AddDocLine => (
-                "Añadir línea al documento",
-                "Recalcula Subtotal, IVA, Total y Saldo al instante.",
-                vec![
-                    ("Descripción *", &self.in_1),
-                    ("Cantidad", &self.in_2),
-                    ("Precio unitario (USD)", &self.in_3),
-                ],
-            ),
-            ModalKind::NewExpense => (
-                "Nuevo gasto",
-                "Se reflejará en la tendencia mensual y gráfico circular.",
-                vec![
-                    ("Concepto *", &self.in_1),
-                    ("Categoría", &self.in_2),
-                    ("Proveedor", &self.in_3),
-                    ("Monto (USD)", &self.in_4),
-                ],
-            ),
-            ModalKind::NewCampaign => (
-                "Nueva campaña",
-                "Crecer › Marketing.",
-                vec![
-                    ("Nombre de la campaña *", &self.in_1),
-                    ("Canal", &self.in_2),
-                    ("Presupuesto (USD)", &self.in_3),
-                ],
-            ),
-            ModalKind::NewPage => (
-                "Nueva página",
-                "Brief, SOP o nota del estudio.",
-                vec![("Título *", &self.in_1), ("Resumen / contenido", &self.in_2)],
-            ),
-            ModalKind::NewChat => (
-                "Nuevo mensaje (Chat v3)",
-                "Indexado automáticamente en SQLite FTS5.",
-                vec![("Autor", &self.in_1), ("Mensaje *", &self.in_2)],
-            ),
-            ModalKind::SetBcvRate => (
-                "Tasa BCV de referencia",
-                "Conversión USD/VES para Estados PDF y WhatsApp.",
-                vec![("Bolívares por 1 USD (ej. 52.40)", &self.in_1)],
-            ),
-            ModalKind::CommandPalette => unreachable!(),
+            ModalKind::AddDocLine => ("Añadir línea al documento", "Recalcula Subtotal, IVA, Total y Saldo al instante.", vec![("Descripción *", &self.in_1), ("Cantidad", &self.in_2), ("Precio unitario (USD)", &self.in_3)]),
+            ModalKind::NewExpense => ("Nuevo gasto", "Se reflejará en la tendencia mensual y gráfico circular.", vec![("Concepto *", &self.in_1), ("Categoría", &self.in_2), ("Proveedor", &self.in_3), ("Monto (USD)", &self.in_4)]),
+            ModalKind::NewCampaign => ("Nueva campaña", "Crecer › Marketing.", vec![("Nombre de la campaña *", &self.in_1), ("Canal", &self.in_2), ("Presupuesto (USD)", &self.in_3)]),
+            ModalKind::NewPage => ("Nueva página", "Brief, SOP o nota del estudio.", vec![("Título *", &self.in_1), ("Resumen / contenido", &self.in_2)]),
+            ModalKind::NewChat => ("Nuevo mensaje (Chat v3)", "Indexado automáticamente en SQLite FTS5.", vec![("Autor", &self.in_1), ("Mensaje *", &self.in_2)]),
+            ModalKind::SetBcvRate => ("Tasa BCV de referencia", "Conversión USD/VES para Estados PDF y WhatsApp.", vec![("Bolívares por 1 USD (ej. 52.40)", &self.in_1)]),
+            ModalKind::CommandPalette | ModalKind::WidgetGallery => unreachable!(),
         };
 
         let card = div()
@@ -1645,12 +1768,7 @@ impl SchwarckApp {
                     .child(close_button("m-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
             )
             .children(fields.into_iter().map(|(label, state)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label))
-                    .child(Input::new(state))
+                div().flex().flex_col().gap(px(5.0)).child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label)).child(Input::new(state))
             }))
             .child(
                 div()
@@ -1658,19 +1776,10 @@ impl SchwarckApp {
                     .justify_end()
                     .gap(px(8.0))
                     .mt(px(6.0))
+                    .child(hero_button("m-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
                     .child(
-                        hero_button("m-cancel", "Cancelar", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))),
-                    )
-                    .child(
-                        hero_button_icon(
-                            "m-submit",
-                            IconName::FloppyDisk,
-                            if kind == ModalKind::Login { "Entrar y sincronizar" } else { "Guardar" },
-                            BtnVariant::Primary,
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.submit_modal(cx))),
+                        hero_button_icon("m-submit", IconName::FloppyDisk, if kind == ModalKind::Login { "Entrar y sincronizar" } else { "Guardar" }, BtnVariant::Primary, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.submit_modal(cx))),
                     ),
             );
 
@@ -1698,7 +1807,13 @@ impl Render for SchwarckApp {
         let alerts_count = self.notifications.len();
         let timer_running = self.timer_started_at.is_some();
 
-        // Isla superior: 6 zonas deslizantes (`Segment` con iconos `@gravity-ui/icons`)
+        let editing_doc = self
+            .editing_doc_id
+            .as_ref()
+            .and_then(|id| self.snapshot.docs.iter().find(|d| &d.id == id))
+            .cloned();
+        let is_doc_editor = editing_doc.is_some();
+
         let zone_tabs = sliding_tabs(
             &self.tabs_reg,
             "island-zones",
@@ -1709,22 +1824,14 @@ impl Render for SchwarckApp {
                 .copied()
                 .enumerate()
                 .map(|(i, area)| {
-                    tab_item(
-                        ElementId::Name(format!("zone-{}", area.label()).into()),
-                        Some(area.icon()),
-                        area.label(),
-                        i == active_area_idx,
-                        TabsVariant::Track,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.go_area(area, cx)))
-                    .into_any_element()
+                    tab_item(ElementId::Name(format!("zone-{}", area.label()).into()), Some(area.icon()), area.label(), i == active_area_idx, TabsVariant::Track, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.go_area(area, cx)))
+                        .into_any_element()
                 })
                 .collect(),
             p,
         );
 
-        // Temporizador HeroUI `ButtonGroup` cuando está activo; icono limpio cuando está detenido
         let timer_el: AnyElement = if timer_running {
             button_group(
                 vec![
@@ -1755,34 +1862,18 @@ impl Render for SchwarckApp {
                 .into_any_element()
         };
 
-        // Botón multifunción «Crear» (`SplitButton`: acción principal + flecha `Dropdown`)
         let create_split = split_button_shell(
-            group_segment_button(
-                "isl-create-main",
-                Some(IconName::Plus),
-                Some(create_label.into()),
-                BtnVariant::Primary,
-                BtnSize::Sm,
-                p,
-            )
-            .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
-            .into_any_element(),
-            group_segment_button(
-                "isl-create-more",
-                Some(IconName::ChevronDown),
-                None,
-                BtnVariant::Primary,
-                BtnSize::Sm,
-                p,
-            )
-            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
-            .into_any_element(),
+            group_segment_button("isl-create-main", Some(IconName::Plus), Some(create_label.into()), BtnVariant::Primary, BtnSize::Sm, p)
+                .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
+                .into_any_element(),
+            group_segment_button("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
+                .into_any_element(),
             true,
             BtnVariant::Primary,
             p,
         );
 
-        // Estado Sync (`CloudCheck` o `spinner_icon` GPU girando)
         let sync_btn = div()
             .id("isl-sync")
             .w(px(32.0))
@@ -1794,27 +1885,23 @@ impl Render for SchwarckApp {
             .justify_center()
             .hover(move |s| s.bg(p.surface_tertiary))
             .on_click(cx.listener(|this, _ev, w, cx| {
-                if this.session_email.is_some() {
-                    this.trigger_sync(cx);
-                } else {
-                    this.open_modal(ModalKind::Login, w, cx);
-                }
+                if this.session_email.is_some() { this.trigger_sync(cx); } else { this.open_modal(ModalKind::Login, w, cx); }
             }))
             .child(if self.syncing {
                 spinner_icon(15.0, p.accent).into_any_element()
             } else {
-                icon(IconName::CloudCheck, 16.0, if self.session_email.is_some() { p.success } else { p.muted })
-                    .into_any_element()
+                icon(IconName::CloudCheck, 16.0, if self.session_email.is_some() { p.success } else { p.muted }).into_any_element()
             });
 
-        // Contenido principal + Cross-Fade (Fade-Out saliente + Fade-In entrante)
         let incoming_body = if self.show_ui_catalog {
             catalog_view::render_ui_catalog(self, p, cx).into_any_element()
+        } else if let Some(ref doc) = editing_doc {
+            doc_editor::render_doc_editor(self, doc, p, cx).into_any_element()
         } else {
             self.render_section_body(active_sec, p, cx)
         };
 
-        let in_anim_id = ElementId::Name(format!("scr-in-{}-{}", self.nav_seq, self.show_ui_catalog).into());
+        let in_anim_id = ElementId::Name(format!("scr-in-{}-{}-{}", self.nav_seq, self.show_ui_catalog, is_doc_editor).into());
         let mut stage = div()
             .relative()
             .w_full()
@@ -1822,6 +1909,7 @@ impl Render for SchwarckApp {
 
         if let Some(prev) = self.prev_section
             && !self.show_ui_catalog
+            && !is_doc_editor
         {
             let out_body = self.render_section_body(prev, p, cx);
             let out_anim_id = ElementId::Name(format!("scr-out-{}", self.nav_seq).into());
@@ -1845,7 +1933,6 @@ impl Render for SchwarckApp {
             .text_color(p.fg)
             .flex()
             .flex_col()
-            // ── Isla Flotante Superior (1:1 con `src/ui/negocio/App.jsx`) ──
             .child(
                 div()
                     .w_full()
@@ -1881,9 +1968,7 @@ impl Render for SchwarckApp {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                                        this.go_section(Section::Resumen, cx);
-                                    }))
+                                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx)))
                                     .child("S"),
                             )
                             .child(zone_tabs)
@@ -1893,15 +1978,9 @@ impl Render for SchwarckApp {
                                     .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
                             )
                             .child(badge_anchor(
-                                icon_pill(
-                                    "isl-alerts",
-                                    if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell },
-                                    None,
-                                    self.active_popover == Some(IslandPopover::Alerts),
-                                    p,
-                                )
-                                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
-                                .into_any_element(),
+                                icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
+                                    .into_any_element(),
                                 (alerts_count > 0).then(|| alerts_count.to_string().into()),
                                 if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
                                 p,
@@ -1910,18 +1989,11 @@ impl Render for SchwarckApp {
                             .child(sync_btn)
                             .child(create_split)
                             .child(
-                                icon_pill(
-                                    "isl-account",
-                                    IconName::Display,
-                                    None,
-                                    self.active_popover == Some(IslandPopover::Account),
-                                    p,
-                                )
-                                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
+                                icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
                             ),
                     ),
             )
-            // ── Contenido scrolleable con AreaTabs deslizantes + Cross-Fade ──
             .child(
                 div()
                     .id("main-scroll")
@@ -1929,7 +2001,7 @@ impl Render for SchwarckApp {
                     .w_full()
                     .overflow_y_scroll()
                     .px(px(28.0))
-                    .pb(px(56.0))
+                    .pb(px(88.0))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -1941,7 +2013,7 @@ impl Render for SchwarckApp {
                             .flex_col()
                             .gap(px(18.0))
                             .pt(px(8.0))
-                            .children((!self.show_ui_catalog && area_sections.len() > 1).then(|| {
+                            .children((!self.show_ui_catalog && !is_doc_editor && area_sections.len() > 1).then(|| {
                                 sliding_tabs(
                                     &self.tabs_reg,
                                     "area-tabs",
@@ -1952,16 +2024,9 @@ impl Render for SchwarckApp {
                                         .copied()
                                         .enumerate()
                                         .map(|(i, sec)| {
-                                            tab_item(
-                                                ElementId::Name(format!("tab-{}", sec.label()).into()),
-                                                Some(sec.icon()),
-                                                sec.label(),
-                                                i == active_sec_idx,
-                                                TabsVariant::Track,
-                                                p,
-                                            )
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
-                                            .into_any_element()
+                                            tab_item(ElementId::Name(format!("tab-{}", sec.label()).into()), Some(sec.icon()), sec.label(), i == active_sec_idx, TabsVariant::Track, p)
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
+                                                .into_any_element()
                                         })
                                         .collect(),
                                     p,
@@ -1971,12 +2036,100 @@ impl Render for SchwarckApp {
                     ),
             );
 
+        // Fase P1: ActionBar flotante inferior centrada cuando hay filas seleccionadas en DataGrid
+        if !self.selected_ids.is_empty()
+            && let Some(tbl) = active_sec.bulk_table()
+        {
+            let count = self.selected_ids.len();
+            let ids_vec: Vec<String> = self.selected_ids.iter().cloned().collect();
+            let mut bulk_actions: Vec<AnyElement> = Vec::new();
+            if tbl == "crm_docs" && ids_vec.len() == 1 {
+                let first_id = ids_vec[0].clone();
+                bulk_actions.push(
+                    hero_button_icon("ab-dup", IconName::Copy, "Duplicar", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.selected_ids.clear();
+                            this.duplicate_doc(&first_id, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            bulk_actions.push(
+                hero_button_icon("ab-del", IconName::TrashBin, "Eliminar", BtnVariant::DangerSoft, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.request_delete(
+                            ConfirmDelete {
+                                table: tbl,
+                                ids: ids_vec.clone(),
+                                heading: format!("¿Eliminar {count} elementos seleccionados?"),
+                                message: "Esta acción eliminará los registros de SQLite local y enviará la baja a Supabase.".into(),
+                                close_editor: false,
+                            },
+                            cx,
+                        );
+                    }))
+                    .into_any_element(),
+            );
+
+            root = root.child(
+                div()
+                    .absolute()
+                    .bottom(px(24.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(floating_action_bar(
+                        self.action_bar_seq,
+                        count,
+                        bulk_actions,
+                        close_button("ab-clear", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.selected_ids.clear();
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                        p,
+                    )),
+            );
+        }
+
         if let Some(pop) = self.active_popover {
             root = root.child(self.render_island_popover(pop, p, cx));
         }
 
+        // Fase P3: Drawer lateral derecho
+        if let Some(ref dr) = self.active_drawer {
+            root = root.child(self.render_drawer(dr, p, cx));
+        }
+
         if let Some(modal) = self.active_modal {
             root = root.child(self.render_modal(modal, p, cx));
+        }
+
+        // Fase P3: AlertDialog destructivo
+        if let Some(ref req) = self.confirm_delete {
+            root = root.child(alert_dialog_shell(
+                self.alert_seq,
+                req.heading.clone(),
+                req.message.clone(),
+                hero_button("ad-cancel", "Cancelar", BtnVariant::Tertiary, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.confirm_delete = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                hero_button_icon("ad-confirm", IconName::TrashBin, "Eliminar", BtnVariant::Danger, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
+                    .into_any_element(),
+                close_button("ad-x", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.confirm_delete = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                p,
+            ));
         }
 
         if let Some((seq, ref msg, tone)) = self.toast {
@@ -2009,7 +2162,7 @@ fn main() {
 
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
-        let bounds = Bounds::centered(None, size(px(1380.0), px(860.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1400.0), px(880.0)), cx);
         let _ = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

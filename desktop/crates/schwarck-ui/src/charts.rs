@@ -1,17 +1,18 @@
 //! Gráficos vectoriales nativos en GPU (`gpui::canvas` + `gpui::PathBuilder` + `linear_gradient`),
 //! transcritos 1:1 desde `src/ui/pro/charts.jsx` (HeroUI Pro):
 //! - `sparkline`: línea de tendencia de 2 px con área degradada y punto final con aro de superficie.
-//! - `composed_chart`: gráfico compuesto de un solo eje con series combinables (`Bar`, `Line`, `Area`),
-//!   escala `nice_scale`, rejilla fina, leyenda con muestras exactas y modo tabla opcional.
-//! - `donut_chart`: gráfico circular / anillo vectorial con separación de 2 px entre tramos,
-//!   cifra total centrada y desglose lateral ordenado (pliega en «Otras» a partir de 5).
+//! - `composed_chart` / `composed_chart_interactive`: gráfico compuesto (`Bar`, `Line`, `Area`) en un
+//!   solo eje con escala `nice_scale`, franja de columna activa, globo flotante `bg-overlay` al seleccionar
+//!   un punto y modo tabla opcional.
+//! - `donut_chart` / `donut_chart_interactive`: gráfico circular/anillo con separación de 2 px entre
+//!   tramos, enfoque interactivo por categoría (engrosa +4px y muestra detalle centrado) y leyenda lateral.
 //! - `progress_circle`: anillo de progreso vectorial HeroUI v3 (`ProgressCircle`).
 
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    BorderStyle, Bounds, Corners, Div, Edges, FontWeight, Hsla, ParentElement, PathBuilder,
-    Pixels, SharedString, Styled, canvas, div, hsla, linear_color_stop, linear_gradient, point, px,
-    quad, size,
+    AnyElement, BorderStyle, Bounds, Corners, Div, Edges, FontWeight, Hsla, ParentElement,
+    PathBuilder, Pixels, SharedString, Styled, canvas, div, hsla, linear_color_stop,
+    linear_gradient, point, px, quad, size,
 };
 
 /* ── Utilidades matemáticas compartidas (`niceScale` & `foldParts`) ──────── */
@@ -128,7 +129,6 @@ pub fn sparkline(
                 })
                 .collect();
 
-            // 1. Velo degradado bajo la curva
             let mut area = PathBuilder::fill();
             area.move_to(point(px(coords[0].0), px(coords[0].1)));
             add_smooth_curve(&mut area, &coords);
@@ -144,7 +144,6 @@ pub fn sparkline(
                 window.paint_path(path, grad);
             }
 
-            // 2. Línea suave de 2 px
             let mut stroke = PathBuilder::stroke(px(2.0));
             stroke.move_to(point(px(coords[0].0), px(coords[0].1)));
             add_smooth_curve(&mut stroke, &coords);
@@ -152,7 +151,6 @@ pub fn sparkline(
                 window.paint_path(path, color);
             }
 
-            // 3. Punto terminal con aro de superficie
             let last = coords[n - 1];
             let r = 4.0;
             window.paint_quad(quad(
@@ -171,7 +169,6 @@ pub fn sparkline(
     div().flex_none().w(px(width_px)).h(px(height_px)).child(c)
 }
 
-/// Interpola una curva cúbica suave (Catmull-Rom amortiguada) entre los puntos dados.
 fn add_smooth_curve(pb: &mut PathBuilder, coords: &[(f32, f32)]) {
     if coords.len() < 2 {
         return;
@@ -198,7 +195,7 @@ fn add_smooth_curve(pb: &mut PathBuilder, coords: &[(f32, f32)]) {
     }
 }
 
-/* ── ComposedChart vectorial (Barras + Área + Línea en un solo eje) ──────── */
+/* ── ComposedChart vectorial (Barras + Área + Línea + Globo interactivo) ── */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeriesKind {
@@ -230,12 +227,27 @@ fn legend_swatch(kind: SeriesKind, color: Hsla) -> Div {
     }
 }
 
-/// Gráfico compuesto HeroUI Pro (`Bar` + `Area` + `Line` en un solo eje con rejilla y leyenda).
+/// Versión estándar sin estado de foco externo.
 pub fn composed_chart(
     labels: Vec<String>,
     series: Vec<ChartSeries>,
     height_px: f32,
     as_table: bool,
+    p: Palette,
+) -> Div {
+    composed_chart_interactive(labels, series, height_px, as_table, None, vec![], p)
+}
+
+/// Gráfico compuesto HeroUI Pro interactivo (`charts.jsx`):
+/// - `active_idx`: columna resaltada con banda `surface-secondary`, línea vertical y globo flotante `bg-overlay`.
+/// - `x_buttons`: botones de eje X interactivos opcionales (si está vacío, muestra etiquetas estáticas).
+pub fn composed_chart_interactive(
+    labels: Vec<String>,
+    series: Vec<ChartSeries>,
+    height_px: f32,
+    as_table: bool,
+    active_idx: Option<usize>,
+    x_buttons: Vec<AnyElement>,
     p: Palette,
 ) -> Div {
     let mut all_vals = Vec::new();
@@ -244,7 +256,6 @@ pub fn composed_chart(
     }
     let scale = nice_scale(&all_vals, 4);
 
-    // Leyenda superior con muestras según tipo (barra / línea / área)
     let legend = div().flex().flex_wrap().items_center().gap(px(16.0)).children(
         series.iter().map(|s| {
             div()
@@ -330,8 +341,8 @@ pub fn composed_chart(
     let sep_color = p.separator;
     let border_color = p.border;
     let surface = p.surface;
+    let band_color = p.surface_secondary;
 
-    // Etiquetas Y a la izquierda (ordenadas de arriba hacia abajo)
     let mut y_col = div()
         .w(px(46.0))
         .h(px(height_px))
@@ -371,7 +382,7 @@ pub fn composed_chart(
             let slot = w / n as f32;
             let cx_of = |i: usize| -> f32 { x0 + (i as f32 + 0.5) * slot };
 
-            // 1. Rejilla horizontal de un pelo
+            // 1. Rejilla horizontal fina
             for &tk in &ticks_y {
                 let yy = y_of(tk);
                 let c = if tk.abs() < 1e-6 { border_color } else { sep_color };
@@ -385,7 +396,30 @@ pub fn composed_chart(
                 ));
             }
 
-            // 2. Series de tipo `Area` (relleno degradado suave bajo curva)
+            // 1b. Banda de columna activa (`charts.jsx:217`)
+            if let Some(ai) = active_idx
+                && ai < n
+            {
+                let bx = x0 + ai as f32 * slot;
+                window.paint_quad(quad(
+                    Bounds::new(point(px(bx + 2.0), px(y0 + pad_t)), size(px((slot - 4.0).max(4.0)), px(inner_h))),
+                    Corners::all(px(8.0)),
+                    band_color,
+                    Edges::default(),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+                window.paint_quad(quad(
+                    Bounds::new(point(px(cx_of(ai)), px(y0 + pad_t)), size(px(1.0), px(inner_h))),
+                    Corners::default(),
+                    border_color,
+                    Edges::default(),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+            }
+
+            // 2. Series `Area`
             for s in series_paint.iter().filter(|s| s.kind == SeriesKind::Area) {
                 let coords: Vec<(f32, f32)> = (0..n)
                     .map(|i| (cx_of(i), y_of(s.values.get(i).copied().unwrap_or(0.0))))
@@ -408,7 +442,7 @@ pub fn composed_chart(
                 }
             }
 
-            // 3. Series de tipo `Bar` (ancho máx 16px, puntas redondeadas)
+            // 3. Series `Bar`
             let bars: Vec<&ChartSeries> = series_paint
                 .iter()
                 .filter(|s| s.kind == SeriesKind::Bar)
@@ -421,6 +455,7 @@ pub fn composed_chart(
                 let group_w = bars.len() as f32 * bar_w + bars.len().saturating_sub(1) as f32 * gap;
                 for i in 0..n {
                     let gx = cx_of(i) - group_w * 0.5;
+                    let dim = active_idx.is_some_and(|a| a != i);
                     for (bi, s) in bars.iter().enumerate() {
                         let val = s.values.get(i).copied().unwrap_or(0.0);
                         let yv = y_of(val);
@@ -446,10 +481,11 @@ pub fn composed_chart(
                                 bottom_right: px(r),
                             }
                         };
+                        let col = if dim { s.color.opacity(0.55) } else { s.color };
                         window.paint_quad(quad(
                             Bounds::new(point(px(bx), px(top)), size(px(bar_w), px(bh))),
                             corners,
-                            s.color,
+                            col,
                             Edges::default(),
                             hsla(0.0, 0.0, 0.0, 0.0),
                             BorderStyle::Solid,
@@ -458,7 +494,7 @@ pub fn composed_chart(
                 }
             }
 
-            // 4. Trazo suave de 2 px para series `Line` y `Area` + puntos de control
+            // 4. Líneas `Line` y `Area` + puntos resaltados
             for s in series_paint
                 .iter()
                 .filter(|s| matches!(s.kind, SeriesKind::Line | SeriesKind::Area))
@@ -473,11 +509,11 @@ pub fn composed_chart(
                     if let Ok(path) = stroke.build() {
                         window.paint_path(path, s.color);
                     }
-                    // Puntos suaves en el último dato (y vértices si son <= 8 periodos)
+                    let focus_i = active_idx.filter(|&i| i < coords.len()).unwrap_or(coords.len() - 1);
                     let show_all = coords.len() <= 8;
                     for (idx, &(px_x, px_y)) in coords.iter().enumerate() {
-                        if show_all || idx == coords.len() - 1 {
-                            let r = if idx == coords.len() - 1 { 4.5 } else { 3.0 };
+                        if show_all || idx == focus_i {
+                            let r = if idx == focus_i { 5.0 } else { 3.0 };
                             window.paint_quad(quad(
                                 Bounds::new(
                                     point(px(px_x - r), px(px_y - r)),
@@ -485,7 +521,7 @@ pub fn composed_chart(
                                 ),
                                 Corners::all(px(r)),
                                 s.color,
-                                Edges::all(px(1.8)),
+                                Edges::all(px(2.0)),
                                 surface,
                                 BorderStyle::Solid,
                             ));
@@ -498,27 +534,84 @@ pub fn composed_chart(
     .flex_1()
     .h(px(height_px));
 
-    // Etiquetas X debajo del lienzo
-    let x_row = div()
-        .w_full()
-        .pl(px(46.0))
-        .flex()
-        .items_center()
-        .children(labels.into_iter().map(|lbl| {
+    // Globo flotante `bg-overlay` cuando hay un punto inspeccionado (`charts.jsx:295`)
+    let tooltip_el = active_idx.and_then(|ai| {
+        let lbl = labels.get(ai)?;
+        Some(
             div()
-                .flex_1()
-                .text_center()
-                .text_xs()
-                .text_color(p.muted)
-                .child(lbl)
-        }));
+                .rounded(px(16.0))
+                .bg(p.overlay)
+                .border_1()
+                .border_color(p.border)
+                .shadow(p.overlay_shadow())
+                .px(px(12.0))
+                .py(px(8.0))
+                .flex()
+                .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.fg)
+                        .child(lbl.clone()),
+                )
+                .children(series.iter().map(|s| {
+                    let v = s.values.get(ai).copied().unwrap_or(0.0);
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(legend_swatch(s.kind, s.color))
+                        .child(div().text_xs().text_color(p.muted).child(s.name.clone()))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("${v:.0}")))
+                })),
+        )
+    });
+
+    let x_row = if !x_buttons.is_empty() {
+        div()
+            .w_full()
+            .pl(px(46.0))
+            .flex()
+            .items_center()
+            .children(x_buttons)
+    } else {
+        div()
+            .w_full()
+            .pl(px(46.0))
+            .flex()
+            .items_center()
+            .children(labels.into_iter().enumerate().map(|(i, lbl)| {
+                let is_act = active_idx == Some(i);
+                div()
+                    .flex_1()
+                    .text_center()
+                    .text_xs()
+                    .font_weight(if is_act { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .text_color(if is_act { p.fg } else { p.muted })
+                    .child(lbl)
+            }))
+    };
+
+    let mut header_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(legend);
+    if let Some(tt) = tooltip_el {
+        header_row = header_row.child(tt);
+    }
 
     div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(legend)
+        .child(header_row)
         .child(div().w_full().flex().items_stretch().child(y_col).child(plot))
         .child(x_row)
 }
@@ -557,7 +650,6 @@ pub fn fold_parts(parts: &[DonutPart], max: usize, p: Palette) -> Vec<(String, f
     out
 }
 
-/// Pinta un arco circular suave con `PathBuilder::stroke` entre ángulos `a0..a1` (0 rad = arriba).
 fn paint_ring_arc(
     window: &mut gpui::Window,
     cx: f32,
@@ -588,7 +680,7 @@ fn paint_ring_arc(
     }
 }
 
-/// Gráfico circular / anillo vectorial exacto de HeroUI Pro con total centrado y leyenda lateral.
+/// Versión estándar del anillo sin foco activo.
 pub fn donut_chart(
     parts: &[DonutPart],
     total_label: impl Into<SharedString>,
@@ -596,10 +688,27 @@ pub fn donut_chart(
     size_px: f32,
     p: Palette,
 ) -> Div {
+    donut_chart_interactive(parts, total_label, total_formatted, size_px, None, vec![], p)
+}
+
+/// Gráfico circular / anillo vectorial con foco interactivo por tramo (`charts.jsx:DonutChart`).
+pub fn donut_chart_interactive(
+    parts: &[DonutPart],
+    total_label: impl Into<SharedString>,
+    total_formatted: impl Into<SharedString>,
+    size_px: f32,
+    active_slice: Option<usize>,
+    custom_legend_rows: Vec<AnyElement>,
+    p: Palette,
+) -> Div {
     let folded = fold_parts(parts, 5, p);
     let total: f64 = folded.iter().map(|x| x.1).sum();
     let arcs_paint = folded.clone();
     let track_color = p.surface_secondary;
+    let active_info = active_slice.and_then(|i| folded.get(i)).map(|(lbl, val, _)| {
+        let pct = if total > 0.0 { (*val / total * 100.0).round() as u32 } else { 0 };
+        (lbl.clone(), format!("${val:.0}"), format!("{pct}%"))
+    });
 
     let ring = canvas(
         |_, _, _| (),
@@ -607,20 +716,10 @@ pub fn donut_chart(
             let cx: f32 = bounds.center().x.into();
             let cy: f32 = bounds.center().y.into();
             let side: f32 = bounds.size.width.min(bounds.size.height).into();
-            let stroke = (side * 0.145).clamp(10.0, 24.0);
-            let r = (side * 0.5 - stroke * 0.5 - 2.0).max(8.0);
+            let stroke = (side * 0.145).clamp(10.0, 22.0);
+            let r = (side * 0.5 - stroke * 0.5 - 4.0).max(8.0);
 
-            // Anillo base
-            paint_ring_arc(
-                window,
-                cx,
-                cy,
-                r,
-                stroke,
-                0.0,
-                std::f32::consts::TAU,
-                track_color,
-            );
+            paint_ring_arc(window, cx, cy, r, stroke, 0.0, std::f32::consts::TAU, track_color);
 
             if total <= 0.0 || arcs_paint.is_empty() {
                 return;
@@ -631,17 +730,29 @@ pub fn donut_chart(
                 0.0
             };
             let mut cursor = 0.0_f32;
-            for (_, val, col) in &arcs_paint {
+            for (i, (_, val, col)) in arcs_paint.iter().enumerate() {
                 let span = (*val / total) as f32 * std::f32::consts::TAU;
                 let from = cursor + pad_a * 0.5;
                 let to = (cursor + span - pad_a * 0.5).max(from + 0.01);
-                paint_ring_arc(window, cx, cy, r, stroke, from, to, *col);
+                let is_active = active_slice == Some(i);
+                let sw = if is_active { stroke + 4.0 } else { stroke };
+                let c = if active_slice.is_some() && !is_active {
+                    col.opacity(0.42)
+                } else {
+                    *col
+                };
+                paint_ring_arc(window, cx, cy, r, sw, from, to, c);
                 cursor += span;
             }
         },
     )
     .w(px(size_px))
     .h(px(size_px));
+
+    let (center_lbl, center_val, center_sub) = match active_info {
+        Some((l, v, pct)) => (SharedString::from(l), SharedString::from(v), Some(pct)),
+        None => (total_label.into(), total_formatted.into(), None),
+    };
 
     let ring_box = div()
         .relative()
@@ -657,53 +768,43 @@ pub fn donut_chart(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .child(div().text_xs().text_color(p.muted).child(total_label.into()))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.fg)
-                        .child(total_formatted.into()),
-                ),
+                .child(div().text_xs().text_color(p.muted).child(center_lbl))
+                .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.fg).child(center_val))
+                .children(center_sub.map(|s| div().text_xs().text_color(p.muted).child(s))),
         );
 
-    let legend = div()
-        .flex_1()
-        .min_w(px(160.0))
-        .flex()
-        .flex_col()
-        .gap(px(7.0))
-        .children(folded.into_iter().map(|(label, val, col)| {
-            let pct = if total > 0.0 {
-                (val / total * 100.0).round() as u32
-            } else {
-                0
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(8.0))
-                .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(col))
-                .child(div().flex_1().text_xs().text_color(p.fg).child(label))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.fg)
-                        .child(format!("${:.0}", val)),
-                )
-                .child(
-                    div()
-                        .w(px(34.0))
-                        .text_right()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(format!("{pct}%")),
-                )
-        }));
+    let legend = if !custom_legend_rows.is_empty() {
+        div()
+            .flex_1()
+            .min_w(px(160.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .children(custom_legend_rows)
+    } else {
+        div()
+            .flex_1()
+            .min_w(px(160.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .children(folded.into_iter().enumerate().map(|(i, (label, val, col))| {
+                let pct = if total > 0.0 { (val / total * 100.0).round() as u32 } else { 0 };
+                let focused = active_slice == Some(i);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(6.0))
+                    .py(px(3.0))
+                    .rounded(px(8.0))
+                    .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(col))
+                    .child(div().flex_1().text_xs().text_color(p.fg).child(label))
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("${:.0}", val)))
+                    .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
+            }))
+    };
 
     div()
         .w_full()
@@ -717,7 +818,6 @@ pub fn donut_chart(
 
 /* ── ProgressCircle vectorial (HeroUI v3) ────────────────────────────────── */
 
-/// Anillo de progreso circular vectorial (`ProgressCircle` HeroUI v3).
 pub fn progress_circle(pct: f32, size_px: f32, tone: Tone, show_label: bool, p: Palette) -> Div {
     let clamped = pct.clamp(0.0, 100.0);
     let fill = p.tone_solid(tone);
@@ -791,6 +891,6 @@ mod tests {
         let folded = fold_parts(&parts, 5, p);
         assert_eq!(folded.len(), 5);
         assert_eq!(folded[4].0, "Otras");
-        assert!((folded[4].1 - 600.0).abs() < 1e-6); // 100 + 200 + 300
+        assert!((folded[4].1 - 600.0).abs() < 1e-6);
     }
 }

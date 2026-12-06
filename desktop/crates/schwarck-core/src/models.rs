@@ -405,6 +405,23 @@ pub struct AgingSummary {
     pub days_60_plus: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeWidgetSlot {
+    pub id: String,
+    pub size: String, // "s" | "m" | "l" | "xl"
+}
+
+pub fn default_home_layout() -> Vec<HomeWidgetSlot> {
+    vec![
+        HomeWidgetSlot { id: "kpis".into(), size: "xl".into() },
+        HomeWidgetSlot { id: "cashflow".into(), size: "l".into() },
+        HomeWidgetSlot { id: "categories".into(), size: "s".into() },
+        HomeWidgetSlot { id: "shortcuts".into(), size: "s".into() },
+        HomeWidgetSlot { id: "receivable".into(), size: "s".into() },
+        HomeWidgetSlot { id: "activity".into(), size: "s".into() },
+    ]
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub customers: Vec<Customer>,
@@ -767,6 +784,95 @@ impl LocalDb {
             fresh
         };
         Ok(Some(format!("https://schwarckdev.com/documento/#{token}")))
+    }
+
+    /// Duplica un documento como borrador limpio (misma regla que `src/ui/negocio/editor/Editor.jsx:96`).
+    pub fn duplicate_doc(&self, doc_id: &str) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.id = String::new();
+        doc.number = String::new();
+        doc.status = "draft".into();
+        doc.issue_date = today_iso();
+        doc.payments.clear();
+        doc.share_token = None;
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Convierte una propuesta o cotización en una factura borrador lista para emitir.
+    pub fn convert_doc_to_invoice(&self, doc_id: &str) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.id = String::new();
+        doc.doc_type = "invoice".into();
+        doc.number = String::new();
+        doc.status = "draft".into();
+        doc.issue_date = today_iso();
+        doc.payments.clear();
+        doc.share_token = None;
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Actualiza el estado de un documento (`draft`, `sent`, `accepted`, `declined`, `void`).
+    pub fn set_doc_status(&self, doc_id: &str, status: &str) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.status = status.into();
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Elimina una línea de concepto de un documento por índice.
+    pub fn remove_doc_line_item(&self, doc_id: &str, idx: usize) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        if idx < doc.items.len() {
+            doc.items.remove(idx);
+        }
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Cambia el cliente asignado a un documento.
+    pub fn set_doc_customer(&self, doc_id: &str, customer_id: &str) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.customer_id = customer_id.into();
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Cambia la moneda (`USD` / `VES`) de un documento.
+    pub fn set_doc_currency(&self, doc_id: &str, currency: &str) -> Result<Option<DocRecord>> {
+        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+            return Ok(None);
+        };
+        doc.currency = currency.into();
+        let saved = self.save_doc(doc)?;
+        Ok(Some(saved))
+    }
+
+    /// Carga la disposición personalizable de widgets de `Inicio` (`ui:home_layout:v1`).
+    pub fn load_home_layout(&self) -> Vec<HomeWidgetSlot> {
+        self.get_meta("ui:home_layout:v1")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Vec<HomeWidgetSlot>>(&raw).ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_home_layout)
+    }
+
+    /// Guarda la disposición personalizable de widgets de `Inicio` en SQLite.
+    pub fn save_home_layout(&self, layout: &[HomeWidgetSlot]) -> Result<()> {
+        let json = serde_json::to_string(layout)?;
+        self.set_meta("ui:home_layout:v1", &json)
     }
 
     pub fn list_campaigns(&self) -> Result<Vec<Campaign>> {
@@ -1271,5 +1377,14 @@ mod tests {
         assert_eq!(snap2.unbilled_hours, 0.0);
         assert_eq!(snap2.docs_count, 2);
         assert!(db.stats().expect("stats").pending_outbox >= 3);
+
+        // Fase P2: duplicar documento, eliminar línea y guardar layout personalizable de Inicio
+        let dup = db.duplicate_doc(&doc_id).expect("dup").expect("doc");
+        assert_eq!(dup.status, "draft");
+        assert!(dup.number.is_empty());
+        let mut custom = default_home_layout();
+        custom.push(HomeWidgetSlot { id: "pipeline".into(), size: "m".into() });
+        db.save_home_layout(&custom).expect("save layout");
+        assert_eq!(db.load_home_layout().len(), custom.len());
     }
 }
