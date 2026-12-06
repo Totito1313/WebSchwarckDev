@@ -118,35 +118,6 @@ pub fn data_grid_filter_button(
         }))
 }
 
-/// Campo de búsqueda HeroUI v3 exacto (`search-field.css:23-138` + `theme.css:24,54,126`):
-/// `h-9` (`36 px`), `rounded-field` (`14 px`), `bg-field` (`#ffffff` claro / `#0d0d0f` oscuro),
-/// lupa de `16 px` (`size-4`) a la izquierda y `Input::appearance(false)` transparente sin doble marco.
-pub fn search_field_pill(
-    input_el: AnyElement,
-    clear_btn: Option<AnyElement>,
-    width_px: f32,
-    p: Palette,
-) -> Div {
-    let field_fill = if p.dark { p.field_bg } else { p.surface };
-    let hover_border = p.fg.opacity(if p.dark { 0.16 } else { 0.14 });
-    div()
-        .w(px(width_px))
-        .h(px(36.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
-        .rounded(px(14.0))
-        .bg(field_fill)
-        .border_1()
-        .border_color(p.border)
-        .hover(move |s| s.border_color(hover_border))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(icon(IconName::Magnifier, 15.0, p.muted))
-        .child(div().flex_1().min_w(px(0.0)).text_sm().text_color(p.fg).child(input_el))
-        .children(clear_btn)
-}
-
 /// Contenedor `DataGrid` HeroUI v3 exacto (`table.css:25-274` — `.table-root--primary`):
 /// - Bandeja exterior `bg-surface-secondary` (`rounded-[20px]`, `px-1 pb-1`) donde viven las cabeceras
 ///   de columna separadas por divisores verticales de `16 px`.
@@ -274,8 +245,8 @@ pub fn floating_action_bar(
                 .rounded_full()
                 .bg(p.accent)
                 .text_color(p.accent_fg)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
                 .flex()
                 .items_center()
                 .justify_center()

@@ -13,18 +13,18 @@ use schwarck_ui::{
     BtnSize, BtnVariant, CardVariant, ChartSeries, CheckState, ChipVariant, DonutPart, IconName,
     KpiSpec, LoaderVariant, Palette, SeriesKind, SwitchIcons, SwitchSize, TabsVariant,
     TimelineEvent, Tone, accordion_item, avatar_group, badge_anchor, breadcrumbs, button,
-    button_group, calendar_day_cell, calendar_shell, close_button, color_swatch,
-    composed_chart_interactive, data_grid_row, data_grid_shell, date_picker_trigger, days_in_month,
+    button_group, calendar_month_days, format_date_es, hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_listbox_item, hero_select_popover, hero_select_trigger, hero_text_field, close_button, color_swatch,
+    composed_chart_interactive, data_grid_row, data_grid_shell, days_in_month,
     donut_chart_interactive, dropdown_item, dropdown_section_header, empty_state, fold_parts,
     grid_col_header, group_segment_button, group_segment_left, group_segment_right, hero_alert,
     hero_button, hero_button_ex,
     hero_button_icon, hero_card, hero_checkbox, hero_chip, hero_loader, hero_radio, hero_slider,
     hero_stepper_horizontal, hero_switch, hero_tag, hero_timeline, icon, icon_button, kanban_card,
-    kanban_column, kbd, kpi_group_widget, listbox_item, number_stepper, page_header,
+    kanban_column, kbd, kpi_group_widget, number_stepper, page_header,
     pagination_bar, person_avatar, popover_surface, progress_circle, progress_meter,
-    select_trigger, separator_h, skeleton_box, sliding_tabs, soft_chip, split_button_shell,
+    separator_h, skeleton_box, sliding_tabs, soft_chip, split_button_shell,
     status_chip, step_month, stepper_btn, switch_field, tab_item, toggle_button,
-    toggle_button_group, toggle_group_item, trend_chip, weekday_monday_zero, widget,
+    toggle_button_group, toggle_group_item, trend_chip, widget,
 };
 
 const CAT_TABS: [(&str, IconName); 4] = [
@@ -191,104 +191,73 @@ fn render_tab_buttons(
         .map(|(_, l)| *l)
         .unwrap_or("USD");
 
-    let select_demo = div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(6.0))
-        .child(
-            select_trigger("cat-sel-trig", Some("Moneda principal (Select)".into()), cur_label, false, app.catalog_select_open, p)
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _ev, _w, cx| {
-                    this.catalog_select_open = !this.catalog_select_open;
-                    cx.notify();
-                })),
-        )
-        .children(app.catalog_select_open.then(|| {
-            popover_surface(
-                "cat-sel-pop",
-                236.0,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .children(currencies.into_iter().map(|(code, desc)| {
-                        listbox_item(
-                            ElementId::Name(format!("cat-opt-{code}").into()),
-                            code,
-                            Some(desc.into()),
-                            app.catalog_currency == code,
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.catalog_currency = code;
-                            this.catalog_select_open = false;
-                            this.push_toast(format!("Moneda seleccionada: {code}"), Tone::Accent, cx);
-                        }))
+    // `Select` HeroUI v3: `select__trigger` de campo y `ListBox` en su `select__popover`.
+    let mut select_field = div().relative().w(px(236.0)).child(
+        hero_select_trigger("cat-sel-trig", cur_label, false, app.catalog_select_open, p).on_click(cx.listener(|this, _ev, _w, cx| {
+            this.catalog_select_open = !this.catalog_select_open;
+            cx.notify();
+        })),
+    );
+    if app.catalog_select_open {
+        let items: Vec<AnyElement> = currencies
+            .into_iter()
+            .map(|(code, desc)| {
+                hero_listbox_item(ElementId::Name(format!("cat-opt-{code}").into()), code, Some(desc.into()), app.catalog_currency == code, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.catalog_currency = code;
+                        this.catalog_select_open = false;
+                        cx.notify();
                     }))
-                    .into_any_element(),
-                p,
-            )
-        }));
+                    .into_any_element()
+            })
+            .collect();
+        select_field = select_field.child(hero_select_popover(0, 236.0, items, 30, p));
+    }
+    let select_demo = hero_text_field(Some("Moneda principal".into()), false, None, None, select_field, p);
 
-    // DatePicker + Calendar interactivo gregoriano (Fase P3)
+    // `DatePicker` HeroUI v3: disparador de campo + `Calendar` (`calendar.css`) en su popover.
     let (cy, cm, cd) = (app.catalog_cal_year, app.catalog_cal_month, app.catalog_cal_day);
-    let offset = weekday_monday_zero(cy, cm, 1);
-    let dim = days_in_month(cy, cm);
-    let mut cal_cells: Vec<AnyElement> = Vec::new();
-    for i in 0..offset {
-        cal_cells.push(calendar_day_cell(ElementId::Name(format!("cal-pad-{i}").into()), None, false, false, p).into_any_element());
-    }
-    for day in 1..=dim {
-        let is_sel = day == cd;
-        let is_today = cy == 2026 && cm == 12 && day == 6;
-        cal_cells.push(
-            calendar_day_cell(ElementId::Name(format!("cal-d-{day}").into()), Some(day), is_sel, is_today, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let selected = format!("{cy:04}-{cm:02}-{cd:02}");
+    let cells: Vec<AnyElement> = calendar_month_days(cy, cm)
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let iso = format!("{:04}-{:02}-{:02}", d.year, d.month, d.day);
+            let mut cell = hero_calendar_cell(ElementId::Name(format!("cal-d-{i}").into()), d, !d.outside && iso == selected, iso == today, p);
+            if !d.outside {
+                let day = d.day;
+                cell = cell.on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.catalog_cal_day = day;
-                    this.push_toast(format!("Fecha elegida: {:04}-{:02}-{:02}", cy, cm, day), Tone::Accent, cx);
-                }))
-                .into_any_element(),
-        );
-    }
-
-    let date_demo = div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(8.0))
-        .child(
-            date_picker_trigger("cat-dt-trig", "Fecha de vencimiento (DatePicker)", format!("{cy:04}-{cm:02}-{cd:02}"), app.catalog_date_open, p)
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _ev, _w, cx| {
-                    this.catalog_date_open = !this.catalog_date_open;
+                    this.catalog_date_open = false;
                     cx.notify();
-                })),
-        )
-        .children(app.catalog_date_open.then(|| {
-            calendar_shell(
-                cy,
-                cm,
-                icon_button("cal-prev", IconName::ChevronLeft, BtnVariant::Ghost, BtnSize::Sm, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        let (ny, nm) = step_month(this.catalog_cal_year, this.catalog_cal_month, -1);
-                        this.catalog_cal_year = ny;
-                        this.catalog_cal_month = nm;
-                        this.catalog_cal_day = this.catalog_cal_day.min(days_in_month(ny, nm));
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                icon_button("cal-next", IconName::ChevronRight, BtnVariant::Ghost, BtnSize::Sm, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        let (ny, nm) = step_month(this.catalog_cal_year, this.catalog_cal_month, 1);
-                        this.catalog_cal_year = ny;
-                        this.catalog_cal_month = nm;
-                        this.catalog_cal_day = this.catalog_cal_day.min(days_in_month(ny, nm));
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                cal_cells,
-                p,
-            )
-        }));
+                }));
+            }
+            cell.into_any_element()
+        })
+        .collect();
+    let mut date_field = div().relative().w(px(210.0)).child(
+        hero_date_trigger("cat-dt-trig", format_date_es(&selected).unwrap_or_default(), false, app.catalog_date_open, p).on_click(cx.listener(|this, _ev, _w, cx| {
+            this.catalog_date_open = !this.catalog_date_open;
+            cx.notify();
+        })),
+    );
+    if app.catalog_date_open {
+        let step = |delta: i32| {
+            move |this: &mut SchwarckApp, _ev: &gpui::ClickEvent, _w: &mut gpui::Window, cx: &mut gpui::Context<SchwarckApp>| {
+                let (ny, nm) = step_month(this.catalog_cal_year, this.catalog_cal_month, delta);
+                this.catalog_cal_year = ny;
+                this.catalog_cal_month = nm;
+                this.catalog_cal_day = this.catalog_cal_day.min(days_in_month(ny, nm));
+                cx.notify();
+            }
+        };
+        let prev = hero_calendar_nav("cal-prev", true, p).on_click(cx.listener(step(-1))).into_any_element();
+        let next = hero_calendar_nav("cal-next", false, p).on_click(cx.listener(step(1))).into_any_element();
+        let calendar = hero_calendar(cy, cm, prev, next, cells, p).into_any_element();
+        date_field = date_field.child(hero_date_popover(0, 210.0, calendar, 30, p));
+    }
+    let date_demo = hero_text_field(Some("Fecha de vencimiento".into()), false, None, None, date_field, p);
 
     div()
         .flex()
@@ -580,8 +549,7 @@ fn render_tab_charts_pro(
                     cx.notify();
                 }))
                 .text_center()
-                .text_xs()
-                .font_weight(if act { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                .text_size(px(10.0))
                 .text_color(if act { p.fg } else { p.muted })
                 .child(lbl.clone())
                 .into_any_element()
@@ -644,7 +612,7 @@ fn render_tab_charts_pro(
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("DataGrid Pro interactivo"))
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("DataGrid Pro interactivo"))
                         .child(soft_chip(format!("{} marcadas", app.catalog_grid_selected.len()), Tone::Accent, p)),
                 )
                 .child(div().text_xs().text_color(p.muted).child("Marca filas para ver selección múltiple."))
@@ -680,10 +648,10 @@ fn render_tab_charts_pro(
                                     })),
                             )
                             .into_any_element(),
-                        div().w(px(140.0)).text_xs().font_weight(FontWeight::SEMIBOLD).child(num).into_any_element(),
+                        div().w(px(140.0)).text_xs().font_weight(FontWeight::MEDIUM).child(num).into_any_element(),
                         div().flex_1().text_xs().child(client).into_any_element(),
                         div().w(px(110.0)).child(status_chip(st, p)).into_any_element(),
-                        div().w(px(90.0)).text_right().text_xs().font_weight(FontWeight::BOLD).child(amt).into_any_element(),
+                        div().w(px(90.0)).text_right().text_xs().font_weight(FontWeight::SEMIBOLD).child(amt).into_any_element(),
                     ],
                     p,
                 )
@@ -829,8 +797,8 @@ fn render_tab_charts_pro(
                                 .flex_1()
                                 .flex()
                                 .gap(px(10.0))
-                                .child(kanban_column("Por hacer", 1, Tone::Warning, vec![kanban_card(p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Pasarela Pago Móvil")).child(soft_chip("Alta", Tone::Danger, p)).into_any_element()], p))
-                                .child(kanban_column("En curso", 1, Tone::Accent, vec![kanban_card(p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Gráficos vectoriales GPU")).child(soft_chip("Rust", Tone::Accent, p)).into_any_element()], p)),
+                                .child(kanban_column("Por hacer", 1, IconName::CircleDashed, Tone::Default, vec![kanban_card(p).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Pasarela Pago Móvil")).child(soft_chip("Alta", Tone::Danger, p)).into_any_element()], p))
+                                .child(kanban_column("En curso", 1, IconName::CirclePlay, Tone::Accent, vec![kanban_card(p).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Gráficos vectoriales GPU")).child(soft_chip("Rust", Tone::Accent, p)).into_any_element()], p)),
                         ),
                 ),
             p,
@@ -911,10 +879,10 @@ fn render_tab_data_layers(
                     div()
                         .flex()
                         .gap(px(10.0))
-                        .child(div().flex_1().child(hero_card(CardVariant::Default, p).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Default")).child(div().text_xs().text_color(p.muted).child("Superficie principal"))))
-                        .child(div().flex_1().child(hero_card(CardVariant::Secondary, p).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Secondary")).child(div().text_xs().text_color(p.muted).child("Contenedor suave"))))
-                        .child(div().flex_1().child(hero_card(CardVariant::Tertiary, p).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Tertiary")).child(div().text_xs().text_color(p.muted).child("Tarjeta anidada"))))
-                        .child(div().flex_1().child(hero_card(CardVariant::Transparent, p).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("Transparent")).child(div().text_xs().text_color(p.muted).child("Solo contorno")))),
+                        .child(div().flex_1().child(hero_card(CardVariant::Default, p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Default")).child(div().text_xs().text_color(p.muted).child("Superficie principal"))))
+                        .child(div().flex_1().child(hero_card(CardVariant::Secondary, p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Secondary")).child(div().text_xs().text_color(p.muted).child("Contenedor suave"))))
+                        .child(div().flex_1().child(hero_card(CardVariant::Tertiary, p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Tertiary")).child(div().text_xs().text_color(p.muted).child("Tarjeta anidada"))))
+                        .child(div().flex_1().child(hero_card(CardVariant::Transparent, p).child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Transparent")).child(div().text_xs().text_color(p.muted).child("Solo contorno")))),
                 ),
             p,
         ))

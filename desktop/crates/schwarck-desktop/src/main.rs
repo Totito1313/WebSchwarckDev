@@ -9,19 +9,22 @@
 
 mod catalog_view;
 mod doc_editor;
+mod forms;
 mod views;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context, DragMoveEvent, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement,
-    Styled, Window, WindowBounds, WindowOptions, deferred, div, point, px, size,
+    EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, deferred, div, point,
+    px, size,
 };
-use gpui_component::input::{Input, InputState};
+use gpui::prelude::FluentBuilder;
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{Root, Theme as ComponentTheme, ThemeMode as ComponentThemeMode};
 use schwarck_core::chat::ChatMessage;
 use schwarck_core::db::{LocalDb, LocalDbStats};
-use schwarck_core::finance::{DocTax, parse_amount};
+use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense,
@@ -35,15 +38,19 @@ use schwarck_core::notifications::{
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
-    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, IconName, Palette, SortDir, TabsRegistry,
+    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
     button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item,
     dropdown_section_header, floating_action_bar, group_segment_left, group_segment_right,
-    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill, kbd,
+    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill,
     person_avatar, popover_surface, separator_h, sliding_tabs, soft_chip, spinner_icon,
     split_button_shell, stat_card, status_chip, tab_item, toast_banner, toggle_button_group,
-    toggle_group_item,
+    toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
+    currency_segment_content, form_grid, format_date_es, hero_calendar, hero_calendar_cell,
+    hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_description, hero_field_frame,
+    hero_field_group, hero_label, hero_chip, hero_list_item, hero_listbox_item, hero_search_field, hero_select_popover, hero_select_trigger,
+    hero_text_field, hero_toggle_segment, search_clear_button, step_month, switch_field,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -244,6 +251,27 @@ const CREATE_ACTIONS: &[(&str, &str, &str, IconName, ModalKind)] = &[
     ("campaign", "Crecer", "Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign),
 ];
 
+/// `gpui-component` toma del tema el marcador, el cursor y la selección de sus campos: se
+/// alinean con `--field-placeholder`, `--foreground` y `--accent` cada vez que cambia el tema.
+/// `placeholder` del `SearchField` de cada pantalla de Ventas (`searchPlaceholder` de su `DataGrid`,
+/// `Leads.jsx:937` y `Catalogo.jsx:102`).
+fn ventas_search_placeholder(section: Section) -> &'static str {
+    match section {
+        Section::Leads => "Buscar un lead…",
+        Section::Catalogo => "Buscar en el catálogo…",
+        Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente",
+        _ => "Nombre, empresa, correo o teléfono",
+    }
+}
+
+fn sync_field_colors(p: Palette, cx: &mut App) {
+    let t = ComponentTheme::global_mut(cx);
+    t.muted_foreground = p.field_placeholder;
+    t.foreground = p.fg;
+    t.caret = p.fg;
+    t.selection = p.accent.opacity(if p.dark { 0.35 } else { 0.25 });
+}
+
 fn find_create_action(key: &str) -> Option<(&'static str, IconName, ModalKind)> {
     CREATE_ACTIONS
         .iter()
@@ -296,6 +324,24 @@ pub enum DrawerTarget {
     Customer(String),
     Lead(String),
     CatalogDemo,
+}
+
+/// A dónde lleva un resultado del buscador (`CommandPalette` de `App.jsx`).
+#[derive(Debug, Clone)]
+pub enum PaletteTarget {
+    Section(Section),
+    Customer(String),
+    Lead(String),
+    Doc(Section, String),
+}
+
+/// Un `ListBox.Item` del buscador: `Label` + `Description`.
+#[derive(Debug, Clone)]
+pub struct PaletteHit {
+    pub id: String,
+    pub label: String,
+    pub sub: String,
+    pub target: PaletteTarget,
 }
 
 #[derive(Debug, Clone)]
@@ -435,6 +481,8 @@ pub struct SchwarckApp {
     pub nav_seq: u64,
     pub switch_seq: u64,
     pub last_toggled_switch: Option<&'static str>,
+    /// La plantilla marcada en «Nueva propuesta» (`useState('app')`).
+    pub proposal_template: &'static str,
     pub modal_seq: u64,
     pub toast_seq: u64,
     pub toast: Option<(u64, String, Tone)>,
@@ -460,13 +508,30 @@ pub struct SchwarckApp {
     pub catalog_grid_selected: BTreeSet<String>,
     pub catalog_accordion: Option<usize>,
     pub catalog_page: usize,
-    pub in_home_notes: Entity<InputState>,
+    pub in_home_notes: Entity<TextareaState>,
+    /// Turno del guardado diferido de las notas (`setTimeout(…, 600)` de `Notas`).
+    pub notes_save_seq: u64,
     pub in_ventas_search: Entity<InputState>,
+    /// Sección para la que está preparado el buscador de Ventas: al cambiar se vacía y toma su
+    /// `placeholder` (cada pantalla web monta su propio `SearchField`).
+    pub ventas_search_for: Option<Section>,
+    /// Buscador de la paleta de comandos (Ctrl+K).
     in_1: Entity<InputState>,
-    in_2: Entity<InputState>,
-    in_3: Entity<InputState>,
-    in_4: Entity<InputState>,
     in_pass: Entity<InputState>,
+    /// Campos de los formularios (`FormModal`): textos y áreas reutilizados por cada ventana.
+    form_inputs: Vec<Entity<InputState>>,
+    form_areas: Vec<Entity<TextareaState>>,
+    /// Valores de `Select`, `CurrencyPicker`, `DateInput` y `SwitchField` del formulario abierto.
+    pub form_values: BTreeMap<&'static str, String>,
+    /// `FieldError` por campo y error general (`<p className="text-sm text-danger">`).
+    form_errors: BTreeMap<&'static str, SharedString>,
+    form_error: Option<SharedString>,
+    form_open_select: Option<&'static str>,
+    form_open_date: Option<&'static str>,
+    form_cal: (i32, u32),
+    form_seq: u64,
+    /// Campo con el foco en este fotograma (para el anillo `ring-2 ring-focus`).
+    pub focused_input: Option<EntityId>,
     focus_handle: FocusHandle,
 }
 
@@ -493,6 +558,7 @@ impl SchwarckApp {
             Some(window),
             cx,
         );
+        sync_field_colors(theme.palette(), cx);
 
         let home_layout = db.load_home_layout();
         let home_shortcuts = db.load_home_shortcuts();
@@ -516,15 +582,16 @@ impl SchwarckApp {
             .unwrap_or_default();
 
         let in_home_notes = cx.new(|cx| {
-            let mut s = InputState::new(window, cx)
-                .placeholder("Lo que no quieres olvidar: ideas, llamadas pendientes, recordatorios...");
+            let mut s = TextareaState::new(window, cx)
+                .rows(7)
+                .placeholder("Lo que no quieres olvidar: ideas, llamadas pendientes, recordatorios…");
             if !saved_notes.is_empty() {
                 s.set_value(saved_notes, window, cx);
             }
             s
         });
         let in_ventas_search = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre, empresa, correo o teléfono"));
-        let in_1 = cx.new(|cx| InputState::new(window, cx));
+        let in_1 = cx.new(|cx| InputState::new(window, cx).placeholder("Clientes, facturas, tareas, páginas o secciones…"));
         cx.observe(&in_ventas_search, |_, _, cx| cx.notify()).detach();
         // Solo repintamos al teclear en `in_1` si está abierto CommandPalette (evita recargar widgets de fondo en otros modales).
         cx.observe(&in_1, |this, _, cx| {
@@ -533,10 +600,48 @@ impl SchwarckApp {
             }
         })
         .detach();
-        let in_2 = cx.new(|cx| InputState::new(window, cx));
-        let in_3 = cx.new(|cx| InputState::new(window, cx));
-        let in_4 = cx.new(|cx| InputState::new(window, cx));
         let in_pass = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let form_inputs: Vec<Entity<InputState>> = (0..forms::INPUT_SLOTS).map(|_| cx.new(|cx| InputState::new(window, cx))).collect();
+        let form_areas: Vec<Entity<TextareaState>> = (0..forms::AREA_SLOTS).map(|_| cx.new(|cx| TextareaState::new(window, cx).rows(2))).collect();
+        // Foco y errores del formulario: solo se repinta al entrar o salir de un campo, al pulsar
+        // Intro (envía, como el `<Form>` web) o al corregir un campo marcado en rojo.
+        for st in form_inputs.iter().chain([&in_pass, &in_1, &in_ventas_search]) {
+            cx.subscribe_in(st, window, |this, st, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    if this.active_modal.is_some_and(|m| !matches!(m, ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates))
+                        && this.form_inputs.iter().chain(std::iter::once(&this.in_pass)).any(|x| x.entity_id() == st.entity_id())
+                    {
+                        this.submit_modal(window, cx);
+                    }
+                }
+                InputEvent::Change => {
+                    if !this.form_errors.is_empty() || this.form_error.is_some() {
+                        this.clear_form_error_for(st.entity_id(), cx);
+                    }
+                }
+            })
+            .detach();
+        }
+        for st in form_areas.iter() {
+            cx.subscribe_in(st, window, |this, st, ev: &InputEvent, _window, cx| match ev {
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                InputEvent::Change => {
+                    if !this.form_errors.is_empty() || this.form_error.is_some() {
+                        this.clear_form_error_for(st.entity_id(), cx);
+                    }
+                }
+                InputEvent::PressEnter { .. } => {}
+            })
+            .detach();
+        }
+        // `Notas` se guarda sola 600 ms después de dejar de escribir.
+        cx.subscribe_in(&in_home_notes, window, |this, _st, ev: &InputEvent, _window, cx| match ev {
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            InputEvent::Change => this.schedule_home_notes_save(cx),
+            InputEvent::PressEnter { .. } => {}
+        })
+        .detach();
 
         Self {
             db,
@@ -638,6 +743,7 @@ impl SchwarckApp {
             nav_seq: 1,
             switch_seq: 0,
             last_toggled_switch: None,
+            proposal_template: "app",
             modal_seq: 1,
             toast_seq: 0,
             toast: None,
@@ -663,12 +769,21 @@ impl SchwarckApp {
             catalog_accordion: Some(0),
             catalog_page: 2,
             in_home_notes,
+            notes_save_seq: 0,
             in_ventas_search,
+            ventas_search_for: None,
             in_1,
-            in_2,
-            in_3,
-            in_4,
             in_pass,
+            form_inputs,
+            form_areas,
+            form_values: BTreeMap::new(),
+            form_errors: BTreeMap::new(),
+            form_error: None,
+            form_open_select: None,
+            form_open_date: None,
+            form_cal: (2026, 12),
+            form_seq: 0,
+            focused_input: None,
             focus_handle: cx.focus_handle(),
         }
     }
@@ -787,6 +902,12 @@ impl SchwarckApp {
     }
 
     fn reload(&mut self, msg: impl Into<String>, tone: Tone, cx: &mut Context<Self>) {
+        self.refresh_data();
+        self.push_toast(msg, tone, cx);
+    }
+
+    /// Vuelve a leer SQLite sin avisar (lo que la web guarda en silencio, como un lead nuevo).
+    fn refresh_data(&mut self) {
         self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
         self.stats = self.db.stats().unwrap_or_default();
         self.dnd_prefs = self.db.load_dnd_prefs().unwrap_or_default();
@@ -797,7 +918,6 @@ impl SchwarckApp {
         self.annotations = self.db.list_annotations().unwrap_or_default();
         self.bcv_rate = self.db.load_bcv_rate().unwrap_or(52.40);
         self.session_email = self.db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
-        self.push_toast(msg, tone, cx);
     }
 
     pub fn reset_main_scroll(&mut self) {
@@ -835,6 +955,9 @@ impl SchwarckApp {
             return;
         }
         cx.stop_propagation();
+        // Un menú flotante (ComboBox, ⋮ de fila, menú contextual) se ancla a una fila que se mueve:
+        // al empezar a desplazarse se cierra, como hace React Aria al hacer scroll fuera del popover.
+        self.close_floating_menus(cx);
 
         let cur = self.main_scroll.offset();
         let cur_x: f32 = cur.x.into();
@@ -921,6 +1044,7 @@ impl SchwarckApp {
             return;
         }
         cx.stop_propagation();
+        self.close_floating_menus(cx);
 
         let cur_x: f32 = self.kanban_scroll.offset().x.into();
         if !self.kanban_animating {
@@ -1170,10 +1294,19 @@ impl SchwarckApp {
         }
     }
 
-    pub fn save_home_notes_now(&mut self, cx: &mut Context<Self>) {
-        let text = self.in_home_notes.read(cx).value().to_string();
-        let _ = self.db.save_home_notes(&text);
-        self.push_toast("Notas guardadas en SQLite", Tone::Success, cx);
+    fn schedule_home_notes_save(&mut self, cx: &mut Context<Self>) {
+        self.notes_save_seq = self.notes_save_seq.wrapping_add(1);
+        let seq = self.notes_save_seq;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.notes_save_seq == seq {
+                    let text = this.in_home_notes.read(cx).value().to_string();
+                    let _ = this.db.save_home_notes(&text);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
@@ -1268,6 +1401,7 @@ impl SchwarckApp {
         if doc_type == "proposal" {
             self.active_popover = None;
             self.modal_seq += 1;
+            self.proposal_template = "app";
             self.active_modal = Some(ModalKind::ProposalTemplates);
             cx.notify();
             return;
@@ -1309,42 +1443,33 @@ impl SchwarckApp {
         );
     }
 
-    pub fn create_proposal_from_template(
-        &mut self,
-        title: &str,
-        items: Vec<(&str, f64)>,
-        notes: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let today = today_iso();
-        let valid = (chrono::Local::now().date_naive() + chrono::Duration::days(15))
-            .format("%Y-%m-%d")
-            .to_string();
-        let customer_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
-        let line_items = items
-            .into_iter()
-            .map(|(d, p)| DocLineItem {
-                description: d.to_string(),
-                qty: 1.0,
-                price: p,
-            })
-            .collect();
+    /// `onSubmit` de `NewProposal`: borrador sin cliente con las líneas de la plantilla y directo al
+    /// editor, sin aviso. El título y los bloques de la hoja web llegan con la paridad del `DocEditor`.
+    pub fn create_proposal_from_template(&mut self, key: &str, cx: &mut Context<Self>) {
+        let (_, _, _, lines) = forms::proposal_template(key);
+        let valid = (chrono::Local::now().date_naive() + chrono::Duration::days(15)).format("%Y-%m-%d").to_string();
+        let mut items: Vec<DocLineItem> = lines.iter().map(|(name, _)| DocLineItem { description: (*name).to_string(), qty: 1.0, price: 0.0 }).collect();
+        if items.is_empty() {
+            items.push(DocLineItem { description: String::new(), qty: 1.0, price: 0.0 });
+        }
         let saved = self.db.save_doc(DocRecord {
             doc_type: "proposal".into(),
             status: "draft".into(),
-            customer_id,
             currency: "USD".into(),
-            issue_date: today,
+            issue_date: today_iso(),
             valid_until: Some(valid),
-            notes: notes.to_string(),
-            items: line_items,
+            items,
             ..Default::default()
         });
         self.go_section(Section::Propuestas, cx);
-        if let Ok(doc) = saved {
-            self.editing_doc_id = Some(doc.id);
+        match saved {
+            Ok(doc) => {
+                self.editing_doc_id = Some(doc.id);
+                self.refresh_data();
+                cx.notify();
+            }
+            Err(e) => self.push_toast(format!("No se pudo crear la propuesta: {e}"), Tone::Danger, cx),
         }
-        self.reload(format!("Propuesta «{title}» abierta en DocEditor"), Tone::Success, cx);
     }
 
     pub fn toggle_customer_filter_opt(&mut self, opt: &'static str, cx: &mut Context<Self>) {
@@ -1637,7 +1762,9 @@ impl SchwarckApp {
     pub fn set_task_priority(&mut self, task_id: &str, priority: &str, cx: &mut Context<Self>) {
         self.home_context_menu = None;
         if let Ok(Some(_)) = self.db.set_task_priority(task_id, priority) {
-            self.reload(format!("Prioridad actualizada a {priority}"), Tone::Accent, cx);
+            // `Tareas.jsx`: «Prioridad media».
+            let label = forms::task_priority_label(priority).map(|l| l.to_lowercase()).unwrap_or_else(|| "quitada".into());
+            self.reload(format!("Prioridad {label}"), Tone::Accent, cx);
         }
     }
 
@@ -1687,30 +1814,33 @@ impl SchwarckApp {
         let Some(c) = self.snapshot.customers.iter().find(|x| x.id == customer_id).cloned() else {
             return;
         };
-        self.editing_customer_id = Some(c.id);
-        self.active_popover = None;
-        self.in_1.update(cx, |s, cx| s.set_value(c.name, window, cx));
-        self.in_2.update(cx, |s, cx| s.set_value(c.company, window, cx));
-        self.in_3.update(cx, |s, cx| s.set_value(c.email, window, cx));
-        self.in_4.update(cx, |s, cx| s.set_value(c.phone, window, cx));
-        self.modal_seq += 1;
-        self.active_modal = Some(ModalKind::EditCustomer);
-        cx.notify();
+        self.editing_customer_id = Some(c.id.clone());
+        let values = BTreeMap::from([
+            ("name", c.name),
+            ("company", c.company),
+            ("email", c.email),
+            ("phone", c.phone),
+            ("website", c.website),
+            ("tax_id", c.tax_id),
+            ("address", c.address),
+            ("currency", if c.currency.is_empty() { "USD".to_string() } else { c.currency }),
+            ("notes", c.notes),
+        ]);
+        self.prefill_form(ModalKind::EditCustomer, values, window, cx);
     }
 
     pub fn open_edit_catalog(&mut self, item_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(it) = self.snapshot.catalog.iter().find(|x| x.id == item_id).cloned() else {
             return;
         };
-        self.editing_catalog_id = Some(it.id);
-        self.active_popover = None;
-        self.in_1.update(cx, |s, cx| s.set_value(it.name, window, cx));
-        self.in_2.update(cx, |s, cx| s.set_value(it.description, window, cx));
-        self.in_3.update(cx, |s, cx| s.set_value(format!("{:.2}", it.price), window, cx));
-        self.in_4.update(cx, |s, cx| s.set_value(it.currency, window, cx));
-        self.modal_seq += 1;
-        self.active_modal = Some(ModalKind::EditCatalogItem);
-        cx.notify();
+        self.editing_catalog_id = Some(it.id.clone());
+        let values = BTreeMap::from([
+            ("name", it.name),
+            ("description", it.description),
+            ("price", forms::amount_text_es(it.price)),
+            ("currency", if it.currency.is_empty() { "USD".to_string() } else { it.currency }),
+        ]);
+        self.prefill_form(ModalKind::EditCatalogItem, values, window, cx);
     }
 
     pub fn set_lead_followup(
@@ -1732,7 +1862,7 @@ impl SchwarckApp {
 
     pub fn set_lead_source(&mut self, lead_id: &str, source: &str, cx: &mut Context<Self>) {
         if let Ok(Some(_)) = self.db.set_lead_source(lead_id, source) {
-            self.reload(format!("Fuente actualizada a {source}"), Tone::Accent, cx);
+            self.reload(format!("Fuente actualizada a {}", forms::lead_source_label(source)), Tone::Accent, cx);
         }
     }
 
@@ -1775,7 +1905,7 @@ impl SchwarckApp {
                         l.company,
                         l.interest,
                         l.stage,
-                        l.source,
+                        forms::lead_source_label(&l.source),
                         l.value,
                         l.next_at.as_deref().unwrap_or("")
                     ));
@@ -1798,6 +1928,95 @@ impl SchwarckApp {
         let _ = std::fs::write(&path, &csv);
         cx.write_to_clipboard(ClipboardItem::new_string(csv));
         self.push_toast(format!("CSV exportado y copiado ({} filas)", lines.len().saturating_sub(1)), Tone::Success, cx);
+    }
+
+    /// Resultados del buscador, en el orden de la web: secciones (con su zona) y, si hay texto,
+    /// clientes, leads, documentos, proyectos, tareas y páginas. Como mucho 40.
+    fn palette_results(&self, q: &str) -> Vec<PaletteHit> {
+        let t = forms::plain(q.trim());
+        let hit = |s: &str| t.is_empty() || forms::plain(s).contains(&t);
+        let mut out: Vec<PaletteHit> = Vec::new();
+        for area in Area::ALL {
+            for &sec in area.sections() {
+                if hit(&format!("{} {}", sec.label(), area.label())) {
+                    out.push(PaletteHit { id: format!("s-{}", sec.label()), label: sec.label().into(), sub: format!("Sección · {}", area.label()), target: PaletteTarget::Section(sec) });
+                }
+            }
+        }
+        if !t.is_empty() {
+            let snap = &self.snapshot;
+            for c in &snap.customers {
+                if hit(&format!("{} {} {}", c.name, c.company, c.email)) {
+                    out.push(PaletteHit { id: format!("c-{}", c.id), label: c.name.clone(), sub: "Cliente".into(), target: PaletteTarget::Customer(c.id.clone()) });
+                }
+            }
+            for l in &snap.leads {
+                if hit(&format!("{} {} {}", l.name, l.company, l.interest)) {
+                    let name = [l.name.trim(), l.company.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or("Sin nombre");
+                    out.push(PaletteHit { id: format!("l-{}", l.id), label: name.into(), sub: "Lead".into(), target: PaletteTarget::Lead(l.id.clone()) });
+                }
+            }
+            for d in &snap.docs {
+                let customer = snap
+                    .customers
+                    .iter()
+                    .find(|c| c.id == d.customer_id)
+                    .map(|c| if c.name.trim().is_empty() { c.company.clone() } else { c.name.clone() })
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| "Sin cliente".into());
+                if hit(&format!("{} {}", d.number, customer)) {
+                    let (word, sec) = match d.doc_type.as_str() {
+                        "quote" => ("Cotización", Section::Cotizaciones),
+                        "proposal" => ("Propuesta", Section::Propuestas),
+                        "receipt" => ("Recibo", Section::Facturas),
+                        _ => ("Factura", Section::Facturas),
+                    };
+                    let number = if d.number.trim().is_empty() { "(borrador)" } else { d.number.as_str() };
+                    out.push(PaletteHit { id: format!("d-{}", d.id), label: format!("{word} {number}"), sub: customer, target: PaletteTarget::Doc(sec, d.id.clone()) });
+                }
+            }
+            for pr in &snap.projects {
+                if hit(&pr.name) {
+                    let name = if pr.name.trim().is_empty() { "Proyecto" } else { pr.name.as_str() };
+                    out.push(PaletteHit { id: format!("p-{}", pr.id), label: name.into(), sub: "Proyecto".into(), target: PaletteTarget::Section(Section::Proyectos) });
+                }
+            }
+            for k in &snap.tasks {
+                if hit(&k.title) {
+                    let title = if k.title.trim().is_empty() { "Sin título" } else { k.title.as_str() };
+                    out.push(PaletteHit { id: format!("t-{}", k.id), label: title.into(), sub: "Tarea".into(), target: PaletteTarget::Section(Section::Tareas) });
+                }
+            }
+            for g in &snap.pages {
+                if hit(&g.title) {
+                    let title = if g.title.trim().is_empty() { "Sin título" } else { g.title.as_str() };
+                    out.push(PaletteHit { id: format!("g-{}", g.id), label: title.into(), sub: "Página".into(), target: PaletteTarget::Section(Section::Paginas) });
+                }
+            }
+        }
+        out.truncate(40);
+        out
+    }
+
+    /// `onAction` del `ListBox`: cierra, vacía la búsqueda y abre el destino.
+    fn palette_go(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(cx);
+        self.in_1.update(cx, |s, cx| s.set_value("", window, cx));
+        match target {
+            PaletteTarget::Section(sec) => self.go_section(sec, cx),
+            PaletteTarget::Customer(id) => {
+                self.go_section(Section::Clientes, cx);
+                self.open_drawer(DrawerTarget::Customer(id), cx);
+            }
+            PaletteTarget::Lead(id) => {
+                self.go_section(Section::Leads, cx);
+                self.open_drawer(DrawerTarget::Lead(id), cx);
+            }
+            PaletteTarget::Doc(sec, id) => {
+                self.go_section(sec, cx);
+                self.open_doc_editor(&id, cx);
+            }
+        }
     }
 
     pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
@@ -1915,6 +2134,7 @@ impl SchwarckApp {
             Some(window),
             cx,
         );
+        sync_field_colors(next.palette(), cx);
         self.push_toast(
             if next.is_dark() { "Tema Oscuro AMOLED activado" } else { "Tema Claro Schwarck activado" },
             Tone::Accent,
@@ -1933,265 +2153,831 @@ impl SchwarckApp {
             self.create_and_edit_doc(doc_type, cx);
             return;
         }
-        let default_1 = match kind {
-            ModalKind::SetBcvRate => format!("{:.2}", self.bcv_rate),
-            ModalKind::Login => self.session_email.clone().unwrap_or_default(),
-            _ => String::new(),
-        };
-        let default_2 = match kind {
-            ModalKind::NewTask => today_iso(),
-            ModalKind::AddDocLine => "1".into(),
-            _ => String::new(),
-        };
-        let default_3 = match kind {
-            ModalKind::NewDoc(_) => "16".into(),
-            ModalKind::NewTask => "normal".into(),
-            _ => String::new(),
-        };
-        self.in_1.update(cx, |s, cx| s.set_value(default_1, window, cx));
-        self.in_2.update(cx, |s, cx| s.set_value(default_2, window, cx));
-        self.in_3.update(cx, |s, cx| s.set_value(default_3, window, cx));
-        self.in_4.update(cx, |s, cx| s.set_value("", window, cx));
-        self.in_pass.update(cx, |s, cx| s.set_value("", window, cx));
-        self.modal_seq += 1;
-        self.active_modal = Some(kind);
-        cx.notify();
+        if !Self::is_form_modal(kind) {
+            if kind == ModalKind::CommandPalette {
+                self.in_1.update(cx, |s, cx| {
+                    s.set_value("", window, cx);
+                    s.focus(window, cx);
+                });
+            }
+            self.modal_seq += 1;
+            self.active_modal = Some(kind);
+            cx.notify();
+            return;
+        }
+        // Lo que trae cada formulario nuevo en la web (`newProject`, `newCampaign`, `PayForm`…).
+        let mut v: BTreeMap<&'static str, String> = BTreeMap::new();
+        match kind {
+            ModalKind::Login => {
+                v.insert("email", self.session_email.clone().unwrap_or_default());
+            }
+            ModalKind::NewCustomer => {
+                v.insert("currency", "USD".into());
+            }
+            ModalKind::NewLead => {
+                v.insert("source", "instagram".into());
+            }
+            ModalKind::NewCatalogItem => {
+                v.insert("price", "0".into());
+                v.insert("currency", "USD".into());
+            }
+            ModalKind::NewPayTemplate => {
+                v.insert("method", "pagomovil".into());
+                v.insert("is_default", if self.snapshot.pay_templates.is_empty() { "1".into() } else { String::new() });
+            }
+            ModalKind::NewProject => {
+                v.insert("currency", "USD".into());
+                v.insert("budget", "0".into());
+                v.insert("rate", "0".into());
+            }
+            ModalKind::NewTask => {
+                v.insert("priority", "medium".into());
+            }
+            ModalKind::AddDocLine => {
+                v.insert("qty", "1".into());
+                v.insert("price", "0".into());
+            }
+            ModalKind::NewExpense => {
+                v.insert("amount", "0".into());
+                v.insert("currency", "USD".into());
+                v.insert("date", forms::local_today());
+                v.insert("category", forms::EXPENSE_CATEGORIES[0].into());
+            }
+            ModalKind::NewCampaign => {
+                v.insert("status", "planned".into());
+                v.insert("budget", "0".into());
+                v.insert("currency", "USD".into());
+            }
+            ModalKind::SetBcvRate => {
+                v.insert("rate", forms::amount_text_es(self.bcv_rate));
+            }
+            _ => {}
+        }
+        self.prefill_form(kind, v, window, cx);
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
         self.active_modal = None;
+        self.form_open_select = None;
+        self.form_open_date = None;
         cx.notify();
     }
 
-    pub fn submit_modal(&mut self, cx: &mut Context<Self>) {
+    /// `onSubmit` de cada formulario: obligatorios (`FieldError` o el párrafo general), reglas
+    /// propias (importe > 0, tasa > 0) y guardado. Desde Inicio nunca se cambia de pantalla.
+    pub fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self.active_modal else {
             return;
         };
-        let v1 = self.in_1.read(cx).value().trim().to_string();
-        let v2 = self.in_2.read(cx).value().trim().to_string();
-        let v3 = self.in_3.read(cx).value().trim().to_string();
-        let v4 = self.in_4.read(cx).value().trim().to_string();
-        let vp = self.in_pass.read(cx).value().to_string();
+        if !Self::is_form_modal(kind) {
+            self.close_modal(cx);
+            return;
+        }
+        let spec = forms::form_spec(kind, Self::form_editing(kind), &self.form_values);
+        let v = self.collect_form(&spec, cx);
+        let text = |k: &str| v.get(k).cloned().unwrap_or_default();
+        let amount = |k: &str| forms::parse_amount_es(&text(k)).unwrap_or(0.0);
+        let cur = |k: &str| Some(text(k)).filter(|c| !c.is_empty()).unwrap_or_else(|| "USD".to_string());
+        self.form_open_select = None;
+        self.form_open_date = None;
+        self.form_errors.clear();
+        self.form_error = None;
+        for f in &spec.fields {
+            if f.required && text(f.key).is_empty() {
+                if spec.inline_errors {
+                    self.form_errors.insert(f.key, f.missing.clone());
+                } else {
+                    self.form_errors.insert(f.key, SharedString::default());
+                    self.form_error = Some(f.missing.clone());
+                    break;
+                }
+            }
+        }
+        if self.form_errors.is_empty() {
+            match kind {
+                ModalKind::NewExpense if amount("amount") <= 0.0 => {
+                    self.form_errors.insert("amount", SharedString::default());
+                    self.form_error = Some("Escribe un importe mayor que cero.".into());
+                }
+                ModalKind::SetBcvRate if amount("rate") <= 0.0 => {
+                    self.form_errors.insert("rate", "Escribe una tasa mayor que cero.".into());
+                }
+                _ => {}
+            }
+        }
+        if !self.form_errors.is_empty() {
+            if let Some(first) = spec.fields.iter().map(|f| f.key).find(|k| self.form_errors.contains_key(k)) {
+                self.focus_form_field(first, window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        let from_home = self.active_section == Section::Resumen;
 
         match kind {
             ModalKind::Login => {
-                if v1.is_empty() || vp.is_empty() {
-                    self.push_toast("Escribe correo y contraseña de Supabase", Tone::Warning, cx);
-                    return;
-                }
+                let email = text("email");
+                let pass = text("password");
                 let db = self.db.clone();
                 let res = std::thread::spawn(move || {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                     rt.block_on(async move {
                         let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
-                        let session = client.sign_in_password(&v1, &vp).await.map_err(|e| e.to_string())?;
+                        let session = client.sign_in_password(&email, &pass).await.map_err(|e| e.to_string())?;
                         db.save_auth_session(&session).map_err(|e| e.to_string())?;
                         let rep = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
-                        Ok::<String, String>(format!("Conectado ({}) · Sync {}↑ / {}↓", session.user_email.unwrap_or(v1), rep.pushed, rep.pulled))
+                        Ok::<String, String>(format!("Conectado ({}) · Sync {}↑ / {}↓", session.user_email.unwrap_or(email), rep.pushed, rep.pulled))
                     })
                 })
                 .join();
-                self.active_modal = None;
+                self.close_modal(cx);
                 match res {
                     Ok(Ok(msg)) => self.reload(msg, Tone::Success, cx),
                     Ok(Err(e)) => self.reload(format!("Error de acceso: {e}"), Tone::Danger, cx),
                     Err(_) => self.reload("Error interno de autenticación", Tone::Danger, cx),
                 }
             }
-            ModalKind::NewCustomer => {
-                if v1.is_empty() {
-                    self.push_toast("El nombre del cliente es obligatorio", Tone::Warning, cx);
-                    return;
-                }
-                let _ = self.db.save_customer(Customer { name: v1.clone(), company: v2, email: v3, phone: v4, currency: "USD".into(), ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
+            ModalKind::NewCustomer | ModalKind::EditCustomer => {
+                let editing = kind == ModalKind::EditCustomer;
+                let mut c = if editing {
+                    let found = self
+                        .editing_customer_id
+                        .as_ref()
+                        .and_then(|id| self.snapshot.customers.iter().find(|x| &x.id == id))
+                        .cloned();
+                    let Some(c) = found else {
+                        self.close_modal(cx);
+                        return;
+                    };
+                    c
                 } else {
+                    Customer::default()
+                };
+                c.name = text("name");
+                c.company = text("company");
+                c.email = text("email");
+                c.phone = text("phone");
+                c.website = text("website");
+                c.tax_id = text("tax_id");
+                c.address = text("address");
+                c.currency = cur("currency");
+                c.notes = text("notes");
+                let name = c.name.clone();
+                let _ = self.db.save_customer(c);
+                self.editing_customer_id = None;
+                self.close_modal(cx);
+                if !editing && !from_home && self.active_section != Section::Clientes {
                     self.go_section(Section::Clientes, cx);
                 }
-                self.reload(format!("Cliente '{v1}' guardado"), Tone::Success, cx);
-            }
-            ModalKind::EditCustomer => {
-                if v1.is_empty() {
-                    self.push_toast("El nombre del cliente es obligatorio", Tone::Warning, cx);
-                    return;
-                }
-                if let Some(cid) = self.editing_customer_id.take()
-                    && let Some(mut c) = self.snapshot.customers.iter().find(|x| x.id == cid).cloned()
-                {
-                    c.name = v1.clone();
-                    c.company = v2;
-                    c.email = v3;
-                    c.phone = v4;
-                    let _ = self.db.save_customer(c);
-                    self.active_modal = None;
-                    self.reload(format!("Cliente '{v1}' actualizado"), Tone::Success, cx);
-                }
+                self.reload(if editing { "Cliente guardado".to_string() } else { format!("{name} ya está en tus clientes") }, Tone::Success, cx);
             }
             ModalKind::NewLead => {
-                if v1.is_empty() {
-                    self.push_toast("El nombre del lead es obligatorio", Tone::Warning, cx);
-                    return;
-                }
-                let today = today_iso();
-                let _ = self.db.save_lead(Lead {
-                    name: v1.clone(),
-                    company: v2.clone(),
-                    interest: v2,
-                    value: parse_amount(&v3),
-                    source: if v4.is_empty() { "Instagram".into() } else { v4 },
+                // `newLead` (`negocio-leads.js`): primer contacto hoy, sin probabilidad y la fuente elegida.
+                let today = forms::local_today();
+                let saved = self.db.save_lead(Lead {
+                    name: text("name"),
+                    interest: text("interest"),
+                    source: Some(text("source")).filter(|s| !s.is_empty()).unwrap_or_else(|| "instagram".into()),
                     stage: "new".into(),
                     currency: "USD".into(),
                     created_on: today.clone(),
                     next_at: Some(today),
                     next_note: "Primer contacto".into(),
-                    probability: Some(25),
+                    probability: None,
                     ..Default::default()
                 });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
+                self.close_modal(cx);
+                if from_home {
+                    self.reload("Lead creado", Tone::Success, cx);
                 } else {
-                    self.go_section(Section::Leads, cx);
-                }
-                self.reload(format!("Lead '{v1}' añadido al embudo"), Tone::Success, cx);
-            }
-            ModalKind::NewCatalogItem => {
-                if v1.is_empty() { return; }
-                let _ = self.db.save_catalog_item(CatalogItem { name: v1.clone(), description: v2, price: parse_amount(&v3), currency: if v4.is_empty() { "USD".into() } else { v4 }, ..Default::default() });
-                self.go_section(Section::Catalogo, cx);
-                self.reload(format!("Servicio '{v1}' guardado"), Tone::Success, cx);
-            }
-            ModalKind::EditCatalogItem => {
-                if v1.is_empty() { return; }
-                if let Some(iid) = self.editing_catalog_id.take()
-                    && let Some(mut it) = self.snapshot.catalog.iter().find(|x| x.id == iid).cloned()
-                {
-                    it.name = v1.clone();
-                    it.description = v2;
-                    it.price = parse_amount(&v3);
-                    if !v4.is_empty() {
-                        it.currency = v4;
+                    // Como `go('#/leads/<id>')`: se abre su ficha, sin aviso.
+                    if self.active_section != Section::Leads {
+                        self.go_section(Section::Leads, cx);
                     }
-                    let _ = self.db.save_catalog_item(it);
-                    self.active_modal = None;
-                    self.reload(format!("Servicio '{v1}' actualizado"), Tone::Success, cx);
+                    self.refresh_data();
+                    if let Ok(l) = saved {
+                        self.open_drawer(DrawerTarget::Lead(l.id), cx);
+                    }
+                    cx.notify();
                 }
+            }
+            ModalKind::NewCatalogItem | ModalKind::EditCatalogItem => {
+                let editing = kind == ModalKind::EditCatalogItem;
+                let mut it = if editing {
+                    let found = self
+                        .editing_catalog_id
+                        .as_ref()
+                        .and_then(|id| self.snapshot.catalog.iter().find(|x| &x.id == id))
+                        .cloned();
+                    let Some(it) = found else {
+                        self.close_modal(cx);
+                        return;
+                    };
+                    it
+                } else {
+                    CatalogItem::default()
+                };
+                it.name = text("name");
+                it.description = text("description");
+                it.price = amount("price");
+                it.currency = cur("currency");
+                let name = it.name.clone();
+                let _ = self.db.save_catalog_item(it);
+                self.editing_catalog_id = None;
+                self.close_modal(cx);
+                if !editing && !from_home && self.active_section != Section::Catalogo {
+                    self.go_section(Section::Catalogo, cx);
+                }
+                self.reload(if editing { "Servicio guardado".to_string() } else { format!("{name} está en el catálogo") }, Tone::Success, cx);
             }
             ModalKind::NewPayTemplate => {
-                if v1.is_empty() { return; }
-                let _ = self.db.save_pay_template(PayTemplate { name: v1.clone(), method: if v2.is_empty() { "Transferencia".into() } else { v2 }, details: v3, is_default: false, ..Default::default() });
-                self.go_section(Section::FormasCobro, cx);
-                self.reload(format!("Forma de cobro '{v1}' guardada"), Tone::Success, cx);
+                let method = Some(text("method")).filter(|m| !m.is_empty()).unwrap_or_else(|| "pagomovil".into());
+                let name = Some(text("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| forms::pay_method_label(&method));
+                let is_default = !text("is_default").is_empty();
+                if is_default {
+                    // Solo una forma de cobro sale por defecto en las facturas nuevas.
+                    let others: Vec<PayTemplate> = self.snapshot.pay_templates.iter().filter(|t| t.is_default).cloned().collect();
+                    for mut other in others {
+                        other.is_default = false;
+                        let _ = self.db.save_pay_template(other);
+                    }
+                }
+                let _ = self.db.save_pay_template(PayTemplate { name, method, details: text("details"), is_default, ..Default::default() });
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::FormasCobro {
+                    self.go_section(Section::FormasCobro, cx);
+                }
+                self.reload("Forma de cobro guardada", Tone::Success, cx);
             }
             ModalKind::NewProject => {
-                if v1.is_empty() { return; }
-                let cust_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
-                let _ = self.db.save_project(Project { name: v1.clone(), customer_id: cust_id, status: "active".into(), budget: parse_amount(&v2), hourly_rate: parse_amount(&v3).max(40.0), currency: "USD".into(), due_date: if v4.is_empty() { today_iso() } else { v4 }, ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
-                } else {
-                    self.go_section(Section::Proyectos, cx);
-                }
-                self.reload(format!("Proyecto '{v1}' creado"), Tone::Success, cx);
-            }
-            ModalKind::NewTask => {
-                if v1.is_empty() { return; }
-                let prj_id = self.snapshot.projects.first().map(|p| p.id.clone()).unwrap_or_default();
-                let _ = self.db.save_task(Task { project_id: prj_id, title: v1.clone(), status: "todo".into(), priority: if v3.is_empty() { "normal".into() } else { v3 }, due_date: if v2.is_empty() { today_iso() } else { v2 }, ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
-                } else {
-                    self.go_section(Section::Tareas, cx);
-                }
-                self.reload(format!("Tarea '{v1}' creada"), Tone::Success, cx);
-            }
-            ModalKind::NewDoc(doc_type) => {
-                let desc = if v1.is_empty() { "Servicio profesional".into() } else { v1 };
-                let price = parse_amount(&v2);
-                let tax_rate = parse_amount(&v3);
-                let customer_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
-                let saved = self.db.save_doc(DocRecord {
-                    doc_type: doc_type.into(),
-                    status: "draft".into(),
-                    customer_id,
-                    currency: "USD".into(),
-                    issue_date: today_iso(),
-                    notes: v4,
-                    items: vec![DocLineItem { description: desc, qty: 1.0, price }],
-                    tax: if tax_rate > 0.0 { Some(DocTax { rate: tax_rate }) } else { None },
+                let name = text("name");
+                let _ = self.db.save_project(Project {
+                    name: name.clone(),
+                    customer_id: text("customer"),
+                    status: "pending".into(),
+                    budget: amount("budget"),
+                    hourly_rate: amount("rate"),
+                    currency: cur("currency"),
+                    due_date: text("due"),
                     ..Default::default()
                 });
-                let sec = match doc_type {
-                    "quote" => Section::Cotizaciones,
-                    "proposal" => Section::Propuestas,
-                    _ => Section::Facturas,
-                };
-                self.go_section(sec, cx);
-                if let Ok(doc) = saved {
-                    self.editing_doc_id = Some(doc.id);
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::Proyectos {
+                    self.go_section(Section::Proyectos, cx);
                 }
-                self.reload("Documento creado y abierto en DocEditor", Tone::Success, cx);
+                self.reload(format!("Proyecto {name} creado"), Tone::Success, cx);
+            }
+            ModalKind::NewTask => {
+                let _ = self.db.save_task(Task {
+                    project_id: text("project"),
+                    title: text("title"),
+                    status: "todo".into(),
+                    priority: Some(text("priority")).filter(|x| !x.is_empty()).unwrap_or_else(|| "medium".into()),
+                    due_date: text("due"),
+                    ..Default::default()
+                });
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::Tareas {
+                    self.go_section(Section::Tareas, cx);
+                }
+                self.reload("Tarea creada", Tone::Success, cx);
+            }
+            ModalKind::NewDoc(doc_type) => {
+                self.close_modal(cx);
+                self.create_and_edit_doc(doc_type, cx);
             }
             ModalKind::AddDocLine => {
-                if let Some(doc_id) = self.editing_doc_id.clone()
-                    && !v1.is_empty()
-                {
-                    let qty = parse_amount(&v2).max(1.0);
-                    let price = parse_amount(&v3);
-                    let _ = self.db.add_doc_line_item(&doc_id, DocLineItem { description: v1, qty, price });
-                    self.active_modal = None;
-                    self.reload("Línea añadida a la hoja", Tone::Success, cx);
+                if let Some(doc_id) = self.editing_doc_id.clone() {
+                    let qty = amount("qty");
+                    let _ = self.db.add_doc_line_item(
+                        &doc_id,
+                        DocLineItem { description: text("description"), qty: if qty > 0.0 { qty } else { 1.0 }, price: amount("price") },
+                    );
                 }
+                self.close_modal(cx);
+                self.reload("Línea añadida", Tone::Success, cx);
             }
             ModalKind::NewExpense => {
-                if v1.is_empty() { return; }
-                let _ = self.db.save_expense(Expense { concept: v1.clone(), category: if v2.is_empty() { "Operación".into() } else { v2 }, vendor: if v3.is_empty() { "General".into() } else { v3 }, date: today_iso(), amount: parse_amount(&v4), currency: "USD".into(), ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
-                } else {
+                let _ = self.db.save_expense(Expense {
+                    concept: text("title"),
+                    category: text("category"),
+                    vendor: text("vendor"),
+                    date: Some(text("date")).filter(|d| !d.is_empty()).unwrap_or_else(forms::local_today),
+                    amount: amount("amount"),
+                    currency: cur("currency"),
+                    ..Default::default()
+                });
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::Gastos {
                     self.go_section(Section::Gastos, cx);
                 }
-                self.reload(format!("Gasto '{v1}' registrado"), Tone::Success, cx);
+                self.reload("Gasto añadido", Tone::Success, cx);
             }
             ModalKind::NewCampaign => {
-                if v1.is_empty() { return; }
-                let _ = self.db.save_campaign(Campaign { name: v1.clone(), channel: if v2.is_empty() { "Instagram".into() } else { v2 }, budget: parse_amount(&v3), status: "active".into(), currency: "USD".into(), ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
-                } else {
+                let _ = self.db.save_campaign(Campaign {
+                    name: text("name"),
+                    status: Some(text("status")).filter(|s| !s.is_empty()).unwrap_or_else(|| "planned".into()),
+                    budget: amount("budget"),
+                    currency: cur("currency"),
+                    ..Default::default()
+                });
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::Marketing {
                     self.go_section(Section::Marketing, cx);
                 }
-                self.reload(format!("Campaña '{v1}' creada"), Tone::Success, cx);
+                self.reload("Campaña creada", Tone::Success, cx);
             }
             ModalKind::NewPage => {
-                if v1.is_empty() { return; }
-                let _ = self.db.save_page(Page { title: v1.clone(), icon: "article".into(), summary: v2, ..Default::default() });
-                if self.active_section == Section::Resumen {
-                    self.active_modal = None;
-                } else {
+                let _ = self.db.save_page(Page { title: text("title"), icon: "article".into(), summary: text("summary"), ..Default::default() });
+                self.close_modal(cx);
+                if !from_home && self.active_section != Section::Paginas {
                     self.go_section(Section::Paginas, cx);
                 }
-                self.reload(format!("Página '{v1}' guardada"), Tone::Success, cx);
+                self.reload("Página creada", Tone::Success, cx);
             }
             ModalKind::NewChat => {
-                if v2.is_empty() { return; }
-                let _ = self.db.save_chat_message(ChatMessage { client_id: String::new(), author: if v1.is_empty() { "Schwarck Estudio".into() } else { v1 }, body: v2, ..Default::default() });
-                self.portal_tab_markup = false;
-                self.go_section(Section::Portal, cx);
-                self.reload("Mensaje guardado e indexado en FTS5", Tone::Success, cx);
+                let _ = self.db.save_chat_message(ChatMessage {
+                    client_id: String::new(),
+                    author: Some(text("author")).filter(|a| !a.is_empty()).unwrap_or_else(|| "Schwarck Estudio".into()),
+                    body: text("body"),
+                    ..Default::default()
+                });
+                self.close_modal(cx);
+                if !from_home {
+                    self.portal_tab_markup = false;
+                    if self.active_section != Section::Portal {
+                        self.go_section(Section::Portal, cx);
+                    }
+                }
+                self.reload("Mensaje enviado", Tone::Success, cx);
             }
             ModalKind::SetBcvRate => {
-                let rate = parse_amount(&v1);
-                if rate > 0.0 {
-                    let _ = self.db.save_bcv_rate(rate);
-                    self.active_modal = None;
-                    self.reload(format!("Tasa BCV actualizada: Bs. {rate:.2} / USD"), Tone::Success, cx);
-                }
+                let rate = amount("rate");
+                let _ = self.db.save_bcv_rate(rate);
+                self.close_modal(cx);
+                self.reload(format!("Tasa del día: 1 USD = {} Bs", forms::amount_text_es(rate)), Tone::Success, cx);
             }
-            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => {
-                self.close_modal(cx)
+            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => self.close_modal(cx),
+        }
+    }
+
+    /* ── FormModal (`src/ui/negocio/fields.jsx`) ─────────────────────────────────────────── */
+
+    /// Ventanas con formulario (las demás son la paleta, la galería y las plantillas).
+    fn is_form_modal(kind: ModalKind) -> bool {
+        !matches!(kind, ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates)
+    }
+
+    fn form_editing(kind: ModalKind) -> bool {
+        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem)
+    }
+
+    fn current_form_spec(&self) -> Option<forms::FormSpec> {
+        let kind = self.active_modal.filter(|k| Self::is_form_modal(*k))?;
+        Some(forms::form_spec(kind, Self::form_editing(kind), &self.form_values))
+    }
+
+    fn slot_entity_id(&self, slot: forms::Slot) -> Option<EntityId> {
+        match slot {
+            forms::Slot::Input(i) => self.form_inputs.get(i).map(|e| e.entity_id()),
+            forms::Slot::Area(i) => self.form_areas.get(i).map(|e| e.entity_id()),
+            forms::Slot::Password => Some(self.in_pass.entity_id()),
+            forms::Slot::Value => None,
+        }
+    }
+
+    /// Al corregir un campo marcado, su `FieldError` desaparece (validación en vivo de React Aria
+    /// tras el primer envío). El párrafo general de `ProjectForm`/`ExpenseForm` se queda hasta el
+    /// siguiente envío, como en la web.
+    fn clear_form_error_for(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_form_spec() else {
+            return;
+        };
+        let keys: Vec<&'static str> = spec
+            .fields
+            .iter()
+            .zip(forms::slots(&spec))
+            .filter(|(_, slot)| self.slot_entity_id(*slot) == Some(id))
+            .map(|(f, _)| f.key)
+            .collect();
+        let mut changed = false;
+        for k in keys {
+            changed |= self.form_errors.remove(k).is_some();
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// El valor de un campo: lo escrito en su `Input`/`TextArea` o lo elegido (`Select`, moneda…).
+    fn form_value(&self, key: &'static str, slot: forms::Slot, cx: &App) -> String {
+        match slot {
+            forms::Slot::Input(i) => self.form_inputs[i].read(cx).value().trim().to_string(),
+            forms::Slot::Area(i) => self.form_areas[i].read(cx).value().trim().to_string(),
+            forms::Slot::Password => self.in_pass.read(cx).value().to_string(),
+            forms::Slot::Value => self.form_values.get(key).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// `Object.fromEntries(new FormData(form))` + el estado de los controles: `clave → texto`.
+    fn collect_form(&self, spec: &forms::FormSpec, cx: &App) -> BTreeMap<&'static str, String> {
+        spec.fields
+            .iter()
+            .zip(forms::slots(spec))
+            .map(|(f, slot)| (f.key, self.form_value(f.key, slot, cx)))
+            .collect()
+    }
+
+    /// Elegir en un `Select`, `CurrencyPicker`, `DatePicker` o `SwitchField`: guarda, quita el
+    /// error del campo y cierra el popover. Cambiar el método de cobro cambia el marcador del nombre.
+    fn set_form_value(&mut self, key: &'static str, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.form_values.insert(key, value);
+        self.form_errors.remove(key);
+        self.form_open_select = None;
+        self.form_open_date = None;
+        if key == "method" {
+            self.sync_form_placeholders(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn sync_form_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_form_spec() else {
+            return;
+        };
+        for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+            let ph = f.placeholder.clone();
+            match slot {
+                forms::Slot::Input(i) => self.form_inputs[i].update(cx, |s, cx| s.set_placeholder(ph, window, cx)),
+                forms::Slot::Area(i) => self.form_areas[i].update(cx, |s, cx| s.set_placeholder(ph, window, cx)),
+                _ => {}
             }
         }
+    }
+
+    /// Lleva el foco a un campo (`autoFocus` al abrir; el primero inválido al enviar).
+    fn focus_form_field(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_form_spec() else {
+            return;
+        };
+        let Some(slot) = spec.fields.iter().zip(forms::slots(&spec)).find(|(f, _)| f.key == key).map(|(_, s)| s) else {
+            return;
+        };
+        match slot {
+            forms::Slot::Input(i) => self.form_inputs[i].update(cx, |s, cx| s.focus(window, cx)),
+            forms::Slot::Area(i) => self.form_areas[i].update(cx, |s, cx| s.focus(window, cx)),
+            forms::Slot::Password => self.in_pass.update(cx, |s, cx| s.focus(window, cx)),
+            forms::Slot::Value => {}
+        }
+    }
+
+    /// Abre una ventana con formulario ya rellenado (`defaultValue` de cada campo web).
+    fn prefill_form(&mut self, kind: ModalKind, values: BTreeMap<&'static str, String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_popover = None;
+        self.form_values = values;
+        self.form_errors.clear();
+        self.form_error = None;
+        self.form_open_select = None;
+        self.form_open_date = None;
+        for st in self.form_inputs.clone() {
+            st.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                s.set_placeholder("", window, cx);
+            });
+        }
+        for st in self.form_areas.clone() {
+            st.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                s.set_placeholder("", window, cx);
+            });
+        }
+        self.in_pass.update(cx, |s, cx| s.set_value("", window, cx));
+        let spec = forms::form_spec(kind, Self::form_editing(kind), &self.form_values);
+        let mut first: Option<&'static str> = None;
+        for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+            let value = self.form_values.get(f.key).cloned().unwrap_or_default();
+            let ph = f.placeholder.clone();
+            match slot {
+                forms::Slot::Input(i) => self.form_inputs[i].update(cx, |s, cx| {
+                    s.set_placeholder(ph, window, cx);
+                    s.set_value(value, window, cx);
+                }),
+                forms::Slot::Area(i) => {
+                    let rows = match f.kind {
+                        forms::FieldKind::Area(n) => n,
+                        _ => 2,
+                    };
+                    self.form_areas[i].update(cx, |s, cx| {
+                        s.set_rows(rows, cx);
+                        s.set_placeholder(ph, window, cx);
+                        s.set_value(value, window, cx);
+                    });
+                }
+                forms::Slot::Password => {}
+                forms::Slot::Value => continue,
+            }
+            first.get_or_insert(f.key);
+        }
+        self.form_seq += 1;
+        self.modal_seq += 1;
+        self.active_modal = Some(kind);
+        if let Some(k) = first {
+            self.focus_form_field(k, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// `FormModal` (`fields.jsx`) con la anatomía de `modal.css`: `Modal.Dialog` `bg-overlay
+    /// shadow-overlay rounded-3xl p-6` sin borde, `Modal.CloseTrigger` a `top-4 end-4`,
+    /// `Modal.Heading` `text-base font-medium`, cuerpo `grid gap-4 sm:grid-cols-2` que se desliza
+    /// a partir de `68dvh` (`mt-2`) y pie `mt-5 gap-2` con Cancelar (`secondary`) y enviar (`primary`).
+    fn render_form_card(&self, kind: ModalKind, p: Palette, vh: f32, cx: &mut Context<Self>) -> gpui::Div {
+        use forms::{FieldKind, Slot};
+        let spec = forms::form_spec(kind, Self::form_editing(kind), &self.form_values);
+        let inner_w = spec.width - 48.0;
+        let two_cols = spec.columns == 2;
+        // Ancho útil: el cuerpo sale 3 px a cada lado (`-mx-[3px]`) y lo recupera con su relleno.
+        let inner_w = inner_w + 6.0 - 2.0 * spec.body_pad_x;
+        let col_w = if two_cols { (inner_w - 16.0) / 2.0 } else { inner_w };
+        let mut cells: Vec<(AnyElement, bool)> = Vec::with_capacity(spec.fields.len());
+        for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+            let full = f.full || !two_cols;
+            let cell_w = if full { inner_w } else { col_w };
+            let error = self.form_errors.get(f.key).cloned();
+            let invalid = error.is_some();
+            let error = error.filter(|e| !e.is_empty());
+            let desc = (!f.description.is_empty()).then(|| f.description.clone());
+            let cell: AnyElement = match (f.kind, slot) {
+                (_, Slot::Input(_)) | (_, Slot::Password) => {
+                    let st = match slot {
+                        Slot::Input(i) => &self.form_inputs[i],
+                        _ => &self.in_pass,
+                    };
+                    let control = hero_field_group(
+                        Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(),
+                        self.focused_input == Some(st.entity_id()),
+                        invalid,
+                        p,
+                    );
+                    hero_text_field(Some(f.label.clone()), f.required, desc, error, control, p).into_any_element()
+                }
+                (_, Slot::Area(i)) => {
+                    let st = &self.form_areas[i];
+                    // `TextArea` `px-3 py-2`: el editor ya pone 10/8, el marco suma 2 a los lados.
+                    let control = hero_field_frame(
+                        div().w_full().px(px(2.0)).child(Textarea::new(st).appearance(false)).into_any_element(),
+                        self.focused_input == Some(st.entity_id()),
+                        invalid,
+                        None,
+                        p,
+                    );
+                    hero_text_field(Some(f.label.clone()), f.required, desc, error, control, p).into_any_element()
+                }
+                (FieldKind::Select(opts), _) => self.render_form_select(f, opts, cell_w, invalid, error, desc, p, cx),
+                (FieldKind::Currency, _) => self.render_form_currency(f, desc, p, cx),
+                (FieldKind::Date, _) => self.render_form_date(f, cell_w, invalid, error, desc, p, cx),
+                (FieldKind::Switch, _) => {
+                    let key = f.key;
+                    let on = self.form_values.get(key).is_some_and(|v| !v.is_empty());
+                    switch_field(
+                        ElementId::Name(format!("fsw-{key}").into()),
+                        f.label.clone(),
+                        desc,
+                        on,
+                        SwitchSize::Md,
+                        SwitchIcons::default(),
+                        if self.last_toggled_switch == Some(key) { self.switch_seq } else { 0 },
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _ev, window, cx| {
+                        this.last_toggled_switch = Some(key);
+                        this.switch_seq += 1;
+                        let next = if this.form_values.get(key).is_some_and(|v| !v.is_empty()) { String::new() } else { "1".to_string() };
+                        this.set_form_value(key, next, window, cx);
+                    }))
+                    .into_any_element()
+                }
+                _ => div().into_any_element(),
+            };
+            cells.push((cell, full));
+        }
+
+        let mut body = if two_cols {
+            form_grid(cells)
+        } else {
+            div().w_full().flex().flex_col().gap(px(16.0)).children(cells.into_iter().map(|(c, _)| c))
+        };
+        if let Some(note) = spec.note.clone() {
+            body = body.child(hero_description(note, p));
+        }
+        if let Some(err) = self.form_error.clone() {
+            body = body.child(div().text_sm().text_color(p.danger).child(err));
+        }
+        // `Modal.Body` `-mx-[3px] p-[3px]` (el anillo de foco no se recorta) y, en `FormModal`,
+        // `px-0` + la rejilla `px-1 py-1`.
+        let body = div()
+            .id(ElementId::Name(format!("form-body-{}", self.modal_seq).into()))
+            .mt(px(spec.header_gap))
+            .mx(px(-3.0))
+            .max_h(px((vh * 0.68).max(240.0)))
+            .overflow_y_scroll()
+            .child(body.px(px(spec.body_pad_x)).py(px(spec.body_pad_y)));
+
+        let footer = div()
+            .mt(px(20.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(8.0))
+            .child(hero_button("m-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
+            .child(hero_button("m-submit", spec.submit.clone(), BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.submit_modal(window, cx))));
+
+        let mut card = div()
+            .relative()
+            .w(px(spec.width))
+            .rounded(px(24.0))
+            .bg(p.overlay)
+            .shadow(p.overlay_shadow())
+            .p(px(24.0))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _ev, _w, cx| {
+                    cx.stop_propagation();
+                    if this.form_open_select.is_some() || this.form_open_date.is_some() {
+                        this.form_open_select = None;
+                        this.form_open_date = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .flex()
+            .flex_col()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(spec.title.clone()))
+            .child(body)
+            .child(footer);
+        if spec.close_trigger {
+            card = card.child(
+                div()
+                    .absolute()
+                    .top(px(16.0))
+                    .right(px(16.0))
+                    .child(close_button("m-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
+            );
+        }
+        card
+    }
+
+    /// `SelectField` / `Select` de la web: disparador + `ListBox` anclado (prioridad 47 dentro del modal).
+    #[allow(clippy::too_many_arguments)]
+    fn render_form_select(
+        &self,
+        f: &forms::FieldSpec,
+        opts: forms::Options,
+        width: f32,
+        invalid: bool,
+        error: Option<SharedString>,
+        desc: Option<SharedString>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = f.key;
+        let open = self.form_open_select == Some(key);
+        let value = self.form_values.get(key).cloned().unwrap_or_default();
+        let options: Vec<(String, String)> = match opts {
+            forms::Options::Static(list) => list.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
+            forms::Options::Customers => self.snapshot.customers.iter().map(|c| (c.id.clone(), c.name.clone())).collect(),
+            forms::Options::Projects => self.snapshot.projects.iter().map(|pr| (pr.id.clone(), pr.name.clone())).collect(),
+            forms::Options::ExpenseCategories => forms::EXPENSE_CATEGORIES.iter().map(|c| (c.to_string(), c.to_string())).collect(),
+        };
+        let current = options.iter().find(|(k, _)| *k == value).map(|(_, l)| l.clone());
+        let shown: SharedString = match &current {
+            Some(l) => l.clone().into(),
+            None if f.placeholder.is_empty() => "Elegir…".into(),
+            None => f.placeholder.clone(),
+        };
+        let mut trigger = hero_select_trigger(ElementId::Name(format!("fsel-{key}").into()), shown, current.is_none(), open, p).on_click(
+            cx.listener(move |this, _ev, _w, cx| {
+                this.form_open_date = None;
+                if this.form_open_select == Some(key) {
+                    this.form_open_select = None;
+                } else {
+                    this.form_seq += 1;
+                    this.form_open_select = Some(key);
+                }
+                cx.notify();
+            }),
+        );
+        if invalid && !open {
+            trigger = trigger.shadow(p.field_invalid_ring(false));
+        }
+        let mut wrap = div().relative().w_full().child(trigger);
+        if open {
+            let items: Vec<AnyElement> = options
+                .into_iter()
+                .enumerate()
+                .map(|(i, (k, l))| {
+                    let selected = k == value;
+                    hero_listbox_item(ElementId::Name(format!("fopt-{key}-{i}").into()), l, None, selected, false, p)
+                        .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, k.clone(), window, cx)))
+                        .into_any_element()
+                })
+                .collect();
+            wrap = wrap.child(hero_select_popover(self.form_seq, width, items, 47, p));
+        }
+        hero_text_field(Some(f.label.clone()), f.required, desc, error, wrap, p).into_any_element()
+    }
+
+    /// `CurrencyPicker` (`currency.jsx`, `showName={false}`): `flex-col gap-1.5` con la etiqueta y
+    /// el `ToggleButtonGroup` de monedas.
+    fn render_form_currency(&self, f: &forms::FieldSpec, desc: Option<SharedString>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let key = f.key;
+        let value = self.form_values.get(key).cloned().unwrap_or_else(|| "USD".into());
+        let count = CURRENCY_CODES.len();
+        let group = div().flex().flex_wrap().max_w_full().children(CURRENCY_CODES.iter().enumerate().map(|(i, code)| {
+            let code: &'static str = code;
+            hero_toggle_segment(ElementId::Name(format!("fcur-{key}-{code}").into()), i, count, value == code, p)
+                .child(currency_segment_content(code))
+                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, code.to_string(), window, cx)))
+        }));
+        let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(6.0)).child(hero_label(f.label.clone(), false, p)).child(group);
+        if let Some(d) = desc {
+            col = col.child(hero_description(d, p));
+        }
+        col.into_any_element()
+    }
+
+    /// `DateInput` (`fields.jsx`): `DateField.Group` + `DatePicker.Popover` con el `Calendar`.
+    #[allow(clippy::too_many_arguments)]
+    fn render_form_date(
+        &self,
+        f: &forms::FieldSpec,
+        width: f32,
+        invalid: bool,
+        error: Option<SharedString>,
+        desc: Option<SharedString>,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = f.key;
+        let open = self.form_open_date == Some(key);
+        let value = self.form_values.get(key).cloned().unwrap_or_default();
+        let shown = format_date_es(&value);
+        let mut trigger = hero_date_trigger(
+            ElementId::Name(format!("fdate-{key}").into()),
+            shown.clone().unwrap_or_else(|| "dd/mm/aaaa".to_string()),
+            shown.is_none(),
+            open,
+            p,
+        )
+        .on_click(cx.listener(move |this, _ev, _w, cx| {
+            this.form_open_select = None;
+            if this.form_open_date == Some(key) {
+                this.form_open_date = None;
+            } else {
+                let v = this.form_values.get(key).cloned().unwrap_or_default();
+                this.form_cal = forms::iso_year_month(&v).unwrap_or_else(|| forms::iso_year_month(&forms::local_today()).unwrap_or((2026, 12)));
+                this.form_seq += 1;
+                this.form_open_date = Some(key);
+            }
+            cx.notify();
+        }));
+        if invalid && !open {
+            trigger = trigger.shadow(p.field_invalid_ring(false));
+        }
+        let mut wrap = div().relative().w_full().child(trigger);
+        if open {
+            let (y, m) = self.form_cal;
+            let today = forms::local_today();
+            let cells: Vec<AnyElement> = calendar_month_days(y, m)
+                .into_iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    let iso = d.iso();
+                    let mut cell = hero_calendar_cell(ElementId::Name(format!("fcal-{key}-{i}").into()), d, iso == value, iso == today, p);
+                    if !d.outside {
+                        cell = cell.on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, iso.clone(), window, cx)));
+                    }
+                    cell.into_any_element()
+                })
+                .collect();
+            let prev = hero_calendar_nav(ElementId::Name(format!("fcal-prev-{key}").into()), true, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.form_cal = step_month(this.form_cal.0, this.form_cal.1, -1);
+                    cx.notify();
+                }))
+                .into_any_element();
+            let next = hero_calendar_nav(ElementId::Name(format!("fcal-next-{key}").into()), false, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.form_cal = step_month(this.form_cal.0, this.form_cal.1, 1);
+                    cx.notify();
+                }))
+                .into_any_element();
+            let calendar = hero_calendar(y, m, prev, next, cells, p).into_any_element();
+            wrap = wrap.child(hero_date_popover(self.form_seq, width, calendar, 47, p));
+        }
+        hero_text_field(Some(f.label.clone()), f.required, desc, error, wrap, p).into_any_element()
     }
 
     pub fn inject_catalog_line(&mut self, doc_id: &str, name: &str, price: f64, cx: &mut Context<Self>) {
@@ -2558,6 +3344,10 @@ impl SchwarckApp {
             if self.confirm_delete.is_some() {
                 self.confirm_delete = None;
                 cx.notify();
+            } else if self.form_open_select.is_some() || self.form_open_date.is_some() {
+                self.form_open_select = None;
+                self.form_open_date = None;
+                cx.notify();
             } else if self.active_modal.is_some() {
                 self.close_modal(cx);
             } else if self.active_drawer.is_some() {
@@ -2647,7 +3437,7 @@ impl SchwarckApp {
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(c.name.clone()))
+                                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(c.name.clone()))
                                             .child(div().text_xs().text_color(p.muted).child(if c.company.is_empty() { "Cliente directo".into() } else { c.company.clone() })),
                                     ),
                             )
@@ -2704,7 +3494,7 @@ impl SchwarckApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO"))
                             .children((!c.email.is_empty()).then(|| {
                                 let em = c_email.clone();
                                 div()
@@ -2730,7 +3520,7 @@ impl SchwarckApp {
                                 div().mt(px(4.0)).p(px(8.0)).rounded(px(12.0)).bg(p.surface).text_xs().text_color(p.muted).child(c.notes.clone())
                             })),
                     )
-                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(format!("DOCUMENTOS ({})", docs.len())))
+                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(format!("DOCUMENTOS ({})", docs.len())))
                     .children(docs.into_iter().map(|d| {
                         let did = d.id.clone();
                         let t = d.totals();
@@ -2753,10 +3543,10 @@ impl SchwarckApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", d.type_label(), if d.number.is_empty() { "(borrador)" } else { &d.number })))
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{} {}", d.type_label(), if d.number.is_empty() { "(borrador)" } else { &d.number })))
                                     .child(div().text_xs().text_color(p.muted).child(d.issue_date.clone())),
                             )
-                            .child(div().flex().items_center().gap(px(6.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${:.2}", t.total))).child(status_chip(&d.computed_status(), p)))
+                            .child(div().flex().items_center().gap(px(6.0)).child(div().text_xs().child(format!("${:.2}", t.total))).child(status_chip(&d.computed_status(), p)))
                     }))
                     .into_any_element();
 
@@ -2790,7 +3580,6 @@ impl SchwarckApp {
                     ("won", "Ganado"),
                     ("lost", "Perdido"),
                 ];
-                let sources = ["Instagram", "WhatsApp", "Web", "Referido", "Directo"];
 
                 let lid_onboard = l.id.clone();
                 let l_email = l.email.clone();
@@ -2815,17 +3604,17 @@ impl SchwarckApp {
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(l.name.clone()))
+                                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(l.name.clone()))
                                             .child(div().text_xs().text_color(p.muted).child(format!(
                                                 "Llegó {} por {} · ${:.0} {}",
                                                 if l.created_on.is_empty() { "reciente" } else { l.created_on.as_str() },
-                                                if l.source.is_empty() { "Directo" } else { l.source.as_str() },
+                                                forms::lead_source_label(&l.source),
                                                 l.value,
                                                 if l.currency.is_empty() { "USD" } else { l.currency.as_str() }
                                             ))),
                                     ),
                             )
-                            .child(status_chip(&l.stage, p)),
+                            .child(views::tag_chip(forms::lead_stage(&l.stage), p)),
                     )
                     // Barra de acción rápida Onboarding 1-clic (`Leads.jsx:507-529`)
                     .child(
@@ -2856,7 +3645,7 @@ impl SchwarckApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO E INTERÉS"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO E INTERÉS"))
                             .children((!l.interest.is_empty()).then(|| {
                                 div().text_xs().text_color(p.fg).child(format!("Interés: {}", l.interest))
                             }))
@@ -2903,7 +3692,7 @@ impl SchwarckApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("ETAPA"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("ETAPA"))
                             .child(
                                 div()
                                     .p(px(4.0))
@@ -2965,7 +3754,7 @@ impl SchwarckApp {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SIGUIENTE PASO"))
+                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SIGUIENTE PASO"))
                                     .children(l.next_at.as_ref().filter(|s| !s.is_empty()).map(|dt| soft_chip(dt.clone(), Tone::Warning, p))),
                             )
                             .child(div().text_xs().text_color(p.fg).child(if l.next_note.is_empty() { "Sin nota de seguimiento".into() } else { l.next_note.clone() }))
@@ -2996,25 +3785,31 @@ impl SchwarckApp {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("DE DÓNDE LLEGÓ"))
-                            .child(div().flex().flex_wrap().gap(px(6.0)).children(sources.into_iter().map(|src| {
-                                let on = l.source.eq_ignore_ascii_case(src);
+                            .child(hero_label("De dónde llegó", false, p))
+                            .child(div().flex().flex_wrap().gap(px(6.0)).children(forms::LEAD_SOURCES.iter().map(|&(src, label)| {
+                                // `rounded-full px-3 py-1 text-xs`: activa `bg-accent font-medium`,
+                                // el resto `bg-surface-secondary text-muted hover:text-foreground`.
+                                let on = forms::lead_source_key(&l.source) == Some(src);
                                 let lid_src = l.id.clone();
-                                div()
+                                let mut chip = div()
                                     .id(ElementId::Name(format!("dr-src-{src}").into()))
-                                    .px(px(10.0))
-                                    .py(px(5.0))
+                                    .px(px(12.0))
+                                    .py(px(4.0))
                                     .rounded_full()
                                     .bg(if on { p.accent } else { p.surface_secondary })
                                     .text_color(if on { p.accent_fg } else { p.muted })
                                     .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
-                                    .hover(move |s| if on { s } else { s.bg(p.surface_tertiary).text_color(p.fg) })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.set_lead_source(&lid_src, src, cx);
                                     }))
-                                    .child(src)
+                                    .child(label);
+                                if on {
+                                    chip = chip.font_weight(FontWeight::MEDIUM);
+                                } else {
+                                    chip = chip.hover(move |s| s.text_color(p.fg));
+                                }
+                                chip
                             }))),
                     )
                     .children((!l.notes.is_empty() || !l.interest.is_empty()).then(|| {
@@ -3025,7 +3820,7 @@ impl SchwarckApp {
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("INTERÉS Y NOTAS"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("INTERÉS Y NOTAS"))
                             .child(div().text_xs().text_color(p.fg).child(if !l.interest.is_empty() { l.interest.clone() } else { l.notes.clone() }))
                     }))
                     .into_any_element();
@@ -3233,156 +4028,102 @@ impl SchwarckApp {
         }
     }
 
-    fn render_modal(&self, kind: ModalKind, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_modal(&self, kind: ModalKind, p: Palette, vh: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let modal_id = ElementId::Name(format!("modal-anim-{}", self.modal_seq).into());
 
         if kind == ModalKind::WidgetGallery {
+            // `Gallery` de `Inicio.jsx`: `Modal.Dialog sm:max-w-[760px]`, cabecera con texto de ayuda y
+            // `Modal.Body px-1` > `ScrollShadow max-h-[62vh]` > `ul grid gap-2 p-1 sm:grid-cols-2`. En el
+            // escritorio la galería sigue abierta para añadir o quitar varios y se cierra con «Listo».
+            let items = views::HOME_WIDGETS_CATALOG.iter().map(|w| {
+                let used = self.home_layout.iter().any(|s| s.id == w.id);
+                let wid = w.id;
+                let def_sz = w.default_size;
+                let hover_bg = p.surface_tertiary;
+                let title = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(w.title)
+                    .children(used.then(|| hero_chip("Ya está", Tone::Success, ChipVariant::Soft, Some(IconName::Check), false, p)));
+                let sizes = div().mt(px(4.0)).flex().gap(px(4.0)).children(w.sizes.iter().map(|sz| {
+                    div()
+                        .px(px(6.0))
+                        .rounded(px(6.0))
+                        .bg(p.surface)
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(sz.to_uppercase())
+                }));
+                div()
+                    .id(ElementId::Name(format!("wg-add-{wid}").into()))
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
+                    .rounded(px(16.0))
+                    .bg(p.surface_secondary)
+                    .p(px(12.0))
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .when(used, |el| el.opacity(0.6))
+                    .hover(move |s| s.bg(hover_bg).opacity(1.0))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_home_widget_in_gallery(wid, def_sz, cx)))
+                    .child(div().flex_none().size(px(40.0)).rounded(px(12.0)).bg(p.surface).flex().items_center().justify_center().child(icon(w.icon, 20.0, p.muted)))
+                    .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(2.0)).child(title).child(div().text_xs().child(w.desc)).child(sizes))
+                    .children((!used).then(|| div().flex_none().child(icon(IconName::Plus, 16.0, p.muted))))
+            });
             let card = div()
+                .relative()
                 .w(px(760.0))
-                .rounded(px(28.0))
+                .rounded(px(24.0))
                 .bg(p.overlay)
-                .border_1()
-                .border_color(p.border)
-                .p(px(22.0))
+                .p(px(24.0))
                 .shadow(p.overlay_shadow())
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
-                        .items_start()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(div().text_lg().font_weight(FontWeight::BOLD).child("Añadir un widget"))
-                                .child(div().text_xs().text_color(p.muted).child("Elige qué quieres ver en Inicio (15 widgets disponibles). Luego lo cambias de tamaño o lo arrastras.")),
-                        )
-                        .child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Añadir un widget"))
+                        .child(div().text_sm().text_color(p.muted).child("Elige qué quieres ver en Inicio. Luego lo cambias de tamaño o de sitio.")),
                 )
                 .child(
                     div()
-                        .id("wg-gallery-scroll")
-                        .max_h(px(520.0))
+                        .id(("wg-gallery-scroll", self.modal_seq))
+                        .mt(px(8.0))
+                        .mx(px(-3.0))
+                        .px(px(4.0))
+                        .py(px(3.0))
+                        .max_h(px((vh * 0.62).max(240.0)))
                         .overflow_y_scroll()
-                        .pr(px(4.0))
-                        .child(
-                            div()
-                                .w_full()
-                                .grid()
-                                .grid_cols(2)
-                                .gap(px(10.0))
-                                .children(views::HOME_WIDGETS_CATALOG.iter().map(|w| {
-                                    let used = self.home_layout.iter().any(|s| s.id == w.id);
-                                    let wid = w.id;
-                                    let def_sz = w.default_size;
-                                    div()
-                                        .id(ElementId::Name(format!("wg-add-{wid}").into()))
-                                        .w_full()
-                                        .h_full()
-                                        .rounded(px(18.0))
-                                        .bg(p.surface_secondary)
-                                        .p(px(12.0))
-                                        .opacity(if used { 0.85 } else { 1.0 })
-                                        .cursor_pointer()
-                                        .border_1()
-                                        .border_color(if used { p.success.opacity(0.45) } else { gpui::hsla(0.0, 0.0, 0.0, 0.0) })
-                                        .hover(move |s| s.bg(p.surface_tertiary))
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            this.toggle_home_widget_in_gallery(wid, def_sz, cx);
-                                        }))
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(12.0))
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .w(px(40.0))
-                                                .h(px(40.0))
-                                                .rounded(px(12.0))
-                                                .bg(p.surface)
-                                                .border_1()
-                                                .border_color(p.border)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(icon(w.icon, 18.0, p.fg)),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(4.0))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(6.0))
-                                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(w.title))
-                                                        .children(used.then(|| soft_chip("Ya está", Tone::Success, p))),
-                                                )
-                                                .child(div().text_xs().text_color(p.muted).child(w.desc))
-                                                .child(
-                                                    div()
-                                                        .mt(px(2.0))
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(px(4.0))
-                                                        .children(w.sizes.iter().map(|sz| {
-                                                            div()
-                                                                .px(px(6.0))
-                                                                .py(px(1.0))
-                                                                .rounded(px(6.0))
-                                                                .bg(p.surface)
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(p.muted)
-                                                                .child(sz.to_uppercase())
-                                                        })),
-                                                ),
-                                        )
-                                        .children((!used).then(|| icon(IconName::Plus, 15.0, p.muted)))
-                                })),
-                        ),
+                        .child(div().w_full().p(px(4.0)).grid().grid_cols(2).gap(px(8.0)).children(items)),
                 )
-                .child(separator_h(p))
                 .child(
                     div()
+                        .mt(px(20.0))
                         .flex()
+                        .flex_wrap()
                         .items_center()
-                        .justify_between()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child(format!(
-                                    "{} de {} widgets en Inicio · toca para añadir o quitar",
-                                    self.home_layout.len(),
-                                    views::HOME_WIDGETS_CATALOG.len()
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    hero_button_icon("wg-reset", IconName::ArrowRotateLeft, "Restablecer", BtnVariant::Ghost, p)
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.reset_home_layout(cx))),
-                                )
-                                .child(
-                                    hero_button_icon("wg-done", IconName::Check, "Listo", BtnVariant::Primary, p)
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))),
-                                ),
-                        ),
-                );
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(div().flex_1().text_sm().text_color(p.muted).child(format!(
+                            "{} de {} widgets en Inicio",
+                            self.home_layout.len(),
+                            views::HOME_WIDGETS_CATALOG.len()
+                        )))
+                        .child(hero_button_icon("wg-reset", IconName::ArrowRotateLeft, "Restablecer", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.reset_home_layout(cx))))
+                        .child(hero_button_icon("wg-done", IconName::Check, "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
+                )
+                .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))));
 
             return div()
                 .id("modal-backdrop")
@@ -3397,133 +4138,75 @@ impl SchwarckApp {
         }
 
         if kind == ModalKind::ProposalTemplates {
-            let templates: [(&'static str, &'static str, IconName, Vec<(&'static str, f64)>, &'static str); 5] = [
-                (
-                    "Sitio Web & Landing",
-                    "Diseño UX/UI, desarrollo moderno, SEO técnico y despliegue.",
-                    IconName::Globe,
-                    vec![
-                        ("Arquitectura y diseño UX/UI", 450.0),
-                        ("Desarrollo frontend responsivo y animaciones", 650.0),
-                        ("Optimización SEO, velocidad y publicación", 200.0),
-                    ],
-                    "Entrega estimada en 3 semanas. 50 % al iniciar y 50 % al publicar.",
-                ),
-                (
-                    "Branding e Identidad",
-                    "Sistema visual completo, logotipo, paleta, tipografía y manual.",
-                    IconName::Palette,
-                    vec![
-                        ("Estrategia de marca y moodboard", 300.0),
-                        ("Diseño de identidad visual y logotipo", 550.0),
-                        ("Manual de marca y kit de redes sociales", 250.0),
-                    ],
-                    "Incluye 2 rondas de ajustes y entregables editables vectoriales.",
-                ),
-                (
-                    "Marketing & Contenido",
-                    "Calendario editorial, piezas gráficas/video y pauta mensual.",
-                    IconName::Megaphone,
-                    vec![
-                        ("Estrategia mensual y calendario de contenido", 250.0),
-                        ("Producción de 12 piezas creativas", 420.0),
-                        ("Gestión de pauta y reporte de métricas", 180.0),
-                    ],
-                    "Renovación mensual flexible sin permanencia forzosa.",
-                ),
-                (
-                    "Retainer de Estudio",
-                    "Bolsa mensual de horas dedicadas para diseño, web y soporte.",
-                    IconName::Sparkles,
-                    vec![
-                        ("Bolsa mensual dedicada (20 h)", 900.0),
-                        ("Soporte prioritario y mejoras continuas", 200.0),
-                    ],
-                    "Horas reportadas semanalmente desde el portal de clientes.",
-                ),
-                (
-                    "Propuesta en blanco",
-                    "Empieza desde cero directamente en la hoja del editor.",
-                    IconName::FileText,
-                    vec![("Servicio profesional", 0.0)],
-                    "",
-                ),
-            ];
-
-            let card = div()
-                .w(px(660.0))
-                .rounded(px(28.0))
-                .bg(p.overlay)
-                .border_1()
-                .border_color(p.border)
-                .p(px(22.0))
-                .shadow(p.overlay_shadow())
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // `NewProposal` (`Editor.jsx:651-697`): un `FormModal` con la ayuda y el `radiogroup` de plantillas.
+            let chosen = self.proposal_template;
+            let accent_border = p.accent;
+            let default_border = p.surface_tertiary;
+            let options = forms::PROPOSAL_TEMPLATES.iter().map(|&(key, label, title, _)| {
+                let on = chosen == key;
+                div()
+                    .id(ElementId::Name(format!("pt-{key}").into()))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(4.0))
+                    .rounded(px(16.0))
+                    .border_2()
+                    .p(px(12.0))
+                    .cursor_pointer()
+                    .when(on, |el| el.border_color(accent_border).bg(p.accent.opacity(0.08)))
+                    .when(!on, |el| el.border_color(gpui::transparent_black()).bg(p.surface_secondary).hover(move |s| s.border_color(default_border)))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.proposal_template = key;
+                        cx.notify();
+                    }))
+                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(label))
+                    .child(div().text_xs().text_color(p.muted).child(if title.is_empty() { "Solo introducción y precio" } else { title }))
+            });
+            let body = div()
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(16.0))
+                .text_color(p.muted)
+                .child(div().text_sm().child("Empieza desde una plantilla con objetivos, alcance y calendario. Todo se puede cambiar en la propia hoja."))
+                .child(div().w_full().grid().grid_cols(2).gap(px(8.0)).children(options));
+            let card = div()
+                .relative()
+                .w(px(560.0))
+                .rounded(px(24.0))
+                .bg(p.overlay)
+                .shadow(p.overlay_shadow())
+                .p(px(24.0))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .flex()
+                .flex_col()
+                .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nueva propuesta"))
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("NUEVA PROPUESTA"))
-                                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child("Elige una plantilla para empezar"))
-                                .child(div().text_xs().text_color(p.muted).child("Se abrirá directamente en la hoja visual editable (DocEditor).")),
-                        )
-                        .child(close_button("pt-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
+                        .id(("pt-body", self.modal_seq))
+                        .mt(px(8.0))
+                        .mx(px(-3.0))
+                        .max_h(px((vh * 0.68).max(240.0)))
+                        .overflow_y_scroll()
+                        .child(body.px(px(4.0)).py(px(7.0))),
                 )
                 .child(
                     div()
-                        .w_full()
-                        .grid()
-                        .grid_cols(2)
-                        .gap(px(10.0))
-                        .children(templates.into_iter().enumerate().map(|(i, (title, desc, ico, items, notes))| {
-                            let sum: f64 = items.iter().map(|x| x.1).sum();
-                            div()
-                                .id(ElementId::Name(format!("pt-tpl-{i}").into()))
-                                .rounded(px(18.0))
-                                .bg(p.surface_secondary)
-                                .border_1()
-                                .border_color(p.border)
-                                .p(px(14.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_tertiary).border_color(p.accent))
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.create_proposal_from_template(title, items.clone(), notes, cx);
-                                }))
-                                .flex()
-                                .flex_col()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .w(px(34.0))
-                                                .h(px(34.0))
-                                                .rounded(px(12.0))
-                                                .bg(p.tone_soft_bg(Tone::Accent))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(icon(ico, 17.0, p.accent_soft_fg)),
-                                        )
-                                        .children((sum > 0.0).then(|| soft_chip(format!("Base ${sum:.0}"), Tone::Default, p))),
-                                )
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title))
-                                .child(div().text_xs().text_color(p.muted).child(desc))
-                        })),
-                );
+                        .mt(px(20.0))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(hero_button("pt-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
+                        .child(hero_button("pt-submit", "Crear propuesta", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                            let key = this.proposal_template;
+                            this.create_proposal_from_template(key, cx);
+                        }))),
+                )
+                .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("pt-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))));
 
             return div()
                 .id("modal-backdrop")
@@ -3538,45 +4221,51 @@ impl SchwarckApp {
         }
 
         if kind == ModalKind::CommandPalette {
-            let q = self.in_1.read(cx).value().to_lowercase();
-            let all_sections: Vec<Section> = Area::ALL
-                .iter()
-                .flat_map(|a| a.sections().iter().copied())
-                .filter(|s| q.is_empty() || s.label().to_lowercase().contains(&q))
-                .collect();
-
+            // `Modal.Container placement="top"` + `Modal.Dialog sm:max-w-[560px]` con `SearchField` y
+            // `ListBox` dentro de `ScrollShadow max-h-[55vh]`.
+            let q = self.in_1.read(cx).value().to_string();
+            let hits = self.palette_results(&q);
+            let focused = self.focused_input == Some(self.in_1.entity_id());
+            let clear = (!q.is_empty()).then(|| {
+                search_clear_button("pal-clear", p)
+                    .on_click(cx.listener(|this, _ev, window, cx| {
+                        this.in_1.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                            s.focus(window, cx);
+                        });
+                    }))
+                    .into_any_element()
+            });
+            let field = hero_search_field(Input::new(&self.in_1).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element(), clear, focused, p);
+            let list: AnyElement = if hits.is_empty() {
+                div().p(px(16.0)).text_center().text_sm().text_color(p.muted).child(format!("Nada coincide con «{q}».")).into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .p(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .children(hits.into_iter().map(|h| {
+                        let target = h.target.clone();
+                        hero_list_item(ElementId::Name(format!("pal-{}", h.id).into()), h.label, Some(h.sub.into()), p)
+                            .on_click(cx.listener(move |this, _ev, window, cx| this.palette_go(target.clone(), window, cx)))
+                    }))
+                    .into_any_element()
+            };
             let card = div()
-                .w(px(540.0))
-                .rounded(px(28.0))
+                .w(px(560.0))
+                .rounded(px(24.0))
                 .bg(p.overlay)
-                .border_1()
-                .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
-                .p(px(20.0))
+                .p(px(24.0))
                 .shadow(p.overlay_shadow())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Magnifier, 16.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Buscar en Negocio")))
-                        .child(div().flex().items_center().gap(px(6.0)).child(kbd("ESC", p)).child(close_button("pal-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))),
-                )
-                .child(Input::new(&self.in_1))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .children(all_sections.into_iter().take(18).map(|sec| {
-                            hero_button_icon(ElementId::Name(format!("pal-{}", sec.label()).into()), sec.icon(), format!("{} · {}", sec.area().label(), sec.label()), BtnVariant::Tertiary, p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
-                        })),
-                );
+                .child(field)
+                .child(div().id(("pal-results", self.modal_seq)).max_h(px(vh * 0.55)).overflow_y_scroll().child(list));
 
             return div()
                 .id("modal-backdrop")
@@ -3587,78 +4276,11 @@ impl SchwarckApp {
                 .flex()
                 .items_start()
                 .justify_center()
-                .pt(px(88.0))
+                .pt(px(40.0))
                 .child(animate_modal_enter(modal_id, card));
         }
 
-        let (heading, subtitle, fields): (&str, &str, Vec<(&str, &Entity<InputState>)>) = match kind {
-            ModalKind::Login => ("Entrar a Schwarck Supabase", "Usa tu correo y contraseña de administrador.", vec![("Correo electrónico", &self.in_1), ("Contraseña", &self.in_pass)]),
-            ModalKind::NewCustomer => ("Nuevo cliente", "Se guarda al instante en SQLite WAL + outbox.", vec![("Nombre completo *", &self.in_1), ("Empresa", &self.in_2), ("Correo electrónico", &self.in_3), ("Teléfono (WhatsApp)", &self.in_4)]),
-            ModalKind::EditCustomer => ("Editar cliente", "Actualiza los datos del cliente (documentos previos conservan su copia).", vec![("Nombre completo *", &self.in_1), ("Empresa", &self.in_2), ("Correo electrónico", &self.in_3), ("Teléfono (WhatsApp)", &self.in_4)]),
-            ModalKind::NewLead => ("Nuevo lead", "Entra al embudo comercial en Ventas › Leads.", vec![("Nombre *", &self.in_1), ("Empresa o interés", &self.in_2), ("Valor estimado (USD)", &self.in_3), ("Fuente (Instagram, WhatsApp, Web, Referido)", &self.in_4)]),
-            ModalKind::NewCatalogItem => ("Nuevo servicio del Catálogo", "Reutilizable en 1 clic desde el DocEditor.", vec![("Nombre del servicio *", &self.in_1), ("Descripción breve", &self.in_2), ("Precio unitario", &self.in_3), ("Moneda (USD / VES)", &self.in_4)]),
-            ModalKind::EditCatalogItem => ("Editar servicio", "Los cambios aplican a documentos futuros.", vec![("Nombre del servicio *", &self.in_1), ("Descripción breve", &self.in_2), ("Precio unitario", &self.in_3), ("Moneda (USD / VES)", &self.in_4)]),
-            ModalKind::NewPayTemplate => ("Nueva forma de cobro", "Zelle, Pago Móvil, Binance Pay o transferencia.", vec![("Nombre *", &self.in_1), ("Método", &self.in_2), ("Datos / cuenta / titular", &self.in_3)]),
-            ModalKind::NewProject => ("Nuevo proyecto", "Presupuesto y tarifa por hora para billWork.", vec![("Nombre del proyecto *", &self.in_1), ("Presupuesto (USD)", &self.in_2), ("Tarifa por hora (USD)", &self.in_3), ("Fecha de entrega (YYYY-MM-DD)", &self.in_4)]),
-            ModalKind::NewTask => ("Nueva tarea", "Aparece en el tablero Kanban de Trabajo › Tareas.", vec![("Título de la tarea *", &self.in_1), ("Fecha de entrega (YYYY-MM-DD)", &self.in_2), ("Prioridad (normal / high)", &self.in_3)]),
-            ModalKind::NewDoc(t) => (
-                match t { "quote" => "Nueva cotización", "proposal" => "Nueva propuesta", _ => "Nueva factura" },
-                "Se abrirá directamente en el Editor visual tipo Hoja (DocEditor).",
-                vec![("Concepto principal *", &self.in_1), ("Monto (USD)", &self.in_2), ("IVA % (0 si exento)", &self.in_3), ("Notas / condiciones", &self.in_4)],
-            ),
-            ModalKind::AddDocLine => ("Añadir línea al documento", "Recalcula Subtotal, IVA, Total y Saldo al instante.", vec![("Descripción *", &self.in_1), ("Cantidad", &self.in_2), ("Precio unitario (USD)", &self.in_3)]),
-            ModalKind::NewExpense => ("Nuevo gasto", "Se reflejará en la tendencia mensual y gráfico circular.", vec![("Concepto *", &self.in_1), ("Categoría", &self.in_2), ("Proveedor", &self.in_3), ("Monto (USD)", &self.in_4)]),
-            ModalKind::NewCampaign => ("Nueva campaña", "Crecer › Marketing.", vec![("Nombre de la campaña *", &self.in_1), ("Canal", &self.in_2), ("Presupuesto (USD)", &self.in_3)]),
-            ModalKind::NewPage => ("Nueva página", "Brief, SOP o nota del estudio.", vec![("Título *", &self.in_1), ("Resumen / contenido", &self.in_2)]),
-            ModalKind::NewChat => ("Nuevo mensaje (Chat v3)", "Indexado automáticamente en SQLite FTS5.", vec![("Autor", &self.in_1), ("Mensaje *", &self.in_2)]),
-            ModalKind::SetBcvRate => ("Tasa BCV de referencia", "Conversión USD/VES para Estados PDF y WhatsApp.", vec![("Bolívares por 1 USD (ej. 52.40)", &self.in_1)]),
-            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => unreachable!(),
-        };
-
-        let card = div()
-            .w(px(470.0))
-            .rounded(px(28.0))
-            .bg(p.overlay)
-            .border_1()
-            .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
-            .p(px(24.0))
-            .shadow(p.overlay_shadow())
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child(heading))
-                            .child(div().text_xs().text_color(p.muted).child(subtitle)),
-                    )
-                    .child(close_button("m-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
-            )
-            .children(fields.into_iter().map(|(label, state)| {
-                div().flex().flex_col().gap(px(5.0)).child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label)).child(Input::new(state))
-            }))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .mt(px(6.0))
-                    .child(hero_button("m-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
-                    .child(
-                        hero_button_icon("m-submit", IconName::FloppyDisk, if kind == ModalKind::Login { "Entrar y sincronizar" } else { "Guardar" }, BtnVariant::Primary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.submit_modal(cx))),
-                    ),
-            );
-
+        let card = self.render_form_card(kind, p, vh, cx);
         div()
             .id("modal-backdrop")
             .absolute()
@@ -3673,8 +4295,26 @@ impl SchwarckApp {
 }
 
 impl Render for SchwarckApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.theme.palette();
+        let vh = f32::from(window.viewport_size().height);
+        if self.ventas_search_for != Some(self.active_section) {
+            self.ventas_search_for = Some(self.active_section);
+            let placeholder = ventas_search_placeholder(self.active_section);
+            self.in_ventas_search.update(cx, |s, cx| {
+                s.set_value("", window, cx);
+                s.set_placeholder(placeholder, window, cx);
+            });
+        }
+        // Campo con el foco: los marcos HeroUI pintan su `ring-2 ring-focus` con este dato.
+        self.focused_input = self
+            .form_inputs
+            .iter()
+            .chain([&self.in_pass, &self.in_1, &self.in_ventas_search])
+            .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
+            .chain(self.form_areas.iter().chain(std::iter::once(&self.in_home_notes)).map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))))
+            .find(|(_, h)| h.is_focused(window))
+            .map(|(id, _)| id);
         let active_sec = self.active_section;
         let active_area = active_sec.area();
         let active_area_idx = Area::ALL.iter().position(|a| *a == active_area).unwrap_or(0);
@@ -3730,7 +4370,7 @@ impl Render for SchwarckApp {
                         } else {
                             div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.warning).into_any_element()
                         })
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if timer_running { p.fg } else { p.muted }).child(self.timer_clock_text()))
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if timer_running { p.fg } else { p.muted }).child(self.timer_clock_text()))
                         .into_any_element(),
                     button_group_separator(false, p).into_any_element(),
                     div()
@@ -4259,7 +4899,7 @@ impl Render for SchwarckApp {
         }
 
         if let Some(modal) = self.active_modal {
-            root = root.child(deferred(self.render_modal(modal, p, cx)).with_priority(45));
+            root = root.child(deferred(self.render_modal(modal, p, vh, cx)).with_priority(45));
         }
 
         // Fase P3: AlertDialog destructivo (prioridad 50 sobre modales y drawers)
@@ -4275,14 +4915,8 @@ impl Render for SchwarckApp {
                             cx.notify();
                         }))
                         .into_any_element(),
-                    hero_button_icon("ad-confirm", IconName::TrashBin, "Eliminar", BtnVariant::Danger, p)
+                    hero_button("ad-confirm", "Eliminar", BtnVariant::Danger, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
-                        .into_any_element(),
-                    close_button("ad-x", p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                            this.confirm_delete = None;
-                            cx.notify();
-                        }))
                         .into_any_element(),
                     p,
                 ))

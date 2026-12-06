@@ -3,7 +3,65 @@
 //! colores de gráficos validados para daltonismo (`sw_chart_in`, `sw_chart_out`, `sw_cat_1..5`)
 //! y verificación automatizada de contraste WCAG 2.1.
 
-use gpui::{Background, BoxShadow, Hsla, hsla, linear_color_stop, linear_gradient, point, px, rgb, rgba};
+use gpui::{Background, BoxShadow, Hsla, Rgba, hsla, linear_color_stop, linear_gradient, point, px, rgb, rgba};
+
+/* ── `color-mix(in oklab, …)` exacto (CSS Color 4) ───────────────────────── */
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+fn hex_to_oklab(hex: u32) -> [f32; 3] {
+    let r = srgb_to_linear(((hex >> 16) & 0xff) as f32 / 255.0);
+    let g = srgb_to_linear(((hex >> 8) & 0xff) as f32 / 255.0);
+    let b = srgb_to_linear((hex & 0xff) as f32 / 255.0);
+    let l = (0.412_221_47 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn oklab_to_rgb(lab: [f32; 3]) -> [f32; 3] {
+    let l = (lab[0] + 0.396_337_78 * lab[1] + 0.215_803_76 * lab[2]).powi(3);
+    let m = (lab[0] - 0.105_561_346 * lab[1] - 0.063_854_17 * lab[2]).powi(3);
+    let s = (lab[0] - 0.089_484_18 * lab[1] - 1.291_485_5 * lab[2]).powi(3);
+    [
+        linear_to_srgb(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        linear_to_srgb(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
+        linear_to_srgb(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+    ]
+}
+
+/// `color-mix(in oklab, A wa%, B wb%)` con la normalización exacta de CSS Color 4:
+/// si los pesos suman más de 100 % se reescalan; si suman menos, el resto es transparencia.
+pub fn color_mix_oklab(a: u32, wa: f32, b: u32, wb: f32) -> Hsla {
+    let sum = (wa + wb).max(0.0001);
+    let (ta, tb) = (wa / sum, wb / sum);
+    let (la, lb) = (hex_to_oklab(a), hex_to_oklab(b));
+    let mixed = [
+        la[0] * ta + lb[0] * tb,
+        la[1] * ta + lb[1] * tb,
+        la[2] * ta + lb[2] * tb,
+    ];
+    let [r, g, bl] = oklab_to_rgb(mixed);
+    let alpha = (sum / 100.0).min(1.0);
+    Rgba { r, g, b: bl, a: alpha }.into()
+}
+
+/// `color-mix(in oklab, C x%, transparent)`: el mismo color con opacidad `x`.
+pub fn color_alpha(hex: u32, alpha: f32) -> Hsla {
+    let c: Rgba = rgb(hex);
+    Rgba { a: alpha.clamp(0.0, 1.0), ..c }.into()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTheme {
@@ -18,6 +76,8 @@ impl AppTheme {
 
     pub fn palette(self) -> Palette {
         match self {
+            // `src/ui/theme.css` (claro) + `@heroui/styles/dist/themes/default/variables.css:152-170`
+            // para los derivados `--*-soft`, `--*-soft-foreground` y `--field-hover`.
             AppTheme::Light => Palette {
                 dark: false,
                 bg: rgb(0xf1f2f3).into(),
@@ -32,16 +92,25 @@ impl AppTheme {
                 accent: rgb(0x00b8d4).into(),
                 accent_hover: rgb(0x00a3bd).into(),
                 accent_fg: rgb(0x001f24).into(),
-                accent_soft_fg: rgb(0x00768a).into(),
+                accent_soft_fg: color_mix_oklab(0x00b8d4, 70.0, 0x0b0b0c, 30.0),
                 success: rgb(0x34c759).into(),
                 success_fg: rgb(0x04200d).into(),
-                success_soft_fg: rgb(0x16803c).into(),
+                success_soft_fg: color_mix_oklab(0x34c759, 80.0, 0x0b0b0c, 60.0),
                 warning: rgb(0xff9800).into(),
                 warning_fg: rgb(0x2a1700).into(),
-                warning_soft_fg: rgb(0xb35c00).into(),
+                warning_soft_fg: color_mix_oklab(0xff9800, 80.0, 0x0b0b0c, 70.0),
                 danger: rgb(0xff3b30).into(),
                 danger_fg: rgb(0xffffff).into(),
-                danger_soft_fg: rgb(0xd9261c).into(),
+                danger_soft_fg: color_mix_oklab(0xff3b30, 70.0, 0x0b0b0c, 40.0),
+                accent_soft: color_alpha(0x00b8d4, 0.15),
+                success_soft: color_alpha(0x34c759, 0.15),
+                warning_soft: color_alpha(0xff9800, 0.15),
+                danger_soft: color_alpha(0xff3b30, 0.15),
+                default_soft: color_alpha(0xe8e8ea, 0.50),
+                default_hover: color_mix_oklab(0xe8e8ea, 96.0, 0x0b0b0c, 4.0),
+                accent_soft_hover: color_alpha(0x00b8d4, 0.20),
+                field_hover: color_mix_oklab(0xf1f2f3, 90.0, 0x0b0b0c, 2.0),
+                field_placeholder: rgb(0x99999d).into(),
                 segment: rgb(0xffffff).into(),
                 segment_fg: rgb(0x0b0b0c).into(),
                 border: rgba(0x00000012).into(),
@@ -75,16 +144,26 @@ impl AppTheme {
                 accent: rgb(0x00e5ff).into(),
                 accent_hover: rgb(0x33ecff).into(),
                 accent_fg: rgb(0x001a1f).into(),
-                accent_soft_fg: rgb(0x33ecff).into(),
+                accent_soft_fg: color_mix_oklab(0x00e5ff, 80.0, 0xffffff, 30.0),
                 success: rgb(0x30d158).into(),
                 success_fg: rgb(0x04200d).into(),
-                success_soft_fg: rgb(0x4ade80).into(),
+                success_soft_fg: color_mix_oklab(0x30d158, 80.0, 0xffffff, 30.0),
                 warning: rgb(0xffca28).into(),
                 warning_fg: rgb(0x2a1d00).into(),
-                warning_soft_fg: rgb(0xffd54f).into(),
+                warning_soft_fg: color_mix_oklab(0xffca28, 80.0, 0xffffff, 30.0),
                 danger: rgb(0xff453a).into(),
                 danger_fg: rgb(0xffffff).into(),
-                danger_soft_fg: rgb(0xff6961).into(),
+                danger_soft_fg: color_mix_oklab(0xff453a, 80.0, 0xffffff, 30.0),
+                // `variables.css:289-307` (bloque oscuro): suaves al 12 % (peligro 15 %).
+                accent_soft: color_alpha(0x00e5ff, 0.12),
+                success_soft: color_alpha(0x30d158, 0.12),
+                warning_soft: color_alpha(0xffca28, 0.12),
+                danger_soft: color_alpha(0xff453a, 0.15),
+                default_soft: color_alpha(0x2e2e30, 0.50),
+                default_hover: color_mix_oklab(0x2e2e30, 96.0, 0xffffff, 4.0),
+                accent_soft_hover: color_alpha(0x00e5ff, 0.16),
+                field_hover: color_mix_oklab(0x0d0d0f, 90.0, 0xffffff, 2.0),
+                field_placeholder: rgb(0x7c7c81).into(),
                 segment: rgb(0x48484c).into(),
                 segment_fg: rgb(0xffffff).into(),
                 border: rgba(0xffffff1a).into(),
@@ -133,6 +212,20 @@ pub struct Palette {
     pub danger: Hsla,
     pub danger_fg: Hsla,
     pub danger_soft_fg: Hsla,
+    /// `--accent-soft` / `--success-soft` / `--warning-soft` / `--danger-soft` / `--default-soft`.
+    pub accent_soft: Hsla,
+    pub success_soft: Hsla,
+    pub warning_soft: Hsla,
+    pub danger_soft: Hsla,
+    pub default_soft: Hsla,
+    /// `--default-hover`: `color-mix(in oklab, --default 96%, --default-foreground 4%)`.
+    pub default_hover: Hsla,
+    /// `--accent-soft-hover`: acento al 20 % (claro) / 16 % (oscuro).
+    pub accent_soft_hover: Hsla,
+    /// `--field-hover` (`color-mix(field 90 %, foreground 2 %)`).
+    pub field_hover: Hsla,
+    /// `--field-placeholder` del tema Schwarck (`#99999d` claro, `#7c7c81` oscuro).
+    pub field_placeholder: Hsla,
     pub segment: Hsla,
     pub segment_fg: Hsla,
     pub border: Hsla,
@@ -197,17 +290,57 @@ impl Palette {
         }
     }
 
+    /// Fondo suave exacto de HeroUI v3 (`--accent-soft`, `--success-soft`…): el color del tono al
+    /// 15 % en claro (12 % en oscuro; peligro 15 %). `Default` conserva la bandeja `--default`.
     pub fn tone_soft_bg(self, tone: Tone) -> Hsla {
-        let a = if self.dark { 0.17 } else { 0.13 };
+        let a = if self.dark { 0.12 } else { 0.15 };
         match tone {
             Tone::Default => self.surface_tertiary,
-            Tone::Accent => self.accent.opacity(a),
-            Tone::Success => self.success.opacity(a),
-            Tone::Warning => self.warning.opacity(if self.dark { 0.18 } else { 0.14 }),
-            Tone::Danger => self.danger.opacity(if self.dark { 0.19 } else { 0.12 }),
+            Tone::Accent => self.accent_soft,
+            Tone::Success => self.success_soft,
+            Tone::Warning => self.warning_soft,
+            Tone::Danger => self.danger_soft,
             Tone::Blue => self.sw_blue.opacity(a),
             Tone::Purple => self.sw_purple.opacity(a),
         }
+    }
+
+    /// `--*-soft` de `Chip`/`Avatar` `variant="soft"`: `Default` usa `--default-soft` (50 %).
+    pub fn chip_soft_bg(self, tone: Tone) -> Hsla {
+        match tone {
+            Tone::Default => self.default_soft,
+            other => self.tone_soft_bg(other),
+        }
+    }
+
+    /// `--*-soft-foreground` de `Chip`/`Avatar`: `Default` usa `--default-soft-foreground` (= `--foreground`).
+    pub fn chip_soft_fg(self, tone: Tone) -> Hsla {
+        match tone {
+            Tone::Default => self.fg,
+            other => self.tone_fg(other),
+        }
+    }
+
+    /// Anillo de foco de campo HeroUI v3 (`focus-field-ring`: `ring-2 ring-focus ring-offset-0`).
+    pub fn field_focus_ring(self) -> Vec<BoxShadow> {
+        vec![BoxShadow {
+            color: self.accent,
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(2.0),
+            inset: false,
+        }]
+    }
+
+    /// Contorno de campo inválido (`invalid-field-ring`: `outline-1 outline-danger`).
+    pub fn field_invalid_ring(self, focused: bool) -> Vec<BoxShadow> {
+        vec![BoxShadow {
+            color: self.danger,
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(if focused { 2.0 } else { 1.0 }),
+            inset: false,
+        }]
     }
 
     /// Gradiente oficial del logo Schwarck (`--sw-grad-logo: 135deg, #1b66b8 -> #00d8ff`).
@@ -233,14 +366,27 @@ impl Palette {
         }
     }
 
+    /// `--overlay-shadow` exacto de `src/ui/theme.css`:
+    /// claro `0 8px 24px rgba(0,0,0,.14), 0 0 0 1px rgba(0,0,0,.06)`;
+    /// oscuro `0 8px 24px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.1)`.
+    /// El anillo de 1 px sustituye al borde: las capas flotantes no llevan `border`.
     pub fn overlay_shadow(self) -> Vec<BoxShadow> {
-        vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, if self.dark { 0.68 } else { 0.18 }),
-            offset: point(px(0.0), px(10.0)),
-            blur_radius: px(28.0),
-            spread_radius: px(-2.0),
-            inset: false,
-        }]
+        vec![
+            BoxShadow {
+                color: hsla(0.0, 0.0, 0.0, if self.dark { 0.5 } else { 0.14 }),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: if self.dark { hsla(0.0, 0.0, 1.0, 0.10) } else { hsla(0.0, 0.0, 0.0, 0.06) },
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0),
+                inset: false,
+            },
+        ]
     }
 
     pub fn segment_shadow(self) -> Vec<BoxShadow> {
@@ -312,4 +458,45 @@ mod tests {
         assert!(wcag_contrast_ratio(0x00768a, 0xe8e8ea) >= 4.2);
         assert!(wcag_contrast_ratio(0xffffff, 0xff3b30) >= 3.5);
     }
+
+    fn to_rgba(c: Hsla) -> Rgba {
+        c.to_rgb()
+    }
+
+    #[test]
+    fn color_mix_oklab_matches_css_color_4_normalisation() {
+        // Mismo color en ambos lados: identidad exacta.
+        let same = to_rgba(color_mix_oklab(0x00b8d4, 70.0, 0x00b8d4, 30.0));
+        assert!((same.r - 0.0).abs() < 0.004 && (same.g - 0xb8 as f32 / 255.0).abs() < 0.004);
+        assert!((same.b - 0xd4 as f32 / 255.0).abs() < 0.004 && (same.a - 1.0).abs() < 1e-6);
+        // Negro y blanco al 50 %: L = 0.5 en OKLab → sRGB ≈ 0.388 (#636363).
+        let mid = to_rgba(color_mix_oklab(0x000000, 50.0, 0xffffff, 50.0));
+        assert!((mid.r - 0.388).abs() < 0.01 && (mid.g - mid.b).abs() < 0.002);
+        // Pesos que suman 92 %: el 8 % restante es transparencia (`--field-hover`).
+        let hover = to_rgba(color_mix_oklab(0xf1f2f3, 90.0, 0x0b0b0c, 2.0));
+        assert!((hover.a - 0.92).abs() < 1e-4);
+        // Pesos que suman 110 %: se reescalan sin tocar la opacidad (`--danger-soft-foreground`).
+        let danger = to_rgba(color_mix_oklab(0xff3b30, 70.0, 0x0b0b0c, 40.0));
+        assert!((danger.a - 1.0).abs() < 1e-6 && danger.r > danger.g && danger.r > danger.b);
+    }
+
+    #[test]
+    fn soft_tokens_follow_heroui_variables() {
+        let light = AppTheme::Light.palette();
+        let dark = AppTheme::Dark.palette();
+        assert!((light.accent_soft.a - 0.15).abs() < 1e-4);
+        assert!((dark.accent_soft.a - 0.12).abs() < 1e-4);
+        assert!((dark.danger_soft.a - 0.15).abs() < 1e-4);
+        assert!((light.default_soft.a - 0.50).abs() < 1e-4);
+        // `--accent-soft-foreground` claro (70 % cian + 30 % casi negro) sigue legible sobre blanco.
+        let fg = to_rgba(light.accent_soft_fg);
+        let hex = ((fg.r * 255.0).round() as u32) << 16 | ((fg.g * 255.0).round() as u32) << 8 | (fg.b * 255.0).round() as u32;
+        assert!(wcag_contrast_ratio(hex, 0xffffff) >= 3.0);
+        assert_eq!(light.chip_soft_fg(Tone::Default), light.fg);
+    }
 }
+
+/// Letra de las cifras (`.sw-figure` de `theme.css`: `font-family: var(--font-display)` con
+/// `'Anton', 'Bebas Neue', 'Arial Narrow', Impact`, peso 400 y `line-height: 1`). Sin Anton en el
+/// equipo, la propia cadena web cae en Impact, que Windows trae siempre.
+pub const FIGURE_FONT: &str = "Impact";

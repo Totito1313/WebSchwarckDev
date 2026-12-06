@@ -65,16 +65,14 @@ pub fn hero_card(variant: CardVariant, p: Palette) -> Div {
 
 /* ── Dropdown & Popover (dropdown.css / popover.css) ─────────────────────── */
 
-/// Contenedor flotante `Popover` / `Dropdown.Popover` HeroUI v3 con entrada animada 150 ms,
-/// superficie 100 % opaca, `occlude()` y pintado diferido por encima de todo (`deferred`).
+/// `Dropdown.Popover` HeroUI v3 (`dropdown.css`): `bg-overlay`, radio `min(32px, 2xl + 6px)` = 22 px,
+/// `--overlay-shadow` sin borde y el `Dropdown.Menu` dentro con `p-1.5 gap-0.5`. Entrada animada,
+/// `occlude()` y pintado diferido por encima de todo (`deferred`).
 pub fn popover_surface(id: impl Into<ElementId>, min_w: f32, content: AnyElement, p: Palette) -> impl IntoElement {
-    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let panel = div()
         .min_w(px(min_w))
         .rounded(px(22.0))
         .bg(p.overlay)
-        .border_1()
-        .border_color(border_c)
         .shadow(p.overlay_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -86,19 +84,22 @@ pub fn popover_surface(id: impl Into<ElementId>, min_w: f32, content: AnyElement
     deferred(animate_popover_enter(id, panel)).with_priority(30)
 }
 
-/// Cabecera de sección dentro de un `Dropdown.Menu`.
+/// `Header` de un `Dropdown.Section` (`header.css`): `px-2 pt-1.5 pb-1 text-xs font-medium text-muted`.
 pub fn dropdown_section_header(title: impl Into<SharedString>, p: Palette) -> Div {
     div()
-        .px(px(10.0))
+        .w_full()
+        .px(px(8.0))
         .pt(px(6.0))
-        .pb(px(3.0))
+        .pb(px(4.0))
         .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(p.muted)
         .child(title.into())
 }
 
-/// Ítem interactivo de `Dropdown.Menu` con icono SVG, etiqueta, descripción opcional y atajo `Kbd`.
+/// `Dropdown.Item` (`menu-item.css` + `dropdown.css`): `min-h-9 rounded-2xl px-2.5 py-1.5 gap-3`, hover
+/// `bg-default`; icono `size-4 text-muted`, `Label` `text-sm font-medium` (`text-danger` en la variante
+/// `danger`), `Description` `text-xs text-muted` y atajo `Kbd` (`kbd.css`).
 #[allow(clippy::too_many_arguments)]
 pub fn dropdown_item(
     id: impl Into<ElementId>,
@@ -109,28 +110,25 @@ pub fn dropdown_item(
     danger: bool,
     p: Palette,
 ) -> Stateful<Div> {
-    let fg = if danger { p.danger_soft_fg } else { p.fg };
-    let ico_c = if danger { p.danger_soft_fg } else { p.muted };
-    let hover_bg = if danger {
-        p.tone_soft_bg(Tone::Danger)
-    } else {
-        p.surface_tertiary
-    };
+    let fg = if danger { p.danger } else { p.fg };
+    let ico_c = if danger { p.danger } else { p.muted };
+    let hover_bg = p.surface_tertiary;
 
     let mut row = div()
         .id(id)
         .w_full()
+        .min_h(px(36.0))
         .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(13.0))
+        .py(px(6.0))
+        .rounded(px(16.0))
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(9.0))
+        .gap(px(12.0))
         .hover(move |s| s.bg(hover_bg));
 
     if let Some(i) = ico {
-        row = row.child(icon(i, 15.0, ico_c));
+        row = row.child(div().flex_none().child(icon(i, 16.0, ico_c)));
     }
 
     let mut text_col = div()
@@ -141,7 +139,7 @@ pub fn dropdown_item(
         .child(
             div()
                 .text_sm()
-                .font_weight(FontWeight::NORMAL)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(fg)
                 .child(label.into()),
         );
@@ -153,13 +151,15 @@ pub fn dropdown_item(
     if let Some(sc) = shortcut {
         row = row.child(
             div()
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(px(6.0))
-                .bg(p.surface_secondary)
-                .border_1()
-                .border_color(p.border)
-                .text_xs()
+                .flex_none()
+                .h(px(24.0))
+                .px(px(8.0))
+                .rounded(px(8.0))
+                .bg(p.surface_tertiary)
+                .flex()
+                .items_center()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.muted)
                 .child(sc),
         );
@@ -194,7 +194,7 @@ pub fn badge_anchor(child: AnyElement, badge_text: Option<SharedString>, tone: T
                 .h(px(16.0))
                 .px(px(4.0))
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.tone_on_solid(tone))
                 .child(txt);
         }
@@ -323,6 +323,7 @@ pub fn accordion_item(
 
 pub fn breadcrumbs(items: &[&str], p: Palette) -> Div {
     let last = items.len().saturating_sub(1);
+    // `breadcrumbs.css`: enlaces `text-sm leading-5 font-medium text-muted`; el actual en `text-link`.
     let mut row = div().flex().items_center().gap(px(6.0));
     for (i, label) in items.iter().enumerate() {
         if i > 0 {
@@ -331,12 +332,9 @@ pub fn breadcrumbs(items: &[&str], p: Palette) -> Div {
         let is_last = i == last;
         row = row.child(
             div()
-                .text_xs()
-                .font_weight(if is_last {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
+                .text_sm()
+                .line_height(px(20.0))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if is_last { p.fg } else { p.muted })
                 .child((*label).to_string()),
         );
@@ -398,7 +396,7 @@ pub fn avatar_group(names: &[&str], max_show: usize, p: Palette) -> Div {
             .border_2()
             .border_color(p.surface)
             .text_xs()
-            .font_weight(FontWeight::BOLD)
+            .font_weight(FontWeight::MEDIUM)
             .text_color(p.tone_fg(tone))
             .flex()
             .items_center()
@@ -421,7 +419,7 @@ pub fn avatar_group(names: &[&str], max_show: usize, p: Palette) -> Div {
                 .border_2()
                 .border_color(p.surface)
                 .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.muted)
                 .flex()
                 .items_center()
@@ -494,80 +492,82 @@ pub fn hero_loader(id: &str, variant: LoaderVariant, p: Palette) -> AnyElement {
 /* ── Stepper (HeroUI Pro) ────────────────────────────────────────────────── */
 
 pub fn hero_stepper_horizontal(steps: &[(&str, &str)], current: usize, p: Palette) -> Div {
-    let mut row = div().w_full().flex().items_center().gap(px(8.0));
+    // `Stepper.jsx` horizontal: cada paso es `flex-1` centrado, el punto `size-7` y el texto debajo
+    // (`gap-2`). La línea entre pasos va de `50% + 1.25rem` a `-50% + 1.25rem`: aquí se parte en dos
+    // mitades por celda (derecha del paso i e izquierda del i+1), con 6 px de aire junto a cada punto.
+    let last = steps.len().saturating_sub(1);
+    let clear = hsla(0.0, 0.0, 0.0, 0.0);
+    let line = |on: bool| if on { p.accent } else { p.surface_tertiary };
+    let mut row = div().w_full().flex().items_start();
     for (i, (title, desc)) in steps.iter().enumerate() {
         let done = i < current;
         let active = i == current;
-        let circle = if done {
-            div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_full()
-                .bg(p.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(IconName::Check, 13.0, p.accent_fg))
+        let dot = div()
+            .flex_none()
+            .w(px(28.0))
+            .h(px(28.0))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD);
+        let dot = if done {
+            dot.bg(p.accent).child(icon(IconName::Check, 14.0, p.accent_fg))
         } else if active {
-            div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_full()
-                .bg(p.tone_soft_bg(Tone::Accent))
-                .border_2()
-                .border_color(p.accent)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.accent_soft_fg)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(format!("{}", i + 1))
+            dot.bg(p.surface).border_2().border_color(p.accent).text_color(p.accent).child(format!("{}", i + 1))
         } else {
-            div()
-                .w(px(26.0))
-                .h(px(26.0))
-                .rounded_full()
-                .bg(p.surface_tertiary)
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
+            dot.bg(p.surface)
+                .border_2()
+                .border_color(p.surface_tertiary)
                 .text_color(p.muted)
-                .flex()
-                .items_center()
-                .justify_center()
                 .child(format!("{}", i + 1))
         };
-
+        let left = if i > 0 { line(i - 1 < current) } else { clear };
+        let right = if i < last { line(done) } else { clear };
+        let mut text = div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .text_center()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if active {
+                        p.accent
+                    } else if done {
+                        p.fg
+                    } else {
+                        p.muted
+                    })
+                    .child((*title).to_string()),
+            );
+        if !desc.is_empty() {
+            text = text.child(div().text_xs().text_color(p.muted).child((*desc).to_string()));
+        }
         row = row.child(
             div()
+                .flex_1()
+                .min_w_0()
+                .p(px(4.0))
                 .flex()
+                .flex_col()
                 .items_center()
                 .gap(px(8.0))
-                .child(circle)
                 .child(
                     div()
+                        .w_full()
+                        .h(px(28.0))
                         .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if done || active { p.fg } else { p.muted })
-                                .child((*title).to_string()),
-                        )
-                        .child(div().text_xs().text_color(p.muted).child((*desc).to_string())),
-                ),
+                        .items_center()
+                        .child(div().flex_1().h(px(2.0)).mr(px(6.0)).rounded_r(px(1.0)).bg(left))
+                        .child(dot)
+                        .child(div().flex_1().h(px(2.0)).ml(px(6.0)).rounded_l(px(1.0)).bg(right)),
+                )
+                .child(text),
         );
-
-        if i + 1 < steps.len() {
-            row = row.child(
-                div()
-                    .flex_1()
-                    .h(px(2.0))
-                    .rounded_full()
-                    .bg(if done { p.accent } else { p.separator }),
-            );
-        }
     }
     row
 }

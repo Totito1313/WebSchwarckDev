@@ -6,22 +6,35 @@ use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_toast_enter;
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{FIGURE_FONT, Palette, Tone};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
     div, hsla, point, px, quad, size,
 };
 
+/// Cifra `.sw-figure` (`theme.css`): letra de display, peso 400, `line-height: 1`, al tamaño del
+/// `text-xl`/`2xl`/`3xl`/`4xl`/`5xl` de cada sitio (20/24/30/36/48 px).
+pub fn sw_figure(value: impl Into<SharedString>, size_px: f32, color: Hsla) -> Div {
+    div()
+        .font_family(FIGURE_FONT)
+        .font_weight(FontWeight::NORMAL)
+        .text_size(px(size_px))
+        .line_height(px(size_px))
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(value.into())
+}
+
 /// `Chip variant="soft"`.
 pub fn soft_chip(label: impl Into<SharedString>, tone: Tone, p: Palette) -> Div {
     hero_chip(label, tone, ChipVariant::Soft, None, false, p)
 }
 
-/// `StatusChip` con punto semántico y textos oficiales de `/admin/negocio/`.
+/// `StatusChip` de `src/ui/kit/parts.jsx:85-91`: `<Chip size="sm" variant="soft" color>` sin punto.
 pub fn status_chip(status: &str, p: Palette) -> Div {
     let (label, tone) = status_label_tone(status);
-    hero_chip(label, tone, ChipVariant::Soft, None, true, p)
+    hero_chip(label, tone, ChipVariant::Soft, None, false, p)
 }
 
 pub fn status_label_tone(status: &str) -> (&'static str, Tone) {
@@ -36,12 +49,14 @@ pub fn status_label_tone(status: &str) -> (&'static str, Tone) {
             },
             Tone::Success,
         ),
-        "partial" | "negotiation" | "review" | "scheduled" | "contacted" => (
+        "partial" | "negotiation" | "review" | "scheduled" | "contacted" | "medium" | "normal" => (
             match status {
                 "partial" => "Parcial",
                 "negotiation" => "Negociación",
                 "review" => "Revisión",
                 "scheduled" => "Programada",
+                // `PRIO_COLOR` de `Tareas.jsx`: media en `warning` (`normal` es la clave antigua).
+                "medium" | "normal" => "Media",
                 _ => "Contactado",
             },
             Tone::Warning,
@@ -69,13 +84,15 @@ pub fn status_label_tone(status: &str) -> (&'static str, Tone) {
             },
             Tone::Accent,
         ),
-        "new" | "todo" | "draft" | "idea" | "paused" | "medium" => (
+        "new" | "todo" | "draft" | "idea" | "paused" | "low" | "planned" => (
             match status {
                 "new" => "Nuevo",
                 "todo" => "Por hacer",
                 "idea" => "Idea",
                 "paused" => "En pausa",
-                "medium" => "Media",
+                "low" => "Baja",
+                // `CAMPAIGN_STATUS.planned` de `negocio-contenido.js`.
+                "planned" => "Planificada",
                 _ => "Borrador",
             },
             Tone::Default,
@@ -103,29 +120,39 @@ pub fn format_trend(value: f64, up_is_good: bool) -> (String, Tone, IconName) {
         IconName::ArrowDown
     };
     let sign = if flat { "" } else if up { "+" } else { "−" };
-    (format!("{sign}{:.1} %", value.abs() * 100.0), tone, ico)
+    // `Intl.NumberFormat('es-VE', { min/maxFractionDigits: 1 })`: coma decimal.
+    let num = format!("{:.1}", value.abs() * 100.0).replace('.', ",");
+    (format!("{sign}{num} %"), tone, ico)
 }
 
+/// `TrendChip` de `src/ui/pro/Widget.jsx:13-38`: `rounded-full px-1.5 py-0.5 text-xs font-medium
+/// tabular-nums gap-0.5`, bueno `bg-success/12 text-success`, malo `bg-danger/12 text-danger`,
+/// neutro `bg-default text-muted`; la etiqueta va a `gap-1.5` en `text-xs text-muted`.
 pub fn trend_chip(value: f64, up_is_good: bool, label: Option<&str>, p: Palette) -> Div {
     let (txt, tone, ico) = format_trend(value, up_is_good);
-    let fg = p.tone_fg(tone);
-    let mut row = div().flex().items_center().gap(px(6.0)).child(
+    let (bg, fg) = match tone {
+        Tone::Success => (p.success.opacity(0.12), p.success),
+        Tone::Danger => (p.danger.opacity(0.12), p.danger),
+        _ => (p.surface_tertiary, p.muted),
+    };
+    let mut row = div().min_w(px(0.0)).flex().items_center().gap(px(6.0)).child(
         div()
-            .px(px(7.0))
+            .flex_none()
+            .px(px(6.0))
             .py(px(2.0))
             .rounded_full()
-            .bg(p.tone_soft_bg(tone))
+            .bg(bg)
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex()
             .items_center()
-            .gap(px(3.0))
-            .child(icon(ico, 11.0, fg))
+            .gap(px(2.0))
+            .child(icon(ico, 12.0, fg))
             .child(txt),
     );
     if let Some(l) = label {
-        row = row.child(div().text_xs().text_color(p.muted).child(l.to_string()));
+        row = row.child(div().min_w(px(0.0)).truncate().text_xs().text_color(p.muted).child(l.to_string()));
     }
     row
 }
@@ -145,31 +172,61 @@ pub fn kbd(label: impl Into<SharedString>, p: Palette) -> Div {
         .child(label.into())
 }
 
-/// `Person` avatar de iniciales (`src/ui/kit/parts.jsx`).
-pub fn person_avatar(name: &str, p: Palette) -> Div {
-    let tones = [Tone::Accent, Tone::Success, Tone::Warning, Tone::Blue, Tone::Purple];
-    let hash: usize = name.bytes().map(|b| b as usize).sum();
-    let tone = tones[hash % tones.len()];
+/// Color determinista de `Person` (`parts.jsx:93-94`): suma de `charCodeAt(0)` de cada punto de
+/// código (unidades UTF-16 altas para los astrales) módulo 5 sobre `accent, success, warning, danger, default`.
+pub fn person_tone(name: &str) -> Tone {
+    const COLORS: [Tone; 5] = [Tone::Accent, Tone::Success, Tone::Warning, Tone::Danger, Tone::Default];
+    let sum: u64 = name
+        .chars()
+        .map(|c| {
+            let mut buf = [0u16; 2];
+            c.encode_utf16(&mut buf)[0] as u64
+        })
+        .sum();
+    COLORS[(sum % COLORS.len() as u64) as usize]
+}
+
+/// Iniciales de `Person` (`parts.jsx:97-104`): dos primeras palabras, primera letra, en mayúsculas.
+pub fn person_initials(name: &str) -> String {
     let ini: String = name
         .split_whitespace()
         .take(2)
         .filter_map(|w| w.chars().next())
         .collect::<String>()
         .to_uppercase();
-    let text = if ini.is_empty() { "·".into() } else { ini };
+    if ini.is_empty() { "·".into() } else { ini }
+}
+
+/// `Person` = `<Avatar size="sm" variant="soft" color>` (`avatar.css`): `size-8` (32 px),
+/// `--avatar-radius: rounded-2xl` (16 px), respaldo `text-xs font-medium` sobre `--*-soft`.
+pub fn person_avatar(name: &str, p: Palette) -> Div {
+    person_avatar_sized(name, 32.0, p)
+}
+
+/// `Avatar` HeroUI v3 en otros tamaños: `md` 40 px (`rounded-3xl`, `text-sm`), `lg` 48 px (`text-base`).
+pub fn person_avatar_sized(name: &str, size_px: f32, p: Palette) -> Div {
+    let tone = person_tone(name);
+    let (radius, font) = if size_px <= 32.0 {
+        (16.0, 12.0)
+    } else if size_px <= 40.0 {
+        (24.0, 14.0)
+    } else {
+        (24.0, 16.0)
+    };
     div()
-        .w(px(32.0))
-        .h(px(32.0))
+        .w(px(size_px))
+        .h(px(size_px))
         .flex_none()
-        .rounded_full()
-        .bg(p.tone_soft_bg(tone))
-        .text_color(p.tone_fg(tone))
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
+        .rounded(px(radius))
+        .overflow_hidden()
+        .bg(p.chip_soft_bg(tone))
+        .text_color(p.chip_soft_fg(tone))
+        .text_size(px(font))
+        .font_weight(FontWeight::MEDIUM)
         .flex()
         .items_center()
         .justify_center()
-        .child(text)
+        .child(person_initials(name))
 }
 
 /// Fondo de matriz de puntos GPU (`dot-grid`) para el lienzo personalizable y espacios vacíos
@@ -331,7 +388,7 @@ pub fn surface_card(p: Palette) -> Div {
         .p(px(18.0))
 }
 
-/// `PageHeader` exacto de `src/ui/kit/parts.jsx` (`sw-eyebrow` 11px + `h1` 28px `font-semibold` + `text-sm`).
+/// `PageHeader` exacto de `src/ui/kit/parts.jsx` (`sw-eyebrow` 11px/600 + `h1` `sm:text-3xl` 30/36 `font-semibold` + `text-sm`).
 pub fn page_header(
     eyebrow: impl Into<SharedString>,
     title: impl Into<SharedString>,
@@ -360,8 +417,8 @@ pub fn page_header(
                 )
                 .child(
                     div()
-                        .text_size(px(28.0))
-                        .line_height(px(34.0))
+                        .text_size(px(30.0))
+                        .line_height(px(36.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg)
                         .child(title.into()),
@@ -414,15 +471,10 @@ pub fn kpi_cell_sized(
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(5.0))
-        .child(div().text_xs().text_color(p.muted).child(item.label))
-        .child(
-            div()
-                .text_2xl()
-                .font_weight(FontWeight::EXTRA_BOLD)
-                .text_color(val_color)
-                .child(item.value),
-        );
+        .gap(px(6.0))
+        .child(div().text_sm().text_color(p.muted).truncate().child(item.label))
+        // `Kpi` de `Widget.jsx`: `sw-figure text-2xl @[13rem]:text-3xl`.
+        .child(sw_figure(item.value, 30.0, val_color));
     if let Some((delta, up_good)) = item.delta {
         left = left.child(trend_chip(delta, up_good, Some(&item.sub), p));
     } else {
@@ -621,7 +673,7 @@ pub fn funnel_stage_row(
                 .flex_none()
                 .text_right()
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(if count > 0 { p.fg } else { p.muted })
                 .child(count.to_string()),
         )
@@ -767,16 +819,60 @@ pub fn stat_card(
         .flex_col()
         .gap(px(4.0))
         .child(div().text_xs().text_color(p.muted).child(label.into()))
-        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).text_color(val_c).child(value.into()))
+        // `Stat` de `parts.jsx`: `sw-figure text-3xl sm:text-4xl`.
+        .child(sw_figure(value, 36.0, val_c))
         .child(div().text_xs().text_color(p.muted).child(sub.into()))
 }
 
-/// Columna `Kanban` HeroUI Pro interactiva con meta de importe (`$X`) y soporte de Drag & Drop.
+/// Color del icono de columna: `colorVar(c)` de `Kanban.jsx` (tono sólido, o `--muted` si es «default»).
+fn kanban_icon_color(tone: Tone, p: Palette) -> Hsla {
+    if tone == Tone::Default { p.muted } else { p.tone_solid(tone) }
+}
+
+/// Cabecera de columna de `Kanban.jsx:244-249`: `flex items-center gap-2 px-2 pt-1 pb-2.5`,
+/// icono `size-4` del color de la etapa, título `text-sm font-semibold`, recuento `text-xs text-muted`
+/// y la meta (importe) a la derecha en `text-xs text-muted`.
+fn kanban_column_header(
+    title: SharedString,
+    count: usize,
+    meta: Option<SharedString>,
+    ico: IconName,
+    tone: Tone,
+    p: Palette,
+) -> Div {
+    div()
+        .flex_none()
+        .px(px(8.0))
+        .pt(px(4.0))
+        .pb(px(10.0))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(div().flex_none().child(icon(ico, 16.0, kanban_icon_color(tone, p))))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.fg)
+                .child(title),
+        )
+        .child(div().flex_none().text_xs().text_color(p.muted).child(count.to_string()))
+        .children(meta.filter(|m| !m.is_empty()).map(|m| {
+            div().ml_auto().min_w_0().truncate().text_xs().text_color(p.muted).child(m)
+        }))
+}
+
+/// Columna `Kanban` HeroUI Pro interactiva (`Kanban.jsx:238-243`): `rounded-[1.75rem] bg-surface-secondary p-2`
+/// sin borde, con la lista de tarjetas en `flex-col gap-2 min-h-16`. Admite arrastrar y soltar.
+#[allow(clippy::too_many_arguments)]
 pub fn kanban_column_pro(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     count: usize,
     meta: Option<SharedString>,
+    ico: IconName,
     tone: Tone,
     cards: Vec<AnyElement>,
     p: Palette,
@@ -786,52 +882,20 @@ pub fn kanban_column_pro(
         .flex_1()
         .min_w(px(220.0))
         .min_h(px(320.0))
-        .rounded(px(22.0))
+        .rounded(px(28.0))
         .bg(p.surface_secondary)
-        .border_1()
-        .border_color(p.border)
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .px(px(6.0))
-                .py(px(3.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded_full()
-                                .bg(p.tone_solid(tone)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.fg)
-                                .child(title.into()),
-                        )
-                        .child(soft_chip(count.to_string(), Tone::Default, p)),
-                )
-                .children(meta.map(|m| div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(m))),
-        )
-        .children(cards)
+        .child(kanban_column_header(title.into(), count, meta, ico, tone, p))
+        .child(div().flex_1().min_h(px(64.0)).flex().flex_col().gap(px(8.0)).children(cards))
 }
 
-/// Columna `Kanban` HeroUI Pro (`src/ui/pro/Kanban.jsx`).
+/// Columna `Kanban` HeroUI Pro sin arrastre (`src/ui/pro/Kanban.jsx`).
 pub fn kanban_column(
     title: impl Into<SharedString>,
     count: usize,
+    ico: IconName,
     tone: Tone,
     cards: Vec<AnyElement>,
     p: Palette,
@@ -839,62 +903,32 @@ pub fn kanban_column(
     div()
         .flex_1()
         .min_w(px(210.0))
-        .rounded(px(22.0))
+        .rounded(px(28.0))
         .bg(p.surface_secondary)
-        .border_1()
-        .border_color(p.border)
-        .p(px(10.0))
+        .p(px(8.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .child(
-            div()
-                .px(px(6.0))
-                .py(px(2.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded_full()
-                                .bg(p.tone_solid(tone)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.fg)
-                                .child(title.into()),
-                        ),
-                )
-                .child(soft_chip(count.to_string(), Tone::Default, p)),
-        )
-        .children(cards)
+        .child(kanban_column_header(title.into(), count, None, ico, tone, p))
+        .child(div().flex_1().min_h(px(64.0)).flex().flex_col().gap(px(8.0)).children(cards))
 }
 
-/// Tarjeta dentro de una columna `Kanban`.
+/// Tarjeta del tablero (`Kanban.jsx:279` + `KanbanCard`): `rounded-[1.25rem] bg-surface`
+/// con `--surface-shadow`, sin borde, y el contenido en `p-3 flex-col gap-2.5`.
 pub fn kanban_card(p: Palette) -> Div {
     div()
         .w_full()
-        .rounded(px(16.0))
+        .rounded(px(20.0))
         .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
         .shadow(p.surface_shadow())
         .p(px(12.0))
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap(px(10.0))
 }
 
-/// `EmptyState` exacto de `src/ui/kit/parts.jsx` usando icono SVG `@gravity-ui/icons` (CERO emojis!).
+/// `Empty` de `src/ui/kit/parts.jsx:75-84` sobre `EmptyState` de HeroUI (`.empty-state`: `text-sm text-muted`):
+/// `rounded-3xl border border-dashed border-border px-6 py-10 gap-2`, sin fondo; icono `size-7 text-muted`,
+/// título `font-medium` (hereda `text-sm` y `text-muted`), texto `max-w-sm text-sm text-muted` y la acción en `mt-2`.
 pub fn empty_state(
     ico: IconName,
     title: impl Into<SharedString>,
@@ -902,46 +936,28 @@ pub fn empty_state(
     action: Option<AnyElement>,
     p: Palette,
 ) -> Div {
+    let text: SharedString = text.into();
     let mut box_el = div()
         .w_full()
         .rounded(px(24.0))
-        .bg(p.surface)
         .border_1()
+        .border_dashed()
         .border_color(p.border)
-        .py(px(36.0))
+        .py(px(40.0))
         .px(px(24.0))
         .flex()
         .flex_col()
         .items_center()
         .gap(px(8.0))
-        .child(
-            div()
-                .w(px(44.0))
-                .h(px(44.0))
-                .rounded_full()
-                .bg(p.surface_secondary)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon(ico, 20.0, p.muted)),
-        )
-        .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.fg)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .max_w(px(440.0))
-                .text_center()
-                .text_sm()
-                .text_color(p.muted)
-                .child(text.into()),
-        );
+        .text_sm()
+        .text_color(p.muted)
+        .child(icon(ico, 28.0, p.muted))
+        .child(div().text_center().font_weight(FontWeight::MEDIUM).child(title.into()));
+    if !text.is_empty() {
+        box_el = box_el.child(div().max_w(px(384.0)).text_center().child(text));
+    }
     if let Some(act) = action {
-        box_el = box_el.child(div().pt(px(6.0)).child(act));
+        box_el = box_el.child(div().mt(px(8.0)).child(act));
     }
     box_el
 }
@@ -1033,20 +1049,48 @@ mod tests {
 
     #[test]
     fn trend_chip_formatting_and_tones_match_heroui_pro() {
+        // `Intl.NumberFormat('es-VE', { min/maxFractionDigits: 1 })` usa coma decimal.
         let (t1, tone1, ico1) = format_trend(0.184, true);
-        assert_eq!(t1, "+18.4 %");
+        assert_eq!(t1, "+18,4 %");
         assert_eq!(tone1, Tone::Success);
         assert_eq!(ico1, IconName::ArrowUp);
 
         let (t2, tone2, ico2) = format_trend(0.12, false);
-        assert_eq!(t2, "+12.0 %");
+        assert_eq!(t2, "+12,0 %");
         assert_eq!(tone2, Tone::Danger);
         assert_eq!(ico2, IconName::ArrowUp);
 
         let (t3, tone3, ico3) = format_trend(0.0, true);
-        assert_eq!(t3, "0.0 %");
+        assert_eq!(t3, "0,0 %");
         assert_eq!(tone3, Tone::Default);
         assert_eq!(ico3, IconName::Minus);
+
+        let (t4, _, ico4) = format_trend(-0.033, true);
+        assert_eq!(t4, "−3,3 %");
+        assert_eq!(ico4, IconName::ArrowDown);
+    }
+
+    #[test]
+    fn person_avatar_color_and_initials_match_parts_jsx() {
+        // `[...name].reduce((s, c) => s + c.charCodeAt(0), 0) % 5` sobre accent/success/warning/danger/default.
+        // "Ana" = 65 + 110 + 97 = 272 → 272 % 5 = 2 → warning.
+        assert_eq!(person_tone("Ana"), Tone::Warning);
+        // "" = 0 → accent; "B" = 66 → 1 → success.
+        assert_eq!(person_tone(""), Tone::Accent);
+        assert_eq!(person_tone("B"), Tone::Success);
+        // Astral: charCodeAt(0) devuelve la unidad alta (0xD83D = 55357 → 55357 % 5 = 2 → warning).
+        assert_eq!(person_tone("\u{1F600}"), Tone::Warning);
+        assert_eq!(person_initials("  maría  josé pérez "), "MJ");
+        assert_eq!(person_initials("   "), "·");
+    }
+
+    #[test]
+    fn chip_sizes_follow_chip_css() {
+        use crate::controls::ChipSize;
+        assert_eq!(ChipSize::Sm.height(), 20.0);
+        assert_eq!(ChipSize::Md.height(), 24.0);
+        assert_eq!(ChipSize::Lg.height(), 28.0);
+        assert_eq!(ChipSize::Md.metrics().0, 10.0);
     }
 
     #[test]

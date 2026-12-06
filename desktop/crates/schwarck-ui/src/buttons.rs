@@ -248,8 +248,23 @@ pub fn icon_button(
 }
 
 /// Botón `CloseButton` HeroUI con SVG `Xmark`.
+/// `CloseButton` (`close-button.css`): `size-6 rounded-xl p-1 bg-default text-muted`, hover
+/// `bg-default-hover`, icono `size-4`. Es el `Modal.CloseTrigger` / `Drawer.CloseTrigger`.
 pub fn close_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
-    icon_button(id, IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p)
+    let hover_bg = p.default_hover;
+    div()
+        .id(id)
+        .w(px(24.0))
+        .h(px(24.0))
+        .flex_shrink_0()
+        .rounded(px(12.0))
+        .bg(p.surface_tertiary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(IconName::Xmark, 16.0, p.muted))
 }
 
 /// Botón `ToggleButton` HeroUI: encendido en `--accent` o apagado en `--default`.

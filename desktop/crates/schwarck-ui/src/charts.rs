@@ -335,7 +335,7 @@ pub fn composed_chart_smooth(
                         div()
                             .w(px(72.0))
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(p.muted)
                             .child("Periodo"),
                     )
@@ -344,7 +344,7 @@ pub fn composed_chart_smooth(
                             .flex_1()
                             .text_right()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(p.muted)
                             .child(s.name.clone())
                     })),
@@ -405,7 +405,7 @@ pub fn composed_chart_smooth(
         y_col = y_col.child(
             div()
                 .text_right()
-                .text_xs()
+                .text_size(px(10.0))
                 .text_color(p.muted)
                 .child(format_compact(tk)),
         );
@@ -595,18 +595,16 @@ pub fn composed_chart_smooth(
             .min_w(px(164.0))
             .rounded(px(16.0))
             .bg(p.overlay)
-            .border_1()
-            .border_color(p.border)
             .shadow(p.overlay_shadow())
             .px(px(12.0))
-            .py(px(9.0))
+            .py(px(8.0))
             .flex()
             .flex_col()
             .gap(px(4.0))
             .child(
                 div()
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(p.fg)
                     .child(lbl.clone()),
             )
@@ -625,7 +623,7 @@ pub fn composed_chart_smooth(
                             .child(legend_swatch(s.kind, s.color))
                             .child(div().text_xs().text_color(p.muted).child(s.name.clone())),
                     )
-                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(fmt_val(v)))
+                    .child(div().text_xs().text_color(p.fg).child(fmt_val(v)))
             }));
 
         // ID fijo por sesión de entrada (`tooltip_open_seq`): se anima al entrar una vez
@@ -678,8 +676,7 @@ pub fn composed_chart_smooth(
                 div()
                     .flex_1()
                     .text_center()
-                    .text_xs()
-                    .font_weight(if is_act { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .text_size(px(10.0))
                     .text_color(if is_act { p.fg } else { p.muted })
                     .child(lbl)
             }))
@@ -941,9 +938,9 @@ pub fn donut_chart_pro(
                         .flex_col()
                         .items_center()
                         .justify_center()
-                        .child(div().text_xs().whitespace_nowrap().text_color(p.muted).child(center_lbl))
-                        .child(div().text_base().whitespace_nowrap().font_weight(FontWeight::BOLD).text_color(p.fg).child(center_val))
-                        .children(center_sub.map(|s| div().text_xs().whitespace_nowrap().text_color(p.muted).child(s))),
+                        .child(div().text_size(px(11.0)).whitespace_nowrap().text_color(p.muted).child(center_lbl))
+                        .child(div().text_lg().whitespace_nowrap().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(center_val))
+                        .children(center_sub.map(|s| div().text_size(px(11.0)).whitespace_nowrap().text_color(p.muted).child(s))),
                 ),
         );
 
@@ -972,13 +969,14 @@ pub fn donut_chart_pro(
                     .items_center()
                     .gap(px(8.0))
                     .px(px(6.0))
-                    .py(px(3.0))
+                    .py(px(4.0))
                     .rounded(px(8.0))
+                    .text_sm()
                     .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(col))
-                    .child(div().flex_1().text_xs().text_color(p.fg).child(label))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("${:.0}", val)))
-                    .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
+                    .child(div().flex_none().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(col))
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(label))
+                    .child(div().flex_none().text_color(p.fg).child(format!("${:.0}", val)))
+                    .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %")))
             }))
     };
 

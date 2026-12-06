@@ -17,20 +17,21 @@ use gpui::{
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
     div, hsla, px,
 };
-use gpui_component::input::Input;
+use gpui::prelude::FluentBuilder;
+use gpui_component::input::{Input, Textarea};
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, today_iso};
 use schwarck_ui::{
-    BtnSize, BtnVariant, ChartSeries, CheckState, DonutLayout, DonutPart, IconName, KpiSpec,
+    BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
     animate_live_dot, animate_widget_expand_contract, button, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
-    composed_chart_interactive, composed_chart_smooth, context_menu_popover, data_grid_filter_button, data_grid_row, data_grid_shell, donut_chart_interactive,
+    composed_chart_interactive, composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row, data_grid_shell, donut_chart_interactive,
     donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
-    hero_button_icon, hero_button_md, hero_checkbox, hero_timeline_row, icon, icon_button, kanban_card,
+    hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button, kanban_card,
     kanban_column, kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar, progress_meter,
-    search_field_pill, separator_h, sliding_tabs, soft_chip, status_chip, switch_field, tab_item,
+    hero_search_field, search_clear_button, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget, widget_more_link, widget_pro,
 };
 use std::cell::Cell;
@@ -125,7 +126,7 @@ impl Render for WidgetResizePreview {
             .child(
                 div()
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(self.p.fg)
                     .child(format!("Redimensionando {}", self.title)),
             )
@@ -163,7 +164,7 @@ impl Render for WidgetDragPreview {
             .child(
                 div()
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(self.p.fg)
                     .child(self.title.clone()),
             )
@@ -173,6 +174,12 @@ impl Render for WidgetDragPreview {
 fn doc_total_num(d: &DocRecord) -> (f64, f64, f64) {
     let t = d.totals();
     (t.total, t.paid, t.due)
+}
+
+/// `StatusChip` de `parts.jsx` (`Chip size="sm" variant="soft"`) con la etiqueta y el color del mapa
+/// web de cada entidad (`forms::doc_status`, `lead_stage`, `project_status`, `task_status`…).
+pub fn tag_chip(tag: crate::forms::StatusTag, p: Palette) -> gpui::Div {
+    soft_chip(tag.0, tag.1, p)
 }
 
 fn spanish_today_eyebrow() -> String {
@@ -665,11 +672,12 @@ pub fn render_home(
                         .absolute()
                         .top(px(40.0))
                         .right(px(12.0))
-                        .child(context_menu_popover(
+                        .child(context_menu_popover_flip(
                             app.context_menu_seq,
                             Some(SharedString::from(meta_title)),
                             menu_items,
                             228.0,
+                            42.0,
                             p,
                         )),
                 );
@@ -1284,8 +1292,7 @@ fn render_home_widget_slot(
                             }
                         }))
                         .text_center()
-                        .text_xs()
-                        .font_weight(if act { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                        .text_size(px(10.0))
                         .text_color(if act { p.fg } else { p.muted })
                         .child(lbl.clone())
                         .into_any_element()
@@ -1388,10 +1395,11 @@ fn render_home_widget_slot(
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(div().w(px(9.0)).h(px(9.0)).flex_none().rounded(px(3.0)).bg(*col))
-                                .child(div().flex_1().min_w(px(0.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${val:.0}")))
-                                .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                                .text_sm()
+                                .child(div().w(px(10.0)).h(px(10.0)).flex_none().rounded(px(3.0)).bg(*col))
+                                .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
+                                .child(div().flex_none().text_color(p.fg).child(format!("${val:.0}")))
+                                .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %"))),
                         )
                         .child(mini_proportion_bar(ratio, 4.0, *col, p))
                         .into_any_element()
@@ -1720,7 +1728,7 @@ fn render_home_widget_slot(
                                 ElementId::Name(format!("ht-cbx-it-{}", t.id).into()),
                                 t.title.clone(),
                                 due_sub,
-                                Some(SharedString::from(t.priority.clone())),
+                                crate::forms::task_priority_label(&t.priority).map(SharedString::from),
                                 checked,
                                 p,
                             )
@@ -1817,10 +1825,12 @@ fn render_home_widget_slot(
                                             .find(|pr| pr.id == t.project_id)
                                             .map(|pr| pr.name.as_str())
                                             .unwrap_or("Sin proyecto");
-                                        let prio_col = match t.priority.as_str() {
+                                        // `PRIO_DOT` de `Tareas.jsx`: alta `--danger`, media `--warning`, baja `--accent`.
+                                        let prio_col = match crate::forms::task_priority_key(&t.priority) {
                                             "high" | "urgent" => p.danger,
-                                            "low" => p.muted,
-                                            _ => p.accent,
+                                            "medium" => p.warning,
+                                            "low" => p.accent,
+                                            _ => p.muted,
                                         };
 
                                         let mut row = div()
@@ -1896,7 +1906,7 @@ fn render_home_widget_slot(
                                                             .items_center()
                                                             .gap(px(5.0))
                                                             .child(div().w(px(6.0)).h(px(6.0)).flex_none().rounded_full().bg(prio_col))
-                                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone())),
+                                                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone())),
                                                     )
                                                     .child(div().text_xs().text_color(p.muted).child(if !t.due_date.is_empty() {
                                                         format!("{proj} · {}", short_day_es(&t.due_date, &today))
@@ -1949,7 +1959,7 @@ fn render_home_widget_slot(
                                                             this.cycle_task(&tid_cyc, cx);
                                                         }
                                                     }))
-                                                    .child(status_chip(&t.status, p)),
+                                                    .child(tag_chip(crate::forms::task_status(&t.status), p)),
                                             )
                                             // Botón `⋯` de microasignaciones (prioridad, fecha, estado, timer)
                                             .child(
@@ -1972,9 +1982,10 @@ fn render_home_widget_slot(
                                             let tid_m = t.id.clone();
                                             let prj_m = (!t.project_id.is_empty()).then(|| t.project_id.clone());
                                             let ttitle = t.title.clone();
+                                            // `PRIORITY` + `PRIO_COLOR` de `Tareas.jsx`.
                                             let prios: [(&'static str, &'static str, Tone); 3] = [
                                                 ("high", "Alta", Tone::Danger),
-                                                ("normal", "Normal", Tone::Accent),
+                                                ("medium", "Media", Tone::Warning),
                                                 ("low", "Baja", Tone::Default),
                                             ];
                                             let dates: [(i64, &'static str); 3] = [
@@ -2008,7 +2019,7 @@ fn render_home_widget_slot(
                                                     .child(div().text_xs().text_color(p.muted).child("Prioridad"))
                                                     .child(div().flex().gap(px(4.0)).children(prios.into_iter().map(|(pk, pl, pt)| {
                                                         let id = tid_m.clone();
-                                                        let active = t.priority == pk;
+                                                        let active = crate::forms::task_priority_key(&t.priority) == pk;
                                                         div()
                                                             .id(ElementId::Name(format!("tm-pr-{}-{pk}", t.id).into()))
                                                             .flex_1()
@@ -2080,11 +2091,12 @@ fn render_home_widget_slot(
                                                     .absolute()
                                                     .top(px(34.0))
                                                     .right(px(4.0))
-                                                    .child(context_menu_popover(
+                                                    .child(context_menu_popover_flip(
                                                         app.context_menu_seq,
                                                         Some("Microasignación".into()),
                                                         items,
                                                         232.0,
+                                                        36.0,
                                                         p,
                                                     )),
                                             );
@@ -2234,7 +2246,7 @@ fn render_home_widget_slot(
                                         .min_w(px(0.0))
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(app.timer_target_label()))
+                                        .child(div().truncate().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(app.timer_target_label()))
                                         .child(div().text_xs().text_color(p.muted).child(if app.timer_billable {
                                             format!("Tarifa activa · ${rate:.0}/h")
                                         } else {
@@ -2366,7 +2378,7 @@ fn render_home_widget_slot(
                         }))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if running {
                                     p.success
@@ -2564,7 +2576,7 @@ fn render_home_widget_slot(
                             .gap(px(7.0))
                             .child(div().w(px(6.0)).h(px(6.0)).flex_none().rounded_full().bg(if entry.billable { p.success } else { p.muted }))
                             .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(entry.description.clone()))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(dur_lbl))
+                            .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(dur_lbl))
                             .child(
                                 icon_button(
                                     ElementId::Name(format!("hw-tm-res-{si}").into()),
@@ -2612,19 +2624,18 @@ fn render_home_widget_slot(
                                         .items_baseline()
                                         .justify_between()
                                         .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .text_3xl()
-                                                .font_weight(FontWeight::EXTRA_BOLD)
-                                                .text_color(if active && !running { p.muted } else { p.fg })
-                                                .child(if active {
-                                                    app.timer_clock_text()
-                                                } else if pomo {
-                                                    "25:00".into()
-                                                } else {
-                                                    today_txt
-                                                }),
-                                        )
+                                        // `sw-figure text-4xl tabular-nums`, en `text-muted` si está en pausa.
+                                        .child(sw_figure(
+                                            if active {
+                                                app.timer_clock_text()
+                                            } else if pomo {
+                                                "25:00".into()
+                                            } else {
+                                                today_txt
+                                            },
+                                            36.0,
+                                            if active && !running { p.muted } else { p.fg },
+                                        ))
                                         .child(if active && app.timer_billable {
                                             soft_chip(format!("+${live_val:.2}"), Tone::Success, p)
                                         } else if today_bill_val > 0.01 {
@@ -2805,8 +2816,7 @@ fn render_home_widget_slot(
                             }
                         }))
                         .text_center()
-                        .text_xs()
-                        .font_weight(if act { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                        .text_size(px(10.0))
                         .text_color(if act { p.fg } else { p.muted })
                         .child(dd.short)
                         .into_any_element()
@@ -2880,7 +2890,7 @@ fn render_home_widget_slot(
                                         .flex()
                                         .items_baseline()
                                         .gap(px(6.0))
-                                        .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(sel_day.full))
+                                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(sel_day.full))
                                         .child(div().text_xs().text_color(p.muted).child(sel_day.date_badge.clone())),
                                 )
                                 .child(soft_chip(format!("{sel_tot:.1} h"), if sel_tot > 0.0 { Tone::Accent } else { Tone::Default }, p)),
@@ -2965,7 +2975,7 @@ fn render_home_widget_slot(
                                                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.description.clone()))
                                                 .child(div().text_xs().text_color(p.muted).child(prj.to_string())),
                                         )
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(dur))
+                                        .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(dur))
                                 }))
                                 .into_any_element()
                         }),
@@ -3015,7 +3025,7 @@ fn render_home_widget_slot(
                                     .flex()
                                     .items_baseline()
                                     .gap(px(6.0))
-                                    .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{week_total_h:.1} h")))
+                                    .child(sw_figure(format!("{week_total_h:.1} h"), 24.0, p.fg))
                                     .child(div().text_xs().text_color(p.muted).child("esta semana")),
                             )
                             .child(soft_chip(format!("Facturable: {week_bill_h:.1} h · ${week_bill_usd:.0}"), Tone::Accent, p)),
@@ -3050,7 +3060,7 @@ fn render_home_widget_slot(
                                 .items_center()
                                 .gap(px(2.0))
                                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if selected { p.bg } else { p.muted }).child(dd.short))
-                                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(if selected { p.bg } else { p.fg }).child(format!("{h:.1}h")))
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if selected { p.bg } else { p.fg }).child(format!("{h:.1}h")))
                         }));
 
                     div()
@@ -3081,7 +3091,7 @@ fn render_home_widget_slot(
                                 .text_xs()
                                 .text_color(p.muted)
                                 .child(format!("Semana: {week_total_h:.1} h · prom. {:.1} h/día", week_total_h / 7.0))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("Valor estimado: ${week_bill_usd:.0}"))),
+                                .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("Valor estimado: ${week_bill_usd:.0}"))),
                         )
                         .into_any_element()
                 }
@@ -3121,7 +3131,7 @@ fn render_home_widget_slot(
                                         .flex()
                                         .items_baseline()
                                         .gap(px(6.0))
-                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{week_total_h:.1} h")))
+                                        .child(sw_figure(format!("{week_total_h:.1} h"), 24.0, p.fg))
                                         .child(div().text_xs().text_color(p.muted).child("esta semana")),
                                 )
                                 .child(soft_chip(format!("Facturable: {week_bill_h:.1} h · ${week_bill_usd:.0}"), Tone::Accent, p)),
@@ -3195,7 +3205,7 @@ fn render_home_widget_slot(
                                         .min_w(px(0.0))
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
+                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
                                         .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
                                 )
                                 .child(soft_chip(if late { "Atrasado" } else { "Hoy" }, if late { Tone::Danger } else { Tone::Warning }, p))
@@ -3275,7 +3285,7 @@ fn render_home_widget_slot(
                                     .flex()
                                     .items_baseline()
                                     .gap(px(7.0))
-                                    .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).text_color(p.fg).child(format!("${rec_total:.2}")))
+                                    .child(sw_figure(format!("${rec_total:.2}"), 24.0, p.fg))
                                     .child(soft_chip(format!("Bs. {:.0}", rec_total * app.bcv_rate), Tone::Default, p)),
                             )
                             .children((!editing).then(|| {
@@ -3445,7 +3455,7 @@ fn render_home_widget_slot(
                                             .min_w(px(0.0))
                                             .flex()
                                             .flex_col()
-                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
                                             .child(div().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
                                     )
                                     .child(
@@ -3459,8 +3469,8 @@ fn render_home_widget_slot(
                                                     .flex_col()
                                                     .items_end()
                                                     .gap(px(2.0))
-                                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${due:.2}")))
-                                                    .child(status_chip(&d.computed_status(), p)),
+                                                    .child(div().text_sm().text_color(p.fg).child(format!("${due:.2}")))
+                                                    .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p)),
                                             )
                                             .child(
                                                 icon_button(
@@ -3567,11 +3577,12 @@ fn render_home_widget_slot(
                                             .absolute()
                                             .top(px(36.0))
                                             .right(px(4.0))
-                                            .child(context_menu_popover(
+                                            .child(context_menu_popover_flip(
                                                 app.context_menu_seq,
                                                 Some(SharedString::from(format!("{num} · {cust}"))),
                                                 items,
                                                 254.0,
+                                                38.0,
                                                 p,
                                             )),
                                     );
@@ -3670,18 +3681,18 @@ fn render_home_widget_slot(
                                         .gap(px(18.0))
                                         .child(
                                             div().flex().items_baseline().gap(px(5.0))
-                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(open_leads.len().to_string()))
+                                                .child(sw_figure(open_leads.len().to_string(), 24.0, p.fg))
                                                 .child(div().text_xs().text_color(p.muted).child("abiertos")),
                                         )
                                         .child(
                                             div().flex().items_baseline().gap(px(5.0))
-                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("${val:.0}")))
+                                                .child(sw_figure(format!("${val:.0}"), 24.0, p.fg))
                                                 .child(div().text_xs().text_color(p.muted).child("en juego")),
                                         )
                                         .children((won + lost > 0).then(|| {
                                             let rate = (won * 100) / (won + lost);
                                             div().flex().items_baseline().gap(px(5.0))
-                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{rate}%")))
+                                                .child(sw_figure(format!("{rate}%"), 24.0, p.fg))
                                                 .child(div().text_xs().text_color(p.muted).child("ganados"))
                                         })),
                                 )
@@ -3866,8 +3877,8 @@ fn render_home_widget_slot(
                                                                 .flex()
                                                                 .items_center()
                                                                 .gap(px(6.0))
-                                                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(pr.name.clone()))
-                                                                .child(status_chip(&pr.status, p)),
+                                                                .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(pr.name.clone()))
+                                                                .child(tag_chip(crate::forms::project_status(&pr.status), p)),
                                                         )
                                                         .child(div().text_xs().text_color(p.muted).child(if !pr.due_date.is_empty() {
                                                             format!("{cust_nm} · entrega {}", short_day_es(&pr.due_date, &today))
@@ -4136,7 +4147,7 @@ fn render_home_widget_slot(
                                             .items_center()
                                             .gap(px(8.0))
                                             .child(icon(ico, 14.0, p.tone_fg(tone)))
-                                            .child(div().flex_1().min_w(px(0.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(txt))
+                                            .child(div().flex_1().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(txt))
                                             .child(icon(IconName::ChevronRight, 11.0, p.muted))
                                     })),
                                 )
@@ -4216,7 +4227,7 @@ fn render_home_widget_slot(
                                         .min_w(px(0.0))
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
                                         .child(div().text_xs().text_color(p.muted).child(format!("{num} · {}", d.issue_date))),
                                 )
                                 .child(
@@ -4225,8 +4236,8 @@ fn render_home_widget_slot(
                                         .flex_col()
                                         .items_end()
                                         .gap(px(3.0))
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${tot:.2}")))
-                                        .child(status_chip(&d.computed_status(), p)),
+                                        .child(div().text_sm().text_color(p.fg).child(format!("${tot:.2}")))
+                                        .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p)),
                                 )
                         })),
                     )
@@ -4239,36 +4250,21 @@ fn render_home_widget_slot(
 
         /* ── 14. Notas rápidas (`widgets.jsx:500-518`) ────────────────────── */
         "notes" => {
-            let act = widget_header_with_ctx(
-                "notes",
-                editing,
-                Some(
-                    hero_button_icon("hw-notes-save", IconName::FloppyDisk, "Guardar", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.save_home_notes_now(cx)))
-                        .into_any_element(),
-                ),
-                p,
-                cx,
-            );
-
-            widget_pro(
-                "Notas",
-                None,
-                act,
-                false,
-                div()
-                    .w_full()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Input::new(&app.in_home_notes))
-                    .child(div().text_xs().text_color(p.muted).child("Libreta rápida guardada en tu base local SQLite.")),
-                p,
-            )
-            .into_any_element()
+            let act = widget_header_with_ctx("notes", editing, None, p, cx);
+            // `TextArea rows={7}` con `min-h-40 resize-none border-0 bg-transparent shadow-none`: solo
+            // queda el anillo de foco (`status-focused-field`).
+            let focused = app.focused_input == Some(app.in_home_notes.entity_id());
+            let area = div()
+                .w_full()
+                .min_h(px(160.0))
+                .rounded(px(schwarck_ui::FIELD_RADIUS))
+                .px(px(2.0))
+                .text_sm()
+                .text_color(p.fg)
+                .when(focused, |el| el.shadow(p.field_focus_ring()))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(Textarea::new(&app.in_home_notes).appearance(false));
+            widget_pro("Notas", None, act, false, div().w_full().h_full().child(area), p).into_any_element()
         }
 
         /* ── 15. Lo último que pasó (todos los eventos + pie fijado sin zonas muertas) ── */
@@ -4345,7 +4341,7 @@ fn render_home_widget_slot(
                         icon: IconName::Funnel,
                         tone: Tone::Purple,
                         title: format!("Lead: {}", l.name),
-                        description: Some(format!("${:.0} · {}", l.value, if l.source.is_empty() { "Directo" } else { &l.source })),
+                        description: Some(format!("${:.0} · {}", l.value, crate::forms::lead_source_label(&l.source))),
                         trailing: short_day_es(l.created_on.get(..10).unwrap_or(&today), &today),
                     },
                     FeedLink::Lead(l.id.clone()),
@@ -4469,7 +4465,7 @@ impl Render for LeadDragPreview {
             .items_center()
             .gap(px(8.0))
             .child(icon(IconName::Funnel, 14.0, self.p.accent_soft_fg))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(self.p.fg).child(self.name.clone()))
+            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(self.p.fg).child(self.name.clone()))
     }
 }
 
@@ -4509,8 +4505,7 @@ pub fn render_leads(
                 return false;
             }
             if let Some(sf) = src_filter {
-                let lsrc = if l.source.trim().is_empty() { "Directo" } else { l.source.as_str() };
-                if !lsrc.eq_ignore_ascii_case(sf) {
+                if crate::forms::lead_source_key(&l.source) != Some(sf) {
                     return false;
                 }
             }
@@ -4609,15 +4604,7 @@ pub fn render_leads(
         .gap(px(12.0))
         .child(view_tabs);
     if view_idx != 2 {
-        let clear_q = (!q.is_empty()).then(|| {
-            icon_button("ld-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
-                .on_click(cx.listener(|this, _ev, w, cx| {
-                    this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                    cx.notify();
-                }))
-                .into_any_element()
-        });
-        toolbar = toolbar.child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q, 256.0, p));
+        toolbar = toolbar.child(ventas_search_field(app, "ld-q-clr", 288.0, p, cx));
     }
 
     let body: AnyElement = match view_idx {
@@ -4625,8 +4612,8 @@ pub fn render_leads(
         0 => {
             let stages: [(&'static str, &'static str, Tone); 5] = [
                 ("new", "Nuevo", Tone::Default),
-                ("contacted", "Contactado", Tone::Warning),
-                ("proposal", "Propuesta", Tone::Accent),
+                ("contacted", "Contactado", Tone::Accent),
+                ("proposal", "Propuesta", Tone::Warning),
                 ("won", "Ganado", Tone::Success),
                 ("lost", "Perdido", Tone::Danger),
             ];
@@ -4676,14 +4663,11 @@ pub fn render_leads(
                                     let card_inner = div()
                                         .id(ElementId::Name(format!("ld-card-{}", l.id).into()))
                                         .w_full()
-                                        .rounded(px(16.0))
+                                        .rounded(px(20.0))
                                         .bg(p.surface)
-                                        .border_1()
-                                        .border_color(p.border)
                                         .shadow(p.surface_shadow())
                                         .p(px(12.0))
                                         .cursor_grab()
-                                        .hover(move |s| s.border_color(p.accent.opacity(0.65)).bg(p.surface_secondary.opacity(0.5)))
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.open_drawer(DrawerTarget::Lead(lid_open.clone()), cx);
                                         }))
@@ -4706,7 +4690,7 @@ pub fn render_leads(
                                                         .min_w(px(0.0))
                                                         .flex()
                                                         .flex_col()
-                                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(l.name.clone()))
+                                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
                                                         .child(div().text_xs().text_color(p.muted).child(if !l.interest.is_empty() {
                                                             l.interest.clone()
                                                         } else if !l.company.is_empty() {
@@ -4736,25 +4720,32 @@ pub fn render_leads(
                                                 .flex_wrap()
                                                 .items_center()
                                                 .gap(px(5.0))
-                                                .children((l.value > 0.0).then(|| div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("${:.0}", l.value))))
-                                                .child(soft_chip(if l.source.is_empty() { "Directo" } else { l.source.as_str() }, Tone::Default, p))
+                                                .children((l.value > 0.0).then(|| div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("${:.0}", l.value))))
+                                                .child(hero_chip(crate::forms::lead_source_label(&l.source), Tone::Default, ChipVariant::Tertiary, None, false, p))
                                                 .children(follow_chip),
                                         );
                                     card_inner.into_any_element()
                                 })
                                 .collect();
 
+                            // `STAGE_ICON` de `Leads.jsx:209`: visto al ganar, aspa al perder y círculo en el resto.
+                            let ico = match st {
+                                "won" => IconName::CircleCheck,
+                                "lost" => IconName::CircleXmark,
+                                _ => IconName::Circle,
+                            };
                             kanban_column_pro(
                                 ElementId::Name(format!("ld-col-{st}").into()),
                                 lbl,
                                 cards.len(),
                                 meta,
+                                ico,
                                 tone,
                                 cards,
                                 p,
                             )
                             .drag_over::<DraggedLeadCard>(move |style, _d, _w, _cx| {
-                                style.border_2().border_dashed().border_color(p.accent).bg(p.accent.opacity(0.08))
+                                style.border_2().border_color(p.accent.opacity(0.5))
                             })
                             .on_drop(cx.listener(move |this, dragged: &DraggedLeadCard, _w, cx| {
                                 this.move_lead_stage(&dragged.id, st, cx);
@@ -4817,9 +4808,9 @@ pub fn render_leads(
                 );
             }
 
-            let source_opts = ["Instagram", "WhatsApp", "Web", "Referido", "Directo"];
+            let src_btn_label = src_filter.map(crate::forms::lead_source_label).unwrap_or_else(|| "Fuente".into());
             let mut src_wrap = div().relative().child(
-                data_grid_filter_button("ld-btn-src", IconName::Globe, src_filter.unwrap_or("Fuente"), src_filter.is_some(), 0, p)
+                data_grid_filter_button("ld-btn-src", IconName::Globe, src_btn_label, src_filter.is_some(), 0, p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx))),
             );
@@ -4834,10 +4825,10 @@ pub fn render_leads(
                         }))
                         .into_any_element(),
                 ];
-                for s in source_opts {
-                    let on = src_filter.is_some_and(|x| x.eq_ignore_ascii_case(s));
+                for &(s, label) in crate::forms::LEAD_SOURCES {
+                    let on = src_filter == Some(s);
                     items.push(
-                        dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), s, None, on, p)
+                        dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), label, None, on, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.leads_filter_source = Some(s.to_string());
                                 this.active_combobox = None;
@@ -5098,7 +5089,7 @@ pub fn render_leads(
                                 .absolute()
                                 .top(px(34.0))
                                 .right(px(0.0))
-                                .child(context_menu_popover(app.context_menu_seq, Some(SharedString::from(l.name.clone())), m_items, 248.0, p)),
+                                .child(context_menu_popover_flip(app.context_menu_seq, Some(SharedString::from(l.name.clone())), m_items, 248.0, 36.0, p)),
                         );
                     }
 
@@ -5149,8 +5140,8 @@ pub fn render_leads(
                                         })),
                                 )
                                 .into_any_element(),
-                            div().w(px(128.0)).px(px(14.0)).child(status_chip(&l.stage, p)).into_any_element(),
-                            div().w(px(116.0)).px(px(14.0)).text_sm().text_color(p.fg).child(if l.source.is_empty() { "Directo".into() } else { l.source.clone() }).into_any_element(),
+                            div().w(px(128.0)).px(px(14.0)).child(tag_chip(crate::forms::lead_stage(&l.stage), p)).into_any_element(),
+                            div().w(px(116.0)).px(px(14.0)).text_sm().text_color(p.fg).child(crate::forms::lead_source_label(&l.source)).into_any_element(),
                             div()
                                 .w(px(120.0))
                                 .px(px(14.0))
@@ -5237,7 +5228,7 @@ pub fn render_leads(
             // BTreeMap determinista -> jamás alterna colores ni filas de Instagram/Referido al hacer hover
             let mut by_source: BTreeMap<String, f64> = BTreeMap::new();
             for l in all {
-                let k = if l.source.trim().is_empty() { "Otro".into() } else { l.source.clone() };
+                let k = crate::forms::lead_source_label(&l.source);
                 *by_source.entry(k).or_insert(0.0) += 1.0;
             }
             let src_parts: Vec<DonutPart> = by_source.into_iter().map(|(label, value)| DonutPart { label, value, color: None }).collect();
@@ -5341,10 +5332,11 @@ pub fn render_leads(
                                             .flex()
                                             .items_center()
                                             .gap(px(8.0))
-                                            .child(div().w(px(9.0)).h(px(9.0)).rounded(px(3.0)).bg(*col))
-                                            .child(div().flex_1().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
-                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{val:.0}")))
-                                            .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                                            .text_sm()
+                                            .child(div().flex_none().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
+                                            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
+                                            .child(div().flex_none().text_color(p.fg).child(format!("{val:.0}")))
+                                            .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %"))),
                                     )
                                     .child(mini_proportion_bar(ratio, 4.0, *col, p))
                                     .into_any_element()
@@ -5395,10 +5387,11 @@ pub fn render_leads(
                                             .flex()
                                             .items_center()
                                             .gap(px(8.0))
-                                            .child(div().w(px(9.0)).h(px(9.0)).rounded(px(3.0)).bg(*col))
-                                            .child(div().flex_1().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
-                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{val:.0}")))
-                                            .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                                            .text_sm()
+                                            .child(div().flex_none().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
+                                            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
+                                            .child(div().flex_none().text_color(p.fg).child(format!("{val:.0}")))
+                                            .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %"))),
                                     )
                                     .child(mini_proportion_bar(ratio, 4.0, *col, p))
                                     .into_any_element()
@@ -5597,14 +5590,6 @@ pub fn render_customers(
     let ord_open = app.active_combobox == Some("cust-orden");
     let col_open = app.active_combobox == Some("cust-columnas");
 
-    let clear_q_btn = (!q.is_empty()).then(|| {
-        icon_button("cu-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-    });
 
     let sit_opts: [(&'static str, &'static str); 4] = [
         ("due", "Con saldo por cobrar"),
@@ -5714,7 +5699,7 @@ pub fn render_customers(
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
-        .child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_btn, 256.0, p))
+        .child(ventas_search_field(app, "cu-q-clr", 256.0, p, cx))
         .child(sit_wrap)
         .child(ord_wrap)
         .child(col_wrap)
@@ -5941,7 +5926,7 @@ pub fn render_customers(
                         .absolute()
                         .top(px(34.0))
                         .right(px(0.0))
-                        .child(context_menu_popover(app.context_menu_seq, None, m_items, 224.0, p)),
+                        .child(context_menu_popover_flip(app.context_menu_seq, None, m_items, 224.0, 36.0, p)),
                 );
             }
             cells.push(menu_cell.into_any_element());
@@ -6023,15 +6008,7 @@ pub fn render_catalog(
         ));
     }
 
-    let clear_q_cat = (!q.is_empty()).then(|| {
-        icon_button("cat-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-    });
-    let search_bar = search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_cat, 280.0, p);
+    let search_bar = ventas_search_field(app, "cat-q-clr", 384.0, p, cx);
 
     let grid = div()
         .w_full()
@@ -6077,9 +6054,9 @@ pub fn render_catalog(
                         .flex()
                         .flex_col()
                         .gap(px(3.0))
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(it.name.clone()))
+                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(it.name.clone()))
                         .child(div().text_xs().text_color(p.muted).child(if it.description.is_empty() { "Sin descripción".into() } else { it.description.clone() }))
-                        .child(div().mt(px(4.0)).text_xl().font_weight(FontWeight::EXTRA_BOLD).text_color(p.fg).child(format!("${:.2} {}", it.price, it.currency))),
+                        .child(sw_figure(format!("${:.2} {}", it.price, it.currency), 20.0, p.fg).mt(px(4.0))),
                 )
                 .child(button_group(
                     vec![
@@ -6448,14 +6425,6 @@ pub fn render_documents(
         p,
     );
 
-    let clear_q_doc = (!q.is_empty()).then(|| {
-        icon_button("doc-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-    });
     let toolbar = div()
         .w_full()
         .flex()
@@ -6464,7 +6433,7 @@ pub fn render_documents(
         .justify_between()
         .gap(px(12.0))
         .child(filter_tabs)
-        .child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_doc, 256.0, p));
+        .child(ventas_search_field(app, "doc-q-clr", 256.0, p, cx));
 
     let mut docs: Vec<DocRecord> = all_of_type
         .into_iter()
@@ -6675,7 +6644,7 @@ pub fn render_documents(
                         .absolute()
                         .top(px(34.0))
                         .right(px(0.0))
-                        .child(context_menu_popover(app.context_menu_seq, Some(SharedString::from(lbl_h)), m_items, 248.0, p)),
+                        .child(context_menu_popover_flip(app.context_menu_seq, Some(SharedString::from(lbl_h)), m_items, 248.0, 36.0, p)),
                 );
             }
 
@@ -6733,7 +6702,7 @@ pub fn render_documents(
                             div().text_xs().text_color(p.muted).child(format!("faltan ${due:.2}"))
                         }))
                         .into_any_element(),
-                    div().w(px(118.0)).px(px(14.0)).child(status_chip(&st, p)).into_any_element(),
+                    div().w(px(118.0)).px(px(14.0)).child(tag_chip(crate::forms::doc_status(&st), p)).into_any_element(),
                     actions_cell.into_any_element(),
                 ],
                 p,
@@ -6837,7 +6806,7 @@ pub fn render_projects(
                                     .items_center()
                                     .gap(px(8.0))
                                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(pr.name.clone()))
-                                    .child(status_chip(&pr.status, p))
+                                    .child(tag_chip(crate::forms::project_status(&pr.status), p))
                                     .child(soft_chip(format!("{:.0}%", pct), tone, p)),
                             )
                             .child(
@@ -6964,13 +6933,13 @@ pub fn render_tasks(
                             .map(|t| {
                                 let tid = t.id.clone();
                                 kanban_card(p)
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t.title.clone()))
+                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t.title.clone()))
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
                                             .justify_between()
-                                            .child(status_chip(&t.priority, p))
+                                            .children(crate::forms::task_priority(&t.priority).map(|tag| tag_chip(tag, p)))
                                             .child(
                                                 hero_button(ElementId::Name(format!("tk-mv-{}", t.id).into()), if st == "done" { "Reabrir" } else { "Avanzar" }, BtnVariant::Tertiary, p)
                                                     .on_click(cx.listener(move |this, _ev, _w, cx| this.move_task_status(&tid, next_st, cx))),
@@ -6979,7 +6948,14 @@ pub fn render_tasks(
                                     .into_any_element()
                             })
                             .collect();
-                        kanban_column(lbl, cards.len(), tone, cards, p)
+                        // `STATUS_ICON` de `Tareas.jsx:91`.
+                        let ico = match st {
+                            "todo" => IconName::CircleDashed,
+                            "doing" => IconName::CirclePlay,
+                            "review" => IconName::Eye,
+                            _ => IconName::CircleCheck,
+                        };
+                        kanban_column(lbl, cards.len(), ico, tone, cards, p)
                     })),
             )
             .into_any_element()
@@ -7010,7 +6986,7 @@ pub fn render_tasks(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t.title.clone()))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t.title.clone()))
                                     .child(div().text_xs().text_color(p.muted).child(format!("Vence: {}", t.due_date))),
                             ),
                     )
@@ -7019,7 +6995,7 @@ pub fn render_tasks(
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(status_chip(&t.status, p))
+                            .child(tag_chip(crate::forms::task_status(&t.status), p))
                             .child(
                                 hero_button(ElementId::Name(format!("tk-cy-{}", t.id).into()), "Cambiar estado", BtnVariant::Secondary, p)
                                     .on_click(cx.listener(move |this, _ev, _w, cx| this.cycle_task(&tid, cx))),
@@ -7112,13 +7088,8 @@ pub fn render_hours(
                         } else {
                             icon(IconName::Clock, 22.0, p.muted).into_any_element()
                         })
-                        .child(
-                            div()
-                                .text_3xl()
-                                .font_weight(FontWeight::EXTRA_BOLD)
-                                .text_color(if running { p.success_soft_fg } else { p.fg })
-                                .child(app.timer_clock_text()),
-                        ),
+                        // `Horas.jsx:60`: `sw-figure text-5xl tabular-nums`.
+                        .child(sw_figure(app.timer_clock_text(), 48.0, p.fg)),
                 )
                 .child(
                     button(
@@ -7395,7 +7366,7 @@ pub fn render_cobros(
                             div()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if d.number.is_empty() { "Borrador".into() } else { d.number.clone() }))
+                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".into() } else { d.number.clone() }))
                                 .child(div().text_xs().text_color(p.muted).child(format!("Total ${tot:.2} · Pagado ${paid:.2}"))),
                         )
                         .child(
@@ -7403,7 +7374,7 @@ pub fn render_cobros(
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(status_chip(&d.status, p))
+                                .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p))
                                 .children((due > 0.01).then(|| {
                                     hero_button_icon(ElementId::Name(format!("cb-pay-{}", d.id).into()), IconName::Check, format!("Cobrar ${due:.2}"), BtnVariant::Primary, p)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| this.record_payment(&did, due, cx)))
@@ -7557,12 +7528,12 @@ pub fn render_gastos(
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(e.concept.clone()))
+                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(e.concept.clone()))
                             .child(div().text_xs().text_color(p.muted).child(e.vendor.clone()))
                             .into_any_element(),
                         div().w(px(150.0)).child(soft_chip(e.category.clone(), Tone::Default, p)).into_any_element(),
                         div().w(px(110.0)).text_xs().text_color(p.muted).child(e.date.clone()).into_any_element(),
-                        div().w(px(110.0)).text_right().text_sm().font_weight(FontWeight::BOLD).text_color(p.danger_soft_fg).child(format!("−${:.2}", e.amount)).into_any_element(),
+                        div().w(px(110.0)).text_right().text_sm().text_color(p.fg).child(format!("-${:.2}", e.amount)).into_any_element(),
                         div()
                             .w(px(44.0))
                             .flex()
@@ -7709,8 +7680,8 @@ pub fn render_marketing(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
-                                    .child(div().text_xs().text_color(p.muted).child(c.channel.clone())),
+                                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(c.name.clone()))
+                                    .child(div().truncate().text_xs().text_color(p.muted).child(c.channel.clone())),
                             ),
                     )
                     .child(
@@ -7718,8 +7689,11 @@ pub fn render_marketing(
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(status_chip(&c.status, p))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(format!("${:.0}", c.budget)))
+                            .child({
+                                let (st_lbl, st_tone) = crate::forms::campaign_status(&c.status);
+                                soft_chip(st_lbl, st_tone, p)
+                            })
+                            .child(div().text_sm().child(format!("${:.0}", c.budget)))
                             .child(
                                 hero_button(ElementId::Name(format!("mk-d-{}", c.id).into()), "Borrar", BtnVariant::DangerSoft, p)
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -7823,7 +7797,7 @@ pub fn render_portal(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(m.author.clone()))
+                                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(m.author.clone()))
                                         .child(div().text_sm().child(m.body.clone())),
                                 ),
                         )
@@ -7882,7 +7856,7 @@ pub fn render_portal(
                                 .bg(if a.resolved { p.success } else { p.accent })
                                 .text_color(if a.resolved { p.success_fg } else { p.accent_fg })
                                 .text_xs()
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
@@ -8014,7 +7988,7 @@ pub fn render_settings(
                             .flex()
                             .flex_col()
                             .gap(px(12.0))
-                            .child(div().text_2xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("1 USD = Bs. {:.2}", app.bcv_rate)))
+                            .child(sw_figure(format!("1 USD = Bs. {:.2}", app.bcv_rate), 24.0, p.fg))
                             .child(
                                 hero_button_icon("set-bcv", IconName::Sliders, "Cambiar tasa BCV", BtnVariant::Secondary, p)
                                     .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::SetBcvRate, w, cx))),
@@ -8204,7 +8178,7 @@ pub fn render_pay_templates(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{} ({})", t.name, t.method)))
+                                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(if t.name.trim().is_empty() { crate::forms::pay_method_label(&t.method) } else { format!("{} · {}", t.name, crate::forms::pay_method_label(&t.method)) }))
                                     .child(div().text_xs().text_color(p.muted).child(t.details.clone())),
                             ),
                     )
@@ -8274,3 +8248,23 @@ pub fn render_backup(
 
 #[allow(dead_code)]
 fn _keep_section_ref(_: Section) {}
+
+/// `SearchField` de Ventas sobre `in_ventas_search` (`search-field.css`): ancho de su pantalla
+/// (`sm:w-64` en los `DataGrid`, `sm:w-72` en Leads, `sm:max-w-sm` en Catálogo).
+fn ventas_search_field(app: &SchwarckApp, clear_id: &'static str, width: f32, p: Palette, cx: &mut Context<SchwarckApp>) -> gpui::Div {
+    let empty = app.in_ventas_search.read(cx).value().is_empty();
+    let clear = (!empty).then(|| {
+        search_clear_button(clear_id, p)
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                this.in_ventas_search.update(cx, |s, cx| {
+                    s.set_value("", w, cx);
+                    s.focus(w, cx);
+                });
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+    let focused = app.focused_input == Some(app.in_ventas_search.entity_id());
+    let input = Input::new(&app.in_ventas_search).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
+    div().w(px(width)).flex_none().child(hero_search_field(input, clear, focused, p))
+}

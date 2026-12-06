@@ -42,6 +42,12 @@ pub struct Customer {
     pub phone: String,
     #[serde(rename = "taxId", default)]
     pub tax_id: String,
+    /// `CustomerForm` web: «Web» (`empresa.com`).
+    #[serde(default)]
+    pub website: String,
+    /// `CustomerForm` web: «Dirección» (hasta 400 caracteres).
+    #[serde(default)]
+    pub address: String,
     #[serde(default)]
     pub currency: String,
     #[serde(default)]
@@ -1230,6 +1236,7 @@ impl LocalDb {
             currency: "USD".into(),
             notes: "Retainer mensual de branding y pauta".into(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         let c2 = Customer {
             id: "m_demo_cus_2".into(),
@@ -1241,6 +1248,7 @@ impl LocalDb {
             currency: "USD".into(),
             notes: "Web + automatización WhatsApp".into(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_customers", &c1.id, &serde_json::to_value(&c1)?, &now, None)?;
         self.apply_remote_crm_row("crm_customers", &c2.id, &serde_json::to_value(&c2)?, &now, None)?;
@@ -1405,7 +1413,7 @@ impl LocalDb {
         let pg = Page {
             id: "m_demo_pag_1".into(),
             title: "SOP — Onboarding de Clientes".into(),
-            icon: "📘".into(),
+            icon: String::new(),
             summary: "Checklist estándar de arranque: briefing, contrato, anticipo 50 % y alta en Portal.".into(),
             blocks: vec![],
             updated_at: now,

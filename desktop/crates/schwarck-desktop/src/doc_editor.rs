@@ -15,7 +15,7 @@ use schwarck_ui::{
     BtnSize, BtnVariant, IconName, Palette, TabsVariant, Tone, button, close_button,
     dropdown_item, group_segment_left, group_segment_right, hero_button, hero_button_icon, icon,
     icon_button, popover_surface, separator_h, sliding_tabs, soft_chip, split_button_shell,
-    status_chip, tab_item, widget,
+    tab_item, widget,
 };
 
 pub fn render_doc_editor(
@@ -194,7 +194,7 @@ pub fn render_doc_editor(
                         })),
                 )
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(doc_num_label.clone()))
-                .child(status_chip(&computed_status, p)),
+                .child(crate::views::tag_chip(crate::forms::doc_status(&computed_status), p)),
         )
         .child(
             div()

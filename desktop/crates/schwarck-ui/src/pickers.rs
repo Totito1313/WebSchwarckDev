@@ -1,7 +1,6 @@
 //! Selectores avanzados y capas modales HeroUI v3 (Fase P3):
-//! - `Select`: disparador estilizado HeroUI (`field_bg`, `rounded-[14px]`, `ChevronDown`) + `ListBox` con `Check`.
-//! - `Calendar` / `DatePicker`: calendario mensual interactivo gregoriano (sin dependencias extra) con
-//!   días de la semana `L M X J V S D`, botón mes anterior/siguiente y píldora activa `--accent`.
+//! - Aritmética del calendario gregoriano (sin dependencias extra) que usan `Calendar`/`DatePicker`
+//!   de `fields.rs`.
 //! - `Drawer`: panel lateral derecho deslizante a altura completa (`animate_drawer_enter`, `220 ms`).
 //! - `AlertDialog`: diálogo de confirmación destructiva con icono rojo suave, mensaje y botones `Cancelar` / `Eliminar`.
 
@@ -10,108 +9,10 @@ use crate::motion::{animate_drawer_enter, animate_modal_enter, animate_popover_e
 use crate::overlays::separator_h;
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Deferred, Div, ElementId, FontWeight, InteractiveElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div, hsla,
-    px,
+    Anchor, AnchoredPositionMode, AnyElement, Bounds, Deferred, Div, ElementId, FontWeight,
+    InteractiveElement, MouseButton, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, anchored, deferred, div, point, px, size,
 };
-
-/* ── Select + ListBox HeroUI v3 ──────────────────────────────────────────── */
-
-/// Disparador `Select.Trigger` HeroUI v3.
-pub fn select_trigger(
-    id: impl Into<ElementId>,
-    label: Option<SharedString>,
-    value_text: impl Into<SharedString>,
-    is_placeholder: bool,
-    open: bool,
-    p: Palette,
-) -> Div {
-    let mut wrap = div().flex().flex_col().gap(px(5.0));
-    if let Some(lbl) = label {
-        wrap = wrap.child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.muted)
-                .child(lbl),
-        );
-    }
-    wrap.child(
-        div()
-            .id(id)
-            .h(px(38.0))
-            .min_w(px(190.0))
-            .px(px(12.0))
-            .rounded(px(14.0))
-            .bg(p.field_bg)
-            .border_1()
-            .border_color(if open { p.accent } else { p.border })
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .hover(move |s| s.bg(p.surface_tertiary))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if is_placeholder { p.muted } else { p.fg })
-                    .child(value_text.into()),
-            )
-            .child(icon(IconName::ChevronDown, 14.0, p.muted)),
-    )
-}
-
-/// Opción seleccionable `ListBox.Item` con marca `Check` a la derecha.
-pub fn listbox_item(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    description: Option<SharedString>,
-    selected: bool,
-    p: Palette,
-) -> Stateful<Div> {
-    let mut text = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(p.fg)
-                .child(label.into()),
-        );
-    if let Some(d) = description {
-        text = text.child(div().text_xs().text_color(p.muted).child(d));
-    }
-
-    let mut row = div()
-        .id(id)
-        .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(12.0))
-        .bg(if selected {
-            p.tone_soft_bg(Tone::Accent)
-        } else {
-            hsla(0.0, 0.0, 0.0, 0.0)
-        })
-        .cursor_pointer()
-        .hover(move |s| s.bg(p.surface_tertiary))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(text);
-
-    if selected {
-        row = row.child(icon(IconName::Check, 13.0, p.accent_soft_fg));
-    }
-    row
-}
-
-/* ── Calendar & DatePicker HeroUI v3 (aritmética gregoriana exacta) ──────── */
 
 pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
@@ -160,147 +61,11 @@ pub fn step_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
     (ny, nm)
 }
 
-/// Rejilla del mes `Calendar` HeroUI v3 (42 celdas o 35 según semanas del mes).
-/// Recibe los botones `prev_btn`, `next_btn` y las celdas de día construidas por el llamador.
-pub fn calendar_shell(
-    year: i32,
-    month: u32,
-    prev_btn: AnyElement,
-    next_btn: AnyElement,
-    day_cells: Vec<AnyElement>,
-    p: Palette,
-) -> Div {
-    let weekdays = ["L", "M", "X", "J", "V", "S", "D"];
-    let mut rows = div().flex().flex_col().gap(px(4.0));
-    let mut iter = day_cells.into_iter();
-    loop {
-        let week: Vec<AnyElement> = iter.by_ref().take(7).collect();
-        if week.is_empty() {
-            break;
-        }
-        rows = rows.child(div().flex().items_center().gap(px(4.0)).children(week));
-    }
-
-    div()
-        .w(px(272.0))
-        .rounded(px(22.0))
-        .bg(p.overlay)
-        .border_1()
-        .border_color(p.border)
-        .shadow(p.surface_shadow())
-        .p(px(14.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(prev_btn)
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child(format!("{} {}", month_name_es(month), year)),
-                )
-                .child(next_btn),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .children(weekdays.into_iter().map(|wd| {
-                    div()
-                        .w(px(32.0))
-                        .h(px(24.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.muted)
-                        .child(wd)
-                })),
-        )
-        .child(rows)
-}
-
-/// Celda individual de día para `calendar_shell`.
-pub fn calendar_day_cell(
-    id: impl Into<ElementId>,
-    day: Option<u32>,
-    selected: bool,
-    is_today: bool,
-    p: Palette,
-) -> Stateful<Div> {
-    let mut cell = div()
-        .id(id)
-        .w(px(32.0))
-        .h(px(32.0))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(if selected || is_today { FontWeight::SEMIBOLD } else { FontWeight::NORMAL });
-
-    if let Some(d) = day {
-        cell = cell.cursor_pointer().child(d.to_string());
-        if selected {
-            cell = cell.bg(p.accent).text_color(p.accent_fg);
-        } else if is_today {
-            cell = cell
-                .border_1()
-                .border_color(p.accent)
-                .text_color(p.accent_soft_fg)
-                .hover(move |s| s.bg(p.surface_tertiary));
-        } else {
-            cell = cell
-                .text_color(p.fg)
-                .hover(move |s| s.bg(p.surface_tertiary));
-        }
-    }
-    cell
-}
-
-/// Disparador `DatePicker` con icono `Calendar` y fecha formateada `YYYY-MM-DD`.
-pub fn date_picker_trigger(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    date_iso: impl Into<SharedString>,
-    open: bool,
-    p: Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label.into()))
-        .child(
-            div()
-                .id(id)
-                .h(px(38.0))
-                .w(px(210.0))
-                .px(px(12.0))
-                .rounded(px(14.0))
-                .bg(p.field_bg)
-                .border_1()
-                .border_color(if open { p.accent } else { p.border })
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_tertiary))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(date_iso.into()))
-                .child(icon(IconName::Calendar, 15.0, p.muted)),
-        )
-}
-
 /* ── Drawer lateral derecho HeroUI v3 (`Drawer.Content placement="right"`) ─ */
 
+/// `Drawer.Dialog placement="right"` (`drawer.css`): `bg-overlay shadow-overlay p-6` sin borde, cabecera
+/// `text-base font-medium`, `CloseTrigger` en `top-4 end-4`, cuerpo `mt-2` con `-mx-[3px] p-[3px]` y
+/// pie `mt-5 gap-2` a la derecha, sin separadores.
 #[allow(clippy::too_many_arguments)]
 pub fn drawer_right_shell(
     seq: u64,
@@ -312,56 +77,41 @@ pub fn drawer_right_shell(
     p: Palette,
 ) -> Div {
     let mut panel = div()
+        .relative()
         .w(px(470.0))
         .h_full()
         .bg(p.overlay)
-        .border_l_1()
-        .border_color(p.fg.opacity(if p.dark { 0.14 } else { 0.10 }))
         .shadow(p.overlay_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .p(px(24.0))
         .flex()
         .flex_col()
         .child(
             div()
-                .px(px(22.0))
-                .py(px(18.0))
+                .pr(px(32.0))
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow.into()))
-                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child(heading.into())),
-                )
-                .child(close_btn),
+                .flex_col()
+                .gap(px(2.0))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(eyebrow.into()))
+                .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into())),
         )
-        .child(separator_h(p))
         .child(
             div()
-                .id("drawer-scroll-body")
+                .id(ElementId::Name(format!("drawer-scroll-body-{seq}").into()))
                 .flex_1()
+                .min_h(px(0.0))
+                .mt(px(8.0))
+                .mx(px(-3.0))
+                .p(px(3.0))
                 .overflow_y_scroll()
-                .p(px(22.0))
                 .child(body),
         );
 
     if let Some(ft) = footer {
-        panel = panel.child(separator_h(p)).child(
-            div()
-                .px(px(22.0))
-                .py(px(14.0))
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .child(ft),
-        );
+        panel = panel.child(div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0)).child(ft));
     }
+    panel = panel.child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_btn));
 
     div()
         .absolute()
@@ -442,37 +192,35 @@ pub fn dropdown_check_item(
     checked: bool,
     p: Palette,
 ) -> Stateful<Div> {
+    let hover_bg = p.surface_tertiary;
     div()
         .id(id)
+        .relative()
         .w_full()
-        .px(px(10.0))
-        .py(px(7.0))
-        .rounded(px(12.0))
+        .min_h(px(36.0))
+        .pl(px(28.0))
+        .pr(px(10.0))
+        .py(px(6.0))
+        .rounded(px(16.0))
         .cursor_pointer()
-        .hover(move |s| s.bg(p.surface_tertiary))
+        .hover(move |s| s.bg(hover_bg))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(12.0))
         .child(
             div()
-                .w(px(14.0))
-                .h(px(14.0))
-                .flex_none()
+                .absolute()
+                .left(px(8.0))
+                .top_0()
+                .bottom_0()
+                .w(px(16.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .children(checked.then(|| icon(IconName::Check, 13.0, p.fg))),
+                .children(checked.then(|| icon(IconName::Check, 12.0, p.muted))),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_sm()
-                .font_weight(if checked { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                .text_color(p.fg)
-                .child(label.into()),
-        )
-        .children(trailing.map(|t| div().text_xs().text_color(p.muted).child(t)))
+        .child(div().flex_1().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.into()))
+        .children(trailing.map(|t| div().flex_none().text_xs().text_color(p.muted).child(t)))
 }
 
 /// Opción seleccionable dentro de `combobox_popover` con `hero_checkbox` + subtítulo/importe.
@@ -491,8 +239,9 @@ pub fn combobox_item(
         .flex_col()
         .child(
             div()
-                .text_xs()
-                .font_weight(if checked { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
                 .child(title.into()),
         );
@@ -500,22 +249,19 @@ pub fn combobox_item(
         mid = mid.child(div().text_xs().text_color(p.muted).child(sub));
     }
 
+    // `list-box-item`: `min-h-9 rounded-2xl px-2 py-1.5 gap-3`, fondo `default` al pasar por encima.
     div()
         .id(id)
         .w_full()
+        .min_h(px(36.0))
         .px(px(8.0))
         .py(px(6.0))
-        .rounded(px(10.0))
-        .bg(if checked {
-            p.tone_soft_bg(Tone::Accent)
-        } else {
-            hsla(0.0, 0.0, 0.0, 0.0)
-        })
+        .rounded(px(16.0))
         .cursor_pointer()
         .hover(move |s| s.bg(p.surface_tertiary))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(12.0))
         .child(
             div()
                 .w(px(16.0))
@@ -531,13 +277,7 @@ pub fn combobox_item(
                 .children(checked.then(|| icon(IconName::Check, 11.0, p.accent_fg))),
         )
         .child(mid)
-        .children(trailing.map(|t| {
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.muted)
-                .child(t)
-        }))
+        .children(trailing.map(|t| div().flex_none().text_xs().text_color(p.muted).child(t)))
 }
 
 /// Panel desplegable animado de `ComboBox` multiselección HeroUI v3 (`deferred` + `occlude()`
@@ -550,13 +290,10 @@ pub fn combobox_popover(
     width_px: f32,
     p: Palette,
 ) -> Deferred {
-    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let panel = div()
         .w(px(width_px))
         .rounded(px(22.0))
         .bg(p.overlay)
-        .border_1()
-        .border_color(border_c)
         .shadow(p.overlay_shadow())
         .occlude()
         .p(px(8.0))
@@ -575,7 +312,7 @@ pub fn combobox_popover(
                 .child(
                     div()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(p.muted)
                         .child(heading.into()),
                 )
@@ -609,13 +346,52 @@ pub fn context_menu_popover(
     width_px: f32,
     p: Palette,
 ) -> Deferred {
-    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
+    deferred(animate_popover_enter(
+        ElementId::Name(format!("ctx-menu-{seq}").into()),
+        context_menu_panel(seq, heading, items, width_px, p),
+    ))
+    .with_priority(22)
+}
+
+/// Igual que [`context_menu_popover`], pero con el `shouldFlip` de React Aria: si por debajo no cabe
+/// en la ventana, el menú se abre hacia arriba. Se coloca donde hoy va la esquina superior derecha del
+/// menú (`placement="bottom end"`); `flip_span` es cuánto hay que subir desde ese punto para que el
+/// borde inferior del menú quede encima del disparador (alto del disparador más los dos huecos).
+pub fn context_menu_popover_flip(
+    seq: u64,
+    heading: Option<SharedString>,
+    items: Vec<AnyElement>,
+    width_px: f32,
+    flip_span: f32,
+    p: Palette,
+) -> Deferred {
+    let target = Bounds::new(point(px(0.0), px(-flip_span)), size(px(0.0), px(flip_span)));
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Local)
+            .anchor(Anchor::TopRight)
+            .attach(target, Anchor::BottomRight)
+            .child(animate_popover_enter(
+                ElementId::Name(format!("ctx-menu-{seq}").into()),
+                context_menu_panel(seq, heading, items, width_px, p),
+            )),
+    )
+    .with_priority(22)
+}
+
+/// Panel del menú contextual (`dropdown.css` + `menu.css`): `rounded-[22px] bg-overlay p-1.5`,
+/// sin borde, con la sombra de superposición y la lista desplazable si pasa de 300 px.
+fn context_menu_panel(
+    seq: u64,
+    heading: Option<SharedString>,
+    items: Vec<AnyElement>,
+    width_px: f32,
+    p: Palette,
+) -> Div {
     let mut panel = div()
         .w(px(width_px))
         .rounded(px(22.0))
         .bg(p.overlay)
-        .border_1()
-        .border_color(border_c)
         .shadow(p.overlay_shadow())
         .occlude()
         .p(px(6.0))
@@ -625,20 +401,10 @@ pub fn context_menu_popover(
         .gap(px(2.0));
 
     if let Some(h) = heading {
-        panel = panel
-            .child(
-                div()
-                    .px(px(10.0))
-                    .pt(px(4.0))
-                    .pb(px(5.0))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.muted)
-                    .child(h),
-            )
-            .child(separator_h(p));
+        // `Dropdown.Section` con su `Header` (`header.css`), sin separador debajo.
+        panel = panel.child(div().px(px(8.0)).pt(px(6.0)).pb(px(4.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(h));
     }
-    panel = panel.child(
+    panel.child(
         div()
             .id(ElementId::Name(format!("ctx-scroll-{seq}").into()))
             .max_h(px(300.0))
@@ -647,83 +413,54 @@ pub fn context_menu_popover(
             .flex_col()
             .gap(px(2.0))
             .children(items),
-    );
-
-    deferred(animate_popover_enter(
-        ElementId::Name(format!("ctx-menu-{seq}").into()),
-        panel,
-    ))
-    .with_priority(22)
+    )
 }
 
 /* ── AlertDialog destructivo HeroUI v3 ───────────────────────────────────── */
 
-#[allow(clippy::too_many_arguments)]
+/// `ConfirmButton`/`ConfirmDialog` de `fields.jsx`: `AlertDialog.Dialog sm:max-w-[420px]` (`alert-dialog.css`):
+/// radio 24, `p-6`, sin borde; cabecera `flex-col gap-3` con `AlertDialog.Icon status="danger"`
+/// (`size-10 rounded-3xl bg-danger-soft`, icono `size-5`) y título `text-base font-medium`; cuerpo `mt-2`
+/// `text-sm leading-[1.43] text-muted`; pie `mt-5 gap-2`. Sin botón de cerrar: se decide con los botones.
 pub fn alert_dialog_shell(
     seq: u64,
     heading: impl Into<SharedString>,
     body: impl Into<SharedString>,
     cancel_btn: AnyElement,
     confirm_btn: AnyElement,
-    close_btn: AnyElement,
     p: Palette,
 ) -> Div {
+    let body: SharedString = body.into();
     let card = div()
-        .w(px(410.0))
-        .rounded(px(26.0))
+        .w(px(420.0))
+        .rounded(px(24.0))
         .bg(p.overlay)
-        .border_1()
-        .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
         .shadow(p.overlay_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .p(px(22.0))
+        .p(px(24.0))
         .flex()
         .flex_col()
-        .gap(px(14.0))
         .child(
             div()
                 .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(10.0))
+                .flex_col()
+                .gap(px(12.0))
                 .child(
                     div()
+                        .size(px(40.0))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(p.tone_soft_bg(Tone::Danger))
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .w(px(38.0))
-                                .h(px(38.0))
-                                .rounded_full()
-                                .bg(p.tone_soft_bg(Tone::Danger))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(IconName::CircleExclamation, 19.0, p.danger_soft_fg)),
-                        )
-                        .child(
-                            div()
-                                .text_base()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.fg)
-                                .child(heading.into()),
-                        ),
+                        .justify_center()
+                        .child(icon(IconName::CircleExclamation, 20.0, p.danger_soft_fg)),
                 )
-                .child(close_btn),
+                .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into())),
         )
-        .child(div().text_sm().text_color(p.muted).child(body.into()))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(8.0))
-                .pt(px(4.0))
-                .child(cancel_btn)
-                .child(confirm_btn),
-        );
+        .children((!body.is_empty()).then(|| div().mt(px(8.0)).text_sm().line_height(px(20.0)).text_color(p.muted).child(body)))
+        .child(div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0)).child(cancel_btn).child(confirm_btn));
 
     div()
         .absolute()

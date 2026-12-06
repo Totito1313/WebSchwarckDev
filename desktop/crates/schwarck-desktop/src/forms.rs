@@ -1,0 +1,770 @@
+//! Formularios de los modales con la forma de `FormModal` (`src/ui/negocio/fields.jsx`):
+//! cada `ModalKind` declara sus campos con las etiquetas, textos de ayuda, marcadores y errores
+//! de su pantalla web (`CustomerForm` en `Clientes.jsx`, `NewLead` en `Leads.jsx`, `ServiceForm`
+//! en `Catalogo.jsx`, `ExpenseForm` en `Gastos.jsx`, `ProjectForm` en `Proyectos.jsx`, `PayForm`
+//! en `Ajustes.jsx`, `CampaignForm` en `MarketingMas.jsx`). La app solo pinta y guarda.
+
+use std::collections::BTreeMap;
+
+use gpui::SharedString;
+
+use crate::ModalKind;
+
+/// De dónde salen las opciones de un `Select`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Options {
+    Static(&'static [(&'static str, &'static str)]),
+    Customers,
+    Projects,
+    ExpenseCategories,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// `TextField` + `Input`.
+    Text,
+    /// `Input` enmascarado (contraseña).
+    Password,
+    /// `AmountField` (`NumberField`): se escribe con coma o punto y se guarda como número.
+    Amount,
+    /// `TextField` + `TextArea rows={n}`.
+    Area(usize),
+    /// `SelectField`.
+    Select(Options),
+    /// `CurrencyPicker` (`ToggleButtonGroup` con las monedas).
+    Currency,
+    /// `DateInput` (`DatePicker`), en ISO.
+    Date,
+    /// `SwitchField`.
+    Switch,
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldSpec {
+    pub key: &'static str,
+    pub label: SharedString,
+    pub kind: FieldKind,
+    pub required: bool,
+    /// `sm:col-span-2`.
+    pub full: bool,
+    pub placeholder: SharedString,
+    pub description: SharedString,
+    /// Texto de `FieldError` cuando falta un obligatorio (vacío: solo el borde rojo).
+    pub missing: SharedString,
+}
+
+impl FieldSpec {
+    fn new(key: &'static str, label: impl Into<SharedString>, kind: FieldKind) -> Self {
+        Self {
+            key,
+            label: label.into(),
+            kind,
+            required: false,
+            full: false,
+            placeholder: SharedString::default(),
+            description: SharedString::default(),
+            missing: SharedString::default(),
+        }
+    }
+    fn req(mut self, missing: &'static str) -> Self {
+        self.required = true;
+        self.missing = missing.into();
+        self
+    }
+    fn full(mut self) -> Self {
+        self.full = true;
+        self
+    }
+    fn ph(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = text.into();
+        self
+    }
+    fn desc(mut self, text: impl Into<SharedString>) -> Self {
+        self.description = text.into();
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FormSpec {
+    pub title: SharedString,
+    pub submit: SharedString,
+    /// `sm:max-w-[…]` del `Modal.Dialog`.
+    pub width: f32,
+    /// 2 = `grid gap-4 sm:grid-cols-2`; 1 = `flex flex-col gap-4` (`NewLead`).
+    pub columns: u8,
+    /// `Modal.CloseTrigger` arriba a la derecha (`NewLead` no lo lleva).
+    pub close_trigger: bool,
+    /// `Description` suelta al final del cuerpo (`NewLead`).
+    pub note: Option<SharedString>,
+    /// `true`: cada obligatorio vacío muestra su `FieldError`; `false`: el primero va al párrafo
+    /// `text-sm text-danger sm:col-span-2` del final (`ProjectForm`, `ExpenseForm`).
+    pub inline_errors: bool,
+    /// `.modal__header + .modal__body { mt-2 }`: 8, o 0 cuando el `<Form>` queda en medio (`CustomerForm`).
+    pub header_gap: f32,
+    /// Relleno del cuerpo dentro de su `-mx-[3px]`: 3 (`p-[3px]`) o 4 en `FormModal`
+    /// (`Modal.Body px-0` + rejilla `px-1`).
+    pub body_pad_x: f32,
+    /// Arriba y abajo: 3 (`p-[3px]`) o 7 en `FormModal` (3 + rejilla `py-1`).
+    pub body_pad_y: f32,
+    pub fields: Vec<FieldSpec>,
+}
+
+/// Dónde vive el valor de cada campo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Input(usize),
+    Area(usize),
+    Password,
+    Value,
+}
+
+/// Cuántos `InputState` y `TextareaState` reserva la app para los formularios.
+pub const INPUT_SLOTS: usize = 8;
+pub const AREA_SLOTS: usize = 3;
+
+/// Reparte los campos entre los controles de la app, en el orden del formulario.
+pub fn slots(spec: &FormSpec) -> Vec<Slot> {
+    let (mut i, mut a) = (0usize, 0usize);
+    spec.fields
+        .iter()
+        .map(|f| match f.kind {
+            FieldKind::Text | FieldKind::Amount if i < INPUT_SLOTS => {
+                i += 1;
+                Slot::Input(i - 1)
+            }
+            FieldKind::Area(_) if a < AREA_SLOTS => {
+                a += 1;
+                Slot::Area(a - 1)
+            }
+            FieldKind::Password => Slot::Password,
+            _ => Slot::Value,
+        })
+        .collect()
+}
+
+/// `SOURCES` de `domain.js` (clave web, texto).
+pub const LEAD_SOURCES: &[(&str, &str)] = &[
+    ("instagram", "Instagram"),
+    ("facebook", "Facebook"),
+    ("tiktok", "TikTok"),
+    ("whatsapp", "WhatsApp"),
+    ("web", "Web"),
+    ("google", "Google"),
+    ("referral", "Recomendación"),
+    ("ads", "Anuncios"),
+    ("event", "Evento"),
+    ("email", "Correo"),
+    ("other", "Otro"),
+];
+
+/// Clave web de la fuente de un lead (`l.source || 'other'`): acepta la clave, su texto o los
+/// textos que guardaba la app antes («Referido», «Directo»).
+pub fn lead_source_key(src: &str) -> Option<&'static str> {
+    let s = src.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("directo") {
+        return Some("other");
+    }
+    if s.eq_ignore_ascii_case("referido") {
+        return Some("referral");
+    }
+    LEAD_SOURCES
+        .iter()
+        .find(|(k, l)| k.eq_ignore_ascii_case(s) || l.eq_ignore_ascii_case(s))
+        .map(|(k, _)| *k)
+}
+
+/// Texto de la fuente (`SOURCES[l.source || 'other']`); un texto propio desconocido se muestra tal cual.
+pub fn lead_source_label(src: &str) -> String {
+    match lead_source_key(src) {
+        Some(k) => LEAD_SOURCES.iter().find(|(key, _)| *key == k).map(|(_, l)| (*l).to_string()).unwrap_or_default(),
+        None => src.trim().to_string(),
+    }
+}
+
+/// Etiqueta y color de un `StatusChip` (`parts.jsx`: `Chip size="sm" variant="soft"`).
+pub type StatusTag = (&'static str, schwarck_ui::Tone);
+
+/// `DOC_STATUS` de `domain.js:34`, con el estado calculado de `docStatus` (`finance::doc_status`).
+pub fn doc_status(status: &str) -> StatusTag {
+    use schwarck_ui::Tone;
+    match status {
+        "pending" => ("Por cobrar", Tone::Warning),
+        "partial" => ("Pago parcial", Tone::Accent),
+        "overdue" => ("Vencida", Tone::Danger),
+        "paid" => ("Pagada", Tone::Success),
+        "void" => ("Anulada", Tone::Default),
+        "sent" => ("Enviada", Tone::Accent),
+        "viewed" => ("Vista", Tone::Accent),
+        "accepted" => ("Aceptada", Tone::Success),
+        "declined" => ("Rechazada", Tone::Danger),
+        "expired" => ("Caducada", Tone::Warning),
+        "issued" => ("Emitido", Tone::Accent),
+        _ => ("Borrador", Tone::Default),
+    }
+}
+
+/// `LEAD_STAGES` de `domain.js:188`; una etapa desconocida cuenta como «Nuevo».
+pub fn lead_stage(stage: &str) -> StatusTag {
+    use schwarck_ui::Tone;
+    match stage {
+        "contacted" => ("Contactado", Tone::Accent),
+        "qualified" => ("Calificado", Tone::Accent),
+        "proposal" => ("Propuesta", Tone::Warning),
+        "negotiation" => ("Negociación", Tone::Warning),
+        "won" => ("Ganado", Tone::Success),
+        "lost" => ("Perdido", Tone::Danger),
+        _ => ("Nuevo", Tone::Default),
+    }
+}
+
+/// `PROJECT_STATUS` (`negocio-work.js:14`) con `STATUS_COLOR` de `Proyectos.jsx:55`.
+pub fn project_status(status: &str) -> StatusTag {
+    use schwarck_ui::Tone;
+    match status {
+        "active" => ("En curso", Tone::Accent),
+        "paused" => ("En pausa", Tone::Default),
+        "completed" | "done" => ("Completado", Tone::Success),
+        _ => ("Pendiente", Tone::Warning),
+    }
+}
+
+/// `TASK_STATUS` (`negocio-work.js:21`) con `COLOR` de `Tareas.jsx:60`.
+pub fn task_status(status: &str) -> StatusTag {
+    use schwarck_ui::Tone;
+    match status {
+        "request" => ("Solicitud", Tone::Accent),
+        "doing" => ("En curso", Tone::Accent),
+        "review" => ("Revisión", Tone::Warning),
+        "done" => ("Hecho", Tone::Success),
+        _ => ("Por hacer", Tone::Default),
+    }
+}
+
+/// `PRIORITY` (`negocio-work.js:30`) con `PRIO_COLOR` de `Tareas.jsx:61`; sin prioridad, nada.
+pub fn task_priority(priority: &str) -> Option<StatusTag> {
+    use schwarck_ui::Tone;
+    let tone = match task_priority_key(priority) {
+        "low" => Tone::Default,
+        "medium" => Tone::Warning,
+        "high" => Tone::Danger,
+        _ => return None,
+    };
+    task_priority_label(priority).map(|l| (l, tone))
+}
+
+/// `CAMPAIGN_STATUS` (`negocio-contenido.js:212`) con el color del chip de `CAMPAIGN_CHIP`
+/// (`MarketingMas.jsx:59`): planificada en gris, en marcha en acento y terminada en verde.
+/// Un estado vacío o desconocido cuenta como «Planificada», igual que `c.status || 'planned'`.
+pub fn campaign_status(status: &str) -> StatusTag {
+    match status {
+        "active" => ("En marcha", schwarck_ui::Tone::Accent),
+        "done" => ("Terminada", schwarck_ui::Tone::Success),
+        _ => ("Planificada", schwarck_ui::Tone::Default),
+    }
+}
+
+/// `METHODS` de `negocio-core.js`.
+pub const PAY_METHODS: &[(&str, &str)] = &[
+    ("pagomovil", "Pago Móvil"),
+    ("transfer", "Transferencia en Bs"),
+    ("zelle", "Zelle"),
+    ("binance", "Binance Pay"),
+    ("usdt", "USDT en red"),
+    ("wise", "Wise"),
+    ("paypal", "PayPal"),
+    ("cash", "Efectivo"),
+    ("other", "Otro"),
+];
+
+/// `methodLabel`: el texto del método, o el texto antiguo tal cual.
+pub fn pay_method_label(m: &str) -> String {
+    PAY_METHODS
+        .iter()
+        .find(|(k, l)| k.eq_ignore_ascii_case(m.trim()) || l.eq_ignore_ascii_case(m.trim()))
+        .map(|(_, l)| (*l).to_string())
+        .unwrap_or_else(|| if m.trim().is_empty() { "Otro".into() } else { m.trim().to_string() })
+}
+
+/// `PRIORITY` de `negocio-work.js` (`normal` es la clave antigua de «Media»).
+pub const TASK_PRIORITIES: &[(&str, &str)] = &[("low", "Baja"), ("medium", "Media"), ("high", "Alta")];
+
+/// Clave web de la prioridad (`normal` era la «Media» antigua de la app).
+pub fn task_priority_key(p: &str) -> &str {
+    if p == "normal" { "medium" } else { p }
+}
+
+/// `PRIORITY[t.priority][0]`: «Baja», «Media» o «Alta»; sin prioridad, nada.
+pub fn task_priority_label(p: &str) -> Option<&'static str> {
+    let k = task_priority_key(p);
+    TASK_PRIORITIES.iter().find(|(key, _)| *key == k).map(|(_, l)| *l)
+}
+
+/// `plain` del buscador web (`App.jsx`): minúsculas y sin diacríticos, para que «facturacion»
+/// encuentre «Facturación» y «nino» encuentre «Niño».
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            c => c,
+        })
+        .collect()
+}
+
+/// Una plantilla de `PROPOSAL_TEMPLATES` (`negocio-propuesta.js`): clave, etiqueta, título de la hoja
+/// y las líneas de precio (`[nombre, descripción]`, a cantidad 1 y precio 0).
+pub type ProposalTemplate = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
+
+pub const PROPOSAL_TEMPLATES: &[ProposalTemplate] = &[
+    (
+        "app",
+        "App para Android",
+        "Tu app para Android, de la idea a Google Play",
+        &[
+            ("Diseño de la app", "Flujos y pantallas en claro y en oscuro"),
+            ("Desarrollo para Android", "Kotlin y Jetpack Compose"),
+            ("Publicación en Google Play", "Ficha, capturas y primera versión"),
+        ],
+    ),
+    (
+        "web",
+        "Sitio web",
+        "Diseño y desarrollo de tu sitio web",
+        &[
+            ("Estrategia y estructura", "Mapa del sitio y contenidos"),
+            ("Diseño", "Páginas principales en claro y en oscuro"),
+            ("Desarrollo y publicación", "Sitio rápido, accesible y en línea"),
+        ],
+    ),
+    (
+        "brand",
+        "Identidad de marca",
+        "Identidad de marca",
+        &[
+            ("Logotipo e isotipo", "Versiones y archivos finales"),
+            ("Sistema visual", "Colores, tipografía y aplicaciones"),
+            ("Manual de marca", "Guía de uso en PDF"),
+        ],
+    ),
+    ("blank", "En blanco", "", &[]),
+];
+
+/// `PROPOSAL_TEMPLATES[kind] || PROPOSAL_TEMPLATES.blank`.
+pub fn proposal_template(key: &str) -> ProposalTemplate {
+    PROPOSAL_TEMPLATES.iter().copied().find(|t| t.0 == key).unwrap_or(PROPOSAL_TEMPLATES[PROPOSAL_TEMPLATES.len() - 1])
+}
+
+/// `CAMPAIGN_STATUS` de `negocio-contenido.js`.
+pub const CAMPAIGN_STATUS: &[(&str, &str)] = &[("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
+
+/// `DEFAULT_CATEGORIES` de `negocio-gastos.js`.
+pub const EXPENSE_CATEGORIES: &[&str] = &[
+    "Software y suscripciones",
+    "Nube y servidores",
+    "Equipos",
+    "Publicidad",
+    "Servicios profesionales",
+    "Oficina e internet",
+    "Impuestos y comisiones",
+    "Otros",
+];
+
+/// El formulario de cada ventana. `editing` distingue «Nuevo…» de «Editar…»; `values` permite
+/// etiquetas que dependen de lo elegido (la moneda en «Presupuesto (USD)»).
+pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str, String>) -> FormSpec {
+    use FieldKind::*;
+    let cur = values.get("currency").map(String::as_str).filter(|c| !c.is_empty()).unwrap_or("USD").to_string();
+    let base = |title: &str, submit: &str, width: f32, fields: Vec<FieldSpec>| FormSpec {
+        title: SharedString::from(title.to_string()),
+        submit: SharedString::from(submit.to_string()),
+        width,
+        columns: 2,
+        close_trigger: true,
+        note: None,
+        inline_errors: true,
+        header_gap: 8.0,
+        body_pad_x: 4.0,
+        body_pad_y: 7.0,
+        fields,
+    };
+    match kind {
+        ModalKind::Login => FormSpec {
+            columns: 1,
+            ..base(
+                "Conectar con Supabase",
+                "Entrar y sincronizar",
+                440.0,
+                vec![
+                    FieldSpec::new("email", "Correo", Text).req("Escribe tu correo.").ph("tu@correo.com"),
+                    FieldSpec::new("password", "Contraseña", Password).req("Escribe tu contraseña."),
+                ],
+            )
+        },
+        // `CustomerForm` (`Clientes.jsx:33-113`).
+        ModalKind::NewCustomer | ModalKind::EditCustomer => FormSpec {
+            header_gap: 0.0,
+            body_pad_x: 3.0,
+            body_pad_y: 3.0,
+            ..base(
+            if editing { "Editar cliente" } else { "Nuevo cliente" },
+            if editing { "Guardar" } else { "Crear cliente" },
+            560.0,
+            vec![
+                FieldSpec::new("name", "Nombre", Text).req("Escribe su nombre.").ph("María Pérez"),
+                FieldSpec::new("company", "Empresa", Text).ph("Empresa C.A."),
+                FieldSpec::new("email", "Correo", Text),
+                FieldSpec::new("phone", "Teléfono", Text),
+                FieldSpec::new("website", "Web", Text).ph("empresa.com"),
+                FieldSpec::new("tax_id", "RIF, cédula o NIF", Text).ph("J-12345678-9"),
+                FieldSpec::new("address", "Dirección", Area(2)).full(),
+                FieldSpec::new("currency", "Moneda en la que le facturas", Currency).full(),
+                FieldSpec::new("notes", "Notas", Area(2)).full().desc("Solo las ves tú."),
+            ],
+        )
+        },
+        // `NewLead` (`Leads.jsx:813-876`): lo mínimo, una columna y sin botón de cerrar.
+        ModalKind::NewLead => FormSpec {
+            columns: 1,
+            close_trigger: false,
+            body_pad_x: 3.0,
+            body_pad_y: 3.0,
+            note: Some("El primer contacto queda para hoy. Lo demás se completa en su ficha.".into()),
+            ..base(
+                "Nuevo lead",
+                "Crear lead",
+                440.0,
+                vec![
+                    FieldSpec::new("name", "Nombre o empresa", Text).req("Escribe cómo se llama.").ph("Laura Díaz"),
+                    FieldSpec::new("interest", "Qué le interesa", Text).ph("Una app para su panadería"),
+                    FieldSpec::new("source", "De dónde llegó", Select(Options::Static(LEAD_SOURCES))),
+                ],
+            )
+        },
+        // `ServiceForm` (`Catalogo.jsx:17-65`).
+        ModalKind::NewCatalogItem | ModalKind::EditCatalogItem => base(
+            if editing { "Editar servicio" } else { "Nuevo servicio" },
+            if editing { "Guardar" } else { "Añadir al catálogo" },
+            560.0,
+            vec![
+                FieldSpec::new("name", "Nombre", Text).req("").full().ph("Diseño de interfaz"),
+                FieldSpec::new("description", "Descripción", Area(2)).full().ph("Lo que incluye, en una línea."),
+                FieldSpec::new("price", "Precio", Amount),
+                FieldSpec::new("currency", "Moneda", Currency).full(),
+            ],
+        ),
+        // `PayForm` (`Ajustes.jsx:65-163`).
+        ModalKind::NewPayTemplate => {
+            let method = values.get("method").map(String::as_str).unwrap_or("pagomovil");
+            base(
+                "Nueva forma de cobro",
+                "Guardar",
+                560.0,
+                vec![
+                    FieldSpec::new("method", "Método", Select(Options::Static(PAY_METHODS))).full(),
+                    FieldSpec::new("name", "Nombre en la factura", Text).full().ph(pay_method_label(method)),
+                    FieldSpec::new("details", "Datos que verá el cliente", Area(3)).full(),
+                    FieldSpec::new("is_default", "Usar por defecto en las facturas nuevas", Switch).full(),
+                ],
+            )
+        }
+        // `ProjectForm` (`Proyectos.jsx:77-164`).
+        ModalKind::NewProject => FormSpec {
+            inline_errors: false,
+            ..base(
+            "Nuevo proyecto",
+            "Crear proyecto",
+            560.0,
+            vec![
+                FieldSpec::new("name", "Nombre", Text).req("Escribe el nombre.").ph("Rediseño de la web"),
+                FieldSpec::new("customer", "Cliente", Select(Options::Customers)).req("Elige de qué cliente es el proyecto.").ph("¿De quién es?"),
+                FieldSpec::new("currency", "Moneda", Currency).full(),
+                FieldSpec::new("budget", format!("Presupuesto ({cur})"), Amount),
+                FieldSpec::new("rate", format!("Tarifa por hora ({cur})"), Amount).desc("La de sus tareas y horas, si no tienen otra."),
+                FieldSpec::new("due", "Entrega", Date),
+            ],
+        )
+        },
+        // La web crea la tarea en el tablero y abre su ficha (`Tarea.jsx`); aquí se piden sus datos.
+        ModalKind::NewTask => base(
+            "Nueva tarea",
+            "Crear tarea",
+            560.0,
+            vec![
+                FieldSpec::new("title", "Título", Text).req("Escribe qué hay que hacer.").full().ph("¿Qué hay que hacer?"),
+                FieldSpec::new("project", "Proyecto", Select(Options::Projects)).req("Elige el proyecto.").ph("Elegir…"),
+                FieldSpec::new("priority", "Prioridad", Select(Options::Static(TASK_PRIORITIES))),
+                FieldSpec::new("due", "Fecha límite", Date),
+            ],
+        ),
+        ModalKind::NewDoc(t) => base(
+            match t {
+                "quote" => "Nueva cotización",
+                "proposal" => "Nueva propuesta",
+                _ => "Nueva factura",
+            },
+            "Crear",
+            560.0,
+            vec![
+                FieldSpec::new("description", "Concepto", Text).req("").full(),
+                FieldSpec::new("price", "Importe", Amount),
+                FieldSpec::new("tax", "IVA (%)", Amount),
+                FieldSpec::new("notes", "Notas", Area(2)).full(),
+            ],
+        ),
+        ModalKind::AddDocLine => base(
+            "Añadir línea",
+            "Añadir",
+            560.0,
+            vec![
+                FieldSpec::new("description", "Descripción", Text).req("").full(),
+                FieldSpec::new("qty", "Cantidad", Amount),
+                FieldSpec::new("price", "Precio", Amount),
+            ],
+        ),
+        // `ExpenseForm` (`Gastos.jsx:73-230`).
+        ModalKind::NewExpense => FormSpec {
+            inline_errors: false,
+            ..base(
+            "Nuevo gasto",
+            "Guardar gasto",
+            560.0,
+            vec![
+                FieldSpec::new("title", "Concepto", Text).req("Escribe el concepto.").full().ph("Suscripción de Figma"),
+                FieldSpec::new("amount", "Importe", Amount),
+                FieldSpec::new("currency", "Moneda", Currency).full(),
+                FieldSpec::new("date", "Fecha del pago", Date),
+                FieldSpec::new("category", "Categoría", Select(Options::ExpenseCategories)).ph("Sin categoría"),
+                FieldSpec::new("vendor", "Proveedor", Text).ph("Figma"),
+            ],
+        )
+        },
+        // `CampaignForm` (`MarketingMas.jsx:466-549`).
+        ModalKind::NewCampaign => base(
+            "Nueva campaña",
+            "Crear campaña",
+            640.0,
+            vec![
+                FieldSpec::new("name", "Nombre", Text).req("").full().ph("Lanzamiento de la versión 2"),
+                FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
+                FieldSpec::new("budget", "Presupuesto", Amount),
+                FieldSpec::new("currency", "Moneda", Currency).full(),
+            ],
+        ),
+        ModalKind::NewPage => base(
+            "Nueva página",
+            "Crear página",
+            560.0,
+            vec![
+                FieldSpec::new("title", "Título", Text).req("").full().ph("Sin título"),
+                FieldSpec::new("summary", "Resumen", Area(3)).full(),
+            ],
+        ),
+        ModalKind::NewChat => base(
+            "Nuevo mensaje",
+            "Enviar",
+            560.0,
+            vec![
+                FieldSpec::new("author", "Autor", Text).full().ph("Schwarck Estudio"),
+                FieldSpec::new("body", "Mensaje", Area(3)).req("").full(),
+            ],
+        ),
+        // Como la tasa de `payments.jsx:108-113`: «Tasa del día: 1 USD = … Bs».
+        ModalKind::SetBcvRate => FormSpec {
+            columns: 1,
+            ..base(
+                "Tasa del día",
+                "Guardar",
+                440.0,
+                vec![FieldSpec::new("rate", "Tasa del día: 1 USD = … Bs", Amount)
+                    .req("Escribe una tasa mayor que cero.")
+                    .desc("Con ella se pasan a bolívares los estados de cuenta y los recordatorios.")],
+            )
+        },
+        ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => base("", "", 560.0, vec![]),
+    }
+}
+
+/// Año y mes de una fecha ISO (`2026-12-06` → `(2026, 12)`), para abrir el calendario en su mes.
+pub fn iso_year_month(iso: &str) -> Option<(i32, u32)> {
+    let mut it = iso.trim().splitn(3, '-');
+    let y: i32 = it.next()?.parse().ok()?;
+    let m: u32 = it.next()?.parse().ok()?;
+    (1..=12).contains(&m).then_some((y, m))
+}
+
+/// Hoy en el reloj del equipo, como `todayISO()` de la web (fecha local, no UTC).
+pub fn local_today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Un importe como lo escribe `NumberField` en `es-VE` (`maximumFractionDigits: 4`): «1.234,5».
+pub fn amount_text_es(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".into();
+    }
+    let neg = v < 0.0;
+    let s = format!("{:.4}", v.abs());
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    let frac = frac.trim_end_matches('0');
+    let mut grouped = String::new();
+    for (i, ch) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(ch);
+    }
+    let mut out = if neg { format!("-{grouped}") } else { grouped };
+    if !frac.is_empty() {
+        out.push(',');
+        out.push_str(frac);
+    }
+    out
+}
+
+/// `NumberField` en `es-VE`: acepta «1.234,56», «1234,56» y «1234.56».
+pub fn parse_amount_es(text: &str) -> Option<f64> {
+    let t: String = text.trim().chars().filter(|c| !c.is_whitespace()).collect();
+    if t.is_empty() {
+        return None;
+    }
+    let normalized = match (t.rfind(','), t.rfind('.')) {
+        (Some(c), Some(d)) if c > d => t.replace('.', "").replace(',', "."),
+        (Some(_), Some(_)) => t.replace(',', ""),
+        (Some(_), None) => t.replace(',', "."),
+        _ => t,
+    };
+    normalized.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_tags_follow_web_maps() {
+        use schwarck_ui::Tone;
+        assert_eq!(doc_status("pending"), ("Por cobrar", Tone::Warning));
+        assert_eq!(doc_status("partial"), ("Pago parcial", Tone::Accent));
+        assert_eq!(doc_status("expired"), ("Caducada", Tone::Warning));
+        assert_eq!(doc_status("draft"), ("Borrador", Tone::Default));
+        assert_eq!(lead_stage("contacted"), ("Contactado", Tone::Accent));
+        assert_eq!(lead_stage("proposal"), ("Propuesta", Tone::Warning));
+        assert_eq!(lead_stage("raro"), ("Nuevo", Tone::Default));
+        assert_eq!(project_status("active"), ("En curso", Tone::Accent));
+        assert_eq!(project_status("completed"), ("Completado", Tone::Success));
+        assert_eq!(task_status("done"), ("Hecho", Tone::Success));
+        assert_eq!(task_status("review"), ("Revisión", Tone::Warning));
+        assert_eq!(task_priority("normal"), Some(("Media", Tone::Warning)));
+        assert_eq!(task_priority("high"), Some(("Alta", Tone::Danger)));
+        assert_eq!(task_priority(""), None);
+    }
+
+    #[test]
+    fn campaign_status_matches_web_labels_and_colors() {
+        use schwarck_ui::Tone;
+        assert_eq!(campaign_status("active"), ("En marcha", Tone::Accent));
+        assert_eq!(campaign_status("done"), ("Terminada", Tone::Success));
+        assert_eq!(campaign_status("planned"), ("Planificada", Tone::Default));
+        assert_eq!(campaign_status(""), ("Planificada", Tone::Default));
+    }
+
+    #[test]
+    fn proposal_template_falls_back_to_blank() {
+        assert_eq!(proposal_template("web").1, "Sitio web");
+        assert_eq!(proposal_template("web").3.len(), 3);
+        let blank = proposal_template("no-existe");
+        assert_eq!(blank.0, "blank");
+        assert!(blank.3.is_empty());
+    }
+
+    #[test]
+    fn plain_strips_accents_and_case() {
+        assert_eq!(plain("Facturación"), "facturacion");
+        assert_eq!(plain("NIÑO Pingüino"), "nino pinguino");
+        assert!(plain("Catálogo · Ventas").contains(&plain("catalogo")));
+    }
+
+    #[test]
+    fn customer_form_matches_clientes_jsx() {
+        let spec = form_spec(ModalKind::NewCustomer, false, &BTreeMap::new());
+        assert_eq!(spec.title.as_ref(), "Nuevo cliente");
+        assert_eq!(spec.submit.as_ref(), "Crear cliente");
+        let keys: Vec<_> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, ["name", "company", "email", "phone", "website", "tax_id", "address", "currency", "notes"]);
+        assert!(spec.fields[0].required);
+        assert_eq!(spec.fields[0].missing.as_ref(), "Escribe su nombre.");
+        assert_eq!(
+            slots(&spec),
+            [
+                Slot::Input(0),
+                Slot::Input(1),
+                Slot::Input(2),
+                Slot::Input(3),
+                Slot::Input(4),
+                Slot::Input(5),
+                Slot::Area(0),
+                Slot::Value,
+                Slot::Area(1),
+            ]
+        );
+        let edit = form_spec(ModalKind::EditCustomer, true, &BTreeMap::new());
+        assert_eq!((edit.title.as_ref(), edit.submit.as_ref()), ("Editar cliente", "Guardar"));
+    }
+
+    #[test]
+    fn new_lead_is_one_column_without_close_trigger() {
+        let spec = form_spec(ModalKind::NewLead, false, &BTreeMap::new());
+        assert_eq!(spec.columns, 1);
+        assert!(!spec.close_trigger);
+        assert_eq!(spec.width, 440.0);
+        assert_eq!(spec.fields[2].kind, FieldKind::Select(Options::Static(LEAD_SOURCES)));
+    }
+
+    #[test]
+    fn project_labels_follow_the_chosen_currency() {
+        let mut v = BTreeMap::new();
+        v.insert("currency", "VES".to_string());
+        let spec = form_spec(ModalKind::NewProject, false, &v);
+        assert_eq!(spec.fields[3].label.as_ref(), "Presupuesto (VES)");
+        assert_eq!(spec.fields[4].label.as_ref(), "Tarifa por hora (VES)");
+    }
+
+    #[test]
+    fn amounts_parse_like_es_ve_number_field() {
+        assert_eq!(parse_amount_es("1.234,56"), Some(1234.56));
+        assert_eq!(parse_amount_es("1234,5"), Some(1234.5));
+        assert_eq!(parse_amount_es("52.40"), Some(52.4));
+        assert_eq!(parse_amount_es("1,234.56"), Some(1234.56));
+        assert_eq!(parse_amount_es(""), None);
+        assert_eq!(parse_amount_es("abc"), None);
+        assert_eq!(amount_text_es(1234.5), "1.234,5");
+        assert_eq!(iso_year_month("2026-12-06"), Some((2026, 12)));
+        assert_eq!(iso_year_month(""), None);
+        assert_eq!(amount_text_es(52.4), "52,4");
+        assert_eq!(amount_text_es(1_000_000.0), "1.000.000");
+        assert_eq!(parse_amount_es(&amount_text_es(98765.4321)), Some(98765.4321));
+    }
+
+    #[test]
+    fn labels_for_web_keys_and_legacy_texts() {
+        assert_eq!(lead_source_label("referral"), "Recomendación");
+        assert_eq!(lead_source_label("Instagram"), "Instagram");
+        assert_eq!(lead_source_label(""), "Otro");
+        assert_eq!(lead_source_label("Referido"), "Recomendación");
+        assert_eq!(lead_source_label("Feria local"), "Feria local");
+        assert_eq!(lead_source_key("Directo"), Some("other"));
+        assert_eq!(lead_source_key("WhatsApp"), Some("whatsapp"));
+        assert_eq!(task_priority_label("normal"), Some("Media"));
+        assert_eq!(task_priority_label("high"), Some("Alta"));
+        assert_eq!(task_priority_label(""), None);
+        assert_eq!(pay_method_label("pagomovil"), "Pago Móvil");
+        assert_eq!(pay_method_label("Transferencia"), "Transferencia");
+    }
+}

@@ -535,6 +535,43 @@ pub enum ChipVariant {
     Soft,
 }
 
+/// Tamaños de `Chip` (`chip.css`): `sm` (`px-1 py-0`, 20 px), `md` (`px-2 py-0.5`, 24 px)
+/// y `lg` (`px-3 py-1 text-sm`, 28 px). Todos con `leading-5` y `font-medium`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipSize {
+    Sm,
+    Md,
+    Lg,
+}
+
+impl ChipSize {
+    /// `(padding-x del chip + px-0.5 de la etiqueta, padding-y, tamaño de letra)`.
+    pub fn metrics(self) -> (f32, f32, f32) {
+        match self {
+            ChipSize::Sm => (4.0 + 2.0, 0.0, 12.0),
+            ChipSize::Md => (8.0 + 2.0, 2.0, 12.0),
+            ChipSize::Lg => (12.0 + 2.0, 4.0, 14.0),
+        }
+    }
+
+    pub fn height(self) -> f32 {
+        let (_, py, _) = self.metrics();
+        20.0 + py * 2.0
+    }
+}
+
+/// Colores exactos de `chip.css` por variante (`primary` sólido, `secondary`/`tertiary` solo
+/// tiñen el texto, `soft` usa `--*-soft` + `--*-soft-foreground`).
+pub fn chip_colors(tone: Tone, variant: ChipVariant, p: Palette) -> (Hsla, Hsla) {
+    match variant {
+        ChipVariant::Primary => (p.tone_solid(tone), p.tone_on_solid(tone)),
+        ChipVariant::Secondary => (p.surface_tertiary, p.chip_soft_fg(tone)),
+        ChipVariant::Tertiary => (hsla(0.0, 0.0, 0.0, 0.0), p.chip_soft_fg(tone)),
+        ChipVariant::Soft => (p.chip_soft_bg(tone), p.chip_soft_fg(tone)),
+    }
+}
+
+/// `Chip` HeroUI v3 en su tamaño por defecto de `/admin/negocio/` (`size="sm"`, como `StatusChip`).
 pub fn hero_chip(
     label: impl Into<SharedString>,
     tone: Tone,
@@ -543,27 +580,40 @@ pub fn hero_chip(
     dot: bool,
     p: Palette,
 ) -> Div {
-    let (bg, fg) = match variant {
-        ChipVariant::Primary => (p.tone_solid(tone), p.tone_on_solid(tone)),
-        ChipVariant::Secondary => (p.surface_tertiary, p.tone_fg(tone)),
-        ChipVariant::Tertiary => (hsla(0.0, 0.0, 0.0, 0.0), p.tone_fg(tone)),
-        ChipVariant::Soft => (p.tone_soft_bg(tone), p.tone_fg(tone)),
-    };
+    hero_chip_sized(label, tone, variant, ChipSize::Sm, leading, dot, p)
+}
 
+/// `Chip` HeroUI v3 exacto (`chip.css`): `inline-flex items-center gap-0.5 rounded-2xl text-xs
+/// leading-5 font-medium`; icono `size-3` (12 px) delante de la etiqueta.
+pub fn hero_chip_sized(
+    label: impl Into<SharedString>,
+    tone: Tone,
+    variant: ChipVariant,
+    size: ChipSize,
+    leading: Option<IconName>,
+    dot: bool,
+    p: Palette,
+) -> Div {
+    let (bg, fg) = chip_colors(tone, variant, p);
+    let (pad_x, pad_y, font) = size.metrics();
     let mut el = div()
-        .px(px(9.0))
-        .py(px(2.5))
-        .rounded_full()
+        .flex_none()
+        .h(px(size.height()))
+        .px(px(pad_x))
+        .py(px(pad_y))
+        .rounded(px(16.0))
         .bg(bg)
-        .text_xs()
+        .text_size(px(font))
+        .line_height(px(20.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
+        .whitespace_nowrap()
         .flex()
         .items_center()
-        .gap(px(5.0));
+        .gap(px(2.0));
 
     if dot {
-        el = el.child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(fg));
+        el = el.child(div().w(px(6.0)).h(px(6.0)).mr(px(2.0)).rounded_full().bg(fg));
     } else if let Some(ico) = leading {
         el = el.child(icon(ico, 12.0, fg));
     }
