@@ -68,7 +68,7 @@ impl AppTheme {
                 surface_secondary: rgb(0x1f1f23).into(),
                 surface_tertiary: rgb(0x2e2e30).into(),
                 surface_hover: rgb(0x3a3a3f).into(),
-                overlay: rgb(0x1c1c1f).into(),
+                overlay: rgb(0x222227).into(),
                 glass: rgba(0x17171ac4).into(),
                 fg: rgb(0xffffff).into(),
                 muted: rgb(0x9a9a9e).into(),
@@ -235,9 +235,9 @@ impl Palette {
 
     pub fn overlay_shadow(self) -> Vec<BoxShadow> {
         vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, if self.dark { 0.52 } else { 0.14 }),
-            offset: point(px(0.0), px(8.0)),
-            blur_radius: px(24.0),
+            color: hsla(0.0, 0.0, 0.0, if self.dark { 0.68 } else { 0.18 }),
+            offset: point(px(0.0), px(10.0)),
+            blur_radius: px(28.0),
             spread_radius: px(-2.0),
             inset: false,
         }]

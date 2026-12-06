@@ -13,9 +13,9 @@ mod views;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, ClipboardItem, Context, DragMoveEvent, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, Window,
-    WindowBounds, WindowOptions, div, point, px, size,
+    FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement,
+    Styled, Window, WindowBounds, WindowOptions, deferred, div, point, px, size,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Root, Theme as ComponentTheme, ThemeMode as ComponentThemeMode};
@@ -45,7 +45,7 @@ use schwarck_ui::{
     split_button_shell, stat_card, status_chip, tab_item, toast_banner, toggle_button_group,
     toggle_group_item,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,12 +221,54 @@ impl Section {
 
     fn bulk_table(self) -> Option<&'static str> {
         match self {
+            Section::Leads => Some("crm_leads"),
             Section::Clientes => Some("crm_customers"),
             Section::Propuestas | Section::Cotizaciones | Section::Facturas => Some("crm_docs"),
             Section::Gastos => Some("crm_expenses"),
             _ => None,
         }
     }
+}
+
+const CREATE_ACTIONS: &[(&str, &str, &str, IconName, ModalKind)] = &[
+    ("invoice", "Ventas", "Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
+    ("quote", "Ventas", "Nueva cotización", IconName::FileText, ModalKind::NewDoc("quote")),
+    ("proposal", "Ventas", "Nueva propuesta", IconName::PaperPlane, ModalKind::NewDoc("proposal")),
+    ("lead", "Ventas", "Nuevo lead", IconName::Funnel, ModalKind::NewLead),
+    ("customer", "Ventas", "Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
+    ("catalog", "Ventas", "Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
+    ("task", "Trabajo", "Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
+    ("project", "Trabajo", "Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
+    ("page", "Trabajo", "Nueva página", IconName::SquareArticle, ModalKind::NewPage),
+    ("expense", "Dinero", "Nuevo gasto", IconName::Wallet, ModalKind::NewExpense),
+    ("campaign", "Crecer", "Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign),
+];
+
+fn find_create_action(key: &str) -> Option<(&'static str, IconName, ModalKind)> {
+    CREATE_ACTIONS
+        .iter()
+        .find(|(k, _, _, _, _)| *k == key)
+        .map(|(_, _, lbl, ico, kind)| (*lbl, *ico, *kind))
+}
+
+fn parse_usage_meta(raw: &str) -> BTreeMap<String, u32> {
+    let mut map = BTreeMap::new();
+    for pair in raw.split(';') {
+        if let Some((k, v)) = pair.split_once('=')
+            && !k.is_empty()
+            && let Ok(n) = v.parse::<u32>()
+        {
+            map.insert(k.to_string(), n);
+        }
+    }
+    map
+}
+
+fn serialize_usage_meta(map: &BTreeMap<String, u32>) -> String {
+    map.iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,6 +364,8 @@ pub struct SchwarckApp {
     pub home_chart_table: bool,
     pub home_chart_focus: Option<usize>,
     pub home_week_focus: Option<usize>,
+    pub home_week_mode: u8, // 0 = Gráfico, 1 = Mixto (Gráfico + Sidebar diario), 2 = Diario completo
+    pub home_week_selected_day: Option<usize>,
     pub home_donut_focus: Option<usize>,
     pub gastos_chart_focus: Option<usize>,
     pub gastos_donut_focus: Option<usize>,
@@ -352,6 +396,10 @@ pub struct SchwarckApp {
     kanban_animating: bool,
     // Subvistas y paridad Ventas 1:1
     pub leads_view: usize, // 0 = Embudo, 1 = Lista, 2 = Análisis
+    pub leads_filter_stages: BTreeSet<&'static str>,
+    pub leads_filter_source: Option<String>,
+    pub lead_row_menu: Option<String>,
+    pub doc_row_menu: Option<String>,
     pub leads_analysis_order: Vec<&'static str>,
     pub leads_analysis_chart_focus: Option<usize>,
     pub leads_source_donut_focus: Option<usize>,
@@ -372,11 +420,14 @@ pub struct SchwarckApp {
     pub portal_tab_markup: bool,
     pub active_popover: Option<IslandPopover>,
     pub popover_seq: u64,
+    pub last_create_key: Option<String>,
+    pub create_usage: BTreeMap<String, u32>,
     pub timer_started_at: Option<Instant>,
     pub timer_paused_secs: u64,
     pub timer_task_id: Option<String>,
     pub timer_project_id: Option<String>,
     pub timer_billable: bool,
+    pub timer_pomodoro_mode: bool,
     pub timer_picker_open: bool,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
@@ -456,6 +507,13 @@ impl SchwarckApp {
         let annotations = db.list_annotations().unwrap_or_default();
         let bcv_rate = db.load_bcv_rate().unwrap_or(52.40);
         let session_email = db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
+        let last_create_key = db.get_meta("ui:last_create:v1").ok().flatten().filter(|k| find_create_action(k).is_some());
+        let create_usage = db
+            .get_meta("ui:create_usage:v1")
+            .ok()
+            .flatten()
+            .map(|s| parse_usage_meta(&s))
+            .unwrap_or_default();
 
         let in_home_notes = cx.new(|cx| {
             let mut s = InputState::new(window, cx)
@@ -468,7 +526,13 @@ impl SchwarckApp {
         let in_ventas_search = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar…"));
         let in_1 = cx.new(|cx| InputState::new(window, cx));
         cx.observe(&in_ventas_search, |_, _, cx| cx.notify()).detach();
-        cx.observe(&in_1, |_, _, cx| cx.notify()).detach();
+        // Solo repintamos al teclear en `in_1` si está abierto CommandPalette (evita recargar widgets de fondo en otros modales).
+        cx.observe(&in_1, |this, _, cx| {
+            if this.active_modal == Some(ModalKind::CommandPalette) {
+                cx.notify();
+            }
+        })
+        .detach();
         let in_2 = cx.new(|cx| InputState::new(window, cx));
         let in_3 = cx.new(|cx| InputState::new(window, cx));
         let in_4 = cx.new(|cx| InputState::new(window, cx));
@@ -507,6 +571,8 @@ impl SchwarckApp {
             home_chart_table: false,
             home_chart_focus: None,
             home_week_focus: None,
+            home_week_mode: 1,
+            home_week_selected_day: None,
             home_donut_focus: None,
             gastos_chart_focus: None,
             gastos_donut_focus: None,
@@ -533,6 +599,10 @@ impl SchwarckApp {
             kanban_vel_x: 0.0,
             kanban_animating: false,
             leads_view: 0,
+            leads_filter_stages: BTreeSet::new(),
+            leads_filter_source: None,
+            lead_row_menu: None,
+            doc_row_menu: None,
             leads_analysis_order: vec!["funnel", "source", "result"],
             leads_analysis_chart_focus: None,
             leads_source_donut_focus: None,
@@ -553,11 +623,14 @@ impl SchwarckApp {
             portal_tab_markup: false,
             active_popover: None,
             popover_seq: 0,
+            last_create_key,
+            create_usage,
             timer_started_at: None,
             timer_paused_secs: 0,
             timer_task_id: None,
             timer_project_id: None,
             timer_billable: true,
+            timer_pomodoro_mode: false,
             timer_picker_open: false,
             active_modal: None,
             syncing: false,
@@ -611,7 +684,70 @@ impl SchwarckApp {
 
     pub fn timer_clock_text(&self) -> String {
         let s = self.timer_elapsed_secs();
-        format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+        if self.timer_pomodoro_mode {
+            let rem = 1500u64.saturating_sub(s);
+            format!("{:02}:{:02}", rem / 60, rem % 60)
+        } else {
+            format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+        }
+    }
+
+    pub fn timer_pomodoro_progress(&self) -> f32 {
+        (self.timer_elapsed_secs() as f32 / 1500.0).clamp(0.0, 1.0)
+    }
+
+    pub fn timer_current_rate(&self) -> f64 {
+        self.timer_project_id
+            .as_deref()
+            .and_then(|pid| self.snapshot.projects.iter().find(|pr| pr.id == pid))
+            .or_else(|| self.snapshot.projects.first())
+            .map(|pr| pr.hourly_rate.max(50.0))
+            .unwrap_or(50.0)
+    }
+
+    pub fn timer_live_value(&self) -> f64 {
+        if !self.timer_billable {
+            return 0.0;
+        }
+        (self.timer_elapsed_secs() as f64 / 3600.0) * self.timer_current_rate()
+    }
+
+    pub fn resolve_primary_create(&self) -> (&'static str, ModalKind) {
+        if let Some(ref key) = self.last_create_key
+            && let Some((lbl, _ico, kind)) = find_create_action(key)
+        {
+            return (lbl, kind);
+        }
+        if let Some((top_k, &cnt)) = self.create_usage.iter().max_by_key(|(_, v)| *v)
+            && cnt >= 2
+            && let Some((lbl, _ico, kind)) = find_create_action(top_k)
+        {
+            return (lbl, kind);
+        }
+        self.active_section.primary_create()
+    }
+
+    pub fn most_used_create_key(&self) -> Option<String> {
+        self.create_usage
+            .iter()
+            .max_by_key(|(_, v)| *v)
+            .filter(|(_, v)| **v >= 2)
+            .map(|(k, _)| k.clone())
+    }
+
+    pub fn trigger_create_action(
+        &mut self,
+        key: &'static str,
+        kind: ModalKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.last_create_key = Some(key.to_string());
+        *self.create_usage.entry(key.to_string()).or_insert(0) += 1;
+        let _ = self.db.set_meta("ui:last_create:v1", key);
+        let serialized = serialize_usage_meta(&self.create_usage);
+        let _ = self.db.set_meta("ui:create_usage:v1", &serialized);
+        self.open_modal(kind, window, cx);
     }
 
     pub fn timer_target_label(&self) -> String {
@@ -868,6 +1004,8 @@ impl SchwarckApp {
         self.active_combobox = None;
         self.home_context_menu = None;
         self.customer_row_menu = None;
+        self.lead_row_menu = None;
+        self.doc_row_menu = None;
         self.timer_picker_open = false;
         self.editing_doc_id = None;
         self.doc_editor_menu_open = false;
@@ -877,6 +1015,8 @@ impl SchwarckApp {
         self.docs_filter = "all";
         self.customers_filter = "all";
         self.customers_filters_picked.clear();
+        self.leads_filter_stages.clear();
+        self.leads_filter_source = None;
         self.docs_chart_focus = None;
         self.docs_donut_focus = None;
         self.reset_main_scroll();
@@ -1104,6 +1244,8 @@ impl SchwarckApp {
         let changed = self.active_combobox.is_some()
             || self.home_context_menu.is_some()
             || self.customer_row_menu.is_some()
+            || self.lead_row_menu.is_some()
+            || self.doc_row_menu.is_some()
             || self.doc_editor_menu_open
             || self.doc_editor_customer_picker_open
             || self.timer_picker_open;
@@ -1111,6 +1253,8 @@ impl SchwarckApp {
             self.active_combobox = None;
             self.home_context_menu = None;
             self.customer_row_menu = None;
+            self.lead_row_menu = None;
+            self.doc_row_menu = None;
             self.doc_editor_menu_open = false;
             self.doc_editor_customer_picker_open = false;
             self.timer_picker_open = false;
@@ -1209,6 +1353,67 @@ impl SchwarckApp {
         }
         self.selected_ids.clear();
         cx.notify();
+    }
+
+    pub fn toggle_lead_stage_filter(&mut self, stage: &'static str, cx: &mut Context<Self>) {
+        if !self.leads_filter_stages.remove(stage) {
+            self.leads_filter_stages.insert(stage);
+        }
+        self.selected_ids.clear();
+        cx.notify();
+    }
+
+    pub fn bulk_set_leads_stage(&mut self, ids: Vec<String>, stage: &str, cx: &mut Context<Self>) {
+        let mut n = 0usize;
+        for id in ids {
+            if let Ok(Some(_)) = self.db.set_lead_stage(&id, stage) {
+                n += 1;
+            }
+            self.selected_ids.remove(&id);
+        }
+        self.lead_row_menu = None;
+        if n > 0 {
+            let lbl = match stage {
+                "contacted" => "Contactado",
+                "proposal" => "Propuesta",
+                "won" => "Ganado",
+                "lost" => "Perdido",
+                _ => "Nuevo",
+            };
+            self.reload(format!("{n} leads pasados a {lbl}"), Tone::Success, cx);
+        }
+    }
+
+    pub fn bulk_set_leads_followup_today(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let today = today_iso();
+        let mut n = 0usize;
+        for id in ids {
+            if let Ok(Some(_)) = self.db.set_lead_followup(&id, Some(today.clone()), None) {
+                n += 1;
+            }
+            self.selected_ids.remove(&id);
+        }
+        self.lead_row_menu = None;
+        if n > 0 {
+            self.reload(format!("{n} seguimientos programados para hoy"), Tone::Accent, cx);
+        }
+    }
+
+    pub fn advance_lead_stage(&mut self, lead_id: &str, cx: &mut Context<Self>) {
+        self.lead_row_menu = None;
+        let next = self
+            .snapshot
+            .leads
+            .iter()
+            .find(|l| l.id == lead_id)
+            .map(|l| match l.stage.as_str() {
+                "new" => "contacted",
+                "contacted" => "proposal",
+                "proposal" => "won",
+                _ => "won",
+            })
+            .unwrap_or("contacted");
+        self.move_lead_stage(lead_id, next, cx);
     }
 
     pub fn set_sort_exact(&mut self, col: &'static str, dir: SortDir, cx: &mut Context<Self>) {
@@ -1560,6 +1765,22 @@ impl SchwarckApp {
                     lines.push(format!("\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"", c.name, c.company, c.email, c.phone, c.currency));
                 }
             }
+        } else if table == "crm_leads" {
+            lines.push("Nombre,Empresa,Interes,Etapa,Fuente,Valor,SiguientePaso".to_string());
+            for l in &self.snapshot.leads {
+                if self.selected_ids.contains(&l.id) {
+                    lines.push(format!(
+                        "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{:.2},\"{}\"",
+                        l.name,
+                        l.company,
+                        l.interest,
+                        l.stage,
+                        l.source,
+                        l.value,
+                        l.next_at.as_deref().unwrap_or("")
+                    ));
+                }
+            }
         } else if table == "crm_docs" {
             lines.push("Numero,Tipo,Cliente,Fecha,Moneda,Total,PorCobrar,Estado".to_string());
             for d in &self.snapshot.docs {
@@ -1783,7 +2004,11 @@ impl SchwarckApp {
                     return;
                 }
                 let _ = self.db.save_customer(Customer { name: v1.clone(), company: v2, email: v3, phone: v4, currency: "USD".into(), ..Default::default() });
-                self.go_section(Section::Clientes, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Clientes, cx);
+                }
                 self.reload(format!("Cliente '{v1}' guardado"), Tone::Success, cx);
             }
             ModalKind::EditCustomer => {
@@ -1823,7 +2048,11 @@ impl SchwarckApp {
                     probability: Some(25),
                     ..Default::default()
                 });
-                self.go_section(Section::Leads, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Leads, cx);
+                }
                 self.reload(format!("Lead '{v1}' añadido al embudo"), Tone::Success, cx);
             }
             ModalKind::NewCatalogItem => {
@@ -1858,14 +2087,22 @@ impl SchwarckApp {
                 if v1.is_empty() { return; }
                 let cust_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
                 let _ = self.db.save_project(Project { name: v1.clone(), customer_id: cust_id, status: "active".into(), budget: parse_amount(&v2), hourly_rate: parse_amount(&v3).max(40.0), currency: "USD".into(), due_date: if v4.is_empty() { today_iso() } else { v4 }, ..Default::default() });
-                self.go_section(Section::Proyectos, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Proyectos, cx);
+                }
                 self.reload(format!("Proyecto '{v1}' creado"), Tone::Success, cx);
             }
             ModalKind::NewTask => {
                 if v1.is_empty() { return; }
                 let prj_id = self.snapshot.projects.first().map(|p| p.id.clone()).unwrap_or_default();
                 let _ = self.db.save_task(Task { project_id: prj_id, title: v1.clone(), status: "todo".into(), priority: if v3.is_empty() { "normal".into() } else { v3 }, due_date: if v2.is_empty() { today_iso() } else { v2 }, ..Default::default() });
-                self.go_section(Section::Tareas, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Tareas, cx);
+                }
                 self.reload(format!("Tarea '{v1}' creada"), Tone::Success, cx);
             }
             ModalKind::NewDoc(doc_type) => {
@@ -1909,19 +2146,31 @@ impl SchwarckApp {
             ModalKind::NewExpense => {
                 if v1.is_empty() { return; }
                 let _ = self.db.save_expense(Expense { concept: v1.clone(), category: if v2.is_empty() { "Operación".into() } else { v2 }, vendor: if v3.is_empty() { "General".into() } else { v3 }, date: today_iso(), amount: parse_amount(&v4), currency: "USD".into(), ..Default::default() });
-                self.go_section(Section::Gastos, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Gastos, cx);
+                }
                 self.reload(format!("Gasto '{v1}' registrado"), Tone::Success, cx);
             }
             ModalKind::NewCampaign => {
                 if v1.is_empty() { return; }
                 let _ = self.db.save_campaign(Campaign { name: v1.clone(), channel: if v2.is_empty() { "Instagram".into() } else { v2 }, budget: parse_amount(&v3), status: "active".into(), currency: "USD".into(), ..Default::default() });
-                self.go_section(Section::Marketing, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Marketing, cx);
+                }
                 self.reload(format!("Campaña '{v1}' creada"), Tone::Success, cx);
             }
             ModalKind::NewPage => {
                 if v1.is_empty() { return; }
                 let _ = self.db.save_page(Page { title: v1.clone(), icon: "article".into(), summary: v2, ..Default::default() });
-                self.go_section(Section::Paginas, cx);
+                if self.active_section == Section::Resumen {
+                    self.active_modal = None;
+                } else {
+                    self.go_section(Section::Paginas, cx);
+                }
                 self.reload(format!("Página '{v1}' guardada"), Tone::Success, cx);
             }
             ModalKind::NewChat => {
@@ -1992,6 +2241,12 @@ impl SchwarckApp {
             let keep = weak
                 .update(cx, |this, cx| {
                     if this.timer_started_at.is_some() {
+                        if this.timer_pomodoro_mode && this.timer_elapsed_secs() >= 1500 {
+                            this.timer_started_at = None;
+                            this.timer_paused_secs = 0;
+                            this.quick_add_time_for(25, cx);
+                            return false;
+                        }
                         cx.notify();
                         true
                     } else {
@@ -2095,6 +2350,10 @@ impl SchwarckApp {
     }
 
     pub fn quick_add_time_for(&mut self, minutes: u64, cx: &mut Context<Self>) {
+        self.quick_add_time_on_date(today_iso(), minutes, cx);
+    }
+
+    pub fn quick_add_time_on_date(&mut self, date_iso: String, minutes: u64, cx: &mut Context<Self>) {
         let target_proj = self
             .timer_project_id
             .as_deref()
@@ -2112,7 +2371,7 @@ impl SchwarckApp {
         let _ = self.db.save_time_entry(TimeEntry {
             project_id: prj_id,
             description: desc.clone(),
-            date: today_iso(),
+            date: date_iso,
             minutes,
             rate,
             billable: self.timer_billable,
@@ -2305,6 +2564,9 @@ impl SchwarckApp {
                 self.close_drawer(cx);
             } else if self.home_context_menu.is_some()
                 || self.active_combobox.is_some()
+                || self.customer_row_menu.is_some()
+                || self.lead_row_menu.is_some()
+                || self.doc_row_menu.is_some()
                 || self.timer_picker_open
             {
                 self.close_floating_menus(cx);
@@ -2816,9 +3078,9 @@ impl SchwarckApp {
         }
     }
 
-    fn render_island_popover(&self, pop: IslandPopover, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_island_popover(&self, pop: IslandPopover, p: Palette, cx: &mut Context<Self>) -> (f32, AnyElement) {
         let anim_id = ElementId::Name(format!("isl-pop-{}", self.popover_seq).into());
-        let (right_px, content) = match pop {
+        match pop {
             IslandPopover::Alerts => {
                 let mut col = div().w(px(340.0)).p(px(8.0)).flex().flex_col().gap(px(10.0)).child(
                     div()
@@ -2879,36 +3141,29 @@ impl SchwarckApp {
                 (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
             }
             IslandPopover::Create => {
-                let groups: [(&str, &[(&str, IconName, ModalKind)]); 4] = [
-                    ("Ventas", &[
-                        ("Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
-                        ("Nueva cotización", IconName::FileText, ModalKind::NewDoc("quote")),
-                        ("Nueva propuesta", IconName::PaperPlane, ModalKind::NewDoc("proposal")),
-                        ("Nuevo lead", IconName::Funnel, ModalKind::NewLead),
-                        ("Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
-                        ("Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
-                    ]),
-                    ("Trabajo", &[
-                        ("Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
-                        ("Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
-                        ("Nueva página", IconName::SquareArticle, ModalKind::NewPage),
-                    ]),
-                    ("Dinero", &[("Nuevo gasto", IconName::Wallet, ModalKind::NewExpense)]),
-                    ("Crecer", &[("Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign)]),
-                ];
-                let mut col = div().w(px(236.0)).flex().flex_col().gap(px(2.0));
-                for (gi, (zone, items)) in groups.into_iter().enumerate() {
+                let zones = ["Ventas", "Trabajo", "Dinero", "Crecer"];
+                let active_key = self.last_create_key.as_deref();
+                let top_key = self.most_used_create_key();
+                let mut col = div().w(px(252.0)).flex().flex_col().gap(px(2.0));
+                for (gi, zone) in zones.into_iter().enumerate() {
                     if gi > 0 { col = col.child(div().my(px(3.0)).child(separator_h(p))); }
                     col = col.child(dropdown_section_header(zone, p));
-                    for (ii, (lbl, ico, modal)) in items.iter().enumerate() {
-                        let m = *modal;
+                    for (ii, &(key, z, lbl, ico, modal)) in CREATE_ACTIONS.iter().enumerate() {
+                        if z != zone { continue; }
+                        let badge = if active_key == Some(key) {
+                            Some("Botón".into())
+                        } else if top_key.as_deref() == Some(key) {
+                            Some("Frec.".into())
+                        } else {
+                            None
+                        };
                         col = col.child(
-                            dropdown_item(ElementId::Name(format!("cr-drop-{gi}-{ii}").into()), Some(*ico), *lbl, None, None, false, p)
-                                .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(m, w, cx))),
+                            dropdown_item(ElementId::Name(format!("cr-drop-{gi}-{ii}").into()), Some(ico), lbl, None, badge, false, p)
+                                .on_click(cx.listener(move |this, _ev, w, cx| this.trigger_create_action(key, modal, w, cx))),
                         );
                     }
                 }
-                (70.0, popover_surface(anim_id, 248.0, col.into_any_element(), p).into_any_element())
+                (70.0, popover_surface(anim_id, 264.0, col.into_any_element(), p).into_any_element())
             }
             IslandPopover::Account => {
                 let theme_grp = toggle_button_group(
@@ -2975,24 +3230,7 @@ impl SchwarckApp {
                 }
                 (28.0, popover_surface(anim_id, 264.0, col.into_any_element(), p).into_any_element())
             }
-        };
-
-        div()
-            .id("popover-dismiss-layer")
-            .absolute()
-            .inset_0()
-            .on_click(cx.listener(|this, _ev, _w, cx| {
-                this.active_popover = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(66.0))
-                    .right(px(right_px))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(content),
-            )
+        }
     }
 
     fn render_modal(&self, kind: ModalKind, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3312,9 +3550,11 @@ impl SchwarckApp {
                 .rounded(px(28.0))
                 .bg(p.overlay)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
                 .p(px(20.0))
                 .shadow(p.overlay_shadow())
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
@@ -3343,6 +3583,7 @@ impl SchwarckApp {
                 .absolute()
                 .inset_0()
                 .bg(p.backdrop)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))
                 .flex()
                 .items_start()
                 .justify_center()
@@ -3379,9 +3620,11 @@ impl SchwarckApp {
             .rounded(px(28.0))
             .bg(p.overlay)
             .border_1()
-            .border_color(p.border)
+            .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
             .p(px(24.0))
             .shadow(p.overlay_shadow())
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -3421,6 +3664,7 @@ impl SchwarckApp {
             .absolute()
             .inset_0()
             .bg(p.backdrop)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))
             .flex()
             .items_center()
             .justify_center()
@@ -3436,7 +3680,7 @@ impl Render for SchwarckApp {
         let active_area_idx = Area::ALL.iter().position(|a| *a == active_area).unwrap_or(0);
         let area_sections = active_area.sections();
         let active_sec_idx = area_sections.iter().position(|s| *s == active_sec).unwrap_or(0);
-        let (create_label, create_kind) = active_sec.primary_create();
+        let (create_label, create_kind) = self.resolve_primary_create();
         let alerts_count = self.notifications.len();
         let timer_active = self.timer_is_active();
         let timer_running = self.timer_started_at.is_some();
@@ -3518,9 +3762,11 @@ impl Render for SchwarckApp {
 
         let create_split = split_button_shell(
             group_segment_left("isl-create-main", Some(IconName::Plus), Some(create_label.into()), BtnVariant::Primary, BtnSize::Sm, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
                 .into_any_element(),
             group_segment_right("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
                 .into_any_element(),
             true,
@@ -3638,70 +3884,77 @@ impl Render for SchwarckApp {
                             ),
                     ),
             )
-            // Isla flotante superior superpuesta en absoluto (`sw-glass` translúcida sobre el contenido)
+            // Isla flotante superior superpuesta en absoluto (`sw-glass` translúcida sobre el contenido,
+            // capa diferida prioridad 26 para estar siempre por encima de menús de widgets y debajo de popovers de isla)
             .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .px(px(24.0))
-                    .pt(px(12.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(1640.0))
-                            .rounded_full()
-                            .bg(p.glass)
-                            .border_1()
-                            .border_color(p.border)
-                            .p(px(6.0))
-                            .shadow(p.overlay_shadow())
-                            .block_mouse_except_scroll()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("brand-logo")
-                                    .w(px(32.0))
-                                    .h(px(32.0))
-                                    .rounded_full()
-                                    .bg(p.brand_gradient())
-                                    .text_color(gpui::rgb(0xffffff))
-                                    .text_sm()
-                                    .font_weight(FontWeight::EXTRA_BOLD)
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx)))
-                                    .child("S"),
-                            )
-                            .child(zone_tabs)
-                            .child(div().flex_1())
-                            .child(
-                                icon_pill("isl-search", IconName::Magnifier, None, false, p)
-                                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
-                            )
-                            .child(badge_anchor(
-                                icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
-                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
-                                    .into_any_element(),
-                                (alerts_count > 0).then(|| alerts_count.to_string().into()),
-                                if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
-                                p,
-                            ))
-                            .child(timer_el)
-                            .child(sync_btn)
-                            .child(create_split)
-                            .child(
-                                icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
-                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
-                            ),
-                    ),
+                deferred(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .px(px(24.0))
+                        .pt(px(12.0))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(1640.0))
+                                .rounded_full()
+                                .bg(p.glass)
+                                .border_1()
+                                .border_color(p.border)
+                                .p(px(6.0))
+                                .shadow(p.overlay_shadow())
+                                .block_mouse_except_scroll()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("brand-logo")
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded_full()
+                                        .bg(p.brand_gradient())
+                                        .text_color(gpui::rgb(0xffffff))
+                                        .text_sm()
+                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx)))
+                                        .child("S"),
+                                )
+                                .child(zone_tabs)
+                                .child(div().flex_1())
+                                .child(
+                                    icon_pill("isl-search", IconName::Magnifier, None, false, p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
+                                )
+                                .child(badge_anchor(
+                                    icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
+                                        .into_any_element(),
+                                    (alerts_count > 0).then(|| alerts_count.to_string().into()),
+                                    if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
+                                    p,
+                                ))
+                                .child(timer_el)
+                                .child(sync_btn)
+                                .child(create_split)
+                                .child(
+                                    icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
+                                ),
+                        ),
+                )
+                .with_priority(26),
             );
 
         // Fase P1 + Inicio: ActionBar flotante inferior centrada cuando hay ítems seleccionados
@@ -3800,27 +4053,30 @@ impl Render for SchwarckApp {
             }
             if !bulk_actions.is_empty() {
                 root = root.child(
-                    div()
-                        .absolute()
-                        .bottom(px(24.0))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(floating_action_bar(
-                            self.action_bar_seq,
-                            count,
-                            bulk_actions,
-                            close_button("hab-clear", p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    this.selected_ids.clear();
-                                    this.home_bulk_kind = None;
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
-                            p,
-                        )),
+                    deferred(
+                        div()
+                            .absolute()
+                            .bottom(px(24.0))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(floating_action_bar(
+                                self.action_bar_seq,
+                                count,
+                                bulk_actions,
+                                close_button("hab-clear", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.selected_ids.clear();
+                                        this.home_bulk_kind = None;
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                                p,
+                            )),
+                    )
+                    .with_priority(35),
                 );
             }
         } else if !self.selected_ids.is_empty()
@@ -3831,6 +4087,7 @@ impl Render for SchwarckApp {
                 .selected_ids
                 .iter()
                 .filter(|id| match active_sec {
+                    Section::Leads => self.snapshot.leads.iter().any(|l| &l.id == *id),
                     Section::Clientes => self.snapshot.customers.iter().any(|c| &c.id == *id),
                     Section::Propuestas => self.snapshot.docs.iter().any(|d| &d.id == *id && d.doc_type == "proposal"),
                     Section::Cotizaciones => self.snapshot.docs.iter().any(|d| &d.id == *id && d.doc_type == "quote"),
@@ -3843,6 +4100,31 @@ impl Render for SchwarckApp {
             let count = ids_vec.len();
             if count > 0 {
             let mut bulk_actions: Vec<AnyElement> = Vec::new();
+            if tbl == "crm_leads" {
+                let ids_prop = ids_vec.clone();
+                let ids_won = ids_vec.clone();
+                let ids_today = ids_vec.clone();
+                bulk_actions.push(
+                    hero_button_icon("ab-ld-prop", IconName::PaperPlane, "A Propuesta", BtnVariant::Primary, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_stage(ids_prop.clone(), "proposal", cx)))
+                        .into_any_element(),
+                );
+                bulk_actions.push(
+                    hero_button_icon("ab-ld-won", IconName::CircleCheck, "Ganado", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_stage(ids_won.clone(), "won", cx)))
+                        .into_any_element(),
+                );
+                bulk_actions.push(
+                    hero_button_icon("ab-ld-today", IconName::Calendar, "Para hoy", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_followup_today(ids_today.clone(), cx)))
+                        .into_any_element(),
+                );
+                bulk_actions.push(
+                    hero_button_icon("ab-ld-csv", IconName::ArrowDownToLine, "CSV", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.export_selected_csv(tbl, cx)))
+                        .into_any_element(),
+                );
+            }
             if tbl == "crm_customers" {
                 let mails: Vec<String> = self.snapshot.customers.iter().filter(|c| self.selected_ids.contains(&c.id) && !c.email.is_empty()).map(|c| c.email.clone()).collect();
                 bulk_actions.push(
@@ -3914,81 +4196,116 @@ impl Render for SchwarckApp {
             );
 
             root = root.child(
-                div()
-                    .absolute()
-                    .bottom(px(24.0))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(floating_action_bar(
-                        self.action_bar_seq,
-                        count,
-                        bulk_actions,
-                        close_button("ab-clear", p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.selected_ids.clear();
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                        p,
-                    )),
+                deferred(
+                    div()
+                        .absolute()
+                        .bottom(px(24.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(floating_action_bar(
+                            self.action_bar_seq,
+                            count,
+                            bulk_actions,
+                            close_button("ab-clear", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.selected_ids.clear();
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                            p,
+                        )),
+                )
+                .with_priority(35),
             );
             }
         }
 
         if let Some(pop) = self.active_popover {
-            root = root.child(self.render_island_popover(pop, p, cx));
+            let (right_px, content) = self.render_island_popover(pop, p, cx);
+            // Capa de cierre por debajo de la isla superior (`top: 64px`): así pulsar de nuevo
+            // el botón de la isla actúa siempre como un toggle real (abre / cierra sin reabrirse).
+            root = root
+                .child(
+                    deferred(
+                        div()
+                            .id("popover-dismiss-layer")
+                            .absolute()
+                            .top(px(64.0))
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _ev, _w, cx| {
+                                this.active_popover = None;
+                                cx.notify();
+                            })),
+                    )
+                    .with_priority(28),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(66.0))
+                        .right(px(right_px))
+                        .child(content),
+                );
         }
 
-        // Fase P3: Drawer lateral derecho
+        // Fase P3: Drawer lateral derecho (prioridad 40 sobre popovers e isla)
         if let Some(ref dr) = self.active_drawer {
-            root = root.child(self.render_drawer(dr, p, cx));
+            root = root.child(deferred(self.render_drawer(dr, p, cx)).with_priority(40));
         }
 
         if let Some(modal) = self.active_modal {
-            root = root.child(self.render_modal(modal, p, cx));
+            root = root.child(deferred(self.render_modal(modal, p, cx)).with_priority(45));
         }
 
-        // Fase P3: AlertDialog destructivo
+        // Fase P3: AlertDialog destructivo (prioridad 50 sobre modales y drawers)
         if let Some(ref req) = self.confirm_delete {
-            root = root.child(alert_dialog_shell(
-                self.alert_seq,
-                req.heading.clone(),
-                req.message.clone(),
-                hero_button("ad-cancel", "Cancelar", BtnVariant::Tertiary, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.confirm_delete = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                hero_button_icon("ad-confirm", IconName::TrashBin, "Eliminar", BtnVariant::Danger, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
-                    .into_any_element(),
-                close_button("ad-x", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.confirm_delete = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                p,
-            ));
+            root = root.child(
+                deferred(alert_dialog_shell(
+                    self.alert_seq,
+                    req.heading.clone(),
+                    req.message.clone(),
+                    hero_button("ad-cancel", "Cancelar", BtnVariant::Tertiary, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    hero_button_icon("ad-confirm", IconName::TrashBin, "Eliminar", BtnVariant::Danger, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
+                        .into_any_element(),
+                    close_button("ad-x", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.confirm_delete = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    p,
+                ))
+                .with_priority(50),
+            );
         }
 
         if let Some((seq, ref msg, tone)) = self.toast {
             root = root.child(
-                div()
-                    .id("toast-dismiss")
-                    .absolute()
-                    .right(px(24.0))
-                    .bottom(px(24.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.toast = None;
-                        cx.notify();
-                    }))
-                    .child(toast_banner(seq, msg.clone(), tone, p)),
+                deferred(
+                    div()
+                        .id("toast-dismiss")
+                        .absolute()
+                        .right(px(24.0))
+                        .bottom(px(24.0))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.toast = None;
+                            cx.notify();
+                        }))
+                        .child(toast_banner(seq, msg.clone(), tone, p)),
+                )
+                .with_priority(55),
             );
         }
 

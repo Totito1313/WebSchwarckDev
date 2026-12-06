@@ -10,8 +10,9 @@ use crate::motion::{animate_drawer_enter, animate_modal_enter, animate_popover_e
 use crate::overlays::separator_h;
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, hsla, px,
+    AnyElement, Deferred, Div, ElementId, FontWeight, InteractiveElement, MouseButton,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, deferred, div, hsla,
+    px,
 };
 
 /* ── Select + ListBox HeroUI v3 ──────────────────────────────────────────── */
@@ -315,8 +316,10 @@ pub fn drawer_right_shell(
         .h_full()
         .bg(p.overlay)
         .border_l_1()
-        .border_color(p.border)
+        .border_color(p.fg.opacity(if p.dark { 0.14 } else { 0.10 }))
         .shadow(p.overlay_shadow())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .flex_col()
         .child(
@@ -494,7 +497,8 @@ pub fn combobox_item(
         }))
 }
 
-/// Panel desplegable animado de `ComboBox` multiselección HeroUI v3 con cabecera `Todos / Limpiar`.
+/// Panel desplegable animado de `ComboBox` multiselección HeroUI v3 (`deferred` + `occlude()`
+/// para pintarse siempre encima de botones, filas y widgets hermanos sin transparencia).
 pub fn combobox_popover(
     seq: u64,
     heading: impl Into<SharedString>,
@@ -502,14 +506,16 @@ pub fn combobox_popover(
     items: Vec<AnyElement>,
     width_px: f32,
     p: Palette,
-) -> Div {
+) -> Deferred {
+    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let panel = div()
         .w(px(width_px))
         .rounded(px(18.0))
         .bg(p.overlay)
         .border_1()
-        .border_color(p.border)
+        .border_color(border_c)
         .shadow(p.overlay_shadow())
+        .occlude()
         .p(px(8.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -536,7 +542,7 @@ pub fn combobox_popover(
         .child(
             div()
                 .id(ElementId::Name(format!("cbx-scroll-{seq}").into()))
-                .max_h(px(230.0))
+                .max_h(px(240.0))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
@@ -544,27 +550,31 @@ pub fn combobox_popover(
                 .children(items),
         );
 
-    div().child(animate_popover_enter(
+    deferred(animate_popover_enter(
         ElementId::Name(format!("cbx-pop-{seq}").into()),
         panel,
     ))
+    .with_priority(22)
 }
 
-/// Menú contextual flotante HeroUI v3 para acciones rápidas sobre filas o widgets de `Inicio`.
+/// Menú contextual flotante HeroUI v3 (`deferred` + `occlude()`) para acciones rápidas sobre
+/// filas, selectores o widgets — garantizado siempre por encima de todo el contenido.
 pub fn context_menu_popover(
     seq: u64,
     heading: Option<SharedString>,
     items: Vec<AnyElement>,
     width_px: f32,
     p: Palette,
-) -> Div {
+) -> Deferred {
+    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let mut panel = div()
         .w(px(width_px))
         .rounded(px(18.0))
         .bg(p.overlay)
         .border_1()
-        .border_color(p.border)
+        .border_color(border_c)
         .shadow(p.overlay_shadow())
+        .occlude()
         .p(px(6.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -585,12 +595,22 @@ pub fn context_menu_popover(
             )
             .child(separator_h(p));
     }
-    panel = panel.children(items);
+    panel = panel.child(
+        div()
+            .id(ElementId::Name(format!("ctx-scroll-{seq}").into()))
+            .max_h(px(300.0))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .children(items),
+    );
 
-    div().child(animate_popover_enter(
+    deferred(animate_popover_enter(
         ElementId::Name(format!("ctx-menu-{seq}").into()),
         panel,
     ))
+    .with_priority(22)
 }
 
 /* ── AlertDialog destructivo HeroUI v3 ───────────────────────────────────── */
@@ -610,8 +630,10 @@ pub fn alert_dialog_shell(
         .rounded(px(26.0))
         .bg(p.overlay)
         .border_1()
-        .border_color(p.border)
+        .border_color(p.fg.opacity(if p.dark { 0.16 } else { 0.11 }))
         .shadow(p.overlay_shadow())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .p(px(22.0))
         .flex()
         .flex_col()

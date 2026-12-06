@@ -8,7 +8,7 @@
 //!   tramos, enfoque interactivo por categoría (engrosa +4px y muestra detalle centrado) y leyenda lateral.
 //! - `progress_circle`: anillo de progreso vectorial HeroUI v3 (`ProgressCircle`).
 
-use crate::motion::{animate_hover_band_slide, animate_tooltip_fade};
+use crate::motion::animate_tooltip_fade;
 use crate::tokens::{Palette, Tone};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
@@ -21,14 +21,12 @@ use std::rc::Rc;
 
 #[derive(Debug, Default, Clone)]
 struct ChartHoverTrack {
-    plot_width: f32,
-    last_idx: Option<usize>,
-    from_idx: Option<usize>,
-    to_idx: Option<usize>,
-    seq: u64,
+    was_open: bool,
+    open_seq: u64,
 }
 
-/// Registro compartido para deslizar suavemente la banda de foco entre columnas en `ComposedChart`.
+/// Registro compartido para evitar recargas/parpadeos del globo flotante al deslizar el cursor
+/// entre columnas (`None -> Some` anima entrada suave; `Some(i) -> Some(j)` actualiza al unísono).
 #[derive(Debug, Default, Clone)]
 pub struct ChartHoverRegistry {
     inner: Rc<RefCell<HashMap<String, ChartHoverTrack>>>,
@@ -39,34 +37,15 @@ impl ChartHoverRegistry {
         Self::default()
     }
 
-    fn resolve(&self, key: &str, active_idx: Option<usize>, n: usize) -> Option<(f32, f32, f32, u64)> {
+    fn resolve_open_seq(&self, key: &str, active_idx: Option<usize>) -> u64 {
         let mut map = self.inner.borrow_mut();
         let tr = map.entry(key.to_string()).or_default();
-        if tr.last_idx != active_idx {
-            tr.from_idx = tr.last_idx;
-            tr.to_idx = active_idx;
-            tr.last_idx = active_idx;
-            tr.seq = tr.seq.wrapping_add(1);
+        let is_open = active_idx.is_some();
+        if is_open && !tr.was_open {
+            tr.open_seq = tr.open_seq.wrapping_add(1);
         }
-        let target = active_idx?;
-        if n == 0 || target >= n || tr.plot_width < 20.0 {
-            return None;
-        }
-        let slot = tr.plot_width / n as f32;
-        let to_x = target as f32 * slot + 2.0;
-        let from_x = tr
-            .from_idx
-            .filter(|&i| i < n)
-            .map(|i| i as f32 * slot + 2.0)
-            .unwrap_or(to_x);
-        Some((from_x, to_x, (slot - 4.0).max(6.0), tr.seq))
-    }
-
-    fn set_width(&self, key: &str, w: f32) {
-        if w >= 20.0 && w.is_finite() {
-            let mut map = self.inner.borrow_mut();
-            map.entry(key.to_string()).or_default().plot_width = w;
-        }
+        tr.was_open = is_open;
+        tr.open_seq
     }
 }
 
@@ -293,8 +272,9 @@ pub fn composed_chart(
     composed_chart_interactive(labels, series, height_px, as_table, None, vec![], p)
 }
 
-/// Versión interactiva con soporte de hover real por columna, banda deslizante suave entre puntos
-/// (cuando se pasa `hover_reg`) y globo flotante animado (`charts.jsx:280-311`).
+/// Versión interactiva sincronizada 100 % al unísono: la banda activa, la guía vertical,
+/// el punto de la curva, las barras y el eje X se mueven juntos en el mismo fotograma y el
+/// globo flotante permanece sólido sin recargarse ni parpadear al pasar de un mes a otro.
 #[allow(clippy::too_many_arguments)]
 pub fn composed_chart_smooth(
     hover_reg: Option<(&ChartHoverRegistry, &'static str)>,
@@ -309,8 +289,9 @@ pub fn composed_chart_smooth(
     value_suffix: &'static str,
     p: Palette,
 ) -> Div {
-    let smooth_band = hover_reg.and_then(|(reg, key)| reg.resolve(key, active_idx, labels.len()));
-    let has_external_band = smooth_band.is_some();
+    let tooltip_open_seq = hover_reg
+        .map(|(reg, key)| reg.resolve_open_seq(key, active_idx))
+        .unwrap_or(1);
     let fmt_val = |v: f64| -> String {
         if value_suffix == " h" {
             format!("{value_prefix}{v:.1}{value_suffix}")
@@ -464,15 +445,15 @@ pub fn composed_chart_smooth(
                 ));
             }
 
-            // 1b. Banda de columna activa (`charts.jsx:217`) — si no hay banda animada externa
-            if !has_external_band
-                && let Some(ai) = active_idx
+            // 1b. Banda de columna activa + guía vertical pintadas en el MISMO fotograma que
+            // el punto de línea y las barras (movimiento 100 % al unísono sin desfase).
+            if let Some(ai) = active_idx
                 && ai < n
             {
                 let bx = x0 + ai as f32 * slot;
                 window.paint_quad(quad(
                     Bounds::new(point(px(bx + 2.0), px(y0 + pad_t)), size(px((slot - 4.0).max(4.0)), px(inner_h))),
-                    Corners::all(px(8.0)),
+                    Corners::all(px(10.0)),
                     band_color,
                     Edges::default(),
                     hsla(0.0, 0.0, 0.0, 0.0),
@@ -647,9 +628,11 @@ pub fn composed_chart_smooth(
                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(fmt_val(v)))
             }));
 
+        // ID fijo por sesión de entrada (`tooltip_open_seq`): se anima al entrar una vez
+        // y al moverse entre meses actualiza los datos de forma continua sin parpadeo ni corte.
         let tt_key = hover_reg.map(|(_, k)| k).unwrap_or("chart");
         let animated_card = animate_tooltip_fade(
-            ElementId::Name(format!("tt-{tt_key}-{ai}").into()),
+            ElementId::Name(format!("tt-{tt_key}-s-{tooltip_open_seq}").into()),
             card,
         );
         let mut wrap = div().absolute().top(px(6.0));
@@ -660,34 +643,8 @@ pub fn composed_chart_smooth(
     let mut plot_stage = div()
         .relative()
         .flex_1()
-        .h(px(height_px));
-
-    // Banda activa deslizante a 120 FPS detrás del lienzo de barras y líneas
-    if let Some((from_x, to_x, bw, seq)) = smooth_band {
-        let key = hover_reg.map(|(_, k)| k).unwrap_or("chart");
-        let band_base = div()
-            .absolute()
-            .top(px(10.0))
-            .bottom(px(10.0))
-            .rounded(px(10.0))
-            .bg(p.surface_secondary)
-            .flex()
-            .justify_center()
-            .child(div().w(px(1.0)).h_full().bg(p.border));
-        if (from_x - to_x).abs() > 0.5 {
-            plot_stage = plot_stage.child(animate_hover_band_slide(
-                ElementId::Name(format!("ch-band-{key}-{seq}").into()),
-                from_x,
-                to_x,
-                bw,
-                band_base,
-            ));
-        } else {
-            plot_stage = plot_stage.child(band_base.left(px(to_x)).w(px(bw)));
-        }
-    }
-
-    plot_stage = plot_stage.child(plot);
+        .h(px(height_px))
+        .child(plot);
 
     if !hover_columns.is_empty() {
         plot_stage = plot_stage.child(
@@ -701,19 +658,6 @@ pub fn composed_chart_smooth(
     }
     if let Some(tt) = tooltip_el {
         plot_stage = plot_stage.child(tt);
-    }
-    if let Some((reg, key)) = hover_reg {
-        let reg_cb = reg.clone();
-        plot_stage = plot_stage.on_children_prepainted(move |bounds, _window, _cx| {
-            if let Some(b) = bounds.iter().max_by(|a, b| {
-                let wa: f32 = a.size.width.into();
-                let wb: f32 = b.size.width.into();
-                wa.partial_cmp(&wb).unwrap_or(std::cmp::Ordering::Equal)
-            }) {
-                let w: f32 = b.size.width.into();
-                reg_cb.set_width(key, w);
-            }
-        });
     }
 
     let x_row = if !x_buttons.is_empty() {
@@ -909,8 +853,15 @@ pub fn donut_chart_pro(
     let track_color = p.surface_secondary;
     let active_info = active_slice.and_then(|i| folded.get(i)).map(|(lbl, val, _)| {
         let pct = if total > 0.0 { (*val / total * 100.0).round() as u32 } else { 0 };
-        (lbl.clone(), format!("${val:.0}"), format!("{pct}%"))
+        let short_lbl: String = if lbl.chars().count() > 10 {
+            let cut: String = lbl.chars().take(9).collect();
+            format!("{cut}…")
+        } else {
+            lbl.clone()
+        };
+        (short_lbl, format!("${val:.0}"), format!("{pct}%"))
     });
+    let inner_hole = (size_px * 0.56).max(56.0);
 
     let ring = canvas(
         |_, _, _| (),
@@ -918,8 +869,8 @@ pub fn donut_chart_pro(
             let cx: f32 = bounds.center().x.into();
             let cy: f32 = bounds.center().y.into();
             let side: f32 = bounds.size.width.min(bounds.size.height).into();
-            let stroke = (side * 0.145).clamp(10.0, 22.0);
-            let r = (side * 0.5 - stroke * 0.5 - 4.0).max(8.0);
+            let stroke = (side * 0.145).clamp(10.0, 20.0);
+            let r = (side * 0.5 - stroke * 0.5 - 6.0).max(8.0);
 
             paint_ring_arc(window, cx, cy, r, stroke, 0.0, std::f32::consts::TAU, track_color);
 
@@ -937,13 +888,26 @@ pub fn donut_chart_pro(
                 let from = cursor + pad_a * 0.5;
                 let to = (cursor + span - pad_a * 0.5).max(from + 0.01);
                 let is_active = active_slice == Some(i);
-                let sw = if is_active { stroke + 4.0 } else { stroke };
+                // Grosor de anillo 100 % constante (jamás encoge el hueco interior ni ensancha al hacer hover);
+                // el foco se marca con un halo exterior fino y atenuando los sectores inactivos.
                 let c = if active_slice.is_some() && !is_active {
-                    col.opacity(0.42)
+                    col.opacity(0.32)
                 } else {
                     *col
                 };
-                paint_ring_arc(window, cx, cy, r, sw, from, to, c);
+                paint_ring_arc(window, cx, cy, r, stroke, from, to, c);
+                if is_active {
+                    paint_ring_arc(
+                        window,
+                        cx,
+                        cy,
+                        r + stroke * 0.5 + 3.0,
+                        2.0,
+                        from,
+                        to,
+                        col.opacity(0.55),
+                    );
+                }
                 cursor += span;
             }
         },
@@ -967,12 +931,20 @@ pub fn donut_chart_pro(
                 .absolute()
                 .inset_0()
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .child(div().text_xs().text_color(p.muted).child(center_lbl))
-                .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.fg).child(center_val))
-                .children(center_sub.map(|s| div().text_xs().text_color(p.muted).child(s))),
+                .child(
+                    div()
+                        .max_w(px(inner_hole))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .child(div().text_xs().whitespace_nowrap().text_color(p.muted).child(center_lbl))
+                        .child(div().text_base().whitespace_nowrap().font_weight(FontWeight::BOLD).text_color(p.fg).child(center_val))
+                        .children(center_sub.map(|s| div().text_xs().whitespace_nowrap().text_color(p.muted).child(s))),
+                ),
         );
 
     let legend = if !custom_legend_rows.is_empty() {

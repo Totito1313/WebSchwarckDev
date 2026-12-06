@@ -8,8 +8,8 @@ use crate::icons::{IconName, icon, icon_rotated, spinner_icon};
 use crate::motion::{animate_live_dot, animate_loader_dot, animate_popover_enter};
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, hsla, px, rgb,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Stateful, Styled, deferred, div, hsla, px, rgb,
 };
 
 /* ── Separator ───────────────────────────────────────────────────────────── */
@@ -65,21 +65,25 @@ pub fn hero_card(variant: CardVariant, p: Palette) -> Div {
 
 /* ── Dropdown & Popover (dropdown.css / popover.css) ─────────────────────── */
 
-/// Contenedor flotante `Popover` / `Dropdown.Popover` HeroUI v3 con entrada animada 150 ms.
+/// Contenedor flotante `Popover` / `Dropdown.Popover` HeroUI v3 con entrada animada 150 ms,
+/// superficie 100 % opaca, `occlude()` y pintado diferido por encima de todo (`deferred`).
 pub fn popover_surface(id: impl Into<ElementId>, min_w: f32, content: AnyElement, p: Palette) -> impl IntoElement {
+    let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let panel = div()
         .min_w(px(min_w))
         .rounded(px(22.0))
         .bg(p.overlay)
         .border_1()
-        .border_color(p.border)
+        .border_color(border_c)
         .shadow(p.overlay_shadow())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .p(px(6.0))
         .flex()
         .flex_col()
         .gap(px(2.0))
         .child(content);
-    animate_popover_enter(id, panel)
+    deferred(animate_popover_enter(id, panel)).with_priority(30)
 }
 
 /// Cabecera de sección dentro de un `Dropdown.Menu`.

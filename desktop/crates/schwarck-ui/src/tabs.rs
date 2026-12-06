@@ -195,8 +195,8 @@ pub fn sliding_tabs(
         .items_center();
 
     track = match variant {
-        TabsVariant::Track => track.p(px(pad)).rounded_full().bg(p.surface_tertiary),
-        TabsVariant::Bare => track.gap(px(2.0)),
+        TabsVariant::Track => track.self_start().p(px(pad)).rounded_full().bg(p.surface_tertiary),
+        TabsVariant::Bare => track.self_start().gap(px(2.0)),
         TabsVariant::Underline => track.gap(px(4.0)).border_b_1().border_color(p.border),
     };
 
