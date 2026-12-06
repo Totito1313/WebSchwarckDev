@@ -579,6 +579,82 @@ pub struct TimelineEvent {
     pub trailing: String,
 }
 
+/// Fila individual interactiva de `Timeline` (hover + clic para abrir el registro enlazado).
+pub fn hero_timeline_row(
+    id: impl Into<ElementId>,
+    ev: &TimelineEvent,
+    is_last: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let fg = match ev.tone {
+        Tone::Default => p.muted,
+        _ => p.tone_fg(ev.tone),
+    };
+    let bg = match ev.tone {
+        Tone::Default => p.surface_secondary,
+        _ => p.tone_soft_bg(ev.tone),
+    };
+    let mut rail = div()
+        .w(px(28.0))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .w(px(26.0))
+                .h(px(26.0))
+                .rounded_full()
+                .bg(bg)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(ev.icon, 13.0, fg)),
+        );
+    if !is_last {
+        rail = rail.child(div().w(px(1.5)).flex_1().min_h(px(12.0)).my(px(2.0)).bg(p.separator));
+    }
+
+    let mut body = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .pb(px(if !is_last { 6.0 } else { 0.0 }))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.fg)
+                        .child(ev.title.clone()),
+                )
+                .child(div().text_xs().text_color(p.muted).child(ev.trailing.clone())),
+        );
+    if let Some(d) = &ev.description {
+        body = body.child(div().text_xs().text_color(p.muted).child(d.clone()));
+    }
+
+    div()
+        .id(id)
+        .px(px(6.0))
+        .py(px(4.0))
+        .rounded(px(12.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_secondary))
+        .flex()
+        .items_stretch()
+        .gap(px(10.0))
+        .child(rail)
+        .child(body)
+}
+
 pub fn hero_timeline(events: &[TimelineEvent], p: Palette) -> Div {
     let mut col = div().w_full().flex().flex_col();
     let last = events.len().saturating_sub(1);

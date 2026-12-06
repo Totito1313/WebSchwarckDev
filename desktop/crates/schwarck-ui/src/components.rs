@@ -525,6 +525,88 @@ pub fn progress_meter(
         )
 }
 
+/// Tarjeta `Stat` compacta de 4 columnas (`src/ui/kit/parts.jsx:Stat`) para fichas de Clientes/Documentos.
+pub fn stat_card(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    sub: impl Into<SharedString>,
+    tone: Option<Tone>,
+    p: Palette,
+) -> Div {
+    let val_c = tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
+    div()
+        .w_full()
+        .rounded(px(20.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.surface_shadow())
+        .p(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(div().text_xs().text_color(p.muted).child(label.into()))
+        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).text_color(val_c).child(value.into()))
+        .child(div().text_xs().text_color(p.muted).child(sub.into()))
+}
+
+/// Columna `Kanban` HeroUI Pro interactiva con meta de importe (`$X`) y soporte de Drag & Drop.
+pub fn kanban_column_pro(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    count: usize,
+    meta: Option<SharedString>,
+    tone: Tone,
+    cards: Vec<AnyElement>,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w(px(220.0))
+        .min_h(px(320.0))
+        .rounded(px(22.0))
+        .bg(p.surface_secondary)
+        .border_1()
+        .border_color(p.border)
+        .p(px(10.0))
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .px(px(6.0))
+                .py(px(3.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded_full()
+                                .bg(p.tone_solid(tone)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.fg)
+                                .child(title.into()),
+                        )
+                        .child(soft_chip(count.to_string(), Tone::Default, p)),
+                )
+                .children(meta.map(|m| div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(m))),
+        )
+        .children(cards)
+}
+
 /// Columna `Kanban` HeroUI Pro (`src/ui/pro/Kanban.jsx`).
 pub fn kanban_column(
     title: impl Into<SharedString>,

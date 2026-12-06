@@ -71,6 +71,12 @@ pub struct Lead {
     pub currency: String,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub interest: String,
+    #[serde(default)]
+    pub probability: Option<u8>,
+    #[serde(rename = "createdOn", default)]
+    pub created_on: String,
     #[serde(rename = "nextAt", default)]
     pub next_at: Option<String>,
     #[serde(rename = "nextNote", default)]
@@ -534,6 +540,30 @@ impl LocalDb {
             return Ok(None);
         };
         lead.stage = stage.to_string();
+        Ok(Some(self.save_lead(lead)?))
+    }
+
+    pub fn set_lead_followup(
+        &self,
+        lead_id: &str,
+        next_at: Option<String>,
+        next_note: Option<String>,
+    ) -> Result<Option<Lead>> {
+        let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        lead.next_at = next_at;
+        if let Some(n) = next_note {
+            lead.next_note = n;
+        }
+        Ok(Some(self.save_lead(lead)?))
+    }
+
+    pub fn set_lead_source(&self, lead_id: &str, source: &str) -> Result<Option<Lead>> {
+        let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        lead.source = source.to_string();
         Ok(Some(self.save_lead(lead)?))
     }
 
@@ -1207,6 +1237,9 @@ impl LocalDb {
             value: 1450.0,
             currency: "USD".into(),
             notes: "Interesada en rediseño web + CRM".into(),
+            interest: "Rediseño web + CRM".into(),
+            probability: Some(70),
+            created_on: today.clone(),
             next_at: Some(today.clone()),
             next_note: "Enviar propuesta revisada".into(),
             converted_customer_id: None,
@@ -1223,6 +1256,9 @@ impl LocalDb {
             value: 850.0,
             currency: "USD".into(),
             notes: "Menú QR + fotografía de producto".into(),
+            interest: "Menú QR + fotografía".into(),
+            probability: Some(40),
+            created_on: today.clone(),
             next_at: None,
             next_note: String::new(),
             converted_customer_id: None,
