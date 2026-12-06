@@ -331,7 +331,7 @@ pub fn surface_card(p: Palette) -> Div {
         .p(px(18.0))
 }
 
-/// `PageHeader` exacto de `src/ui/kit/parts.jsx`.
+/// `PageHeader` exacto de `src/ui/kit/parts.jsx` (`sw-eyebrow` 11px + `h1` 28px `font-semibold` + `text-sm`).
 pub fn page_header(
     eyebrow: impl Into<SharedString>,
     title: impl Into<SharedString>,
@@ -345,23 +345,24 @@ pub fn page_header(
         .flex_wrap()
         .items_end()
         .justify_between()
-        .gap(px(14.0))
+        .gap(px(16.0))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(4.0))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .child(eyebrow.into()),
                 )
                 .child(
                     div()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(28.0))
+                        .line_height(px(34.0))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg)
                         .child(title.into()),
                 )

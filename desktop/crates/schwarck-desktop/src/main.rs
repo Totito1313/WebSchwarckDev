@@ -523,7 +523,7 @@ impl SchwarckApp {
             }
             s
         });
-        let in_ventas_search = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar…"));
+        let in_ventas_search = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre, empresa, correo o teléfono"));
         let in_1 = cx.new(|cx| InputState::new(window, cx));
         cx.observe(&in_ventas_search, |_, _, cx| cx.notify()).detach();
         // Solo repintamos al teclear en `in_1` si está abierto CommandPalette (evita recargar widgets de fondo en otros modales).

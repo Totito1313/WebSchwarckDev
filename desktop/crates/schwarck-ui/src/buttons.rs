@@ -56,7 +56,7 @@ impl BtnSize {
     pub fn icon_px(self) -> f32 {
         match self {
             BtnSize::Xs => 13.0,
-            BtnSize::Sm => 15.0,
+            BtnSize::Sm => 14.0,
             BtnSize::Md => 16.0,
             BtnSize::Lg => 18.0,
         }
@@ -125,9 +125,10 @@ pub fn button(
         .justify_center()
         .gap(px(7.0));
 
+    // En HeroUI v3 (`button.css:5, 69`), `.button` y `.button--sm` comparten `text-sm font-medium` (14 px / 500).
     el = match size {
-        BtnSize::Xs | BtnSize::Sm => el.text_xs(),
-        BtnSize::Md => el.text_sm(),
+        BtnSize::Xs => el.text_xs(),
+        BtnSize::Sm | BtnSize::Md => el.text_sm(),
         BtnSize::Lg => el.text_base(),
     };
 
@@ -167,6 +168,17 @@ pub fn hero_button(
     p: Palette,
 ) -> Stateful<Div> {
     button(id, label, variant, BtnSize::Sm, None, None, false, false, p)
+}
+
+/// Botón primario/estándar `Md` (`h-9` 36 px, `px-4`, `text-sm font-medium`) para cabeceras `PageHeader`.
+pub fn hero_button_md(
+    id: impl Into<ElementId>,
+    ico: Option<IconName>,
+    label: impl Into<SharedString>,
+    variant: BtnVariant,
+    p: Palette,
+) -> Stateful<Div> {
+    button(id, label, variant, BtnSize::Md, ico, None, false, false, p)
 }
 
 /// Atajo con icono `@gravity-ui/icons` a la izquierda.

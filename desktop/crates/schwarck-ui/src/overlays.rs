@@ -140,8 +140,8 @@ pub fn dropdown_item(
         .flex_col()
         .child(
             div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
+                .text_sm()
+                .font_weight(FontWeight::NORMAL)
                 .text_color(fg)
                 .child(label.into()),
         );

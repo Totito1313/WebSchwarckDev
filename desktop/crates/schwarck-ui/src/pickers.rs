@@ -432,6 +432,49 @@ pub fn combobox_trigger(
     trigger
 }
 
+/// Opción de menú desplegable seleccionable HeroUI v3 (`DataGrid.jsx:156-226`:
+/// `<Dropdown.Item><Dropdown.ItemIndicator /><Label>…</Label></Dropdown.Item>`):
+/// indicador `Check` limpio a la izquierda (sin caja cuadrada), texto `text-sm` (`14 px`) y sufijo opcional (`↑`/`↓`).
+pub fn dropdown_check_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    trailing: Option<SharedString>,
+    checked: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w_full()
+        .px(px(10.0))
+        .py(px(7.0))
+        .rounded(px(12.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_tertiary))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(14.0))
+                .h(px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(checked.then(|| icon(IconName::Check, 13.0, p.fg))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_sm()
+                .font_weight(if checked { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+                .text_color(p.fg)
+                .child(label.into()),
+        )
+        .children(trailing.map(|t| div().text_xs().text_color(p.muted).child(t)))
+}
+
 /// Opción seleccionable dentro de `combobox_popover` con `hero_checkbox` + subtítulo/importe.
 pub fn combobox_item(
     id: impl Into<ElementId>,
@@ -510,7 +553,7 @@ pub fn combobox_popover(
     let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let panel = div()
         .w(px(width_px))
-        .rounded(px(18.0))
+        .rounded(px(22.0))
         .bg(p.overlay)
         .border_1()
         .border_color(border_c)
@@ -569,7 +612,7 @@ pub fn context_menu_popover(
     let border_c = p.fg.opacity(if p.dark { 0.16 } else { 0.11 });
     let mut panel = div()
         .w(px(width_px))
-        .rounded(px(18.0))
+        .rounded(px(22.0))
         .bg(p.overlay)
         .border_1()
         .border_color(border_c)

@@ -24,10 +24,10 @@ use schwarck_ui::{
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
     animate_live_dot, animate_widget_expand_contract, button, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
-    composed_chart_interactive, composed_chart_smooth, context_menu_popover, data_grid_row, data_grid_shell, donut_chart_interactive,
-    donut_chart_pro, dot_grid_backdrop, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row,
+    composed_chart_interactive, composed_chart_smooth, context_menu_popover, data_grid_filter_button, data_grid_row, data_grid_shell, donut_chart_interactive,
+    donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
-    hero_button_icon, hero_checkbox, hero_timeline_row, icon, icon_button, kanban_card,
+    hero_button_icon, hero_button_md, hero_checkbox, hero_timeline_row, icon, icon_button, kanban_card,
     kanban_column, kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar, progress_meter,
     search_field_pill, separator_h, sliding_tabs, soft_chip, status_chip, switch_field, tab_item,
@@ -4579,7 +4579,7 @@ pub fn render_leads(
             "Leads",
             subtitle,
             Some(
-                hero_button_icon("ld-new", IconName::Plus, "Nuevo lead", BtnVariant::Primary, p)
+                hero_button_md("ld-new", Some(IconName::Plus), "Nuevo lead", BtnVariant::Primary, p)
                     .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewLead, w, cx)))
                     .into_any_element(),
             ),
@@ -4617,7 +4617,7 @@ pub fn render_leads(
                 }))
                 .into_any_element()
         });
-        toolbar = toolbar.child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q, 290.0, p));
+        toolbar = toolbar.child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q, 256.0, p));
     }
 
     let body: AnyElement = match view_idx {
@@ -4794,41 +4794,16 @@ pub fn render_leads(
                 ("lost", "Perdido"),
             ];
             let mut st_wrap = div().relative().child(
-                div()
-                    .id("ld-btn-st")
-                    .h(px(36.0))
-                    .px(px(12.0))
-                    .rounded_full()
-                    .bg(if stages_picked > 0 { p.surface_tertiary } else { p.surface })
-                    .border_1()
-                    .border_color(if st_open || stages_picked > 0 { p.accent } else { p.border })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_tertiary))
+                data_grid_filter_button("ld-btn-st", IconName::Funnel, "Etapa", stages_picked > 0, stages_picked, p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-etapa", cx)))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon(IconName::Funnel, 13.0, if stages_picked > 0 { p.accent_soft_fg } else { p.muted }))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Etapa"))
-                    .children((stages_picked > 0).then(|| {
-                        div()
-                            .px(px(6.0))
-                            .py(px(1.0))
-                            .rounded_full()
-                            .bg(p.accent)
-                            .text_color(p.accent_fg)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .child(stages_picked.to_string())
-                    })),
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-etapa", cx))),
             );
             if st_open {
                 let items: Vec<AnyElement> = stage_opts
                     .into_iter()
                     .map(|(k, lbl)| {
                         let on = app.leads_filter_stages.contains(k);
-                        combobox_item(ElementId::Name(format!("ld-flt-st-{k}").into()), lbl, None, None, on, p)
+                        dropdown_check_item(ElementId::Name(format!("ld-flt-st-{k}").into()), lbl, None, on, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_lead_stage_filter(k, cx)))
                             .into_any_element()
                     })
@@ -4836,35 +4811,21 @@ pub fn render_leads(
                 st_wrap = st_wrap.child(
                     div()
                         .absolute()
-                        .top(px(40.0))
+                        .top(px(38.0))
                         .left(px(0.0))
-                        .child(combobox_popover(app.combobox_seq, "Filtrar por etapa", vec![], items, 224.0, p)),
+                        .child(combobox_popover(app.combobox_seq, "Etapa", vec![], items, 224.0, p)),
                 );
             }
 
             let source_opts = ["Instagram", "WhatsApp", "Web", "Referido", "Directo"];
             let mut src_wrap = div().relative().child(
-                div()
-                    .id("ld-btn-src")
-                    .h(px(36.0))
-                    .px(px(12.0))
-                    .rounded_full()
-                    .bg(if src_filter.is_some() { p.surface_tertiary } else { p.surface })
-                    .border_1()
-                    .border_color(if src_open || src_filter.is_some() { p.accent } else { p.border })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_tertiary))
+                data_grid_filter_button("ld-btn-src", IconName::Globe, src_filter.unwrap_or("Fuente"), src_filter.is_some(), 0, p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx)))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon(IconName::Globe, 13.0, if src_filter.is_some() { p.accent_soft_fg } else { p.muted }))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(src_filter.unwrap_or("Fuente").to_string())),
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx))),
             );
             if src_open {
                 let mut items: Vec<AnyElement> = vec![
-                    combobox_item("ld-flt-src-all", "Todas las fuentes", None, None, src_filter.is_none(), p)
+                    dropdown_check_item("ld-flt-src-all", "Todas las fuentes", None, src_filter.is_none(), p)
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.leads_filter_source = None;
                             this.active_combobox = None;
@@ -4876,7 +4837,7 @@ pub fn render_leads(
                 for s in source_opts {
                     let on = src_filter.is_some_and(|x| x.eq_ignore_ascii_case(s));
                     items.push(
-                        combobox_item(ElementId::Name(format!("ld-flt-src-{s}").into()), s, None, None, on, p)
+                        dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), s, None, on, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.leads_filter_source = Some(s.to_string());
                                 this.active_combobox = None;
@@ -4889,46 +4850,32 @@ pub fn render_leads(
                 src_wrap = src_wrap.child(
                     div()
                         .absolute()
-                        .top(px(40.0))
+                        .top(px(38.0))
                         .left(px(0.0))
-                        .child(combobox_popover(app.combobox_seq, "Fuente de captación", vec![], items, 224.0, p)),
+                        .child(combobox_popover(app.combobox_seq, "Fuente", vec![], items, 224.0, p)),
                 );
             }
 
-            let sort_opts: [(&'static str, SortDir, &'static str); 6] = [
-                ("name", SortDir::Asc, "Lead (A → Z)"),
-                ("name", SortDir::Desc, "Lead (Z → A)"),
-                ("value", SortDir::Desc, "Valor (mayor primero)"),
-                ("value", SortDir::Asc, "Valor (menor primero)"),
-                ("next", SortDir::Asc, "Seguimiento (próximo)"),
-                ("stage", SortDir::Asc, "Etapa del embudo"),
+            let sort_opts: [(&'static str, SortDir, &'static str, &'static str); 6] = [
+                ("name", SortDir::Asc, "Lead", "↑"),
+                ("name", SortDir::Desc, "Lead", "↓"),
+                ("value", SortDir::Asc, "Valor", "↑"),
+                ("value", SortDir::Desc, "Valor", "↓"),
+                ("next", SortDir::Asc, "Siguiente paso", "↑"),
+                ("stage", SortDir::Asc, "Etapa", "↑"),
             ];
             let mut ord_wrap = div().relative().child(
-                div()
-                    .id("ld-btn-ord")
-                    .h(px(36.0))
-                    .px(px(12.0))
-                    .rounded_full()
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(if ord_open { p.accent } else { p.border })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_tertiary))
+                data_grid_filter_button("ld-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-orden", cx)))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon(IconName::ArrowUpArrowDown, 13.0, p.muted))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Orden")),
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-orden", cx))),
             );
             if ord_open {
                 let items: Vec<AnyElement> = sort_opts
                     .into_iter()
                     .enumerate()
-                    .map(|(i, (col, d, lbl))| {
+                    .map(|(i, (col, d, lbl, arrow))| {
                         let on = app.grid_sort_col == col && app.grid_sort_dir == d;
-                        combobox_item(ElementId::Name(format!("ld-ord-{i}").into()), lbl, None, None, on, p)
+                        dropdown_check_item(ElementId::Name(format!("ld-ord-{i}").into()), lbl, Some(arrow.into()), on, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.set_sort_exact(col, d, cx)))
                             .into_any_element()
                     })
@@ -4936,9 +4883,9 @@ pub fn render_leads(
                 ord_wrap = ord_wrap.child(
                     div()
                         .absolute()
-                        .top(px(40.0))
+                        .top(px(38.0))
                         .left(px(0.0))
-                        .child(combobox_popover(app.combobox_seq, "Ordenar leads", vec![], items, 232.0, p)),
+                        .child(combobox_popover(app.combobox_seq, "Ordenar", vec![], items, 224.0, p)),
                 );
             }
 
@@ -4982,7 +4929,7 @@ pub fn render_leads(
 
             let headers = vec![
                 div()
-                    .w(px(32.0))
+                    .w(px(40.0))
                     .flex()
                     .justify_center()
                     .child(
@@ -5007,17 +4954,17 @@ pub fn render_leads(
                 grid_col_header("ld-s-nm", "Lead", None, false, (app.grid_sort_col == "name").then_some(dir), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("name", cx)))
                     .into_any_element(),
-                grid_col_header("ld-s-st", "Etapa", Some(124.0), false, (app.grid_sort_col == "stage").then_some(dir), p)
+                grid_col_header("ld-s-st", "Etapa", Some(128.0), false, (app.grid_sort_col == "stage").then_some(dir), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("stage", cx)))
                     .into_any_element(),
-                div().w(px(110.0)).px(px(6.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Fuente").into_any_element(),
-                grid_col_header("ld-s-val", "Valor", Some(115.0), true, (app.grid_sort_col == "value").then_some(dir), p)
+                div().w(px(116.0)).px(px(14.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Fuente").into_any_element(),
+                grid_col_header("ld-s-val", "Valor", Some(120.0), true, (app.grid_sort_col == "value").then_some(dir), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("value", cx)))
                     .into_any_element(),
-                grid_col_header("ld-s-nxt", "Siguiente paso", Some(190.0), false, (app.grid_sort_col == "next").then_some(dir), p)
+                grid_col_header("ld-s-nxt", "Siguiente paso", Some(196.0), false, (app.grid_sort_col == "next").then_some(dir), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("next", cx)))
                     .into_any_element(),
-                div().w(px(44.0)).into_any_element(),
+                div().w(px(48.0)).into_any_element(),
             ];
 
             let rows: Vec<AnyElement> = sorted
@@ -5044,7 +4991,8 @@ pub fn render_leads(
                                 Tone::Default
                             };
                             div()
-                                .w(px(190.0))
+                                .w(px(196.0))
+                                .px(px(14.0))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
@@ -5054,12 +5002,12 @@ pub fn render_leads(
                                 }))
                                 .into_any_element()
                         }
-                        None => div().w(px(190.0)).text_xs().text_color(p.muted).child("Sin fecha").into_any_element(),
+                        None => div().w(px(196.0)).px(px(14.0)).text_sm().text_color(p.muted).child("—").into_any_element(),
                     };
 
                     let mut menu_cell = div()
                         .relative()
-                        .w(px(44.0))
+                        .w(px(48.0))
                         .flex()
                         .justify_end()
                         .child(
@@ -5159,7 +5107,7 @@ pub fn render_leads(
                         is_sel,
                         vec![
                             div()
-                                .w(px(32.0))
+                                .w(px(40.0))
                                 .flex()
                                 .justify_center()
                                 .child(
@@ -5180,17 +5128,18 @@ pub fn render_leads(
                                 .id(ElementId::Name(format!("ld-rn-{}", l.id).into()))
                                 .flex_1()
                                 .min_w(px(0.0))
+                                .px(px(14.0))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_drawer(DrawerTarget::Lead(lid_open.clone()), cx)))
                                 .flex()
                                 .items_center()
-                                .gap(px(10.0))
+                                .gap(px(12.0))
                                 .child(person_avatar(&l.name, p))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(l.name.clone()))
+                                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
                                         .child(div().text_xs().text_color(p.muted).child(if !l.interest.is_empty() {
                                             l.interest.clone()
                                         } else if !l.company.is_empty() {
@@ -5200,16 +5149,16 @@ pub fn render_leads(
                                         })),
                                 )
                                 .into_any_element(),
-                            div().w(px(124.0)).child(status_chip(&l.stage, p)).into_any_element(),
-                            div().w(px(110.0)).px(px(6.0)).child(soft_chip(if l.source.is_empty() { "Directo" } else { l.source.as_str() }, Tone::Default, p)).into_any_element(),
+                            div().w(px(128.0)).px(px(14.0)).child(status_chip(&l.stage, p)).into_any_element(),
+                            div().w(px(116.0)).px(px(14.0)).text_sm().text_color(p.fg).child(if l.source.is_empty() { "Directo".into() } else { l.source.clone() }).into_any_element(),
                             div()
-                                .w(px(115.0))
-                                .px(px(10.0))
+                                .w(px(120.0))
+                                .px(px(14.0))
                                 .flex()
                                 .flex_col()
                                 .items_end()
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if l.value > 0.0 { format!("${:.0}", l.value) } else { "—".into() }))
-                                .children((l.value > 0.0).then(|| div().text_xs().text_color(p.muted).child(format!("{prob_pct}% prob."))))
+                                .child(div().text_sm().text_color(p.fg).child(if l.value > 0.0 { format!("${:.0}", l.value) } else { "—".into() }))
+                                .children((l.value > 0.0).then(|| div().text_xs().text_color(p.muted).child(format!("{prob_pct}%"))))
                                 .into_any_element(),
                             follow_el,
                             menu_cell.into_any_element(),
@@ -5622,7 +5571,7 @@ pub fn render_customers(
             "Clientes",
             "Sus datos se copian en cada documento nuevo.",
             Some(
-                hero_button_icon("cu-new", IconName::PersonPlus, "Nuevo cliente", BtnVariant::Primary, p)
+                hero_button_md("cu-new", Some(IconName::PersonPlus), "Nuevo cliente", BtnVariant::Primary, p)
                     .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCustomer, w, cx)))
                     .into_any_element(),
             ),
@@ -5663,44 +5612,17 @@ pub fn render_customers(
         ("projects", "Con proyectos"),
         ("none", "Sin facturas"),
     ];
-    let mut sit_wrap = div()
-        .relative()
-        .child(
-            div()
-                .id("cu-btn-sit")
-                .h(px(36.0))
-                .px(px(12.0))
-                .rounded_full()
-                .bg(if picked_n > 0 { p.surface_tertiary } else { p.surface })
-                .border_1()
-                .border_color(if sit_open || picked_n > 0 { p.accent } else { p.border })
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_tertiary))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-situacion", cx)))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon(IconName::Funnel, 13.0, if picked_n > 0 { p.accent_soft_fg } else { p.muted }))
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Situación"))
-                .children((picked_n > 0).then(|| {
-                    div()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded_full()
-                        .bg(p.accent)
-                        .text_color(p.accent_fg)
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .child(picked_n.to_string())
-                })),
-        );
+    let mut sit_wrap = div().relative().child(
+        data_grid_filter_button("cu-btn-sit", IconName::Funnel, "Situación", picked_n > 0, picked_n, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-situacion", cx))),
+    );
     if sit_open {
         let items: Vec<AnyElement> = sit_opts
             .into_iter()
             .map(|(k, lbl)| {
                 let on = app.customers_filters_picked.contains(k);
-                combobox_item(ElementId::Name(format!("cu-sit-{k}").into()), lbl, None, None, on, p)
+                dropdown_check_item(ElementId::Name(format!("cu-sit-{k}").into()), lbl, None, on, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_customer_filter_opt(k, cx)))
                     .into_any_element()
             })
@@ -5708,50 +5630,34 @@ pub fn render_customers(
         sit_wrap = sit_wrap.child(
             div()
                 .absolute()
-                .top(px(40.0))
+                .top(px(38.0))
                 .left(px(0.0))
-                .child(combobox_popover(app.combobox_seq, "Situación del cliente", vec![], items, 240.0, p)),
+                .child(combobox_popover(app.combobox_seq, "Situación", vec![], items, 230.0, p)),
         );
     }
 
-    let sort_opts: [(&'static str, SortDir, &'static str); 8] = [
-        ("name", SortDir::Asc, "Cliente (A → Z)"),
-        ("name", SortDir::Desc, "Cliente (Z → A)"),
-        ("billed", SortDir::Desc, "Facturado (mayor primero)"),
-        ("billed", SortDir::Asc, "Facturado (menor primero)"),
-        ("balance", SortDir::Desc, "Por cobrar (mayor primero)"),
-        ("balance", SortDir::Asc, "Por cobrar (menor primero)"),
-        ("projects", SortDir::Desc, "Proyectos (más primero)"),
-        ("projects", SortDir::Asc, "Proyectos (menos primero)"),
+    let sort_opts: [(&'static str, SortDir, &'static str, &'static str); 8] = [
+        ("name", SortDir::Asc, "Cliente", "↑"),
+        ("name", SortDir::Desc, "Cliente", "↓"),
+        ("billed", SortDir::Asc, "Facturado", "↑"),
+        ("billed", SortDir::Desc, "Facturado", "↓"),
+        ("balance", SortDir::Asc, "Por cobrar", "↑"),
+        ("balance", SortDir::Desc, "Por cobrar", "↓"),
+        ("projects", SortDir::Asc, "Proyectos", "↑"),
+        ("projects", SortDir::Desc, "Proyectos", "↓"),
     ];
-    let mut ord_wrap = div()
-        .relative()
-        .child(
-            div()
-                .id("cu-btn-ord")
-                .h(px(36.0))
-                .px(px(12.0))
-                .rounded_full()
-                .bg(p.surface)
-                .border_1()
-                .border_color(if ord_open { p.accent } else { p.border })
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_tertiary))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-orden", cx)))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon(IconName::ArrowUpArrowDown, 13.0, p.muted))
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Orden")),
-        );
+    let mut ord_wrap = div().relative().child(
+        data_grid_filter_button("cu-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-orden", cx))),
+    );
     if ord_open {
         let items: Vec<AnyElement> = sort_opts
             .into_iter()
             .enumerate()
-            .map(|(i, (col, d, lbl))| {
+            .map(|(i, (col, d, lbl, arrow))| {
                 let on = app.grid_sort_col == col && app.grid_sort_dir == d;
-                combobox_item(ElementId::Name(format!("cu-ord-{i}").into()), lbl, None, None, on, p)
+                dropdown_check_item(ElementId::Name(format!("cu-ord-{i}").into()), lbl, Some(arrow.into()), on, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.set_sort_exact(col, d, cx)))
                     .into_any_element()
             })
@@ -5759,48 +5665,32 @@ pub fn render_customers(
         ord_wrap = ord_wrap.child(
             div()
                 .absolute()
-                .top(px(40.0))
+                .top(px(38.0))
                 .left(px(0.0))
-                .child(combobox_popover(app.combobox_seq, "Ordenar lista", vec![], items, 240.0, p)),
+                .child(combobox_popover(app.combobox_seq, "Ordenar", vec![], items, 224.0, p)),
         );
     }
 
-    let mut col_wrap = div()
-        .relative()
-        .child(
-            div()
-                .id("cu-btn-col")
-                .h(px(36.0))
-                .px(px(12.0))
-                .rounded_full()
-                .bg(p.surface)
-                .border_1()
-                .border_color(if col_open { p.accent } else { p.border })
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_tertiary))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-columnas", cx)))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon(IconName::LayoutColumns, 13.0, p.muted))
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Columnas")),
-        );
+    let mut col_wrap = div().relative().child(
+        data_grid_filter_button("cu-btn-col", IconName::LayoutColumns, "Columnas", false, 0, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-columnas", cx))),
+    );
     if col_open {
         let items: Vec<AnyElement> = vec![
-            combobox_item("cu-col-em", "Correo electrónico", None, None, app.customers_show_email, p)
+            dropdown_check_item("cu-col-em", "Correo", None, app.customers_show_email, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.customers_show_email = !this.customers_show_email;
                     cx.notify();
                 }))
                 .into_any_element(),
-            combobox_item("cu-col-ph", "Teléfono", None, None, app.customers_show_phone, p)
+            dropdown_check_item("cu-col-ph", "Teléfono", None, app.customers_show_phone, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.customers_show_phone = !this.customers_show_phone;
                     cx.notify();
                 }))
                 .into_any_element(),
-            combobox_item("cu-col-pr", "Proyectos", None, None, app.customers_show_projects, p)
+            dropdown_check_item("cu-col-pr", "Proyectos", None, app.customers_show_projects, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.customers_show_projects = !this.customers_show_projects;
                     cx.notify();
@@ -5810,51 +5700,36 @@ pub fn render_customers(
         col_wrap = col_wrap.child(
             div()
                 .absolute()
-                .top(px(40.0))
+                .top(px(38.0))
                 .left(px(0.0))
-                .child(combobox_popover(app.combobox_seq, "Mostrar columnas", vec![], items, 220.0, p)),
+                .child(combobox_popover(app.combobox_seq, "Mostrar", vec![], items, 212.0, p)),
         );
     }
 
+    let _ = total_all;
+    // Barra `DataGrid.jsx:125-246` exacta: SearchField (256px, rounded-[14px], sin doble borde) + Situación + Orden + Columnas
     let toolbar = div()
         .w_full()
         .flex()
         .flex_wrap()
         .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_btn, 285.0, p))
-                .child(sit_wrap)
-                .child(ord_wrap)
-                .child(col_wrap)
-                .children((picked_n > 0 || !q.is_empty()).then(|| {
-                    hero_button("cu-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
-                        this.customers_filters_picked.clear();
-                        this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                        this.selected_ids.clear();
-                        cx.notify();
-                    }))
-                })),
-        )
-        .child(soft_chip(
-            if rows_filtered.len() == total_all {
-                format!("{total_all} clientes")
-            } else {
-                format!("{} de {total_all} clientes", rows_filtered.len())
-            },
-            Tone::Default,
-            p,
-        ));
+        .gap(px(8.0))
+        .child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_btn, 256.0, p))
+        .child(sit_wrap)
+        .child(ord_wrap)
+        .child(col_wrap)
+        .children((picked_n > 0 || !q.is_empty()).then(|| {
+            hero_button("cu-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
+                this.customers_filters_picked.clear();
+                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                this.selected_ids.clear();
+                cx.notify();
+            }))
+        }));
 
     let mut headers: Vec<AnyElement> = vec![
         div()
-            .w(px(32.0))
+            .w(px(40.0))
             .flex()
             .justify_center()
             .child(
@@ -5875,29 +5750,29 @@ pub fn render_customers(
             .into_any_element(),
     ];
     if app.customers_show_email {
-        headers.push(div().w(px(190.0)).px(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Correo").into_any_element());
+        headers.push(div().w(px(190.0)).px(px(14.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Correo").into_any_element());
     }
     if app.customers_show_phone {
-        headers.push(div().w(px(130.0)).px(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Teléfono").into_any_element());
+        headers.push(div().w(px(130.0)).px(px(14.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Teléfono").into_any_element());
     }
     headers.push(
-        grid_col_header("cu-s-bil", "Facturado", Some(115.0), true, (app.grid_sort_col == "billed").then_some(dir), p)
+        grid_col_header("cu-s-bil", "Facturado", Some(124.0), true, (app.grid_sort_col == "billed").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("billed", cx)))
             .into_any_element(),
     );
     headers.push(
-        grid_col_header("cu-s-bal", "Por cobrar", Some(115.0), true, (app.grid_sort_col == "balance").then_some(dir), p)
+        grid_col_header("cu-s-bal", "Por cobrar", Some(124.0), true, (app.grid_sort_col == "balance").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("balance", cx)))
             .into_any_element(),
     );
     if app.customers_show_projects {
         headers.push(
-            grid_col_header("cu-s-prj", "Proyectos", Some(90.0), true, (app.grid_sort_col == "projects").then_some(dir), p)
+            grid_col_header("cu-s-prj", "Proyectos", Some(104.0), true, (app.grid_sort_col == "projects").then_some(dir), p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("projects", cx)))
                 .into_any_element(),
         );
     }
-    headers.push(div().w(px(44.0)).into_any_element());
+    headers.push(div().w(px(48.0)).into_any_element());
 
     let rows: Vec<AnyElement> = rows_filtered
         .into_iter()
@@ -5921,7 +5796,7 @@ pub fn render_customers(
 
             let mut cells: Vec<AnyElement> = vec![
                 div()
-                    .w(px(32.0))
+                    .w(px(40.0))
                     .flex()
                     .justify_center()
                     .child(
@@ -5934,6 +5809,7 @@ pub fn render_customers(
                     .id(ElementId::Name(format!("cu-nm-{}", c.id).into()))
                     .flex_1()
                     .min_w(px(0.0))
+                    .px(px(14.0))
                     .cursor_pointer()
                     .on_click(cx.listener({
                         let cid = cid_open.clone();
@@ -5941,37 +5817,36 @@ pub fn render_customers(
                     }))
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(person_avatar(&c.name, p))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone()))
                             .child(div().text_xs().text_color(p.muted).child(sub_info)),
                     )
                     .into_any_element(),
             ];
             if app.customers_show_email {
-                cells.push(div().w(px(190.0)).px(px(8.0)).text_xs().text_color(p.muted).child(if c.email.is_empty() { "—".into() } else { c.email.clone() }).into_any_element());
+                cells.push(div().w(px(190.0)).px(px(14.0)).text_sm().text_color(p.muted).child(if c.email.is_empty() { "—".into() } else { c.email.clone() }).into_any_element());
             }
             if app.customers_show_phone {
-                cells.push(div().w(px(130.0)).px(px(8.0)).text_xs().text_color(p.muted).child(if c.phone.is_empty() { "—".into() } else { c.phone.clone() }).into_any_element());
+                cells.push(div().w(px(130.0)).px(px(14.0)).text_sm().text_color(p.muted).child(if c.phone.is_empty() { "—".into() } else { c.phone.clone() }).into_any_element());
             }
-            cells.push(div().w(px(115.0)).px(px(10.0)).text_right().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${billed:.2}")).into_any_element());
+            cells.push(div().w(px(124.0)).px(px(14.0)).text_right().text_sm().text_color(p.fg).child(format!("${billed:.2}")).into_any_element());
             cells.push(
                 div()
-                    .w(px(115.0))
-                    .px(px(10.0))
+                    .w(px(124.0))
+                    .px(px(14.0))
                     .text_right()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_sm()
                     .text_color(if overdue { p.danger } else if due_usd > 0.004 { p.fg } else { p.muted })
                     .child(if due_usd > 0.004 { format!("${due_usd:.2}") } else { "—".into() })
                     .into_any_element(),
             );
             if app.customers_show_projects {
-                cells.push(div().w(px(90.0)).px(px(10.0)).text_right().text_xs().text_color(p.muted).child(if prj_n > 0 { prj_n.to_string() } else { "—".into() }).into_any_element());
+                cells.push(div().w(px(104.0)).px(px(14.0)).text_right().text_sm().text_color(if prj_n > 0 { p.fg } else { p.muted }).child(if prj_n > 0 { prj_n.to_string() } else { "—".into() }).into_any_element());
             }
 
             let mut menu_cell = div()
@@ -6127,7 +6002,7 @@ pub fn render_catalog(
             "Catálogo",
             format!("{total_n} {} · lo que vendes, listo para las facturas", if total_n == 1 { "servicio" } else { "servicios" }),
             Some(
-                hero_button_icon("srv-new", IconName::Plus, "Nuevo servicio", BtnVariant::Primary, p)
+                hero_button_md("srv-new", Some(IconName::Plus), "Nuevo servicio", BtnVariant::Primary, p)
                     .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCatalogItem, w, cx)))
                     .into_any_element(),
             ),
@@ -6156,7 +6031,7 @@ pub fn render_catalog(
             }))
             .into_any_element()
     });
-    let search_bar = search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_cat, 320.0, p);
+    let search_bar = search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_cat, 280.0, p);
 
     let grid = div()
         .w_full()
@@ -6277,7 +6152,7 @@ pub fn render_documents(
             title,
             subtitle,
             Some(
-                hero_button_icon("doc-new", IconName::Plus, create_label, BtnVariant::Primary, p)
+                hero_button_md("doc-new", Some(IconName::Plus), create_label, BtnVariant::Primary, p)
                     .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(ModalKind::NewDoc(doc_type), w, cx)))
                     .into_any_element(),
             ),
@@ -6589,7 +6464,7 @@ pub fn render_documents(
         .justify_between()
         .gap(px(12.0))
         .child(filter_tabs)
-        .child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_doc, 285.0, p));
+        .child(search_field_pill(Input::new(&app.in_ventas_search).appearance(false).into_any_element(), clear_q_doc, 256.0, p));
 
     let mut docs: Vec<DocRecord> = all_of_type
         .into_iter()
@@ -6623,7 +6498,7 @@ pub fn render_documents(
 
     let headers = vec![
         div()
-            .w(px(32.0))
+            .w(px(40.0))
             .flex()
             .justify_center()
             .child(
@@ -6645,23 +6520,23 @@ pub fn render_documents(
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
             )
             .into_any_element(),
-        grid_col_header("dc-s-num", "Número", Some(125.0), false, (app.grid_sort_col == "number").then_some(dir), p)
+        grid_col_header("dc-s-num", "Número", Some(132.0), false, (app.grid_sort_col == "number").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("number", cx)))
             .into_any_element(),
-        div().flex_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Cliente").into_any_element(),
-        grid_col_header("dc-s-dt", "Fecha", Some(100.0), false, (app.grid_sort_col == "date").then_some(dir), p)
+        div().flex_1().px(px(14.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Cliente").into_any_element(),
+        grid_col_header("dc-s-dt", "Fecha", Some(108.0), false, (app.grid_sort_col == "date").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("date", cx)))
             .into_any_element(),
-        grid_col_header("dc-s-due", if is_invoice { "Vence" } else { "Válida hasta" }, Some(100.0), false, (app.grid_sort_col == "due").then_some(dir), p)
+        grid_col_header("dc-s-due", if is_invoice { "Vence" } else { "Válida hasta" }, Some(108.0), false, (app.grid_sort_col == "due").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("due", cx)))
             .into_any_element(),
-        grid_col_header("dc-s-tot", "Total", Some(115.0), true, (app.grid_sort_col == "total").then_some(dir), p)
+        grid_col_header("dc-s-tot", "Total", Some(122.0), true, (app.grid_sort_col == "total").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("total", cx)))
             .into_any_element(),
-        grid_col_header("dc-s-st", "Estado", Some(110.0), false, (app.grid_sort_col == "status").then_some(dir), p)
+        grid_col_header("dc-s-st", "Estado", Some(118.0), false, (app.grid_sort_col == "status").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("status", cx)))
             .into_any_element(),
-        div().w(px(156.0)).text_right().pr(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Acciones").into_any_element(),
+        div().w(px(156.0)).into_any_element(),
     ];
 
     let rows: Vec<AnyElement> = docs
@@ -6809,7 +6684,7 @@ pub fn render_documents(
                 is_sel,
                 vec![
                     div()
-                        .w(px(32.0))
+                        .w(px(40.0))
                         .flex()
                         .justify_center()
                         .child(
@@ -6820,14 +6695,15 @@ pub fn render_documents(
                         .into_any_element(),
                     div()
                         .id(ElementId::Name(format!("dc-num-{}", d.id).into()))
-                        .w(px(125.0))
+                        .w(px(132.0))
+                        .px(px(14.0))
                         .cursor_pointer()
                         .on_click(cx.listener({
                             let did = did_ed.clone();
                             move |this, _ev, _w, cx| this.open_doc_editor(&did, cx)
                         }))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if d.number.is_empty() { p.muted } else { p.fg })
                         .child(doc_num_lbl)
                         .into_any_element(),
@@ -6835,27 +6711,29 @@ pub fn render_documents(
                         .id(ElementId::Name(format!("dc-open-{}", d.id).into()))
                         .flex_1()
                         .min_w(px(0.0))
+                        .px(px(14.0))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc_editor(&did_ed, cx)))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
                         .child(person_avatar(cust_name, p))
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(cust_name.to_string()))
+                        .child(div().text_sm().text_color(p.fg).child(cust_name.to_string()))
                         .into_any_element(),
-                    div().w(px(100.0)).text_xs().text_color(p.muted).child(d.issue_date.clone()).into_any_element(),
-                    div().w(px(100.0)).text_xs().text_color(p.muted).child(due_txt).into_any_element(),
+                    div().w(px(108.0)).px(px(14.0)).text_sm().text_color(p.muted).child(d.issue_date.clone()).into_any_element(),
+                    div().w(px(108.0)).px(px(14.0)).text_sm().text_color(p.muted).child(due_txt).into_any_element(),
                     div()
-                        .w(px(115.0))
+                        .w(px(122.0))
+                        .px(px(14.0))
                         .flex()
                         .flex_col()
                         .items_end()
-                        .child(div().text_xs().font_weight(FontWeight::BOLD).child(format!("${tot:.2}")))
+                        .child(div().text_sm().text_color(p.fg).child(format!("${tot:.2}")))
                         .children((is_invoice && paid > 0.004 && due > 0.004).then(|| {
                             div().text_xs().text_color(p.muted).child(format!("faltan ${due:.2}"))
                         }))
                         .into_any_element(),
-                    div().w(px(110.0)).child(status_chip(&st, p)).into_any_element(),
+                    div().w(px(118.0)).px(px(14.0)).child(status_chip(&st, p)).into_any_element(),
                     actions_cell.into_any_element(),
                 ],
                 p,
