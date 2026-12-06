@@ -16,7 +16,8 @@ use schwarck_ui::{
     button_group, calendar_day_cell, calendar_shell, close_button, color_swatch,
     composed_chart_interactive, data_grid_row, data_grid_shell, date_picker_trigger, days_in_month,
     donut_chart_interactive, dropdown_item, dropdown_section_header, empty_state, fold_parts,
-    grid_col_header, group_segment_button, hero_alert, hero_button, hero_button_ex,
+    grid_col_header, group_segment_button, group_segment_left, group_segment_right, hero_alert,
+    hero_button, hero_button_ex,
     hero_button_icon, hero_card, hero_checkbox, hero_chip, hero_loader, hero_radio, hero_slider,
     hero_stepper_horizontal, hero_switch, hero_tag, hero_timeline, icon, icon_button, kanban_card,
     kanban_column, kbd, kpi_group_widget, listbox_item, number_stepper, page_header,
@@ -121,10 +122,10 @@ fn render_tab_buttons(
         .flex_col()
         .items_start()
         .child(split_button_shell(
-            group_segment_button("cat-split-main", Some(IconName::PaperPlane), Some("Enviar al cliente".into()), BtnVariant::Primary, BtnSize::Md, p)
+            group_segment_left("cat-split-main", Some(IconName::PaperPlane), Some("Enviar al cliente".into()), BtnVariant::Primary, BtnSize::Md, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Acción principal: Enviar al cliente", Tone::Accent, cx)))
                 .into_any_element(),
-            group_segment_button("cat-split-drop", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, p)
+            group_segment_right("cat-split-drop", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.catalog_dropdown_open = !this.catalog_dropdown_open;
                     cx.notify();
@@ -352,11 +353,11 @@ fn render_tab_buttons(
                 .child(date_demo)
                 .child(button_group(
                     vec![
-                        group_segment_button("bg-d", None, Some("Día".into()), BtnVariant::Tertiary, BtnSize::Md, p).into_any_element(),
+                        group_segment_left("bg-d", None, Some("Día".into()), BtnVariant::Tertiary, BtnSize::Md, p).into_any_element(),
                         schwarck_ui::button_group_separator(false, p).into_any_element(),
                         group_segment_button("bg-s", None, Some("Semana".into()), BtnVariant::Tertiary, BtnSize::Md, p).into_any_element(),
                         schwarck_ui::button_group_separator(false, p).into_any_element(),
-                        group_segment_button("bg-m", None, Some("Mes".into()), BtnVariant::Tertiary, BtnSize::Md, p).into_any_element(),
+                        group_segment_right("bg-m", None, Some("Mes".into()), BtnVariant::Tertiary, BtnSize::Md, p).into_any_element(),
                     ],
                     BtnVariant::Tertiary,
                     p,

@@ -13,8 +13,9 @@ use gpui::{
 use schwarck_core::models::DocRecord;
 use schwarck_ui::{
     BtnSize, BtnVariant, IconName, Palette, TabsVariant, Tone, button, close_button,
-    dropdown_item, group_segment_button, hero_button, hero_button_icon, icon, popover_surface,
-    separator_h, sliding_tabs, soft_chip, split_button_shell, status_chip, tab_item, widget,
+    dropdown_item, group_segment_left, group_segment_right, hero_button, hero_button_icon, icon,
+    popover_surface, separator_h, sliding_tabs, soft_chip, split_button_shell, status_chip,
+    tab_item, widget,
 };
 
 pub fn render_doc_editor(
@@ -72,7 +73,7 @@ pub fn render_doc_editor(
         .flex_col()
         .items_end()
         .child(split_button_shell(
-            group_segment_button(
+            group_segment_left(
                 "ed-more-pdf",
                 Some(IconName::Printer),
                 Some("PDF".into()),
@@ -85,7 +86,7 @@ pub fn render_doc_editor(
                 move |this, _ev, _w, cx| this.export_and_open_pdf(&did, cx)
             }))
             .into_any_element(),
-            group_segment_button(
+            group_segment_right(
                 "ed-more-chev",
                 Some(IconName::ChevronDown),
                 None,

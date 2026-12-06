@@ -238,18 +238,28 @@ pub fn composed_chart(
     composed_chart_interactive(labels, series, height_px, as_table, None, vec![], p)
 }
 
-/// Gráfico compuesto HeroUI Pro interactivo (`charts.jsx`):
-/// - `active_idx`: columna resaltada con banda `surface-secondary`, línea vertical y globo flotante `bg-overlay`.
-/// - `x_buttons`: botones de eje X interactivos opcionales (si está vacío, muestra etiquetas estáticas).
-pub fn composed_chart_interactive(
+/// Versión interactiva con soporte de hover real por columna y globo flotante posicionado sobre
+/// el lienzo (`charts.jsx:280-311`), más prefijo/sufijo de formato (`"$"`, `" h"`).
+#[allow(clippy::too_many_arguments)]
+pub fn composed_chart_hoverable(
     labels: Vec<String>,
     series: Vec<ChartSeries>,
     height_px: f32,
     as_table: bool,
     active_idx: Option<usize>,
+    hover_columns: Vec<AnyElement>,
     x_buttons: Vec<AnyElement>,
+    value_prefix: &'static str,
+    value_suffix: &'static str,
     p: Palette,
 ) -> Div {
+    let fmt_val = |v: f64| -> String {
+        if value_suffix == " h" {
+            format!("{value_prefix}{v:.1}{value_suffix}")
+        } else {
+            format!("{value_prefix}{v:.0}{value_suffix}")
+        }
+    };
     let mut all_vals = Vec::new();
     for s in &series {
         all_vals.extend_from_slice(&s.values);
@@ -325,7 +335,7 @@ pub fn composed_chart_interactive(
                             .text_right()
                             .text_xs()
                             .text_color(p.fg)
-                            .child(format!("${:.0}", v))
+                            .child(fmt_val(v))
                     })),
             );
         }
@@ -419,7 +429,7 @@ pub fn composed_chart_interactive(
                 ));
             }
 
-            // 2. Series `Area`
+            // 2. Series `Area` (sin sobreimpulso artificial)
             for s in series_paint.iter().filter(|s| s.kind == SeriesKind::Area) {
                 let coords: Vec<(f32, f32)> = (0..n)
                     .map(|i| (cx_of(i), y_of(s.values.get(i).copied().unwrap_or(0.0))))
@@ -427,14 +437,16 @@ pub fn composed_chart_interactive(
                 if coords.len() >= 2 {
                     let mut area = PathBuilder::fill();
                     area.move_to(point(px(coords[0].0), px(coords[0].1)));
-                    add_smooth_curve(&mut area, &coords);
+                    for &(px_x, px_y) in &coords[1..] {
+                        area.line_to(point(px(px_x), px(px_y)));
+                    }
                     area.line_to(point(px(coords[n - 1].0), px(y_zero)));
                     area.line_to(point(px(coords[0].0), px(y_zero)));
                     area.close();
                     if let Ok(path) = area.build() {
                         let grad = linear_gradient(
                             180.0,
-                            linear_color_stop(s.color.opacity(0.20), 0.0),
+                            linear_color_stop(s.color.opacity(0.18), 0.0),
                             linear_color_stop(s.color.opacity(0.02), 1.0),
                         );
                         window.paint_path(path, grad);
@@ -451,7 +463,7 @@ pub fn composed_chart_interactive(
                 let gap = 2.5_f32;
                 let bar_w = ((slot * 0.58 - gap * (bars.len().saturating_sub(1) as f32))
                     / bars.len() as f32)
-                    .clamp(4.0, 16.0);
+                    .clamp(4.0, 18.0);
                 let group_w = bars.len() as f32 * bar_w + bars.len().saturating_sub(1) as f32 * gap;
                 for i in 0..n {
                     let gx = cx_of(i) - group_w * 0.5;
@@ -481,7 +493,7 @@ pub fn composed_chart_interactive(
                                 bottom_right: px(r),
                             }
                         };
-                        let col = if dim { s.color.opacity(0.55) } else { s.color };
+                        let col = if dim { s.color.opacity(0.50) } else { s.color };
                         window.paint_quad(quad(
                             Bounds::new(point(px(bx), px(top)), size(px(bar_w), px(bh))),
                             corners,
@@ -494,7 +506,7 @@ pub fn composed_chart_interactive(
                 }
             }
 
-            // 4. Líneas `Line` y `Area` + puntos resaltados
+            // 4. Líneas `Line` y `Area` (polilínea exacta como `charts.jsx:125`, cero sobreimpulso)
             for s in series_paint
                 .iter()
                 .filter(|s| matches!(s.kind, SeriesKind::Line | SeriesKind::Area))
@@ -503,9 +515,11 @@ pub fn composed_chart_interactive(
                     .map(|i| (cx_of(i), y_of(s.values.get(i).copied().unwrap_or(0.0))))
                     .collect();
                 if coords.len() >= 2 {
-                    let mut stroke = PathBuilder::stroke(px(2.2));
+                    let mut stroke = PathBuilder::stroke(px(2.0));
                     stroke.move_to(point(px(coords[0].0), px(coords[0].1)));
-                    add_smooth_curve(&mut stroke, &coords);
+                    for &(px_x, px_y) in &coords[1..] {
+                        stroke.line_to(point(px(px_x), px(px_y)));
+                    }
                     if let Ok(path) = stroke.build() {
                         window.paint_path(path, s.color);
                     }
@@ -513,7 +527,7 @@ pub fn composed_chart_interactive(
                     let show_all = coords.len() <= 8;
                     for (idx, &(px_x, px_y)) in coords.iter().enumerate() {
                         if show_all || idx == focus_i {
-                            let r = if idx == focus_i { 5.0 } else { 3.0 };
+                            let r = if idx == focus_i { 4.8 } else { 3.0 };
                             window.paint_quad(quad(
                                 Bounds::new(
                                     point(px(px_x - r), px(px_y - r)),
@@ -531,43 +545,73 @@ pub fn composed_chart_interactive(
             }
         },
     )
-    .flex_1()
-    .h(px(height_px));
+    .size_full();
 
-    // Globo flotante `bg-overlay` cuando hay un punto inspeccionado (`charts.jsx:295`)
+    // Globo flotante `bg-overlay` posicionado en el lado opuesto al cursor (`charts.jsx:295-311`)
     let tooltip_el = active_idx.and_then(|ai| {
         let lbl = labels.get(ai)?;
-        Some(
-            div()
-                .rounded(px(16.0))
-                .bg(p.overlay)
-                .border_1()
-                .border_color(p.border)
-                .shadow(p.overlay_shadow())
-                .px(px(12.0))
-                .py(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(14.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child(lbl.clone()),
-                )
-                .children(series.iter().map(|s| {
-                    let v = s.values.get(ai).copied().unwrap_or(0.0);
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(legend_swatch(s.kind, s.color))
-                        .child(div().text_xs().text_color(p.muted).child(s.name.clone()))
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("${v:.0}")))
-                })),
-        )
+        let on_left = ai >= n / 2;
+        let card = div()
+            .min_w(px(164.0))
+            .rounded(px(16.0))
+            .bg(p.overlay)
+            .border_1()
+            .border_color(p.border)
+            .shadow(p.overlay_shadow())
+            .px(px(12.0))
+            .py(px(9.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.fg)
+                    .child(lbl.clone()),
+            )
+            .children(series.iter().map(|s| {
+                let v = s.values.get(ai).copied().unwrap_or(0.0);
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(legend_swatch(s.kind, s.color))
+                            .child(div().text_xs().text_color(p.muted).child(s.name.clone())),
+                    )
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(fmt_val(v)))
+            }));
+
+        let mut wrap = div().absolute().top(px(6.0));
+        wrap = if on_left { wrap.left(px(12.0)) } else { wrap.right(px(12.0)) };
+        Some(wrap.child(card))
     });
+
+    let mut plot_stage = div()
+        .relative()
+        .flex_1()
+        .h(px(height_px))
+        .child(plot);
+
+    if !hover_columns.is_empty() {
+        plot_stage = plot_stage.child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_stretch()
+                .children(hover_columns),
+        );
+    }
+    if let Some(tt) = tooltip_el {
+        plot_stage = plot_stage.child(tt);
+    }
 
     let x_row = if !x_buttons.is_empty() {
         div()
@@ -594,26 +638,38 @@ pub fn composed_chart_interactive(
             }))
     };
 
-    let mut header_row = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .child(legend);
-    if let Some(tt) = tooltip_el {
-        header_row = header_row.child(tt);
-    }
-
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .child(header_row)
-        .child(div().w_full().flex().items_stretch().child(y_col).child(plot))
+        .gap(px(8.0))
+        .child(legend)
+        .child(div().w_full().flex().items_stretch().child(y_col).child(plot_stage))
         .child(x_row)
+}
+
+/// Gráfico compuesto HeroUI Pro interactivo (`charts.jsx`), retrocompatible.
+pub fn composed_chart_interactive(
+    labels: Vec<String>,
+    series: Vec<ChartSeries>,
+    height_px: f32,
+    as_table: bool,
+    active_idx: Option<usize>,
+    x_buttons: Vec<AnyElement>,
+    p: Palette,
+) -> Div {
+    composed_chart_hoverable(
+        labels,
+        series,
+        height_px,
+        as_table,
+        active_idx,
+        vec![],
+        x_buttons,
+        "$",
+        "",
+        p,
+    )
 }
 
 /* ── DonutChart / PieChart vectorial (`src/ui/pro/charts.jsx:DonutChart`) ── */
@@ -691,12 +747,20 @@ pub fn donut_chart(
     donut_chart_interactive(parts, total_label, total_formatted, size_px, None, vec![], p)
 }
 
-/// Gráfico circular / anillo vectorial con foco interactivo por tramo (`charts.jsx:DonutChart`).
-pub fn donut_chart_interactive(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DonutLayout {
+    Side,
+    Stack,
+}
+
+/// Gráfico circular / anillo vectorial con disposición `Side` o `Stack` (`charts.jsx:363`).
+#[allow(clippy::too_many_arguments)]
+pub fn donut_chart_pro(
     parts: &[DonutPart],
     total_label: impl Into<SharedString>,
     total_formatted: impl Into<SharedString>,
     size_px: f32,
+    layout: DonutLayout,
     active_slice: Option<usize>,
     custom_legend_rows: Vec<AnyElement>,
     p: Palette,
@@ -775,16 +839,18 @@ pub fn donut_chart_interactive(
 
     let legend = if !custom_legend_rows.is_empty() {
         div()
+            .w_full()
             .flex_1()
-            .min_w(px(160.0))
+            .min_w(px(140.0))
             .flex()
             .flex_col()
             .gap(px(4.0))
             .children(custom_legend_rows)
     } else {
         div()
+            .w_full()
             .flex_1()
-            .min_w(px(160.0))
+            .min_w(px(140.0))
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -806,14 +872,45 @@ pub fn donut_chart_interactive(
             }))
     };
 
-    div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(20.0))
-        .child(ring_box)
-        .child(legend)
+    match layout {
+        DonutLayout::Stack => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(14.0))
+            .child(ring_box)
+            .child(legend),
+        DonutLayout::Side => div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(18.0))
+            .child(ring_box)
+            .child(legend),
+    }
+}
+
+/// Gráfico circular / anillo vectorial con foco interactivo por tramo (`charts.jsx:DonutChart`).
+pub fn donut_chart_interactive(
+    parts: &[DonutPart],
+    total_label: impl Into<SharedString>,
+    total_formatted: impl Into<SharedString>,
+    size_px: f32,
+    active_slice: Option<usize>,
+    custom_legend_rows: Vec<AnyElement>,
+    p: Palette,
+) -> Div {
+    donut_chart_pro(
+        parts,
+        total_label,
+        total_formatted,
+        size_px,
+        DonutLayout::Side,
+        active_slice,
+        custom_legend_rows,
+        p,
+    )
 }
 
 /* ── ProgressCircle vectorial (HeroUI v3) ────────────────────────────────── */

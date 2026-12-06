@@ -38,7 +38,8 @@ use schwarck_ui::{
     alert_dialog_shell, animate_live_dot, animate_modal_enter, animate_screen_fade_in,
     animate_screen_fade_out, badge_anchor, button_group, button_group_separator, close_button,
     drawer_right_shell, dropdown_item, dropdown_section_header, floating_action_bar,
-    group_segment_button, hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_pill,
+    group_segment_left, group_segment_right, hero_button, hero_button_icon,
+    hero_stepper_horizontal, icon, icon_pill,
     kbd, person_avatar, popover_surface, separator_h, sliding_tabs, soft_chip, spinner_icon,
     split_button_shell, status_chip, tab_item, toast_banner, toggle_button_group,
     toggle_group_item,
@@ -286,12 +287,14 @@ pub struct SchwarckApp {
     pub active_section: Section,
     pub prev_section: Option<Section>,
     pub show_ui_catalog: bool,
-    // Fase P2: tablero personalizable Inicio + DocEditor
+    // Fase P2: tablero personalizable Inicio (15 widgets + drag-and-drop + accesos + notas) + DocEditor
     pub home_period: &'static str,
     pub home_layout: Vec<HomeWidgetSlot>,
+    pub home_shortcuts: Vec<String>,
     pub home_editing: bool,
     pub home_chart_table: bool,
     pub home_chart_focus: Option<usize>,
+    pub home_week_focus: Option<usize>,
     pub home_donut_focus: Option<usize>,
     pub gastos_chart_focus: Option<usize>,
     pub gastos_donut_focus: Option<usize>,
@@ -346,6 +349,7 @@ pub struct SchwarckApp {
     pub catalog_grid_selected: BTreeSet<String>,
     pub catalog_accordion: Option<usize>,
     pub catalog_page: usize,
+    pub in_home_notes: Entity<InputState>,
     in_1: Entity<InputState>,
     in_2: Entity<InputState>,
     in_3: Entity<InputState>,
@@ -379,6 +383,8 @@ impl SchwarckApp {
         );
 
         let home_layout = db.load_home_layout();
+        let home_shortcuts = db.load_home_shortcuts();
+        let saved_notes = db.load_home_notes();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
@@ -390,6 +396,14 @@ impl SchwarckApp {
         let bcv_rate = db.load_bcv_rate().unwrap_or(52.40);
         let session_email = db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
 
+        let in_home_notes = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder("Lo que no quieres olvidar: ideas, llamadas pendientes, recordatorios...");
+            if !saved_notes.is_empty() {
+                s.set_value(saved_notes, window, cx);
+            }
+            s
+        });
         let in_1 = cx.new(|cx| InputState::new(window, cx));
         let in_2 = cx.new(|cx| InputState::new(window, cx));
         let in_3 = cx.new(|cx| InputState::new(window, cx));
@@ -414,9 +428,11 @@ impl SchwarckApp {
             show_ui_catalog: false,
             home_period: "year",
             home_layout,
+            home_shortcuts,
             home_editing: false,
             home_chart_table: false,
             home_chart_focus: None,
+            home_week_focus: None,
             home_donut_focus: None,
             gastos_chart_focus: None,
             gastos_donut_focus: None,
@@ -467,6 +483,7 @@ impl SchwarckApp {
             catalog_grid_selected: BTreeSet::new(),
             catalog_accordion: Some(0),
             catalog_page: 2,
+            in_home_notes,
             in_1,
             in_2,
             in_3,
@@ -601,12 +618,82 @@ impl SchwarckApp {
     /* ── Fase P2: Inicio Personalizable & DocEditor ──────────────────────── */
 
     pub fn move_home_widget(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from < self.home_layout.len() && to < self.home_layout.len() {
+        if from < self.home_layout.len() && to < self.home_layout.len() && from != to {
             let w = self.home_layout.remove(from);
             self.home_layout.insert(to, w);
             let _ = self.db.save_home_layout(&self.home_layout);
             cx.notify();
         }
+    }
+
+    pub fn reorder_home_widget_by_id(&mut self, dragged_id: &str, target_id: &str, cx: &mut Context<Self>) {
+        if dragged_id == target_id {
+            return;
+        }
+        let from = self.home_layout.iter().position(|w| w.id == dragged_id);
+        let to = self.home_layout.iter().position(|w| w.id == target_id);
+        if let (Some(f), Some(t)) = (from, to) {
+            let w = self.home_layout.remove(f);
+            self.home_layout.insert(t, w);
+            let _ = self.db.save_home_layout(&self.home_layout);
+            cx.notify();
+        }
+    }
+
+    pub fn move_home_widget_to_end(&mut self, dragged_id: &str, cx: &mut Context<Self>) {
+        if let Some(f) = self.home_layout.iter().position(|w| w.id == dragged_id) {
+            let w = self.home_layout.remove(f);
+            self.home_layout.push(w);
+            let _ = self.db.save_home_layout(&self.home_layout);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_home_shortcut(&mut self, shortcut_id: &str, cx: &mut Context<Self>) {
+        if let Some(pos) = self.home_shortcuts.iter().position(|s| s == shortcut_id) {
+            if self.home_shortcuts.len() > 1 {
+                self.home_shortcuts.remove(pos);
+            } else {
+                self.push_toast("Mantén al menos un acceso directo", Tone::Warning, cx);
+                return;
+            }
+        } else {
+            self.home_shortcuts.push(shortcut_id.to_string());
+        }
+        let _ = self.db.save_home_shortcuts(&self.home_shortcuts);
+        cx.notify();
+    }
+
+    pub fn run_home_shortcut(&mut self, shortcut_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match shortcut_id {
+            "factura" => self.open_modal(ModalKind::NewDoc("invoice"), window, cx),
+            "cotizacion" => self.open_modal(ModalKind::NewDoc("quote"), window, cx),
+            "propuesta" => self.open_modal(ModalKind::NewDoc("proposal"), window, cx),
+            "lead" => self.open_modal(ModalKind::NewLead, window, cx),
+            "cliente" => self.open_modal(ModalKind::NewCustomer, window, cx),
+            "servicio" => self.open_modal(ModalKind::NewCatalogItem, window, cx),
+            "proyecto" => self.open_modal(ModalKind::NewProject, window, cx),
+            "tarea" => self.open_modal(ModalKind::NewTask, window, cx),
+            "horas" => self.go_section(Section::Horas, cx),
+            "pagina" => self.open_modal(ModalKind::NewPage, window, cx),
+            "gasto" => self.open_modal(ModalKind::NewExpense, window, cx),
+            "publicacion" => self.open_modal(ModalKind::NewCampaign, window, cx),
+            "go:cobros" => self.go_section(Section::Cobros, cx),
+            "go:facturas" => self.go_section(Section::Facturas, cx),
+            "go:tareas" => self.go_section(Section::Tareas, cx),
+            "go:horas" => self.go_section(Section::Horas, cx),
+            "go:leads" => self.go_section(Section::Leads, cx),
+            "go:marketing" => self.go_section(Section::Marketing, cx),
+            "go:paginas" => self.go_section(Section::Paginas, cx),
+            "go:portal" => self.go_section(Section::Portal, cx),
+            _ => {}
+        }
+    }
+
+    pub fn save_home_notes_now(&mut self, cx: &mut Context<Self>) {
+        let text = self.in_home_notes.read(cx).value().to_string();
+        let _ = self.db.save_home_notes(&text);
+        self.push_toast("Notas guardadas en SQLite", Tone::Success, cx);
     }
 
     pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
@@ -1574,7 +1661,7 @@ impl SchwarckApp {
 
         if kind == ModalKind::WidgetGallery {
             let card = div()
-                .w(px(720.0))
+                .w(px(760.0))
                 .rounded(px(28.0))
                 .bg(p.overlay)
                 .border_1()
@@ -1584,6 +1671,7 @@ impl SchwarckApp {
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
@@ -1594,67 +1682,97 @@ impl SchwarckApp {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
-                                .child(div().text_lg().font_weight(FontWeight::BOLD).child("Añadir un widget a Inicio"))
-                                .child(div().text_xs().text_color(p.muted).child("Elige qué quieres ver. Luego lo cambias de tamaño (S/M/L/XL) o de orden.")),
+                                .child(div().text_lg().font_weight(FontWeight::BOLD).child("Añadir un widget"))
+                                .child(div().text_xs().text_color(p.muted).child("Elige qué quieres ver en Inicio (15 widgets disponibles). Luego lo cambias de tamaño o lo arrastras.")),
                         )
                         .child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(10.0))
-                        .children(views::HOME_WIDGETS_CATALOG.iter().map(|w| {
-                            let used = self.home_layout.iter().any(|s| s.id == w.id);
-                            let wid = w.id;
-                            let def_sz = w.default_size;
+                        .id("wg-gallery-scroll")
+                        .max_h(px(520.0))
+                        .overflow_y_scroll()
+                        .pr(px(4.0))
+                        .child(
                             div()
-                                .id(ElementId::Name(format!("wg-add-{wid}").into()))
-                                .w(px(330.0))
-                                .rounded(px(18.0))
-                                .bg(p.surface_secondary)
-                                .p(px(12.0))
-                                .opacity(if used { 0.60 } else { 1.0 })
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(if used { p.surface_secondary } else { p.surface_tertiary }))
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    if !used {
-                                        this.add_home_widget(wid, def_sz, cx);
-                                    }
-                                }))
-                                .flex()
-                                .items_start()
+                                .w_full()
+                                .grid()
+                                .grid_cols(2)
                                 .gap(px(10.0))
-                                .child(
+                                .children(views::HOME_WIDGETS_CATALOG.iter().map(|w| {
+                                    let used = self.home_layout.iter().any(|s| s.id == w.id);
+                                    let wid = w.id;
+                                    let def_sz = w.default_size;
                                     div()
-                                        .w(px(36.0))
-                                        .h(px(36.0))
-                                        .rounded(px(12.0))
-                                        .bg(p.surface)
+                                        .id(ElementId::Name(format!("wg-add-{wid}").into()))
+                                        .w_full()
+                                        .h_full()
+                                        .rounded(px(18.0))
+                                        .bg(p.surface_secondary)
+                                        .p(px(12.0))
+                                        .opacity(if used { 0.60 } else { 1.0 })
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(if used { p.surface_secondary } else { p.surface_tertiary }))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            if !used {
+                                                this.add_home_widget(wid, def_sz, cx);
+                                            }
+                                        }))
                                         .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icon(w.icon, 17.0, p.accent_soft_fg)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(3.0))
+                                        .items_start()
+                                        .gap(px(12.0))
                                         .child(
                                             div()
+                                                .flex_none()
+                                                .w(px(40.0))
+                                                .h(px(40.0))
+                                                .rounded(px(12.0))
+                                                .bg(p.surface)
+                                                .border_1()
+                                                .border_color(p.border)
                                                 .flex()
                                                 .items_center()
-                                                .gap(px(6.0))
-                                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(w.title))
-                                                .children(used.then(|| soft_chip("Ya está", Tone::Success, p))),
+                                                .justify_center()
+                                                .child(icon(w.icon, 18.0, p.fg)),
                                         )
-                                        .child(div().text_xs().text_color(p.muted).child(w.desc)),
-                                )
-                                .children((!used).then(|| icon(IconName::Plus, 15.0, p.muted)))
-                        })),
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(4.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(6.0))
+                                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(w.title))
+                                                        .children(used.then(|| soft_chip("Ya está", Tone::Success, p))),
+                                                )
+                                                .child(div().text_xs().text_color(p.muted).child(w.desc))
+                                                .child(
+                                                    div()
+                                                        .mt(px(2.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.0))
+                                                        .children(w.sizes.iter().map(|sz| {
+                                                            div()
+                                                                .px(px(6.0))
+                                                                .py(px(1.0))
+                                                                .rounded(px(6.0))
+                                                                .bg(p.surface)
+                                                                .text_xs()
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(p.muted)
+                                                                .child(sz.to_uppercase())
+                                                        })),
+                                                ),
+                                        )
+                                        .children((!used).then(|| icon(IconName::Plus, 15.0, p.muted)))
+                                })),
+                        ),
                 );
 
             return div()
@@ -1662,6 +1780,7 @@ impl SchwarckApp {
                 .absolute()
                 .inset_0()
                 .bg(p.backdrop)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1839,7 +1958,10 @@ impl Render for SchwarckApp {
                         .id("isl-tm-open")
                         .h(px(32.0))
                         .px(px(10.0))
+                        .rounded_tl(px(16.0))
+                        .rounded_bl(px(16.0))
                         .cursor_pointer()
+                        .hover(move |s| s.bg(p.surface_hover).rounded_tl(px(16.0)).rounded_bl(px(16.0)))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
@@ -1848,7 +1970,7 @@ impl Render for SchwarckApp {
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(self.timer_clock_text()))
                         .into_any_element(),
                     button_group_separator(false, p).into_any_element(),
-                    group_segment_button("isl-tm-stop", Some(IconName::Square), None, BtnVariant::Tertiary, BtnSize::Sm, p)
+                    group_segment_right("isl-tm-stop", Some(IconName::Square), None, BtnVariant::Tertiary, BtnSize::Sm, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx)))
                         .into_any_element(),
                 ],
@@ -1863,10 +1985,10 @@ impl Render for SchwarckApp {
         };
 
         let create_split = split_button_shell(
-            group_segment_button("isl-create-main", Some(IconName::Plus), Some(create_label.into()), BtnVariant::Primary, BtnSize::Sm, p)
+            group_segment_left("isl-create-main", Some(IconName::Plus), Some(create_label.into()), BtnVariant::Primary, BtnSize::Sm, p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
                 .into_any_element(),
-            group_segment_button("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
+            group_segment_right("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
                 .into_any_element(),
             true,
@@ -1923,6 +2045,8 @@ impl Render for SchwarckApp {
             );
         }
 
+        // Contenido desplazable a pantalla completa (`top: 0`, con `pt: 78px`) para que el contenido
+        // pase realmente POR DETRÁS de la isla flotante translúcida `sw-glass` (`App.jsx:478, 730`).
         let mut root = div()
             .key_context("SchwarckApp")
             .track_focus(&self.focus_handle)
@@ -1931,26 +2055,68 @@ impl Render for SchwarckApp {
             .size_full()
             .bg(p.bg)
             .text_color(p.fg)
-            .flex()
-            .flex_col()
             .child(
                 div()
-                    .w_full()
+                    .id("main-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px(px(28.0))
+                    .pb(px(96.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(1640.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(18.0))
+                            .pt(px(80.0))
+                            .children((!self.show_ui_catalog && !is_doc_editor && area_sections.len() > 1).then(|| {
+                                sliding_tabs(
+                                    &self.tabs_reg,
+                                    "area-tabs",
+                                    active_sec_idx,
+                                    TabsVariant::Track,
+                                    area_sections
+                                        .iter()
+                                        .copied()
+                                        .enumerate()
+                                        .map(|(i, sec)| {
+                                            tab_item(ElementId::Name(format!("tab-{}", sec.label()).into()), Some(sec.icon()), sec.label(), i == active_sec_idx, TabsVariant::Track, p)
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
+                                                .into_any_element()
+                                        })
+                                        .collect(),
+                                    p,
+                                )
+                            }))
+                            .child(stage),
+                    ),
+            )
+            // Isla flotante superior superpuesta en absoluto (`sw-glass` translúcida sobre el contenido)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
                     .px(px(24.0))
-                    .pt(px(14.0))
-                    .pb(px(10.0))
+                    .pt(px(12.0))
                     .flex()
                     .justify_center()
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(1440.0))
+                            .max_w(px(1640.0))
                             .rounded_full()
                             .bg(p.glass)
                             .border_1()
                             .border_color(p.border)
                             .p(px(6.0))
                             .shadow(p.overlay_shadow())
+                            .block_mouse_except_scroll()
                             .flex()
                             .items_center()
                             .gap(px(8.0))
@@ -1992,47 +2158,6 @@ impl Render for SchwarckApp {
                                 icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("main-scroll")
-                    .flex_1()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .px(px(28.0))
-                    .pb(px(88.0))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(1260.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(18.0))
-                            .pt(px(8.0))
-                            .children((!self.show_ui_catalog && !is_doc_editor && area_sections.len() > 1).then(|| {
-                                sliding_tabs(
-                                    &self.tabs_reg,
-                                    "area-tabs",
-                                    active_sec_idx,
-                                    TabsVariant::Track,
-                                    area_sections
-                                        .iter()
-                                        .copied()
-                                        .enumerate()
-                                        .map(|(i, sec)| {
-                                            tab_item(ElementId::Name(format!("tab-{}", sec.label()).into()), Some(sec.icon()), sec.label(), i == active_sec_idx, TabsVariant::Track, p)
-                                                .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx)))
-                                                .into_any_element()
-                                        })
-                                        .collect(),
-                                    p,
-                                )
-                            }))
-                            .child(stage),
                     ),
             );
 

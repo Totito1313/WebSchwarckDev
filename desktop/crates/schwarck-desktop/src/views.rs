@@ -1,26 +1,34 @@
-//! Todas las pantallas de `/admin/negocio/` con paridad HeroUI v3 + Pro (Fases P1–P3):
-//! - `Inicio`: tablero personalizable con 10 widgets (persistido en SQLite), modo «Personalizar»
-//!   (`← / → / S-M-L-XL / Quitar / Añadir`), gráficos interactivos con globo flotante y foco de anillo.
+//! Todas las pantallas de `/admin/negocio/` con paridad HeroUI v3 + Pro:
+//! - `Inicio`: tablero Bento personalizable de 12 columnas con los **15 widgets oficiales** de
+//!   `src/ui/negocio/home/widgets.jsx`, Drag-and-Drop nativo GPUI (`on_drag` / `drag_over` / `on_drop`),
+//!   lienzo de matriz de puntos (`dot-grid`) y huecos punteados en modo «Personalizar», barra de edición
+//!   flotante compacta que nunca se desborda, interacciones `hover` reales en gráficos y tarjetas, y
+//!   `Accesos directos` con `ShortcutPicker` configurable en SQLite.
 //! - `Clientes`, `Documentos`, `Gastos`: `DataGrid` ordenable + selección múltiple con `ActionBar` flotante.
 //! - `Clientes` y `Leads`: fichas en `Drawer` lateral derecho deslizante.
 //! - Eliminaciones protegidas por `AlertDialog` destructivo HeroUI v3.
 
 use crate::{ConfirmDelete, DrawerTarget, ModalKind, SchwarckApp, Section};
+use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike};
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, hsla, px,
+    AnyElement, AppContext, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, hsla, px,
 };
-use schwarck_core::models::{DocRecord, HomeWidgetSlot};
+use gpui_component::input::Input;
+use schwarck_core::models::{DocRecord, HomeWidgetSlot, today_iso};
 use schwarck_ui::{
-    BtnSize, BtnVariant, ChartSeries, CheckState, DonutPart, IconName, KpiSpec, Palette,
-    SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
-    animate_live_dot, button, composed_chart_interactive, data_grid_row, data_grid_shell,
-    donut_chart_interactive, empty_state, fold_parts, grid_col_header, hero_alert, hero_button,
-    hero_button_icon, hero_checkbox, hero_timeline, icon, icon_button, kanban_card, kanban_column,
-    kpi_group_widget, page_header, person_avatar, progress_circle, progress_meter, sliding_tabs,
-    soft_chip, status_chip, switch_field, tab_item, toggle_button_group, toggle_group_item, widget,
+    BtnSize, BtnVariant, ChartSeries, CheckState, DonutLayout, DonutPart, IconName, KpiSpec,
+    Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
+    animate_live_dot, button, composed_chart_hoverable, composed_chart_interactive, data_grid_row,
+    data_grid_shell, donut_chart_interactive, donut_chart_pro, dot_grid_backdrop, empty_state,
+    fold_parts, grid_col_header, hero_alert, hero_button, hero_button_icon, hero_checkbox,
+    hero_timeline, icon, icon_button, kanban_card, kanban_column, kpi_cell, kpi_group_interactive,
+    page_header, person_avatar, progress_circle, progress_meter, sliding_tabs,
+    soft_chip, status_chip, switch_field, tab_item, toggle_button_group, toggle_group_item_compact,
+    widget, widget_more_link, widget_pro,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub struct WidgetMeta {
     pub id: &'static str,
@@ -31,29 +39,162 @@ pub struct WidgetMeta {
     pub default_size: &'static str,
 }
 
+/// Catálogo completo de los **15 widgets oficiales** de `src/ui/negocio/home/widgets.jsx`.
 pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
-    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar con sparklines.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
-    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Últimos 12 meses con curva de beneficio y modo tabla.", icon: IconName::ChartLine, sizes: &["m", "l", "xl"], default_size: "l" },
-    WidgetMeta { id: "categories", title: "En qué se fue", desc: "Gastos del periodo por categoría en anillo interactivo.", icon: IconName::ChartPie, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear factura, cliente, lead, tarea o gasto con un toque.", icon: IconName::Thunderbolt, sizes: &["s", "m", "l", "xl"], default_size: "s" },
-    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Facturas abiertas con saldo pendiente y estado.", icon: IconName::CircleDollar, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Línea de tiempo con documentos y egresos recientes.", icon: IconName::LayoutHeaderCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
-    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Tareas activas y próximas entregas con cambio rápido.", icon: IconName::ListCheck, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "pipeline", title: "Embudo", desc: "Leads abiertos por etapa y valor total en juego.", icon: IconName::Funnel, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Avance circular y horas facturables por proyecto.", icon: IconName::Folder, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "timer", title: "Temporizador", desc: "Reloj en vivo para arrancar o guardar bloques de trabajo.", icon: IconName::Clock, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
+    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartLine, sizes: &["m", "l", "xl"], default_size: "l" },
+    WidgetMeta { id: "categories", title: "En qué se fue", desc: "Los gastos del periodo por categoría.", icon: IconName::Wallet, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear o ir a lo que más usas, con un toque.", icon: IconName::Thunderbolt, sizes: &["s", "m", "l", "xl"], default_size: "s" },
+    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: &["m", "l"], default_size: "m" },
+    WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "pipeline", title: "Embudo", desc: "Cuántos leads hay en cada paso y cuánto hay en juego.", icon: IconName::Funnel, sizes: &["s", "m", "l"], default_size: "m" },
+    WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Su avance, sus horas y lo que falta por cobrar.", icon: IconName::Folder, sizes: &["s", "m", "l"], default_size: "m" },
+    WidgetMeta { id: "upcoming", title: "Próximos días", desc: "Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.", icon: IconName::Calendar, sizes: &["s", "m", "l"], default_size: "m" },
+    WidgetMeta { id: "docs", title: "Documentos recientes", desc: "Lo último que tocaste en facturas, cotizaciones y propuestas.", icon: IconName::SquareArticle, sizes: &["s", "m", "l"], default_size: "m" },
+    WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: &["s", "m", "l"], default_size: "s" },
+    WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Cobros, firmas, documentos, gastos y clientes nuevos.", icon: IconName::LayoutHeaderCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
 ];
+
+pub struct ShortcutMeta {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub icon: IconName,
+    pub is_link: bool,
+}
+
+/// Los **20 accesos directos** exactos de `src/ui/negocio/home/widgets.jsx:SHORTCUTS`.
+pub const HOME_SHORTCUTS_CATALOG: &[ShortcutMeta] = &[
+    ShortcutMeta { id: "factura", label: "Nueva factura", icon: IconName::Receipt, is_link: false },
+    ShortcutMeta { id: "cotizacion", label: "Nueva cotización", icon: IconName::FileText, is_link: false },
+    ShortcutMeta { id: "propuesta", label: "Nueva propuesta", icon: IconName::PaperPlane, is_link: false },
+    ShortcutMeta { id: "lead", label: "Nuevo lead", icon: IconName::Funnel, is_link: false },
+    ShortcutMeta { id: "cliente", label: "Nuevo cliente", icon: IconName::Persons, is_link: false },
+    ShortcutMeta { id: "servicio", label: "Nuevo servicio", icon: IconName::Box, is_link: false },
+    ShortcutMeta { id: "proyecto", label: "Nuevo proyecto", icon: IconName::Folder, is_link: false },
+    ShortcutMeta { id: "tarea", label: "Nueva tarea", icon: IconName::ListCheck, is_link: false },
+    ShortcutMeta { id: "horas", label: "Registrar horas", icon: IconName::Clock, is_link: false },
+    ShortcutMeta { id: "pagina", label: "Nueva página", icon: IconName::SquareArticle, is_link: false },
+    ShortcutMeta { id: "gasto", label: "Nuevo gasto", icon: IconName::Wallet, is_link: false },
+    ShortcutMeta { id: "publicacion", label: "Nueva campaña", icon: IconName::Megaphone, is_link: false },
+    ShortcutMeta { id: "go:cobros", label: "Cobros", icon: IconName::CircleDollar, is_link: true },
+    ShortcutMeta { id: "go:facturas", label: "Facturas", icon: IconName::Receipt, is_link: true },
+    ShortcutMeta { id: "go:tareas", label: "Tareas", icon: IconName::ListCheck, is_link: true },
+    ShortcutMeta { id: "go:horas", label: "Horas", icon: IconName::Clock, is_link: true },
+    ShortcutMeta { id: "go:leads", label: "Leads", icon: IconName::Funnel, is_link: true },
+    ShortcutMeta { id: "go:marketing", label: "Marketing", icon: IconName::Megaphone, is_link: true },
+    ShortcutMeta { id: "go:paginas", label: "Páginas", icon: IconName::SquareArticle, is_link: true },
+    ShortcutMeta { id: "go:portal", label: "Portal", icon: IconName::Globe, is_link: true },
+];
+
+#[derive(Clone)]
+struct DraggedHomeWidget {
+    id: String,
+    title: SharedString,
+    icon: IconName,
+}
+
+struct WidgetDragPreview {
+    title: SharedString,
+    icon: IconName,
+    p: Palette,
+}
+
+impl Render for WidgetDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(px(14.0))
+            .py(px(9.0))
+            .rounded_full()
+            .bg(self.p.overlay)
+            .border_2()
+            .border_color(self.p.accent)
+            .shadow(self.p.overlay_shadow())
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(icon(IconName::Grip, 14.0, self.p.muted))
+            .child(icon(self.icon, 15.0, self.p.accent_soft_fg))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(self.p.fg)
+                    .child(self.title.clone()),
+            )
+    }
+}
 
 fn doc_total_num(d: &DocRecord) -> (f64, f64, f64) {
     let t = d.totals();
     (t.total, t.paid, t.due)
 }
 
-fn expense_donut_parts(app: &SchwarckApp) -> (Vec<DonutPart>, f64) {
+fn spanish_today_eyebrow() -> String {
+    let now = Local::now();
+    let wd = match now.weekday() {
+        chrono::Weekday::Mon => "LUNES",
+        chrono::Weekday::Tue => "MARTES",
+        chrono::Weekday::Wed => "MIÉRCOLES",
+        chrono::Weekday::Thu => "JUEVES",
+        chrono::Weekday::Fri => "VIERNES",
+        chrono::Weekday::Sat => "SÁBADO",
+        chrono::Weekday::Sun => "DOMINGO",
+    };
+    let mon = match now.month() {
+        1 => "ENERO",
+        2 => "FEBRERO",
+        3 => "MARZO",
+        4 => "ABRIL",
+        5 => "MAYO",
+        6 => "JUNIO",
+        7 => "JULIO",
+        8 => "AGOSTO",
+        9 => "SEPTIEMBRE",
+        10 => "OCTUBRE",
+        11 => "NOVIEMBRE",
+        _ => "DICIEMBRE",
+    };
+    format!("{wd}, {} DE {mon}", now.day())
+}
+
+fn time_greeting() -> &'static str {
+    let h = Local::now().hour();
+    if h < 12 {
+        "Buenos días"
+    } else if h < 19 {
+        "Buenas tardes"
+    } else {
+        "Buenas noches"
+    }
+}
+
+fn period_start_iso(period: &str) -> Option<String> {
+    let today = Local::now().date_naive();
+    match period {
+        "30d" => Some((today - ChronoDuration::days(30)).format("%Y-%m-%d").to_string()),
+        "month" => NaiveDate::from_ymd_opt(today.year(), today.month(), 1)
+            .map(|d| d.format("%Y-%m-%d").to_string()),
+        "year" => NaiveDate::from_ymd_opt(today.year(), 1, 1)
+            .map(|d| d.format("%Y-%m-%d").to_string()),
+        _ => None,
+    }
+}
+
+fn in_period(date_str: &str, start: Option<&str>) -> bool {
+    match start {
+        Some(s) => date_str >= s,
+        None => true,
+    }
+}
+
+fn expense_donut_parts_period(app: &SchwarckApp, start: Option<&str>) -> (Vec<DonutPart>, f64) {
     let mut sums: HashMap<String, f64> = HashMap::new();
     let mut total = 0.0;
     for e in &app.snapshot.expenses {
-        if e.amount > 0.0 {
+        if e.amount > 0.0 && in_period(&e.date, start) {
             let key = if e.category.trim().is_empty() {
                 "Sin categoría".to_string()
             } else {
@@ -70,13 +211,42 @@ fn expense_donut_parts(app: &SchwarckApp) -> (Vec<DonutPart>, f64) {
     (parts, total)
 }
 
-fn slot_units(size: &str) -> usize {
+fn expense_donut_parts(app: &SchwarckApp) -> (Vec<DonutPart>, f64) {
+    expense_donut_parts_period(app, None)
+}
+
+fn slot_units(size: &str) -> u16 {
     match size {
         "s" => 4,
         "m" => 6,
         "l" => 8,
         _ => 12,
     }
+}
+
+fn short_day_es(iso: &str, today: &str) -> String {
+    if iso == today {
+        return "Hoy".into();
+    }
+    if let (Ok(d), Ok(t)) = (
+        NaiveDate::parse_from_str(iso, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(today, "%Y-%m-%d"),
+    ) {
+        if d == t + ChronoDuration::days(1) {
+            return "Mañana".into();
+        }
+        let wd = match d.weekday() {
+            chrono::Weekday::Mon => "lun",
+            chrono::Weekday::Tue => "mar",
+            chrono::Weekday::Wed => "mié",
+            chrono::Weekday::Thu => "jue",
+            chrono::Weekday::Fri => "vie",
+            chrono::Weekday::Sat => "sáb",
+            chrono::Weekday::Sun => "dom",
+        };
+        return format!("{wd} {}", d.day());
+    }
+    iso.to_string()
 }
 
 /* ── 1. INICIO PERSONALIZABLE (`src/ui/negocio/screens/Inicio.jsx`) ──────── */
@@ -93,6 +263,7 @@ pub fn render_home(
         ("all", "Todo"),
     ];
     let period_idx = periods.iter().position(|(k, _)| *k == app.home_period).unwrap_or(2);
+    let period_label = periods[period_idx].1;
 
     let period_tabs = sliding_tabs(
         &app.tabs_reg,
@@ -145,10 +316,10 @@ pub fn render_home(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap(px(18.0))
         .child(page_header(
-            "INICIO · TABLERO SCHWARCK NEGOCIO",
-            "Buenos días",
+            spanish_today_eyebrow(),
+            time_greeting(),
             "Lo que entró, lo que salió, lo que falta por cobrar y lo que tienes entre manos.",
             Some(header_actions),
             p,
@@ -174,8 +345,8 @@ pub fn render_home(
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(icon(IconName::Sliders, 14.0, p.accent_soft_fg))
-                        .child(div().text_xs().text_color(p.muted).child("Reordena tus widgets, cambia su tamaño (S/M/L/XL) o añade nuevos. Se guarda en SQLite.")),
+                        .child(icon(IconName::Grip, 14.0, p.accent_soft_fg))
+                        .child(div().text_xs().text_color(p.muted).child("Arrastra los widgets para ordenarlos; cambia su tamaño (S/M/L/XL) o quítalos desde su esquina.")),
                 )
                 .child(
                     div()
@@ -201,49 +372,203 @@ pub fn render_home(
         );
     }
 
-    // Agrupar widgets en filas de 12 unidades (`S=4`, `M=6`, `L=8`, `XL=12`)
-    let mut rows: Vec<Vec<(usize, &HomeWidgetSlot)>> = Vec::new();
-    let mut cur_row: Vec<(usize, &HomeWidgetSlot)> = Vec::new();
-    let mut used = 0usize;
+    // Rejilla Bento nativa de 12 columnas (`S=4`, `M=6`, `L=8`, `XL=12`) con Drag-and-Drop real
+    // y huecos punteados (`dot-grid`) donde quede espacio libre en la fila.
+    let mut bento = div()
+        .w_full()
+        .grid()
+        .grid_cols(12)
+        .gap(px(16.0));
+
+    let mut col_used: u16 = 0;
+    let mut gap_seq: usize = 0;
+
     for (idx, slot) in app.home_layout.iter().enumerate() {
-        let u = slot_units(&slot.size);
-        if used + u > 12 && !cur_row.is_empty() {
-            rows.push(cur_row);
-            cur_row = Vec::new();
-            used = 0;
+        let span = slot_units(&slot.size);
+
+        // Si este widget salta a la siguiente fila dejando espacio vacío en la anterior,
+        // mostramos un bloque de matriz de puntos (`dot-slot`) en el hueco restante.
+        if col_used > 0 && col_used + span > 12 {
+            let rem = 12 - col_used;
+            let insert_before_id = slot.id.clone();
+            bento = bento.child(render_bento_dot_gap(
+                gap_seq,
+                rem,
+                app.home_editing,
+                Some(insert_before_id),
+                p,
+                cx,
+            ));
+            gap_seq += 1;
+            col_used = 0;
         }
-        cur_row.push((idx, slot));
-        used += u;
-    }
-    if !cur_row.is_empty() {
-        rows.push(cur_row);
+
+        let meta = HOME_WIDGETS_CATALOG.iter().find(|m| m.id == slot.id);
+        let meta_title = meta.map(|m| m.title).unwrap_or("Widget");
+        let meta_icon = meta.map(|m| m.icon).unwrap_or(IconName::LayoutHeaderCellsLarge);
+
+        let card = render_home_widget_slot(app, idx, slot, period_label, p, cx);
+        let min_h_px = match slot.id.as_str() {
+            "kpis" => 136.0,
+            "cashflow" => 310.0,
+            _ => 260.0,
+        };
+
+        let wid_drag = slot.id.clone();
+        let wid_over = slot.id.clone();
+        let wid_drop = slot.id.clone();
+
+        let mut cell = div()
+            .id(ElementId::Name(format!("home-slot-{}", slot.id).into()))
+            .relative()
+            .col_span(span)
+            .min_w(px(0.0))
+            .min_h(px(min_h_px))
+            .rounded(px(28.0));
+
+        if app.home_editing {
+            cell = cell
+                .p(px(3.0))
+                .border_2()
+                .border_dashed()
+                .border_color(p.border)
+                .cursor_grab()
+                .hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.28 } else { 0.22 })))
+                .on_drag(
+                    DraggedHomeWidget {
+                        id: wid_drag,
+                        title: meta_title.into(),
+                        icon: meta_icon,
+                    },
+                    move |drag, _pos, _w, cx| {
+                        cx.new(|_| WidgetDragPreview {
+                            title: drag.title.clone(),
+                            icon: drag.icon,
+                            p,
+                        })
+                    },
+                )
+                .drag_over::<DraggedHomeWidget>(move |style, dragged, _w, _cx| {
+                    if dragged.id != wid_over {
+                        style
+                            .border_2()
+                            .border_dashed()
+                            .border_color(p.accent)
+                            .bg(p.accent.opacity(0.08))
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
+                    this.reorder_home_widget_by_id(&dragged.id, &wid_drop, cx);
+                }))
+                .child(card)
+                // Barra flotante de edición en esquina superior derecha (`Inicio.jsx:293-333`):
+                // compacta y posicionada en absoluto para NO desbordar jamás el ancho de `S`.
+                .child(render_floating_edit_pill(app, idx, slot, p, cx));
+        } else {
+            cell = cell.child(card);
+        }
+
+        bento = bento.child(cell);
+        col_used = (col_used + span) % 12;
     }
 
-    for row_slots in rows {
-        let mut row_el = div().w_full().flex().items_stretch().gap(px(16.0));
-        for (idx, slot) in row_slots {
-            let units = slot_units(&slot.size);
-            let card = render_home_widget_slot(app, idx, slot, p, cx);
-            let mut cell = div().min_w(px(0.0));
-            cell = match units {
-                4 => cell.flex_1(),
-                6 => cell.flex_1(),
-                8 => cell.flex_1().flex_grow(2.0),
-                _ => cell.w_full(),
-            };
-            row_el = row_el.child(cell.child(card));
-        }
-        page = page.child(row_el);
+    // Hueco final de la última fila: en modo «Personalizar» se convierte en la tarjeta
+    // punteada «+ Añadir widget» + zona de soltar al final (`Inicio.jsx:337-346`);
+    // en modo normal, si queda espacio libre (`col_used > 0`), muestra un discreto lienzo de puntos.
+    if app.home_editing {
+        let add_span = if col_used > 0 && (12 - col_used) >= 4 {
+            12 - col_used
+        } else {
+            if col_used > 0 {
+                let rem = 12 - col_used;
+                bento = bento.child(render_bento_dot_gap(gap_seq, rem, true, None, p, cx));
+            }
+            4
+        };
+        bento = bento.child(
+            div()
+                .id("home-add-slot")
+                .relative()
+                .overflow_hidden()
+                .col_span(add_span)
+                .min_h(px(220.0))
+                .rounded(px(28.0))
+                .border_2()
+                .border_dashed()
+                .border_color(p.border)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.surface_secondary).border_color(p.accent.opacity(0.65)))
+                .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| {
+                    style.border_color(p.accent).bg(p.accent.opacity(0.09))
+                })
+                .on_drop(cx.listener(|this, dragged: &DraggedHomeWidget, _w, cx| {
+                    this.move_home_widget_to_end(&dragged.id, cx);
+                }))
+                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)))
+                .child(dot_grid_backdrop(18.0, 1.15, p.muted.opacity(if p.dark { 0.24 } else { 0.22 })))
+                .child(
+                    div()
+                        .relative()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(40.0))
+                                .h(px(40.0))
+                                .rounded_full()
+                                .bg(p.surface)
+                                .border_1()
+                                .border_color(p.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(IconName::Plus, 18.0, p.accent_soft_fg)),
+                        )
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Añadir widget"))
+                        .child(div().text_xs().text_color(p.muted.opacity(0.75)).child("o suelta un widget aquí")),
+                ),
+        );
+    } else if col_used > 0 {
+        let rem = 12 - col_used;
+        bento = bento.child(render_bento_dot_gap(gap_seq, rem, false, None, p, cx));
     }
 
-    if app.home_layout.is_empty() {
+    // Lienzo de tablero: en modo «Personalizar» se envuelve sobre un fondo sutil de matriz de puntos.
+    if app.home_editing {
+        page = page.child(
+            div()
+                .relative()
+                .w_full()
+                .rounded(px(32.0))
+                .overflow_hidden()
+                .border_1()
+                .border_dashed()
+                .border_color(p.border)
+                .p(px(14.0))
+                .child(dot_grid_backdrop(22.0, 1.15, p.muted.opacity(if p.dark { 0.20 } else { 0.18 })))
+                .child(div().relative().w_full().child(bento)),
+        );
+    } else {
+        page = page.child(bento);
+    }
+
+    if app.home_layout.is_empty() && !app.home_editing {
         page = page.child(empty_state(
             IconName::LayoutHeaderCellsLarge,
             "Tu tablero Inicio está vacío",
             "Añade widgets desde la galería para armar tu vista diaria.",
             Some(
-                hero_button_icon("home-emp-add", IconName::Plus, "Añadir widget", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)))
+                hero_button_icon("home-emp-add", IconName::Plus, "Personalizar Inicio", BtnVariant::Primary, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.home_editing = true;
+                        cx.notify();
+                    }))
                     .into_any_element(),
             ),
             p,
@@ -253,7 +578,96 @@ pub fn render_home(
     page
 }
 
-fn edit_controls_for(
+/// Bloque de relleno con matriz de puntos (`dot-grid`) cuando una fila del tablero Bento
+/// queda con columnas libres (en edición admite soltar widgets y abrir la galería).
+fn render_bento_dot_gap(
+    seq: usize,
+    span: u16,
+    editing: bool,
+    target_before: Option<String>,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let dot_col = p.muted.opacity(if editing {
+        if p.dark { 0.28 } else { 0.24 }
+    } else if p.dark {
+        0.14
+    } else {
+        0.16
+    });
+
+    let mut slot = div()
+        .id(ElementId::Name(format!("bento-gap-{seq}-{span}").into()))
+        .relative()
+        .overflow_hidden()
+        .col_span(span)
+        .min_h(px(180.0))
+        .rounded(px(28.0))
+        .border_1()
+        .border_dashed()
+        .border_color(if editing { p.border } else { p.border.opacity(0.65) })
+        .child(dot_grid_backdrop(16.0, 1.15, dot_col));
+
+    if editing {
+        slot = slot
+            .cursor_pointer()
+            .hover(move |s| s.border_color(p.accent.opacity(0.65)).bg(p.surface_secondary.opacity(0.55)))
+            .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| {
+                style.border_2().border_color(p.accent).bg(p.accent.opacity(0.09))
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
+                if let Some(ref before) = target_before {
+                    this.reorder_home_widget_by_id(&dragged.id, before, cx);
+                } else {
+                    this.move_home_widget_to_end(&dragged.id, cx);
+                }
+            }))
+            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)));
+
+        if span >= 4 {
+            slot = slot.child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .child(icon(IconName::Plus, 16.0, p.muted))
+                    .child(div().text_xs().text_color(p.muted).child("Espacio libre · Añadir o soltar")),
+            );
+        }
+    } else if span >= 4 {
+        slot = slot
+            .cursor_pointer()
+            .hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.20 } else { 0.16 })))
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                this.home_editing = true;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .opacity(0.55)
+                    .child(icon(IconName::Plus, 15.0, p.muted))
+                    .child(div().text_xs().text_color(p.muted).child("Personalizar espacio")),
+            );
+    }
+
+    slot.into_any_element()
+}
+
+/// Barra flotante de edición en la esquina superior derecha del widget (`Inicio.jsx:293-333`).
+/// Compacta (`BtnSize::Xs` = 24px + `toggle_group_item_compact` = 22px) y con `stop_propagation`
+/// para no disparar el arrastre al pulsar botones ni desbordarse jamás del ancho de `S`.
+fn render_floating_edit_pill(
     app: &SchwarckApp,
     idx: usize,
     slot: &HomeWidgetSlot,
@@ -266,38 +680,63 @@ fn edit_controls_for(
     let wid_rm = slot.id.clone();
     let total = app.home_layout.len();
 
-    let mut bar = div()
+    let mut pill = div()
+        .absolute()
+        .top(px(10.0))
+        .right(px(10.0))
+        .rounded_full()
+        .bg(p.overlay)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.overlay_shadow())
+        .px(px(5.0))
+        .py(px(3.0))
         .flex()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(2.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(div().px(px(3.0)).child(icon(IconName::Grip, 13.0, p.muted)))
         .child(
-            icon_button(ElementId::Name(format!("hw-prev-{idx}").into()), IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    if idx > 0 {
-                        this.move_home_widget(idx, idx - 1, cx);
-                    }
-                })),
+            icon_button(
+                ElementId::Name(format!("hw-prev-{idx}").into()),
+                IconName::ArrowLeft,
+                BtnVariant::Ghost,
+                BtnSize::Xs,
+                p,
+            )
+            .opacity(if idx == 0 { 0.35 } else { 1.0 })
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                if idx > 0 {
+                    this.move_home_widget(idx, idx - 1, cx);
+                }
+            })),
         )
         .child(
-            icon_button(ElementId::Name(format!("hw-next-{idx}").into()), IconName::ArrowRight, BtnVariant::Ghost, BtnSize::Sm, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    if idx + 1 < total {
-                        this.move_home_widget(idx, idx + 1, cx);
-                    }
-                })),
+            icon_button(
+                ElementId::Name(format!("hw-next-{idx}").into()),
+                IconName::ArrowRight,
+                BtnVariant::Ghost,
+                BtnSize::Xs,
+                p,
+            )
+            .opacity(if idx + 1 >= total { 0.35 } else { 1.0 })
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                if idx + 1 < total {
+                    this.move_home_widget(idx, idx + 1, cx);
+                }
+            })),
         );
 
     if sizes.len() > 1 {
-        bar = bar.child(toggle_button_group(
+        pill = pill.child(toggle_button_group(
             sizes
                 .iter()
                 .map(|&sz| {
                     let w_id = wid.clone();
                     let active = slot.size == sz;
-                    toggle_group_item(
+                    toggle_group_item_compact(
                         ElementId::Name(format!("hw-sz-{idx}-{sz}").into()),
-                        None,
-                        Some(sz.to_uppercase().into()),
+                        sz.to_uppercase(),
                         active,
                         p,
                     )
@@ -311,58 +750,188 @@ fn edit_controls_for(
         ));
     }
 
-    bar.child(
-        icon_button(ElementId::Name(format!("hw-rm-{idx}").into()), IconName::Xmark, BtnVariant::DangerSoft, BtnSize::Sm, p)
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.remove_home_widget(&wid_rm, cx))),
+    pill.child(
+        icon_button(
+            ElementId::Name(format!("hw-rm-{idx}").into()),
+            IconName::Xmark,
+            BtnVariant::DangerSoft,
+            BtnSize::Xs,
+            p,
+        )
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.remove_home_widget(&wid_rm, cx))),
     )
     .into_any_element()
 }
 
 fn render_home_widget_slot(
     app: &SchwarckApp,
-    idx: usize,
+    _idx: usize,
     slot: &HomeWidgetSlot,
+    period_label: &'static str,
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
-    let edit_action = app
-        .home_editing
-        .then(|| edit_controls_for(app, idx, slot, p, cx));
+    let editing = app.home_editing;
+    let p_start = period_start_iso(app.home_period);
+    let p_start_ref = p_start.as_deref();
+    let today = today_iso();
 
     let labels: Vec<String> = app.snapshot.monthly_12m.iter().map(|b| b.label.clone()).collect();
     let inc_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.collected).collect();
     let out_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.spent).collect();
     let net_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.collected - b.spent).collect();
 
-    let open_invoices: Vec<&DocRecord> = app
+    let mut open_invoices: Vec<&DocRecord> = app
         .snapshot
         .docs
         .iter()
-        .filter(|d| d.doc_type == "invoice" && d.status != "paid" && d.status != "void")
+        .filter(|d| d.doc_type == "invoice" && d.status != "paid" && d.status != "void" && doc_total_num(d).2 > 0.004)
         .collect();
+    open_invoices.sort_by(|a, b| a.due_date.as_deref().unwrap_or("9999").cmp(b.due_date.as_deref().unwrap_or("9999")));
 
     match slot.id.as_str() {
+        /* ── 1. Cifras (`KpiGroup`) ───────────────────────────────────────── */
         "kpis" => {
-            let collected = app.snapshot.collected_total;
-            let spent = app.snapshot.total_expenses;
+            let mut collected = 0.0;
+            let mut pay_count = 0usize;
+            for d in &app.snapshot.docs {
+                for pay in &d.payments {
+                    if in_period(&pay.date, p_start_ref) {
+                        collected += pay.amount;
+                        pay_count += 1;
+                    }
+                }
+            }
+            if pay_count == 0 && p_start_ref.is_none() {
+                collected = app.snapshot.collected_total;
+            }
+            let spent_list: Vec<_> = app.snapshot.expenses.iter().filter(|e| in_period(&e.date, p_start_ref)).collect();
+            let spent: f64 = spent_list.iter().map(|e| e.amount).sum();
             let profit = collected - spent;
             let receivable: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
-            let overdue_n = open_invoices.iter().filter(|d| d.status == "overdue").count();
-            kpi_group_widget(
-                "Cifras",
-                Some(format!("Tasa BCV: Bs. {:.2} / USD · SQLite WAL Offline-First", app.bcv_rate).into()),
-                edit_action,
-                vec![
-                    KpiSpec { label: "Cobrado", value: format!("${collected:.2}"), sub: format!("Bs. {:.0}", collected * app.bcv_rate), tone: None, delta: None, spark: inc_series, spark_color: Some(p.chart_in) },
-                    KpiSpec { label: "Gastado", value: format!("${spent:.2}"), sub: format!("{} gastos", app.snapshot.expenses.len()), tone: None, delta: None, spark: out_series, spark_color: Some(p.chart_out) },
-                    KpiSpec { label: "Beneficio", value: format!("${profit:.2}"), sub: "Cobrado menos gastado".into(), tone: if profit < 0.0 { Some(Tone::Danger) } else { None }, delta: None, spark: net_series, spark_color: Some(if profit < 0.0 { p.danger } else { p.success }) },
-                    KpiSpec { label: "Por cobrar", value: format!("${receivable:.2}"), sub: if overdue_n > 0 { format!("{overdue_n} vencidas") } else { format!("{} facturas abiertas", open_invoices.len()) }, tone: if overdue_n > 0 { Some(Tone::Danger) } else { Some(Tone::Accent) }, delta: None, spark: vec![], spark_color: None },
-                ],
+            let overdue_n = open_invoices.iter().filter(|d| d.computed_status() == "overdue").count();
+
+            let action = (!editing).then(|| {
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(format!("{period_label} · Bs. {:.2}/USD", app.bcv_rate))
+                    .into_any_element()
+            });
+
+            let c_in = kpi_cell(
+                "kpi-cobrado",
+                KpiSpec {
+                    label: "Cobrado",
+                    value: format!("${collected:.2}"),
+                    sub: format!("{pay_count} {} · Bs. {:.0}", if pay_count == 1 { "cobro" } else { "cobros" }, collected * app.bcv_rate),
+                    tone: None,
+                    delta: None,
+                    spark: inc_series,
+                    spark_color: Some(p.chart_in),
+                },
+                !editing,
                 p,
             )
-            .into_any_element()
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                if !this.home_editing {
+                    this.go_section(Section::Cobros, cx);
+                }
+            }))
+            .into_any_element();
+
+            let c_out = kpi_cell(
+                "kpi-gastado",
+                KpiSpec {
+                    label: "Gastado",
+                    value: format!("${spent:.2}"),
+                    sub: format!("{} gastos", spent_list.len()),
+                    tone: None,
+                    delta: None,
+                    spark: out_series,
+                    spark_color: Some(p.chart_out),
+                },
+                !editing,
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                if !this.home_editing {
+                    this.go_section(Section::Gastos, cx);
+                }
+            }))
+            .into_any_element();
+
+            let c_net = kpi_cell(
+                "kpi-beneficio",
+                KpiSpec {
+                    label: "Beneficio",
+                    value: format!("${profit:.2}"),
+                    sub: "Cobrado menos gastado".into(),
+                    tone: if profit < 0.0 { Some(Tone::Danger) } else { None },
+                    delta: None,
+                    spark: net_series,
+                    spark_color: Some(if profit < 0.0 { p.danger } else { p.success }),
+                },
+                false,
+                p,
+            )
+            .into_any_element();
+
+            let c_rec = kpi_cell(
+                "kpi-por-cobrar",
+                KpiSpec {
+                    label: "Por cobrar",
+                    value: format!("${receivable:.2}"),
+                    sub: if overdue_n > 0 {
+                        format!("{overdue_n} vencidas de {}", open_invoices.len())
+                    } else {
+                        format!("{} {}", open_invoices.len(), if open_invoices.len() == 1 { "factura abierta" } else { "facturas abiertas" })
+                    },
+                    tone: if overdue_n > 0 { Some(Tone::Danger) } else { Some(Tone::Accent) },
+                    delta: None,
+                    spark: vec![],
+                    spark_color: None,
+                },
+                !editing,
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                if !this.home_editing {
+                    this.go_section(Section::Facturas, cx);
+                }
+            }))
+            .into_any_element();
+
+            kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
         }
+
+        /* ── 2. Entradas y salidas (`ComposedChart` con hover real) ───────── */
         "cashflow" => {
+            let hover_cols: Vec<AnyElement> = (0..labels.len())
+                .map(|i| {
+                    div()
+                        .id(ElementId::Name(format!("hc-hv-{i}").into()))
+                        .flex_1()
+                        .h_full()
+                        .cursor_pointer()
+                        .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                            if this.home_editing {
+                                return;
+                            }
+                            if *hovered {
+                                if this.home_chart_focus != Some(i) {
+                                    this.home_chart_focus = Some(i);
+                                    cx.notify();
+                                }
+                            } else if this.home_chart_focus == Some(i) {
+                                this.home_chart_focus = None;
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+
             let x_btns = labels
                 .iter()
                 .enumerate()
@@ -375,10 +944,17 @@ fn render_home_widget_slot(
                         .rounded(px(8.0))
                         .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
                         .cursor_pointer()
-                        .hover(move |s| s.bg(p.surface_secondary))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.home_chart_focus = if this.home_chart_focus == Some(i) { None } else { Some(i) };
-                            cx.notify();
+                        .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                            if this.home_editing {
+                                return;
+                            }
+                            if *hovered {
+                                this.home_chart_focus = Some(i);
+                                cx.notify();
+                            } else if this.home_chart_focus == Some(i) {
+                                this.home_chart_focus = None;
+                                cx.notify();
+                            }
                         }))
                         .text_center()
                         .text_xs()
@@ -389,45 +965,49 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let act = edit_action.or_else(|| {
-                Some(
-                    hero_button(
-                        "home-chart-tbl",
-                        if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
-                        BtnVariant::Ghost,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.home_chart_table = !this.home_chart_table;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+            let act = (!editing).then(|| {
+                hero_button(
+                    "home-chart-tbl",
+                    if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
+                    BtnVariant::Ghost,
+                    p,
                 )
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.home_chart_table = !this.home_chart_table;
+                    cx.notify();
+                }))
+                .into_any_element()
             });
 
-            widget(
+            widget_pro(
                 "Entradas y salidas",
-                Some("Toca un mes para ver el globo detallado".into()),
+                None,
                 act,
-                composed_chart_interactive(
+                false,
+                composed_chart_hoverable(
                     labels,
                     vec![
                         ChartSeries { name: "Entradas".into(), kind: SeriesKind::Bar, color: p.chart_in, values: inc_series },
                         ChartSeries { name: "Salidas".into(), kind: SeriesKind::Bar, color: p.chart_out, values: out_series },
-                        ChartSeries { name: "Beneficio".into(), kind: SeriesKind::Area, color: p.fg, values: net_series },
+                        ChartSeries { name: "Beneficio".into(), kind: SeriesKind::Line, color: p.fg, values: net_series },
                     ],
-                    200.0,
+                    215.0,
                     app.home_chart_table,
                     app.home_chart_focus,
+                    hover_cols,
                     x_btns,
+                    "$",
+                    "",
                     p,
                 ),
                 p,
             )
             .into_any_element()
         }
+
+        /* ── 3. En qué se fue (`DonutChart` Stack/Side + hover real) ──────── */
         "categories" => {
-            let (cat_parts, cat_total) = expense_donut_parts(app);
+            let (cat_parts, cat_total) = expense_donut_parts_period(app, p_start_ref);
             let folded = fold_parts(&cat_parts, 5, p);
             let legend_rows: Vec<AnyElement> = folded
                 .iter()
@@ -437,145 +1017,592 @@ fn render_home_widget_slot(
                     let focused = app.home_donut_focus == Some(i);
                     div()
                         .id(ElementId::Name(format!("hd-leg-{i}").into()))
-                        .px(px(6.0))
-                        .py(px(4.0))
-                        .rounded(px(9.0))
+                        .px(px(8.0))
+                        .py(px(5.0))
+                        .rounded(px(10.0))
                         .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_secondary))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.home_donut_focus = if this.home_donut_focus == Some(i) { None } else { Some(i) };
-                            cx.notify();
+                        .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                            if this.home_editing {
+                                return;
+                            }
+                            if *hovered {
+                                if this.home_donut_focus != Some(i) {
+                                    this.home_donut_focus = Some(i);
+                                    cx.notify();
+                                }
+                            } else if this.home_donut_focus == Some(i) {
+                                this.home_donut_focus = None;
+                                cx.notify();
+                            }
                         }))
                         .flex()
                         .items_center()
                         .gap(px(8.0))
                         .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
-                        .child(div().flex_1().text_xs().text_color(p.fg).child(lbl.clone()))
+                        .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(lbl.clone()))
                         .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${val:.0}")))
-                        .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
+                        .child(div().w(px(36.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
                         .into_any_element()
                 })
                 .collect();
 
-            widget(
+            let layout = if slot.size == "s" { DonutLayout::Stack } else { DonutLayout::Side };
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-gastos", "Gastos", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Gastos, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
                 "En qué se fue",
-                Some("Toca una categoría para enfocar el anillo".into()),
-                edit_action,
+                None,
+                act,
+                false,
                 if cat_parts.is_empty() {
-                    empty_state(IconName::Wallet, "Sin gastos", "Cuando anotes gastos verás el reparto en anillo.", None, p).into_any_element()
+                    empty_state(IconName::Wallet, "Sin gastos", "Cuando anotes gastos, aquí verás en qué se va el dinero.", None, p).into_any_element()
                 } else {
-                    donut_chart_interactive(&cat_parts, "Gastado", format!("${cat_total:.0}"), 136.0, app.home_donut_focus, legend_rows, p).into_any_element()
+                    donut_chart_pro(&cat_parts, "Gastado", format!("${cat_total:.0}"), 148.0, layout, app.home_donut_focus, legend_rows, p).into_any_element()
                 },
                 p,
             )
             .into_any_element()
         }
+
+        /* ── 4. Accesos directos (CSS Grid 2/3/6 + ShortcutPicker 1:1) ────── */
         "shortcuts" => {
-            let shortcuts: [(&str, IconName, ModalKind); 6] = [
-                ("Nueva factura", IconName::Receipt, ModalKind::NewDoc("invoice")),
-                ("Nuevo cliente", IconName::Persons, ModalKind::NewCustomer),
-                ("Nuevo lead", IconName::Funnel, ModalKind::NewLead),
-                ("Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
-                ("Nuevo gasto", IconName::Wallet, ModalKind::NewExpense),
-                ("Nueva página", IconName::SquareArticle, ModalKind::NewPage),
-            ];
-            widget(
-                "Accesos directos",
-                Some("Crear con un toque".into()),
-                edit_action,
-                div().flex().flex_wrap().gap(px(8.0)).children(shortcuts.into_iter().enumerate().map(|(i, (lbl, ico, modal))| {
-                    div()
-                        .id(ElementId::Name(format!("sc-tile-{i}").into()))
-                        .w(px(110.0))
-                        .rounded(px(18.0))
+            let cols: u16 = match slot.size.as_str() {
+                "s" => 2,
+                "m" => 3,
+                _ => 6,
+            };
+            let active_items: Vec<&ShortcutMeta> = app
+                .home_shortcuts
+                .iter()
+                .filter_map(|id| HOME_SHORTCUTS_CATALOG.iter().find(|s| s.id == id))
+                .collect();
+
+            let tiles_grid = div()
+                .w_full()
+                .grid()
+                .grid_cols(cols)
+                .gap(px(8.0))
+                .children(active_items.into_iter().map(|s| {
+                    let sid = s.id;
+                    let is_link = s.is_link;
+                    let icon_bg = if is_link { p.surface } else { p.accent };
+                    let icon_fg = if is_link { p.fg } else { p.accent_fg };
+                    let mut tile = div()
+                        .id(ElementId::Name(format!("sc-tile-{sid}").into()))
+                        .w_full()
+                        .h_full()
+                        .rounded(px(16.0))
                         .bg(p.surface_secondary)
-                        .p(px(11.0))
-                        .cursor_pointer()
+                        .border_1()
+                        .border_color(hsla(0.0, 0.0, 0.0, 0.0))
+                        .p(px(12.0))
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
-                        .hover(move |s| s.bg(p.surface_tertiary))
-                        .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(modal, w, cx)))
+                        .items_start()
+                        .gap(px(9.0))
                         .child(
                             div()
-                                .w(px(30.0))
-                                .h(px(30.0))
-                                .rounded(px(10.0))
-                                .bg(p.accent)
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .rounded(px(12.0))
+                                .bg(icon_bg)
+                                .border_1()
+                                .border_color(if is_link { p.border } else { hsla(0.0, 0.0, 0.0, 0.0) })
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon(ico, 15.0, p.accent_fg)),
+                                .child(icon(s.icon, 16.0, icon_fg)),
                         )
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl))
-                })),
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(s.label));
+
+                    if !editing {
+                        tile = tile
+                            .cursor_pointer()
+                            .hover(move |st| st.bg(p.surface_tertiary).border_color(p.border))
+                            .on_click(cx.listener(move |this, _ev, w, cx| this.run_home_shortcut(sid, w, cx)));
+                    }
+                    tile
+                }));
+
+            let mut body = div().w_full().flex().flex_col().gap(px(12.0)).child(tiles_grid);
+
+            // `ShortcutPicker` exacto de `Inicio.jsx:93-116` visible al personalizar
+            if editing {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .rounded(px(16.0))
+                        .bg(p.surface_secondary)
+                        .border_1()
+                        .border_color(p.border)
+                        .p(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.muted)
+                                .child("Accesos que se ven (toca para quitar o poner)"),
+                        )
+                        .child(div().flex().flex_wrap().gap(px(6.0)).children(HOME_SHORTCUTS_CATALOG.iter().map(|s| {
+                            let sid = s.id;
+                            let on = app.home_shortcuts.iter().any(|x| x == sid);
+                            div()
+                                .id(ElementId::Name(format!("scp-{sid}").into()))
+                                .px(px(10.0))
+                                .py(px(5.0))
+                                .rounded_full()
+                                .bg(if on { p.fg } else { p.surface })
+                                .text_color(if on { p.bg } else { p.muted })
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .hover(move |st| {
+                                    if on {
+                                        st.opacity(0.86)
+                                    } else {
+                                        st.bg(p.surface_tertiary).text_color(p.fg)
+                                    }
+                                })
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_home_shortcut(sid, cx)))
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(icon(s.icon, 13.0, if on { p.bg } else { p.muted }))
+                                .child(s.label)
+                        }))),
+                );
+            }
+
+            widget_pro("Accesos directos", None, None, false, body, p).into_any_element()
+        }
+
+        /* ── 5. Mis tareas (`widgets.jsx:287-328`) ────────────────────────── */
+        "tasks" => {
+            let mut open: Vec<_> = app
+                .snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.status != "done")
+                .collect();
+            open.sort_by(|a, b| {
+                let da = if a.due_date.is_empty() { "9999" } else { a.due_date.as_str() };
+                let db = if b.due_date.is_empty() { "9999" } else { b.due_date.as_str() };
+                da.cmp(db)
+            });
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-tasks", "Tareas", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Tareas, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Mis tareas",
+                None,
+                act,
+                true,
+                if open.is_empty() {
+                    empty_state(IconName::ListCheck, "Nada urgente", "Las tareas en curso y las que vencen esta semana salen aquí.", None, p).into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(2.0)).children(open.into_iter().take(7).map(|t| {
+                        let tid = t.id.clone();
+                        let proj = app
+                            .snapshot
+                            .projects
+                            .iter()
+                            .find(|pr| pr.id == t.project_id)
+                            .map(|pr| pr.name.as_str())
+                            .unwrap_or("Sin proyecto");
+                        div()
+                            .id(ElementId::Name(format!("ht-row-{}", t.id).into()))
+                            .px(px(8.0))
+                            .py(px(7.0))
+                            .rounded(px(14.0))
+                            .hover(move |s| s.bg(p.surface_secondary))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("ht-done-{}", t.id).into()))
+                                    .w(px(22.0))
+                                    .h(px(22.0))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.border_color(p.success).bg(p.tone_soft_bg(Tone::Success)))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        if !this.home_editing {
+                                            this.move_task_status(&tid, "done", cx);
+                                        }
+                                    }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(IconName::CircleCheck, 14.0, p.muted.opacity(0.45))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(proj.to_string())),
+                            )
+                            .child(if !t.due_date.is_empty() {
+                                let tone = if t.due_date < today {
+                                    Tone::Danger
+                                } else if t.due_date == today {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Default
+                                };
+                                soft_chip(short_day_es(&t.due_date, &today), tone, p)
+                            } else {
+                                status_chip(&t.status, p)
+                            })
+                    }))
+                    .into_any_element()
+                },
                 p,
             )
             .into_any_element()
         }
-        "receivable" => widget(
-            "Por cobrar",
-            Some("Facturas con saldo pendiente".into()),
-            edit_action,
-            if open_invoices.is_empty() {
-                empty_state(IconName::CircleDollar, "Nada por cobrar", "Las facturas abiertas salen aquí.", None, p).into_any_element()
+
+        /* ── 6. Temporizador (`widgets.jsx:330-386`) ──────────────────────── */
+        "timer" => {
+            let running = app.timer_started_at.is_some();
+            let today_min: u64 = app
+                .snapshot
+                .time_entries
+                .iter()
+                .filter(|x| x.date == today)
+                .map(|x| x.minutes)
+                .sum();
+            let today_txt = if today_min >= 60 {
+                format!("{} h {} min", today_min / 60, today_min % 60)
             } else {
-                div().flex().flex_col().gap(px(6.0)).children(open_invoices.iter().take(5).map(|d| {
-                    let (_, _, due) = doc_total_num(d);
-                    let did = d.id.clone();
-                    div()
-                        .id(ElementId::Name(format!("hr-op-{}", d.id).into()))
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(14.0))
-                        .bg(p.surface_secondary)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.surface_tertiary))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.open_doc_editor(&did, cx);
-                        }))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(if d.number.is_empty() { "Borrador".into() } else { d.number.clone() }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().text_xs().font_weight(FontWeight::BOLD).child(format!("${due:.2}")))
-                                .child(status_chip(&d.status, p)),
-                        )
-                }))
-                .into_any_element()
-            },
-            p,
-        )
-        .into_any_element(),
-        "tasks" => {
-            let open: Vec<_> = app.snapshot.tasks.iter().filter(|t| t.status != "done").take(6).collect();
-            widget(
-                "Mis tareas",
-                Some("En curso y pendientes".into()),
-                edit_action,
-                if open.is_empty() {
-                    empty_state(IconName::ListCheck, "Nada urgente", "Tus tareas activas salen aquí.", None, p).into_any_element()
-                } else {
-                    div().flex().flex_col().gap(px(6.0)).children(open.into_iter().map(|t| {
-                        let tid = t.id.clone();
+                format!("{today_min} min")
+            };
+            let doing: Vec<_> = app
+                .snapshot
+                .tasks
+                .iter()
+                .filter(|t| t.status == "doing")
+                .take(3)
+                .collect();
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-horas", "Horas", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
+                    .into_any_element()
+            });
+
+            let body = if running {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
                         div()
-                            .px(px(10.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.success).child("EN MARCHA"))
+                            .child(div().text_3xl().font_weight(FontWeight::EXTRA_BOLD).child(app.timer_clock_text())),
+                    )
+                    .child(
+                        hero_button_icon("hw-tm-stop", IconName::Square, "Parar y guardar", BtnVariant::Danger, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.toggle_timer(cx);
+                                }
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("HOY"))
+                            .child(div().text_3xl().font_weight(FontWeight::EXTRA_BOLD).child(today_txt)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(doing.iter().map(|t| {
+                                hero_button_icon(
+                                    ElementId::Name(format!("hw-tm-t-{}", t.id).into()),
+                                    IconName::Play,
+                                    t.title.clone(),
+                                    BtnVariant::Secondary,
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.toggle_timer(cx);
+                                    }
+                                }))
+                            }))
+                            .child(
+                                hero_button_icon(
+                                    "hw-tm-start",
+                                    IconName::Play,
+                                    if doing.is_empty() { "Empezar" } else { "Otra cosa" },
+                                    if doing.is_empty() { BtnVariant::Primary } else { BtnVariant::Ghost },
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.toggle_timer(cx);
+                                    }
+                                })),
+                            ),
+                    )
+                    .into_any_element()
+            };
+
+            widget_pro("Temporizador", None, act, false, body, p).into_any_element()
+        }
+
+        /* ── 7. Horas de la semana (`widgets.jsx:390-420`) ────────────────── */
+        "week" => {
+            let today_d = Local::now().date_naive();
+            let days_from_mon = today_d.weekday().num_days_from_monday() as i64;
+            let monday = today_d - ChronoDuration::days(days_from_mon);
+            let day_names = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+            let mut billable_vals = Vec::with_capacity(7);
+            let mut other_vals = Vec::with_capacity(7);
+            let mut week_total_h = 0.0;
+
+            for i in 0..7i64 {
+                let iso = (monday + ChronoDuration::days(i)).format("%Y-%m-%d").to_string();
+                let mut b_min = 0u64;
+                let mut o_min = 0u64;
+                for e in &app.snapshot.time_entries {
+                    if e.date == iso {
+                        if e.billable {
+                            b_min += e.minutes;
+                        } else {
+                            o_min += e.minutes;
+                        }
+                    }
+                }
+                let bh = (b_min as f64 / 60.0 * 10.0).round() / 10.0;
+                let oh = (o_min as f64 / 60.0 * 10.0).round() / 10.0;
+                week_total_h += bh + oh;
+                billable_vals.push(bh);
+                other_vals.push(oh);
+            }
+
+            let hover_cols: Vec<AnyElement> = (0..7)
+                .map(|i| {
+                    div()
+                        .id(ElementId::Name(format!("hw-wk-hv-{i}").into()))
+                        .flex_1()
+                        .h_full()
+                        .cursor_pointer()
+                        .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                            if this.home_editing {
+                                return;
+                            }
+                            if *hovered {
+                                this.home_week_focus = Some(i);
+                                cx.notify();
+                            } else if this.home_week_focus == Some(i) {
+                                this.home_week_focus = None;
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+
+            widget_pro(
+                "Horas de la semana",
+                None,
+                None,
+                false,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{week_total_h:.1} h")))
+                            .child(div().text_xs().text_color(p.muted).child("esta semana")),
+                    )
+                    .child(composed_chart_hoverable(
+                        day_names.iter().map(|s| s.to_string()).collect(),
+                        vec![
+                            ChartSeries { name: "Facturables".into(), kind: SeriesKind::Bar, color: p.chart_in, values: billable_vals },
+                            ChartSeries { name: "No facturables".into(), kind: SeriesKind::Bar, color: p.cat[2], values: other_vals },
+                        ],
+                        170.0,
+                        false,
+                        app.home_week_focus,
+                        hover_cols,
+                        vec![],
+                        "",
+                        " h",
+                        p,
+                    )),
+                p,
+            )
+            .into_any_element()
+        }
+
+        /* ── 8. Para hoy (`widgets.jsx:169-190`) ──────────────────────────── */
+        "followups" => {
+            let due_leads: Vec<_> = app
+                .snapshot
+                .leads
+                .iter()
+                .filter(|l| {
+                    l.stage != "won"
+                        && l.stage != "lost"
+                        && l.next_at.as_deref().is_some_and(|d| !d.is_empty() && d <= today.as_str())
+                })
+                .take(6)
+                .collect();
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-follow", "Leads", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Para hoy",
+                None,
+                act,
+                true,
+                if due_leads.is_empty() {
+                    empty_state(IconName::Bell, "Todo al día", "Los seguimientos de leads que toquen hoy salen aquí.", None, p).into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(2.0)).children(due_leads.into_iter().map(|l| {
+                        let lid = l.id.clone();
+                        let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
+                        let late = next_iso < today.as_str();
+                        div()
+                            .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
+                            .px(px(8.0))
                             .py(px(7.0))
                             .rounded(px(14.0))
-                            .bg(p.surface_secondary)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_secondary))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.open_drawer(DrawerTarget::Lead(lid.clone()), cx);
+                                }
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(person_avatar(&l.name, p))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
+                            )
+                            .child(soft_chip(if late { "Atrasado" } else { "Hoy" }, if late { Tone::Danger } else { Tone::Warning }, p))
+                    }))
+                    .into_any_element()
+                },
+                p,
+            )
+            .into_any_element()
+        }
+
+        /* ── 9. Por cobrar (`widgets.jsx:192-221`) ────────────────────────── */
+        "receivable" => {
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-cobros", "Cobros", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Cobros, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Por cobrar",
+                None,
+                act,
+                true,
+                if open_invoices.is_empty() {
+                    empty_state(IconName::CircleDollar, "Nada por cobrar", "Las facturas con saldo pendiente salen aquí.", None, p).into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(2.0)).children(open_invoices.iter().take(6).map(|d| {
+                        let (_, _, due) = doc_total_num(d);
+                        let did = d.id.clone();
+                        let cust = app
+                            .snapshot
+                            .customers
+                            .iter()
+                            .find(|c| c.id == d.customer_id)
+                            .map(|c| c.name.as_str())
+                            .unwrap_or("Sin cliente");
+                        let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
+                        let due_lbl = d.due_date.as_deref().unwrap_or("—");
+                        div()
+                            .id(ElementId::Name(format!("hr-op-{}", d.id).into()))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_secondary))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.open_doc_editor(&did, cx);
+                                }
+                            }))
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(t.title.clone()))
+                            .gap(px(10.0))
                             .child(
-                                hero_button(ElementId::Name(format!("ht-done-{}", t.id).into()), "Hecha", BtnVariant::Soft(Tone::Success), p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.move_task_status(&tid, "done", cx))),
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                    .child(div().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap(px(3.0))
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${due:.2}")))
+                                    .child(status_chip(&d.computed_status(), p)),
                             )
                     }))
                     .into_any_element()
@@ -584,20 +1611,155 @@ fn render_home_widget_slot(
             )
             .into_any_element()
         }
+
+        /* ── 10. Embudo (`widgets.jsx:422-463`) ───────────────────────────── */
         "pipeline" => {
             let open_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.stage != "won" && l.stage != "lost").collect();
+            let won = app.snapshot.leads.iter().filter(|l| l.stage == "won").count();
+            let lost = app.snapshot.leads.iter().filter(|l| l.stage == "lost").count();
             let val: f64 = open_leads.iter().map(|l| l.value).sum();
-            widget(
+            let max_stage = ["new", "contacted", "proposal"]
+                .iter()
+                .map(|st| open_leads.iter().filter(|l| l.stage == *st).count())
+                .max()
+                .unwrap_or(1)
+                .max(1);
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-pipe", "Leads", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
                 "Embudo",
-                Some(format!("{} abiertos · ${val:.0} en juego", open_leads.len()).into()),
-                edit_action,
+                None,
+                act,
+                false,
                 if app.snapshot.leads.is_empty() {
-                    empty_state(IconName::Funnel, "Sin leads", "Cuando registres leads verás su avance aquí.", None, p).into_any_element()
+                    empty_state(
+                        IconName::Funnel,
+                        "Sin leads",
+                        "Cuando entren leads, aquí verás cuántos hay en cada paso.",
+                        Some(
+                            hero_button("hw-pipe-new", "Nuevo lead", BtnVariant::Primary, p)
+                                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewLead, w, cx)))
+                                .into_any_element(),
+                        ),
+                        p,
+                    )
+                    .into_any_element()
                 } else {
-                    div().flex().flex_col().gap(px(8.0)).children(["new", "contacted", "proposal"].into_iter().map(|st| {
-                        let n = open_leads.iter().filter(|l| l.stage == st).count();
-                        let ratio = (n as f32) / (open_leads.len().max(1) as f32);
-                        progress_meter(ElementId::Name(format!("hp-st-{st}").into()), st, format!("{n}"), ratio, p.accent, p)
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_baseline()
+                                .gap(px(18.0))
+                                .child(
+                                    div().flex().items_baseline().gap(px(5.0))
+                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(open_leads.len().to_string()))
+                                        .child(div().text_xs().text_color(p.muted).child("abiertos")),
+                                )
+                                .child(
+                                    div().flex().items_baseline().gap(px(5.0))
+                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("${val:.0}")))
+                                        .child(div().text_xs().text_color(p.muted).child("en juego")),
+                                )
+                                .children((won + lost > 0).then(|| {
+                                    let rate = (won * 100) / (won + lost);
+                                    div().flex().items_baseline().gap(px(5.0))
+                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{rate}%")))
+                                        .child(div().text_xs().text_color(p.muted).child("ganados"))
+                                })),
+                        )
+                        .child(div().flex().flex_col().gap(px(8.0)).children([
+                            ("new", "Nuevo"),
+                            ("contacted", "Contactado"),
+                            ("proposal", "Propuesta"),
+                        ].into_iter().map(|(st, lbl)| {
+                            let n = open_leads.iter().filter(|l| l.stage == st).count();
+                            let ratio = (n as f32) / (max_stage as f32);
+                            div()
+                                .id(ElementId::Name(format!("hp-st-row-{st}").into()))
+                                .rounded(px(12.0))
+                                .px(px(6.0))
+                                .py(px(4.0))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_secondary))
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.go_section(Section::Leads, cx);
+                                    }
+                                }))
+                                .child(progress_meter(ElementId::Name(format!("hp-st-{st}").into()), lbl, format!("{n}"), ratio, p.accent, p))
+                        })))
+                        .into_any_element()
+                },
+                p,
+            )
+            .into_any_element()
+        }
+
+        /* ── 11. Proyectos en curso (`widgets.jsx:465-498`) ───────────────── */
+        "projects" => {
+            let active_prj: Vec<_> = app
+                .snapshot
+                .projects
+                .iter()
+                .filter(|pr| pr.status == "active" || pr.status == "pending")
+                .take(5)
+                .collect();
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-prj", "Proyectos", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Proyectos, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Proyectos en curso",
+                None,
+                act,
+                true,
+                if active_prj.is_empty() {
+                    empty_state(IconName::Folder, "Sin proyectos en curso", "Los proyectos activos, con su avance y lo que falta por cobrar, salen aquí.", None, p).into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(4.0)).children(active_prj.into_iter().map(|pr| {
+                        let tot = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
+                        let dn = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
+                        let mins: u64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
+                        let pct = if tot > 0 { (dn as f32 / tot as f32) * 100.0 } else { 0.0 };
+                        div()
+                            .id(ElementId::Name(format!("hw-prj-{}", pr.id).into()))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_secondary))
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.go_section(Section::Proyectos, cx);
+                                }
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(progress_circle(pct, 36.0, Tone::Accent, true, p))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(pr.name.clone()))
+                                    .child(div().text_xs().text_color(p.muted).child(format!("{dn}/{tot} tareas · {} h", (mins as f64 / 60.0 * 10.0).round() / 10.0))),
+                            )
+                            .child(status_chip(&pr.status, p))
                     }))
                     .into_any_element()
                 },
@@ -605,59 +1767,203 @@ fn render_home_widget_slot(
             )
             .into_any_element()
         }
-        "projects" => widget(
-            "Proyectos en curso",
-            Some("Avance por tareas completadas".into()),
-            edit_action,
-            if app.snapshot.projects.is_empty() {
-                empty_state(IconName::Folder, "Sin proyectos", "Tus proyectos activos aparecerán aquí.", None, p).into_any_element()
-            } else {
-                div().flex().flex_col().gap(px(8.0)).children(app.snapshot.projects.iter().take(4).map(|pr| {
-                    let tot = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
-                    let dn = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
-                    let pct = if tot > 0 { (dn as f32 / tot as f32) * 100.0 } else { 0.0 };
-                    div()
-                        .px(px(10.0))
-                        .py(px(8.0))
-                        .rounded(px(14.0))
-                        .bg(p.surface_secondary)
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(progress_circle(pct, 36.0, Tone::Accent, true, p))
-                        .child(div().flex_1().text_xs().font_weight(FontWeight::SEMIBOLD).child(pr.name.clone()))
-                        .child(status_chip(&pr.status, p))
-                }))
-                .into_any_element()
-            },
-            p,
-        )
-        .into_any_element(),
-        "timer" => {
-            let running = app.timer_started_at.is_some();
-            widget(
-                "Temporizador",
-                Some(if running { "En marcha" } else { "Listo para registrar" }.into()),
-                edit_action,
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_2xl().font_weight(FontWeight::EXTRA_BOLD).child(app.timer_clock_text()))
-                    .child(
-                        hero_button_icon(
-                            "hw-tm-btn",
-                            if running { IconName::Square } else { IconName::Play },
-                            if running { "Parar" } else { "Empezar" },
-                            if running { BtnVariant::Danger } else { BtnVariant::Primary },
-                            p,
-                        )
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx))),
-                    ),
+
+        /* ── 12. Próximos días (`widgets.jsx:520-556`) ────────────────────── */
+        "upcoming" => {
+            let today_d = Local::now().date_naive();
+            let end_iso = (today_d + ChronoDuration::days(14)).format("%Y-%m-%d").to_string();
+            let in_14 = |d: &str| !d.is_empty() && d >= today.as_str() && d <= end_iso.as_str();
+
+            let mut by_day: BTreeMap<String, Vec<(IconName, Tone, String, Section)>> = BTreeMap::new();
+            for d in &open_invoices {
+                if let Some(ref due) = d.due_date
+                    && in_14(due)
+                {
+                    let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Cliente");
+                    by_day.entry(due.clone()).or_default().push((
+                        IconName::CircleDollar,
+                        Tone::Warning,
+                        format!("Vence {} de {cust}", if d.number.is_empty() { "factura" } else { &d.number }),
+                        Section::Facturas,
+                    ));
+                }
+            }
+            for t in &app.snapshot.tasks {
+                if t.status != "done" && in_14(&t.due_date) {
+                    by_day.entry(t.due_date.clone()).or_default().push((
+                        IconName::ListCheck,
+                        Tone::Accent,
+                        t.title.clone(),
+                        Section::Tareas,
+                    ));
+                }
+            }
+            for l in &app.snapshot.leads {
+                if l.stage != "won"
+                    && l.stage != "lost"
+                    && let Some(ref na) = l.next_at
+                    && in_14(na)
+                {
+                    by_day.entry(na.clone()).or_default().push((
+                        IconName::Funnel,
+                        Tone::Success,
+                        format!("Seguimiento: {}", l.name),
+                        Section::Leads,
+                    ));
+                }
+            }
+
+            widget_pro(
+                "Próximos días",
+                None,
+                None,
+                false,
+                if by_day.is_empty() {
+                    empty_state(IconName::Calendar, "Dos semanas tranquilas", "Vencimientos, tareas, seguimientos y publicaciones de los próximos 14 días salen aquí.", None, p).into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(10.0)).children(by_day.into_iter().take(6).enumerate().map(|(di, (day, items))| {
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(10.0))
+                            .child(div().w(px(58.0)).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(short_day_es(&day, &today)))
+                            .child(
+                                div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).children(items.into_iter().enumerate().map(|(ii, (ico, tone, txt, sec))| {
+                                    div()
+                                        .id(ElementId::Name(format!("hu-{di}-{ii}").into()))
+                                        .px(px(6.0))
+                                        .py(px(3.0))
+                                        .rounded(px(8.0))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p.surface_secondary))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            if !this.home_editing {
+                                                this.go_section(sec, cx);
+                                            }
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(icon(ico, 13.0, p.tone_fg(tone)))
+                                        .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(txt))
+                                })),
+                            )
+                    }))
+                    .into_any_element()
+                },
                 p,
             )
             .into_any_element()
         }
+
+        /* ── 13. Documentos recientes (`widgets.jsx:558-583`) ─────────────── */
+        "docs" => {
+            let mut recent: Vec<&DocRecord> = app.snapshot.docs.iter().collect();
+            recent.sort_by(|a, b| {
+                let ka = if a.updated_at.is_empty() { a.issue_date.as_str() } else { a.updated_at.as_str() };
+                let kb = if b.updated_at.is_empty() { b.issue_date.as_str() } else { b.updated_at.as_str() };
+                kb.cmp(ka)
+            });
+
+            let act = (!editing).then(|| {
+                widget_more_link("hw-more-docs", "Facturas", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Facturas, cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Documentos recientes",
+                None,
+                act,
+                true,
+                if recent.is_empty() {
+                    empty_state(
+                        IconName::FileText,
+                        "Sin documentos",
+                        "Facturas, cotizaciones y propuestas recientes salen aquí.",
+                        Some(
+                            hero_button("hw-docs-new", "Nueva factura", BtnVariant::Primary, p)
+                                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewDoc("invoice"), w, cx)))
+                                .into_any_element(),
+                        ),
+                        p,
+                    )
+                    .into_any_element()
+                } else {
+                    div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(6).map(|d| {
+                        let (tot, _, _) = doc_total_num(d);
+                        let did = d.id.clone();
+                        let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Sin cliente");
+                        let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
+                        div()
+                            .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(14.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_secondary))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.open_doc_editor(&did, cx);
+                                }
+                            }))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(icon(IconName::FileText, 15.0, p.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                    .child(div().text_xs().text_color(p.muted).child(format!("{num} · {}", d.issue_date))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_end()
+                                    .gap(px(3.0))
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${tot:.2}")))
+                                    .child(status_chip(&d.computed_status(), p)),
+                            )
+                    }))
+                    .into_any_element()
+                },
+                p,
+            )
+            .into_any_element()
+        }
+
+        /* ── 14. Notas rápidas (`widgets.jsx:500-518`) ────────────────────── */
+        "notes" => {
+            let act = (!editing).then(|| {
+                hero_button_icon("hw-notes-save", IconName::FloppyDisk, "Guardar", BtnVariant::Ghost, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.save_home_notes_now(cx)))
+                    .into_any_element()
+            });
+
+            widget_pro(
+                "Notas",
+                None,
+                act,
+                false,
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(Input::new(&app.in_home_notes))
+                    .child(div().text_xs().text_color(p.muted).child("Libreta rápida guardada en tu base local SQLite.")),
+                p,
+            )
+            .into_any_element()
+        }
+
+        /* ── 15. Lo último que pasó (`widgets.jsx:223-241`) ───────────────── */
         _ => {
             let mut events: Vec<TimelineEvent> = Vec::new();
             for d in app.snapshot.docs.iter().take(4) {
@@ -679,12 +1985,13 @@ fn render_home_widget_slot(
                     trailing: e.date.clone(),
                 });
             }
-            widget(
+            widget_pro(
                 "Lo último que pasó",
-                Some("Actividad reciente en el estudio".into()),
-                edit_action,
+                None,
+                None,
+                false,
                 if events.is_empty() {
-                    empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
+                    empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
                 } else {
                     hero_timeline(&events, p).into_any_element()
                 },

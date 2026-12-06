@@ -8,8 +8,9 @@ use crate::icons::{IconName, icon};
 use crate::motion::{animate_meter_width, animate_toast_enter};
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, hsla, px,
+    AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
+    div, hsla, point, px, quad, size,
 };
 
 /// `Chip variant="soft"`.
@@ -171,25 +172,100 @@ pub fn person_avatar(name: &str, p: Palette) -> Div {
         .child(text)
 }
 
+/// Fondo de matriz de puntos GPU (`dot-grid`) para el lienzo personalizable y espacios vacíos
+/// del tablero Bento de Inicio.
+pub fn dot_grid_backdrop(spacing_px: f32, dot_radius: f32, color: Hsla) -> Div {
+    let step = spacing_px.max(10.0);
+    let r = dot_radius.max(0.8);
+    div().absolute().inset_0().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, _, window, _cx| {
+                let x0: f32 = bounds.origin.x.into();
+                let y0: f32 = bounds.origin.y.into();
+                let w: f32 = bounds.size.width.into();
+                let h: f32 = bounds.size.height.into();
+                if w < step || h < step {
+                    return;
+                }
+                let cols = ((w / step).floor() as usize).min(120);
+                let rows = ((h / step).floor() as usize).min(120);
+                let d = r * 2.0;
+                for row in 0..=rows {
+                    let cy = y0 + step * 0.5 + row as f32 * step;
+                    if cy > y0 + h - r {
+                        break;
+                    }
+                    for col in 0..=cols {
+                        let cx = x0 + step * 0.5 + col as f32 * step;
+                        if cx > x0 + w - r {
+                            break;
+                        }
+                        window.paint_quad(quad(
+                            Bounds::new(point(px(cx - r), px(cy - r)), size(px(d), px(d))),
+                            Corners::all(px(r)),
+                            color,
+                            Edges::default(),
+                            hsla(0.0, 0.0, 0.0, 0.0),
+                            BorderStyle::Solid,
+                        ));
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Enlace compacto de esquina de Widget (`Gastos →`, `Cobros →`, `Tareas →`) exacto de `widgets.jsx:More`.
+pub fn widget_more_link(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded_full()
+        .cursor_pointer()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.muted)
+        .hover(move |s| s.bg(p.surface_tertiary).text_color(p.fg))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(label.into())
+        .child(icon(IconName::ArrowRight, 11.0, p.muted))
+}
+
 /// `Widget` de doble marco exacto de `src/ui/pro/Widget.jsx`:
 /// marco exterior `rounded-[28px]` (`surface-secondary`, `p-[6px]`) + superficie interior `rounded-[22px]`.
-pub fn widget(
+/// Soporta `flush` (padding compacto para listas) y `h_full()` para alinear filas de rejilla Bento.
+pub fn widget_pro(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
     action: Option<AnyElement>,
+    flush: bool,
     body: impl IntoElement,
     p: Palette,
 ) -> Div {
+    let hover_border = p.fg.opacity(if p.dark { 0.16 } else { 0.12 });
     let mut header = div()
+        .min_h(px(36.0))
         .px(px(12.0))
-        .pt(px(6.0))
-        .pb(px(8.0))
+        .pt(px(5.0))
+        .pb(px(7.0))
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(px(10.0))
         .child(
             div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
@@ -203,15 +279,17 @@ pub fn widget(
                 .children(description.map(|d| div().text_xs().text_color(p.muted).child(d))),
         );
     if let Some(act) = action {
-        header = header.child(act);
+        header = header.child(div().flex_none().child(act));
     }
 
     div()
         .w_full()
+        .h_full()
         .rounded(px(28.0))
         .bg(p.surface_secondary)
         .border_1()
         .border_color(p.border)
+        .hover(move |s| s.border_color(hover_border))
         .p(px(6.0))
         .flex()
         .flex_col()
@@ -219,14 +297,26 @@ pub fn widget(
         .child(
             div()
                 .w_full()
+                .flex_1()
                 .rounded(px(22.0))
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
                 .shadow(p.surface_shadow())
-                .p(px(18.0))
+                .p(px(if flush { 8.0 } else { 16.0 }))
                 .child(body),
         )
+}
+
+/// `Widget` estándar retrocompatible.
+pub fn widget(
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    action: Option<AnyElement>,
+    body: impl IntoElement,
+    p: Palette,
+) -> Div {
+    widget_pro(title, description, action, false, body, p)
 }
 
 /// `Card` superficie blanca (`#ffffff` / `#17171a`) `rounded-[24px]`.
@@ -294,6 +384,68 @@ pub struct KpiSpec {
     pub spark_color: Option<Hsla>,
 }
 
+/// Celda KPI individual reutilizable (permite adjuntar `on_click` + hover `bg-surface-secondary`
+/// exacto de `src/ui/pro/Widget.jsx:88-91`).
+pub fn kpi_cell(id: impl Into<ElementId>, item: KpiSpec, clickable: bool, p: Palette) -> Stateful<Div> {
+    let val_color = item.tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
+    let spark_c = item.spark_color.unwrap_or_else(|| {
+        if let Some((d, up_good)) = item.delta {
+            if d.abs() < 0.0005 {
+                p.muted
+            } else if (d > 0.0) == up_good {
+                p.success
+            } else {
+                p.danger
+            }
+        } else {
+            p.accent
+        }
+    });
+
+    let mut left = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(div().text_xs().text_color(p.muted).child(item.label))
+        .child(
+            div()
+                .text_2xl()
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_color(val_color)
+                .child(item.value),
+        );
+    if let Some((delta, up_good)) = item.delta {
+        left = left.child(trend_chip(delta, up_good, Some(&item.sub), p));
+    } else {
+        left = left.child(div().text_xs().text_color(p.muted).child(item.sub));
+    }
+
+    let mut col = div()
+        .id(id)
+        .flex_1()
+        .min_w(px(0.0))
+        .rounded(px(16.0))
+        .p(px(8.0))
+        .flex()
+        .items_end()
+        .justify_between()
+        .gap(px(10.0))
+        .child(left);
+
+    if clickable {
+        col = col.cursor_pointer().hover(move |s| s.bg(p.surface_secondary));
+    } else {
+        col = col.hover(move |s| s.bg(p.surface_secondary.opacity(0.6)));
+    }
+
+    if item.spark.len() > 1 {
+        col = col.child(sparkline(item.spark, spark_c, 92.0, 34.0, p));
+    }
+    col
+}
+
 pub fn kpi_group_widget(
     title: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -304,59 +456,28 @@ pub fn kpi_group_widget(
     let mut row = div().w_full().flex().items_stretch();
     for (idx, item) in items.into_iter().enumerate() {
         if idx > 0 {
-            row = row.child(div().w(px(1.0)).mx(px(18.0)).my(px(4.0)).bg(p.separator));
+            row = row.child(div().w(px(1.0)).mx(px(10.0)).my(px(4.0)).bg(p.separator));
         }
-        let val_color = item.tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
-        let spark_c = item.spark_color.unwrap_or_else(|| {
-            if let Some((d, up_good)) = item.delta {
-                if d.abs() < 0.0005 {
-                    p.muted
-                } else if (d > 0.0) == up_good {
-                    p.success
-                } else {
-                    p.danger
-                }
-            } else {
-                p.accent
-            }
-        });
-
-        let mut left = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .child(div().text_xs().text_color(p.muted).child(item.label))
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .text_color(val_color)
-                    .child(item.value),
-            );
-        if let Some((delta, up_good)) = item.delta {
-            left = left.child(trend_chip(delta, up_good, Some(&item.sub), p));
-        } else {
-            left = left.child(div().text_xs().text_color(p.muted).child(item.sub));
-        }
-
-        let mut col = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap(px(10.0))
-            .child(left);
-
-        if item.spark.len() > 1 {
-            col = col.child(sparkline(item.spark, spark_c, 92.0, 34.0, p));
-        }
-        row = row.child(col);
+        row = row.child(kpi_cell(ElementId::Name(format!("kpi-c-{idx}").into()), item, false, p));
     }
-
     widget(title, description, action, row, p)
+}
+
+/// Versión interactiva de `KpiGroup` donde el llamador construye cada `kpi_cell` con su `on_click`.
+pub fn kpi_group_interactive(
+    title: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    cells: Vec<AnyElement>,
+    p: Palette,
+) -> Div {
+    let mut row = div().w_full().flex().items_stretch();
+    for (idx, cell) in cells.into_iter().enumerate() {
+        if idx > 0 {
+            row = row.child(div().w(px(1.0)).mx(px(10.0)).my(px(4.0)).bg(p.separator));
+        }
+        row = row.child(cell);
+    }
+    widget_pro(title, None, action, false, row, p)
 }
 
 /// Medidor proporcional animado (`Meter` / `ProgressBar` HeroUI v3).

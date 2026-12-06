@@ -71,6 +71,10 @@ pub struct Lead {
     pub currency: String,
     #[serde(default)]
     pub notes: String,
+    #[serde(rename = "nextAt", default)]
+    pub next_at: Option<String>,
+    #[serde(rename = "nextNote", default)]
+    pub next_note: String,
     #[serde(rename = "convertedCustomerId", default)]
     pub converted_customer_id: Option<String>,
     #[serde(rename = "updatedAt", default)]
@@ -411,14 +415,29 @@ pub struct HomeWidgetSlot {
     pub size: String, // "s" | "m" | "l" | "xl"
 }
 
+/// Disposición oficial por defecto de `Inicio` (`src/ui/negocio/home/widgets.jsx:DEFAULT_LAYOUT`).
 pub fn default_home_layout() -> Vec<HomeWidgetSlot> {
     vec![
         HomeWidgetSlot { id: "kpis".into(), size: "xl".into() },
         HomeWidgetSlot { id: "cashflow".into(), size: "l".into() },
-        HomeWidgetSlot { id: "categories".into(), size: "s".into() },
         HomeWidgetSlot { id: "shortcuts".into(), size: "s".into() },
+        HomeWidgetSlot { id: "tasks".into(), size: "s".into() },
         HomeWidgetSlot { id: "receivable".into(), size: "s".into() },
+        HomeWidgetSlot { id: "followups".into(), size: "s".into() },
+        HomeWidgetSlot { id: "categories".into(), size: "s".into() },
         HomeWidgetSlot { id: "activity".into(), size: "s".into() },
+    ]
+}
+
+/// Accesos directos por defecto (`src/ui/negocio/home/widgets.jsx:DEFAULT_SHORTCUTS`).
+pub fn default_home_shortcuts() -> Vec<String> {
+    vec![
+        "factura".into(),
+        "horas".into(),
+        "tarea".into(),
+        "gasto".into(),
+        "lead".into(),
+        "pagina".into(),
     ]
 }
 
@@ -875,6 +894,35 @@ impl LocalDb {
         self.set_meta("ui:home_layout:v1", &json)
     }
 
+    /// Carga la lista personalizada de accesos directos de `Inicio` (`ui:home_shortcuts:v1`).
+    pub fn load_home_shortcuts(&self) -> Vec<String> {
+        self.get_meta("ui:home_shortcuts:v1")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(default_home_shortcuts)
+    }
+
+    /// Guarda los accesos directos elegidos en el `ShortcutPicker` de `Inicio`.
+    pub fn save_home_shortcuts(&self, shortcuts: &[String]) -> Result<()> {
+        let json = serde_json::to_string(shortcuts)?;
+        self.set_meta("ui:home_shortcuts:v1", &json)
+    }
+
+    /// Carga las notas rápidas del widget `Notas` (`ui:home_notes:v1`).
+    pub fn load_home_notes(&self) -> String {
+        self.get_meta("ui:home_notes:v1")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    /// Guarda las notas rápidas del widget `Notas` en SQLite.
+    pub fn save_home_notes(&self, notes: &str) -> Result<()> {
+        self.set_meta("ui:home_notes:v1", notes)
+    }
+
     pub fn list_campaigns(&self) -> Result<Vec<Campaign>> {
         parse_rows(self.list_crm_rows("crm_campaigns")?)
     }
@@ -903,7 +951,7 @@ impl LocalDb {
             p.id = gen_crm_id("pag");
         }
         if p.icon.is_empty() {
-            p.icon = "📄".into();
+            p.icon = "article".into();
         }
         p.updated_at = now_iso();
         self.upsert_crm_local("crm_pages", &p.id, &serde_json::to_value(&p)?)?;
@@ -1159,6 +1207,8 @@ impl LocalDb {
             value: 1450.0,
             currency: "USD".into(),
             notes: "Interesada en rediseño web + CRM".into(),
+            next_at: Some(today.clone()),
+            next_note: "Enviar propuesta revisada".into(),
             converted_customer_id: None,
             updated_at: now.clone(),
         };
@@ -1173,6 +1223,8 @@ impl LocalDb {
             value: 850.0,
             currency: "USD".into(),
             notes: "Menú QR + fotografía de producto".into(),
+            next_at: None,
+            next_note: String::new(),
             converted_customer_id: None,
             updated_at: now.clone(),
         };
@@ -1383,8 +1435,13 @@ mod tests {
         assert_eq!(dup.status, "draft");
         assert!(dup.number.is_empty());
         let mut custom = default_home_layout();
+        assert_eq!(custom.len(), 8);
         custom.push(HomeWidgetSlot { id: "pipeline".into(), size: "m".into() });
         db.save_home_layout(&custom).expect("save layout");
         assert_eq!(db.load_home_layout().len(), custom.len());
+        db.save_home_shortcuts(&["factura".into(), "go:cobros".into()]).expect("save shortcuts");
+        assert_eq!(db.load_home_shortcuts(), vec!["factura".to_string(), "go:cobros".to_string()]);
+        db.save_home_notes("Llamar a cliente mañana").expect("save notes");
+        assert_eq!(db.load_home_notes(), "Llamar a cliente mañana");
     }
 }

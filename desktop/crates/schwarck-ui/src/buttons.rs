@@ -27,15 +27,17 @@ pub enum BtnVariant {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BtnSize {
+    Xs,
     Sm,
     Md,
     Lg,
 }
 
 impl BtnSize {
-    /// Medidas exactas HeroUI v3 (`button.css`: `md:h-8`, `md:h-9`, `md:h-10`).
+    /// Medidas exactas HeroUI v3 (`button.css`: `md:h-8`, `md:h-9`, `md:h-10`) + `Xs` compacto.
     pub fn height(self) -> f32 {
         match self {
+            BtnSize::Xs => 24.0,
             BtnSize::Sm => 32.0,
             BtnSize::Md => 36.0,
             BtnSize::Lg => 40.0,
@@ -44,6 +46,7 @@ impl BtnSize {
 
     pub fn pad_x(self) -> f32 {
         match self {
+            BtnSize::Xs => 8.0,
             BtnSize::Sm => 12.0,
             BtnSize::Md => 16.0,
             BtnSize::Lg => 20.0,
@@ -52,6 +55,7 @@ impl BtnSize {
 
     pub fn icon_px(self) -> f32 {
         match self {
+            BtnSize::Xs => 13.0,
             BtnSize::Sm => 15.0,
             BtnSize::Md => 16.0,
             BtnSize::Lg => 18.0,
@@ -122,7 +126,7 @@ pub fn button(
         .gap(px(7.0));
 
     el = match size {
-        BtnSize::Sm => el.text_xs(),
+        BtnSize::Xs | BtnSize::Sm => el.text_xs(),
         BtnSize::Md => el.text_sm(),
         BtnSize::Lg => el.text_base(),
     };
@@ -333,17 +337,30 @@ pub fn split_button_shell(
     )
 }
 
-/// Pieza interna izquierda/derecha de un `SplitButton` o `ButtonGroup` (sin borde propio).
-pub fn group_segment_button(
+/// Posición de una pieza dentro de un `ButtonGroup` / `SplitButton` para conservar el
+/// `border-radius` exterior al pasar el cursor (`hover` y `active`) sin recortes cuadrados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentEdge {
+    Left,
+    Middle,
+    Right,
+    Only,
+}
+
+/// Pieza interna izquierda/centro/derecha de un `SplitButton` o `ButtonGroup` conservando
+/// el radio exacto de cápsula en sus bordes exteriores durante hover/active.
+pub fn group_segment_button_edge(
     id: impl Into<ElementId>,
     ico: Option<IconName>,
     label: Option<SharedString>,
     variant: BtnVariant,
     size: BtnSize,
+    edge: SegmentEdge,
     p: Palette,
 ) -> Stateful<Div> {
     let (_, hover_bg, fg, _) = resolve_button_colors(variant, p);
     let h = size.height();
+    let r = px(h * 0.5);
     let ic = size.icon_px();
     let icon_only = label.is_none();
 
@@ -358,9 +375,27 @@ pub fn group_segment_button(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(6.0))
-        .hover(move |s| s.bg(hover_bg))
-        .active(move |s| s.bg(hover_bg).opacity(0.88));
+        .gap(px(6.0));
+
+    el = match edge {
+        SegmentEdge::Left => el
+            .rounded_tl(r)
+            .rounded_bl(r)
+            .hover(move |s| s.bg(hover_bg).rounded_tl(r).rounded_bl(r))
+            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tl(r).rounded_bl(r)),
+        SegmentEdge::Right => el
+            .rounded_tr(r)
+            .rounded_br(r)
+            .hover(move |s| s.bg(hover_bg).rounded_tr(r).rounded_br(r))
+            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tr(r).rounded_br(r)),
+        SegmentEdge::Only => el
+            .rounded_full()
+            .hover(move |s| s.bg(hover_bg).rounded_full())
+            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_full()),
+        SegmentEdge::Middle => el
+            .hover(move |s| s.bg(hover_bg))
+            .active(move |s| s.bg(hover_bg).opacity(0.88)),
+    };
 
     if icon_only {
         el = el.w(px(h));
@@ -374,6 +409,42 @@ pub fn group_segment_button(
         el = el.child(t);
     }
     el
+}
+
+/// Pieza izquierda de un `SplitButton` / `ButtonGroup` (esquinas izquierdas en cápsula).
+pub fn group_segment_left(
+    id: impl Into<ElementId>,
+    ico: Option<IconName>,
+    label: Option<SharedString>,
+    variant: BtnVariant,
+    size: BtnSize,
+    p: Palette,
+) -> Stateful<Div> {
+    group_segment_button_edge(id, ico, label, variant, size, SegmentEdge::Left, p)
+}
+
+/// Pieza derecha de un `SplitButton` / `ButtonGroup` (esquinas derechas en cápsula).
+pub fn group_segment_right(
+    id: impl Into<ElementId>,
+    ico: Option<IconName>,
+    label: Option<SharedString>,
+    variant: BtnVariant,
+    size: BtnSize,
+    p: Palette,
+) -> Stateful<Div> {
+    group_segment_button_edge(id, ico, label, variant, size, SegmentEdge::Right, p)
+}
+
+/// Pieza interna central de un `SplitButton` o `ButtonGroup` (sin borde propio).
+pub fn group_segment_button(
+    id: impl Into<ElementId>,
+    ico: Option<IconName>,
+    label: Option<SharedString>,
+    variant: BtnVariant,
+    size: BtnSize,
+    p: Palette,
+) -> Stateful<Div> {
+    group_segment_button_edge(id, ico, label, variant, size, SegmentEdge::Middle, p)
 }
 
 /// `ToggleButtonGroup` HeroUI v3 (usado en `ThemeSwitch` [Claro | Oscuro] y formatos).
@@ -432,6 +503,43 @@ pub fn toggle_group_item(
     }
     if let Some(t) = label {
         el = el.child(t);
+    }
+    el
+}
+
+/// Elemento individual compacto dentro de `ToggleButtonGroup` (ideal para la barra de edición
+/// flotante `S / M / L / XL` de los widgets de Inicio sin desbordarse jamás).
+pub fn toggle_group_item_compact(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let fg = if selected { p.segment_fg } else { p.muted };
+    let mut el = div()
+        .id(id)
+        .h(px(22.0))
+        .min_w(px(24.0))
+        .px(px(7.0))
+        .rounded_full()
+        .bg(if selected {
+            p.segment
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.0)
+        })
+        .text_color(fg)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(label.into());
+
+    if selected {
+        el = el.shadow(p.segment_shadow());
+    } else {
+        el = el.hover(move |s| s.text_color(p.fg).bg(p.surface_hover.opacity(0.45)));
     }
     el
 }
