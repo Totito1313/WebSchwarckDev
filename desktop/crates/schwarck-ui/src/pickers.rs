@@ -6,12 +6,12 @@
 //! - `AlertDialog`: diálogo de confirmación destructiva con icono rojo suave, mensaje y botones `Cancelar` / `Eliminar`.
 
 use crate::icons::{IconName, icon};
-use crate::motion::{animate_drawer_enter, animate_modal_enter};
+use crate::motion::{animate_drawer_enter, animate_modal_enter, animate_popover_enter};
 use crate::overlays::separator_h;
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, hsla, px,
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, MouseButton, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, hsla, px,
 };
 
 /* ── Select + ListBox HeroUI v3 ──────────────────────────────────────────── */
@@ -370,6 +370,227 @@ pub fn drawer_right_shell(
             ElementId::Name(format!("drawer-r-{seq}").into()),
             panel,
         ))
+}
+
+/* ── ComboBox multiselección + Menú contextual HeroUI v3 ─────────────────── */
+
+/// Disparador compacto de `ComboBox` multiselección HeroUI v3 que muestra el contador
+/// de ítems seleccionados y sincroniza con la `ActionBar` flotante inferior.
+pub fn combobox_trigger(
+    id: impl Into<ElementId>,
+    placeholder: impl Into<SharedString>,
+    selected_count: usize,
+    open: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let has_sel = selected_count > 0;
+    let mut trigger = div()
+        .id(id)
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded_full()
+        .bg(if has_sel {
+            p.tone_soft_bg(Tone::Accent)
+        } else {
+            p.surface_secondary
+        })
+        .border_1()
+        .border_color(if open || has_sel { p.accent } else { p.border })
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_tertiary))
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(icon(
+            IconName::ListCheck,
+            13.0,
+            if has_sel { p.accent_soft_fg } else { p.muted },
+        ))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if has_sel { p.accent_soft_fg } else { p.muted })
+                .child(if has_sel {
+                    SharedString::from(format!(
+                        "{selected_count} {}",
+                        if selected_count == 1 { "seleccionado" } else { "seleccionados" }
+                    ))
+                } else {
+                    placeholder.into()
+                }),
+        )
+        .child(icon(
+            if open { IconName::ChevronUp } else { IconName::ChevronDown },
+            12.0,
+            if has_sel { p.accent_soft_fg } else { p.muted },
+        ));
+    trigger = trigger.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    trigger
+}
+
+/// Opción seleccionable dentro de `combobox_popover` con `hero_checkbox` + subtítulo/importe.
+pub fn combobox_item(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    trailing: Option<SharedString>,
+    checked: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let mut mid = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(if checked { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .text_color(p.fg)
+                .child(title.into()),
+        );
+    if let Some(sub) = subtitle {
+        mid = mid.child(div().text_xs().text_color(p.muted).child(sub));
+    }
+
+    div()
+        .id(id)
+        .w_full()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
+        .bg(if checked {
+            p.tone_soft_bg(Tone::Accent)
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.0)
+        })
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_tertiary))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(16.0))
+                .h(px(16.0))
+                .flex_none()
+                .rounded(px(5.0))
+                .bg(if checked { p.accent } else { p.surface })
+                .border_1()
+                .border_color(if checked { p.accent } else { p.border })
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(checked.then(|| icon(IconName::Check, 11.0, p.accent_fg))),
+        )
+        .child(mid)
+        .children(trailing.map(|t| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(t)
+        }))
+}
+
+/// Panel desplegable animado de `ComboBox` multiselección HeroUI v3 con cabecera `Todos / Limpiar`.
+pub fn combobox_popover(
+    seq: u64,
+    heading: impl Into<SharedString>,
+    header_actions: Vec<AnyElement>,
+    items: Vec<AnyElement>,
+    width_px: f32,
+    p: Palette,
+) -> Div {
+    let panel = div()
+        .w(px(width_px))
+        .rounded(px(18.0))
+        .bg(p.overlay)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.overlay_shadow())
+        .p(px(8.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .px(px(6.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(heading.into()),
+                )
+                .child(div().flex().items_center().gap(px(4.0)).children(header_actions)),
+        )
+        .child(separator_h(p))
+        .child(
+            div()
+                .id(ElementId::Name(format!("cbx-scroll-{seq}").into()))
+                .max_h(px(230.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(items),
+        );
+
+    div().child(animate_popover_enter(
+        ElementId::Name(format!("cbx-pop-{seq}").into()),
+        panel,
+    ))
+}
+
+/// Menú contextual flotante HeroUI v3 para acciones rápidas sobre filas o widgets de `Inicio`.
+pub fn context_menu_popover(
+    seq: u64,
+    heading: Option<SharedString>,
+    items: Vec<AnyElement>,
+    width_px: f32,
+    p: Palette,
+) -> Div {
+    let mut panel = div()
+        .w(px(width_px))
+        .rounded(px(18.0))
+        .bg(p.overlay)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.overlay_shadow())
+        .p(px(6.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .flex()
+        .flex_col()
+        .gap(px(2.0));
+
+    if let Some(h) = heading {
+        panel = panel
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pt(px(4.0))
+                    .pb(px(5.0))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.muted)
+                    .child(h),
+            )
+            .child(separator_h(p));
+    }
+    panel = panel.children(items);
+
+    div().child(animate_popover_enter(
+        ElementId::Name(format!("ctx-menu-{seq}").into()),
+        panel,
+    ))
 }
 
 /* ── AlertDialog destructivo HeroUI v3 ───────────────────────────────────── */

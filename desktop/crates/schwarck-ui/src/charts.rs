@@ -8,12 +8,67 @@
 //!   tramos, enfoque interactivo por categoría (engrosa +4px y muestra detalle centrado) y leyenda lateral.
 //! - `progress_circle`: anillo de progreso vectorial HeroUI v3 (`ProgressCircle`).
 
+use crate::motion::{animate_hover_band_slide, animate_tooltip_fade};
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, Corners, Div, Edges, FontWeight, Hsla, ParentElement,
-    PathBuilder, Pixels, SharedString, Styled, canvas, div, hsla, linear_color_stop,
-    linear_gradient, point, px, quad, size,
+    AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
+    ParentElement, PathBuilder, Pixels, SharedString, Styled, canvas, div, hsla,
+    linear_color_stop, linear_gradient, point, px, quad, size,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(Debug, Default, Clone)]
+struct ChartHoverTrack {
+    plot_width: f32,
+    last_idx: Option<usize>,
+    from_idx: Option<usize>,
+    to_idx: Option<usize>,
+    seq: u64,
+}
+
+/// Registro compartido para deslizar suavemente la banda de foco entre columnas en `ComposedChart`.
+#[derive(Debug, Default, Clone)]
+pub struct ChartHoverRegistry {
+    inner: Rc<RefCell<HashMap<String, ChartHoverTrack>>>,
+}
+
+impl ChartHoverRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn resolve(&self, key: &str, active_idx: Option<usize>, n: usize) -> Option<(f32, f32, f32, u64)> {
+        let mut map = self.inner.borrow_mut();
+        let tr = map.entry(key.to_string()).or_default();
+        if tr.last_idx != active_idx {
+            tr.from_idx = tr.last_idx;
+            tr.to_idx = active_idx;
+            tr.last_idx = active_idx;
+            tr.seq = tr.seq.wrapping_add(1);
+        }
+        let target = active_idx?;
+        if n == 0 || target >= n || tr.plot_width < 20.0 {
+            return None;
+        }
+        let slot = tr.plot_width / n as f32;
+        let to_x = target as f32 * slot + 2.0;
+        let from_x = tr
+            .from_idx
+            .filter(|&i| i < n)
+            .map(|i| i as f32 * slot + 2.0)
+            .unwrap_or(to_x);
+        Some((from_x, to_x, (slot - 4.0).max(6.0), tr.seq))
+    }
+
+    fn set_width(&self, key: &str, w: f32) {
+        if w >= 20.0 && w.is_finite() {
+            let mut map = self.inner.borrow_mut();
+            map.entry(key.to_string()).or_default().plot_width = w;
+        }
+    }
+}
 
 /* ── Utilidades matemáticas compartidas (`niceScale` & `foldParts`) ──────── */
 
@@ -238,10 +293,11 @@ pub fn composed_chart(
     composed_chart_interactive(labels, series, height_px, as_table, None, vec![], p)
 }
 
-/// Versión interactiva con soporte de hover real por columna y globo flotante posicionado sobre
-/// el lienzo (`charts.jsx:280-311`), más prefijo/sufijo de formato (`"$"`, `" h"`).
+/// Versión interactiva con soporte de hover real por columna, banda deslizante suave entre puntos
+/// (cuando se pasa `hover_reg`) y globo flotante animado (`charts.jsx:280-311`).
 #[allow(clippy::too_many_arguments)]
-pub fn composed_chart_hoverable(
+pub fn composed_chart_smooth(
+    hover_reg: Option<(&ChartHoverRegistry, &'static str)>,
     labels: Vec<String>,
     series: Vec<ChartSeries>,
     height_px: f32,
@@ -253,6 +309,8 @@ pub fn composed_chart_hoverable(
     value_suffix: &'static str,
     p: Palette,
 ) -> Div {
+    let smooth_band = hover_reg.and_then(|(reg, key)| reg.resolve(key, active_idx, labels.len()));
+    let has_external_band = smooth_band.is_some();
     let fmt_val = |v: f64| -> String {
         if value_suffix == " h" {
             format!("{value_prefix}{v:.1}{value_suffix}")
@@ -406,8 +464,9 @@ pub fn composed_chart_hoverable(
                 ));
             }
 
-            // 1b. Banda de columna activa (`charts.jsx:217`)
-            if let Some(ai) = active_idx
+            // 1b. Banda de columna activa (`charts.jsx:217`) — si no hay banda animada externa
+            if !has_external_band
+                && let Some(ai) = active_idx
                 && ai < n
             {
                 let bx = x0 + ai as f32 * slot;
@@ -547,7 +606,7 @@ pub fn composed_chart_hoverable(
     )
     .size_full();
 
-    // Globo flotante `bg-overlay` posicionado en el lado opuesto al cursor (`charts.jsx:295-311`)
+    // Globo flotante `bg-overlay` con fade suave posicionado en el lado opuesto al cursor (`charts.jsx:295-311`)
     let tooltip_el = active_idx.and_then(|ai| {
         let lbl = labels.get(ai)?;
         let on_left = ai >= n / 2;
@@ -588,16 +647,47 @@ pub fn composed_chart_hoverable(
                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(fmt_val(v)))
             }));
 
+        let tt_key = hover_reg.map(|(_, k)| k).unwrap_or("chart");
+        let animated_card = animate_tooltip_fade(
+            ElementId::Name(format!("tt-{tt_key}-{ai}").into()),
+            card,
+        );
         let mut wrap = div().absolute().top(px(6.0));
         wrap = if on_left { wrap.left(px(12.0)) } else { wrap.right(px(12.0)) };
-        Some(wrap.child(card))
+        Some(wrap.child(animated_card))
     });
 
     let mut plot_stage = div()
         .relative()
         .flex_1()
-        .h(px(height_px))
-        .child(plot);
+        .h(px(height_px));
+
+    // Banda activa deslizante a 120 FPS detrás del lienzo de barras y líneas
+    if let Some((from_x, to_x, bw, seq)) = smooth_band {
+        let key = hover_reg.map(|(_, k)| k).unwrap_or("chart");
+        let band_base = div()
+            .absolute()
+            .top(px(10.0))
+            .bottom(px(10.0))
+            .rounded(px(10.0))
+            .bg(p.surface_secondary)
+            .flex()
+            .justify_center()
+            .child(div().w(px(1.0)).h_full().bg(p.border));
+        if (from_x - to_x).abs() > 0.5 {
+            plot_stage = plot_stage.child(animate_hover_band_slide(
+                ElementId::Name(format!("ch-band-{key}-{seq}").into()),
+                from_x,
+                to_x,
+                bw,
+                band_base,
+            ));
+        } else {
+            plot_stage = plot_stage.child(band_base.left(px(to_x)).w(px(bw)));
+        }
+    }
+
+    plot_stage = plot_stage.child(plot);
 
     if !hover_columns.is_empty() {
         plot_stage = plot_stage.child(
@@ -611,6 +701,19 @@ pub fn composed_chart_hoverable(
     }
     if let Some(tt) = tooltip_el {
         plot_stage = plot_stage.child(tt);
+    }
+    if let Some((reg, key)) = hover_reg {
+        let reg_cb = reg.clone();
+        plot_stage = plot_stage.on_children_prepainted(move |bounds, _window, _cx| {
+            if let Some(b) = bounds.iter().max_by(|a, b| {
+                let wa: f32 = a.size.width.into();
+                let wb: f32 = b.size.width.into();
+                wa.partial_cmp(&wb).unwrap_or(std::cmp::Ordering::Equal)
+            }) {
+                let w: f32 = b.size.width.into();
+                reg_cb.set_width(key, w);
+            }
+        });
     }
 
     let x_row = if !x_buttons.is_empty() {
@@ -648,6 +751,35 @@ pub fn composed_chart_hoverable(
         .child(x_row)
 }
 
+/// Versión interactiva con soporte de hover real por columna y globo flotante animado (`charts.jsx:280-311`).
+#[allow(clippy::too_many_arguments)]
+pub fn composed_chart_hoverable(
+    labels: Vec<String>,
+    series: Vec<ChartSeries>,
+    height_px: f32,
+    as_table: bool,
+    active_idx: Option<usize>,
+    hover_columns: Vec<AnyElement>,
+    x_buttons: Vec<AnyElement>,
+    value_prefix: &'static str,
+    value_suffix: &'static str,
+    p: Palette,
+) -> Div {
+    composed_chart_smooth(
+        None,
+        labels,
+        series,
+        height_px,
+        as_table,
+        active_idx,
+        hover_columns,
+        x_buttons,
+        value_prefix,
+        value_suffix,
+        p,
+    )
+}
+
 /// Gráfico compuesto HeroUI Pro interactivo (`charts.jsx`), retrocompatible.
 pub fn composed_chart_interactive(
     labels: Vec<String>,
@@ -682,9 +814,15 @@ pub struct DonutPart {
 }
 
 /// Pliega las categorías a máximo `max` (por defecto 5), agrupando el resto en «Otras».
+/// Orden determinista (por valor descendente y desempate alfabético) para evitar saltos en hover.
 pub fn fold_parts(parts: &[DonutPart], max: usize, p: Palette) -> Vec<(String, f64, Hsla)> {
     let mut sorted: Vec<&DonutPart> = parts.iter().filter(|x| x.value > 0.0).collect();
-    sorted.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal));
+    sorted.sort_by(|a, b| {
+        b.value
+            .partial_cmp(&a.value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.label.cmp(&b.label))
+    });
     if sorted.len() <= max {
         return sorted
             .into_iter()
@@ -989,5 +1127,24 @@ mod tests {
         assert_eq!(folded.len(), 5);
         assert_eq!(folded[4].0, "Otras");
         assert!((folded[4].1 - 600.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fold_parts_tie_breaks_deterministically_by_label() {
+        let p = AppTheme::Light.palette();
+        let a = vec![
+            DonutPart { label: "Referido".into(), value: 2.0, color: None },
+            DonutPart { label: "Instagram".into(), value: 2.0, color: None },
+        ];
+        let b = vec![
+            DonutPart { label: "Instagram".into(), value: 2.0, color: None },
+            DonutPart { label: "Referido".into(), value: 2.0, color: None },
+        ];
+        let fa = fold_parts(&a, 5, p);
+        let fb = fold_parts(&b, 5, p);
+        assert_eq!(fa[0].0, "Instagram");
+        assert_eq!(fb[0].0, "Instagram");
+        assert_eq!(fa[1].0, "Referido");
+        assert_eq!(fb[1].0, "Referido");
     }
 }

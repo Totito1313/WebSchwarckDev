@@ -27,13 +27,13 @@ impl SwitchSize {
         // (track_w, track_h, track_radius, thumb_w, thumb_h, thumb_radius, icon_px)
         match self {
             SwitchSize::Sm => (32.0, 16.0, 8.0, 16.5, 12.0, 6.0, 9.0),
-            SwitchSize::Md => (40.0, 20.0, 10.0, 22.0, 16.0, 8.0, 11.0),
-            SwitchSize::Lg => (48.0, 24.0, 12.0, 27.5, 20.0, 10.0, 13.0),
+            SwitchSize::Md => (40.0, 20.0, 10.0, 22.0, 16.0, 8.0, 10.5),
+            SwitchSize::Lg => (48.0, 24.0, 12.0, 27.5, 20.0, 10.0, 12.0),
         }
     }
 }
 
-/// Iconos interactivos opcionales de `Switch` (en la perilla y/o en los extremos del riel).
+/// Iconos interactivos opcionales de `Switch` dentro de la píldora activa/inactiva (`thumb_on`/`thumb_off`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwitchIcons {
     pub thumb_on: Option<IconName>,
@@ -43,7 +43,7 @@ pub struct SwitchIcons {
 }
 
 impl SwitchIcons {
-    /// Preset clásico HeroUI: check encendido / equis apagada dentro de la perilla.
+    /// Preset clásico HeroUI: check encendido / equis apagada únicamente dentro de la píldora.
     pub fn check_xmark() -> Self {
         Self {
             thumb_on: Some(IconName::Check),
@@ -53,18 +53,18 @@ impl SwitchIcons {
         }
     }
 
-    /// Preset con iconos en el riel y en la perilla (p. ej. Luna/Sol o Campana/Silencio).
+    /// Preset con iconos únicamente dentro de la píldora activa/inactiva (p. ej. Luna/Sol o Campana/Silencio).
     pub fn pair(on_icon: IconName, off_icon: IconName) -> Self {
         Self {
             thumb_on: Some(on_icon),
             thumb_off: Some(off_icon),
-            track_start: Some(on_icon),
-            track_end: Some(off_icon),
+            track_start: None,
+            track_end: None,
         }
     }
 }
 
-/// Control visual `Switch` exacto de HeroUI v3 (`Switch.Control` + `Switch.Thumb` animado).
+/// Control visual `Switch` exacto de HeroUI v3 (`Switch.Control` + `Switch.Thumb` centrado al píxel).
 /// `anim_seq` > 0 dispara el deslizamiento 120 FPS desde el extremo opuesto; `0` lo dibuja en reposo.
 #[allow(clippy::too_many_arguments)]
 pub fn hero_switch(
@@ -78,9 +78,10 @@ pub fn hero_switch(
 ) -> Stateful<Div> {
     let id_val: ElementId = id.into();
     let (tw, th, tr, kw, kh, kr, ic) = size.geometry();
-    let pad = 2.0;
-    let off_x = pad;
-    let on_x = tw - kw - pad;
+    let pad_y = ((th - kh) * 0.5).round();
+    let pad_x = pad_y;
+    let off_x = pad_x;
+    let on_x = tw - kw - pad_x;
     let (from_x, to_x) = if anim_seq == 0 {
         let x = if checked { on_x } else { off_x };
         (x, x)
@@ -96,7 +97,6 @@ pub fn hero_switch(
     } else {
         p.surface_hover
     };
-    // HeroUI v3 `switch.css`: off = bg-white text-black, on = bg-accent-foreground text-accent
     let thumb_bg: Hsla = if checked {
         p.accent_fg
     } else {
@@ -110,9 +110,9 @@ pub fn hero_switch(
 
     let mut thumb = div()
         .absolute()
-        .top(px(pad))
+        .top(px(pad_y))
+        .bottom(px(pad_y))
         .w(px(kw))
-        .h(px(kh))
         .rounded(px(kr))
         .bg(thumb_bg)
         .shadow(p.switch_thumb_shadow())
@@ -139,7 +139,6 @@ pub fn hero_switch(
         .h(px(th))
         .rounded(px(tr))
         .bg(track_bg)
-        .overflow_hidden()
         .flex()
         .items_center();
 
@@ -147,32 +146,6 @@ pub fn hero_switch(
         track = track.opacity(0.45);
     } else {
         track = track.cursor_pointer().hover(move |s| s.bg(track_hover));
-    }
-
-    // Iconos sutiles en los extremos del riel (visibles en el lado descubierto por la perilla)
-    if let Some(start_ico) = icons.track_start {
-        track = track.child(
-            div()
-                .absolute()
-                .left(px(5.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(if checked { 0.85 } else { 0.0 })
-                .child(icon(start_ico, ic, p.accent_fg)),
-        );
-    }
-    if let Some(end_ico) = icons.track_end {
-        track = track.child(
-            div()
-                .absolute()
-                .right(px(5.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(if checked { 0.0 } else { 0.65 })
-                .child(icon(end_ico, ic, p.muted)),
-        );
     }
 
     track.child(thumb_el)

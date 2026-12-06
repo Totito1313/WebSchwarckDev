@@ -402,10 +402,11 @@ fn render_tab_controls(
                         app.theme.is_dark(),
                         SwitchSize::Lg,
                         SwitchIcons::pair(IconName::Moon, IconName::Sun),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("cat-sw-theme") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, w, cx| {
+                        this.last_toggled_switch = Some("cat-sw-theme");
                         this.switch_seq += 1;
                         this.toggle_theme(w, cx);
                     })),
@@ -418,11 +419,12 @@ fn render_tab_controls(
                         app.catalog_switch_a,
                         SwitchSize::Md,
                         SwitchIcons::check_xmark(),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("cat-sw-a") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.catalog_switch_a = !this.catalog_switch_a;
+                        this.last_toggled_switch = Some("cat-sw-a");
                         this.switch_seq += 1;
                         cx.notify();
                     })),
@@ -438,12 +440,21 @@ fn render_tab_controls(
                                 .items_center()
                                 .gap(px(8.0))
                                 .child(
-                                    hero_switch("cat-sw-sm", app.catalog_switch_b, SwitchSize::Sm, SwitchIcons::default(), false, app.switch_seq, p)
-                                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                                            this.catalog_switch_b = !this.catalog_switch_b;
-                                            this.switch_seq += 1;
-                                            cx.notify();
-                                        })),
+                                    hero_switch(
+                                        "cat-sw-sm",
+                                        app.catalog_switch_b,
+                                        SwitchSize::Sm,
+                                        SwitchIcons::default(),
+                                        false,
+                                        if app.last_toggled_switch == Some("cat-sw-b") { app.switch_seq } else { 0 },
+                                        p,
+                                    )
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.catalog_switch_b = !this.catalog_switch_b;
+                                        this.last_toggled_switch = Some("cat-sw-b");
+                                        this.switch_seq += 1;
+                                        cx.notify();
+                                    })),
                                 )
                                 .child(div().text_xs().text_color(p.muted).child("Pequeño (Sm)")),
                         )

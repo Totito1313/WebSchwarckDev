@@ -5,7 +5,7 @@
 use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
-use crate::motion::{animate_meter_width, animate_toast_enter};
+use crate::motion::animate_toast_enter;
 use crate::tokens::{Palette, Tone};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
@@ -384,9 +384,15 @@ pub struct KpiSpec {
     pub spark_color: Option<Hsla>,
 }
 
-/// Celda KPI individual reutilizable (permite adjuntar `on_click` + hover `bg-surface-secondary`
-/// exacto de `src/ui/pro/Widget.jsx:88-91`).
-pub fn kpi_cell(id: impl Into<ElementId>, item: KpiSpec, clickable: bool, p: Palette) -> Stateful<Div> {
+/// Celda KPI individual reutilizable con tamaño configurable de sparkline y hover táctil.
+pub fn kpi_cell_sized(
+    id: impl Into<ElementId>,
+    item: KpiSpec,
+    clickable: bool,
+    spark_w: f32,
+    spark_h: f32,
+    p: Palette,
+) -> Stateful<Div> {
     let val_color = item.tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
     let spark_c = item.spark_color.unwrap_or_else(|| {
         if let Some((d, up_good)) = item.delta {
@@ -425,9 +431,12 @@ pub fn kpi_cell(id: impl Into<ElementId>, item: KpiSpec, clickable: bool, p: Pal
     let mut col = div()
         .id(id)
         .flex_1()
+        .h_full()
         .min_w(px(0.0))
         .rounded(px(16.0))
-        .p(px(8.0))
+        .border_1()
+        .border_color(hsla(0.0, 0.0, 0.0, 0.0))
+        .p(px(10.0))
         .flex()
         .items_end()
         .justify_between()
@@ -435,15 +444,23 @@ pub fn kpi_cell(id: impl Into<ElementId>, item: KpiSpec, clickable: bool, p: Pal
         .child(left);
 
     if clickable {
-        col = col.cursor_pointer().hover(move |s| s.bg(p.surface_secondary));
+        col = col
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.surface_secondary).border_color(p.border));
     } else {
-        col = col.hover(move |s| s.bg(p.surface_secondary.opacity(0.6)));
+        col = col.hover(move |s| s.bg(p.surface_secondary.opacity(0.65)));
     }
 
     if item.spark.len() > 1 {
-        col = col.child(sparkline(item.spark, spark_c, 92.0, 34.0, p));
+        col = col.child(sparkline(item.spark, spark_c, spark_w, spark_h, p));
     }
     col
+}
+
+/// Celda KPI individual reutilizable (permite adjuntar `on_click` + hover `bg-surface-secondary`
+/// exacto de `src/ui/pro/Widget.jsx:88-91`).
+pub fn kpi_cell(id: impl Into<ElementId>, item: KpiSpec, clickable: bool, p: Palette) -> Stateful<Div> {
+    kpi_cell_sized(id, item, clickable, 92.0, 34.0, p)
 }
 
 pub fn kpi_group_widget(
@@ -480,17 +497,57 @@ pub fn kpi_group_interactive(
     widget_pro(title, None, action, false, row, p)
 }
 
-/// Medidor proporcional animado (`Meter` / `ProgressBar` HeroUI v3).
+/// Barra proporcional GPU 100 % responsiva al ancho disponible (`w_full()`).
+pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) -> Div {
+    let pct = ratio.clamp(0.0, 1.0);
+    let track = p.surface_tertiary;
+    let h = height_px.max(4.0);
+    div().w_full().h(px(h)).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, _, window, _cx| {
+                let x0: f32 = bounds.origin.x.into();
+                let y0: f32 = bounds.origin.y.into();
+                let w: f32 = bounds.size.width.into();
+                let bh: f32 = bounds.size.height.into();
+                if w < 4.0 || bh < 2.0 {
+                    return;
+                }
+                let r = bh * 0.5;
+                window.paint_quad(quad(
+                    Bounds::new(point(px(x0), px(y0)), size(px(w), px(bh))),
+                    Corners::all(px(r)),
+                    track,
+                    Edges::default(),
+                    hsla(0.0, 0.0, 0.0, 0.0),
+                    BorderStyle::Solid,
+                ));
+                if pct > 0.001 {
+                    let fw = (w * pct).clamp(bh.max(7.0).min(w), w);
+                    window.paint_quad(quad(
+                        Bounds::new(point(px(x0), px(y0)), size(px(fw), px(bh))),
+                        Corners::all(px(r)),
+                        color,
+                        Edges::default(),
+                        hsla(0.0, 0.0, 0.0, 0.0),
+                        BorderStyle::Solid,
+                    ));
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Medidor proporcional 100 % responsivo (`Meter` / `ProgressBar` HeroUI v3).
 pub fn progress_meter(
-    id: impl Into<ElementId>,
+    _id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     right_text: impl Into<SharedString>,
     ratio: f32,
     color: Hsla,
     p: Palette,
 ) -> Div {
-    let pct = ratio.clamp(0.0, 1.0);
-    let max_px = 260.0 * pct;
     div()
         .w_full()
         .flex()
@@ -501,6 +558,7 @@ pub fn progress_meter(
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(8.0))
                 .child(
                     div()
                         .text_xs()
@@ -508,21 +566,183 @@ pub fn progress_meter(
                         .text_color(p.fg)
                         .child(label.into()),
                 )
-                .child(div().text_xs().text_color(p.muted).child(right_text.into())),
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(right_text.into()),
+                ),
+        )
+        .child(mini_proportion_bar(ratio, 7.0, color, p))
+}
+
+/// Fila horizontal de 3 columnas del `Embudo` (`[Etapa] | [Barra responsiva full-width] | [Conteo 0/1/2/10]`)
+/// con paridad exacta respecto a `src/ui/negocio/home/widgets.jsx:445-460`.
+pub fn funnel_stage_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: usize,
+    ratio: f32,
+    color: Hsla,
+    p: Palette,
+) -> Stateful<Div> {
+    let eff_ratio = if count == 0 { 0.0 } else { ratio.clamp(0.0, 1.0) };
+    div()
+        .id(id)
+        .w_full()
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(12.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_secondary))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .w(px(90.0))
+                .flex_none()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if count > 0 { p.fg } else { p.muted })
+                .child(label.into()),
         )
         .child(
             div()
-                .w(px(260.0))
-                .h(px(7.0))
-                .rounded_full()
-                .bg(p.surface_tertiary)
-                .overflow_hidden()
-                .child(animate_meter_width(
-                    id,
-                    max_px,
-                    div().h_full().rounded_full().bg(color),
-                )),
+                .flex_1()
+                .min_w(px(40.0))
+                .child(mini_proportion_bar(eff_ratio, 10.0, color, p)),
         )
+        .child(
+            div()
+                .w(px(30.0))
+                .flex_none()
+                .text_right()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(if count > 0 { p.fg } else { p.muted })
+                .child(count.to_string()),
+        )
+}
+
+/// Barra de progreso segmentada con **hitos (dots)** para `Proyectos en curso` y pantalla `Proyectos`.
+/// Elimina el recorte del `%` en círculos pequeños y muestra visualmente los segmentos/hitos completados,
+/// el hito activo con halo sutil y los pendientes.
+pub fn milestone_progress_bar(
+    segments: usize,
+    done_segments: usize,
+    pct: f32,
+    tone: Tone,
+    p: Palette,
+) -> Div {
+    let segs = segments.clamp(3, 8);
+    let done = done_segments.min(segs);
+    let clamped_pct = pct.clamp(0.0, 100.0);
+    let fill = p.tone_solid(tone);
+    let halo = fill.opacity(0.24);
+    let track = p.surface_tertiary;
+    let border = p.border;
+    let surface = p.surface;
+
+    div().w_full().h(px(16.0)).child(
+        canvas(
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, _, window, _cx| {
+                let x0: f32 = bounds.origin.x.into();
+                let y0: f32 = bounds.origin.y.into();
+                let w: f32 = bounds.size.width.into();
+                let h: f32 = bounds.size.height.into();
+                if w < 36.0 || h < 8.0 {
+                    return;
+                }
+                let cy = y0 + h * 0.5;
+                let bar_h = 5.0_f32;
+                let bar_y = cy - bar_h * 0.5;
+                let dot_r = 3.5_f32;
+                let pad_x = dot_r + 2.0;
+                let inner_w = (w - pad_x * 2.0).max(16.0);
+                let step = inner_w / segs as f32;
+                let gap = 5.0_f32;
+
+                // 1. Segmentos entre hitos
+                let frac_progress = (clamped_pct / 100.0) * segs as f32;
+                for i in 0..segs {
+                    let sx = x0 + pad_x + i as f32 * step + gap * 0.5;
+                    let sw = (step - gap).max(4.0);
+                    window.paint_quad(quad(
+                        Bounds::new(point(px(sx), px(bar_y)), size(px(sw), px(bar_h))),
+                        Corners::all(px(bar_h * 0.5)),
+                        track,
+                        Edges::default(),
+                        hsla(0.0, 0.0, 0.0, 0.0),
+                        BorderStyle::Solid,
+                    ));
+
+                    let seg_fill_ratio = if i < done {
+                        1.0
+                    } else {
+                        (frac_progress - i as f32).clamp(0.0, 1.0)
+                    };
+                    if seg_fill_ratio > 0.02 {
+                        let fw = (sw * seg_fill_ratio).clamp(bar_h.min(sw), sw);
+                        window.paint_quad(quad(
+                            Bounds::new(point(px(sx), px(bar_y)), size(px(fw), px(bar_h))),
+                            Corners::all(px(bar_h * 0.5)),
+                            fill,
+                            Edges::default(),
+                            hsla(0.0, 0.0, 0.0, 0.0),
+                            BorderStyle::Solid,
+                        ));
+                    }
+                }
+
+                // 2. Puntos de hito (`segs + 1` nodos: inicio + cada hito)
+                for i in 0..=segs {
+                    let dx = x0 + pad_x + i as f32 * step;
+                    let reached = i <= done || (i as f32) <= frac_progress + 0.05;
+                    let is_current = !reached && i == done + 1 && clamped_pct < 99.5;
+                    if is_current {
+                        let hr = dot_r + 3.0;
+                        window.paint_quad(quad(
+                            Bounds::new(point(px(dx - hr), px(cy - hr)), size(px(hr * 2.0), px(hr * 2.0))),
+                            Corners::all(px(hr)),
+                            halo,
+                            Edges::default(),
+                            hsla(0.0, 0.0, 0.0, 0.0),
+                            BorderStyle::Solid,
+                        ));
+                    }
+                    let dot_bg = if reached {
+                        fill
+                    } else if is_current {
+                        surface
+                    } else {
+                        track
+                    };
+                    let dot_border = if reached {
+                        surface
+                    } else if is_current {
+                        fill
+                    } else {
+                        border
+                    };
+                    window.paint_quad(quad(
+                        Bounds::new(
+                            point(px(dx - dot_r), px(cy - dot_r)),
+                            size(px(dot_r * 2.0), px(dot_r * 2.0)),
+                        ),
+                        Corners::all(px(dot_r)),
+                        dot_bg,
+                        Edges::all(px(1.5)),
+                        dot_border,
+                        BorderStyle::Solid,
+                    ));
+                }
+            },
+        )
+        .size_full(),
+    )
 }
 
 /// Tarjeta `Stat` compacta de 4 columnas (`src/ui/kit/parts.jsx:Stat`) para fichas de Clientes/Documentos.

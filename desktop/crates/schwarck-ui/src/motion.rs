@@ -8,7 +8,33 @@ use gpui::{
     Animation, AnimationElement, AnimationExt, Div, ElementId, Styled, ease_in_out, ease_out_quint,
     pulsating_between, px,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
+
+/// Registro ligero de anchos pintados (`px`) de los widgets de `Inicio` para animar
+/// expansiones y contracciones suaves al cambiar entre `S`, `M`, `L` y `XL`.
+#[derive(Debug, Default, Clone)]
+pub struct WidgetBoundsRegistry {
+    widths: Rc<RefCell<HashMap<String, f32>>>,
+}
+
+impl WidgetBoundsRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_width(&self, id: &str, w: f32) {
+        if w > 40.0 && w.is_finite() {
+            self.widths.borrow_mut().insert(id.to_string(), w);
+        }
+    }
+
+    pub fn width_of(&self, id: &str) -> Option<f32> {
+        self.widths.borrow().get(id).copied()
+    }
+}
 
 /// Curva exacta `--ease-out-fluid: cubic-bezier(0.32, 0.72, 0, 1)` usada por HeroUI v3
 /// en `Tabs.Indicator`, `Switch.Thumb` y `Segment`.
@@ -207,6 +233,65 @@ pub fn animate_loader_dot(id: impl Into<ElementId>, phase: f32, el: Div) -> Anim
             let shifted = (delta + phase).fract();
             let wave = (shifted * std::f32::consts::TAU).sin().mul_add(0.5, 0.5);
             this.opacity(0.28 + 0.72 * wave)
+        },
+    )
+}
+
+/// Expansión o contracción fluida a 120 FPS al redimensionar widgets de `Inicio` (`260 ms`, `ease_out_fluid`).
+pub fn animate_widget_expand_contract(
+    id: impl Into<ElementId>,
+    from_w: f32,
+    to_w: f32,
+    expanding: bool,
+    el: Div,
+) -> AnimationElement<Div> {
+    let start_w = from_w.max(180.0);
+    let end_w = to_w.max(180.0);
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(260)).with_easing(ease_out_fluid),
+        move |this, delta| {
+            let cur_w = start_w + (end_w - start_w) * delta;
+            let breathe = if expanding {
+                (1.0 - delta) * 4.0
+            } else {
+                (1.0 - delta) * -3.0
+            };
+            this.w(px(cur_w))
+                .max_w_full()
+                .mt(px(breathe))
+                .opacity(0.88 + 0.12 * delta)
+        },
+    )
+}
+
+/// Aparición suave del globo flotante de gráficos (`135 ms`, `ease_out_fluid`).
+pub fn animate_tooltip_fade(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(135)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let y = (1.0 - delta) * 4.0;
+            this.opacity(delta).mt(px(y))
+        },
+    )
+}
+
+/// Deslizamiento suave de la banda activa entre columnas al mover el cursor sobre gráficos (`175 ms`, `ease_out_fluid`).
+pub fn animate_hover_band_slide(
+    id: impl Into<ElementId>,
+    from_x: f32,
+    to_x: f32,
+    band_w: f32,
+    el: Div,
+) -> AnimationElement<Div> {
+    let bw = band_w.max(8.0);
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(175)).with_easing(ease_out_fluid),
+        move |this, delta| {
+            let x = from_x + (to_x - from_x) * delta;
+            this.left(px(x)).w(px(bw))
         },
     )
 }

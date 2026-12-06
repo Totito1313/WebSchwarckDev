@@ -7,15 +7,15 @@
 
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::{
-    Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Context, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use schwarck_core::models::DocRecord;
 use schwarck_ui::{
     BtnSize, BtnVariant, IconName, Palette, TabsVariant, Tone, button, close_button,
     dropdown_item, group_segment_left, group_segment_right, hero_button, hero_button_icon, icon,
-    popover_surface, separator_h, sliding_tabs, soft_chip, split_button_shell, status_chip,
-    tab_item, widget,
+    icon_button, popover_surface, separator_h, sliding_tabs, soft_chip, split_button_shell,
+    status_chip, tab_item, widget,
 };
 
 pub fn render_doc_editor(
@@ -94,6 +94,7 @@ pub fn render_doc_editor(
                 BtnSize::Sm,
                 p,
             )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _ev, _w, cx| {
                 this.doc_editor_menu_open = !this.doc_editor_menu_open;
                 cx.notify();
@@ -200,6 +201,19 @@ pub fn render_doc_editor(
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .child(
+                    hero_button(
+                        "ed-iva-toggle",
+                        if doc.tax.as_ref().is_some_and(|t| t.rate > 0.0) { "IVA 16%" } else { "Exento" },
+                        BtnVariant::Tertiary,
+                        p,
+                    )
+                    .on_click(cx.listener({
+                        let did = doc_id.clone();
+                        let next_rate = if doc.tax.as_ref().is_some_and(|t| t.rate > 0.0) { 0.0 } else { 16.0 };
+                        move |this, _ev, _w, cx| this.set_doc_tax_rate(&did, next_rate, cx)
+                    })),
+                )
                 .child(
                     hero_button(
                         "ed-cur-toggle",
@@ -349,7 +363,9 @@ pub fn render_doc_editor(
                         .child(div().w(px(30.0))),
                 )
                 .children(doc.items.iter().enumerate().map(|(idx, ln)| {
-                    let did = doc_id.clone();
+                    let did_dec = doc_id.clone();
+                    let did_inc = doc_id.clone();
+                    let did_rm = doc_id.clone();
                     div()
                         .px(px(10.0))
                         .py(px(8.0))
@@ -360,13 +376,29 @@ pub fn render_doc_editor(
                         .items_center()
                         .gap(px(8.0))
                         .child(div().flex_1().text_xs().font_weight(FontWeight::MEDIUM).child(ln.description.clone()))
-                        .child(div().w(px(56.0)).text_right().text_xs().text_color(p.muted).child(format!("{:.1}", ln.qty)))
+                        .child(
+                            div()
+                                .w(px(82.0))
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(3.0))
+                                .child(
+                                    icon_button(ElementId::Name(format!("ed-qdec-{idx}").into()), IconName::Minus, BtnVariant::Ghost, BtnSize::Xs, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bump_doc_line_qty(&did_dec, idx, -1.0, cx))),
+                                )
+                                .child(div().w(px(26.0)).text_center().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{:.0}", ln.qty)))
+                                .child(
+                                    icon_button(ElementId::Name(format!("ed-qinc-{idx}").into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Xs, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bump_doc_line_qty(&did_inc, idx, 1.0, cx))),
+                                ),
+                        )
                         .child(div().w(px(84.0)).text_right().text_xs().text_color(p.muted).child(format!("${:.2}", ln.price)))
                         .child(div().w(px(88.0)).text_right().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${:.2}", ln.qty * ln.price)))
                         .child(
                             close_button(ElementId::Name(format!("ed-rm-ln-{idx}").into()), p)
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.remove_doc_line(&did, idx, cx);
+                                    this.remove_doc_line(&did_rm, idx, cx);
                                 })),
                         )
                 }))

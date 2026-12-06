@@ -657,9 +657,28 @@ impl LocalDb {
         };
         task.status = match task.status.as_str() {
             "todo" => "doing".into(),
-            "doing" => "done".into(),
+            "doing" => "review".into(),
+            "review" => "done".into(),
             _ => "todo".into(),
         };
+        Ok(Some(self.save_task(task)?))
+    }
+
+    pub fn set_task_priority(&self, task_id: &str, priority: &str) -> Result<Option<Task>> {
+        let tasks = self.list_tasks()?;
+        let Some(mut task) = tasks.into_iter().find(|t| t.id == task_id) else {
+            return Ok(None);
+        };
+        task.priority = priority.into();
+        Ok(Some(self.save_task(task)?))
+    }
+
+    pub fn set_task_due_date(&self, task_id: &str, due_date: &str) -> Result<Option<Task>> {
+        let tasks = self.list_tasks()?;
+        let Some(mut task) = tasks.into_iter().find(|t| t.id == task_id) else {
+            return Ok(None);
+        };
+        task.due_date = due_date.into();
         Ok(Some(self.save_task(task)?))
     }
 

@@ -71,14 +71,38 @@ pub fn grid_col_header(
     cell
 }
 
-/// Contenedor `DataGrid` HeroUI Pro con barra de filtros, fila de cabeceras y filas seleccionables.
+/// Campo de búsqueda HeroUI v3 (`SearchField.Group`) alineado en píldora con lupa y botón limpiar opcional.
+pub fn search_field_pill(
+    input_el: AnyElement,
+    clear_btn: Option<AnyElement>,
+    width_px: f32,
+    p: Palette,
+) -> Div {
+    div()
+        .w(px(width_px))
+        .h(px(36.0))
+        .px(px(12.0))
+        .rounded_full()
+        .bg(p.field_bg)
+        .border_1()
+        .border_color(p.border)
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(icon(IconName::Magnifier, 14.0, p.muted))
+        .child(div().flex_1().min_w(px(0.0)).child(input_el))
+        .children(clear_btn)
+}
+
+/// Contenedor `DataGrid` HeroUI Pro (`table.css`): tarjeta `rounded-[24px]` con padding interior
+/// de `8px` para que la cabecera `rounded-[14px]` jamás sobresalga con esquinas grises cuadradas.
 pub fn data_grid_shell(
     toolbar: Option<AnyElement>,
     header_cells: Vec<AnyElement>,
     rows: Vec<AnyElement>,
     p: Palette,
 ) -> Div {
-    let mut wrap = div().w_full().flex().flex_col().gap(px(10.0));
+    let mut wrap = div().w_full().flex().flex_col().gap(px(12.0));
     if let Some(tb) = toolbar {
         wrap = wrap.child(tb);
     }
@@ -86,22 +110,22 @@ pub fn data_grid_shell(
     wrap.child(
         div()
             .w_full()
-            .rounded(px(22.0))
+            .rounded(px(24.0))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .shadow(p.surface_shadow())
-            .overflow_hidden()
+            .p(px(8.0))
             .flex()
             .flex_col()
+            .gap(px(6.0))
             .child(
                 div()
                     .w_full()
-                    .px(px(10.0))
-                    .py(px(6.0))
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(14.0))
                     .bg(p.surface_secondary)
-                    .border_b_1()
-                    .border_color(p.border)
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -110,7 +134,6 @@ pub fn data_grid_shell(
             .child(
                 div()
                     .w_full()
-                    .p(px(6.0))
                     .flex()
                     .flex_col()
                     .gap(px(3.0))

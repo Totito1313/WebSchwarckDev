@@ -260,14 +260,14 @@ impl Palette {
     pub fn switch_thumb_shadow(self) -> Vec<BoxShadow> {
         vec![
             BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, if self.dark { 0.35 } else { 0.14 }),
-                offset: point(px(0.0), px(1.5)),
-                blur_radius: px(4.0),
+                color: hsla(0.0, 0.0, 0.0, if self.dark { 0.30 } else { 0.12 }),
+                offset: point(px(0.0), px(0.5)),
+                blur_radius: px(2.5),
                 spread_radius: px(0.0),
                 inset: false,
             },
             BoxShadow {
-                color: hsla(0.0, 0.0, 0.0, if self.dark { 0.25 } else { 0.08 }),
+                color: hsla(0.0, 0.0, 0.0, if self.dark { 0.22 } else { 0.06 }),
                 offset: point(px(0.0), px(0.0)),
                 blur_radius: px(1.0),
                 spread_radius: px(0.0),

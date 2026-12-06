@@ -8,7 +8,9 @@
 //! - `Clientes` y `Leads`: fichas en `Drawer` lateral derecho deslizante.
 //! - Eliminaciones protegidas por `AlertDialog` destructivo HeroUI v3.
 
-use crate::{ConfirmDelete, DrawerTarget, ModalKind, SchwarckApp, Section};
+use crate::{
+    ConfirmDelete, DrawerTarget, HomeBulkKind, HomeContextMenu, ModalKind, SchwarckApp, Section,
+};
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike};
 use gpui::{
     AnyElement, AppContext, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
@@ -20,17 +22,19 @@ use schwarck_core::models::{DocRecord, HomeWidgetSlot, today_iso};
 use schwarck_ui::{
     BtnSize, BtnVariant, ChartSeries, CheckState, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
-    animate_live_dot, button, button_group, button_group_separator, composed_chart_hoverable,
-    composed_chart_interactive, data_grid_row, data_grid_shell, donut_chart_interactive,
-    donut_chart_pro, dot_grid_backdrop, empty_state, fold_parts, grid_col_header,
-    group_segment_left, group_segment_right, hero_alert, hero_button, hero_button_icon,
-    hero_checkbox, hero_timeline_row, icon, icon_button, kanban_card, kanban_column,
-    kanban_column_pro, kpi_cell, kpi_group_interactive, page_header, person_avatar,
-    progress_circle, progress_meter, sliding_tabs, soft_chip, status_chip, switch_field, tab_item,
+    animate_live_dot, animate_widget_expand_contract, button, button_group,
+    button_group_separator, combobox_item, combobox_popover, combobox_trigger,
+    composed_chart_interactive, composed_chart_smooth, context_menu_popover, data_grid_row, data_grid_shell, donut_chart_interactive,
+    donut_chart_pro, dot_grid_backdrop, dropdown_item, empty_state, fold_parts, funnel_stage_row,
+    grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
+    hero_button_icon, hero_checkbox, hero_timeline_row, icon, icon_button, kanban_card,
+    kanban_column, kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
+    milestone_progress_bar, mini_proportion_bar, page_header, person_avatar, progress_meter,
+    search_field_pill, separator_h, sliding_tabs, soft_chip, status_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget, widget_more_link, widget_pro,
 };
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 pub struct WidgetMeta {
     pub id: &'static str,
@@ -230,7 +234,7 @@ fn in_period(date_str: &str, start: Option<&str>) -> bool {
 }
 
 fn expense_donut_parts_period(app: &SchwarckApp, start: Option<&str>) -> (Vec<DonutPart>, f64) {
-    let mut sums: HashMap<String, f64> = HashMap::new();
+    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
     let mut total = 0.0;
     for e in &app.snapshot.expenses {
         if e.amount > 0.0 && in_period(&e.date, start) {
@@ -446,18 +450,42 @@ pub fn render_home(
         let meta_title = meta.map(|m| m.title).unwrap_or("Widget");
         let meta_icon = meta.map(|m| m.icon).unwrap_or(IconName::LayoutHeaderCellsLarge);
 
-        let card = render_home_widget_slot(app, idx, slot, period_label, p, cx);
-        let min_h_px = match slot.id.as_str() {
-            "kpis" => 136.0,
-            "cashflow" => 310.0,
+        let card_raw = render_home_widget_slot(app, idx, slot, period_label, p, cx);
+        let card: AnyElement = if let Some((ref anim_wid, seq, from_w, to_w, expanding)) = app.home_resize_anim
+            && anim_wid == &slot.id
+        {
+            animate_widget_expand_contract(
+                ElementId::Name(format!("hw-rz-anim-{}-{seq}", slot.id).into()),
+                from_w,
+                to_w,
+                expanding,
+                div().w_full().h_full().child(card_raw),
+            )
+            .into_any_element()
+        } else {
+            card_raw
+        };
+
+        let min_h_px = match (slot.id.as_str(), slot.size.as_str()) {
+            ("kpis", "xl") => 122.0,
+            ("kpis", _) => 240.0,
+            ("cashflow", _) => 310.0,
             _ => 260.0,
         };
 
         let wid_drag = slot.id.clone();
         let wid_over = slot.id.clone();
         let wid_drop = slot.id.clone();
+        let wid_measure = slot.id.clone();
+        let widths_reg = app.widget_widths.clone();
 
         let mut cell = div()
+            .on_children_prepainted(move |bounds, _w, _cx| {
+                if let Some(first) = bounds.first() {
+                    let w: f32 = first.size.width.into();
+                    widths_reg.record_width(&wid_measure, w);
+                }
+            })
             .id(ElementId::Name(format!("home-slot-{}", slot.id).into()))
             .relative()
             .col_span(span)
@@ -546,7 +574,106 @@ pub fn render_home(
                         )
                 }));
         } else {
-            cell = cell.child(card);
+            let wid_ctx = slot.id.clone();
+            let widget_menu_open = matches!(
+                app.home_context_menu,
+                Some(HomeContextMenu::Widget(ref id)) if id == &slot.id
+            );
+            cell = cell
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {
+                    cx.stop_propagation();
+                    this.toggle_home_context_menu(HomeContextMenu::Widget(wid_ctx.clone()), cx);
+                }))
+                .child(card);
+
+            if widget_menu_open {
+                let allowed_sizes = meta.map(|m| m.sizes).unwrap_or(&["s", "m", "l", "xl"]);
+                let wid_rm = slot.id.clone();
+                let mut menu_items: Vec<AnyElement> = Vec::new();
+                if allowed_sizes.len() > 1 {
+                    let wid_sz = slot.id.clone();
+                    menu_items.push(
+                        div()
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(div().text_xs().text_color(p.muted).child("Tamaño"))
+                            .child(toggle_button_group(
+                                allowed_sizes
+                                    .iter()
+                                    .map(|&sz| {
+                                        let id_c = wid_sz.clone();
+                                        let active = slot.size == sz;
+                                        toggle_group_item_compact(
+                                            ElementId::Name(format!("wctx-sz-{}-{sz}", slot.id).into()),
+                                            sz.to_uppercase(),
+                                            active,
+                                            p,
+                                        )
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.home_context_menu = None;
+                                            this.resize_home_widget(&id_c, sz, cx);
+                                        }))
+                                        .into_any_element()
+                                    })
+                                    .collect(),
+                                p,
+                            ))
+                            .into_any_element(),
+                    );
+                    menu_items.push(separator_h(p).into_any_element());
+                }
+                menu_items.push(
+                    dropdown_item(
+                        ElementId::Name(format!("wctx-edit-{}", slot.id).into()),
+                        Some(IconName::Sliders),
+                        "Personalizar tablero",
+                        None,
+                        None,
+                        false,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.home_context_menu = None;
+                        this.home_editing = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+                menu_items.push(
+                    dropdown_item(
+                        ElementId::Name(format!("wctx-rm-{}", slot.id).into()),
+                        Some(IconName::TrashBin),
+                        "Ocultar de Inicio",
+                        None,
+                        None,
+                        true,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.home_context_menu = None;
+                        this.remove_home_widget(&wid_rm, cx);
+                    }))
+                    .into_any_element(),
+                );
+
+                cell = cell.child(
+                    div()
+                        .absolute()
+                        .top(px(40.0))
+                        .right(px(12.0))
+                        .child(context_menu_popover(
+                            app.context_menu_seq,
+                            Some(SharedString::from(meta_title)),
+                            menu_items,
+                            228.0,
+                            p,
+                        )),
+                );
+            }
         }
 
         bento = bento.child(cell);
@@ -842,6 +969,38 @@ fn render_floating_edit_pill(
     .into_any_element()
 }
 
+/// Combina la acción principal de cabecera de un widget con el disparador `⋯` del menú contextual
+/// visual (cambio rápido de tamaño `S/M/L/XL`, personalizar tablero u ocultar widget).
+fn widget_header_with_ctx(
+    slot_id: &str,
+    editing: bool,
+    extra: Option<AnyElement>,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> Option<AnyElement> {
+    if editing {
+        return None;
+    }
+    let wid = slot_id.to_string();
+    let ctx_btn = icon_button(
+        ElementId::Name(format!("hw-ctx-btn-{slot_id}").into()),
+        IconName::Ellipsis,
+        BtnVariant::Ghost,
+        BtnSize::Xs,
+        p,
+    )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_click(cx.listener(move |this, _ev, _w, cx| {
+        this.toggle_home_context_menu(HomeContextMenu::Widget(wid.clone()), cx);
+    }));
+
+    let mut row = div().flex().items_center().gap(px(4.0));
+    if let Some(el) = extra {
+        row = row.child(el);
+    }
+    Some(row.child(ctx_btn).into_any_element())
+}
+
 fn render_home_widget_slot(
     app: &SchwarckApp,
     _idx: usize,
@@ -869,7 +1028,7 @@ fn render_home_widget_slot(
     open_invoices.sort_by(|a, b| a.due_date.as_deref().unwrap_or("9999").cmp(b.due_date.as_deref().unwrap_or("9999")));
 
     match slot.id.as_str() {
-        /* ── 1. Cifras (`KpiGroup`) ───────────────────────────────────────── */
+        /* ── 1. Cifras (`KpiGroup` responsivo: fila 4-col en XL / Bento 2×2 + pie en L) ── */
         "kpis" => {
             let mut collected = 0.0;
             let mut pay_count = 0usize;
@@ -889,16 +1048,24 @@ fn render_home_widget_slot(
             let profit = collected - spent;
             let receivable: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
             let overdue_n = open_invoices.iter().filter(|d| d.computed_status() == "overdue").count();
+            let is_bento_2x2 = slot.size == "l";
+            let (sp_w, sp_h) = if is_bento_2x2 { (112.0, 42.0) } else { (92.0, 34.0) };
 
-            let action = (!editing).then(|| {
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(format!("{period_label} · Bs. {:.2}/USD", app.bcv_rate))
-                    .into_any_element()
-            });
+            let action = widget_header_with_ctx(
+                "kpis",
+                editing,
+                Some(
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(format!("{period_label} · Bs. {:.2}/USD", app.bcv_rate))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
-            let c_in = kpi_cell(
+            let c_in = kpi_cell_sized(
                 "kpi-cobrado",
                 KpiSpec {
                     label: "Cobrado",
@@ -910,6 +1077,8 @@ fn render_home_widget_slot(
                     spark_color: Some(p.chart_in),
                 },
                 !editing,
+                sp_w,
+                sp_h,
                 p,
             )
             .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -919,7 +1088,7 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            let c_out = kpi_cell(
+            let c_out = kpi_cell_sized(
                 "kpi-gastado",
                 KpiSpec {
                     label: "Gastado",
@@ -931,6 +1100,8 @@ fn render_home_widget_slot(
                     spark_color: Some(p.chart_out),
                 },
                 !editing,
+                sp_w,
+                sp_h,
                 p,
             )
             .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -940,7 +1111,7 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            let c_net = kpi_cell(
+            let c_net = kpi_cell_sized(
                 "kpi-beneficio",
                 KpiSpec {
                     label: "Beneficio",
@@ -952,6 +1123,8 @@ fn render_home_widget_slot(
                     spark_color: Some(if profit < 0.0 { p.danger } else { p.success }),
                 },
                 !editing,
+                sp_w,
+                sp_h,
                 p,
             )
             .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -961,7 +1134,7 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            let c_rec = kpi_cell(
+            let c_rec = kpi_cell_sized(
                 "kpi-por-cobrar",
                 KpiSpec {
                     label: "Por cobrar",
@@ -977,6 +1150,8 @@ fn render_home_widget_slot(
                     spark_color: None,
                 },
                 !editing,
+                sp_w,
+                sp_h,
                 p,
             )
             .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -986,10 +1161,81 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
+            if is_bento_2x2 {
+                let margin_pct = if collected > 0.01 { ((profit / collected) * 100.0).round() as i32 } else { 0 };
+                let billed_tot = collected + receivable;
+                let collect_pct = if billed_tot > 0.01 { ((collected / billed_tot) * 100.0).round() as u32 } else { 0 };
+                let wrap_tile = |el: AnyElement| {
+                    div()
+                        .rounded(px(16.0))
+                        .bg(p.surface_secondary.opacity(0.45))
+                        .border_1()
+                        .border_color(p.border.opacity(0.65))
+                        .h_full()
+                        .child(el)
+                };
+                widget_pro(
+                    "Cifras",
+                    None,
+                    action,
+                    false,
+                    div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex_1()
+                                .grid()
+                                .grid_cols(2)
+                                .gap(px(10.0))
+                                .child(wrap_tile(c_in))
+                                .child(wrap_tile(c_out))
+                                .child(wrap_tile(c_net))
+                                .child(wrap_tile(c_rec)),
+                        )
+                        .child(
+                            div()
+                                .pt(px(10.0))
+                                .border_t_1()
+                                .border_color(p.separator)
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(soft_chip(
+                                            format!("Margen neto: {margin_pct}%"),
+                                            if margin_pct < 0 { Tone::Danger } else if margin_pct > 0 { Tone::Success } else { Tone::Default },
+                                            p,
+                                        ))
+                                        .child(soft_chip(format!("Cobranza: {collect_pct}%"), Tone::Accent, p)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(format!("En bolívares: Bs. {:.2}", receivable * app.bcv_rate)),
+                                ),
+                        ),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
+            }
         }
 
-        /* ── 2. Entradas y salidas (`ComposedChart` con hover real) ───────── */
+        /* ── 2. Entradas y salidas (`ComposedChart` con hover deslizante 120 FPS) ── */
         "cashflow" => {
             let hover_cols: Vec<AnyElement> = (0..labels.len())
                 .map(|i| {
@@ -1054,26 +1300,33 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let act = (!editing).then(|| {
-                hero_button(
-                    "home-chart-tbl",
-                    if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
-                    BtnVariant::Ghost,
-                    p,
-                )
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.home_chart_table = !this.home_chart_table;
-                    cx.notify();
-                }))
-                .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "cashflow",
+                editing,
+                Some(
+                    hero_button(
+                        "home-chart-tbl",
+                        if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
+                        BtnVariant::Ghost,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.home_chart_table = !this.home_chart_table;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Entradas y salidas",
                 None,
                 act,
                 false,
-                composed_chart_hoverable(
+                composed_chart_smooth(
+                    Some((&app.chart_hover_reg, "home-cashflow")),
                     labels,
                     vec![
                         ChartSeries { name: "Entradas".into(), kind: SeriesKind::Bar, color: p.chart_in, values: inc_series },
@@ -1094,21 +1347,24 @@ fn render_home_widget_slot(
             .into_any_element()
         }
 
-        /* ── 3. En qué se fue (`DonutChart` Stack/Side + hover real) ──────── */
+        /* ── 3. En qué se fue (`DonutChart` + barras proporcionales + pie accionable) ── */
         "categories" => {
             let (cat_parts, cat_total) = expense_donut_parts_period(app, p_start_ref);
             let folded = fold_parts(&cat_parts, 5, p);
+            let top_cat = folded.first().map(|(l, v, _)| (l.clone(), *v));
+
             let legend_rows: Vec<AnyElement> = folded
                 .iter()
                 .enumerate()
                 .map(|(i, (lbl, val, col))| {
-                    let pct = if cat_total > 0.0 { (*val / cat_total * 100.0).round() as u32 } else { 0 };
+                    let ratio = if cat_total > 0.0 { (*val / cat_total) as f32 } else { 0.0 };
+                    let pct = (ratio * 100.0).round() as u32;
                     let focused = app.home_donut_focus == Some(i);
                     div()
                         .id(ElementId::Name(format!("hd-leg-{i}").into()))
                         .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(12.0))
                         .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_secondary))
@@ -1132,36 +1388,93 @@ fn render_home_widget_slot(
                             }
                         }))
                         .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
-                        .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(lbl.clone()))
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${val:.0}")))
-                        .child(div().w(px(36.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
+                        .flex_col()
+                        .gap(px(5.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(div().w(px(9.0)).h(px(9.0)).rounded(px(3.0)).bg(*col))
+                                .child(div().flex_1().min_w(px(0.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${val:.0}")))
+                                .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                        )
+                        .child(mini_proportion_bar(ratio, 4.0, *col, p))
                         .into_any_element()
                 })
                 .collect();
 
             let layout = if slot.size == "s" { DonutLayout::Stack } else { DonutLayout::Side };
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-gastos", "Gastos", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Gastos, cx)))
-                    .into_any_element()
-            });
-
-            widget_pro(
-                "En qué se fue",
-                None,
-                act,
-                false,
-                if cat_parts.is_empty() {
-                    empty_state(IconName::Wallet, "Sin gastos", "Cuando anotes gastos, aquí verás en qué se va el dinero.", None, p).into_any_element()
-                } else {
-                    donut_chart_pro(&cat_parts, "Gastado", format!("${cat_total:.0}"), 148.0, layout, app.home_donut_focus, legend_rows, p).into_any_element()
-                },
+            let act = widget_header_with_ctx(
+                "categories",
+                editing,
+                Some(
+                    widget_more_link("hw-more-gastos", "Gastos", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Gastos, cx)))
+                        .into_any_element(),
+                ),
                 p,
-            )
-            .into_any_element()
+                cx,
+            );
+
+            let body = if cat_parts.is_empty() {
+                empty_state(
+                    IconName::Wallet,
+                    "Sin gastos en este periodo",
+                    "Registra gastos para ver su distribución por categoría y peso en tu flujo.",
+                    Some(
+                        hero_button_icon("hw-cat-emp-new", IconName::Plus, "Registrar gasto", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewExpense, w, cx)))
+                            .into_any_element(),
+                    ),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(donut_chart_pro(
+                        &cat_parts,
+                        "Gastado",
+                        format!("${cat_total:.0}"),
+                        if slot.size == "s" { 138.0 } else { 150.0 },
+                        layout,
+                        app.home_donut_focus,
+                        legend_rows,
+                        p,
+                    ))
+                    .child(
+                        div()
+                            .pt(px(10.0))
+                            .border_t_1()
+                            .border_color(p.separator)
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .children(top_cat.map(|(name, val)| {
+                                soft_chip(format!("Mayor: {name} (${val:.0})"), Tone::Warning, p)
+                            }))
+                            .child(
+                                hero_button_icon("hw-cat-add", IconName::Plus, "Gasto", BtnVariant::Tertiary, p)
+                                    .on_click(cx.listener(|this, _ev, w, cx| {
+                                        if !this.home_editing {
+                                            this.open_modal(ModalKind::NewExpense, w, cx);
+                                        }
+                                    })),
+                            ),
+                    )
+                    .into_any_element()
+            };
+
+            widget_pro("En qué se fue", None, act, false, body, p).into_any_element()
         }
 
         /* ── 4. Accesos directos (CSS Grid 2/3/6 + ShortcutPicker 1:1) ────── */
@@ -1277,10 +1590,11 @@ fn render_home_widget_slot(
                 );
             }
 
-            widget_pro("Accesos directos", None, None, false, body, p).into_any_element()
+            let act = widget_header_with_ctx("shortcuts", editing, None, p, cx);
+            widget_pro("Accesos directos", None, act, false, body, p).into_any_element()
         }
 
-        /* ── 5. Mis tareas (`widgets.jsx:287-328`) ────────────────────────── */
+        /* ── 5. Mis tareas (microasignaciones, Play timer, ComboBox → ActionBar) ── */
         "tasks" => {
             let mut open: Vec<_> = app
                 .snapshot
@@ -1293,98 +1607,506 @@ fn render_home_widget_slot(
                 let db = if b.due_date.is_empty() { "9999" } else { b.due_date.as_str() };
                 da.cmp(db)
             });
+            let total_open = open.len();
+            let doing_n = open.iter().filter(|t| t.status == "doing").count();
+            let filtered_tasks: Vec<_> = open
+                .iter()
+                .copied()
+                .filter(|t| match app.home_tasks_filter {
+                    "doing" => t.status == "doing",
+                    "today" => !t.due_date.is_empty() && t.due_date <= today,
+                    _ => true,
+                })
+                .collect();
+            let all_task_ids: Vec<String> = open.iter().map(|t| t.id.clone()).collect();
+            let tasks_sel_count = if app.home_bulk_kind == Some(HomeBulkKind::Tasks) {
+                app.selected_ids.len()
+            } else {
+                0
+            };
+            let cbx_open = app.active_combobox == Some("home-tasks");
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-tasks", "Tareas", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Tareas, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "tasks",
+                editing,
+                Some(
+                    widget_more_link("hw-more-tasks", "Tareas", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Tareas, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
-            widget_pro(
-                "Mis tareas",
-                None,
-                act,
-                true,
-                if open.is_empty() {
-                    empty_state(IconName::ListCheck, "Nada urgente", "Las tareas en curso y las que vencen esta semana salen aquí.", None, p).into_any_element()
-                } else {
-                    div().flex().flex_col().gap(px(2.0)).children(open.into_iter().take(7).map(|t| {
-                        let tid = t.id.clone();
-                        let proj = app
-                            .snapshot
-                            .projects
-                            .iter()
-                            .find(|pr| pr.id == t.project_id)
-                            .map(|pr| pr.name.as_str())
-                            .unwrap_or("Sin proyecto");
+            let toolbar = (!editing && total_open > 0).then(|| {
+                let filters: [(&'static str, &'static str); 3] = [
+                    ("all", "Todas"),
+                    ("doing", "En curso"),
+                    ("today", "Hoy"),
+                ];
+                let mut bar = div()
+                    .relative()
+                    .px(px(6.0))
+                    .pb(px(8.0))
+                    .mb(px(4.0))
+                    .border_b_1()
+                    .border_color(p.separator)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
                         div()
-                            .id(ElementId::Name(format!("ht-row-{}", t.id).into()))
-                            .px(px(8.0))
-                            .py(px(7.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_secondary))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                if !this.home_editing {
-                                    this.go_section(Section::Tareas, cx);
-                                }
-                            }))
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
-                            .child(
+                            .gap(px(4.0))
+                            .children(filters.into_iter().map(|(fk, fl)| {
+                                let on = app.home_tasks_filter == fk;
                                 div()
-                                    .id(ElementId::Name(format!("ht-done-{}", t.id).into()))
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .flex_none()
+                                    .id(ElementId::Name(format!("ht-flt-{fk}").into()))
+                                    .px(px(9.0))
+                                    .py(px(4.0))
                                     .rounded_full()
-                                    .border_1()
-                                    .border_color(p.border)
+                                    .bg(if on { p.fg } else { p.surface_secondary })
+                                    .text_color(if on { p.bg } else { p.muted })
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .cursor_pointer()
-                                    .hover(move |s| s.border_color(p.success).bg(p.tone_soft_bg(Tone::Success)))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .hover(move |s| if on { s.opacity(0.9) } else { s.bg(p.surface_tertiary).text_color(p.fg) })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        if !this.home_editing {
-                                            this.move_task_status(&tid, "done", cx);
-                                        }
+                                        this.home_tasks_filter = fk;
+                                        cx.notify();
                                     }))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(IconName::CircleCheck, 14.0, p.muted.opacity(0.45))),
+                                    .child(fl)
+                            })),
+                    )
+                    .child(
+                        combobox_trigger("ht-cbx-trig", "Selección", tasks_sel_count, cbx_open, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("home-tasks", cx))),
+                    );
+
+                if cbx_open {
+                    let ids_all = all_task_ids.clone();
+                    let items: Vec<AnyElement> = open
+                        .iter()
+                        .take(10)
+                        .map(|t| {
+                            let tid = t.id.clone();
+                            let checked = app.home_bulk_kind == Some(HomeBulkKind::Tasks)
+                                && app.selected_ids.contains(&t.id);
+                            let due_sub = if t.due_date.is_empty() {
+                                None
+                            } else {
+                                Some(SharedString::from(short_day_es(&t.due_date, &today)))
+                            };
+                            combobox_item(
+                                ElementId::Name(format!("ht-cbx-it-{}", t.id).into()),
+                                t.title.clone(),
+                                due_sub,
+                                Some(SharedString::from(t.priority.clone())),
+                                checked,
+                                p,
                             )
-                            .child(
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.toggle_home_bulk_id(HomeBulkKind::Tasks, &tid, cx);
+                            }))
+                            .into_any_element()
+                        })
+                        .collect();
+
+                    bar = bar.child(
+                        div()
+                            .absolute()
+                            .top(px(36.0))
+                            .right(px(4.0))
+                            .child(combobox_popover(
+                                app.combobox_seq,
+                                "Seleccionar tareas (abre ActionBar)",
+                                vec![
+                                    hero_button("ht-cbx-all", "Todas", BtnVariant::Ghost, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.toggle_select_all_home_bulk(HomeBulkKind::Tasks, &ids_all, cx);
+                                        }))
+                                        .into_any_element(),
+                                ],
+                                items,
+                                285.0,
+                                p,
+                            )),
+                    );
+                }
+                bar
+            });
+
+            let rows_body: AnyElement = if total_open == 0 {
+                empty_state(
+                    IconName::ListCheck,
+                    "Nada urgente",
+                    "Las tareas en curso y las que vencen esta semana salen aquí.",
+                    Some(
+                        hero_button_icon("ht-emp-add", IconName::Plus, "Nueva tarea", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewTask, w, cx)))
+                            .into_any_element(),
+                    ),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(toolbar)
+                            .child(if filtered_tasks.is_empty() {
                                 div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
+                                    .py(px(18.0))
+                                    .text_center()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child("Sin tareas en este filtro.")
+                                    .into_any_element()
+                            } else {
+                                div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone()))
-                                    .child(div().text_xs().text_color(p.muted).child(proj.to_string())),
-                            )
-                            .child(if !t.due_date.is_empty() {
-                                let tone = if t.due_date < today {
-                                    Tone::Danger
-                                } else if t.due_date == today {
-                                    Tone::Warning
-                                } else {
-                                    Tone::Default
-                                };
-                                soft_chip(short_day_es(&t.due_date, &today), tone, p)
-                            } else {
-                                status_chip(&t.status, p)
-                            })
-                    }))
+                                    .gap(px(2.0))
+                                    .children(filtered_tasks.into_iter().take(6).map(|t| {
+                                        let tid_chk = t.id.clone();
+                                        let tid_done = t.id.clone();
+                                        let tid_play = t.id.clone();
+                                        let tid_cyc = t.id.clone();
+                                        let tid_ctx = t.id.clone();
+                                        let tid_rclick = t.id.clone();
+                                        let prj_opt = (!t.project_id.is_empty()).then(|| t.project_id.clone());
+                                        let is_checked = app.home_bulk_kind == Some(HomeBulkKind::Tasks)
+                                            && app.selected_ids.contains(&t.id);
+                                        let is_timing = app.timer_started_at.is_some()
+                                            && app.timer_task_id.as_deref() == Some(t.id.as_str());
+                                        let ctx_open = matches!(
+                                            app.home_context_menu,
+                                            Some(HomeContextMenu::Task(ref id)) if id == &t.id
+                                        );
+                                        let proj = app
+                                            .snapshot
+                                            .projects
+                                            .iter()
+                                            .find(|pr| pr.id == t.project_id)
+                                            .map(|pr| pr.name.as_str())
+                                            .unwrap_or("Sin proyecto");
+                                        let prio_col = match t.priority.as_str() {
+                                            "high" | "urgent" => p.danger,
+                                            "low" => p.muted,
+                                            _ => p.accent,
+                                        };
+
+                                        let mut row = div()
+                                            .relative()
+                                            .id(ElementId::Name(format!("ht-row-{}", t.id).into()))
+                                            .px(px(6.0))
+                                            .py(px(6.0))
+                                            .rounded(px(14.0))
+                                            .bg(if is_checked {
+                                                p.tone_soft_bg(Tone::Accent)
+                                            } else {
+                                                hsla(0.0, 0.0, 0.0, 0.0)
+                                            })
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p.surface_secondary))
+                                            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {
+                                                if !this.home_editing {
+                                                    cx.stop_propagation();
+                                                    this.toggle_home_context_menu(HomeContextMenu::Task(tid_rclick.clone()), cx);
+                                                }
+                                            }))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(7.0))
+                                            .child(
+                                                hero_checkbox(
+                                                    ElementId::Name(format!("ht-sel-{}", t.id).into()),
+                                                    "",
+                                                    None,
+                                                    if is_checked { CheckState::Checked } else { CheckState::Unchecked },
+                                                    false,
+                                                    false,
+                                                    p,
+                                                )
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    if !this.home_editing {
+                                                        this.toggle_home_bulk_id(HomeBulkKind::Tasks, &tid_chk, cx);
+                                                    }
+                                                })),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(format!("ht-done-{}", t.id).into()))
+                                                    .w(px(20.0))
+                                                    .h(px(20.0))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .cursor_pointer()
+                                                    .hover(move |s| s.border_color(p.success).bg(p.tone_soft_bg(Tone::Success)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                        if !this.home_editing {
+                                                            this.move_task_status(&tid_done, "done", cx);
+                                                        }
+                                                    }))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(icon(IconName::CircleCheck, 13.0, p.muted.opacity(0.55))),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(5.0))
+                                                            .child(div().w(px(6.0)).h(px(6.0)).flex_none().rounded_full().bg(prio_col))
+                                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone())),
+                                                    )
+                                                    .child(div().text_xs().text_color(p.muted).child(if !t.due_date.is_empty() {
+                                                        format!("{proj} · {}", short_day_es(&t.due_date, &today))
+                                                    } else {
+                                                        proj.to_string()
+                                                    })),
+                                            )
+                                            // Play rápido para lanzar el temporizador sobre esta tarea
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(format!("ht-play-{}", t.id).into()))
+                                                    .w(px(24.0))
+                                                    .h(px(24.0))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .bg(if is_timing { p.tone_soft_bg(Tone::Success) } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                                                    .cursor_pointer()
+                                                    .hover(move |s| s.bg(p.tone_soft_bg(Tone::Accent)))
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                        if !this.home_editing {
+                                                            if is_timing {
+                                                                this.pause_or_resume_timer(cx);
+                                                            } else {
+                                                                this.start_timer_for(Some(tid_play.clone()), prj_opt.clone(), cx);
+                                                            }
+                                                        }
+                                                    }))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(if is_timing {
+                                                        animate_live_dot(
+                                                            ElementId::Name(format!("ht-dot-{}", t.id).into()),
+                                                            div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.success),
+                                                        )
+                                                        .into_any_element()
+                                                    } else {
+                                                        icon(IconName::Play, 11.0, p.accent_soft_fg).into_any_element()
+                                                    }),
+                                            )
+                                            // Chip de estado clicable (cicla Por hacer -> En curso -> Revisión -> Hecha)
+                                            .child(
+                                                div()
+                                                    .id(ElementId::Name(format!("ht-st-{}", t.id).into()))
+                                                    .cursor_pointer()
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                        if !this.home_editing {
+                                                            this.cycle_task(&tid_cyc, cx);
+                                                        }
+                                                    }))
+                                                    .child(status_chip(&t.status, p)),
+                                            )
+                                            // Botón `⋯` de microasignaciones (prioridad, fecha, estado, timer)
+                                            .child(
+                                                icon_button(
+                                                    ElementId::Name(format!("ht-more-{}", t.id).into()),
+                                                    IconName::Ellipsis,
+                                                    BtnVariant::Ghost,
+                                                    BtnSize::Xs,
+                                                    p,
+                                                )
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    if !this.home_editing {
+                                                        this.toggle_home_context_menu(HomeContextMenu::Task(tid_ctx.clone()), cx);
+                                                    }
+                                                })),
+                                            );
+
+                                        if ctx_open {
+                                            let tid_m = t.id.clone();
+                                            let prj_m = (!t.project_id.is_empty()).then(|| t.project_id.clone());
+                                            let ttitle = t.title.clone();
+                                            let prios: [(&'static str, &'static str, Tone); 3] = [
+                                                ("high", "Alta", Tone::Danger),
+                                                ("normal", "Normal", Tone::Accent),
+                                                ("low", "Baja", Tone::Default),
+                                            ];
+                                            let dates: [(i64, &'static str); 3] = [
+                                                (0, "Hoy"),
+                                                (1, "Mañana"),
+                                                (7, "+7 días"),
+                                            ];
+                                            let items: Vec<AnyElement> = vec![
+                                                dropdown_item(
+                                                    ElementId::Name(format!("tm-play-{}", t.id).into()),
+                                                    Some(IconName::Play),
+                                                    "Iniciar temporizador",
+                                                    None,
+                                                    None,
+                                                    false,
+                                                    p,
+                                                )
+                                                .on_click(cx.listener({
+                                                    let id = tid_m.clone();
+                                                    let prj = prj_m.clone();
+                                                    move |this, _ev, _w, cx| this.start_timer_for(Some(id.clone()), prj.clone(), cx)
+                                                }))
+                                                .into_any_element(),
+                                                separator_h(p).into_any_element(),
+                                                div()
+                                                    .px(px(8.0))
+                                                    .py(px(5.0))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(5.0))
+                                                    .child(div().text_xs().text_color(p.muted).child("Prioridad"))
+                                                    .child(div().flex().gap(px(4.0)).children(prios.into_iter().map(|(pk, pl, pt)| {
+                                                        let id = tid_m.clone();
+                                                        let active = t.priority == pk;
+                                                        div()
+                                                            .id(ElementId::Name(format!("tm-pr-{}-{pk}", t.id).into()))
+                                                            .flex_1()
+                                                            .py(px(4.0))
+                                                            .rounded(px(8.0))
+                                                            .bg(if active { p.tone_soft_bg(pt) } else { p.surface_secondary })
+                                                            .text_center()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(if active { p.tone_fg(pt) } else { p.muted })
+                                                            .cursor_pointer()
+                                                            .hover(move |s| s.bg(p.surface_tertiary))
+                                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.set_task_priority(&id, pk, cx)))
+                                                            .child(pl)
+                                                    })))
+                                                    .into_any_element(),
+                                                div()
+                                                    .px(px(8.0))
+                                                    .py(px(5.0))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(5.0))
+                                                    .child(div().text_xs().text_color(p.muted).child("Programar fecha"))
+                                                    .child(div().flex().gap(px(4.0)).children(dates.into_iter().map(|(d, dl)| {
+                                                        let id = tid_m.clone();
+                                                        div()
+                                                            .id(ElementId::Name(format!("tm-dt-{}-{d}", t.id).into()))
+                                                            .flex_1()
+                                                            .py(px(4.0))
+                                                            .rounded(px(8.0))
+                                                            .bg(p.surface_secondary)
+                                                            .text_center()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(p.fg)
+                                                            .cursor_pointer()
+                                                            .hover(move |s| s.bg(p.surface_tertiary))
+                                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.set_task_due_offset(&id, d, cx)))
+                                                            .child(dl)
+                                                    })))
+                                                    .into_any_element(),
+                                                separator_h(p).into_any_element(),
+                                                dropdown_item(
+                                                    ElementId::Name(format!("tm-del-{}", t.id).into()),
+                                                    Some(IconName::TrashBin),
+                                                    "Eliminar tarea",
+                                                    None,
+                                                    None,
+                                                    true,
+                                                    p,
+                                                )
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    this.home_context_menu = None;
+                                                    this.request_delete(
+                                                        ConfirmDelete {
+                                                            table: "crm_tasks",
+                                                            ids: vec![tid_m.clone()],
+                                                            heading: format!("¿Eliminar «{ttitle}»?"),
+                                                            message: "Se quitará de Mis tareas y del tablero Kanban.".into(),
+                                                            close_editor: false,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }))
+                                                .into_any_element(),
+                                            ];
+                                            row = row.child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(34.0))
+                                                    .right(px(4.0))
+                                                    .child(context_menu_popover(
+                                                        app.context_menu_seq,
+                                                        Some("Microasignación".into()),
+                                                        items,
+                                                        232.0,
+                                                        p,
+                                                    )),
+                                            );
+                                        }
+                                        row
+                                    }))
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .pt(px(8.0))
+                            .border_t_1()
+                            .border_color(p.separator)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(div().text_xs().text_color(p.muted).child(format!("{total_open} pendientes · {doing_n} en curso")))
+                            .child(
+                                hero_button_icon("ht-foot-add", IconName::Plus, "Tarea", BtnVariant::Tertiary, p)
+                                    .on_click(cx.listener(|this, _ev, w, cx| {
+                                        if !this.home_editing {
+                                            this.open_modal(ModalKind::NewTask, w, cx);
+                                        }
+                                    })),
+                            ),
+                    )
                     .into_any_element()
-                },
-                p,
-            )
-            .into_any_element()
+            };
+
+            widget_pro("Mis tareas", None, act, true, rows_body, p).into_any_element()
         }
 
-        /* ── 6. Temporizador (`widgets.jsx:330-386`) ──────────────────────── */
+        /* ── 6. Temporizador interactivo (asignación tarea/proyecto + pausa + facturable + micro-registro) ── */
         "timer" => {
+            let active = app.timer_is_active();
             let running = app.timer_started_at.is_some();
             let today_min: u64 = app
                 .snapshot
@@ -1398,38 +2120,239 @@ fn render_home_widget_slot(
             } else {
                 format!("{today_min} min")
             };
-            let doing: Vec<_> = app
+            let goal_ratio = (today_min as f32 / 480.0).clamp(0.0, 1.0);
+            let quick_tasks: Vec<_> = app
                 .snapshot
                 .tasks
                 .iter()
-                .filter(|t| t.status == "doing")
+                .filter(|t| t.status != "done")
                 .take(3)
                 .collect();
+            let picker_open = app.timer_picker_open;
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-horas", "Horas", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "timer",
+                editing,
+                Some(
+                    widget_more_link("hw-more-horas", "Horas", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
-            let body = if running {
+            // Selector interactivo de tarea / proyecto dentro del widget Temporizador
+            let mut target_selector = div()
+                .relative()
+                .w_full()
+                .child(
+                    div()
+                        .id("hw-tm-pick")
+                        .w_full()
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded(px(12.0))
+                        .bg(p.surface_secondary)
+                        .border_1()
+                        .border_color(if picker_open { p.accent } else { p.border })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.surface_tertiary))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.active_combobox = None;
+                                this.home_context_menu = None;
+                                this.timer_picker_open = !this.timer_picker_open;
+                                cx.notify();
+                            }
+                        }))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(icon(IconName::ListCheck, 13.0, p.accent_soft_fg))
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(app.timer_target_label())),
+                        )
+                        .child(icon(if picker_open { IconName::ChevronUp } else { IconName::ChevronDown }, 12.0, p.muted)),
+                );
+
+            if picker_open {
+                let mut opts: Vec<AnyElement> = Vec::new();
+                opts.push(
+                    dropdown_item("tm-opt-gen", Some(IconName::Clock), "Sesión general del estudio", None, None, false, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.assign_timer_target(None, None, cx)))
+                        .into_any_element(),
+                );
+                if !app.snapshot.tasks.is_empty() {
+                    opts.push(separator_h(p).into_any_element());
+                    for t in app.snapshot.tasks.iter().filter(|t| t.status != "done").take(6) {
+                        let tid = t.id.clone();
+                        let pid = (!t.project_id.is_empty()).then(|| t.project_id.clone());
+                        opts.push(
+                            dropdown_item(
+                                ElementId::Name(format!("tm-opt-t-{}", t.id).into()),
+                                Some(IconName::ListCheck),
+                                t.title.clone(),
+                                None,
+                                None,
+                                false,
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.assign_timer_target(Some(tid.clone()), pid.clone(), cx);
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                }
+                if !app.snapshot.projects.is_empty() {
+                    opts.push(separator_h(p).into_any_element());
+                    for pr in app.snapshot.projects.iter().filter(|pr| pr.status == "active").take(4) {
+                        let pid = pr.id.clone();
+                        opts.push(
+                            dropdown_item(
+                                ElementId::Name(format!("tm-opt-p-{}", pr.id).into()),
+                                Some(IconName::Folder),
+                                pr.name.clone(),
+                                None,
+                                None,
+                                false,
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.assign_timer_target(None, Some(pid.clone()), cx);
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                }
+                target_selector = target_selector.child(
+                    div()
+                        .absolute()
+                        .top(px(36.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .child(context_menu_popover(
+                            app.context_menu_seq.wrapping_add(7),
+                            Some("Asignar tarea o proyecto".into()),
+                            opts,
+                            270.0,
+                            p,
+                        )),
+                );
+            }
+
+            let status_row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .children(running.then(|| {
+                            animate_live_dot("hw-tm-dot", div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.success))
+                        }))
+                        .children((active && !running).then(|| {
+                            div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.warning)
+                        }))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if running {
+                                    p.success
+                                } else if active {
+                                    p.warning
+                                } else {
+                                    p.muted
+                                })
+                                .child(if running {
+                                    "EN MARCHA"
+                                } else if active {
+                                    "EN PAUSA"
+                                } else {
+                                    "HOY"
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("hw-tm-bill")
+                        .px(px(9.0))
+                        .py(px(3.0))
+                        .rounded_full()
+                        .bg(if app.timer_billable { p.tone_soft_bg(Tone::Success) } else { p.surface_secondary })
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if app.timer_billable { p.tone_fg(Tone::Success) } else { p.muted })
+                        .cursor_pointer()
+                        .hover(move |s| s.opacity(0.86))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.timer_billable = !this.timer_billable;
+                                cx.notify();
+                            }
+                        }))
+                        .child(if app.timer_billable { "Facturable" } else { "Interno" }),
+                );
+
+            let controls_el: AnyElement = if active {
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(14.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.success).child("EN MARCHA"))
-                            .child(div().text_3xl().font_weight(FontWeight::EXTRA_BOLD).child(app.timer_clock_text())),
-                    )
-                    .child(
-                        hero_button_icon("hw-tm-stop", IconName::Square, "Parar y guardar", BtnVariant::Danger, p)
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(button_group(
+                        vec![
+                            group_segment_left(
+                                "hw-tm-pause",
+                                Some(if running { IconName::Pause } else { IconName::Play }),
+                                Some(if running { "Pausar".into() } else { "Seguir".into() }),
+                                BtnVariant::Secondary,
+                                BtnSize::Sm,
+                                p,
+                            )
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 if !this.home_editing {
-                                    this.toggle_timer(cx);
+                                    this.pause_or_resume_timer(cx);
+                                }
+                            }))
+                            .into_any_element(),
+                            button_group_separator(false, p).into_any_element(),
+                            group_segment_right(
+                                "hw-tm-stop",
+                                Some(IconName::Square),
+                                Some("Guardar".into()),
+                                BtnVariant::Primary,
+                                BtnSize::Sm,
+                                p,
+                            )
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.stop_and_save_timer(cx);
+                                }
+                            }))
+                            .into_any_element(),
+                        ],
+                        BtnVariant::Secondary,
+                        p,
+                    ))
+                    .child(
+                        icon_button("hw-tm-disc", IconName::Xmark, BtnVariant::DangerSoft, BtnSize::Sm, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.discard_timer(cx);
                                 }
                             })),
                     )
@@ -1437,57 +2360,107 @@ fn render_home_widget_slot(
             } else {
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(14.0))
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("HOY"))
-                            .child(div().text_3xl().font_weight(FontWeight::EXTRA_BOLD).child(today_txt)),
+                        hero_button_icon("hw-tm-start", IconName::Play, "Empezar", BtnVariant::Primary, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.start_timer_for(this.timer_task_id.clone(), this.timer_project_id.clone(), cx);
+                                }
+                            })),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .children(doing.iter().map(|t| {
-                                hero_button_icon(
-                                    ElementId::Name(format!("hw-tm-t-{}", t.id).into()),
-                                    IconName::Play,
-                                    t.title.clone(),
-                                    BtnVariant::Secondary,
-                                    p,
-                                )
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    if !this.home_editing {
-                                        this.toggle_timer(cx);
-                                    }
-                                }))
-                            }))
-                            .child(
-                                hero_button_icon(
-                                    "hw-tm-start",
-                                    IconName::Play,
-                                    if doing.is_empty() { "Empezar" } else { "Otra cosa" },
-                                    if doing.is_empty() { BtnVariant::Primary } else { BtnVariant::Ghost },
-                                    p,
-                                )
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    if !this.home_editing {
-                                        this.toggle_timer(cx);
-                                    }
-                                })),
-                            ),
-                    )
+                    .children(quick_tasks.iter().map(|t| {
+                        let tid = t.id.clone();
+                        let pid = (!t.project_id.is_empty()).then(|| t.project_id.clone());
+                        hero_button_icon(
+                            ElementId::Name(format!("hw-tm-qt-{}", t.id).into()),
+                            IconName::Play,
+                            t.title.clone(),
+                            BtnVariant::Secondary,
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.start_timer_for(Some(tid.clone()), pid.clone(), cx);
+                            }
+                        }))
+                    }))
                     .into_any_element()
             };
+
+            let body = div()
+                .w_full()
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(status_row)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_3xl()
+                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .text_color(if active && !running { p.muted } else { p.fg })
+                                        .child(if active { app.timer_clock_text() } else { today_txt }),
+                                )
+                                .child(mini_proportion_bar(goal_ratio, 4.0, p.accent, p)),
+                        )
+                        .child(target_selector)
+                        .child(controls_el),
+                )
+                .child(
+                    div()
+                        .pt(px(10.0))
+                        .border_t_1()
+                        .border_color(p.separator)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(div().text_xs().text_color(p.muted).child("Registro rápido"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .children([(15u64, "+15m"), (30u64, "+30m"), (60u64, "+1h")].into_iter().map(|(m, lbl)| {
+                                    div()
+                                        .id(ElementId::Name(format!("hw-tm-q-{m}").into()))
+                                        .px(px(8.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(p.surface_secondary)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.fg)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p.surface_tertiary))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            if !this.home_editing {
+                                                this.quick_add_time_for(m, cx);
+                                            }
+                                        }))
+                                        .child(lbl)
+                                })),
+                        ),
+                );
 
             widget_pro("Temporizador", None, act, false, body, p).into_any_element()
         }
 
-        /* ── 7. Horas de la semana (`widgets.jsx:390-420`) ────────────────── */
+        /* ── 7. Horas de la semana (hover deslizante 120 FPS) ─────────────── */
         "week" => {
             let today_d = Local::now().date_naive();
             let days_from_mon = today_d.weekday().num_days_from_monday() as i64;
@@ -1545,11 +2518,17 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-wk", "Horas", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "week",
+                editing,
+                Some(
+                    widget_more_link("hw-more-wk", "Horas", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Horas de la semana",
@@ -1568,7 +2547,8 @@ fn render_home_widget_slot(
                             .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{week_total_h:.1} h")))
                             .child(div().text_xs().text_color(p.muted).child("esta semana")),
                     )
-                    .child(composed_chart_hoverable(
+                    .child(composed_chart_smooth(
+                        Some((&app.chart_hover_reg, "home-week")),
                         day_names.iter().map(|s| s.to_string()).collect(),
                         vec![
                             ChartSeries { name: "Facturables".into(), kind: SeriesKind::Bar, color: p.chart_in, values: billable_vals },
@@ -1602,11 +2582,17 @@ fn render_home_widget_slot(
                 .take(6)
                 .collect();
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-follow", "Leads", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "followups",
+                editing,
+                Some(
+                    widget_more_link("hw-more-follow", "Leads", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Para hoy",
@@ -1616,37 +2602,39 @@ fn render_home_widget_slot(
                 if due_leads.is_empty() {
                     empty_state(IconName::Bell, "Todo al día", "Los seguimientos de leads que toquen hoy salen aquí.", None, p).into_any_element()
                 } else {
-                    div().flex().flex_col().gap(px(2.0)).children(due_leads.into_iter().map(|l| {
-                        let lid = l.id.clone();
-                        let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
-                        let late = next_iso < today.as_str();
-                        div()
-                            .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
-                            .px(px(8.0))
-                            .py(px(7.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_secondary))
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                if !this.home_editing {
-                                    this.open_drawer(DrawerTarget::Lead(lid.clone()), cx);
-                                }
-                            }))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(person_avatar(&l.name, p))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
-                                    .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
-                            )
-                            .child(soft_chip(if late { "Atrasado" } else { "Hoy" }, if late { Tone::Danger } else { Tone::Warning }, p))
-                    }))
+                    div().w_full().h_full().flex().flex_col().justify_between().gap(px(8.0)).child(
+                        div().flex().flex_col().gap(px(2.0)).children(due_leads.into_iter().map(|l| {
+                            let lid = l.id.clone();
+                            let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
+                            let late = next_iso < today.as_str();
+                            div()
+                                .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
+                                .px(px(8.0))
+                                .py(px(7.0))
+                                .rounded(px(14.0))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_secondary))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.open_drawer(DrawerTarget::Lead(lid.clone()), cx);
+                                    }
+                                }))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(person_avatar(&l.name, p))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
+                                        .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
+                                )
+                                .child(soft_chip(if late { "Atrasado" } else { "Hoy" }, if late { Tone::Danger } else { Tone::Warning }, p))
+                        })),
+                    )
                     .into_any_element()
                 },
                 p,
@@ -1654,94 +2642,414 @@ fn render_home_widget_slot(
             .into_any_element()
         }
 
-        /* ── 9. Por cobrar (`widgets.jsx:192-221`) ────────────────────────── */
+        /* ── 9. Por cobrar (resumen + ComboBox multiselección → ActionBar + menú contextual) ── */
         "receivable" => {
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-cobros", "Cobros", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Cobros, cx)))
-                    .into_any_element()
-            });
+            let rec_total: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
+            let rec_billed: f64 = open_invoices.iter().map(|d| doc_total_num(d).0).sum();
+            let rec_paid_ratio = if rec_billed > 0.01 {
+                ((rec_billed - rec_total) / rec_billed).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let overdue_n = open_invoices.iter().filter(|d| d.computed_status() == "overdue").count();
+            let open_ids: Vec<String> = open_invoices.iter().map(|d| d.id.clone()).collect();
+            let rec_sel_count = if app.home_bulk_kind == Some(HomeBulkKind::Receivable) {
+                app.selected_ids.len()
+            } else {
+                0
+            };
+            let cbx_open = app.active_combobox == Some("home-receivable");
 
-            widget_pro(
-                "Por cobrar",
-                None,
-                act,
-                true,
-                if open_invoices.is_empty() {
-                    empty_state(IconName::CircleDollar, "Nada por cobrar", "Las facturas con saldo pendiente salen aquí.", None, p).into_any_element()
-                } else {
-                    div().flex().flex_col().gap(px(2.0)).children(open_invoices.iter().take(6).map(|d| {
-                        let (_, _, due) = doc_total_num(d);
-                        let did = d.id.clone();
-                        let cust = app
-                            .snapshot
-                            .customers
-                            .iter()
-                            .find(|c| c.id == d.customer_id)
-                            .map(|c| c.name.as_str())
-                            .unwrap_or("Sin cliente");
-                        let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
-                        let due_lbl = d.due_date.as_deref().unwrap_or("—");
+            let act = widget_header_with_ctx(
+                "receivable",
+                editing,
+                Some(
+                    widget_more_link("hw-more-cobros", "Cobros", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Cobros, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
+
+            let body: AnyElement = if open_invoices.is_empty() {
+                empty_state(
+                    IconName::CircleDollar,
+                    "Nada por cobrar",
+                    "Las facturas con saldo pendiente salen aquí, ordenadas por vencimiento.",
+                    Some(
+                        hero_button_icon("hr-emp-new", IconName::Plus, "Nueva factura", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewDoc("invoice"), w, cx)))
+                            .into_any_element(),
+                    ),
+                    p,
+                )
+                .into_any_element()
+            } else {
+                // Cabecera resumen de cartera + ComboBox seleccionable (expande ActionBar inferior)
+                let mut summary = div()
+                    .relative()
+                    .px(px(8.0))
+                    .pb(px(10.0))
+                    .mb(px(4.0))
+                    .border_b_1()
+                    .border_color(p.separator)
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
                         div()
-                            .id(ElementId::Name(format!("hr-op-{}", d.id).into()))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_secondary))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(px(7.0))
+                                    .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).text_color(p.fg).child(format!("${rec_total:.2}")))
+                                    .child(soft_chip(format!("Bs. {:.0}", rec_total * app.bcv_rate), Tone::Default, p)),
+                            )
+                            .children((!editing).then(|| {
+                                combobox_trigger("hr-cbx-trig", "Seleccionar", rec_sel_count, cbx_open, p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("home-receivable", cx)))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(mini_proportion_bar(rec_paid_ratio, 5.0, if overdue_n > 0 { p.danger } else { p.accent }, p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .child(format!("{} facturas abiertas", open_invoices.len()))
+                                    .child(if overdue_n > 0 {
+                                        format!("{overdue_n} vencidas")
+                                    } else {
+                                        format!("{}% cobrado", (rec_paid_ratio * 100.0).round() as u32)
+                                    }),
+                            ),
+                    );
+
+                if cbx_open {
+                    let ids_all = open_ids.clone();
+                    let items: Vec<AnyElement> = open_invoices
+                        .iter()
+                        .take(10)
+                        .map(|d| {
+                            let did = d.id.clone();
+                            let (_, _, due) = doc_total_num(d);
+                            let checked = app.home_bulk_kind == Some(HomeBulkKind::Receivable)
+                                && app.selected_ids.contains(&d.id);
+                            let cust = app
+                                .snapshot
+                                .customers
+                                .iter()
+                                .find(|c| c.id == d.customer_id)
+                                .map(|c| c.name.as_str())
+                                .unwrap_or("Sin cliente");
+                            let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
+                            combobox_item(
+                                ElementId::Name(format!("hr-cbx-it-{}", d.id).into()),
+                                cust.to_string(),
+                                Some(SharedString::from(format!("{num} · vence {}", d.due_date.as_deref().unwrap_or("—")))),
+                                Some(SharedString::from(format!("${due:.2}"))),
+                                checked,
+                                p,
+                            )
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                if !this.home_editing {
-                                    this.open_doc_editor(&did, cx);
-                                }
+                                this.toggle_home_bulk_id(HomeBulkKind::Receivable, &did, cx);
                             }))
+                            .into_any_element()
+                        })
+                        .collect();
+
+                    summary = summary.child(
+                        div()
+                            .absolute()
+                            .top(px(36.0))
+                            .right(px(4.0))
+                            .child(combobox_popover(
+                                app.combobox_seq,
+                                "Seleccionar facturas (abre ActionBar)",
+                                vec![
+                                    hero_button("hr-cbx-all", "Todas", BtnVariant::Ghost, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.toggle_select_all_home_bulk(HomeBulkKind::Receivable, &ids_all, cx);
+                                        }))
+                                        .into_any_element(),
+                                ],
+                                items,
+                                295.0,
+                                p,
+                            )),
+                    );
+                }
+
+                div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(summary)
+                            .child(div().flex().flex_col().gap(px(2.0)).children(open_invoices.iter().take(6).map(|d| {
+                                let (_, _, due) = doc_total_num(d);
+                                let did_open = d.id.clone();
+                                let did_chk = d.id.clone();
+                                let did_ctx = d.id.clone();
+                                let did_rclick = d.id.clone();
+                                let is_checked = app.home_bulk_kind == Some(HomeBulkKind::Receivable)
+                                    && app.selected_ids.contains(&d.id);
+                                let ctx_open = matches!(
+                                    app.home_context_menu,
+                                    Some(HomeContextMenu::Invoice(ref id)) if id == &d.id
+                                );
+                                let cust = app
+                                    .snapshot
+                                    .customers
+                                    .iter()
+                                    .find(|c| c.id == d.customer_id)
+                                    .map(|c| c.name.as_str())
+                                    .unwrap_or("Sin cliente");
+                                let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
+                                let due_lbl = d.due_date.as_deref().unwrap_or("—");
+
+                                let mut row = div()
+                                    .relative()
+                                    .id(ElementId::Name(format!("hr-op-{}", d.id).into()))
+                                    .px(px(6.0))
+                                    .py(px(7.0))
+                                    .rounded(px(14.0))
+                                    .bg(if is_checked {
+                                        p.tone_soft_bg(Tone::Accent)
+                                    } else {
+                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                    })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.surface_secondary))
+                                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {
+                                        if !this.home_editing {
+                                            cx.stop_propagation();
+                                            this.toggle_home_context_menu(HomeContextMenu::Invoice(did_rclick.clone()), cx);
+                                        }
+                                    }))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        if !this.home_editing {
+                                            this.open_doc_editor(&did_open, cx);
+                                        }
+                                    }))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        hero_checkbox(
+                                            ElementId::Name(format!("hr-chk-{}", d.id).into()),
+                                            "",
+                                            None,
+                                            if is_checked { CheckState::Checked } else { CheckState::Unchecked },
+                                            false,
+                                            false,
+                                            p,
+                                        )
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            if !this.home_editing {
+                                                this.toggle_home_bulk_id(HomeBulkKind::Receivable, &did_chk, cx);
+                                            }
+                                        })),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .flex()
+                                            .flex_col()
+                                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                            .child(div().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .items_end()
+                                                    .gap(px(2.0))
+                                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${due:.2}")))
+                                                    .child(status_chip(&d.computed_status(), p)),
+                                            )
+                                            .child(
+                                                icon_button(
+                                                    ElementId::Name(format!("hr-ctx-{}", d.id).into()),
+                                                    IconName::Ellipsis,
+                                                    BtnVariant::Ghost,
+                                                    BtnSize::Xs,
+                                                    p,
+                                                )
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    if !this.home_editing {
+                                                        this.toggle_home_context_menu(HomeContextMenu::Invoice(did_ctx.clone()), cx);
+                                                    }
+                                                })),
+                                            ),
+                                    );
+
+                                if ctx_open {
+                                    let did_m = d.id.clone();
+                                    let items: Vec<AnyElement> = vec![
+                                        dropdown_item(
+                                            ElementId::Name(format!("hrm-pay-{}", d.id).into()),
+                                            Some(IconName::CircleDollar),
+                                            format!("Registrar cobro (${due:.2})"),
+                                            None,
+                                            None,
+                                            false,
+                                            p,
+                                        )
+                                        .on_click(cx.listener({
+                                            let id = did_m.clone();
+                                            move |this, _ev, _w, cx| {
+                                                this.home_context_menu = None;
+                                                this.record_payment(&id, due, cx);
+                                            }
+                                        }))
+                                        .into_any_element(),
+                                        dropdown_item(
+                                            ElementId::Name(format!("hrm-open-{}", d.id).into()),
+                                            Some(IconName::Pencil),
+                                            "Abrir editor de factura",
+                                            None,
+                                            None,
+                                            false,
+                                            p,
+                                        )
+                                        .on_click(cx.listener({
+                                            let id = did_m.clone();
+                                            move |this, _ev, _w, cx| {
+                                                this.home_context_menu = None;
+                                                this.open_doc_editor(&id, cx);
+                                            }
+                                        }))
+                                        .into_any_element(),
+                                        dropdown_item(
+                                            ElementId::Name(format!("hrm-wa-{}", d.id).into()),
+                                            Some(IconName::Comment),
+                                            "Copiar recordatorio WhatsApp",
+                                            None,
+                                            None,
+                                            false,
+                                            p,
+                                        )
+                                        .on_click(cx.listener({
+                                            let id = did_m.clone();
+                                            move |this, _ev, _w, cx| {
+                                                this.bulk_copy_whatsapp_reminders(vec![id.clone()], cx);
+                                            }
+                                        }))
+                                        .into_any_element(),
+                                        separator_h(p).into_any_element(),
+                                        dropdown_item(
+                                            ElementId::Name(format!("hrm-void-{}", d.id).into()),
+                                            Some(IconName::Ban),
+                                            "Anular factura",
+                                            None,
+                                            None,
+                                            true,
+                                            p,
+                                        )
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.home_context_menu = None;
+                                            this.set_doc_status(&did_m, "void", cx);
+                                        }))
+                                        .into_any_element(),
+                                    ];
+                                    row = row.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(36.0))
+                                            .right(px(4.0))
+                                            .child(context_menu_popover(
+                                                app.context_menu_seq,
+                                                Some(SharedString::from(format!("{num} · {cust}"))),
+                                                items,
+                                                236.0,
+                                                p,
+                                            )),
+                                    );
+                                }
+                                row
+                            }))),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .pt(px(8.0))
+                            .border_t_1()
+                            .border_color(p.separator)
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(8.0))
+                            .child(div().text_xs().text_color(p.muted).child("Clic derecho o ⋯ para cobrar"))
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
-                                    .child(div().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(px(3.0))
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${due:.2}")))
-                                    .child(status_chip(&d.computed_status(), p)),
-                            )
-                    }))
+                                hero_button_icon("hr-foot-new", IconName::Plus, "Factura", BtnVariant::Tertiary, p)
+                                    .on_click(cx.listener(|this, _ev, w, cx| {
+                                        if !this.home_editing {
+                                            this.open_modal(ModalKind::NewDoc("invoice"), w, cx);
+                                        }
+                                    })),
+                            ),
+                    )
                     .into_any_element()
-                },
-                p,
-            )
-            .into_any_element()
+            };
+
+            widget_pro("Por cobrar", None, act, true, body, p).into_any_element()
         }
 
-        /* ── 10. Embudo (`widgets.jsx:422-463`) ───────────────────────────── */
+        /* ── 10. Embudo (3 columnas exactas `[Etapa | Barra responsiva | Conteo 0/1/2/10]`) ── */
         "pipeline" => {
             let open_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.stage != "won" && l.stage != "lost").collect();
             let won = app.snapshot.leads.iter().filter(|l| l.stage == "won").count();
             let lost = app.snapshot.leads.iter().filter(|l| l.stage == "lost").count();
             let val: f64 = open_leads.iter().map(|l| l.value).sum();
-            let max_stage = ["new", "contacted", "proposal"]
-                .iter()
-                .map(|st| open_leads.iter().filter(|l| l.stage == *st).count())
-                .max()
-                .unwrap_or(1)
-                .max(1);
+            let stage_counts: [(&'static str, &'static str, usize, gpui::Hsla); 4] = [
+                ("new", "Nuevo", open_leads.iter().filter(|l| l.stage == "new" || !matches!(l.stage.as_str(), "contacted" | "proposal")).count(), p.accent),
+                ("contacted", "Contactado", open_leads.iter().filter(|l| l.stage == "contacted").count(), p.warning),
+                ("proposal", "Propuesta", open_leads.iter().filter(|l| l.stage == "proposal").count(), p.cat[3]),
+                ("won", "Ganado", won, p.success),
+            ];
+            let max_stage = stage_counts.iter().map(|s| s.2).max().unwrap_or(1).max(1);
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-pipe", "Leads", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "pipeline",
+                editing,
+                Some(
+                    widget_more_link("hw-more-pipe", "Leads", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Leads, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Embudo",
@@ -1763,53 +3071,75 @@ fn render_home_widget_slot(
                     .into_any_element()
                 } else {
                     div()
+                        .w_full()
+                        .h_full()
                         .flex()
                         .flex_col()
+                        .justify_between()
                         .gap(px(12.0))
                         .child(
                             div()
                                 .flex()
-                                .flex_wrap()
-                                .items_baseline()
-                                .gap(px(18.0))
+                                .flex_col()
+                                .gap(px(12.0))
                                 .child(
-                                    div().flex().items_baseline().gap(px(5.0))
-                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(open_leads.len().to_string()))
-                                        .child(div().text_xs().text_color(p.muted).child("abiertos")),
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_baseline()
+                                        .gap(px(18.0))
+                                        .child(
+                                            div().flex().items_baseline().gap(px(5.0))
+                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(open_leads.len().to_string()))
+                                                .child(div().text_xs().text_color(p.muted).child("abiertos")),
+                                        )
+                                        .child(
+                                            div().flex().items_baseline().gap(px(5.0))
+                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("${val:.0}")))
+                                                .child(div().text_xs().text_color(p.muted).child("en juego")),
+                                        )
+                                        .children((won + lost > 0).then(|| {
+                                            let rate = (won * 100) / (won + lost);
+                                            div().flex().items_baseline().gap(px(5.0))
+                                                .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{rate}%")))
+                                                .child(div().text_xs().text_color(p.muted).child("ganados"))
+                                        })),
                                 )
-                                .child(
-                                    div().flex().items_baseline().gap(px(5.0))
-                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("${val:.0}")))
-                                        .child(div().text_xs().text_color(p.muted).child("en juego")),
-                                )
-                                .children((won + lost > 0).then(|| {
-                                    let rate = (won * 100) / (won + lost);
-                                    div().flex().items_baseline().gap(px(5.0))
-                                        .child(div().text_xl().font_weight(FontWeight::EXTRA_BOLD).child(format!("{rate}%")))
-                                        .child(div().text_xs().text_color(p.muted).child("ganados"))
-                                })),
+                                .child(div().flex().flex_col().gap(px(3.0)).children(stage_counts.into_iter().map(|(st, lbl, n, col)| {
+                                    let ratio = (n as f32) / (max_stage as f32);
+                                    funnel_stage_row(
+                                        ElementId::Name(format!("hp-st-row-{st}").into()),
+                                        lbl,
+                                        n,
+                                        ratio,
+                                        col,
+                                        p,
+                                    )
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        if !this.home_editing {
+                                            this.go_section(Section::Leads, cx);
+                                        }
+                                    }))
+                                }))),
                         )
-                        .child(div().flex().flex_col().gap(px(8.0)).children([
-                            ("new", "Nuevo"),
-                            ("contacted", "Contactado"),
-                            ("proposal", "Propuesta"),
-                        ].into_iter().map(|(st, lbl)| {
-                            let n = open_leads.iter().filter(|l| l.stage == st).count();
-                            let ratio = (n as f32) / (max_stage as f32);
+                        .child(
                             div()
-                                .id(ElementId::Name(format!("hp-st-row-{st}").into()))
-                                .rounded(px(12.0))
-                                .px(px(6.0))
-                                .py(px(4.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_secondary))
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    if !this.home_editing {
-                                        this.go_section(Section::Leads, cx);
-                                    }
-                                }))
-                                .child(progress_meter(ElementId::Name(format!("hp-st-{st}").into()), lbl, format!("{n}"), ratio, p.accent, p))
-                        })))
+                                .pt(px(8.0))
+                                .border_t_1()
+                                .border_color(p.separator)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().text_color(p.muted).child(format!("{} leads registrados", app.snapshot.leads.len())))
+                                .child(
+                                    hero_button_icon("hp-foot-new", IconName::Plus, "Lead", BtnVariant::Tertiary, p)
+                                        .on_click(cx.listener(|this, _ev, w, cx| {
+                                            if !this.home_editing {
+                                                this.open_modal(ModalKind::NewLead, w, cx);
+                                            }
+                                        })),
+                                ),
+                        )
                         .into_any_element()
                 },
                 p,
@@ -1817,7 +3147,7 @@ fn render_home_widget_slot(
             .into_any_element()
         }
 
-        /* ── 11. Proyectos en curso (`widgets.jsx:465-498`) ───────────────── */
+        /* ── 11. Proyectos en curso (barra segmentada con hitos/dots, cero recorte de %) ── */
         "projects" => {
             let active_prj: Vec<_> = app
                 .snapshot
@@ -1827,11 +3157,17 @@ fn render_home_widget_slot(
                 .take(5)
                 .collect();
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-prj", "Proyectos", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Proyectos, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "projects",
+                editing,
+                Some(
+                    widget_more_link("hw-more-prj", "Proyectos", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Proyectos, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Proyectos en curso",
@@ -1839,54 +3175,138 @@ fn render_home_widget_slot(
                 act,
                 true,
                 if active_prj.is_empty() {
-                    empty_state(IconName::Folder, "Sin proyectos en curso", "Los proyectos activos, con su avance y lo que falta por cobrar, salen aquí.", None, p).into_any_element()
-                } else {
-                    div().flex().flex_col().gap(px(4.0)).children(active_prj.into_iter().map(|pr| {
-                        let tot = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
-                        let dn = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
-                        let mins: u64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
-                        let pct = if tot > 0 { (dn as f32 / tot as f32) * 100.0 } else { 0.0 };
-                        div()
-                            .id(ElementId::Name(format!("hw-prj-{}", pr.id).into()))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_secondary))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                if !this.home_editing {
-                                    this.go_section(Section::Proyectos, cx);
-                                }
-                            }))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(progress_circle(pct, 36.0, Tone::Accent, true, p))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(pr.name.clone()))
-                                    .child(div().text_xs().text_color(p.muted).child(format!("{dn}/{tot} tareas · {} h", (mins as f64 / 60.0 * 10.0).round() / 10.0))),
-                            )
-                            .child(status_chip(&pr.status, p))
-                    }))
+                    empty_state(
+                        IconName::Folder,
+                        "Sin proyectos en curso",
+                        "Los proyectos activos, con su barra de hitos, horas y saldo por cobrar, salen aquí.",
+                        Some(
+                            hero_button_icon("hw-prj-emp", IconName::Plus, "Nuevo proyecto", BtnVariant::Secondary, p)
+                                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewProject, w, cx)))
+                                .into_any_element(),
+                        ),
+                        p,
+                    )
                     .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(div().flex().flex_col().gap(px(4.0)).children(active_prj.into_iter().map(|pr| {
+                            let tot = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
+                            let dn = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
+                            let mins: u64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
+                            let prj_due: f64 = app
+                                .snapshot
+                                .docs
+                                .iter()
+                                .filter(|d| d.project_id == pr.id && d.doc_type == "invoice" && d.status != "void")
+                                .map(|d| doc_total_num(d).2)
+                                .sum();
+                            let pct = if tot > 0 { (dn as f32 / tot as f32) * 100.0 } else { 0.0 };
+                            let segs = tot.clamp(4, 7);
+                            let done_segs = if tot > 0 { ((dn * segs) / tot).min(segs) } else { 0 };
+                            let tone = if pct >= 99.5 { Tone::Success } else { Tone::Accent };
+
+                            div()
+                                .id(ElementId::Name(format!("hw-prj-{}", pr.id).into()))
+                                .px(px(10.0))
+                                .py(px(9.0))
+                                .rounded(px(16.0))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_secondary))
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.go_section(Section::Proyectos, cx);
+                                    }
+                                }))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(7.0))
+                                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(pr.name.clone()))
+                                                .child(status_chip(&pr.status, p)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.tone_fg(tone))
+                                                .child(format!("{:.0}%", pct)),
+                                        ),
+                                )
+                                .child(milestone_progress_bar(segs, done_segs, pct, tone, p))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(format!("{dn}/{tot} hitos · {:.1} h", (mins as f64 / 60.0 * 10.0).round() / 10.0))
+                                        .child(if prj_due > 0.01 {
+                                            format!("${prj_due:.0} por cobrar")
+                                        } else if pr.budget > 0.01 {
+                                            format!("Presup. ${:.0}", pr.budget)
+                                        } else {
+                                            "Al día".into()
+                                        }),
+                                )
+                        })))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .pt(px(8.0))
+                                .border_t_1()
+                                .border_color(p.separator)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().text_color(p.muted).child(format!("{} proyectos totales", app.snapshot.projects.len())))
+                                .child(
+                                    hero_button_icon("hw-prj-foot", IconName::Plus, "Proyecto", BtnVariant::Tertiary, p)
+                                        .on_click(cx.listener(|this, _ev, w, cx| {
+                                            if !this.home_editing {
+                                                this.open_modal(ModalKind::NewProject, w, cx);
+                                            }
+                                        })),
+                                ),
+                        )
+                        .into_any_element()
                 },
                 p,
             )
             .into_any_element()
         }
 
-        /* ── 12. Próximos días (`widgets.jsx:520-556`) ────────────────────── */
+        /* ── 12. Próximos días (paridad 1:1 con `widgets.jsx:520-556` + navegación exacta) ── */
         "upcoming" => {
+            #[derive(Clone)]
+            enum UpTarget {
+                Doc(String),
+                Lead(String),
+                Sec(Section),
+            }
             let today_d = Local::now().date_naive();
             let end_iso = (today_d + ChronoDuration::days(14)).format("%Y-%m-%d").to_string();
             let in_14 = |d: &str| !d.is_empty() && d >= today.as_str() && d <= end_iso.as_str();
 
-            let mut by_day: BTreeMap<String, Vec<(IconName, Tone, String, Section)>> = BTreeMap::new();
+            let mut by_day: BTreeMap<String, Vec<(IconName, Tone, String, UpTarget)>> = BTreeMap::new();
             for d in &open_invoices {
                 if let Some(ref due) = d.due_date
                     && in_14(due)
@@ -1896,7 +3316,7 @@ fn render_home_widget_slot(
                         IconName::CircleDollar,
                         Tone::Warning,
                         format!("Vence {} de {cust}", if d.number.is_empty() { "factura" } else { &d.number }),
-                        Section::Facturas,
+                        UpTarget::Doc(d.id.clone()),
                     ));
                 }
             }
@@ -1906,7 +3326,7 @@ fn render_home_widget_slot(
                         IconName::ListCheck,
                         Tone::Accent,
                         t.title.clone(),
-                        Section::Tareas,
+                        UpTarget::Sec(Section::Tareas),
                     ));
                 }
             }
@@ -1920,48 +3340,96 @@ fn render_home_widget_slot(
                         IconName::Funnel,
                         Tone::Success,
                         format!("Seguimiento: {}", l.name),
-                        Section::Leads,
+                        UpTarget::Lead(l.id.clone()),
                     ));
                 }
             }
+            let total_events: usize = by_day.values().map(|v| v.len()).sum();
+
+            let act = widget_header_with_ctx(
+                "upcoming",
+                editing,
+                Some(soft_chip(format!("14 días · {total_events}"), Tone::Default, p).into_any_element()),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Próximos días",
                 None,
-                None,
+                act,
                 false,
                 if by_day.is_empty() {
-                    empty_state(IconName::Calendar, "Dos semanas tranquilas", "Vencimientos, tareas, seguimientos y publicaciones de los próximos 14 días salen aquí.", None, p).into_any_element()
-                } else {
-                    div().flex().flex_col().gap(px(10.0)).children(by_day.into_iter().take(6).enumerate().map(|(di, (day, items))| {
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap(px(10.0))
-                            .child(div().w(px(58.0)).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(short_day_es(&day, &today)))
-                            .child(
-                                div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).children(items.into_iter().enumerate().map(|(ii, (ico, tone, txt, sec))| {
-                                    div()
-                                        .id(ElementId::Name(format!("hu-{di}-{ii}").into()))
-                                        .px(px(6.0))
-                                        .py(px(3.0))
-                                        .rounded(px(8.0))
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(p.surface_secondary))
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            if !this.home_editing {
-                                                this.go_section(sec, cx);
-                                            }
-                                        }))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(7.0))
-                                        .child(icon(ico, 13.0, p.tone_fg(tone)))
-                                        .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(txt))
-                                })),
-                            )
-                    }))
+                    empty_state(
+                        IconName::Calendar,
+                        "Dos semanas tranquilas",
+                        "Vencimientos, tareas, seguimientos y publicaciones de los próximos 14 días salen aquí.",
+                        None,
+                        p,
+                    )
                     .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(div().flex().flex_col().gap(px(10.0)).children(by_day.into_iter().take(6).enumerate().map(|(di, (day, items))| {
+                            let is_today = day == today;
+                            let lbl = short_day_es(&day, &today);
+                            let is_tomorrow = lbl == "Mañana";
+                            let day_tone = if is_today {
+                                Tone::Accent
+                            } else if is_tomorrow {
+                                Tone::Warning
+                            } else {
+                                Tone::Default
+                            };
+                            div()
+                                .flex()
+                                .items_stretch()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(68.0))
+                                        .flex_none()
+                                        .pt(px(2.0))
+                                        .flex()
+                                        .items_start()
+                                        .child(soft_chip(lbl, day_tone, p)),
+                                )
+                                .child(div().w(px(2.0)).my(px(2.0)).rounded_full().bg(if is_today { p.accent } else { p.separator }))
+                                .child(
+                                    div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(3.0)).children(items.into_iter().enumerate().map(|(ii, (ico, tone, txt, target))| {
+                                        div()
+                                            .id(ElementId::Name(format!("hu-{di}-{ii}").into()))
+                                            .px(px(8.0))
+                                            .py(px(5.0))
+                                            .rounded(px(10.0))
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(p.surface_secondary))
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                if this.home_editing {
+                                                    return;
+                                                }
+                                                match &target {
+                                                    UpTarget::Doc(id) => this.open_doc_editor(id, cx),
+                                                    UpTarget::Lead(id) => this.open_drawer(DrawerTarget::Lead(id.clone()), cx),
+                                                    UpTarget::Sec(sec) => this.go_section(*sec, cx),
+                                                }
+                                            }))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(icon(ico, 14.0, p.tone_fg(tone)))
+                                            .child(div().flex_1().min_w(px(0.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(txt))
+                                            .child(icon(IconName::ChevronRight, 11.0, p.muted))
+                                    })),
+                                )
+                        })))
+                        .into_any_element()
                 },
                 p,
             )
@@ -1977,11 +3445,17 @@ fn render_home_widget_slot(
                 kb.cmp(ka)
             });
 
-            let act = (!editing).then(|| {
-                widget_more_link("hw-more-docs", "Facturas", p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Facturas, cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "docs",
+                editing,
+                Some(
+                    widget_more_link("hw-more-docs", "Facturas", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Facturas, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Documentos recientes",
@@ -2002,46 +3476,48 @@ fn render_home_widget_slot(
                     )
                     .into_any_element()
                 } else {
-                    div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(6).map(|d| {
-                        let (tot, _, _) = doc_total_num(d);
-                        let did = d.id.clone();
-                        let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Sin cliente");
-                        let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
-                        div()
-                            .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(14.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_secondary))
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                if !this.home_editing {
-                                    this.open_doc_editor(&did, cx);
-                                }
-                            }))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(icon(IconName::FileText, 15.0, p.muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
-                                    .child(div().text_xs().text_color(p.muted).child(format!("{num} · {}", d.issue_date))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap(px(3.0))
-                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${tot:.2}")))
-                                    .child(status_chip(&d.computed_status(), p)),
-                            )
-                    }))
+                    div().w_full().h_full().flex().flex_col().justify_between().gap(px(8.0)).child(
+                        div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(6).map(|d| {
+                            let (tot, _, _) = doc_total_num(d);
+                            let did = d.id.clone();
+                            let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Sin cliente");
+                            let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
+                            div()
+                                .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
+                                .px(px(10.0))
+                                .py(px(8.0))
+                                .rounded(px(14.0))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_secondary))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if !this.home_editing {
+                                        this.open_doc_editor(&did, cx);
+                                    }
+                                }))
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(icon(IconName::FileText, 15.0, p.muted))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
+                                        .child(div().text_xs().text_color(p.muted).child(format!("{num} · {}", d.issue_date))),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_end()
+                                        .gap(px(3.0))
+                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("${tot:.2}")))
+                                        .child(status_chip(&d.computed_status(), p)),
+                                )
+                        })),
+                    )
                     .into_any_element()
                 },
                 p,
@@ -2051,11 +3527,17 @@ fn render_home_widget_slot(
 
         /* ── 14. Notas rápidas (`widgets.jsx:500-518`) ────────────────────── */
         "notes" => {
-            let act = (!editing).then(|| {
-                hero_button_icon("hw-notes-save", IconName::FloppyDisk, "Guardar", BtnVariant::Ghost, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.save_home_notes_now(cx)))
-                    .into_any_element()
-            });
+            let act = widget_header_with_ctx(
+                "notes",
+                editing,
+                Some(
+                    hero_button_icon("hw-notes-save", IconName::FloppyDisk, "Guardar", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.save_home_notes_now(cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
 
             widget_pro(
                 "Notas",
@@ -2064,8 +3546,10 @@ fn render_home_widget_slot(
                 false,
                 div()
                     .w_full()
+                    .h_full()
                     .flex()
                     .flex_col()
+                    .justify_between()
                     .gap(px(8.0))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(Input::new(&app.in_home_notes))
@@ -2075,61 +3559,169 @@ fn render_home_widget_slot(
             .into_any_element()
         }
 
-        /* ── 15. Lo último que pasó (`widgets.jsx:223-241`) ───────────────── */
+        /* ── 15. Lo último que pasó (todos los eventos + pie fijado sin zonas muertas) ── */
         _ => {
             #[derive(Clone)]
             enum FeedLink {
                 Doc(String),
+                Customer(String),
+                Lead(String),
                 Expense,
+                Tasks,
             }
-            let mut events: Vec<(TimelineEvent, FeedLink)> = Vec::new();
-            for d in app.snapshot.docs.iter().take(4) {
+            let mut events: Vec<(String, TimelineEvent, FeedLink)> = Vec::new();
+            for d in &app.snapshot.docs {
                 let (tot, _, _) = doc_total_num(d);
+                let sort_k = if d.updated_at.is_empty() { d.issue_date.clone() } else { d.updated_at.clone() };
                 events.push((
+                    sort_k,
                     TimelineEvent {
                         icon: IconName::Receipt,
                         tone: if d.status == "paid" { Tone::Success } else { Tone::Accent },
                         title: format!("{} {}", if d.number.is_empty() { "Borrador" } else { &d.number }, d.type_label()),
                         description: Some(format!("${tot:.2}")),
-                        trailing: d.issue_date.clone(),
+                        trailing: short_day_es(&d.issue_date, &today),
                     },
                     FeedLink::Doc(d.id.clone()),
                 ));
+                for pay in &d.payments {
+                    events.push((
+                        pay.date.clone(),
+                        TimelineEvent {
+                            icon: IconName::CircleDollar,
+                            tone: Tone::Success,
+                            title: format!("Cobro registrado · {}", if d.number.is_empty() { "Factura" } else { &d.number }),
+                            description: Some(format!("+${:.2} · {}", pay.amount, pay.method)),
+                            trailing: short_day_es(&pay.date, &today),
+                        },
+                        FeedLink::Doc(d.id.clone()),
+                    ));
+                }
             }
-            for e in app.snapshot.expenses.iter().take(3) {
+            for e in &app.snapshot.expenses {
+                let sort_k = if e.updated_at.is_empty() { e.date.clone() } else { e.updated_at.clone() };
                 events.push((
+                    sort_k,
                     TimelineEvent {
                         icon: IconName::Wallet,
                         tone: Tone::Warning,
                         title: e.concept.clone(),
-                        description: Some(format!("${:.2} · {}", e.amount, e.category)),
-                        trailing: e.date.clone(),
+                        description: Some(format!("-${:.2} · {}", e.amount, e.category)),
+                        trailing: short_day_es(&e.date, &today),
                     },
                     FeedLink::Expense,
                 ));
             }
-            let last_idx = events.len().saturating_sub(1);
+            for c in &app.snapshot.customers {
+                events.push((
+                    c.updated_at.clone(),
+                    TimelineEvent {
+                        icon: IconName::Person,
+                        tone: Tone::Blue,
+                        title: format!("Cliente: {}", c.name),
+                        description: (!c.company.is_empty()).then(|| c.company.clone()),
+                        trailing: short_day_es(c.updated_at.get(..10).unwrap_or(&today), &today),
+                    },
+                    FeedLink::Customer(c.id.clone()),
+                ));
+            }
+            for l in &app.snapshot.leads {
+                let sort_k = if l.updated_at.is_empty() { l.created_on.clone() } else { l.updated_at.clone() };
+                events.push((
+                    sort_k,
+                    TimelineEvent {
+                        icon: IconName::Funnel,
+                        tone: Tone::Purple,
+                        title: format!("Lead: {}", l.name),
+                        description: Some(format!("${:.0} · {}", l.value, if l.source.is_empty() { "Directo" } else { &l.source })),
+                        trailing: short_day_es(l.created_on.get(..10).unwrap_or(&today), &today),
+                    },
+                    FeedLink::Lead(l.id.clone()),
+                ));
+            }
+            for t in app.snapshot.tasks.iter().filter(|t| t.status == "done") {
+                events.push((
+                    t.updated_at.clone(),
+                    TimelineEvent {
+                        icon: IconName::CircleCheck,
+                        tone: Tone::Success,
+                        title: format!("Completada: {}", t.title),
+                        description: None,
+                        trailing: short_day_es(t.updated_at.get(..10).unwrap_or(&today), &today),
+                    },
+                    FeedLink::Tasks,
+                ));
+            }
+            events.sort_by(|a, b| b.0.cmp(&a.0));
+            let total_activity = events.len();
+            let shown: Vec<_> = events.into_iter().take(7).collect();
+            let last_idx = shown.len().saturating_sub(1);
+
+            let act = widget_header_with_ctx(
+                "activity",
+                editing,
+                (total_activity > 0).then(|| soft_chip(format!("{total_activity} movs."), Tone::Default, p).into_any_element()),
+                p,
+                cx,
+            );
+
             widget_pro(
                 "Lo último que pasó",
                 None,
-                None,
+                act,
                 true,
-                if events.is_empty() {
-                    empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
-                } else {
-                    div().w_full().flex().flex_col().children(events.into_iter().enumerate().map(|(i, (ev, link))| {
-                        hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, i == last_idx, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                if this.home_editing {
-                                    return;
-                                }
-                                match &link {
-                                    FeedLink::Doc(id) => this.open_doc_editor(id, cx),
-                                    FeedLink::Expense => this.go_section(Section::Gastos, cx),
-                                }
-                            }))
-                    }))
+                if shown.is_empty() {
+                    empty_state(
+                        IconName::FileText,
+                        "Todavía no hay movimiento",
+                        "Cobros, facturas, firmas, gastos, leads y clientes nuevos salen aquí.",
+                        None,
+                        p,
+                    )
                     .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(div().w_full().flex().flex_col().children(shown.into_iter().enumerate().map(|(i, (_, ev, link))| {
+                            hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, i == last_idx, p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if this.home_editing {
+                                        return;
+                                    }
+                                    match &link {
+                                        FeedLink::Doc(id) => this.open_doc_editor(id, cx),
+                                        FeedLink::Customer(id) => this.open_drawer(DrawerTarget::Customer(id.clone()), cx),
+                                        FeedLink::Lead(id) => this.open_drawer(DrawerTarget::Lead(id.clone()), cx),
+                                        FeedLink::Expense => this.go_section(Section::Gastos, cx),
+                                        FeedLink::Tasks => this.go_section(Section::Tareas, cx),
+                                    }
+                                }))
+                        })))
+                        .child(
+                            div()
+                                .px(px(8.0))
+                                .pt(px(8.0))
+                                .border_t_1()
+                                .border_color(p.separator)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().text_color(p.muted).child(format!("{total_activity} registros recientes")))
+                                .child(
+                                    widget_more_link("ha-more-cob", "Ver cobros", p)
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            if !this.home_editing {
+                                                this.go_section(Section::Cobros, cx);
+                                            }
+                                        })),
+                                ),
+                        )
+                        .into_any_element()
                 },
                 p,
             )
@@ -2228,18 +3820,21 @@ pub fn render_leads(
             tab_item("ld-tab-k", Some(IconName::LayoutHeaderCellsLarge), "Embudo", view_idx == 0, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.leads_view = 0;
+                    this.selected_ids.clear();
                     cx.notify();
                 }))
                 .into_any_element(),
             tab_item("ld-tab-l", Some(IconName::Bars), "Lista", view_idx == 1, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.leads_view = 1;
+                    this.selected_ids.clear();
                     cx.notify();
                 }))
                 .into_any_element(),
             tab_item("ld-tab-a", Some(IconName::ChartColumn), "Análisis", view_idx == 2, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.leads_view = 2;
+                    this.selected_ids.clear();
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -2287,19 +3882,19 @@ pub fn render_leads(
         .gap(px(12.0))
         .child(view_tabs);
     if view_idx != 2 {
-        toolbar = toolbar.child(
-            div()
-                .w(px(280.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(icon(IconName::Magnifier, 15.0, p.muted))
-                .child(div().flex_1().child(Input::new(&app.in_ventas_search))),
-        );
+        let clear_q = (!q.is_empty()).then(|| {
+            icon_button("ld-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
+                .on_click(cx.listener(|this, _ev, w, cx| {
+                    this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                    cx.notify();
+                }))
+                .into_any_element()
+        });
+        toolbar = toolbar.child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q, 290.0, p));
     }
 
     let body: AnyElement = match view_idx {
-        /* ── Embudo Kanban 5 etapas con Drag & Drop nativo (`Leads.jsx:214-259`) ── */
+        /* ── Embudo Kanban 5 etapas con scroll horizontal suave 120 FPS y DnD visible (`Leads.jsx:214-259`) ── */
         0 => {
             let stages: [(&'static str, &'static str, Tone); 5] = [
                 ("new", "Nuevo", Tone::Default),
@@ -2309,112 +3904,136 @@ pub fn render_leads(
                 ("lost", "Perdido", Tone::Danger),
             ];
             div()
+                .id("leads-kanban-scroll")
+                .track_scroll(&app.kanban_scroll)
                 .w_full()
-                .flex()
-                .items_stretch()
-                .gap(px(12.0))
-                .children(stages.into_iter().map(|(st, lbl, tone)| {
-                    let stage_leads: Vec<_> = filtered
-                        .iter()
-                        .copied()
-                        .filter(|l| {
-                            l.stage == st
-                                || (st == "new" && !["contacted", "proposal", "won", "lost"].contains(&l.stage.as_str()))
-                        })
-                        .collect();
-                    let col_sum: f64 = stage_leads.iter().map(|l| l.value).sum();
-                    let meta = (col_sum > 0.0).then(|| SharedString::from(format!("${col_sum:.0}")));
+                .overflow_x_scroll()
+                .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
+                .pb(px(6.0))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w(px(1180.0))
+                        .flex()
+                        .items_stretch()
+                        .gap(px(12.0))
+                        .children(stages.into_iter().map(|(st, lbl, tone)| {
+                            let stage_leads: Vec<_> = filtered
+                                .iter()
+                                .copied()
+                                .filter(|l| {
+                                    l.stage == st
+                                        || (st == "new" && !["contacted", "proposal", "won", "lost"].contains(&l.stage.as_str()))
+                                })
+                                .collect();
+                            let col_sum: f64 = stage_leads.iter().map(|l| l.value).sum();
+                            let meta = (col_sum > 0.0).then(|| SharedString::from(format!("${col_sum:.0}")));
 
-                    let cards: Vec<AnyElement> = stage_leads
-                        .into_iter()
-                        .map(|l| {
-                            let lid_open = l.id.clone();
-                            let lid_drag = l.id.clone();
-                            let lname: SharedString = l.name.clone().into();
-                            let follow_chip = l.next_at.as_deref().filter(|d| !d.is_empty() && st != "won" && st != "lost").map(|d| {
-                                let ftone = if d < today.as_str() {
-                                    Tone::Danger
-                                } else if d == today.as_str() {
-                                    Tone::Warning
-                                } else {
-                                    Tone::Default
-                                };
-                                soft_chip(short_day_es(d, &today), ftone, p)
-                            });
+                            let cards: Vec<AnyElement> = stage_leads
+                                .into_iter()
+                                .map(|l| {
+                                    let lid_open = l.id.clone();
+                                    let lid_drag = l.id.clone();
+                                    let lname: SharedString = l.name.clone().into();
+                                    let follow_chip = l.next_at.as_deref().filter(|d| !d.is_empty() && st != "won" && st != "lost").map(|d| {
+                                        let ftone = if d < today.as_str() {
+                                            Tone::Danger
+                                        } else if d == today.as_str() {
+                                            Tone::Warning
+                                        } else {
+                                            Tone::Default
+                                        };
+                                        soft_chip(short_day_es(d, &today), ftone, p)
+                                    });
 
-                            let card_inner = div()
-                                .id(ElementId::Name(format!("ld-card-{}", l.id).into()))
-                                .w_full()
-                                .rounded(px(16.0))
-                                .bg(p.surface)
-                                .border_1()
-                                .border_color(p.border)
-                                .shadow(p.surface_shadow())
-                                .p(px(12.0))
-                                .cursor_grab()
-                                .hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.22 } else { 0.16 })).bg(p.surface_secondary.opacity(0.45)))
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.open_drawer(DrawerTarget::Lead(lid_open.clone()), cx);
-                                }))
-                                .on_drag(
-                                    DraggedLeadCard { id: lid_drag, name: lname },
-                                    move |d, _pos, _w, cx| cx.new(|_| LeadDragPreview { name: d.name.clone(), p }),
-                                )
-                                .flex()
-                                .flex_col()
-                                .gap(px(9.0))
-                                .child(
-                                    div()
+                                    let card_inner = div()
+                                        .id(ElementId::Name(format!("ld-card-{}", l.id).into()))
+                                        .w_full()
+                                        .rounded(px(16.0))
+                                        .bg(p.surface)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .shadow(p.surface_shadow())
+                                        .p(px(12.0))
+                                        .cursor_grab()
+                                        .hover(move |s| s.border_color(p.accent.opacity(0.65)).bg(p.surface_secondary.opacity(0.5)))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.open_drawer(DrawerTarget::Lead(lid_open.clone()), cx);
+                                        }))
+                                        .on_drag(
+                                            DraggedLeadCard { id: lid_drag, name: lname },
+                                            move |d, _pos, _w, cx| cx.new(|_| LeadDragPreview { name: d.name.clone(), p }),
+                                        )
                                         .flex()
-                                        .items_center()
+                                        .flex_col()
                                         .gap(px(9.0))
-                                        .child(person_avatar(&l.name, p))
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .min_w(px(0.0))
                                                 .flex()
-                                                .flex_col()
-                                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(l.name.clone()))
-                                                .child(div().text_xs().text_color(p.muted).child(if !l.interest.is_empty() {
-                                                    l.interest.clone()
-                                                } else if !l.company.is_empty() {
-                                                    l.company.clone()
-                                                } else {
-                                                    "—".into()
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(px(5.0))
-                                        .children((l.value > 0.0).then(|| div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("${:.0}", l.value))))
-                                        .child(soft_chip(if l.source.is_empty() { "Directo" } else { l.source.as_str() }, Tone::Default, p))
-                                        .children(follow_chip),
-                                );
-                            card_inner.into_any_element()
-                        })
-                        .collect();
+                                                .items_center()
+                                                .gap(px(9.0))
+                                                .child(person_avatar(&l.name, p))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .flex()
+                                                        .flex_col()
+                                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(l.name.clone()))
+                                                        .child(div().text_xs().text_color(p.muted).child(if !l.interest.is_empty() {
+                                                            l.interest.clone()
+                                                        } else if !l.company.is_empty() {
+                                                            l.company.clone()
+                                                        } else {
+                                                            "—".into()
+                                                        })),
+                                                )
+                                                // Tirador visual explícito de arrastre (cursor manito / grab)
+                                                .child(
+                                                    div()
+                                                        .w(px(22.0))
+                                                        .h(px(22.0))
+                                                        .flex_none()
+                                                        .rounded(px(7.0))
+                                                        .cursor_grab()
+                                                        .hover(move |s| s.bg(p.surface_tertiary))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .child(icon(IconName::Grip, 13.0, p.muted)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap(px(5.0))
+                                                .children((l.value > 0.0).then(|| div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("${:.0}", l.value))))
+                                                .child(soft_chip(if l.source.is_empty() { "Directo" } else { l.source.as_str() }, Tone::Default, p))
+                                                .children(follow_chip),
+                                        );
+                                    card_inner.into_any_element()
+                                })
+                                .collect();
 
-                    kanban_column_pro(
-                        ElementId::Name(format!("ld-col-{st}").into()),
-                        lbl,
-                        cards.len(),
-                        meta,
-                        tone,
-                        cards,
-                        p,
-                    )
-                    .drag_over::<DraggedLeadCard>(move |style, _d, _w, _cx| {
-                        style.border_2().border_dashed().border_color(p.accent).bg(p.accent.opacity(0.08))
-                    })
-                    .on_drop(cx.listener(move |this, dragged: &DraggedLeadCard, _w, cx| {
-                        this.move_lead_stage(&dragged.id, st, cx);
-                    }))
-                }))
+                            kanban_column_pro(
+                                ElementId::Name(format!("ld-col-{st}").into()),
+                                lbl,
+                                cards.len(),
+                                meta,
+                                tone,
+                                cards,
+                                p,
+                            )
+                            .drag_over::<DraggedLeadCard>(move |style, _d, _w, _cx| {
+                                style.border_2().border_dashed().border_color(p.accent).bg(p.accent.opacity(0.08))
+                            })
+                            .on_drop(cx.listener(move |this, dragged: &DraggedLeadCard, _w, cx| {
+                                this.move_lead_stage(&dragged.id, st, cx);
+                            }))
+                        })),
+                )
                 .into_any_element()
         }
 
@@ -2576,7 +4195,8 @@ pub fn render_leads(
                 })
                 .collect();
 
-            let mut by_source: HashMap<String, f64> = HashMap::new();
+            // BTreeMap determinista -> jamás alterna colores ni filas de Instagram/Referido al hacer hover
+            let mut by_source: BTreeMap<String, f64> = BTreeMap::new();
             for l in all {
                 let k = if l.source.trim().is_empty() { "Otro".into() } else { l.source.clone() };
                 *by_source.entry(k).or_insert(0.0) += 1.0;
@@ -2584,27 +4204,6 @@ pub fn render_leads(
             let src_parts: Vec<DonutPart> = by_source.into_iter().map(|(label, value)| DonutPart { label, value, color: None }).collect();
             let src_folded = fold_parts(&src_parts, 5, p);
             let src_tot: f64 = src_folded.iter().map(|x| x.1).sum();
-            let src_rows: Vec<AnyElement> = src_folded.iter().enumerate().map(|(i, (lbl, val, col))| {
-                let pct = if src_tot > 0.0 { (*val / src_tot * 100.0).round() as u32 } else { 0 };
-                div()
-                    .id(ElementId::Name(format!("la-src-{i}").into()))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(8.0))
-                    .bg(if app.leads_source_donut_focus == Some(i) { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                    .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
-                        if *h { this.leads_source_donut_focus = Some(i); cx.notify(); }
-                        else if this.leads_source_donut_focus == Some(i) { this.leads_source_donut_focus = None; cx.notify(); }
-                    }))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
-                    .child(div().flex_1().text_xs().child(lbl.clone()))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{val:.0}")))
-                    .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
-                    .into_any_element()
-            }).collect();
 
             let st_parts = vec![
                 DonutPart { label: "Abiertos".into(), value: open_all.len() as f64, color: Some(p.accent) },
@@ -2613,35 +4212,172 @@ pub fn render_leads(
             ];
             let st_folded = fold_parts(&st_parts, 5, p);
             let st_tot: f64 = st_folded.iter().map(|x| x.1).sum();
-            let st_rows: Vec<AnyElement> = st_folded.iter().enumerate().map(|(i, (lbl, val, col))| {
-                let pct = if st_tot > 0.0 { (*val / st_tot * 100.0).round() as u32 } else { 0 };
-                div()
-                    .id(ElementId::Name(format!("la-st-{i}").into()))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(8.0))
-                    .bg(if app.leads_stage_donut_focus == Some(i) { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                    .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
-                        if *h { this.leads_stage_donut_focus = Some(i); cx.notify(); }
-                        else if this.leads_stage_donut_focus == Some(i) { this.leads_stage_donut_focus = None; cx.notify(); }
-                    }))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
-                    .child(div().flex_1().text_xs().child(lbl.clone()))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{val:.0}")))
-                    .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
-                    .into_any_element()
-            }).collect();
 
             let funnel_stages = [
                 ("Nuevo", all.len(), p.accent),
-                ("Contactado", all.iter().filter(|l| matches!(l.stage.as_str(), "contacted" | "proposal" | "won")).count(), p.accent),
-                ("Propuesta", all.iter().filter(|l| matches!(l.stage.as_str(), "proposal" | "won")).count(), p.accent),
+                ("Contactado", all.iter().filter(|l| matches!(l.stage.as_str(), "contacted" | "proposal" | "won")).count(), p.warning),
+                ("Propuesta", all.iter().filter(|l| matches!(l.stage.as_str(), "proposal" | "won")).count(), p.cat[3]),
                 ("Ganado", won_n, p.success),
             ];
             let top_f = all.len().max(1) as f32;
+
+            // 3 widgets inferiores reorganizables con flechas `←` / `→`
+            let analysis_cards: Vec<AnyElement> = app
+                .leads_analysis_order
+                .iter()
+                .enumerate()
+                .map(|(ord_idx, &key)| {
+                    let reorder_ctrl = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .child(
+                            icon_button(ElementId::Name(format!("la-mv-l-{key}").into()), IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Xs, p)
+                                .opacity(if ord_idx == 0 { 0.3 } else { 1.0 })
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.move_leads_analysis_card(ord_idx, -1, cx))),
+                        )
+                        .child(
+                            icon_button(ElementId::Name(format!("la-mv-r-{key}").into()), IconName::ArrowRight, BtnVariant::Ghost, BtnSize::Xs, p)
+                                .opacity(if ord_idx + 1 >= app.leads_analysis_order.len() { 0.3 } else { 1.0 })
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.move_leads_analysis_card(ord_idx, 1, cx))),
+                        )
+                        .into_any_element();
+
+                    match key {
+                        "funnel" => widget_pro(
+                            "Embudo",
+                            Some("Cuántos llegaron a cada etapa".into()),
+                            Some(reorder_ctrl),
+                            false,
+                            div()
+                                .w_full()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(div().flex().flex_col().gap(px(4.0)).children(funnel_stages.into_iter().map(|(lbl, n, col)| {
+                                    funnel_stage_row(ElementId::Name(format!("la-fn-{lbl}").into()), lbl, n, n as f32 / top_f, col, p)
+                                })))
+                                .child(
+                                    div()
+                                        .pt(px(8.0))
+                                        .border_t_1()
+                                        .border_color(p.separator)
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(format!("Conversión cierre: {conv_txt}"))
+                                        .child(format!("{} en juego", open_all.len())),
+                                ),
+                            p,
+                        )
+                        .into_any_element(),
+                        "source" => {
+                            let rows_src: Vec<AnyElement> = src_folded.iter().enumerate().map(|(i, (lbl, val, col))| {
+                                let ratio = if src_tot > 0.0 { (*val / src_tot) as f32 } else { 0.0 };
+                                let pct = (ratio * 100.0).round() as u32;
+                                let focused = app.leads_source_donut_focus == Some(i);
+                                div()
+                                    .id(ElementId::Name(format!("la-src-{i}").into()))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(10.0))
+                                    .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.surface_secondary))
+                                    .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
+                                        if *h {
+                                            if this.leads_source_donut_focus != Some(i) {
+                                                this.leads_source_donut_focus = Some(i);
+                                                cx.notify();
+                                            }
+                                        } else if this.leads_source_donut_focus == Some(i) {
+                                            this.leads_source_donut_focus = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(div().w(px(9.0)).h(px(9.0)).rounded(px(3.0)).bg(*col))
+                                            .child(div().flex_1().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
+                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{val:.0}")))
+                                            .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                                    )
+                                    .child(mini_proportion_bar(ratio, 4.0, *col, p))
+                                    .into_any_element()
+                            }).collect();
+                            widget_pro(
+                                "Por fuente",
+                                Some("De dónde llegan tus oportunidades".into()),
+                                Some(reorder_ctrl),
+                                false,
+                                donut_chart_pro(&src_parts, "Leads", all.len().to_string(), 140.0, DonutLayout::Stack, app.leads_source_donut_focus, rows_src, p),
+                                p,
+                            )
+                            .into_any_element()
+                        }
+                        _ => {
+                            let rows_st: Vec<AnyElement> = st_folded.iter().enumerate().map(|(i, (lbl, val, col))| {
+                                let ratio = if st_tot > 0.0 { (*val / st_tot) as f32 } else { 0.0 };
+                                let pct = (ratio * 100.0).round() as u32;
+                                let focused = app.leads_stage_donut_focus == Some(i);
+                                div()
+                                    .id(ElementId::Name(format!("la-st-{i}").into()))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(10.0))
+                                    .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.surface_secondary))
+                                    .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
+                                        if *h {
+                                            if this.leads_stage_donut_focus != Some(i) {
+                                                this.leads_stage_donut_focus = Some(i);
+                                                cx.notify();
+                                            }
+                                        } else if this.leads_stage_donut_focus == Some(i) {
+                                            this.leads_stage_donut_focus = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(div().w(px(9.0)).h(px(9.0)).rounded(px(3.0)).bg(*col))
+                                            .child(div().flex_1().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(lbl.clone()))
+                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{val:.0}")))
+                                            .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%"))),
+                                    )
+                                    .child(mini_proportion_bar(ratio, 4.0, *col, p))
+                                    .into_any_element()
+                            }).collect();
+                            widget_pro(
+                                "Resultado",
+                                Some("Abiertos, ganados y perdidos".into()),
+                                Some(reorder_ctrl),
+                                false,
+                                donut_chart_pro(&st_parts, "Total", all.len().to_string(), 140.0, DonutLayout::Stack, app.leads_stage_donut_focus, rows_st, p),
+                                p,
+                            )
+                            .into_any_element()
+                        }
+                    }
+                })
+                .collect();
 
             div()
                 .w_full()
@@ -2649,8 +4385,8 @@ pub fn render_leads(
                 .flex_col()
                 .gap(px(16.0))
                 .child(kpi_group_interactive(
-                    "Resumen comercial",
-                    None,
+                    "Este mes · Resumen comercial",
+                    Some(div().text_xs().text_color(p.muted).child("Valor ponderado por etapa y tasa de conversión").into_any_element()),
                     vec![
                         kpi_cell("la-k-all", KpiSpec { label: "Total leads", value: all.len().to_string(), sub: format!("{} abiertos", open_all.len()), tone: None, delta: None, spark: new_by_m.clone(), spark_color: Some(p.accent) }, false, p).into_any_element(),
                         kpi_cell("la-k-won", KpiSpec { label: "Ganados", value: won_n.to_string(), sub: format!("{lost_n} perdidos"), tone: Some(Tone::Success), delta: None, spark: won_by_m.clone(), spark_color: Some(p.success) }, false, p).into_any_element(),
@@ -2664,7 +4400,8 @@ pub fn render_leads(
                     Some("Los que entraron y los que se ganaron en los últimos 12 meses".into()),
                     None,
                     false,
-                    composed_chart_hoverable(
+                    composed_chart_smooth(
+                        Some((&app.chart_hover_reg, "leads-analysis-chart")),
                         labels,
                         vec![
                             ChartSeries { name: "Nuevos".into(), kind: SeriesKind::Bar, color: p.accent, values: new_by_m },
@@ -2687,32 +4424,7 @@ pub fn render_leads(
                         .grid()
                         .grid_cols(3)
                         .gap(px(16.0))
-                        .child(widget_pro(
-                            "Embudo",
-                            Some("Cuántos llegaron a cada etapa".into()),
-                            None,
-                            false,
-                            div().flex().flex_col().gap(px(10.0)).children(funnel_stages.into_iter().map(|(lbl, n, col)| {
-                                progress_meter(ElementId::Name(format!("la-fn-{lbl}").into()), lbl, n.to_string(), n as f32 / top_f, col, p)
-                            })),
-                            p,
-                        ))
-                        .child(widget_pro(
-                            "Por fuente",
-                            Some("De dónde llegan".into()),
-                            None,
-                            false,
-                            donut_chart_pro(&src_parts, "Leads", all.len().to_string(), 140.0, DonutLayout::Stack, app.leads_source_donut_focus, src_rows, p),
-                            p,
-                        ))
-                        .child(widget_pro(
-                            "Resultado",
-                            Some("Abiertos, ganados y perdidos".into()),
-                            None,
-                            false,
-                            donut_chart_pro(&st_parts, "Total", all.len().to_string(), 140.0, DonutLayout::Stack, app.leads_stage_donut_focus, st_rows, p),
-                            p,
-                        )),
+                        .children(analysis_cards),
                 )
                 .into_any_element()
         }
@@ -2728,6 +4440,7 @@ pub fn render_customers(
 ) -> impl IntoElement {
     let q = app.in_ventas_search.read(cx).value().trim().to_lowercase();
     let dir = app.grid_sort_dir;
+    let total_all = app.snapshot.customers.len();
 
     let cust_stats = |cid: &str| -> (f64, f64, bool, usize) {
         let mut billed = 0.0;
@@ -2747,6 +4460,7 @@ pub fn render_customers(
         (billed, due, overdue, prj_n)
     };
 
+    let picked_n = app.customers_filters_picked.len();
     let mut rows_filtered: Vec<_> = app
         .snapshot
         .customers
@@ -2760,14 +4474,17 @@ pub fn render_customers(
             if !ok_q {
                 return false;
             }
+            if picked_n == 0 {
+                return true;
+            }
             let (billed, due, overdue, prj_n) = cust_stats(&c.id);
-            match app.customers_filter {
+            app.customers_filters_picked.iter().any(|&f| match f {
                 "due" => due > 0.004,
                 "overdue" => overdue,
                 "projects" => prj_n > 0,
                 "none" => billed <= 0.004,
                 _ => true,
-            }
+            })
         })
         .cloned()
         .collect();
@@ -2785,7 +4502,8 @@ pub fn render_customers(
     });
 
     let all_ids: Vec<String> = rows_filtered.iter().map(|c| c.id.clone()).collect();
-    let all_sel = !all_ids.is_empty() && all_ids.iter().all(|id| app.selected_ids.contains(id));
+    let visible_sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
+    let all_sel = !all_ids.is_empty() && visible_sel_n == all_ids.len();
 
     let page = div()
         .w_full()
@@ -2818,33 +4536,178 @@ pub fn render_customers(
         ));
     }
 
-    let filters: [(&'static str, &'static str); 5] = [
-        ("all", "Todos"),
-        ("due", "Con saldo"),
-        ("overdue", "Con vencidas"),
+    // Barra DataGrid 1:1 con `src/ui/pro/DataGrid.jsx:125-246`: SearchField + Situación + Orden + Columnas + Quitar filtros
+    let sit_open = app.active_combobox == Some("cust-situacion");
+    let ord_open = app.active_combobox == Some("cust-orden");
+    let col_open = app.active_combobox == Some("cust-columnas");
+
+    let clear_q_btn = (!q.is_empty()).then(|| {
+        icon_button("cu-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+
+    let sit_opts: [(&'static str, &'static str); 4] = [
+        ("due", "Con saldo por cobrar"),
+        ("overdue", "Con facturas vencidas"),
         ("projects", "Con proyectos"),
         ("none", "Sin facturas"),
     ];
-    let f_idx = filters.iter().position(|(k, _)| *k == app.customers_filter).unwrap_or(0);
-    let filter_tabs = sliding_tabs(
-        &app.tabs_reg,
-        "cust-filter-tabs",
-        f_idx,
-        TabsVariant::Track,
-        filters
-            .iter()
-            .enumerate()
-            .map(|(i, &(k, lbl))| {
-                tab_item(ElementId::Name(format!("cf-{k}").into()), None, lbl, i == f_idx, TabsVariant::Track, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.customers_filter = k;
-                        cx.notify();
-                    }))
+    let mut sit_wrap = div()
+        .relative()
+        .child(
+            div()
+                .id("cu-btn-sit")
+                .h(px(36.0))
+                .px(px(12.0))
+                .rounded_full()
+                .bg(if picked_n > 0 { p.surface_tertiary } else { p.surface })
+                .border_1()
+                .border_color(if sit_open || picked_n > 0 { p.accent } else { p.border })
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.surface_tertiary))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-situacion", cx)))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon(IconName::Funnel, 13.0, if picked_n > 0 { p.accent_soft_fg } else { p.muted }))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Situación"))
+                .children((picked_n > 0).then(|| {
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(p.accent)
+                        .text_color(p.accent_fg)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .child(picked_n.to_string())
+                })),
+        );
+    if sit_open {
+        let items: Vec<AnyElement> = sit_opts
+            .into_iter()
+            .map(|(k, lbl)| {
+                let on = app.customers_filters_picked.contains(k);
+                combobox_item(ElementId::Name(format!("cu-sit-{k}").into()), lbl, None, None, on, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_customer_filter_opt(k, cx)))
                     .into_any_element()
             })
-            .collect(),
-        p,
-    );
+            .collect();
+        sit_wrap = sit_wrap.child(
+            div()
+                .absolute()
+                .top(px(40.0))
+                .left(px(0.0))
+                .child(combobox_popover(app.combobox_seq, "Situación del cliente", vec![], items, 240.0, p)),
+        );
+    }
+
+    let sort_opts: [(&'static str, SortDir, &'static str); 8] = [
+        ("name", SortDir::Asc, "Cliente (A → Z)"),
+        ("name", SortDir::Desc, "Cliente (Z → A)"),
+        ("billed", SortDir::Desc, "Facturado (mayor primero)"),
+        ("billed", SortDir::Asc, "Facturado (menor primero)"),
+        ("balance", SortDir::Desc, "Por cobrar (mayor primero)"),
+        ("balance", SortDir::Asc, "Por cobrar (menor primero)"),
+        ("projects", SortDir::Desc, "Proyectos (más primero)"),
+        ("projects", SortDir::Asc, "Proyectos (menos primero)"),
+    ];
+    let mut ord_wrap = div()
+        .relative()
+        .child(
+            div()
+                .id("cu-btn-ord")
+                .h(px(36.0))
+                .px(px(12.0))
+                .rounded_full()
+                .bg(p.surface)
+                .border_1()
+                .border_color(if ord_open { p.accent } else { p.border })
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.surface_tertiary))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-orden", cx)))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon(IconName::ArrowUpArrowDown, 13.0, p.muted))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Orden")),
+        );
+    if ord_open {
+        let items: Vec<AnyElement> = sort_opts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (col, d, lbl))| {
+                let on = app.grid_sort_col == col && app.grid_sort_dir == d;
+                combobox_item(ElementId::Name(format!("cu-ord-{i}").into()), lbl, None, None, on, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.set_sort_exact(col, d, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        ord_wrap = ord_wrap.child(
+            div()
+                .absolute()
+                .top(px(40.0))
+                .left(px(0.0))
+                .child(combobox_popover(app.combobox_seq, "Ordenar lista", vec![], items, 240.0, p)),
+        );
+    }
+
+    let mut col_wrap = div()
+        .relative()
+        .child(
+            div()
+                .id("cu-btn-col")
+                .h(px(36.0))
+                .px(px(12.0))
+                .rounded_full()
+                .bg(p.surface)
+                .border_1()
+                .border_color(if col_open { p.accent } else { p.border })
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.surface_tertiary))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cust-columnas", cx)))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon(IconName::LayoutColumns, 13.0, p.muted))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Columnas")),
+        );
+    if col_open {
+        let items: Vec<AnyElement> = vec![
+            combobox_item("cu-col-em", "Correo electrónico", None, None, app.customers_show_email, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.customers_show_email = !this.customers_show_email;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            combobox_item("cu-col-ph", "Teléfono", None, None, app.customers_show_phone, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.customers_show_phone = !this.customers_show_phone;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            combobox_item("cu-col-pr", "Proyectos", None, None, app.customers_show_projects, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.customers_show_projects = !this.customers_show_projects;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        col_wrap = col_wrap.child(
+            div()
+                .absolute()
+                .top(px(40.0))
+                .left(px(0.0))
+                .child(combobox_popover(app.combobox_seq, "Mostrar columnas", vec![], items, 220.0, p)),
+        );
+    }
 
     let toolbar = div()
         .w_full()
@@ -2852,19 +4715,37 @@ pub fn render_customers(
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
-        .child(filter_tabs)
+        .gap(px(10.0))
         .child(
             div()
-                .w(px(290.0))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
-                .child(icon(IconName::Magnifier, 15.0, p.muted))
-                .child(div().flex_1().child(Input::new(&app.in_ventas_search))),
-        );
+                .child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_btn, 285.0, p))
+                .child(sit_wrap)
+                .child(ord_wrap)
+                .child(col_wrap)
+                .children((picked_n > 0 || !q.is_empty()).then(|| {
+                    hero_button("cu-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
+                        this.customers_filters_picked.clear();
+                        this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }))
+                })),
+        )
+        .child(soft_chip(
+            if rows_filtered.len() == total_all {
+                format!("{total_all} clientes")
+            } else {
+                format!("{} de {total_all} clientes", rows_filtered.len())
+            },
+            Tone::Default,
+            p,
+        ));
 
-    let headers = vec![
+    let mut headers: Vec<AnyElement> = vec![
         div()
             .w(px(32.0))
             .flex()
@@ -2874,7 +4755,7 @@ pub fn render_customers(
                     "cu-sel-all",
                     "",
                     None,
-                    if all_sel { CheckState::Checked } else if !app.selected_ids.is_empty() { CheckState::Indeterminate } else { CheckState::Unchecked },
+                    if all_sel { CheckState::Checked } else if visible_sel_n > 0 { CheckState::Indeterminate } else { CheckState::Unchecked },
                     false,
                     false,
                     p,
@@ -2885,17 +4766,31 @@ pub fn render_customers(
         grid_col_header("cu-s-name", "Cliente", None, false, (app.grid_sort_col == "name").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("name", cx)))
             .into_any_element(),
+    ];
+    if app.customers_show_email {
+        headers.push(div().w(px(190.0)).px(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Correo").into_any_element());
+    }
+    if app.customers_show_phone {
+        headers.push(div().w(px(130.0)).px(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Teléfono").into_any_element());
+    }
+    headers.push(
         grid_col_header("cu-s-bil", "Facturado", Some(115.0), true, (app.grid_sort_col == "billed").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("billed", cx)))
             .into_any_element(),
+    );
+    headers.push(
         grid_col_header("cu-s-bal", "Por cobrar", Some(115.0), true, (app.grid_sort_col == "balance").then_some(dir), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("balance", cx)))
             .into_any_element(),
-        grid_col_header("cu-s-prj", "Proyectos", Some(90.0), true, (app.grid_sort_col == "projects").then_some(dir), p)
-            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("projects", cx)))
-            .into_any_element(),
-        div().w(px(230.0)).text_right().pr(px(8.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("Acciones").into_any_element(),
-    ];
+    );
+    if app.customers_show_projects {
+        headers.push(
+            grid_col_header("cu-s-prj", "Proyectos", Some(90.0), true, (app.grid_sort_col == "projects").then_some(dir), p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("projects", cx)))
+                .into_any_element(),
+        );
+    }
+    headers.push(div().w(px(44.0)).into_any_element());
 
     let rows: Vec<AnyElement> = rows_filtered
         .into_iter()
@@ -2903,10 +4798,9 @@ pub fn render_customers(
             let (billed, due_usd, overdue, prj_n) = cust_stats(&c.id);
             let cid_sel = c.id.clone();
             let cid_open = c.id.clone();
-            let cid_edit = c.id.clone();
-            let cid_pdf = c.id.clone();
-            let cid_del = c.id.clone();
-            let cname = c.name.clone();
+            let cid_menu = c.id.clone();
+            let cid_rclick = c.id.clone();
+            let menu_open = app.customer_row_menu.as_deref() == Some(c.id.as_str());
             let is_sel = app.selected_ids.contains(&c.id);
             let sub_info = if !c.company.is_empty() {
                 c.company.clone()
@@ -2918,104 +4812,186 @@ pub fn render_customers(
                 "—".into()
             };
 
-            data_grid_row(
-                ElementId::Name(format!("cu-row-{}", c.id).into()),
-                is_sel,
-                vec![
-                    div()
-                        .w(px(32.0))
-                        .flex()
-                        .justify_center()
-                        .child(
-                            hero_checkbox(ElementId::Name(format!("cu-chk-{}", c.id).into()), "", None, if is_sel { CheckState::Checked } else { CheckState::Unchecked }, false, false, p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&cid_sel, cx))),
-                        )
-                        .into_any_element(),
-                    div()
-                        .id(ElementId::Name(format!("cu-nm-{}", c.id).into()))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .cursor_pointer()
-                        .on_click(cx.listener({
-                            let cid = cid_open.clone();
-                            move |this, _ev, _w, cx| this.open_drawer(DrawerTarget::Customer(cid.clone()), cx)
+            let mut cells: Vec<AnyElement> = vec![
+                div()
+                    .w(px(32.0))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        hero_checkbox(ElementId::Name(format!("cu-chk-{}", c.id).into()), "", None, if is_sel { CheckState::Checked } else { CheckState::Unchecked }, false, false, p)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&cid_sel, cx))),
+                    )
+                    .into_any_element(),
+                div()
+                    .id(ElementId::Name(format!("cu-nm-{}", c.id).into()))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener({
+                        let cid = cid_open.clone();
+                        move |this, _ev, _w, cx| this.open_drawer(DrawerTarget::Customer(cid.clone()), cx)
+                    }))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(person_avatar(&c.name, p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
+                            .child(div().text_xs().text_color(p.muted).child(sub_info)),
+                    )
+                    .into_any_element(),
+            ];
+            if app.customers_show_email {
+                cells.push(div().w(px(190.0)).px(px(8.0)).text_xs().text_color(p.muted).child(if c.email.is_empty() { "—".into() } else { c.email.clone() }).into_any_element());
+            }
+            if app.customers_show_phone {
+                cells.push(div().w(px(130.0)).px(px(8.0)).text_xs().text_color(p.muted).child(if c.phone.is_empty() { "—".into() } else { c.phone.clone() }).into_any_element());
+            }
+            cells.push(div().w(px(115.0)).px(px(10.0)).text_right().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${billed:.2}")).into_any_element());
+            cells.push(
+                div()
+                    .w(px(115.0))
+                    .px(px(10.0))
+                    .text_right()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if overdue { p.danger } else if due_usd > 0.004 { p.fg } else { p.muted })
+                    .child(if due_usd > 0.004 { format!("${due_usd:.2}") } else { "—".into() })
+                    .into_any_element(),
+            );
+            if app.customers_show_projects {
+                cells.push(div().w(px(90.0)).px(px(10.0)).text_right().text_xs().text_color(p.muted).child(if prj_n > 0 { prj_n.to_string() } else { "—".into() }).into_any_element());
+            }
+
+            let mut menu_cell = div()
+                .relative()
+                .w(px(44.0))
+                .flex()
+                .justify_end()
+                .child(
+                    icon_button(ElementId::Name(format!("cu-m-{}", c.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.active_combobox = None;
+                            this.customer_row_menu = if this.customer_row_menu.as_deref() == Some(cid_menu.as_str()) {
+                                None
+                            } else {
+                                this.context_menu_seq = this.context_menu_seq.wrapping_add(1);
+                                Some(cid_menu.clone())
+                            };
+                            cx.notify();
+                        })),
+                );
+
+            if menu_open {
+                let cid_a = c.id.clone();
+                let cid_e = c.id.clone();
+                let cid_p = c.id.clone();
+                let cid_w = c.id.clone();
+                let cid_d = c.id.clone();
+                let cname = c.name.clone();
+                let cmail = c.email.clone();
+                let mut m_items: Vec<AnyElement> = vec![
+                    dropdown_item(ElementId::Name(format!("cum-op-{}", c.id).into()), Some(IconName::Persons), "Abrir la ficha", None, None, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.customer_row_menu = None;
+                            this.open_drawer(DrawerTarget::Customer(cid_a.clone()), cx);
                         }))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(person_avatar(&c.name, p))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(c.name.clone()))
-                                .child(div().text_xs().text_color(p.muted).child(sub_info)),
-                        )
                         .into_any_element(),
-                    div().w(px(115.0)).text_right().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${billed:.2}")).into_any_element(),
+                    dropdown_item(ElementId::Name(format!("cum-ed-{}", c.id).into()), Some(IconName::Pencil), "Editar cliente", None, None, false, p)
+                        .on_click(cx.listener(move |this, _ev, w, cx| {
+                            this.customer_row_menu = None;
+                            this.open_edit_customer(&cid_e, w, cx);
+                        }))
+                        .into_any_element(),
+                ];
+                if !cmail.is_empty() {
+                    m_items.push(
+                        dropdown_item(ElementId::Name(format!("cum-em-{}", c.id).into()), Some(IconName::Envelope), "Copiar correo", None, None, false, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.customer_row_menu = None;
+                                this.copy_text_toast(cmail.clone(), "Correo copiado", cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                m_items.push(
+                    dropdown_item(ElementId::Name(format!("cum-pdf-{}", c.id).into()), Some(IconName::FileText), "Estado de cuenta PDF", None, None, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.customer_row_menu = None;
+                            this.export_customer_statement_pdf(&cid_p, cx);
+                        }))
+                        .into_any_element(),
+                );
+                m_items.push(
+                    dropdown_item(ElementId::Name(format!("cum-wa-{}", c.id).into()), Some(IconName::PaperPlane), "Recordatorio WhatsApp", None, None, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.customer_row_menu = None;
+                            this.send_whatsapp_reminder(&cid_w, cx);
+                        }))
+                        .into_any_element(),
+                );
+                m_items.push(separator_h(p).into_any_element());
+                m_items.push(
+                    dropdown_item(ElementId::Name(format!("cum-del-{}", c.id).into()), Some(IconName::TrashBin), "Eliminar cliente", None, None, true, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.customer_row_menu = None;
+                            this.request_delete(
+                                ConfirmDelete {
+                                    table: "crm_customers",
+                                    ids: vec![cid_d.clone()],
+                                    heading: format!("¿Eliminar a {cname}?"),
+                                    message: "Sus documentos se quedan como están: cada uno guarda su copia de sus datos.".into(),
+                                    close_editor: false,
+                                },
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                );
+
+                menu_cell = menu_cell.child(
                     div()
-                        .w(px(115.0))
-                        .text_right()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if overdue { p.danger } else if due_usd > 0.004 { p.fg } else { p.muted })
-                        .child(if due_usd > 0.004 { format!("${due_usd:.2}") } else { "—".into() })
-                        .into_any_element(),
-                    div().w(px(90.0)).text_right().text_xs().text_color(p.muted).child(if prj_n > 0 { prj_n.to_string() } else { "—".into() }).into_any_element(),
-                    div()
-                        .w(px(230.0))
-                        .flex()
-                        .justify_end()
-                        .gap(px(5.0))
-                        .child(
-                            hero_button(ElementId::Name(format!("cu-op-{}", c.id).into()), "Ficha", BtnVariant::Tertiary, p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_drawer(DrawerTarget::Customer(cid_open.clone()), cx))),
-                        )
-                        .child(
-                            icon_button(ElementId::Name(format!("cu-ed-{}", c.id).into()), IconName::Pencil, BtnVariant::Ghost, BtnSize::Sm, p)
-                                .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_customer(&cid_edit, w, cx))),
-                        )
-                        .child(
-                            icon_button(ElementId::Name(format!("cu-pdf-{}", c.id).into()), IconName::FileText, BtnVariant::Secondary, BtnSize::Sm, p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| this.export_customer_statement_pdf(&cid_pdf, cx))),
-                        )
-                        .child(
-                            icon_button(ElementId::Name(format!("cu-del-{}", c.id).into()), IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.request_delete(
-                                        ConfirmDelete {
-                                            table: "crm_customers",
-                                            ids: vec![cid_del.clone()],
-                                            heading: format!("¿Eliminar a {cname}?"),
-                                            message: "Sus documentos se quedan como están: cada uno guarda su copia de sus datos.".into(),
-                                            close_editor: false,
-                                        },
-                                        cx,
-                                    );
-                                })),
-                        )
-                        .into_any_element(),
-                ],
-                p,
-            )
-            .into_any_element()
+                        .absolute()
+                        .top(px(34.0))
+                        .right(px(0.0))
+                        .child(context_menu_popover(app.context_menu_seq, None, m_items, 224.0, p)),
+                );
+            }
+            cells.push(menu_cell.into_any_element());
+
+            data_grid_row(ElementId::Name(format!("cu-row-{}", c.id).into()), is_sel, cells, p)
+                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {
+                    cx.stop_propagation();
+                    this.context_menu_seq = this.context_menu_seq.wrapping_add(1);
+                    this.customer_row_menu = Some(cid_rclick.clone());
+                    cx.notify();
+                }))
+                .into_any_element()
         })
         .collect();
 
-    page.child(toolbar).child(data_grid_shell(
-        Some(
+    if rows.is_empty() {
+        page.child(toolbar).child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(soft_chip(format!("{} clientes", rows.len()), Tone::Default, p))
-                .child(div().text_xs().text_color(p.muted).child("Toca una fila para abrir su ficha o selecciona varios para CSV / correos."))
-                .into_any_element(),
-        ),
-        headers,
-        rows,
-        p,
-    ))
+                .w_full()
+                .rounded(px(24.0))
+                .border_1()
+                .border_dashed()
+                .border_color(p.border)
+                .py(px(40.0))
+                .text_center()
+                .text_sm()
+                .text_color(p.muted)
+                .child("No hay ningún cliente que coincida con esos filtros."),
+        )
+    } else {
+        page.child(toolbar).child(data_grid_shell(None, headers, rows, p))
+    }
 }
 
 pub fn render_catalog(
@@ -3065,13 +5041,15 @@ pub fn render_catalog(
         ));
     }
 
-    let search_bar = div()
-        .w(px(340.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(icon(IconName::Magnifier, 15.0, p.muted))
-        .child(div().flex_1().child(Input::new(&app.in_ventas_search)));
+    let clear_q_cat = (!q.is_empty()).then(|| {
+        icon_button("cat-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+    let search_bar = search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_cat, 320.0, p);
 
     let grid = div()
         .w_full()
@@ -3289,7 +5267,8 @@ pub fn render_documents(
                 Some("Últimos 12 meses, en USD".into()),
                 None,
                 false,
-                composed_chart_hoverable(
+                composed_chart_smooth(
+                    Some((&app.chart_hover_reg, "docs-inv-chart")),
                     labels,
                     vec![
                         ChartSeries { name: "Facturado".into(), kind: SeriesKind::Bar, color: p.cat_other, values: billed_m },
@@ -3368,7 +5347,8 @@ pub fn render_documents(
                 Some("Por mes de emisión, en los últimos 12 meses".into()),
                 None,
                 false,
-                composed_chart_hoverable(
+                composed_chart_smooth(
+                    Some((&app.chart_hover_reg, "docs-quote-chart")),
                     labels,
                     vec![
                         ChartSeries { name: "Enviadas".into(), kind: SeriesKind::Bar, color: p.cat_other, values: sent_m },
@@ -3435,6 +5415,7 @@ pub fn render_documents(
                 )
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.docs_filter = k;
+                    this.selected_ids.clear();
                     cx.notify();
                 }))
                 .into_any_element()
@@ -3443,6 +5424,14 @@ pub fn render_documents(
         p,
     );
 
+    let clear_q_doc = (!q.is_empty()).then(|| {
+        icon_button("doc-q-clr", IconName::Xmark, BtnVariant::Ghost, BtnSize::Xs, p)
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                cx.notify();
+            }))
+            .into_any_element()
+    });
     let toolbar = div()
         .w_full()
         .flex()
@@ -3451,15 +5440,7 @@ pub fn render_documents(
         .justify_between()
         .gap(px(12.0))
         .child(filter_tabs)
-        .child(
-            div()
-                .w(px(280.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(icon(IconName::Magnifier, 15.0, p.muted))
-                .child(div().flex_1().child(Input::new(&app.in_ventas_search))),
-        );
+        .child(search_field_pill(Input::new(&app.in_ventas_search).into_any_element(), clear_q_doc, 285.0, p));
 
     let mut docs: Vec<DocRecord> = all_of_type
         .into_iter()
@@ -3687,59 +5668,74 @@ pub fn render_projects(
             div().flex().flex_col().gap(px(10.0)).children(app.snapshot.projects.iter().map(|pr| {
                 let pr_tasks = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
                 let pr_done = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
+                let mins: u64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
                 let pct = if pr_tasks > 0 { (pr_done as f32 / pr_tasks as f32) * 100.0 } else { 0.0 };
+                let segs = pr_tasks.clamp(4, 8);
+                let done_segs = if pr_tasks > 0 { ((pr_done * segs) / pr_tasks).min(segs) } else { 0 };
+                let tone = if pct >= 99.5 { Tone::Success } else { Tone::Accent };
                 let pid_bill = pr.id.clone();
                 let pid_del = pr.id.clone();
                 let pname = pr.name.clone();
                 div()
-                    .px(px(14.0))
-                    .py(px(12.0))
+                    .px(px(16.0))
+                    .py(px(14.0))
                     .rounded(px(18.0))
                     .bg(p.surface_secondary)
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(14.0))
+                    .flex_col()
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_between()
                             .gap(px(12.0))
-                            .child(progress_circle(pct, 46.0, Tone::Accent, true, p))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
+                                    .items_center()
+                                    .gap(px(8.0))
                                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(pr.name.clone()))
-                                    .child(div().text_xs().text_color(p.muted).child(format!("{pr_done}/{pr_tasks} tareas · Presupuesto ${:.0} · ${:.0}/h", pr.budget, pr.hourly_rate))),
+                                    .child(status_chip(&pr.status, p))
+                                    .child(soft_chip(format!("{:.0}%", pct), tone, p)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        hero_button_icon(ElementId::Name(format!("pr-bill-{}", pr.id).into()), IconName::Receipt, "Facturar horas", BtnVariant::Secondary, p)
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.bill_project_hours(&pid_bill, cx))),
+                                    )
+                                    .child(
+                                        hero_button(ElementId::Name(format!("pr-del-{}", pr.id).into()), "Borrar", BtnVariant::DangerSoft, p)
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                this.request_delete(
+                                                    ConfirmDelete {
+                                                        table: "crm_projects",
+                                                        ids: vec![pid_del.clone()],
+                                                        heading: format!("¿Borrar proyecto «{pname}»?"),
+                                                        message: "El proyecto se eliminará del espacio local y de Supabase.".into(),
+                                                        close_editor: false,
+                                                    },
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
                             ),
                     )
+                    .child(milestone_progress_bar(segs, done_segs, pct, tone, p))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .child(status_chip(&pr.status, p))
-                            .child(
-                                hero_button_icon(ElementId::Name(format!("pr-bill-{}", pr.id).into()), IconName::Receipt, "Facturar horas", BtnVariant::Secondary, p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.bill_project_hours(&pid_bill, cx))),
-                            )
-                            .child(
-                                hero_button(ElementId::Name(format!("pr-del-{}", pr.id).into()), "Borrar", BtnVariant::DangerSoft, p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.request_delete(
-                                            ConfirmDelete {
-                                                table: "crm_projects",
-                                                ids: vec![pid_del.clone()],
-                                                heading: format!("¿Borrar proyecto «{pname}»?"),
-                                                message: "El proyecto se eliminará del espacio local y de Supabase.".into(),
-                                                close_editor: false,
-                                            },
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                            .justify_between()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(format!("{pr_done}/{pr_tasks} hitos y tareas · {:.1} h registradas", (mins as f64 / 60.0 * 10.0).round() / 10.0))
+                            .child(format!("Presupuesto ${:.0} · ${:.0}/h", pr.budget, pr.hourly_rate)),
                     )
             })),
             p,
@@ -3807,35 +5803,45 @@ pub fn render_tasks(
             ("done", "Hechas", Tone::Success, "todo"),
         ];
         div()
+            .id("tasks-kanban-scroll")
+            .track_scroll(&app.kanban_scroll)
             .w_full()
-            .flex()
-            .gap(px(12.0))
-            .children(cols.into_iter().map(|(st, lbl, tone, next_st)| {
-                let cards: Vec<_> = app
-                    .snapshot
-                    .tasks
-                    .iter()
-                    .filter(|t| t.status == st)
-                    .map(|t| {
-                        let tid = t.id.clone();
-                        kanban_card(p)
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t.title.clone()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(status_chip(&t.priority, p))
+            .overflow_x_scroll()
+            .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
+            .pb(px(6.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w(px(940.0))
+                    .flex()
+                    .gap(px(12.0))
+                    .children(cols.into_iter().map(|(st, lbl, tone, next_st)| {
+                        let cards: Vec<_> = app
+                            .snapshot
+                            .tasks
+                            .iter()
+                            .filter(|t| t.status == st)
+                            .map(|t| {
+                                let tid = t.id.clone();
+                                kanban_card(p)
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(t.title.clone()))
                                     .child(
-                                        hero_button(ElementId::Name(format!("tk-mv-{}", t.id).into()), if st == "done" { "Reabrir" } else { "Avanzar" }, BtnVariant::Tertiary, p)
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| this.move_task_status(&tid, next_st, cx))),
-                                    ),
-                            )
-                            .into_any_element()
-                    })
-                    .collect();
-                kanban_column(lbl, cards.len(), tone, cards, p)
-            }))
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(status_chip(&t.priority, p))
+                                            .child(
+                                                hero_button(ElementId::Name(format!("tk-mv-{}", t.id).into()), if st == "done" { "Reabrir" } else { "Avanzar" }, BtnVariant::Tertiary, p)
+                                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.move_task_status(&tid, next_st, cx))),
+                                            ),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect();
+                        kanban_column(lbl, cards.len(), tone, cards, p)
+                    })),
+            )
             .into_any_element()
     } else {
         widget(
@@ -4909,10 +6915,11 @@ pub fn render_settings(
                         app.dnd_prefs.enabled,
                         SwitchSize::Md,
                         SwitchIcons::pair(IconName::BellSlash, IconName::Bell),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("sw-dnd-sched") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.last_toggled_switch = Some("sw-dnd-sched");
                         this.switch_seq += 1;
                         this.toggle_dnd_schedule(cx);
                     })),
@@ -4925,10 +6932,11 @@ pub fn render_settings(
                         app.dnd_prefs.weekends,
                         SwitchSize::Md,
                         SwitchIcons::check_xmark(),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("sw-dnd-wk") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.last_toggled_switch = Some("sw-dnd-wk");
                         this.switch_seq += 1;
                         this.toggle_dnd_weekends(cx);
                     })),
@@ -4941,10 +6949,11 @@ pub fn render_settings(
                         app.dnd_prefs.allow_urgent,
                         SwitchSize::Md,
                         SwitchIcons::check_xmark(),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("sw-dnd-urg") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.last_toggled_switch = Some("sw-dnd-urg");
                         this.switch_seq += 1;
                         this.toggle_dnd_urgent(cx);
                     })),
@@ -4969,10 +6978,11 @@ pub fn render_settings(
                         app.theme.is_dark(),
                         SwitchSize::Lg,
                         SwitchIcons::pair(IconName::Moon, IconName::Sun),
-                        app.switch_seq,
+                        if app.last_toggled_switch == Some("set-theme-sw") { app.switch_seq } else { 0 },
                         p,
                     )
                     .on_click(cx.listener(|this, _ev, w, cx| {
+                        this.last_toggled_switch = Some("set-theme-sw");
                         this.switch_seq += 1;
                         this.toggle_theme(w, cx);
                     })),
