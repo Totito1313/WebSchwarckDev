@@ -17,6 +17,8 @@ pub enum Options {
     Customers,
     Projects,
     ExpenseCategories,
+    /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
+    PayMethods,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +39,9 @@ pub enum FieldKind {
     Date,
     /// `SwitchField`.
     Switch,
+    /// La foto de `ServiceForm`: miniatura `size-16`, `UploadButton` («Subir foto» o «Cambiar foto»),
+    /// «Quitar» y la nota `text-xs text-muted`. Guarda la URL (o nada) en el valor del campo.
+    Photo,
 }
 
 #[derive(Clone, Debug)]
@@ -143,44 +148,8 @@ pub fn slots(spec: &FormSpec) -> Vec<Slot> {
         .collect()
 }
 
-/// `SOURCES` de `domain.js` (clave web, texto).
-pub const LEAD_SOURCES: &[(&str, &str)] = &[
-    ("instagram", "Instagram"),
-    ("facebook", "Facebook"),
-    ("tiktok", "TikTok"),
-    ("whatsapp", "WhatsApp"),
-    ("web", "Web"),
-    ("google", "Google"),
-    ("referral", "Recomendación"),
-    ("ads", "Anuncios"),
-    ("event", "Evento"),
-    ("email", "Correo"),
-    ("other", "Otro"),
-];
-
-/// Clave web de la fuente de un lead (`l.source || 'other'`): acepta la clave, su texto o los
-/// textos que guardaba la app antes («Referido», «Directo»).
-pub fn lead_source_key(src: &str) -> Option<&'static str> {
-    let s = src.trim();
-    if s.is_empty() || s.eq_ignore_ascii_case("directo") {
-        return Some("other");
-    }
-    if s.eq_ignore_ascii_case("referido") {
-        return Some("referral");
-    }
-    LEAD_SOURCES
-        .iter()
-        .find(|(k, l)| k.eq_ignore_ascii_case(s) || l.eq_ignore_ascii_case(s))
-        .map(|(k, _)| *k)
-}
-
-/// Texto de la fuente (`SOURCES[l.source || 'other']`); un texto propio desconocido se muestra tal cual.
-pub fn lead_source_label(src: &str) -> String {
-    match lead_source_key(src) {
-        Some(k) => LEAD_SOURCES.iter().find(|(key, _)| *key == k).map(|(_, l)| (*l).to_string()).unwrap_or_default(),
-        None => src.trim().to_string(),
-    }
-}
+/// `SOURCES`, su clave y su texto viven en `schwarck-core` (los usa también `leadToCustomer`).
+pub use schwarck_core::models::{LEAD_SOURCES, lead_source_key, lead_source_label};
 
 /// Etiqueta y color de un `StatusChip` (`parts.jsx`: `Chip size="sm" variant="soft"`).
 pub type StatusTag = (&'static str, schwarck_ui::Tone);
@@ -215,6 +184,16 @@ pub fn lead_stage(stage: &str) -> StatusTag {
         "won" => ("Ganado", Tone::Success),
         "lost" => ("Perdido", Tone::Danger),
         _ => ("Nuevo", Tone::Default),
+    }
+}
+
+/// `STAGE_ICON` de `Leads.jsx:209`: visto al ganar, aspa al perder y círculo en el resto.
+pub fn lead_stage_icon(stage: &str) -> schwarck_ui::IconName {
+    use schwarck_ui::IconName;
+    match stage {
+        "won" => IconName::CircleCheck,
+        "lost" => IconName::CircleXmark,
+        _ => IconName::Circle,
     }
 }
 
@@ -276,6 +255,27 @@ pub const PAY_METHODS: &[(&str, &str)] = &[
     ("cash", "Efectivo"),
     ("other", "Otro"),
 ];
+
+/// `SOURCES` de `negocio-gastos.js`: de dónde sale la tasa de un pago.
+pub const RATE_SOURCES: &[(&str, &str)] =
+    &[("BCV", "BCV"), ("Paralelo", "Paralelo"), ("Binance P2P", "Binance P2P"), ("Banco", "Banco"), ("Acordada", "Acordada")];
+
+/// `strongest` de `negocio-core.js`: la moneda que vale más (`EUR > USD > USDT > VES`); empate, la primera.
+pub fn strongest<'a>(a: &'a str, b: &'a str) -> &'a str {
+    let s = |c: &str| match c {
+        "EUR" => 4,
+        "USD" => 3,
+        "USDT" => 2,
+        "VES" => 1,
+        _ => 0,
+    };
+    if s(a) >= s(b) { a } else { b }
+}
+
+/// `unitName`: cómo se nombra la moneda junto a una tasa («1 USD = 36,50 Bs»).
+pub fn unit_name(code: &str) -> &str {
+    if code == "VES" { "Bs" } else { code }
+}
 
 /// `methodLabel`: el texto del método, o el texto antiguo tal cual.
 pub fn pay_method_label(m: &str) -> String {
@@ -457,6 +457,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 FieldSpec::new("description", "Descripción", Area(2)).full().ph("Lo que incluye, en una línea."),
                 FieldSpec::new("price", "Precio", Amount),
                 FieldSpec::new("currency", "Moneda", Currency).full(),
+                FieldSpec::new("image", "Foto", Photo).full(),
             ],
         ),
         // `PayForm` (`Ajustes.jsx:65-163`).
@@ -587,7 +588,48 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                     .desc("Con ella se pasan a bolívares los estados de cuenta y los recordatorios.")],
             )
         },
-        ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => base("", "", 560.0, vec![]),
+        // `PaymentForm` (`payments.jsx:56-133`). Lo que no es un campo llega en `__…`: el número,
+        // la moneda, el saldo, si es borrador y si ya se avisó de que sobra.
+        ModalKind::RecordPayment => {
+            let v = |k: &str| values.get(k).map(String::as_str).unwrap_or("");
+            let home = schwarck_core::models::BASE_CURRENCY;
+            let cur = if v("__cur").is_empty() { home } else { v("__cur") };
+            let due: f64 = v("__due").parse().unwrap_or(0.0);
+            let amount = parse_amount_es(v("amount")).unwrap_or(0.0);
+            let over = amount > due + 0.005;
+            let number = if v("__number").is_empty() { "Factura" } else { v("__number") };
+            let submit = if over && v("__confirm").is_empty() {
+                "Registrar igual".to_string()
+            } else {
+                format!("Registrar {}", schwarck_core::models::money(amount, cur))
+            };
+            let mut fields = vec![
+                FieldSpec::new("amount", format!("Importe ({cur})"), Amount).desc(format!("Saldo: {}", schwarck_core::models::money(due, cur))),
+                FieldSpec::new("date", "Fecha", Date),
+            ];
+            if cur != home {
+                let strong = strongest(cur, home);
+                let other = if strong == cur { home } else { cur };
+                let rate = parse_amount_es(v("rate")).unwrap_or(0.0);
+                let desc = match schwarck_core::finance::convert(amount, cur, home, rate) {
+                    Some(x) => format!("Son {} en tu moneda principal.", schwarck_core::models::money(schwarck_core::finance::round2(x), home)),
+                    None => format!("Con ella el pago pasa a {home} en los informes."),
+                };
+                fields.push(FieldSpec::new("rate", format!("Tasa del día: 1 {} = … {}", unit_name(strong), unit_name(other)), Amount).desc(desc));
+                fields.push(FieldSpec::new("source", "Fuente de la tasa", Select(Options::Static(RATE_SOURCES))));
+            }
+            fields.push(FieldSpec::new("method", "Forma de pago", Select(Options::PayMethods)));
+            fields.push(FieldSpec::new("note", "Referencia", Text).ph("Opcional"));
+            fields.push(FieldSpec::new("receipt", "Generar recibo", Switch).full().desc(if v("__draft").is_empty() {
+                "Queda en Facturas, enlazado a este pago."
+            } else {
+                "Al registrar un pago, la factura deja de ser borrador."
+            }));
+            FormSpec { inline_errors: false, ..base(&format!("Registrar pago · {number}"), &submit, 560.0, fields) }
+        }
+        ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding => {
+            base("", "", 560.0, vec![])
+        }
     }
 }
 
@@ -628,16 +670,30 @@ pub fn amount_text_es(v: f64) -> String {
     out
 }
 
-/// `NumberField` en `es-VE`: acepta «1.234,56», «1234,56» y «1234.56».
+/// `NumberField` en `es-VE`: acepta «1.234,56», «1234,56» y «1234.56». Los puntos que solo
+/// separan grupos de tres cifras («26.500», «1.000.000», como los escribe `amount_text_es`) son
+/// de miles, igual que en el formato del país; un punto con una, dos o más de tres cifras detrás
+/// («52.40») se toma como decimal.
 pub fn parse_amount_es(text: &str) -> Option<f64> {
     let t: String = text.trim().chars().filter(|c| !c.is_whitespace()).collect();
     if t.is_empty() {
         return None;
     }
+    let grouped = |s: &str| {
+        let digits = s.strip_prefix('-').unwrap_or(s);
+        let mut parts = digits.split('.');
+        let head = parts.next().unwrap_or("");
+        let rest: Vec<&str> = parts.collect();
+        !rest.is_empty()
+            && (1..=3).contains(&head.len())
+            && head.chars().all(|c| c.is_ascii_digit())
+            && rest.iter().all(|g| g.len() == 3 && g.chars().all(|c| c.is_ascii_digit()))
+    };
     let normalized = match (t.rfind(','), t.rfind('.')) {
         (Some(c), Some(d)) if c > d => t.replace('.', "").replace(',', "."),
         (Some(_), Some(_)) => t.replace(',', ""),
         (Some(_), None) => t.replace(',', "."),
+        (None, Some(_)) if grouped(&t) => t.replace('.', ""),
         _ => t,
     };
     normalized.parse::<f64>().ok().filter(|v| v.is_finite())
@@ -737,6 +793,65 @@ mod tests {
     }
 
     #[test]
+    fn service_form_follows_catalogo_jsx() {
+        let v = BTreeMap::new();
+        let new = form_spec(ModalKind::NewCatalogItem, false, &v);
+        assert_eq!(new.title.as_ref(), "Nuevo servicio");
+        assert_eq!(new.submit.as_ref(), "Añadir al catálogo");
+        let keys: Vec<&str> = new.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, ["name", "description", "price", "currency", "image"]);
+        // La foto ocupa las dos columnas y vive fuera de los `InputState` (no gasta una ranura).
+        let photo = new.fields.last().unwrap();
+        assert_eq!(photo.kind, FieldKind::Photo);
+        assert!(photo.full);
+        assert_eq!(slots(&new).last(), Some(&Slot::Value));
+        let edit = form_spec(ModalKind::EditCatalogItem, true, &v);
+        assert_eq!(edit.title.as_ref(), "Editar servicio");
+        assert_eq!(edit.submit.as_ref(), "Guardar");
+    }
+
+    #[test]
+    fn payment_form_follows_payments_jsx() {
+        use schwarck_core::models::money;
+        let mut v = BTreeMap::new();
+        v.insert("__number", "F-0005".to_string());
+        v.insert("__cur", "VES".to_string());
+        v.insert("__due", "26500".to_string());
+        v.insert("amount", "36500".to_string());
+        v.insert("rate", "36,5".to_string());
+        let spec = form_spec(ModalKind::RecordPayment, false, &v);
+        let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec!["amount", "date", "rate", "source", "method", "note", "receipt"]);
+        assert_eq!(spec.title.as_ref(), "Registrar pago · F-0005");
+        assert_eq!(spec.fields[0].label.as_ref(), "Importe (VES)");
+        assert_eq!(spec.fields[0].description.to_string(), format!("Saldo: {}", money(26500.0, "VES")));
+        // La tasa se nombra desde la moneda fuerte: «1 USD = … Bs».
+        assert_eq!(spec.fields[2].label.as_ref(), "Tasa del día: 1 USD = … Bs");
+        assert_eq!(spec.fields[2].description.to_string(), format!("Son {} en tu moneda principal.", money(1000.0, "USD")));
+        assert_eq!(spec.fields[6].description.as_ref(), "Queda en Facturas, enlazado a este pago.");
+        // Sobra: primero «Registrar igual»; ya avisado, el importe.
+        assert_eq!(spec.submit.as_ref(), "Registrar igual");
+        v.insert("__confirm", "1".to_string());
+        assert_eq!(form_spec(ModalKind::RecordPayment, false, &v).submit.to_string(), format!("Registrar {}", money(36500.0, "VES")));
+
+        // En la moneda principal no hay tasa; sin tasa válida, la descripción lo dice.
+        let mut usd = BTreeMap::new();
+        usd.insert("__cur", "USD".to_string());
+        usd.insert("__due", "600".to_string());
+        usd.insert("amount", "600".to_string());
+        usd.insert("__draft", "1".to_string());
+        let spec = form_spec(ModalKind::RecordPayment, false, &usd);
+        assert_eq!(spec.fields.iter().map(|f| f.key).collect::<Vec<_>>(), vec!["amount", "date", "method", "note", "receipt"]);
+        assert_eq!(spec.title.as_ref(), "Registrar pago · Factura");
+        assert_eq!(spec.fields[4].description.as_ref(), "Al registrar un pago, la factura deja de ser borrador.");
+        let mut eur = usd.clone();
+        eur.insert("__cur", "EUR".to_string());
+        let spec = form_spec(ModalKind::RecordPayment, false, &eur);
+        assert_eq!(spec.fields[2].label.as_ref(), "Tasa del día: 1 EUR = … USD");
+        assert_eq!(spec.fields[2].description.as_ref(), "Con ella el pago pasa a USD en los informes.");
+    }
+
+    #[test]
     fn amounts_parse_like_es_ve_number_field() {
         assert_eq!(parse_amount_es("1.234,56"), Some(1234.56));
         assert_eq!(parse_amount_es("1234,5"), Some(1234.5));
@@ -750,6 +865,13 @@ mod tests {
         assert_eq!(amount_text_es(52.4), "52,4");
         assert_eq!(amount_text_es(1_000_000.0), "1.000.000");
         assert_eq!(parse_amount_es(&amount_text_es(98765.4321)), Some(98765.4321));
+        // Lo que escribe `amount_text_es` vuelve igual: «26.500» son veintiséis mil quinientos.
+        assert_eq!(parse_amount_es("26.500"), Some(26500.0));
+        assert_eq!(parse_amount_es("1.000.000"), Some(1_000_000.0));
+        assert_eq!(parse_amount_es("-1.250"), Some(-1250.0));
+        assert_eq!(parse_amount_es(&amount_text_es(26500.0)), Some(26500.0));
+        assert_eq!(parse_amount_es("1.5"), Some(1.5));
+        assert_eq!(parse_amount_es("0.1234"), Some(0.1234));
     }
 
     #[test]

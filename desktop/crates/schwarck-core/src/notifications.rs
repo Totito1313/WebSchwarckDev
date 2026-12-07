@@ -3,7 +3,7 @@
 
 use crate::Result;
 use crate::db::LocalDb;
-use crate::models::{DashboardSnapshot, now_iso};
+use crate::models::DashboardSnapshot;
 use chrono::{DateTime, Datelike, Duration, Local, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -249,12 +249,11 @@ impl LocalDb {
     pub fn save_dnd_prefs(&self, prefs: &DndPrefs) -> Result<()> {
         let json = serde_json::to_string(prefs)?;
         self.set_meta(DND_META_KEY, &json)?;
-        // Encola también la preferencia en `crm_settings` para sincronizar con Android/Supabase
-        let _ = self.upsert_crm_local(
-            "crm_settings",
-            "default",
-            &serde_json::json!({ "id": "default", "quiet_hours": prefs, "updatedAt": now_iso() }),
-        );
+        // Encola también la preferencia en `crm_settings` para sincronizar con Android/Supabase,
+        // fusionada con el resto de los ajustes (el servidor reemplaza `data` entero).
+        let mut patch = serde_json::Map::new();
+        patch.insert("quiet_hours".into(), serde_json::to_value(prefs)?);
+        let _ = self.merge_crm_settings(patch);
         Ok(())
     }
 

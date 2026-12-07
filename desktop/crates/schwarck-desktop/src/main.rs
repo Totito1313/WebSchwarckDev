@@ -8,8 +8,11 @@
 //! - Fase P3: `Select`, `DatePicker`/`Calendar`, `Drawer` lateral derecho (fichas Clientes/Leads) y `AlertDialog` destructivo.
 
 mod catalog_view;
+mod customers;
 mod doc_editor;
+mod documents;
 mod forms;
+mod lead_dialogs;
 mod views;
 
 use gpui::{
@@ -38,14 +41,14 @@ use schwarck_core::notifications::{
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
-    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
+    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
     button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item,
     dropdown_section_header, floating_action_bar, group_segment_left, group_segment_right,
-    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill,
-    person_avatar, popover_surface, separator_h, sliding_tabs, soft_chip, spinner_icon,
-    split_button_shell, stat_card, status_chip, tab_item, toast_banner, toggle_button_group,
+    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_pill,
+    popover_surface, separator_h, sliding_tabs, spinner_icon,
+    split_button_shell, tab_item, toast_banner, toggle_button_group,
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
     currency_segment_content, form_grid, format_date_es, hero_calendar, hero_calendar_cell,
     hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_description, hero_field_frame,
@@ -321,8 +324,6 @@ pub enum HomeContextMenu {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrawerTarget {
-    Customer(String),
-    Lead(String),
     CatalogDemo,
 }
 
@@ -374,6 +375,32 @@ pub enum ModalKind {
     CommandPalette,
     WidgetGallery,
     ProposalTemplates,
+    /// `LostDialog` de `Leads.jsx`: el motivo antes de marcar un lead como perdido.
+    LostLead,
+    /// `LeadOnboardingModal.jsx`: «Activar a…» (cliente, proyecto inicial y propuesta).
+    LeadOnboarding,
+    /// `PaymentForm` (`payments.jsx`): «Registrar pago» de una factura.
+    RecordPayment,
+}
+
+/// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
+#[derive(Debug, Clone)]
+pub struct LeadOnboarding {
+    pub lead_id: String,
+    pub create_project: bool,
+    pub create_proposal: bool,
+    pub template: &'static str,
+    pub template_open: bool,
+    pub result: Option<OnboardingResult>,
+}
+
+/// Lo que devuelve `runWebLeadOnboarding` (sin la parte del portal, que llega con la Fase C).
+#[derive(Debug, Clone)]
+pub struct OnboardingResult {
+    pub customer_id: String,
+    pub customer_created: bool,
+    pub project_id: Option<String>,
+    pub proposal_id: Option<String>,
 }
 
 pub struct SchwarckApp {
@@ -445,8 +472,23 @@ pub struct SchwarckApp {
     pub leads_filter_stages: BTreeSet<&'static str>,
     pub leads_filter_source: Option<String>,
     pub lead_row_menu: Option<String>,
+    /// Menú «⋮» de una tarjeta del embudo (`Kanban.jsx:298`).
+    pub lead_card_menu: Option<String>,
+    /// `LostDialog`: el lead que se pierde y el motivo marcado (`LOST_REASONS[0]` al abrir).
+    pub lost_lead: Option<String>,
+    pub lost_reason: usize,
+    in_lost_other: Entity<InputState>,
+    /// `LeadOnboardingModal` abierto.
+    pub onboarding: Option<LeadOnboarding>,
+    /// Ficha del lead abierta (`LeadDrawer`, ventana de 1040 px).
+    pub lead_detail: Option<lead_dialogs::LeadDetail>,
+    pub lead_form: lead_dialogs::LeadForm,
+    lead_detail_seq: u64,
+    lead_save_seq: u64,
+    in_onb_project: Entity<InputState>,
     pub doc_row_menu: Option<String>,
-    pub leads_analysis_order: Vec<&'static str>,
+    /// Orden de la lista de leads (`List`: `{ column: 'next', direction: 'ascending' }`).
+    pub leads_sort: (&'static str, SortDir),
     pub leads_analysis_chart_focus: Option<usize>,
     pub leads_source_donut_focus: Option<usize>,
     pub leads_stage_donut_focus: Option<usize>,
@@ -456,9 +498,35 @@ pub struct SchwarckApp {
     pub customers_show_phone: bool,
     pub customers_show_projects: bool,
     pub customer_row_menu: Option<String>,
+    /// Ficha abierta (`#/clientes/<id>`): ocupa la sección Clientes en lugar de la lista.
+    pub customer_page: Option<String>,
+    /// Orden del `DataGrid` de clientes (`defaultSort` nombre ascendente).
+    pub customers_sort: (&'static str, SortDir),
+    /// Filtro «Moneda» (solo con más de una moneda entre los clientes).
+    pub customers_currency_picked: BTreeSet<String>,
+    /// Ancho de la ventana en el último pintado, para los `lg:` de Tailwind (1024 px).
+    pub view_w: f32,
+    /// Ficha desde la que se creó una página nueva (`PagesPanel` → `createPage({ customerId })`).
+    pub page_scope_customer: Option<String>,
     pub docs_filter: &'static str,
     pub docs_chart_focus: Option<usize>,
     pub docs_donut_focus: Option<usize>,
+    /// Ficha abierta de un documento (`#/documentos/<id>`): ocupa la lista de su tipo.
+    pub doc_page: Option<String>,
+    /// Orden del `DataGrid` de documentos (`defaultSort` fecha descendente).
+    pub docs_sort: (&'static str, SortDir),
+    /// Filtro «Moneda» (solo con más de una moneda entre los documentos del tipo).
+    pub docs_currency_picked: BTreeSet<String>,
+    /// Columnas que se pueden ocultar: «Fecha» y «Vence» / «Válida hasta».
+    pub docs_show_date: bool,
+    pub docs_show_due: bool,
+    /// Menú de la flecha de `DocActions` en la ficha.
+    pub doc_actions_open: bool,
+    /// Factura de «Registrar pago» y si ya se avisó de que sobra (`confirmOver`).
+    pub paying_doc: Option<String>,
+    pub pay_confirm_over: bool,
+    /// `ConfirmDialog` de «Anular».
+    pub confirm_void: Option<documents::VoidRequest>,
     pub editing_customer_id: Option<String>,
     pub editing_catalog_id: Option<String>,
     pub tasks_kanban: bool,
@@ -537,7 +605,9 @@ pub struct SchwarckApp {
 
 impl SchwarckApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (db, db_path) = match default_db_path().and_then(|p| {
+        // `SCHWARCK_DB_PATH` abre otra base local (pruebas y capturas sin tocar la de verdad).
+        let path = std::env::var_os("SCHWARCK_DB_PATH").map(std::path::PathBuf::from).map(Ok).unwrap_or_else(default_db_path);
+        let (db, db_path) = match path.and_then(|p| {
             let s = p.display().to_string();
             let db = LocalDb::open(&p)?;
             Ok((db, s))
@@ -601,6 +671,22 @@ impl SchwarckApp {
         })
         .detach();
         let in_pass = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let in_lost_other = cx.new(|cx| InputState::new(window, cx).placeholder("Cuéntalo en pocas palabras"));
+        let in_onb_project = cx.new(|cx| InputState::new(window, cx));
+        let lead_form = lead_dialogs::LeadForm::new(window, cx);
+        // `LostDialog`: Intro en «Otro motivo» equivale a «Marcar como perdido».
+        cx.subscribe_in(&in_lost_other, window, |this, _st, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            InputEvent::PressEnter { .. } => this.confirm_lost_lead(window, cx),
+            InputEvent::Change => {}
+        })
+        .detach();
+        cx.subscribe_in(&in_onb_project, window, |_this, _st, ev: &InputEvent, _window, cx| {
+            if matches!(ev, InputEvent::Focus | InputEvent::Blur) {
+                cx.notify();
+            }
+        })
+        .detach();
         let form_inputs: Vec<Entity<InputState>> = (0..forms::INPUT_SLOTS).map(|_| cx.new(|cx| InputState::new(window, cx))).collect();
         let form_areas: Vec<Entity<TextareaState>> = (0..forms::AREA_SLOTS).map(|_| cx.new(|cx| TextareaState::new(window, cx).rows(2))).collect();
         // Foco y errores del formulario: solo se repinta al entrar o salir de un campo, al pulsar
@@ -609,13 +695,18 @@ impl SchwarckApp {
             cx.subscribe_in(st, window, |this, st, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
                 InputEvent::PressEnter { .. } => {
-                    if this.active_modal.is_some_and(|m| !matches!(m, ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates))
+                    if this.active_modal.is_some_and(Self::is_form_modal)
                         && this.form_inputs.iter().chain(std::iter::once(&this.in_pass)).any(|x| x.entity_id() == st.entity_id())
                     {
                         this.submit_modal(window, cx);
                     }
                 }
                 InputEvent::Change => {
+                    if this.active_modal == Some(ModalKind::RecordPayment)
+                        && let Some(key) = this.form_key_of(st.entity_id())
+                    {
+                        this.payment_field_changed(key, cx);
+                    }
                     if !this.form_errors.is_empty() || this.form_error.is_some() {
                         this.clear_form_error_for(st.entity_id(), cx);
                     }
@@ -707,8 +798,18 @@ impl SchwarckApp {
             leads_filter_stages: BTreeSet::new(),
             leads_filter_source: None,
             lead_row_menu: None,
+            lead_card_menu: None,
+            lost_lead: None,
+            lost_reason: 0,
+            in_lost_other,
+            onboarding: None,
+            lead_detail: None,
+            lead_form,
+            lead_detail_seq: 0,
+            lead_save_seq: 0,
+            in_onb_project,
             doc_row_menu: None,
-            leads_analysis_order: vec!["funnel", "source", "result"],
+            leads_sort: ("next", SortDir::Asc),
             leads_analysis_chart_focus: None,
             leads_source_donut_focus: None,
             leads_stage_donut_focus: None,
@@ -718,9 +819,23 @@ impl SchwarckApp {
             customers_show_phone: false,
             customers_show_projects: true,
             customer_row_menu: None,
+            customer_page: None,
+            customers_sort: customers::DEFAULT_SORT,
+            customers_currency_picked: BTreeSet::new(),
+            view_w: 1280.0,
+            page_scope_customer: None,
             docs_filter: "all",
             docs_chart_focus: None,
             docs_donut_focus: None,
+            doc_page: None,
+            docs_sort: documents::DEFAULT_SORT,
+            docs_currency_picked: BTreeSet::new(),
+            docs_show_date: true,
+            docs_show_due: true,
+            doc_actions_open: false,
+            paying_doc: None,
+            pay_confirm_over: false,
+            confirm_void: None,
             editing_customer_id: None,
             editing_catalog_id: None,
             tasks_kanban: true,
@@ -1122,6 +1237,16 @@ impl SchwarckApp {
     }
 
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.lead_detail.is_some() {
+            self.flush_lead_save(cx);
+            self.lead_detail = None;
+        }
+        self.customer_page = None;
+        self.customers_sort = customers::DEFAULT_SORT;
+        self.customers_currency_picked.clear();
+        self.customers_show_email = false;
+        self.customers_show_phone = false;
+        self.customers_show_projects = true;
         self.active_popover = None;
         self.active_modal = None;
         self.active_drawer = None;
@@ -1143,6 +1268,12 @@ impl SchwarckApp {
         self.leads_filter_source = None;
         self.docs_chart_focus = None;
         self.docs_donut_focus = None;
+        self.doc_page = None;
+        self.docs_sort = documents::DEFAULT_SORT;
+        self.docs_currency_picked.clear();
+        self.docs_show_date = true;
+        self.docs_show_due = true;
+        self.doc_actions_open = false;
         self.reset_main_scroll();
         let leaving_catalog = self.show_ui_catalog;
         self.show_ui_catalog = false;
@@ -1379,6 +1510,7 @@ impl SchwarckApp {
             || self.customer_row_menu.is_some()
             || self.lead_row_menu.is_some()
             || self.doc_row_menu.is_some()
+            || self.doc_actions_open
             || self.doc_editor_menu_open
             || self.doc_editor_customer_picker_open
             || self.timer_picker_open;
@@ -1388,6 +1520,7 @@ impl SchwarckApp {
             self.customer_row_menu = None;
             self.lead_row_menu = None;
             self.doc_row_menu = None;
+            self.doc_actions_open = false;
             self.doc_editor_menu_open = false;
             self.doc_editor_customer_picker_open = false;
             self.timer_picker_open = false;
@@ -1407,57 +1540,56 @@ impl SchwarckApp {
             return;
         }
         let today = today_iso();
-        let due = (chrono::Local::now().date_naive() + chrono::Duration::days(15))
-            .format("%Y-%m-%d")
-            .to_string();
-        let customer_id = self.snapshot.customers.first().map(|c| c.id.clone()).unwrap_or_default();
+        let in15 = schwarck_core::models::add_days_iso(&today, 15);
         let saved = self.db.save_doc(DocRecord {
             doc_type: doc_type.into(),
             status: "draft".into(),
-            customer_id,
-            currency: "USD".into(),
+            currency: schwarck_core::models::BASE_CURRENCY.into(),
             issue_date: today,
-            due_date: (doc_type == "invoice").then_some(due.clone()),
-            valid_until: (doc_type == "quote").then_some(due),
-            items: vec![DocLineItem {
-                description: "Servicio profesional".into(),
-                qty: 1.0,
-                price: 0.0,
-            }],
-            tax: Some(DocTax { rate: 16.0 }),
+            due_date: Some(if doc_type == "invoice" { in15.clone() } else { String::new() }),
+            valid_until: Some(if doc_type == "quote" { in15 } else { String::new() }),
+            customer: Some(Default::default()),
+            items: vec![DocLineItem { id: schwarck_core::models::gen_crm_id("itm"), qty: 1.0, ..Default::default() }],
             ..Default::default()
         });
         let sec = if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas };
         self.go_section(sec, cx);
-        if let Ok(doc) = saved {
-            self.editing_doc_id = Some(doc.id);
+        match saved {
+            Ok(doc) => {
+                self.editing_doc_id = Some(doc.id);
+                self.refresh_data();
+                cx.notify();
+            }
+            Err(e) => self.push_toast(format!("No se pudo guardar: {e}"), Tone::Danger, cx),
         }
-        self.reload(
-            if doc_type == "quote" {
-                "Cotización borrador abierta en DocEditor"
-            } else {
-                "Factura borrador abierta en DocEditor"
-            },
-            Tone::Success,
-            cx,
-        );
     }
 
     /// `onSubmit` de `NewProposal`: borrador sin cliente con las líneas de la plantilla y directo al
     /// editor, sin aviso. El título y los bloques de la hoja web llegan con la paridad del `DocEditor`.
     pub fn create_proposal_from_template(&mut self, key: &str, cx: &mut Context<Self>) {
-        let (_, _, _, lines) = forms::proposal_template(key);
-        let valid = (chrono::Local::now().date_naive() + chrono::Duration::days(15)).format("%Y-%m-%d").to_string();
-        let mut items: Vec<DocLineItem> = lines.iter().map(|(name, _)| DocLineItem { description: (*name).to_string(), qty: 1.0, price: 0.0 }).collect();
+        let (_, _, title, lines) = forms::proposal_template(key);
+        let valid = schwarck_core::models::add_days_iso(&today_iso(), 15);
+        let line = |name: &str, description: &str| DocLineItem {
+            id: schwarck_core::models::gen_crm_id("itm"),
+            name: name.to_string(),
+            description: description.to_string(),
+            qty: 1.0,
+            ..Default::default()
+        };
+        // `applyTemplate`: título y líneas de la plantilla (o una línea vacía en blanco).
+        let mut items: Vec<DocLineItem> = lines.iter().map(|(name, desc)| line(name, desc)).collect();
         if items.is_empty() {
-            items.push(DocLineItem { description: String::new(), qty: 1.0, price: 0.0 });
+            items.push(line("", ""));
         }
         let saved = self.db.save_doc(DocRecord {
             doc_type: "proposal".into(),
             status: "draft".into(),
-            currency: "USD".into(),
+            currency: schwarck_core::models::BASE_CURRENCY.into(),
             issue_date: today_iso(),
+            due_date: Some(String::new()),
             valid_until: Some(valid),
+            title: title.to_string(),
+            customer: Some(Default::default()),
             items,
             ..Default::default()
         });
@@ -1498,13 +1630,7 @@ impl SchwarckApp {
         }
         self.lead_row_menu = None;
         if n > 0 {
-            let lbl = match stage {
-                "contacted" => "Contactado",
-                "proposal" => "Propuesta",
-                "won" => "Ganado",
-                "lost" => "Perdido",
-                _ => "Nuevo",
-            };
+            let lbl = schwarck_core::models::lead_stage_label(stage);
             self.reload(format!("{n} leads pasados a {lbl}"), Tone::Success, cx);
         }
     }
@@ -1524,21 +1650,234 @@ impl SchwarckApp {
         }
     }
 
-    pub fn advance_lead_stage(&mut self, lead_id: &str, cx: &mut Context<Self>) {
+    /// La etapa siguiente de `STAGE_ORDER` (de «Negociación» pasa a «Ganado»).
+    pub fn advance_lead_stage(&mut self, lead_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.lead_row_menu = None;
-        let next = self
-            .snapshot
-            .leads
-            .iter()
-            .find(|l| l.id == lead_id)
-            .map(|l| match l.stage.as_str() {
-                "new" => "contacted",
-                "contacted" => "proposal",
-                "proposal" => "won",
-                _ => "won",
-            })
-            .unwrap_or("contacted");
-        self.move_lead_stage(lead_id, next, cx);
+        let Some(cur) = self.snapshot.leads.iter().find(|l| l.id == lead_id).map(|l| l.stage.clone()) else {
+            return;
+        };
+        let idx = schwarck_core::models::OPEN_STAGES.iter().position(|s| *s == cur).unwrap_or(0);
+        let next = schwarck_core::models::OPEN_STAGES.get(idx + 1).copied().unwrap_or("won");
+        self.request_lead_stage(lead_id, next, window, cx);
+    }
+
+    /// `move` del embudo (`Leads.jsx:219-231`): «Perdido» pide el motivo; «Ganado» avisa y abre el
+    /// onboarding; el resto cambia la etapa con el aviso «Nombre → Etapa».
+    pub fn request_lead_stage(&mut self, lead_id: &str, stage: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.lead_card_menu = None;
+        self.lead_row_menu = None;
+        let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
+            return;
+        };
+        if lead.stage == stage {
+            cx.notify();
+            return;
+        }
+        if stage == "lost" {
+            self.open_lost_dialog(lead_id, window, cx);
+            return;
+        }
+        if let Ok(Some(_)) = self.db.set_lead_stage(lead_id, stage) {
+            if stage == "won" {
+                self.reload("¡Ganado! Puedes activar cliente, portal y propuesta ahora.", Tone::Default, cx);
+                self.open_lead_onboarding(lead_id, window, cx);
+            } else {
+                let label = schwarck_core::models::lead_stage_label(stage);
+                self.reload(format!("{} → {label}", lead.display_name()), Tone::Default, cx);
+            }
+        }
+    }
+
+    pub fn open_lost_dialog(&mut self, lead_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.lead_card_menu = None;
+        self.lead_row_menu = None;
+        self.active_popover = None;
+        self.lost_lead = Some(lead_id.to_string());
+        self.lost_reason = 0;
+        self.in_lost_other.update(cx, |s, cx| s.set_value("", window, cx));
+        self.modal_seq += 1;
+        self.active_modal = Some(ModalKind::LostLead);
+        cx.notify();
+    }
+
+    pub fn pick_lost_reason(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.lost_reason = idx;
+        // `TextField autoFocus` de «Otro motivo».
+        if schwarck_core::models::LOST_REASONS.get(idx) == Some(&"Otro") {
+            self.in_lost_other.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// `onContinue` de `LostDialog`: «Otro» pide el texto; si no, se marca con el motivo elegido.
+    pub fn confirm_lost_lead(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_modal != Some(ModalKind::LostLead) {
+            return;
+        }
+        let Some(lead_id) = self.lost_lead.clone() else {
+            return;
+        };
+        let picked = schwarck_core::models::LOST_REASONS.get(self.lost_reason).copied().unwrap_or("Precio");
+        let reason = if picked == "Otro" {
+            let text = self.in_lost_other.read(cx).value().trim().to_string();
+            if text.is_empty() {
+                self.push_toast("Cuenta el motivo en pocas palabras.", Tone::Warning, cx);
+                return;
+            }
+            text
+        } else {
+            picked.to_string()
+        };
+        let name = self.snapshot.leads.iter().find(|l| l.id == lead_id).map(|l| l.display_name()).unwrap_or_default();
+        self.lost_lead = None;
+        self.close_modal(cx);
+        if let Ok(Some(_)) = self.db.set_lead_stage_with_reason(&lead_id, "lost", &reason) {
+            self.reload(format!("{name} pasó a «Perdido»"), Tone::Default, cx);
+        }
+    }
+
+    /// Abre `LeadOnboardingModal` con los valores iniciales de sus `useState`.
+    pub fn open_lead_onboarding(&mut self, lead_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
+            return;
+        };
+        self.lead_card_menu = None;
+        self.lead_row_menu = None;
+        self.active_popover = None;
+        let default_name = if !lead.company.trim().is_empty() {
+            lead.company.trim().to_string()
+        } else if !lead.name.trim().is_empty() {
+            lead.name.trim().to_string()
+        } else {
+            "Cliente".to_string()
+        };
+        let cust = lead.converted_customer_id.clone().unwrap_or_default();
+        // `hasProposal`: ya hay una propuesta de este lead o de su cliente.
+        let has_proposal = self.snapshot.docs.iter().any(|d| d.doc_type == "proposal" && !cust.is_empty() && d.customer_id == cust);
+        let project_name = if !lead.interest.trim().is_empty() { lead.interest.trim().to_string() } else { format!("{default_name} · Proyecto") };
+        self.in_onb_project.update(cx, |s, cx| s.set_value(project_name, window, cx));
+        self.onboarding = Some(LeadOnboarding {
+            lead_id: lead_id.to_string(),
+            create_project: true,
+            create_proposal: !has_proposal,
+            template: "blank",
+            template_open: false,
+            result: None,
+        });
+        self.modal_seq += 1;
+        self.active_modal = Some(ModalKind::LeadOnboarding);
+        cx.notify();
+    }
+
+    pub fn close_lead_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.onboarding = None;
+        self.close_modal(cx);
+    }
+
+    /// `runWebLeadOnboarding` (pasos 1 a 3): ganado y cliente, proyecto inicial y propuesta borrador.
+    pub fn run_lead_onboarding(&mut self, cx: &mut Context<Self>) {
+        let Some(onb) = self.onboarding.clone() else {
+            return;
+        };
+        let lead_id = onb.lead_id.clone();
+        let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
+            return;
+        };
+        if lead.stage != "won" {
+            let _ = self.db.set_lead_stage(&lead_id, "won");
+        }
+        let Ok(Some((customer, customer_created))) = self.db.lead_to_customer(&lead_id) else {
+            self.push_toast("No se pudo completar el onboarding", Tone::Danger, cx);
+            return;
+        };
+        let currency = if !lead.currency.is_empty() { lead.currency.clone() } else if !customer.currency.is_empty() { customer.currency.clone() } else { "USD".into() };
+        let mut project_id = None;
+        let mut project_name = String::new();
+        if onb.create_project {
+            let typed = self.in_onb_project.read(cx).value().trim().to_string();
+            let name = if !typed.is_empty() {
+                typed
+            } else if !lead.interest.trim().is_empty() {
+                lead.interest.trim().to_string()
+            } else {
+                format!("{} · Proyecto", if customer.company.is_empty() { &customer.name } else { &customer.company })
+            };
+            if let Ok(pr) = self.db.save_project(Project {
+                name: name.clone(),
+                customer_id: customer.id.clone(),
+                status: "active".into(),
+                budget: lead.value,
+                currency: currency.clone(),
+                description: lead.interest.trim().to_string(),
+                ..Default::default()
+            }) {
+                let _ = self.db.update_lead(&lead_id, |l| l.log_activity("note", format!("Proyecto inicial creado: {}", pr.name)));
+                project_id = Some(pr.id);
+                project_name = name;
+            }
+        }
+        let mut proposal_id = None;
+        if onb.create_proposal {
+            // `applyTemplate` pone el título y los bloques de la hoja; las líneas se cambian por la del lead.
+            let (_, _, tpl_title, _) = forms::proposal_template(onb.template);
+            let item_title = if !lead.interest.trim().is_empty() {
+                lead.interest.trim().to_string()
+            } else if !project_name.is_empty() {
+                project_name.clone()
+            } else {
+                format!("Propuesta para {}", if customer.company.is_empty() { &customer.name } else { &customer.company })
+            };
+            let doc_title = if !lead.interest.trim().is_empty() { lead.interest.trim().to_string() } else if !tpl_title.is_empty() { tpl_title.to_string() } else { item_title.clone() };
+            let valid = (chrono::Local::now().date_naive() + chrono::Duration::days(15)).format("%Y-%m-%d").to_string();
+            if let Ok(doc) = self.db.save_doc(DocRecord {
+                doc_type: "proposal".into(),
+                status: "draft".into(),
+                customer_id: customer.id.clone(),
+                currency: currency.clone(),
+                issue_date: today_iso(),
+                valid_until: Some(valid),
+                title: doc_title,
+                customer: Some(schwarck_core::models::DocCustomer::of(&customer)),
+                items: vec![DocLineItem {
+                    id: schwarck_core::models::gen_crm_id("itm"),
+                    name: item_title.clone(),
+                    qty: 1.0,
+                    price: lead.value,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }) {
+                let _ = self.db.update_lead(&lead_id, |l| l.log_activity("note", format!("Propuesta borrador preparada: {item_title}")));
+                proposal_id = Some(doc.id);
+            }
+        }
+        if let Some(o) = self.onboarding.as_mut() {
+            o.template_open = false;
+            o.result = Some(OnboardingResult { customer_id: customer.id.clone(), customer_created, project_id, proposal_id });
+        }
+        self.reload("¡Cliente activado y listo!", Tone::Success, cx);
+    }
+
+    /// «Solo pasar a cliente» (`leadToCustomer`): desde el embudo avisa «ya es cliente» o
+    /// «Vinculado a…»; desde la ficha, «ya está en tus clientes» o «ya era cliente: quedó enlazado».
+    pub fn lead_only_to_customer(&mut self, lead_id: &str, from_board: bool, cx: &mut Context<Self>) {
+        self.lead_card_menu = None;
+        self.lead_row_menu = None;
+        if let Ok(Some((c, created))) = self.db.lead_to_customer(lead_id) {
+            let msg = match (from_board, created) {
+                (true, true) => format!("{} ya es cliente", c.name),
+                (true, false) => format!("Vinculado a {}", c.name),
+                (false, true) => format!("{} ya está en tus clientes", c.name),
+                (false, false) => format!("{} ya era cliente: quedó enlazado", c.name),
+            };
+            self.reload(msg, if from_board { Tone::Default } else { Tone::Success }, cx);
+        }
+    }
+
+    /// Cabecera ordenable de la lista de leads: otra columna empieza ascendente; la misma se invierte.
+    pub fn toggle_leads_sort(&mut self, col: &'static str, cx: &mut Context<Self>) {
+        self.leads_sort = if self.leads_sort.0 == col { (col, self.leads_sort.1.flip()) } else { (col, SortDir::Asc) };
+        cx.notify();
     }
 
     pub fn set_sort_exact(&mut self, col: &'static str, dir: SortDir, cx: &mut Context<Self>) {
@@ -1548,56 +1887,19 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    pub fn move_leads_analysis_card(&mut self, idx: usize, delta: isize, cx: &mut Context<Self>) {
-        let next = (idx as isize + delta).clamp(0, (self.leads_analysis_order.len() - 1) as isize) as usize;
-        if idx < self.leads_analysis_order.len() && next != idx {
-            self.leads_analysis_order.swap(idx, next);
-            cx.notify();
-        }
-    }
-
-    pub fn onboard_lead_one_click(&mut self, lead_id: &str, cx: &mut Context<Self>) {
-        let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
-            return;
-        };
-        let _ = self.db.set_lead_stage(lead_id, "won");
-        let cust_id = if let Ok(Some(c)) = self.db.convert_lead_to_customer(lead_id) {
-            c.id
-        } else {
-            lead.converted_customer_id.clone().unwrap_or_default()
-        };
-        let today = today_iso();
-        let valid = (chrono::Local::now().date_naive() + chrono::Duration::days(15))
-            .format("%Y-%m-%d")
-            .to_string();
-        let saved = self.db.save_doc(DocRecord {
-            doc_type: "proposal".into(),
-            status: "draft".into(),
-            customer_id: cust_id,
-            currency: if lead.currency.is_empty() { "USD".into() } else { lead.currency },
-            issue_date: today,
-            valid_until: Some(valid),
-            notes: format!("Propuesta generada desde onboarding 1-clic para {}.", lead.name),
-            items: vec![DocLineItem {
-                description: if lead.interest.is_empty() { "Servicios profesionales Schwarck".into() } else { lead.interest },
-                qty: 1.0,
-                price: lead.value,
-            }],
-            ..Default::default()
-        });
-        self.active_drawer = None;
-        self.go_section(Section::Propuestas, cx);
-        if let Ok(doc) = saved {
-            self.editing_doc_id = Some(doc.id);
-        }
-        self.reload(format!("Onboarding 1-clic listo para {}", lead.name), Tone::Success, cx);
-    }
-
     pub fn set_doc_tax_rate(&mut self, doc_id: &str, rate: f64, cx: &mut Context<Self>) {
         if let Ok(docs) = self.db.list_docs()
             && let Some(mut d) = docs.into_iter().find(|x| x.id == doc_id)
         {
-            d.tax = if rate > 0.0 { Some(DocTax { rate }) } else { None };
+            d.tax = if rate > 0.0 {
+                // Se conserva el nombre que ya tuviera el impuesto (`label`).
+                Some(match d.tax.take() {
+                    Some(t) => DocTax { rate, ..t },
+                    None => DocTax::iva(rate),
+                })
+            } else {
+                None
+            };
             let _ = self.db.save_doc(d);
             self.reload(
                 if rate > 0.0 { format!("IVA {rate:.0}% aplicado") } else { "Documento exento de IVA".into() },
@@ -1839,6 +2141,7 @@ impl SchwarckApp {
             ("description", it.description),
             ("price", forms::amount_text_es(it.price)),
             ("currency", if it.currency.is_empty() { "USD".to_string() } else { it.currency }),
+            ("image", it.image),
         ]);
         self.prefill_form(ModalKind::EditCatalogItem, values, window, cx);
     }
@@ -1888,14 +2191,7 @@ impl SchwarckApp {
 
     pub fn export_selected_csv(&mut self, table: &'static str, cx: &mut Context<Self>) {
         let mut lines = Vec::new();
-        if table == "crm_customers" {
-            lines.push("Nombre,Empresa,Correo,Telefono,Moneda".to_string());
-            for c in &self.snapshot.customers {
-                if self.selected_ids.contains(&c.id) {
-                    lines.push(format!("\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"", c.name, c.company, c.email, c.phone, c.currency));
-                }
-            }
-        } else if table == "crm_leads" {
+        if table == "crm_leads" {
             lines.push("Nombre,Empresa,Interes,Etapa,Fuente,Valor,SiguientePaso".to_string());
             for l in &self.snapshot.leads {
                 if self.selected_ids.contains(&l.id) {
@@ -2004,18 +2300,12 @@ impl SchwarckApp {
         self.in_1.update(cx, |s, cx| s.set_value("", window, cx));
         match target {
             PaletteTarget::Section(sec) => self.go_section(sec, cx),
-            PaletteTarget::Customer(id) => {
-                self.go_section(Section::Clientes, cx);
-                self.open_drawer(DrawerTarget::Customer(id), cx);
-            }
+            PaletteTarget::Customer(id) => self.open_customer(&id, cx),
             PaletteTarget::Lead(id) => {
                 self.go_section(Section::Leads, cx);
-                self.open_drawer(DrawerTarget::Lead(id), cx);
+                self.open_lead(&id, window, cx);
             }
-            PaletteTarget::Doc(sec, id) => {
-                self.go_section(sec, cx);
-                self.open_doc_editor(&id, cx);
-            }
+            PaletteTarget::Doc(_, id) => self.open_doc(&id, cx),
         }
     }
 
@@ -2103,9 +2393,23 @@ impl SchwarckApp {
         if req.close_editor {
             self.editing_doc_id = None;
         }
+        if req.table == "crm_leads" && self.lead_detail.as_ref().is_some_and(|d| req.ids.contains(&d.id)) {
+            self.lead_detail = None;
+        }
+        // La ficha borrada vuelve a la lista (`go('#/clientes')`) con «Cliente eliminado».
+        let from_customer_page = req.table == "crm_customers" && self.customer_page.as_ref().is_some_and(|id| req.ids.contains(id));
+        if from_customer_page {
+            self.customer_page = None;
+        }
         self.active_drawer = None;
         self.reload(
-            if n == 1 { "Registro eliminado".into() } else { format!("{n} registros eliminados") },
+            if from_customer_page {
+                "Cliente eliminado".into()
+            } else if n == 1 {
+                "Registro eliminado".into()
+            } else {
+                format!("{n} registros eliminados")
+            },
             Tone::Default,
             cx,
         );
@@ -2149,6 +2453,7 @@ impl SchwarckApp {
 
     pub fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
         self.active_popover = None;
+        self.page_scope_customer = None;
         if let ModalKind::NewDoc(doc_type) = kind {
             self.create_and_edit_doc(doc_type, cx);
             return;
@@ -2323,11 +2628,15 @@ impl SchwarckApp {
                 c.currency = cur("currency");
                 c.notes = text("notes");
                 let name = c.name.clone();
-                let _ = self.db.save_customer(c);
+                let saved = self.db.save_customer(c);
                 self.editing_customer_id = None;
                 self.close_modal(cx);
-                if !editing && !from_home && self.active_section != Section::Clientes {
-                    self.go_section(Section::Clientes, cx);
+                // `onSaved={(c) => go('#/clientes/<id>')}`: el cliente nuevo abre su ficha (desde Inicio no se navega).
+                if !editing
+                    && !from_home
+                    && let Ok(c) = &saved
+                {
+                    self.open_customer(&c.id, cx);
                 }
                 self.reload(if editing { "Cliente guardado".to_string() } else { format!("{name} ya está en tus clientes") }, Tone::Success, cx);
             }
@@ -2344,6 +2653,7 @@ impl SchwarckApp {
                     next_at: Some(today),
                     next_note: "Primer contacto".into(),
                     probability: None,
+                    stage_at: schwarck_core::models::now_iso(),
                     ..Default::default()
                 });
                 self.close_modal(cx);
@@ -2356,7 +2666,7 @@ impl SchwarckApp {
                     }
                     self.refresh_data();
                     if let Ok(l) = saved {
-                        self.open_drawer(DrawerTarget::Lead(l.id), cx);
+                        self.open_lead(&l.id, window, cx);
                     }
                     cx.notify();
                 }
@@ -2381,6 +2691,7 @@ impl SchwarckApp {
                 it.description = text("description");
                 it.price = amount("price");
                 it.currency = cur("currency");
+                it.image = text("image");
                 let name = it.name.clone();
                 let _ = self.db.save_catalog_item(it);
                 self.editing_catalog_id = None;
@@ -2451,7 +2762,13 @@ impl SchwarckApp {
                     let qty = amount("qty");
                     let _ = self.db.add_doc_line_item(
                         &doc_id,
-                        DocLineItem { description: text("description"), qty: if qty > 0.0 { qty } else { 1.0 }, price: amount("price") },
+                        DocLineItem {
+                            id: schwarck_core::models::gen_crm_id("itm"),
+                            name: text("description"),
+                            qty: if qty > 0.0 { qty } else { 1.0 },
+                            price: amount("price"),
+                            ..Default::default()
+                        },
                     );
                 }
                 self.close_modal(cx);
@@ -2488,9 +2805,17 @@ impl SchwarckApp {
                 self.reload("Campaña creada", Tone::Success, cx);
             }
             ModalKind::NewPage => {
-                let _ = self.db.save_page(Page { title: text("title"), icon: "article".into(), summary: text("summary"), ..Default::default() });
+                let scope = self.page_scope_customer.take();
+                let _ = self.db.save_page(Page {
+                    title: text("title"),
+                    icon: "article".into(),
+                    summary: text("summary"),
+                    customer_id: scope.clone().unwrap_or_default(),
+                    ..Default::default()
+                });
                 self.close_modal(cx);
-                if !from_home && self.active_section != Section::Paginas {
+                // Desde la ficha de un cliente se queda en ella (`PagesPanel`).
+                if scope.is_none() && !from_home && self.active_section != Section::Paginas {
                     self.go_section(Section::Paginas, cx);
                 }
                 self.reload("Página creada", Tone::Success, cx);
@@ -2517,7 +2842,10 @@ impl SchwarckApp {
                 self.close_modal(cx);
                 self.reload(format!("Tasa del día: 1 USD = {} Bs", forms::amount_text_es(rate)), Tone::Success, cx);
             }
-            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates => self.close_modal(cx),
+            ModalKind::RecordPayment => self.submit_payment(&v, cx),
+            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding => {
+                self.close_modal(cx)
+            }
         }
     }
 
@@ -2525,7 +2853,10 @@ impl SchwarckApp {
 
     /// Ventanas con formulario (las demás son la paleta, la galería y las plantillas).
     fn is_form_modal(kind: ModalKind) -> bool {
-        !matches!(kind, ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates)
+        !matches!(
+            kind,
+            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding
+        )
     }
 
     fn form_editing(kind: ModalKind) -> bool {
@@ -2567,6 +2898,31 @@ impl SchwarckApp {
         if changed {
             cx.notify();
         }
+    }
+
+    /// La clave del campo que escribe en ese `InputState` / `TextareaState`.
+    fn form_key_of(&self, id: EntityId) -> Option<&'static str> {
+        let spec = self.current_form_spec()?;
+        spec.fields.iter().zip(forms::slots(&spec)).find(|(_, slot)| self.slot_entity_id(*slot) == Some(id)).map(|(f, _)| f.key)
+    }
+
+    /// Los valores con que se pinta el formulario. En «Registrar pago» también lo escrito en el
+    /// importe y la tasa (la etiqueta de la tasa, su descripción y el botón dependen de ellos) y
+    /// `confirmOver`.
+    fn form_values_live(&self, kind: ModalKind, cx: &App) -> BTreeMap<&'static str, String> {
+        let mut v = self.form_values.clone();
+        if kind == ModalKind::RecordPayment {
+            let spec = forms::form_spec(kind, false, &self.form_values);
+            for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+                if matches!(slot, forms::Slot::Input(_)) {
+                    v.insert(f.key, self.form_value(f.key, slot, cx));
+                }
+            }
+            if self.pay_confirm_over {
+                v.insert("__confirm", "1".into());
+            }
+        }
+        v
     }
 
     /// El valor de un campo: lo escrito en su `Input`/`TextArea` o lo elegido (`Select`, moneda…).
@@ -2693,7 +3049,8 @@ impl SchwarckApp {
     /// a partir de `68dvh` (`mt-2`) y pie `mt-5 gap-2` con Cancelar (`secondary`) y enviar (`primary`).
     fn render_form_card(&self, kind: ModalKind, p: Palette, vh: f32, cx: &mut Context<Self>) -> gpui::Div {
         use forms::{FieldKind, Slot};
-        let spec = forms::form_spec(kind, Self::form_editing(kind), &self.form_values);
+        let live = self.form_values_live(kind, cx);
+        let spec = forms::form_spec(kind, Self::form_editing(kind), &live);
         let inner_w = spec.width - 48.0;
         let two_cols = spec.columns == 2;
         // Ancho útil: el cuerpo sale 3 px a cada lado (`-mx-[3px]`) y lo recupera con su relleno.
@@ -2756,6 +3113,52 @@ impl SchwarckApp {
                         this.set_form_value(key, next, window, cx);
                     }))
                     .into_any_element()
+                }
+                (FieldKind::Photo, _) => {
+                    // `Catalogo.jsx` `ServiceForm`: `flex items-center gap-3` con la miniatura
+                    // `size-16 rounded-2xl bg-surface-secondary` (sin foto, `Box size-6 text-muted`) y,
+                    // al lado, `flex flex-col gap-1`: los botones `flex gap-2` y la nota.
+                    let key = f.key;
+                    let has = self.form_values.get(key).is_some_and(|v| !v.is_empty());
+                    let mut buttons = div().flex().gap(px(8.0)).child(
+                        hero_button_icon("fph-up", IconName::ArrowUpFromLine, if has { "Cambiar foto" } else { "Subir foto" }, BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                // `uploadFile` guarda la foto en el almacén del panel web; el escritorio aún no sube archivos.
+                                this.push_toast("Las fotos se suben desde el panel web por ahora", Tone::Accent, cx);
+                            })),
+                    );
+                    if has {
+                        buttons = buttons.child(
+                            hero_button("fph-rm", "Quitar", BtnVariant::Ghost, p)
+                                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, String::new(), window, cx))),
+                        );
+                    }
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .size(px(64.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .overflow_hidden()
+                                .rounded(px(16.0))
+                                .bg(p.surface_secondary)
+                                .child(icon(IconName::Box, 24.0, p.muted)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(buttons)
+                                .child(div().text_xs().text_color(p.muted).child("Sale junto a la línea en facturas, cotizaciones y propuestas.")),
+                        )
+                        .into_any_element()
                 }
                 _ => div().into_any_element(),
             };
@@ -2850,6 +3253,7 @@ impl SchwarckApp {
             forms::Options::Customers => self.snapshot.customers.iter().map(|c| (c.id.clone(), c.name.clone())).collect(),
             forms::Options::Projects => self.snapshot.projects.iter().map(|pr| (pr.id.clone(), pr.name.clone())).collect(),
             forms::Options::ExpenseCategories => forms::EXPENSE_CATEGORIES.iter().map(|c| (c.to_string(), c.to_string())).collect(),
+            forms::Options::PayMethods => self.pay_method_options(),
         };
         let current = options.iter().find(|(k, _)| *k == value).map(|(_, l)| l.clone());
         let shown: SharedString = match &current {
@@ -2981,21 +3385,11 @@ impl SchwarckApp {
     }
 
     pub fn inject_catalog_line(&mut self, doc_id: &str, name: &str, price: f64, cx: &mut Context<Self>) {
-        let _ = self.db.add_doc_line_item(doc_id, DocLineItem { description: name.to_string(), qty: 1.0, price });
+        let _ = self.db.add_doc_line_item(
+            doc_id,
+            DocLineItem { id: schwarck_core::models::gen_crm_id("itm"), name: name.to_string(), qty: 1.0, price, ..Default::default() },
+        );
         self.reload(format!("Añadido '{name}' (${price:.2})"), Tone::Success, cx);
-    }
-
-    pub fn move_lead_stage(&mut self, lead_id: &str, stage: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(_)) = self.db.set_lead_stage(lead_id, stage) {
-            self.reload("Etapa de lead actualizada", Tone::Accent, cx);
-        }
-    }
-
-    pub fn convert_lead(&mut self, lead_id: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(c)) = self.db.convert_lead_to_customer(lead_id) {
-            self.active_drawer = None;
-            self.reload(format!("Lead convertido en cliente: {}", c.name), Tone::Success, cx);
-        }
     }
 
     pub fn move_task_status(&mut self, task_id: &str, status: &str, cx: &mut Context<Self>) {
@@ -3341,7 +3735,10 @@ impl SchwarckApp {
             return;
         }
         if key == "escape" {
-            if self.confirm_delete.is_some() {
+            if self.confirm_void.is_some() {
+                self.confirm_void = None;
+                cx.notify();
+            } else if self.confirm_delete.is_some() {
                 self.confirm_delete = None;
                 cx.notify();
             } else if self.form_open_select.is_some() || self.form_open_date.is_some() {
@@ -3350,6 +3747,13 @@ impl SchwarckApp {
                 cx.notify();
             } else if self.active_modal.is_some() {
                 self.close_modal(cx);
+            } else if let Some(d) = self.lead_detail.as_mut() {
+                if d.date_open {
+                    d.date_open = false;
+                    cx.notify();
+                } else {
+                    self.close_lead_detail(cx);
+                }
             } else if self.active_drawer.is_some() {
                 self.close_drawer(cx);
             } else if self.home_context_menu.is_some()
@@ -3357,6 +3761,7 @@ impl SchwarckApp {
                 || self.customer_row_menu.is_some()
                 || self.lead_row_menu.is_some()
                 || self.doc_row_menu.is_some()
+                || self.doc_actions_open
                 || self.timer_picker_open
             {
                 self.close_floating_menus(cx);
@@ -3375,10 +3780,10 @@ impl SchwarckApp {
         match sec {
             Section::Resumen => views::render_home(self, p, cx).into_any_element(),
             Section::Leads => views::render_leads(self, p, cx).into_any_element(),
-            Section::Clientes => views::render_customers(self, p, cx).into_any_element(),
-            Section::Propuestas => views::render_documents(self, "proposal", "Propuestas", "Nueva propuesta", IconName::PaperPlane, p, cx).into_any_element(),
-            Section::Cotizaciones => views::render_documents(self, "quote", "Cotizaciones", "Nueva cotización", IconName::FileText, p, cx).into_any_element(),
-            Section::Facturas => views::render_documents(self, "invoice", "Facturas", "Nueva factura", IconName::Receipt, p, cx).into_any_element(),
+            Section::Clientes => customers::render_customers(self, p, cx),
+            Section::Propuestas => documents::render_documents(self, "proposal", p, cx),
+            Section::Cotizaciones => documents::render_documents(self, "quote", p, cx),
+            Section::Facturas => documents::render_documents(self, "invoice", p, cx),
             Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
             Section::Proyectos => views::render_projects(self, p, cx).into_any_element(),
             Section::Tareas => views::render_tasks(self, p, cx).into_any_element(),
@@ -3400,461 +3805,6 @@ impl SchwarckApp {
             .into_any_element();
 
         match target {
-            DrawerTarget::Customer(cid) => {
-                let Some(c) = self.snapshot.customers.iter().find(|x| &x.id == cid) else {
-                    return div().into_any_element();
-                };
-                let docs: Vec<&DocRecord> = self.snapshot.docs.iter().filter(|d| d.customer_id == c.id).collect();
-                let projects_n = self.snapshot.projects.iter().filter(|pr| pr.customer_id == c.id).count();
-                let billed: f64 = docs.iter().filter(|d| d.doc_type == "invoice" && d.status != "draft" && d.status != "void").map(|d| d.totals().total).sum();
-                let collected: f64 = docs.iter().map(|d| d.totals().paid).sum();
-                let due: f64 = docs.iter().filter(|d| d.doc_type == "invoice" && d.status != "void").map(|d| d.totals().due).sum();
-                let overdue_n = docs.iter().filter(|d| d.doc_type == "invoice" && d.computed_status() == "overdue").count();
-                let cid_edit = c.id.clone();
-                let cid_del = c.id.clone();
-                let cname = c.name.clone();
-                let cid_pdf = c.id.clone();
-                let cid_wa = c.id.clone();
-                let c_email = c.email.clone();
-
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(12.0))
-                                    .child(person_avatar(&c.name, p))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(c.name.clone()))
-                                            .child(div().text_xs().text_color(p.muted).child(if c.company.is_empty() { "Cliente directo".into() } else { c.company.clone() })),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        hero_button_icon("dr-cu-edit", IconName::Pencil, "Editar", BtnVariant::Secondary, p)
-                                            .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_customer(&cid_edit, w, cx))),
-                                    )
-                                    .child(
-                                        icon_button("dr-cu-del", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                this.request_delete(
-                                                    ConfirmDelete {
-                                                        table: "crm_customers",
-                                                        ids: vec![cid_del.clone()],
-                                                        heading: format!("¿Eliminar a {cname}?"),
-                                                        message: "Sus documentos se quedan como están: cada uno guarda su copia de sus datos.".into(),
-                                                        close_editor: false,
-                                                    },
-                                                    cx,
-                                                );
-                                            })),
-                                    ),
-                            ),
-                    )
-                    // 4 tarjetas Stat exactas de `Clientes.jsx:314-319`
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(2)
-                            .gap(px(8.0))
-                            .child(stat_card("Facturado", format!("${billed:.2}"), format!("{} documentos", docs.len()), None, p))
-                            .child(stat_card("Cobrado", format!("${collected:.2}"), "Pagos registrados", Some(Tone::Success), p))
-                            .child(stat_card(
-                                "Por cobrar",
-                                format!("${due:.2}"),
-                                if overdue_n > 0 { format!("{overdue_n} vencidas") } else { format!("Bs. {:.0}", due * self.bcv_rate) },
-                                if overdue_n > 0 { Some(Tone::Danger) } else { Some(Tone::Accent) },
-                                p,
-                            ))
-                            .child(stat_card("Proyectos", projects_n.to_string(), "En espacio Trabajo", None, p)),
-                    )
-                    // Datos de contacto
-                    .child(
-                        div()
-                            .rounded(px(18.0))
-                            .bg(p.surface_secondary)
-                            .p(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO"))
-                            .children((!c.email.is_empty()).then(|| {
-                                let em = c_email.clone();
-                                div()
-                                    .id("dr-cu-copy-em")
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .rounded(px(10.0))
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(p.surface))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.copy_text_toast(em.clone(), "Correo copiado", cx);
-                                    }))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Envelope, 14.0, p.muted)).child(div().text_xs().child(c.email.clone())))
-                                    .child(icon(IconName::Copy, 13.0, p.muted))
-                            }))
-                            .children((!c.phone.is_empty()).then(|| {
-                                div().px(px(6.0)).py(px(3.0)).flex().items_center().gap(px(8.0)).child(icon(IconName::Smartphone, 14.0, p.muted)).child(div().text_xs().child(c.phone.clone()))
-                            }))
-                            .children((!c.notes.is_empty()).then(|| {
-                                div().mt(px(4.0)).p(px(8.0)).rounded(px(12.0)).bg(p.surface).text_xs().text_color(p.muted).child(c.notes.clone())
-                            })),
-                    )
-                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(format!("DOCUMENTOS ({})", docs.len())))
-                    .children(docs.into_iter().map(|d| {
-                        let did = d.id.clone();
-                        let t = d.totals();
-                        div()
-                            .id(ElementId::Name(format!("dr-doc-{}", d.id).into()))
-                            .px(px(12.0))
-                            .py(px(9.0))
-                            .rounded(px(14.0))
-                            .bg(p.surface_secondary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_tertiary))
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.active_drawer = None;
-                                this.open_doc_editor(&did, cx);
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{} {}", d.type_label(), if d.number.is_empty() { "(borrador)" } else { &d.number })))
-                                    .child(div().text_xs().text_color(p.muted).child(d.issue_date.clone())),
-                            )
-                            .child(div().flex().items_center().gap(px(6.0)).child(div().text_xs().child(format!("${:.2}", t.total))).child(status_chip(&d.computed_status(), p)))
-                    }))
-                    .into_any_element();
-
-                let footer = div()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(
-                        hero_button_icon("dr-cu-pdf", IconName::FileText, "Estado PDF", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.export_customer_statement_pdf(&cid_pdf, cx))),
-                    )
-                    .child(
-                        hero_button_icon("dr-cu-wa", IconName::PaperPlane, "WhatsApp USD/VES", BtnVariant::Primary, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.send_whatsapp_reminder(&cid_wa, cx))),
-                    )
-                    .into_any_element();
-
-                drawer_right_shell(self.drawer_seq, "VENTAS · CLIENTE", c.name.clone(), close, body, Some(footer), p)
-                    .into_any_element()
-            }
-            DrawerTarget::Lead(lid) => {
-                let Some(l) = self.snapshot.leads.iter().find(|x| &x.id == lid) else {
-                    return div().into_any_element();
-                };
-                let lid_conv = l.id.clone();
-                let lid_del = l.id.clone();
-                let lname = l.name.clone();
-                let stages = [
-                    ("new", "Nuevo"),
-                    ("contacted", "Contactado"),
-                    ("proposal", "Propuesta"),
-                    ("won", "Ganado"),
-                    ("lost", "Perdido"),
-                ];
-
-                let lid_onboard = l.id.clone();
-                let l_email = l.email.clone();
-                let l_phone = l.phone.clone();
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(12.0))
-                                    .child(person_avatar(&l.name, p))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(l.name.clone()))
-                                            .child(div().text_xs().text_color(p.muted).child(format!(
-                                                "Llegó {} por {} · ${:.0} {}",
-                                                if l.created_on.is_empty() { "reciente" } else { l.created_on.as_str() },
-                                                forms::lead_source_label(&l.source),
-                                                l.value,
-                                                if l.currency.is_empty() { "USD" } else { l.currency.as_str() }
-                                            ))),
-                                    ),
-                            )
-                            .child(views::tag_chip(forms::lead_stage(&l.stage), p)),
-                    )
-                    // Barra de acción rápida Onboarding 1-clic (`Leads.jsx:507-529`)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                hero_button_icon(
-                                    "dr-ld-onboard",
-                                    IconName::Sparkles,
-                                    "Onboarding 1-clic (Cliente + Propuesta)",
-                                    if l.stage == "won" { BtnVariant::Primary } else { BtnVariant::Secondary },
-                                    p,
-                                )
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.onboard_lead_one_click(&lid_onboard, cx);
-                                })),
-                            ),
-                    )
-                    // Contacto rápido del lead con copia en 1 clic
-                    .children((!l.email.is_empty() || !l.phone.is_empty() || !l.interest.is_empty()).then(|| {
-                        div()
-                            .rounded(px(16.0))
-                            .bg(p.surface_secondary)
-                            .p(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("CONTACTO E INTERÉS"))
-                            .children((!l.interest.is_empty()).then(|| {
-                                div().text_xs().text_color(p.fg).child(format!("Interés: {}", l.interest))
-                            }))
-                            .children((!l.email.is_empty()).then(|| {
-                                let em = l_email.clone();
-                                div()
-                                    .id("dr-ld-cp-em")
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .rounded(px(10.0))
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(p.surface))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.copy_text_toast(em.clone(), "Correo del lead copiado", cx);
-                                    }))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Envelope, 13.0, p.muted)).child(div().text_xs().child(l.email.clone())))
-                                    .child(icon(IconName::Copy, 12.0, p.muted))
-                            }))
-                            .children((!l.phone.is_empty()).then(|| {
-                                let ph = l_phone.clone();
-                                div()
-                                    .id("dr-ld-cp-ph")
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .rounded(px(10.0))
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(p.surface))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.copy_text_toast(ph.clone(), "Teléfono copiado", cx);
-                                    }))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Smartphone, 13.0, p.muted)).child(div().text_xs().child(l.phone.clone())))
-                                    .child(icon(IconName::Copy, 12.0, p.muted))
-                            }))
-                    }))
-                    // Selector de etapa en 1 clic (`Leads.jsx:476-506`)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("ETAPA"))
-                            .child(
-                                div()
-                                    .p(px(4.0))
-                                    .rounded(px(18.0))
-                                    .bg(p.surface_secondary)
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(4.0))
-                                    .children(stages.into_iter().map(|(st, lbl)| {
-                                        let on = l.stage == st;
-                                        let lid_st = l.id.clone();
-                                        let bg = if on {
-                                            match st {
-                                                "won" => p.success,
-                                                "lost" => p.danger,
-                                                _ => p.fg,
-                                            }
-                                        } else {
-                                            gpui::hsla(0.0, 0.0, 0.0, 0.0)
-                                        };
-                                        let fg = if on {
-                                            match st {
-                                                "won" => p.success_fg,
-                                                "lost" => p.danger_fg,
-                                                _ => p.bg,
-                                            }
-                                        } else {
-                                            p.muted
-                                        };
-                                        div()
-                                            .id(ElementId::Name(format!("dr-st-{st}").into()))
-                                            .px(px(10.0))
-                                            .py(px(5.0))
-                                            .rounded_full()
-                                            .bg(bg)
-                                            .text_color(fg)
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .cursor_pointer()
-                                            .hover(move |s| if on { s } else { s.bg(p.surface).text_color(p.fg) })
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                this.move_lead_stage(&lid_st, st, cx);
-                                            }))
-                                            .child(lbl)
-                                    })),
-                            ),
-                    )
-                    // Tarjeta «Siguiente paso» (`Leads.jsx:531-586`)
-                    .child(
-                        div()
-                            .rounded(px(18.0))
-                            .bg(p.surface_secondary)
-                            .p(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SIGUIENTE PASO"))
-                                    .children(l.next_at.as_ref().filter(|s| !s.is_empty()).map(|dt| soft_chip(dt.clone(), Tone::Warning, p))),
-                            )
-                            .child(div().text_xs().text_color(p.fg).child(if l.next_note.is_empty() { "Sin nota de seguimiento".into() } else { l.next_note.clone() }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap(px(6.0))
-                                    .children([("Mañana", 1i64), ("En 3 días", 3), ("En 1 semana", 7)].into_iter().map(|(lbl, d)| {
-                                        let lid_f = l.id.clone();
-                                        hero_button(ElementId::Name(format!("dr-fl-{d}").into()), lbl, BtnVariant::Tertiary, p)
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                this.set_lead_followup(&lid_f, Some(d), None, cx);
-                                            }))
-                                    }))
-                                    .child({
-                                        let lid_f = l.id.clone();
-                                        hero_button_icon("dr-fl-done", IconName::CircleCheck, "Hecho", BtnVariant::Soft(Tone::Success), p)
-                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                this.set_lead_followup(&lid_f, Some(3), Some("Volver a escribirle".into()), cx);
-                                            }))
-                                    }),
-                            ),
-                    )
-                    // De dónde llegó (`Leads.jsx:606-624`)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(hero_label("De dónde llegó", false, p))
-                            .child(div().flex().flex_wrap().gap(px(6.0)).children(forms::LEAD_SOURCES.iter().map(|&(src, label)| {
-                                // `rounded-full px-3 py-1 text-xs`: activa `bg-accent font-medium`,
-                                // el resto `bg-surface-secondary text-muted hover:text-foreground`.
-                                let on = forms::lead_source_key(&l.source) == Some(src);
-                                let lid_src = l.id.clone();
-                                let mut chip = div()
-                                    .id(ElementId::Name(format!("dr-src-{src}").into()))
-                                    .px(px(12.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(if on { p.accent } else { p.surface_secondary })
-                                    .text_color(if on { p.accent_fg } else { p.muted })
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.set_lead_source(&lid_src, src, cx);
-                                    }))
-                                    .child(label);
-                                if on {
-                                    chip = chip.font_weight(FontWeight::MEDIUM);
-                                } else {
-                                    chip = chip.hover(move |s| s.text_color(p.fg));
-                                }
-                                chip
-                            }))),
-                    )
-                    .children((!l.notes.is_empty() || !l.interest.is_empty()).then(|| {
-                        div()
-                            .rounded(px(16.0))
-                            .bg(p.surface_secondary)
-                            .p(px(12.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("INTERÉS Y NOTAS"))
-                            .child(div().text_xs().text_color(p.fg).child(if !l.interest.is_empty() { l.interest.clone() } else { l.notes.clone() }))
-                    }))
-                    .into_any_element();
-
-                let footer = div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        hero_button_icon("dr-ld-del", IconName::TrashBin, "Eliminar", BtnVariant::DangerSoft, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.request_delete(
-                                    ConfirmDelete {
-                                        table: "crm_leads",
-                                        ids: vec![lid_del.clone()],
-                                        heading: format!("¿Eliminar a {lname}?"),
-                                        message: "Se borra del embudo local y al sincronizar con Supabase.".into(),
-                                        close_editor: false,
-                                    },
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        hero_button_icon("dr-ld-conv", IconName::PersonPlus, "Pasar a cliente", BtnVariant::Primary, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.convert_lead(&lid_conv, cx))),
-                    )
-                    .into_any_element();
-
-                drawer_right_shell(self.drawer_seq, "VENTAS · LEAD", l.name.clone(), close, body, Some(footer), p)
-                    .into_any_element()
-            }
             DrawerTarget::CatalogDemo => {
                 let body = div()
                     .flex()
@@ -4030,6 +3980,12 @@ impl SchwarckApp {
 
     fn render_modal(&self, kind: ModalKind, p: Palette, vh: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let modal_id = ElementId::Name(format!("modal-anim-{}", self.modal_seq).into());
+        if kind == ModalKind::LostLead {
+            return lead_dialogs::render_lost_dialog(self, p, cx);
+        }
+        if kind == ModalKind::LeadOnboarding {
+            return lead_dialogs::render_lead_onboarding(self, p, vh, cx);
+        }
 
         if kind == ModalKind::WidgetGallery {
             // `Gallery` de `Inicio.jsx`: `Modal.Dialog sm:max-w-[760px]`, cabecera con texto de ayuda y
@@ -4298,6 +4254,7 @@ impl Render for SchwarckApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.theme.palette();
         let vh = f32::from(window.viewport_size().height);
+        self.view_w = f32::from(window.viewport_size().width);
         if self.ventas_search_for != Some(self.active_section) {
             self.ventas_search_for = Some(self.active_section);
             let placeholder = ventas_search_placeholder(self.active_section);
@@ -4310,9 +4267,16 @@ impl Render for SchwarckApp {
         self.focused_input = self
             .form_inputs
             .iter()
-            .chain([&self.in_pass, &self.in_1, &self.in_ventas_search])
+            .chain([&self.in_pass, &self.in_1, &self.in_ventas_search, &self.in_lost_other, &self.in_onb_project])
+            .chain(self.lead_form.inputs())
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
-            .chain(self.form_areas.iter().chain(std::iter::once(&self.in_home_notes)).map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))))
+            .chain(
+                self.form_areas
+                    .iter()
+                    .chain(std::iter::once(&self.in_home_notes))
+                    .chain(self.lead_form.areas())
+                    .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
+            )
             .find(|(_, h)| h.is_focused(window))
             .map(|(id, _)| id);
         let active_sec = self.active_section;
@@ -4616,35 +4580,29 @@ impl Render for SchwarckApp {
                     let ids_wa = ids_vec.clone();
                     let ids_void = ids_vec.clone();
                     bulk_actions.push(
-                        hero_button_icon(
-                            "hab-pay",
-                            IconName::CircleDollar,
-                            format!("Cobrar (${due_sum:.2})"),
-                            BtnVariant::Primary,
-                            p,
-                        )
+                        action_bar_button("hab-pay", IconName::CircleDollar, format!("Cobrar (${due_sum:.2})"), false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_collect_invoices(ids_pay.clone(), cx)))
                         .into_any_element(),
                     );
                     bulk_actions.push(
-                        hero_button_icon("hab-wa", IconName::Comment, "WhatsApp", BtnVariant::Ghost, p)
+                        action_bar_button("hab-wa", IconName::Comment, "WhatsApp", false, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_copy_whatsapp_reminders(ids_wa.clone(), cx)))
                             .into_any_element(),
                     );
                     if ids_vec.len() == 1 {
                         let first_id = ids_vec[0].clone();
                         bulk_actions.push(
-                            hero_button_icon("hab-open", IconName::ArrowUpRightFromSquare, "Abrir", BtnVariant::Ghost, p)
+                            action_bar_button("hab-open", IconName::ArrowUpRightFromSquare, "Abrir", false, p)
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     this.selected_ids.clear();
                                     this.home_bulk_kind = None;
-                                    this.open_doc_editor(&first_id, cx);
+                                    this.open_doc(&first_id, cx);
                                 }))
                                 .into_any_element(),
                         );
                     }
                     bulk_actions.push(
-                        hero_button_icon("hab-void", IconName::Ban, "Anular", BtnVariant::DangerSoft, p)
+                        action_bar_button("hab-void", IconName::Xmark, "Anular", true, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.home_bulk_kind = None;
                                 this.bulk_void_docs(ids_void.clone(), cx);
@@ -4658,22 +4616,22 @@ impl Render for SchwarckApp {
                     let ids_today = ids_vec.clone();
                     let ids_del = ids_vec.clone();
                     bulk_actions.push(
-                        hero_button_icon("htab-done", IconName::CircleCheck, "Marcar hechas", BtnVariant::Primary, p)
+                        action_bar_button("htab-done", IconName::CircleCheck, "Marcar hechas", false, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_tasks_status(ids_done.clone(), "done", cx)))
                             .into_any_element(),
                     );
                     bulk_actions.push(
-                        hero_button_icon("htab-doing", IconName::Play, "En curso", BtnVariant::Ghost, p)
+                        action_bar_button("htab-doing", IconName::Play, "En curso", false, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_tasks_status(ids_doing.clone(), "doing", cx)))
                             .into_any_element(),
                     );
                     bulk_actions.push(
-                        hero_button_icon("htab-today", IconName::Calendar, "Para hoy", BtnVariant::Ghost, p)
+                        action_bar_button("htab-today", IconName::Calendar, "Para hoy", false, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_tasks_due_today(ids_today.clone(), cx)))
                             .into_any_element(),
                     );
                     bulk_actions.push(
-                        hero_button_icon("htab-del", IconName::TrashBin, "Eliminar", BtnVariant::DangerSoft, p)
+                        action_bar_button("htab-del", IconName::TrashBin, "Eliminar", true, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.request_delete(
                                     ConfirmDelete {
@@ -4706,7 +4664,7 @@ impl Render for SchwarckApp {
                                 self.action_bar_seq,
                                 count,
                                 bulk_actions,
-                                close_button("hab-clear", p)
+                                action_bar_clear("hab-clear", p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
                                         this.selected_ids.clear();
                                         this.home_bulk_kind = None;
@@ -4745,95 +4703,76 @@ impl Render for SchwarckApp {
                 let ids_won = ids_vec.clone();
                 let ids_today = ids_vec.clone();
                 bulk_actions.push(
-                    hero_button_icon("ab-ld-prop", IconName::PaperPlane, "A Propuesta", BtnVariant::Primary, p)
+                    action_bar_button("ab-ld-prop", IconName::PaperPlane, "A Propuesta", false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_stage(ids_prop.clone(), "proposal", cx)))
                         .into_any_element(),
                 );
                 bulk_actions.push(
-                    hero_button_icon("ab-ld-won", IconName::CircleCheck, "Ganado", BtnVariant::Ghost, p)
+                    action_bar_button("ab-ld-won", IconName::CircleCheck, "Ganado", false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_stage(ids_won.clone(), "won", cx)))
                         .into_any_element(),
                 );
                 bulk_actions.push(
-                    hero_button_icon("ab-ld-today", IconName::Calendar, "Para hoy", BtnVariant::Ghost, p)
+                    action_bar_button("ab-ld-today", IconName::Calendar, "Para hoy", false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_set_leads_followup_today(ids_today.clone(), cx)))
                         .into_any_element(),
                 );
                 bulk_actions.push(
-                    hero_button_icon("ab-ld-csv", IconName::ArrowDownToLine, "CSV", BtnVariant::Ghost, p)
+                    action_bar_button("ab-ld-csv", IconName::ArrowDownToLine, "CSV", false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.export_selected_csv(tbl, cx)))
                         .into_any_element(),
                 );
             }
             if tbl == "crm_customers" {
-                let mails: Vec<String> = self.snapshot.customers.iter().filter(|c| self.selected_ids.contains(&c.id) && !c.email.is_empty()).map(|c| c.email.clone()).collect();
                 bulk_actions.push(
-                    hero_button_icon("ab-csv", IconName::ArrowDownToLine, "Exportar CSV", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.export_selected_csv(tbl, cx)))
+                    action_bar_button("ab-csv", IconName::ArrowDownToLine, "Exportar CSV", false, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.export_customers_csv(cx)))
                         .into_any_element(),
                 );
                 bulk_actions.push(
-                    hero_button_icon("ab-mails", IconName::Envelope, "Copiar correos", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            if mails.is_empty() {
-                                this.push_toast("Ninguno tiene correo registrado", Tone::Warning, cx);
-                            } else {
-                                this.copy_text_toast(mails.join(", "), format!("{} correos copiados", mails.len()), cx);
-                            }
-                        }))
+                    action_bar_button("ab-mails", IconName::Envelope, "Copiar correos", false, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_customer_mails(cx)))
                         .into_any_element(),
                 );
             }
             if tbl == "crm_docs" {
-                let nums: Vec<String> = self.snapshot.docs.iter().filter(|d| self.selected_ids.contains(&d.id) && !d.number.is_empty()).map(|d| d.number.clone()).collect();
-                let ids_void = ids_vec.clone();
+                // `bulkActions` de `Documentos.jsx:291`: CSV, números y anular (confirmado).
+                let doc_type = documents::section_doc_type(active_sec);
                 bulk_actions.push(
-                    hero_button_icon("ab-dcsv", IconName::ArrowDownToLine, "CSV", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.export_selected_csv(tbl, cx)))
+                    action_bar_button("ab-dcsv", IconName::ArrowDownToLine, "Exportar CSV", false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.export_docs_csv(doc_type, cx)))
                         .into_any_element(),
                 );
-                if !nums.is_empty() {
-                    bulk_actions.push(
-                        hero_button_icon("ab-nums", IconName::Copy, "Números", BtnVariant::Ghost, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.copy_text_toast(nums.join(", "), format!("{} números copiados", nums.len()), cx);
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                if ids_vec.len() == 1 {
-                    let first_id = ids_vec[0].clone();
-                    bulk_actions.push(
-                        hero_button_icon("ab-dup", IconName::Copy, "Duplicar", BtnVariant::Ghost, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.selected_ids.clear();
-                                this.duplicate_doc(&first_id, cx);
-                            }))
-                            .into_any_element(),
-                    );
-                }
                 bulk_actions.push(
-                    hero_button_icon("ab-void", IconName::Ban, "Anular", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.bulk_void_docs(ids_void.clone(), cx)))
+                    action_bar_button("ab-nums", IconName::Copy, "Copiar números", false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_doc_numbers(doc_type, cx)))
+                        .into_any_element(),
+                );
+                bulk_actions.push(
+                    action_bar_button("ab-void", IconName::Xmark, "Anular", true, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.request_bulk_void(doc_type, cx)))
                         .into_any_element(),
                 );
             }
-            bulk_actions.push(
-                hero_button_icon("ab-del", IconName::TrashBin, "Eliminar", BtnVariant::DangerSoft, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.request_delete(
-                            ConfirmDelete {
-                                table: tbl,
-                                ids: ids_vec.clone(),
-                                heading: format!("¿Eliminar {count} elementos seleccionados?"),
-                                message: "Esta acción eliminará los registros de SQLite local y enviará la baja a Supabase.".into(),
-                                close_editor: false,
-                            },
-                            cx,
-                        );
-                    }))
-                    .into_any_element(),
-            );
+            // Clientes y documentos no se borran desde la barra (la web no lo ofrece).
+            if tbl != "crm_customers" && tbl != "crm_docs" {
+                bulk_actions.push(
+                    action_bar_button("ab-del", IconName::TrashBin, "Eliminar", true, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.request_delete(
+                                ConfirmDelete {
+                                    table: tbl,
+                                    ids: ids_vec.clone(),
+                                    heading: format!("¿Eliminar {count} elementos seleccionados?"),
+                                    message: "Esta acción eliminará los registros de SQLite local y enviará la baja a Supabase.".into(),
+                                    close_editor: false,
+                                },
+                                cx,
+                            );
+                        }))
+                        .into_any_element(),
+                );
+            }
 
             root = root.child(
                 deferred(
@@ -4849,7 +4788,7 @@ impl Render for SchwarckApp {
                             self.action_bar_seq,
                             count,
                             bulk_actions,
-                            close_button("ab-clear", p)
+                            action_bar_clear("ab-clear", p)
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
                                     this.selected_ids.clear();
                                     cx.notify();
@@ -4898,6 +4837,12 @@ impl Render for SchwarckApp {
             root = root.child(deferred(self.render_drawer(dr, p, cx)).with_priority(40));
         }
 
+        // Ficha del lead: debajo de sus propios diálogos («Perdido», onboarding) y del `AlertDialog`.
+        if self.lead_detail.is_some() {
+            let vw = f32::from(window.viewport_size().width);
+            root = root.child(deferred(lead_dialogs::render_lead_modal(self, p, vw, vh, cx)).with_priority(44));
+        }
+
         if let Some(modal) = self.active_modal {
             root = root.child(deferred(self.render_modal(modal, p, vh, cx)).with_priority(45));
         }
@@ -4909,14 +4854,36 @@ impl Render for SchwarckApp {
                     self.alert_seq,
                     req.heading.clone(),
                     req.message.clone(),
-                    hero_button("ad-cancel", "Cancelar", BtnVariant::Tertiary, p)
+                    hero_button_md("ad-cancel", None, "Cancelar", BtnVariant::Tertiary, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.confirm_delete = None;
                             cx.notify();
                         }))
                         .into_any_element(),
-                    hero_button("ad-confirm", "Eliminar", BtnVariant::Danger, p)
+                    hero_button_md("ad-confirm", None, "Eliminar", BtnVariant::Danger, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
+                        .into_any_element(),
+                    p,
+                ))
+                .with_priority(50),
+            );
+        }
+
+        // `ConfirmDialog` de «Anular» (`Documentos.jsx:299`).
+        if let Some(ref req) = self.confirm_void {
+            root = root.child(
+                deferred(alert_dialog_shell(
+                    self.alert_seq,
+                    req.title.clone(),
+                    "Dejan de contar en las cifras y no se pueden pagar ni firmar. Se pueden volver a borrador después.",
+                    hero_button_md("av-cancel", None, "Cancelar", BtnVariant::Tertiary, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.confirm_void = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    hero_button_md("av-confirm", None, "Anular", BtnVariant::Danger, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_void_now(cx)))
                         .into_any_element(),
                     p,
                 ))
@@ -4964,6 +4931,8 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
+                // Nombre en la barra de tareas y en Alt+Tab.
+                window.set_window_title("Schwarck");
                 let view = cx.new(|cx| SchwarckApp::new(window, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);

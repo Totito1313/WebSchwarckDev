@@ -39,6 +39,13 @@ pub enum CoreError {
 
 pub type Result<T> = std::result::Result<T, CoreError>;
 
+/// Carpeta de descargas del usuario, donde la web deja sus CSV (`a.download`); si no hay, la temporal.
+pub fn downloads_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|u| u.download_dir().map(|d| d.to_path_buf()))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 /// Devuelve la ruta estándar del archivo SQLite en `%LOCALAPPDATA%\Schwarck\Desktop\schwarck_v2.db`.
 pub fn default_db_path() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("dev", "Schwarck", "SchwarckDesktop")

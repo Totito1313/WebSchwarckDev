@@ -395,7 +395,6 @@ pub fn group_segment_button_edge(
         .id(id)
         .h(px(h))
         .text_color(fg)
-        .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
@@ -403,6 +402,13 @@ pub fn group_segment_button_edge(
         .items_center()
         .justify_center()
         .gap(px(6.0));
+
+    // Mismo texto que `hero_button` del tamaño (`button.css`: `text-sm` en sm y md).
+    el = match size {
+        BtnSize::Xs => el.text_xs(),
+        BtnSize::Sm | BtnSize::Md => el.text_sm(),
+        BtnSize::Lg => el.text_base(),
+    };
 
     el = match edge {
         SegmentEdge::Left => el

@@ -105,16 +105,43 @@ pub fn nice_scale(values: &[f64], count: usize) -> NiceScale {
     NiceScale { lo, hi, ticks }
 }
 
+/// `compactNum` de `series.js:20` (`Intl.NumberFormat('es-VE', { notation: 'compact',
+/// maximumFractionDigits: 1 })`): «950», «1 mil», «1,5 mil», «12,3 mil», «1 M», «2,5 M».
 pub fn format_compact(v: f64) -> String {
     let a = v.abs();
-    let sign = if v < 0.0 { "-" } else { "" };
-    if a >= 1_000_000.0 {
-        format!("{sign}{:.1} M", a / 1_000_000.0)
-    } else if a >= 1_000.0 {
-        format!("{sign}{:.1} k", a / 1_000.0)
+    let sign = if v < 0.0 && a >= 0.05 { "-" } else { "" };
+    let one = |x: f64| {
+        let r = (x * 10.0).round() / 10.0;
+        if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r:.1}").replace('.', ",") }
+    };
+    if a >= 999_950.0 {
+        format!("{sign}{} M", one(a / 1_000_000.0))
+    } else if a >= 999.95 {
+        format!("{sign}{} mil", one(a / 1_000.0))
     } else {
-        format!("{sign}{:.0}", a)
+        format!("{sign}{}", one(a))
     }
+}
+
+/// «1.450,00»: miles con punto y dos decimales con coma (`amount_text2` de schwarck-core).
+pub fn amount_es(v: f64) -> String {
+    let v = if v.is_finite() { v.abs() } else { 0.0 };
+    let s = format!("{v:.2}");
+    let (int, frac) = s.split_once('.').unwrap_or((&s, "00"));
+    let mut grouped = String::new();
+    for (i, ch) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(ch);
+    }
+    format!("{grouped},{frac}")
+}
+
+/// `money(x, 'USD')`: «$1.450,00» y «−$20,00».
+pub fn money_usd_es(v: f64) -> String {
+    let text = format!("${}", amount_es(v));
+    if v < -0.004 { format!("\u{2212}{text}") } else { text }
 }
 
 /* ── Sparkline vectorial (línea 2px + área degradada + punto terminal) ───── */
@@ -292,11 +319,22 @@ pub fn composed_chart_smooth(
     let tooltip_open_seq = hover_reg
         .map(|(reg, key)| reg.resolve_open_seq(key, active_idx))
         .unwrap_or(1);
+    let counts = value_prefix.is_empty() && value_suffix.is_empty();
     let fmt_val = |v: f64| -> String {
         if value_suffix == " h" {
             format!("{value_prefix}{v:.1}{value_suffix}")
+        } else if value_prefix == "$" && value_suffix.is_empty() {
+            money_usd_es(v)
         } else {
             format!("{value_prefix}{v:.0}{value_suffix}")
+        }
+    };
+    let fmt_tick = |v: f64| -> String {
+        if counts {
+            // `compact={(x) => (Number.isInteger(x) ? String(x) : '')}`
+            if v.fract().abs() < 1e-9 { format!("{}", v as i64) } else { String::new() }
+        } else {
+            format_compact(v)
         }
     };
     let mut all_vals = Vec::new();
@@ -407,7 +445,7 @@ pub fn composed_chart_smooth(
                 .text_right()
                 .text_size(px(10.0))
                 .text_color(p.muted)
-                .child(format_compact(tk)),
+                .child(fmt_tick(tk)),
         );
     }
 
@@ -758,12 +796,7 @@ pub struct DonutPart {
 /// Orden determinista (por valor descendente y desempate alfabético) para evitar saltos en hover.
 pub fn fold_parts(parts: &[DonutPart], max: usize, p: Palette) -> Vec<(String, f64, Hsla)> {
     let mut sorted: Vec<&DonutPart> = parts.iter().filter(|x| x.value > 0.0).collect();
-    sorted.sort_by(|a, b| {
-        b.value
-            .partial_cmp(&a.value)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.label.cmp(&b.label))
-    });
+    sorted.sort_by(|a, b| b.value.partial_cmp(&a.value).unwrap_or(std::cmp::Ordering::Equal));
     if sorted.len() <= max {
         return sorted
             .into_iter()
@@ -844,6 +877,22 @@ pub fn donut_chart_pro(
     custom_legend_rows: Vec<AnyElement>,
     p: Palette,
 ) -> Div {
+    donut_chart_fmt(parts, total_label, Some(total_formatted.into()), size_px, layout, active_slice, custom_legend_rows, &|v| format!("${v:.0}"), p)
+}
+
+/// `DonutChart` con su `format`: el centro (total o la parte activa) y la leyenda usan `fmt`.
+#[allow(clippy::too_many_arguments)]
+pub fn donut_chart_fmt(
+    parts: &[DonutPart],
+    total_label: impl Into<SharedString>,
+    total_formatted: Option<SharedString>,
+    size_px: f32,
+    layout: DonutLayout,
+    active_slice: Option<usize>,
+    custom_legend_rows: Vec<AnyElement>,
+    fmt: &dyn Fn(f64) -> String,
+    p: Palette,
+) -> Div {
     let folded = fold_parts(parts, 5, p);
     let total: f64 = folded.iter().map(|x| x.1).sum();
     let arcs_paint = folded.clone();
@@ -856,8 +905,9 @@ pub fn donut_chart_pro(
         } else {
             lbl.clone()
         };
-        (short_lbl, format!("${val:.0}"), format!("{pct}%"))
+        (short_lbl, fmt(*val), format!("{pct} %"))
     });
+    let total_formatted: SharedString = total_formatted.unwrap_or_else(|| fmt(total).into());
     let inner_hole = (size_px * 0.56).max(56.0);
 
     let ring = canvas(
@@ -914,7 +964,7 @@ pub fn donut_chart_pro(
 
     let (center_lbl, center_val, center_sub) = match active_info {
         Some((l, v, pct)) => (SharedString::from(l), SharedString::from(v), Some(pct)),
-        None => (total_label.into(), total_formatted.into(), None),
+        None => (total_label.into(), total_formatted, None),
     };
 
     let ring_box = div()
@@ -975,7 +1025,7 @@ pub fn donut_chart_pro(
                     .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
                     .child(div().flex_none().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(col))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(label))
-                    .child(div().flex_none().text_color(p.fg).child(format!("${:.0}", val)))
+                    .child(div().flex_none().text_color(p.fg).child(fmt(val)))
                     .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %")))
             }))
     };
@@ -1076,6 +1126,19 @@ mod tests {
     use crate::tokens::AppTheme;
 
     #[test]
+    fn compact_and_money_match_intl_es_ve() {
+        assert_eq!(format_compact(0.0), "0");
+        assert_eq!(format_compact(950.0), "950");
+        assert_eq!(format_compact(1000.0), "1 mil");
+        assert_eq!(format_compact(1500.0), "1,5 mil");
+        assert_eq!(format_compact(12_340.0), "12,3 mil");
+        assert_eq!(format_compact(2_500_000.0), "2,5 M");
+        assert_eq!(format_compact(-2000.0), "-2 mil");
+        assert_eq!(money_usd_es(1450.0), "$1.450,00");
+        assert_eq!(money_usd_es(-20.0), "\u{2212}$20,00");
+    }
+
+    #[test]
     fn nice_scale_always_includes_zero_and_covers_extrema() {
         let s = nice_scale(&[1200.0, 4800.0, 6350.0], 4);
         assert!(s.lo <= 0.0);
@@ -1100,7 +1163,7 @@ mod tests {
     }
 
     #[test]
-    fn fold_parts_tie_breaks_deterministically_by_label() {
+    fn fold_parts_ties_keep_input_order_like_array_sort() {
         let p = AppTheme::Light.palette();
         let a = vec![
             DonutPart { label: "Referido".into(), value: 2.0, color: None },
@@ -1112,9 +1175,9 @@ mod tests {
         ];
         let fa = fold_parts(&a, 5, p);
         let fb = fold_parts(&b, 5, p);
-        assert_eq!(fa[0].0, "Instagram");
+        assert_eq!(fa[0].0, "Referido");
         assert_eq!(fb[0].0, "Instagram");
-        assert_eq!(fa[1].0, "Referido");
+        assert_eq!(fa[1].0, "Instagram");
         assert_eq!(fb[1].0, "Referido");
     }
 }

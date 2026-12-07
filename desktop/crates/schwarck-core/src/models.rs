@@ -22,7 +22,7 @@ pub fn gen_crm_id(prefix: &str) -> String {
 }
 
 pub fn today_iso() -> String {
-    Utc::now().format("%Y-%m-%d").to_string()
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 pub fn now_iso() -> String {
@@ -52,6 +52,9 @@ pub struct Customer {
     pub currency: String,
     #[serde(default)]
     pub notes: String,
+    /// `leadId` de la web: el lead del que salió (`leadToCustomer`).
+    #[serde(rename = "leadId", default)]
+    pub lead_id: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
 }
@@ -67,8 +70,9 @@ pub struct Lead {
     pub email: String,
     #[serde(default)]
     pub phone: String,
+    /// `LEAD_STAGES` de `domain.js`: new, contacted, qualified, proposal, negotiation, won, lost.
     #[serde(default)]
-    pub stage: String, // "new" | "contacted" | "proposal" | "won" | "lost"
+    pub stage: String,
     #[serde(default)]
     pub source: String,
     #[serde(default)]
@@ -87,10 +91,314 @@ pub struct Lead {
     pub next_at: Option<String>,
     #[serde(rename = "nextNote", default)]
     pub next_note: String,
-    #[serde(rename = "convertedCustomerId", default)]
+    /// `customerId` de la web (antes `convertedCustomerId` en escritorio: se sigue leyendo).
+    #[serde(rename = "customerId", alias = "convertedCustomerId", default)]
     pub converted_customer_id: Option<String>,
+    #[serde(default)]
+    pub website: String,
+    #[serde(rename = "brandId", default)]
+    pub brand_id: String,
+    #[serde(rename = "campaignId", default)]
+    pub campaign_id: String,
+    #[serde(rename = "postId", default)]
+    pub post_id: String,
+    #[serde(rename = "lostReason", default)]
+    pub lost_reason: String,
+    #[serde(rename = "lostFrom", default)]
+    pub lost_from: String,
+    #[serde(rename = "stageAt", default)]
+    pub stage_at: String,
+    #[serde(rename = "wonAt", default)]
+    pub won_at: String,
+    #[serde(rename = "lostAt", default)]
+    pub lost_at: String,
+    /// «Lo hablado»: lo más reciente primero, como `logActivity` (hasta 300).
+    #[serde(default)]
+    pub activities: Vec<LeadActivity>,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+}
+
+/// Una entrada de «Lo hablado» (`logActivity` de `domain.js`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LeadActivity {
+    #[serde(default)]
+    pub id: String,
+    /// message | call | email | meeting | note | stage
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub at: String,
+}
+
+/// `LEAD_STAGES` de `domain.js`: clave, nombre y probabilidad de cierre por defecto.
+pub const LEAD_STAGES: [(&str, &str, u8); 7] = [
+    ("new", "Nuevo", 10),
+    ("contacted", "Contactado", 20),
+    ("qualified", "Calificado", 40),
+    ("proposal", "Propuesta", 60),
+    ("negotiation", "Negociación", 80),
+    ("won", "Ganado", 100),
+    ("lost", "Perdido", 0),
+];
+/// `OPEN_STAGES` de `domain.js`.
+pub const OPEN_STAGES: [&str; 5] = ["new", "contacted", "qualified", "proposal", "negotiation"];
+/// `LOST_REASONS` de `domain.js`.
+pub const LOST_REASONS: [&str; 6] = ["Precio", "No respondió", "Eligió a otro", "No era el momento", "No encaja con lo que hacemos", "Otro"];
+/// `ACTIVITIES` de `domain.js`.
+pub const LEAD_ACTIVITIES: [(&str, &str); 5] = [("message", "Mensaje"), ("call", "Llamada"), ("email", "Correo"), ("meeting", "Reunión"), ("note", "Nota")];
+
+/// `SOURCES` de `domain.js`.
+pub const LEAD_SOURCES: &[(&str, &str)] = &[
+    ("instagram", "Instagram"),
+    ("facebook", "Facebook"),
+    ("tiktok", "TikTok"),
+    ("whatsapp", "WhatsApp"),
+    ("web", "Web"),
+    ("google", "Google"),
+    ("referral", "Recomendación"),
+    ("ads", "Anuncios"),
+    ("event", "Evento"),
+    ("email", "Correo"),
+    ("other", "Otro"),
+];
+
+/// Clave web de la fuente de un lead (`l.source || 'other'`): acepta la clave, su texto o los
+/// textos que guardaba la app antes («Referido», «Directo»).
+pub fn lead_source_key(src: &str) -> Option<&'static str> {
+    let s = src.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("directo") {
+        return Some("other");
+    }
+    if s.eq_ignore_ascii_case("referido") {
+        return Some("referral");
+    }
+    LEAD_SOURCES
+        .iter()
+        .find(|(k, l)| k.eq_ignore_ascii_case(s) || l.eq_ignore_ascii_case(s))
+        .map(|(k, _)| *k)
+}
+
+/// Texto de la fuente (`SOURCES[l.source || 'other']`); un texto propio desconocido se muestra tal cual.
+pub fn lead_source_label(src: &str) -> String {
+    match lead_source_key(src) {
+        Some(k) => LEAD_SOURCES.iter().find(|(key, _)| *key == k).map(|(_, l)| (*l).to_string()).unwrap_or_default(),
+        None => src.trim().to_string(),
+    }
+}
+
+/// `nf2` de `negocio-core.js` (`es-VE`, dos decimales y siempre con miles): «1.450,00».
+pub fn amount_text2(v: f64) -> String {
+    let v = if v.is_finite() { v.abs() } else { 0.0 };
+    let s = format!("{v:.2}");
+    let (int, frac) = s.split_once('.').unwrap_or((&s, "00"));
+    let mut grouped = String::new();
+    for (i, ch) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(ch);
+    }
+    format!("{grouped},{frac}")
+}
+
+/// `money(value, code)` de `negocio-core.js`: «$1.450,00», «€90,00», «Bs 36,50», «12,00 USDT» y
+/// el signo «−» delante si es negativo.
+pub fn money(value: f64, code: &str) -> String {
+    let code = if code.is_empty() { "USD" } else { code };
+    let n = amount_text2(value);
+    let text = match code {
+        "USD" => format!("${n}"),
+        "EUR" => format!("€{n}"),
+        "VES" => format!("Bs {n}"),
+        other => format!("{n} {other}"),
+    };
+    if value < -0.004 { format!("−{text}") } else { text }
+}
+
+/// Meses cortos de `Intl.DateTimeFormat('es', { month: 'short' })` sin el punto.
+const MONTHS_SHORT_ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+
+fn parse_iso_day(iso: &str) -> Option<chrono::NaiveDate> {
+    chrono::NaiveDate::parse_from_str(iso.get(..10).unwrap_or(iso), "%Y-%m-%d").ok()
+}
+
+/// `shortDate` de `negocio-core.js`: «7 dic».
+pub fn short_date_es(iso: &str) -> String {
+    use chrono::Datelike;
+    match parse_iso_day(iso) {
+        Some(d) => format!("{} {}", d.day(), MONTHS_SHORT_ES[d.month0() as usize]),
+        None => String::new(),
+    }
+}
+
+/// `dateText` de `negocio-core.js`: «7 dic 2026».
+pub fn date_text_es(iso: &str) -> String {
+    use chrono::Datelike;
+    match parse_iso_day(iso) {
+        Some(d) => format!("{} {} {}", d.day(), MONTHS_SHORT_ES[d.month0() as usize], d.year()),
+        None => String::new(),
+    }
+}
+
+/// `addDays` de `negocio-core.js`.
+pub fn add_days_iso(iso: &str, days: i64) -> String {
+    match parse_iso_day(iso) {
+        Some(d) => (d + chrono::Duration::days(days)).format("%Y-%m-%d").to_string(),
+        None => iso.to_string(),
+    }
+}
+
+/// `followText` de `domain.js`: Hoy, Mañana, «Hace N d» o la fecha corta.
+pub fn follow_text(iso: &str, today: &str) -> String {
+    if iso.is_empty() {
+        return String::new();
+    }
+    if iso == today {
+        return "Hoy".into();
+    }
+    if iso == add_days_iso(today, 1) {
+        return "Mañana".into();
+    }
+    if iso < today {
+        if let (Some(a), Some(b)) = (parse_iso_day(iso), parse_iso_day(today)) {
+            return format!("Hace {} d", (b - a).num_days());
+        }
+    }
+    short_date_es(iso)
+}
+
+/// Hora de una anotación de «Lo hablado» (`toLocaleString('es', { day: 'numeric', month: 'short',
+/// hour: '2-digit', minute: '2-digit' })`): «6 dic, 14:05» en la hora local.
+/// `editedText` de `Paginas.jsx:114`: «Editada el 6 dic 2026, 14:05» o «Sin guardar todavía».
+pub fn edited_text_es(updated_at: &str) -> String {
+    edited_text_tz(updated_at, &chrono::Local)
+}
+
+fn edited_text_tz<Tz: chrono::TimeZone>(updated_at: &str, tz: &Tz) -> String {
+    use chrono::{Datelike, Timelike};
+    if updated_at.trim().is_empty() {
+        return "Sin guardar todavía".into();
+    }
+    match chrono::DateTime::parse_from_rfc3339(updated_at) {
+        Ok(d) => {
+            let d = d.with_timezone(tz);
+            format!("Editada el {} {} {}, {:02}:{:02}", d.day(), MONTHS_SHORT_ES[d.month0() as usize], d.year(), d.hour(), d.minute())
+        }
+        Err(_) => format!("Editada el {}", date_text_es(updated_at)),
+    }
+}
+
+pub fn activity_when_es(at: &str) -> String {
+    activity_when_tz(at, &chrono::Local)
+}
+
+fn activity_when_tz<Tz: chrono::TimeZone>(at: &str, tz: &Tz) -> String {
+    use chrono::{Datelike, Timelike};
+    match chrono::DateTime::parse_from_rfc3339(at) {
+        Ok(d) => {
+            let d = d.with_timezone(tz);
+            format!("{} {}, {:02}:{:02}", d.day(), MONTHS_SHORT_ES[d.month0() as usize], d.hour(), d.minute())
+        }
+        Err(_) => short_date_es(at),
+    }
+}
+
+/// Nombre de la etapa (`stageOf`: lo desconocido cuenta como «Nuevo»).
+pub fn lead_stage_label(stage: &str) -> &'static str {
+    LEAD_STAGES.iter().find(|s| s.0 == stage).map(|s| s.1).unwrap_or("Nuevo")
+}
+
+/// Posición en `STAGE_ORDER` (lo desconocido, como «Nuevo»).
+pub fn lead_stage_index(stage: &str) -> usize {
+    LEAD_STAGES.iter().position(|s| s.0 == stage).unwrap_or(0)
+}
+
+pub fn is_open_stage(stage: &str) -> bool {
+    OPEN_STAGES.contains(&stage)
+}
+
+impl Lead {
+    /// `leadName`: nombre, si no la empresa, si no «Sin nombre».
+    pub fn display_name(&self) -> String {
+        let n = self.name.trim();
+        if !n.is_empty() {
+            return n.to_string();
+        }
+        let c = self.company.trim();
+        if !c.is_empty() {
+            return c.to_string();
+        }
+        "Sin nombre".into()
+    }
+
+    /// `probOf`: la probabilidad propia o la de su etapa.
+    pub fn prob(&self) -> u8 {
+        self.probability.unwrap_or_else(|| {
+            let st = if LEAD_STAGES.iter().any(|s| s.0 == self.stage) { self.stage.as_str() } else { "new" };
+            LEAD_STAGES.iter().find(|s| s.0 == st).map(|s| s.2).unwrap_or(10)
+        })
+    }
+
+    pub fn is_open(&self) -> bool {
+        is_open_stage(&self.stage)
+    }
+
+    /// `isDue`: abierto y con el siguiente paso para hoy o antes.
+    pub fn is_due(&self, today: &str) -> bool {
+        self.is_open() && self.next_at.as_deref().is_some_and(|d| !d.is_empty() && d <= today)
+    }
+
+    /// `logActivity`: lo nuevo arriba y, como mucho, 300 entradas.
+    pub fn log_activity(&mut self, kind: &str, text: impl Into<String>) {
+        self.activities.insert(0, LeadActivity { id: gen_crm_id("act"), kind: kind.into(), text: text.into(), at: now_iso() });
+        self.activities.truncate(300);
+    }
+
+    /// `setLeadStage` de `domain.js`: cambia la etapa, guarda fechas y motivo, y lo anota.
+    /// Devuelve `false` si ya estaba en esa etapa.
+    pub fn apply_stage(&mut self, stage: &str, reason: &str) -> bool {
+        if self.stage == stage {
+            return false;
+        }
+        let from = self.stage.clone();
+        self.stage = stage.to_string();
+        self.stage_at = now_iso();
+        self.probability = None;
+        match stage {
+            "won" => {
+                self.won_at = now_iso();
+                self.lost_at.clear();
+                self.next_at = None;
+            }
+            "lost" => {
+                self.lost_at = now_iso();
+                self.lost_from = if is_open_stage(&from) {
+                    from.clone()
+                } else if self.lost_from.is_empty() {
+                    "new".into()
+                } else {
+                    self.lost_from.clone()
+                };
+                self.lost_reason = reason.to_string();
+                self.won_at.clear();
+                self.next_at = None;
+            }
+            _ => {
+                self.won_at.clear();
+                self.lost_at.clear();
+            }
+        }
+        let from_label = LEAD_STAGES.iter().find(|s| s.0 == from).map(|s| s.1).unwrap_or("Sin etapa");
+        let mut text = format!("{from_label} → {}", lead_stage_label(stage));
+        if !reason.is_empty() {
+            text.push_str(&format!(" · {reason}"));
+        }
+        self.log_activity("stage", text);
+        true
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -110,6 +418,8 @@ pub struct Project {
     pub currency: String,
     #[serde(rename = "dueDate", default)]
     pub due_date: String,
+    #[serde(default)]
+    pub description: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
 }
@@ -173,28 +483,134 @@ pub struct Expense {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct DocLineItem {
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
-    pub qty: f64,
-    #[serde(default)]
-    pub price: f64,
+/// `Number(x) || 0` de la web: acepta números, textos con número y `null` (la línea o el pago no se
+/// pierde por un `"2"` o un `null`, que antes hacía descartar el documento entero al leerlo).
+fn de_num<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<f64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
+        Value::String(t) => t.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0),
+        Value::Bool(b) => f64::from(u8::from(b)),
+        _ => 0.0,
+    })
 }
 
+/// Un texto que puede llegar como `null`.
+fn de_str<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(t) => t,
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// Una lista que puede llegar como `null`.
+fn de_null_vec<'de, D, T>(d: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Una línea de la hoja (`{ id, name, description, qty, price }` de `newDoc`): `name` es el concepto y
+/// `description` el detalle de debajo. Lo que la web guarde aparte (unidad, catálogo…) se conserva.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocLineItem {
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub description: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub qty: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub price: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Un pago (`payments.jsx`): fuera de la moneda principal guarda la tasa del día (`rate` frente a
+/// `rateBase`, con su fuente) y, si se generó, el recibo enlazado.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocPaymentRecord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
     pub amount: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub method: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub note: String,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero")]
+    pub rate: f64,
+    #[serde(rename = "rateBase", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub rate_base: String,
+    #[serde(rename = "rateSource", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub rate_source: String,
+    #[serde(rename = "receiptId", default, deserialize_with = "de_str")]
+    pub receipt_id: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl DocLineItem {
+    /// El concepto de la línea: `name` y, en las hojas de antes (solo `description`), la descripción.
+    pub fn label(&self) -> &str {
+        if self.name.trim().is_empty() { self.description.as_str() } else { self.name.as_str() }
+    }
+}
+
+/// La copia de los datos del cliente que guarda cada documento (`snapshotCustomer`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocCustomer {
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub company: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub email: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub phone: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub address: String,
+    #[serde(rename = "taxId", default, deserialize_with = "de_str")]
+    pub tax_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub website: String,
+}
+
+impl DocCustomer {
+    /// `snapshotCustomer(c)`.
+    pub fn of(c: &Customer) -> Self {
+        Self {
+            name: c.name.clone(),
+            company: c.company.clone(),
+            email: c.email.clone(),
+            phone: c.phone.clone(),
+            address: c.address.clone(),
+            tax_id: c.tax_id.clone(),
+            website: c.website.clone(),
+        }
+    }
+}
+
+/// La equivalencia del documento en otra moneda (`equiv`: «1 USD = 36,50 Bs» del día de emisión).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocEquiv {
+    #[serde(default, deserialize_with = "de_str")]
+    pub currency: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub rate: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -202,25 +618,25 @@ pub struct DocRecord {
     pub id: String,
     #[serde(rename = "type", default)]
     pub doc_type: String, // "invoice" | "quote" | "proposal" | "receipt"
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub status: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub number: String,
-    #[serde(rename = "customerId", default)]
+    #[serde(rename = "customerId", default, deserialize_with = "de_str")]
     pub customer_id: String,
-    #[serde(rename = "projectId", default)]
+    #[serde(rename = "projectId", default, deserialize_with = "de_str")]
     pub project_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub currency: String,
-    #[serde(rename = "issueDate", default)]
+    #[serde(rename = "issueDate", default, deserialize_with = "de_str")]
     pub issue_date: String,
     #[serde(rename = "dueDate", default)]
     pub due_date: Option<String>,
     #[serde(rename = "validUntil", default)]
     pub valid_until: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub notes: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub items: Vec<DocLineItem>,
     #[serde(default)]
     pub discount: Option<DocDiscount>,
@@ -230,12 +646,44 @@ pub struct DocRecord {
     pub withholding: Option<DocWithholding>,
     #[serde(default)]
     pub shipping: Option<DocShipping>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub payments: Vec<DocPaymentRecord>,
     #[serde(rename = "shareToken", default)]
     pub share_token: Option<String>,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    /// `snapshotCustomer` del momento en que se hizo (lo que se ve en la hoja y en la lista).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub customer: Option<DocCustomer>,
+    /// Título de las propuestas (la cabecera de la ficha lo prefiere al número).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equiv: Option<DocEquiv>,
+    #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(rename = "sentAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub sent_at: String,
+    /// Número de la cotización de la que salió esta factura (`toInvoice`).
+    #[serde(rename = "fromQuote", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub from_quote: String,
+    #[serde(rename = "fromQuoteId", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub from_quote_id: String,
+    /// La factura en que se convirtió una cotización o propuesta; en un recibo, la factura que paga.
+    #[serde(rename = "invoiceId", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub invoice_id: String,
+    #[serde(rename = "invoiceNumber", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub invoice_number: String,
+    #[serde(rename = "paymentId", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub payment_id: String,
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub method: String,
+    #[serde(rename = "balanceAfter", default, skip_serializing_if = "Option::is_none")]
+    pub balance_after: Option<f64>,
+    /// Lo demás de la hoja web (`from`, `style`, `blocks`, `sections`, `payment`, `signature`…):
+    /// el escritorio no lo pinta todavía, pero lo devuelve intacto al guardar.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 impl DocRecord {
@@ -282,6 +730,290 @@ impl DocRecord {
             _ => "Documento",
         }
     }
+
+    /// `customerName(d)` de `domain.js:133`: la copia del documento y, si no, la ficha del cliente.
+    pub fn customer_name(&self, customers: &[Customer]) -> String {
+        let snap = self.customer.as_ref();
+        snap.map(|c| c.name.as_str())
+            .filter(|x| !x.is_empty())
+            .or_else(|| snap.map(|c| c.company.as_str()).filter(|x| !x.is_empty()))
+            .or_else(|| customers.iter().find(|c| !self.customer_id.is_empty() && c.id == self.customer_id).map(|c| c.name.as_str()).filter(|x| !x.is_empty()))
+            .unwrap_or("Sin cliente")
+            .to_string()
+    }
+
+    /// El cliente tiene un enlace para verlo (`d.share` de la web o el `shareToken` del escritorio).
+    pub fn has_share(&self) -> bool {
+        self.extra.get("share").is_some_and(|v| !v.is_null()) || self.share_token.as_deref().is_some_and(|t| !t.is_empty())
+    }
+
+    /// `SIGNABLE`: cotizaciones y propuestas, las que el cliente acepta o rechaza.
+    pub fn signable(&self) -> bool {
+        self.doc_type == "quote" || self.doc_type == "proposal"
+    }
+
+    /// `d.payment?.templateId`: la forma de cobro elegida en la hoja.
+    pub fn payment_template_id(&self) -> Option<&str> {
+        self.extra.get("payment").and_then(|p| p.get("templateId")).and_then(Value::as_str).filter(|x| !x.is_empty())
+    }
+}
+
+/// `DOC_PREFIX` del servidor (`worker/index.js:460`): la serie de cada tipo.
+pub fn doc_prefix(doc_type: &str) -> Option<&'static str> {
+    match doc_type {
+        "invoice" => Some("FAC"),
+        "quote" => Some("COT"),
+        "receipt" => Some("REC"),
+        "proposal" => Some("PRO"),
+        _ => None,
+    }
+}
+
+fn is_iso_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+/// Lo que pide «Registrar pago» (`PaymentForm`).
+#[derive(Debug, Clone, Default)]
+pub struct PaymentInput {
+    pub amount: f64,
+    pub date: String,
+    /// El nombre de la forma de pago tal como se guarda (`methodLabel` o el nombre de la plantilla).
+    pub method: String,
+    pub note: String,
+    /// Fuera de la moneda principal: la tasa del día, la moneda principal y su fuente.
+    pub rate: Option<(f64, String, String)>,
+    pub receipt: bool,
+}
+
+/// `receiptFor` de `payments.jsx:29`: el recibo de un pago, enlazado a su factura.
+pub fn receipt_for(doc: &DocRecord, pay: &DocPaymentRecord, balance_after: f64) -> DocRecord {
+    let mut extra = serde_json::Map::new();
+    for key in ["from", "style"] {
+        if let Some(v) = doc.extra.get(key) {
+            extra.insert(key.into(), v.clone());
+        }
+    }
+    extra.insert("sections".into(), Value::Array(Vec::new()));
+    extra.insert("signature".into(), Value::Bool(doc.extra.get("signature") != Some(&Value::Bool(false))));
+    let equiv = doc.equiv.clone().map(|mut e| {
+        if !e.extra.get("date").and_then(Value::as_str).is_some_and(|x| !x.is_empty()) {
+            e.extra.insert("date".into(), Value::String(doc.issue_date.clone()));
+        }
+        e
+    });
+    DocRecord {
+        id: gen_crm_id("doc"),
+        doc_type: "receipt".into(),
+        status: "issued".into(),
+        issue_date: pay.date.clone(),
+        currency: doc.currency.clone(),
+        equiv,
+        customer_id: doc.customer_id.clone(),
+        customer: doc.customer.clone(),
+        items: vec![DocLineItem {
+            id: gen_crm_id("itm"),
+            name: format!("Pago de la factura {}", doc.number).trim().to_string(),
+            description: pay.note.clone(),
+            qty: 1.0,
+            price: pay.amount,
+            ..Default::default()
+        }],
+        invoice_id: doc.id.clone(),
+        invoice_number: doc.number.clone(),
+        payment_id: pay.id.clone(),
+        method: pay.method.clone(),
+        balance_after: Some(balance_after),
+        notes: "Gracias por tu pago.".into(),
+        extra,
+        ..Default::default()
+    }
+}
+
+/// `issued` de `series.js:24`: emitido (ni borrador ni anulado) y ya numerado.
+pub fn doc_issued(d: &DocRecord) -> bool {
+    d.status != "draft" && d.status != "void" && !d.number.is_empty()
+}
+
+/// Moneda principal de las cuentas (`state.settings.currency` de la web; el escritorio cuenta en USD).
+pub const BASE_CURRENCY: &str = "USD";
+
+/// `counts` de `negocio-core.js:447`: cuenta para lo facturado (ni recibos, ni borradores, ni anuladas).
+pub fn doc_counts(d: &DocRecord) -> bool {
+    d.doc_type != "receipt" && d.status != "draft" && d.status != "void"
+}
+
+fn doc_currency(d: &DocRecord) -> &str {
+    if d.currency.is_empty() { BASE_CURRENCY } else { d.currency.as_str() }
+}
+
+/// `inBase` de `negocio-core.js:424`: el importe en la moneda principal (con la equivalencia `equiv`
+/// del documento si está en otra), o `None` si no se puede pasar.
+pub fn in_base(d: &DocRecord, amount: f64) -> Option<f64> {
+    let code = doc_currency(d);
+    if code == BASE_CURRENCY {
+        return Some(amount);
+    }
+    match &d.equiv {
+        Some(e) if e.currency == BASE_CURRENCY => convert(amount, code, BASE_CURRENCY, e.rate),
+        _ => None,
+    }
+}
+
+/// `paymentBase` (`paymentIn` de `negocio-core.js:436`): cada pago a la tasa del día en que entró; los
+/// de antes, sin tasa propia, con la equivalencia de la factura.
+pub fn payment_base(d: &DocRecord, p: &DocPaymentRecord) -> Option<f64> {
+    let code = doc_currency(d);
+    if code == BASE_CURRENCY {
+        return Some(p.amount);
+    }
+    if p.rate > 0.0 && p.rate_base == BASE_CURRENCY {
+        return convert(p.amount, code, BASE_CURRENCY, p.rate);
+    }
+    match &d.equiv {
+        Some(e) if e.currency == BASE_CURRENCY => convert(p.amount, code, BASE_CURRENCY, e.rate),
+        _ => None,
+    }
+}
+
+/// `sumBase` de `domain.js:50`: la suma en la moneda principal y cuántos no se pudieron pasar.
+pub fn sum_base<'a>(pairs: impl IntoIterator<Item = (&'a DocRecord, f64)>) -> (f64, usize) {
+    let (mut sum, mut skipped) = (0.0, 0usize);
+    for (d, x) in pairs {
+        match in_base(d, x) {
+            Some(v) => sum += v,
+            None => skipped += 1,
+        }
+    }
+    (round2(sum), skipped)
+}
+
+/// `collected(r)` de `domain.js:65`: lo cobrado de las facturas que cuentan, con fecha de pago en el
+/// tramo `[from, to]` (ISO), en la moneda principal.
+pub fn collected_between(docs: &[DocRecord], from: &str, to: &str) -> f64 {
+    let mut sum = 0.0;
+    for d in docs.iter().filter(|d| d.doc_type == "invoice" && doc_counts(d)) {
+        for p in &d.payments {
+            if p.date.as_str() >= from && p.date.as_str() <= to {
+                sum += payment_base(d, p).unwrap_or(0.0);
+            }
+        }
+    }
+    round2(sum)
+}
+
+/// `localeCompare(…, 'es', { numeric: true })` del `DataGrid`: sin distinguir mayúsculas ni acentos en
+/// la primera pasada, los números por su valor («F-9» antes que «F-10») y la ñ después de la n.
+pub fn locale_cmp_es(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn base(ch: char) -> char {
+        match ch {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'Á' | 'À' | 'Ä' | 'Â' | 'Ã' => 'a',
+            'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' | 'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' | 'Ú' | 'Ù' | 'Ü' | 'Û' => 'u',
+            'ç' | 'Ç' => 'c',
+            c => c.to_lowercase().next().unwrap_or(c),
+        }
+    }
+    // Clave primaria: trozos de texto (sin acentos ni mayúsculas, la ñ tras la n) y de cifras.
+    fn key(s: &str) -> Vec<(u8, String)> {
+        let mut out: Vec<(u8, String)> = Vec::new();
+        for ch in s.chars() {
+            let digit = ch.is_ascii_digit();
+            let piece = if digit {
+                ch.to_string()
+            } else if ch == 'ñ' || ch == 'Ñ' {
+                "n\u{10FFFF}".to_string()
+            } else {
+                base(ch).to_string()
+            };
+            match out.last_mut() {
+                Some((kind, text)) if (*kind == 1) == digit => text.push_str(&piece),
+                _ => out.push((u8::from(digit), piece)),
+            }
+        }
+        out
+    }
+    let (ka, kb) = (key(a), key(b));
+    for (x, y) in ka.iter().zip(kb.iter()) {
+        let ord = match (x.0, y.0) {
+            (1, 1) => {
+                let (tx, ty) = (x.1.trim_start_matches('0'), y.1.trim_start_matches('0'));
+                tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty))
+            }
+            // Las cifras van antes que las letras.
+            (1, _) => Ordering::Less,
+            (_, 1) => Ordering::Greater,
+            _ => x.1.cmp(&y.1),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    ka.len().cmp(&kb.len()).then_with(|| {
+        // Empate: los acentos y luego las minúsculas antes que las mayúsculas, como ICU.
+        let strip = |s: &str| s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect::<String>();
+        strip(a).cmp(&strip(b)).then_with(|| b.cmp(a))
+    })
+}
+
+/// Lo que devuelve `customerStats` de `src/ui/negocio/domain.js:113`, ya contado.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CustomerStats {
+    /// Todos sus documentos (`s.docs.length`).
+    pub docs: usize,
+    /// Sus facturas, borradores incluidos (`s.docs.filter(type === 'invoice').length`).
+    pub invoices: usize,
+    pub billed: f64,
+    pub collected: f64,
+    pub due: f64,
+    /// Facturas abiertas que ya vencieron (`s.overdue`).
+    pub overdue: usize,
+    pub projects: usize,
+    /// Proyectos en curso (`status === 'active'`).
+    pub active_projects: usize,
+}
+
+/// `customerStats(id)`: facturado, cobrado (cada pago a su tasa) y por cobrar en la moneda principal,
+/// con las facturas que cuentan (`counts`) y el estado del día `today`.
+pub fn customer_stats(id: &str, docs: &[DocRecord], projects: &[Project], today: &str) -> CustomerStats {
+    let mine: Vec<&DocRecord> = docs.iter().filter(|d| d.customer_id == id).collect();
+    let inv: Vec<(&DocRecord, DocTotals)> =
+        mine.iter().filter(|d| d.doc_type == "invoice" && doc_counts(d)).map(|d| (*d, d.totals())).collect();
+    let billed = round2(inv.iter().filter_map(|(d, t)| in_base(d, t.total)).sum());
+    let collected = round2(inv.iter().flat_map(|(d, _)| d.payments.iter().filter_map(|p| payment_base(d, p))).sum());
+    let open: Vec<&(&DocRecord, DocTotals)> = inv.iter().filter(|(_, t)| t.due > 0.004).collect();
+    let due = round2(open.iter().filter_map(|(d, t)| in_base(d, t.due)).sum());
+    let overdue = open.iter().filter(|(d, _)| doc_status(&d.to_doc_input(), today, None) == "overdue").count();
+    let mine_prj: Vec<&Project> = projects.iter().filter(|p| p.customer_id == id).collect();
+    CustomerStats {
+        docs: mine.len(),
+        invoices: mine.iter().filter(|d| d.doc_type == "invoice").count(),
+        billed,
+        collected,
+        due,
+        overdue,
+        projects: mine_prj.len(),
+        active_projects: mine_prj.iter().filter(|p| p.status == "active").count(),
+    }
+}
+
+/// `String(n)` de JavaScript para un importe: «1450», «1450.5», «0».
+pub fn js_number(n: f64) -> String {
+    if n == 0.0 { "0".into() } else { format!("{n}") }
+}
+
+/// `downloadCsv` de `src/ui/kit/csv.js`: celdas separadas por «;», filas con CRLF y la marca UTF-8
+/// delante, para que Excel en español separe bien las columnas y respete los acentos.
+pub fn csv_text(rows: &[Vec<String>]) -> String {
+    let cell = |v: &String| {
+        if v.contains(['"', ';', '\n', '\r']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.clone() }
+    };
+    let body: Vec<String> = rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(";")).collect();
+    format!("\u{feff}{}", body.join("\r\n"))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -306,6 +1038,11 @@ pub struct Page {
     pub id: String,
     #[serde(default)]
     pub title: String,
+    /// `customerId` / `projectId` de la web: la ficha a la que pertenece (`PagesPanel`).
+    #[serde(rename = "customerId", default)]
+    pub customer_id: String,
+    #[serde(rename = "projectId", default)]
+    pub project_id: String,
     #[serde(default)]
     pub icon: String,
     #[serde(default)]
@@ -377,16 +1114,23 @@ pub fn build_whatsapp_reminder(st: &CustomerStatement) -> (String, String) {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub description: String,
-    #[serde(default)]
+    /// `Number(it.price) || 0` en la web: acepta también un precio guardado como texto.
+    #[serde(default, deserialize_with = "de_num")]
     pub price: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub currency: String,
+    /// La foto del servicio (`ServiceForm`): una URL o `''`. Sale junto a la línea en los documentos.
+    #[serde(default, deserialize_with = "de_str")]
+    pub image: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+    /// Lo que la web guarde y aquí no se usa (`createdAt`, campos futuros) se conserva al guardar.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -515,37 +1259,86 @@ impl LocalDb {
         Ok(l)
     }
 
-    /// Conversión rápida F1: crea un `Customer` a partir de un `Lead` y marca el lead como `won`.
-    pub fn convert_lead_to_customer(&self, lead_id: &str) -> Result<Option<Customer>> {
-        let leads = self.list_leads()?;
-        let Some(mut lead) = leads.into_iter().find(|l| l.id == lead_id) else {
-            return Ok(None);
-        };
-        let customer = self.save_customer(Customer {
-            id: gen_crm_id("cus"),
-            name: lead.name.clone(),
-            company: lead.company.clone(),
-            email: lead.email.clone(),
-            phone: lead.phone.clone(),
-            currency: if lead.currency.is_empty() {
-                "USD".into()
-            } else {
-                lead.currency.clone()
-            },
-            notes: format!("Convertido desde lead ({})", lead.source),
-            ..Default::default()
-        })?;
-        lead.stage = "won".into();
-        lead.converted_customer_id = Some(customer.id.clone());
-        self.save_lead(lead)?;
-        Ok(Some(customer))
-    }
-
-    pub fn set_lead_stage(&self, lead_id: &str, stage: &str) -> Result<Option<Lead>> {
+    /// `leadToCustomer` de `domain.js`: lo pasa a cliente o lo enlaza con el que ya tiene ese
+    /// correo. No cambia la etapa. Devuelve `(cliente, ¿nuevo?)`.
+    pub fn lead_to_customer(&self, lead_id: &str) -> Result<Option<(Customer, bool)>> {
         let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
             return Ok(None);
         };
-        lead.stage = stage.to_string();
+        let customers = self.list_customers()?;
+        let mail = lead.email.trim().to_lowercase();
+        let existing = lead
+            .converted_customer_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .and_then(|id| customers.iter().find(|c| c.id == id))
+            .or_else(|| (!mail.is_empty()).then(|| customers.iter().find(|c| c.email.trim().to_lowercase() == mail)).flatten())
+            .cloned();
+        if let Some(c) = existing {
+            if lead.converted_customer_id.as_deref() != Some(c.id.as_str()) {
+                lead.converted_customer_id = Some(c.id.clone());
+                lead.log_activity("note", format!("Enlazado con el cliente {}", c.name));
+                self.save_lead(lead)?;
+            }
+            return Ok(Some((c, false)));
+        }
+        let created = if lead.created_on.is_empty() { today_iso() } else { lead.created_on.clone() };
+        let src = lead_source_key(&lead.source).map(lead_source_label).unwrap_or_else(|| "otra vía".into());
+        let mut notes = format!("Llegó como lead por {src} el {}.", date_text_es(&created));
+        if !lead.notes.trim().is_empty() {
+            notes.push_str("\n\n");
+            notes.push_str(&lead.notes);
+        }
+        let name = {
+            let n = lead.name.trim();
+            if !n.is_empty() {
+                n.to_string()
+            } else if !lead.company.trim().is_empty() {
+                lead.company.trim().to_string()
+            } else {
+                "Cliente".into()
+            }
+        };
+        let customer = self.save_customer(Customer {
+            id: gen_crm_id("cus"),
+            name,
+            company: lead.company.clone(),
+            email: lead.email.clone(),
+            phone: lead.phone.clone(),
+            website: lead.website.clone(),
+            currency: if lead.currency.is_empty() { "USD".into() } else { lead.currency.clone() },
+            notes,
+            lead_id: lead.id.clone(),
+            ..Default::default()
+        })?;
+        lead.converted_customer_id = Some(customer.id.clone());
+        lead.log_activity("note", format!("Ahora es cliente: {}", customer.name));
+        self.save_lead(lead)?;
+        Ok(Some((customer, true)))
+    }
+
+    /// `setLeadStage` sin motivo (para cualquier etapa salvo «Perdido»).
+    pub fn set_lead_stage(&self, lead_id: &str, stage: &str) -> Result<Option<Lead>> {
+        self.set_lead_stage_with_reason(lead_id, stage, "")
+    }
+
+    /// `setLeadStage(l, stage, reason)`: perder necesita el motivo.
+    pub fn set_lead_stage_with_reason(&self, lead_id: &str, stage: &str, reason: &str) -> Result<Option<Lead>> {
+        let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        if !lead.apply_stage(stage, reason) {
+            return Ok(Some(lead));
+        }
+        Ok(Some(self.save_lead(lead)?))
+    }
+
+    /// Cambia un lead y lo guarda (la ficha se guarda sola en cada cambio, como `save(patch)`).
+    pub fn update_lead(&self, lead_id: &str, f: impl FnOnce(&mut Lead)) -> Result<Option<Lead>> {
+        let Some(mut lead) = self.list_leads()?.into_iter().find(|l| l.id == lead_id) else {
+            return Ok(None);
+        };
+        f(&mut lead);
         Ok(Some(self.save_lead(lead)?))
     }
 
@@ -794,26 +1587,84 @@ impl LocalDb {
         if d.issue_date.is_empty() {
             d.issue_date = today_iso();
         }
-        d.updated_at = now_iso();
+        let list = self.list_docs()?;
+        let before = list.iter().find(|x| x.id == d.id);
+        self.number_doc(&mut d, &list, before)?;
+        let now = now_iso();
+        if let Some(b) = before.filter(|b| !b.created_at.is_empty()) {
+            d.created_at = b.created_at.clone();
+        } else if d.created_at.is_empty() {
+            d.created_at = now.clone();
+        }
+        d.updated_at = now;
         self.upsert_crm_local("crm_docs", &d.id, &serde_json::to_value(&d)?)?;
         Ok(d)
     }
 
-    /// Registra un cobro append-only (`crm_doc_payments`) y actualiza el documento en SQLite + outbox.
+    /// `numberDoc` de `worker/index.js:507`: cada tipo y año lleva su serie (FAC-2026-0001); el
+    /// documento conserva su número mientras no cambie de tipo y el último de cada serie queda
+    /// guardado, así que borrar la última factura no libera su número.
+    fn number_doc(&self, d: &mut DocRecord, list: &[DocRecord], before: Option<&DocRecord>) -> Result<()> {
+        let Some(prefix) = doc_prefix(&d.doc_type) else {
+            return Ok(());
+        };
+        if let Some(b) = before.filter(|b| !b.number.is_empty() && b.doc_type == d.doc_type) {
+            d.number = b.number.clone();
+            return Ok(());
+        }
+        // Un documento que llega ya numerado (del servidor o de otra copia) se respeta.
+        if before.is_none() && !d.number.is_empty() {
+            return Ok(());
+        }
+        let year = if is_iso_date(&d.issue_date) { d.issue_date[..4].to_string() } else { today_iso()[..4].to_string() };
+        let series = format!("{prefix}-{year}");
+        let key = format!("crm:seq:{series}");
+        let pre = format!("{series}-");
+        let mut top = self.get_meta(&key)?.and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        for other in list {
+            if let Some(rest) = other.number.strip_prefix(&pre) {
+                top = top.max(rest.parse::<u64>().unwrap_or(0));
+            }
+        }
+        d.number = format!("{pre}{:04}", top + 1);
+        self.set_meta(&key, &(top + 1).to_string())?;
+        Ok(())
+    }
+
+    /// Registra un cobro rápido (sin tasa ni recibo) con la forma de pago dada.
     pub fn record_doc_payment(&self, doc_id: &str, amount: f64, method: &str) -> Result<Option<DocRecord>> {
+        self.record_payment(doc_id, PaymentInput { amount, method: method.to_string(), ..Default::default() })
+    }
+
+    /// `onSubmit` de `PaymentForm` (`payments.jsx:81`): el pago con su tasa del día si la factura no
+    /// está en la moneda principal, su recibo enlazado si se pide (`receiptFor`) y la factura fuera de
+    /// borrador o anulada. Se anota también en `crm_doc_payments` para el historial de cobros.
+    pub fn record_payment(&self, doc_id: &str, input: PaymentInput) -> Result<Option<DocRecord>> {
+        let amount = round2(input.amount);
         if !(amount > 0.0 && amount.is_finite()) {
             return Ok(None);
         }
         let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
             return Ok(None);
         };
-        let pay = DocPaymentRecord {
+        let due = doc.totals().due;
+        let mut pay = DocPaymentRecord {
             id: gen_crm_id("pay"),
             amount,
-            date: today_iso(),
-            method: method.to_string(),
-            note: "Registrado desde Schwarck Desktop".into(),
+            date: if input.date.is_empty() { today_iso() } else { input.date.clone() },
+            method: input.method.clone(),
+            note: input.note.trim().to_string(),
+            ..Default::default()
         };
+        if let Some((rate, base, source)) = input.rate.clone() {
+            pay.rate = rate;
+            pay.rate_base = base;
+            pay.rate_source = source;
+        }
+        if input.receipt {
+            let receipt = self.save_doc(receipt_for(&doc, &pay, round2((due - amount).max(0.0))))?;
+            pay.receipt_id = receipt.id;
+        }
         self.upsert_crm_local(
             "crm_doc_payments",
             &pay.id,
@@ -827,7 +1678,7 @@ impl LocalDb {
             }),
         )?;
         doc.payments.push(pay);
-        if doc.status == "draft" {
+        if doc.status == "draft" || doc.status == "void" {
             doc.status = "sent".into();
         }
         let saved = self.save_doc(doc)?;
@@ -871,23 +1722,90 @@ impl LocalDb {
         doc.issue_date = today_iso();
         doc.payments.clear();
         doc.share_token = None;
+        doc.created_at = String::new();
+        doc.sent_at = String::new();
+        doc.invoice_id = String::new();
+        doc.extra.insert("share".into(), Value::Null);
+        for item in &mut doc.items {
+            item.id = gen_crm_id("itm");
+        }
         let saved = self.save_doc(doc)?;
         Ok(Some(saved))
     }
 
-    /// Convierte una propuesta o cotización en una factura borrador lista para emitir.
+    /// `toInvoice` de `payments.jsx:136`: la cotización o propuesta queda aceptada y enlazada a una
+    /// factura borrador con las mismas líneas (vence a los 15 días); con `project`, también el proyecto
+    /// con su presupuesto. Devuelve la factura nueva.
     pub fn convert_doc_to_invoice(&self, doc_id: &str) -> Result<Option<DocRecord>> {
+        self.doc_to_invoice(doc_id, false)
+    }
+
+    pub fn doc_to_invoice(&self, doc_id: &str, project: bool) -> Result<Option<DocRecord>> {
         let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
             return Ok(None);
         };
-        doc.id = String::new();
-        doc.doc_type = "invoice".into();
-        doc.number = String::new();
-        doc.status = "draft".into();
-        doc.issue_date = today_iso();
-        doc.payments.clear();
-        doc.share_token = None;
-        let saved = self.save_doc(doc)?;
+        let today = today_iso();
+        let mut inv = doc.clone();
+        if let Some(e) = inv.equiv.as_mut()
+            && !e.extra.get("date").and_then(Value::as_str).is_some_and(|x| !x.is_empty())
+        {
+            e.extra.insert("date".into(), Value::String(doc.issue_date.clone()));
+        }
+        inv.id = gen_crm_id("doc");
+        inv.doc_type = "invoice".into();
+        inv.status = "draft".into();
+        inv.number = String::new();
+        inv.due_date = Some(add_days_iso(&today, 15));
+        inv.issue_date = today;
+        inv.valid_until = Some(String::new());
+        inv.payments.clear();
+        inv.from_quote_id = doc.id.clone();
+        inv.from_quote = doc.number.clone();
+        inv.extra.insert("share".into(), Value::Null);
+        inv.share_token = None;
+        inv.created_at = String::new();
+        inv.updated_at = String::new();
+        inv.extra.remove("blocks");
+        inv.title = String::new();
+        inv.invoice_id = String::new();
+        inv.sent_at = String::new();
+        if let Some(Value::Object(style)) = inv.extra.get_mut("style") {
+            style.insert("cover".into(), Value::String("none".into()));
+        }
+        for item in &mut inv.items {
+            item.id = gen_crm_id("itm");
+        }
+        if project {
+            let customer = self.list_customers()?.into_iter().find(|c| !doc.customer_id.is_empty() && c.id == doc.customer_id);
+            let who = doc
+                .customer
+                .as_ref()
+                .and_then(|c| [c.company.as_str(), c.name.as_str()].into_iter().find(|x| !x.is_empty()).map(str::to_string))
+                .unwrap_or_else(|| "Cliente".into());
+            let intro = doc
+                .extra
+                .get("blocks")
+                .and_then(Value::as_array)
+                .and_then(|b| b.iter().find(|x| x.get("kind").and_then(Value::as_str) == Some("intro")))
+                .and_then(|x| x.get("body"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let p = self.save_project(Project {
+                name: if doc.title.is_empty() { format!("{who} · {}", doc.number) } else { doc.title.clone() },
+                customer_id: customer.map(|c| c.id).unwrap_or_default(),
+                budget: doc.totals().total,
+                currency: doc.currency.clone(),
+                description: intro,
+                ..Default::default()
+            })?;
+            inv.project_id = p.id.clone();
+            doc.project_id = p.id;
+        }
+        doc.status = "accepted".into();
+        doc.invoice_id = inv.id.clone();
+        self.save_doc(doc)?;
+        let saved = self.save_doc(inv)?;
         Ok(Some(saved))
     }
 
@@ -919,6 +1837,9 @@ impl LocalDb {
             return Ok(None);
         };
         doc.customer_id = customer_id.into();
+        // `snapshotCustomer`: la hoja guarda la copia de sus datos del momento.
+        let c = self.list_customers()?.into_iter().find(|c| c.id == customer_id);
+        doc.customer = Some(c.as_ref().map(DocCustomer::of).unwrap_or_default());
         let saved = self.save_doc(doc)?;
         Ok(Some(saved))
     }
@@ -1029,11 +1950,10 @@ impl LocalDb {
             52.40
         };
         self.set_meta("f4:bcv_rate:v1", &format!("{safe:.2}"))?;
-        let _ = self.upsert_crm_local(
-            "crm_settings",
-            "default",
-            &json!({ "id": "default", "bcv_rate": safe, "updatedAt": now_iso() }),
-        );
+        // Fusiona: reemplazar la fila entera borraría los demás ajustes del negocio al sincronizar.
+        let mut patch = serde_json::Map::new();
+        patch.insert("bcv_rate".into(), json!(safe));
+        let _ = self.merge_crm_settings(patch);
         Ok(safe)
     }
 
@@ -1148,15 +2068,16 @@ impl LocalDb {
                 invoiced_total += t.total;
                 collected_total += t.paid;
                 receivable_total += t.due;
-                if doc.issue_date.len() >= 7 {
-                    if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &doc.issue_date[..7]) {
-                        m.billed = round2(m.billed + t.total);
-                    }
+                if doc.issue_date.len() >= 7
+                    && doc_issued(doc)
+                    && let Some(m) = monthly_12m.iter_mut().find(|m| m.key == doc.issue_date[..7])
+                {
+                    m.billed = round2(m.billed + in_base(doc, t.total).unwrap_or(0.0));
                 }
                 for pay in &doc.payments {
                     let ym = if pay.date.len() >= 7 { &pay.date[..7] } else { "" };
                     if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == ym) {
-                        m.collected = round2(m.collected + pay.amount);
+                        m.collected = round2(m.collected + payment_base(doc, pay).unwrap_or(0.0));
                     }
                 }
                 if doc_status(&input, &today, None) == "overdue" {
@@ -1271,6 +2192,7 @@ impl LocalDb {
             next_note: "Enviar propuesta revisada".into(),
             converted_customer_id: None,
             updated_at: now.clone(),
+            ..Default::default()
         };
         let l2 = Lead {
             id: "m_demo_led_2".into(),
@@ -1290,6 +2212,7 @@ impl LocalDb {
             next_note: String::new(),
             converted_customer_id: None,
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_leads", &l1.id, &serde_json::to_value(&l1)?, &now, None)?;
         self.apply_remote_crm_row("crm_leads", &l2.id, &serde_json::to_value(&l2)?, &now, None)?;
@@ -1304,6 +2227,7 @@ impl LocalDb {
             currency: "USD".into(),
             due_date: today.clone(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         let p2 = Project {
             id: "m_demo_prj_2".into(),
@@ -1315,6 +2239,7 @@ impl LocalDb {
             currency: "USD".into(),
             due_date: today.clone(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_projects", &p1.id, &serde_json::to_value(&p1)?, &now, None)?;
         self.apply_remote_crm_row("crm_projects", &p2.id, &serde_json::to_value(&p2)?, &now, None)?;
@@ -1417,6 +2342,7 @@ impl LocalDb {
             summary: "Checklist estándar de arranque: briefing, contrato, anticipo 50 % y alta en Portal.".into(),
             blocks: vec![],
             updated_at: now,
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_pages", &pg.id, &serde_json::to_value(&pg)?, &pg.updated_at, None)?;
 
@@ -1427,9 +2353,9 @@ impl LocalDb {
 fn last_12_month_buckets() -> Vec<MonthlyPoint> {
     use chrono::Datelike;
     const ES_MONTHS: [&str; 12] = [
-        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic",
     ];
-    let now = Utc::now();
+    let now = chrono::Local::now();
     let cur_year = now.year();
     let cur_month = now.month() as i32; // 1..=12
     let mut out = Vec::with_capacity(12);
@@ -1462,6 +2388,192 @@ fn parse_rows<T: for<'de> Deserialize<'de>>(rows: Vec<Value>) -> Result<Vec<T>> 
 mod tests {
     use super::*;
 
+    fn inv(id: &str, cust: &str, status: &str, cur: &str, price: f64, paid: &[f64], due: Option<&str>) -> DocRecord {
+        DocRecord {
+            id: id.into(),
+            doc_type: "invoice".into(),
+            status: status.into(),
+            customer_id: cust.into(),
+            currency: cur.into(),
+            issue_date: "2026-11-01".into(),
+            due_date: due.map(Into::into),
+            items: vec![DocLineItem { name: "Servicio".into(), qty: 1.0, price, ..Default::default() }],
+            payments: paid.iter().enumerate().map(|(i, a)| DocPaymentRecord { id: format!("p{i}"), amount: *a, ..Default::default() }).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn customer_stats_matches_domain_js() {
+        let docs = vec![
+            inv("a", "c1", "pending", "USD", 1000.0, &[400.0], Some("2026-11-15")),
+            inv("b", "c1", "pending", "", 500.0, &[], Some("2026-12-31")),
+            // Borrador: suma a «N facturas» pero no a lo facturado.
+            inv("c", "c1", "draft", "USD", 900.0, &[], None),
+            // En bolívares sin equivalencia: no se puede pasar a la moneda principal.
+            inv("d", "c1", "pending", "VES", 3650.0, &[100.0], Some("2026-11-02")),
+            inv("e", "c2", "pending", "USD", 77.0, &[], None),
+            DocRecord { id: "q".into(), doc_type: "quote".into(), status: "sent".into(), customer_id: "c1".into(), ..Default::default() },
+        ];
+        let projects = vec![
+            Project { id: "p1".into(), customer_id: "c1".into(), status: "done".into(), ..Default::default() },
+            Project { id: "p2".into(), customer_id: "c1".into(), status: "active".into(), ..Default::default() },
+            Project { id: "p3".into(), customer_id: "c2".into(), status: "active".into(), ..Default::default() },
+        ];
+        let s = customer_stats("c1", &docs, &projects, "2026-12-06");
+        assert_eq!(s.docs, 5);
+        assert_eq!(s.invoices, 4);
+        assert_eq!(s.billed, 1500.0);
+        assert_eq!(s.collected, 400.0);
+        assert_eq!(s.due, 1100.0);
+        // «a» y «d» vencieron; «d» no suma al saldo pero sí cuenta como vencida.
+        assert_eq!(s.overdue, 2);
+        assert_eq!((s.projects, s.active_projects), (2, 1));
+        assert_eq!(customer_stats("nadie", &docs, &projects, "2026-12-06"), CustomerStats::default());
+    }
+
+    #[test]
+    fn edited_text_matches_paginas_jsx() {
+        let caracas = chrono::FixedOffset::west_opt(4 * 3600).unwrap();
+        assert_eq!(edited_text_tz("2026-12-06T18:05:00Z", &caracas), "Editada el 6 dic 2026, 14:05");
+        assert_eq!(edited_text_tz("2026-01-01T02:00:00Z", &caracas), "Editada el 31 dic 2025, 22:00");
+        assert_eq!(edited_text_tz("", &caracas), "Sin guardar todavía");
+    }
+
+    #[test]
+    fn docs_keep_unknown_web_fields_and_read_loose_numbers() {
+        let raw = json!({
+            "id": "d1", "type": "invoice", "status": "sent", "number": "F-0001", "currency": "VES",
+            "issueDate": "2026-12-01",
+            "customer": { "name": "Ana", "company": null, "taxId": "J-1" },
+            "equiv": { "currency": "USD", "rate": 40, "source": "BCV" },
+            "items": [{ "id": "i1", "name": "Diseño", "description": "", "qty": "2", "price": 100, "unit": "h" }],
+            "payments": [{ "id": "p1", "amount": 80, "date": "2026-12-02", "rate": 40, "rateBase": "USD", "rateSource": "BCV", "receiptId": "" }],
+            "style": { "accent": "#00a" }, "blocks": [{ "kind": "intro" }], "fromQuote": "C-0003"
+        });
+        let d: DocRecord = serde_json::from_value(raw).expect("se lee");
+        assert_eq!(d.items[0].qty, 2.0);
+        assert_eq!(d.customer.as_ref().map(|c| c.company.as_str()), Some(""));
+        assert_eq!(d.from_quote, "C-0003");
+        let back = serde_json::to_value(&d).unwrap();
+        assert_eq!(back["style"]["accent"], "#00a");
+        assert_eq!(back["items"][0]["unit"], "h");
+        assert_eq!(back["equiv"]["source"], "BCV");
+        assert_eq!(back["payments"][0]["rateSource"], "BCV");
+        assert!(back.get("title").is_none());
+        // 200 Bs a 40 Bs por dólar: 5 $; el pago de 80 Bs a su tasa, 2 $.
+        assert_eq!(in_base(&d, 200.0), Some(5.0));
+        assert_eq!(payment_base(&d, &d.payments[0]), Some(2.0));
+        assert_eq!(d.customer_name(&[]), "Ana");
+        let bare = DocRecord { customer_id: "c9".into(), ..Default::default() };
+        let c9 = Customer { id: "c9".into(), name: "Marco".into(), ..Default::default() };
+        assert_eq!(bare.customer_name(std::slice::from_ref(&c9)), "Marco");
+        assert_eq!(DocRecord::default().customer_name(&[c9]), "Sin cliente");
+    }
+
+    #[test]
+    fn docs_are_numbered_per_series_and_keep_their_number() {
+        let db = LocalDb::open_in_memory().unwrap();
+        let a = db.save_doc(DocRecord { doc_type: "invoice".into(), issue_date: "2026-12-01".into(), ..Default::default() }).unwrap();
+        let b = db.save_doc(DocRecord { doc_type: "invoice".into(), issue_date: "2026-12-02".into(), ..Default::default() }).unwrap();
+        let q = db.save_doc(DocRecord { doc_type: "quote".into(), issue_date: "2026-12-02".into(), ..Default::default() }).unwrap();
+        assert_eq!((a.number.as_str(), b.number.as_str(), q.number.as_str()), ("FAC-2026-0001", "FAC-2026-0002", "COT-2026-0001"));
+        let again = db.save_doc(DocRecord { notes: "otra".into(), ..b.clone() }).unwrap();
+        assert_eq!(again.number, "FAC-2026-0002");
+        assert_eq!(again.created_at, b.created_at);
+        // Borrar la última no libera su número.
+        db.delete_crm_local("crm_docs", &b.id).unwrap();
+        let c = db.save_doc(DocRecord { doc_type: "invoice".into(), issue_date: "2026-12-03".into(), ..Default::default() }).unwrap();
+        assert_eq!(c.number, "FAC-2026-0003");
+    }
+
+    #[test]
+    fn payment_with_rate_makes_receipt_and_leaves_draft() {
+        let db = LocalDb::open_in_memory().unwrap();
+        let inv = db
+            .save_doc(DocRecord {
+                doc_type: "invoice".into(),
+                currency: "VES".into(),
+                issue_date: "2026-12-01".into(),
+                items: vec![DocLineItem { name: "Diseño".into(), qty: 1.0, price: 4000.0, ..Default::default() }],
+                ..Default::default()
+            })
+            .unwrap();
+        let input = PaymentInput {
+            amount: 1000.0,
+            date: "2026-12-04".into(),
+            method: "Pago Móvil".into(),
+            note: " ref 123 ".into(),
+            rate: Some((40.0, "USD".into(), "BCV".into())),
+            receipt: true,
+        };
+        let paid = db.record_payment(&inv.id, input).unwrap().unwrap();
+        assert_eq!(paid.status, "sent");
+        let pay = &paid.payments[0];
+        assert_eq!((pay.rate, pay.rate_base.as_str(), pay.note.as_str()), (40.0, "USD", "ref 123"));
+        assert_eq!(payment_base(&paid, pay), Some(25.0));
+        let receipt = db.list_docs().unwrap().into_iter().find(|d| d.id == pay.receipt_id).unwrap();
+        assert_eq!(receipt.doc_type, "receipt");
+        assert_eq!(receipt.number, "REC-2026-0001");
+        assert_eq!(receipt.items[0].name, format!("Pago de la factura {}", inv.number));
+        assert_eq!(receipt.balance_after, Some(3000.0));
+        assert_eq!(receipt.invoice_id, inv.id);
+    }
+
+    #[test]
+    fn quote_to_invoice_links_both_and_can_make_project() {
+        let db = LocalDb::open_in_memory().unwrap();
+        let mut style = serde_json::Map::new();
+        style.insert("cover".into(), json!("sky"));
+        let mut extra = serde_json::Map::new();
+        extra.insert("style".into(), Value::Object(style));
+        extra.insert("blocks".into(), json!([{ "kind": "intro", "body": "Hola" }]));
+        let q = db
+            .save_doc(DocRecord {
+                doc_type: "proposal".into(),
+                status: "sent".into(),
+                title: "Tienda online".into(),
+                customer: Some(DocCustomer { name: "Ana".into(), ..Default::default() }),
+                items: vec![DocLineItem { id: "i1".into(), name: "Web".into(), qty: 1.0, price: 900.0, ..Default::default() }],
+                extra,
+                ..Default::default()
+            })
+            .unwrap();
+        let inv = db.doc_to_invoice(&q.id, true).unwrap().unwrap();
+        assert_eq!((inv.doc_type.as_str(), inv.status.as_str(), inv.from_quote.as_str()), ("invoice", "draft", q.number.as_str()));
+        assert!(inv.number.starts_with("FAC-"));
+        assert!(inv.title.is_empty() && inv.extra.get("blocks").is_none());
+        assert_eq!(inv.extra["style"]["cover"], "none");
+        assert_ne!(inv.items[0].id, "i1");
+        let src = db.list_docs().unwrap().into_iter().find(|d| d.id == q.id).unwrap();
+        assert_eq!((src.status.as_str(), src.invoice_id.as_str()), ("accepted", inv.id.as_str()));
+        let project = db.list_projects().unwrap().into_iter().find(|p| p.id == inv.project_id).unwrap();
+        assert_eq!((project.name.as_str(), project.budget, project.description.as_str()), ("Tienda online", 900.0, "Hola"));
+    }
+
+    #[test]
+    fn locale_compare_is_numeric_and_accent_blind() {
+        use std::cmp::Ordering::*;
+        assert_eq!(locale_cmp_es("F-9", "F-10"), Less);
+        assert_eq!(locale_cmp_es("ángel", "Beto"), Less);
+        assert_eq!(locale_cmp_es("nube", "ñame"), Less);
+        assert_eq!(locale_cmp_es("ñame", "oso"), Less);
+        assert_eq!(locale_cmp_es("", "a"), Less);
+        assert_eq!(locale_cmp_es("2026-12-01", "2026-11-30"), Greater);
+        assert_eq!(locale_cmp_es("maria", "María"), Less);
+    }
+
+    #[test]
+    fn csv_text_matches_download_csv() {
+        let rows = vec![
+            vec!["Nombre".to_string(), "Empresa".to_string(), "Facturado".to_string()],
+            vec!["Ana; Pérez".to_string(), "Dice \"hola\"".to_string(), js_number(1450.5)],
+            vec!["Luis".to_string(), String::new(), js_number(0.0)],
+        ];
+        assert_eq!(csv_text(&rows), "\u{feff}Nombre;Empresa;Facturado\r\n\"Ana; Pérez\";\"Dice \"\"hola\"\"\";1450.5\r\nLuis;;0");
+        assert_eq!(js_number(1450.0), "1450");
+    }
+
     #[test]
     fn lead_conversion_and_bill_work_end_to_end() {
         let db = LocalDb::open_in_memory().expect("db");
@@ -1475,11 +2587,23 @@ mod tests {
         assert!(snap.receivable_total > 500.0);
 
         // Conversión F1 Lead -> Cliente
-        let converted = db
-            .convert_lead_to_customer("m_demo_led_1")
+        let (converted, created) = db
+            .lead_to_customer("m_demo_led_1")
             .expect("convert")
             .expect("customer");
+        assert!(created);
         assert_eq!(converted.name, "Andrea Silva");
+        assert_eq!(converted.lead_id, "m_demo_led_1");
+        assert!(converted.notes.starts_with("Llegó como lead por Instagram el "));
+        assert_eq!(db.list_customers().expect("customers").len(), 3);
+        let linked = db.list_leads().expect("leads").into_iter().find(|l| l.id == "m_demo_led_1").expect("lead");
+        // `leadToCustomer` no cambia la etapa; solo enlaza y lo anota.
+        assert_eq!(linked.stage, "proposal");
+        assert_eq!(linked.converted_customer_id.as_deref(), Some(converted.id.as_str()));
+        assert_eq!(linked.activities[0].text, "Ahora es cliente: Andrea Silva");
+        let (again, created_again) = db.lead_to_customer("m_demo_led_1").expect("again").expect("customer");
+        assert!(!created_again);
+        assert_eq!(again.id, converted.id);
         assert_eq!(db.list_customers().expect("customers").len(), 3);
 
         // billWork -> genera factura borrador en crm_docs y marca las horas como facturadas
@@ -1496,7 +2620,8 @@ mod tests {
         // Fase P2: duplicar documento, eliminar línea y guardar layout personalizable de Inicio
         let dup = db.duplicate_doc(&doc_id).expect("dup").expect("doc");
         assert_eq!(dup.status, "draft");
-        assert!(dup.number.is_empty());
+        // Como en el servidor, la copia estrena el siguiente número de su serie.
+        assert!(dup.number.starts_with("FAC-") && dup.number != db.list_docs().expect("docs").iter().find(|d| d.id == doc_id).expect("orig").number);
         let mut custom = default_home_layout();
         assert_eq!(custom.len(), 8);
         custom.push(HomeWidgetSlot { id: "pipeline".into(), size: "m".into() });
@@ -1506,5 +2631,86 @@ mod tests {
         assert_eq!(db.load_home_shortcuts(), vec!["factura".to_string(), "go:cobros".to_string()]);
         db.save_home_notes("Llamar a cliente mañana").expect("save notes");
         assert_eq!(db.load_home_notes(), "Llamar a cliente mañana");
+    }
+
+    #[test]
+    fn set_lead_stage_follows_web_rules() {
+        let db = LocalDb::open_in_memory().expect("db");
+        let lead = db
+            .save_lead(Lead { name: "Laura Díaz".into(), stage: "qualified".into(), next_at: Some("2026-12-06".into()), probability: Some(55), ..Default::default() })
+            .expect("lead");
+        assert_eq!(lead.prob(), 55);
+        let lost = db.set_lead_stage_with_reason(&lead.id, "lost", "Precio").expect("lost").expect("lead");
+        assert_eq!(lost.lost_from, "qualified");
+        assert_eq!(lost.lost_reason, "Precio");
+        assert!(lost.next_at.is_none());
+        assert!(lost.probability.is_none());
+        assert!(!lost.lost_at.is_empty());
+        assert_eq!(lost.activities[0].kind, "stage");
+        assert_eq!(lost.activities[0].text, "Calificado → Perdido · Precio");
+        // Repetir la misma etapa no anota nada.
+        let same = db.set_lead_stage(&lead.id, "lost").expect("same").expect("lead");
+        assert_eq!(same.activities.len(), 1);
+        let won = db.set_lead_stage(&lead.id, "won").expect("won").expect("lead");
+        assert!(won.lost_at.is_empty());
+        assert!(!won.won_at.is_empty());
+        assert_eq!(won.prob(), 100);
+        assert_eq!(won.activities[0].text, "Perdido → Ganado");
+        assert_eq!(lead_stage_label("negotiation"), "Negociación");
+        assert_eq!(lead_stage_label("raro"), "Nuevo");
+        assert_eq!(Lead { stage: "proposal".into(), ..Default::default() }.prob(), 60);
+    }
+
+    #[test]
+    fn follow_text_and_dates_match_web_formatters() {
+        let today = "2026-12-06";
+        assert_eq!(follow_text("", today), "");
+        assert_eq!(follow_text(today, today), "Hoy");
+        assert_eq!(follow_text("2026-12-07", today), "Mañana");
+        assert_eq!(follow_text("2026-12-03", today), "Hace 3 d");
+        assert_eq!(follow_text("2026-12-20", today), "20 dic");
+        assert_eq!(short_date_es("2026-09-02"), "2 sept");
+        assert_eq!(date_text_es("2026-12-06"), "6 dic 2026");
+        assert_eq!(add_days_iso("2026-12-30", 3), "2027-01-02");
+        let old: Lead = serde_json::from_str(r#"{"id":"l1","convertedCustomerId":"c9"}"#).expect("old json");
+        assert_eq!(old.converted_customer_id.as_deref(), Some("c9"));
+        let json = serde_json::to_value(&old).expect("json");
+        assert_eq!(json["customerId"], "c9");
+        assert_eq!(lead_source_label("Referido"), "Recomendación");
+        assert_eq!(lead_source_label("tiktok"), "TikTok");
+        assert_eq!(money(1450.0, "USD"), "$1.450,00");
+        assert_eq!(money(1234567.891, ""), "$1.234.567,89");
+        assert_eq!(money(36.5, "VES"), "Bs 36,50");
+        assert_eq!(money(12.0, "USDT"), "12,00 USDT");
+        assert_eq!(money(-90.0, "EUR"), "−€90,00");
+        let caracas = chrono::FixedOffset::west_opt(4 * 3600).expect("tz");
+        assert_eq!(activity_when_tz("2026-12-06T18:05:00.000Z", &caracas), "6 dic, 14:05");
+        assert_eq!(activity_when_tz("2026-09-01T03:30:00Z", &caracas), "31 ago, 23:30");
+        assert_eq!(activity_when_tz("2026-12-06", &caracas), "6 dic");
+    }
+
+    #[test]
+    fn catalog_item_keeps_the_photo_and_web_fields() {
+        // `ServiceForm` guarda `image`; un precio viejo puede venir como texto (`Number(it.price) || 0`).
+        let raw = serde_json::json!({
+            "id": "cat_1",
+            "name": "Diseño de interfaz",
+            "description": "Pantallas y prototipo",
+            "price": "250.5",
+            "currency": "USD",
+            "image": "/api/admin/files/abc",
+            "createdAt": "2026-11-01T10:00:00.000Z",
+        });
+        let mut it: CatalogItem = serde_json::from_value(raw).unwrap();
+        assert_eq!(it.price, 250.5);
+        assert_eq!(it.image, "/api/admin/files/abc");
+        it.name = "Diseño de app".into();
+        let back = serde_json::to_value(&it).unwrap();
+        assert_eq!(back["image"], "/api/admin/files/abc");
+        assert_eq!(back["createdAt"], "2026-11-01T10:00:00.000Z");
+        assert_eq!(back["name"], "Diseño de app");
+        // Sin foto: `image: ''`, como lo crea la web.
+        let bare: CatalogItem = serde_json::from_value(serde_json::json!({ "id": "cat_2", "name": "Hora" })).unwrap();
+        assert_eq!(serde_json::to_value(&bare).unwrap()["image"], "");
     }
 }

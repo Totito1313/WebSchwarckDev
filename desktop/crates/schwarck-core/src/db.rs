@@ -217,6 +217,47 @@ impl LocalDb {
         Ok(())
     }
 
+    /// Lee una fila CRM activa por id (`None` si no existe o está borrada).
+    pub fn get_crm_row(&self, tbl: &str, row_id: &str) -> Result<Option<Value>> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT json FROM crm_rows WHERE tbl = ?1 AND id = ?2 AND deleted_at IS NULL",
+                params![tbl, row_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// Fusiona claves en los ajustes del negocio (`crm_settings/default`) sin pisar el resto.
+    ///
+    /// `crm_sync_push` reemplaza `data` entero, igual que la web y el móvil guardan
+    /// `state.settings` completo: mandar solo la clave que cambió borraría en el servidor el
+    /// nombre, el RIF, el estilo y los términos del negocio. Acepta la fila suelta (forma de la
+    /// web y el móvil) o tal como la deja el pull (`{ id, data: {..}, server_updated_at }`), y
+    /// siempre escribe los ajustes sueltos con su `updatedAt` nuevo.
+    pub fn merge_crm_settings(&self, patch: serde_json::Map<String, Value>) -> Result<Value> {
+        let mut base = match self.get_crm_row("crm_settings", "default")? {
+            Some(Value::Object(mut row)) => match row.remove("data") {
+                Some(Value::Object(data)) => data,
+                Some(other) => {
+                    row.insert("data".into(), other);
+                    row
+                }
+                None => row,
+            },
+            _ => serde_json::Map::new(),
+        };
+        for (k, v) in patch {
+            base.insert(k, v);
+        }
+        base.insert("updatedAt".into(), Value::String(Utc::now().to_rfc3339()));
+        let merged = Value::Object(base);
+        self.upsert_crm_local("crm_settings", "default", &merged)?;
+        Ok(merged)
+    }
+
     /// Lista todas las filas activas (`deleted_at IS NULL`) de una tabla CRM.
     pub fn list_crm_rows(&self, tbl: &str) -> Result<Vec<Value>> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");
@@ -358,5 +399,46 @@ mod tests {
 
         db.ack_outbox(&id).expect("ack");
         assert_eq!(db.stats().expect("stats").pending_outbox, 0);
+    }
+
+    #[test]
+    fn settings_writers_merge_instead_of_wiping_the_business() {
+        let db = LocalDb::open_in_memory().expect("open_in_memory");
+        // Forma de la web y el móvil: los ajustes sueltos.
+        db.upsert_crm_local(
+            "crm_settings",
+            "default",
+            &json!({ "name": "Taller Rivas", "taxId": "J-1", "style": { "accent": "cyan" } }),
+        )
+        .unwrap();
+        db.save_bcv_rate(61.237).unwrap();
+        db.save_dnd_prefs(&crate::notifications::DndPrefs::default()).unwrap();
+        let row = db.get_crm_row("crm_settings", "default").unwrap().unwrap();
+        assert_eq!(row["name"], "Taller Rivas");
+        assert_eq!(row["taxId"], "J-1");
+        assert_eq!(row["style"]["accent"], "cyan");
+        assert_eq!(row["bcv_rate"], 61.24);
+        assert!(row.get("quiet_hours").is_some());
+        assert!(row["updatedAt"].as_str().is_some_and(|s| !s.is_empty()));
+
+        // Forma del pull (fila cruda del servidor): se desenvuelve `data` y se escribe suelta.
+        db.apply_remote_crm_row(
+            "crm_settings",
+            "default",
+            &json!({ "id": "default", "data": { "name": "Otro", "currency": "VES" }, "server_updated_at": "x" }),
+            "x",
+            None,
+        )
+        .unwrap();
+        db.save_bcv_rate(70.0).unwrap();
+        let row = db.get_crm_row("crm_settings", "default").unwrap().unwrap();
+        assert_eq!(row["name"], "Otro");
+        assert_eq!(row["currency"], "VES");
+        assert_eq!(row["bcv_rate"], 70.0);
+        assert!(row.get("data").is_none() && row.get("server_updated_at").is_none());
+        // Lo que se encola para el servidor es el objeto completo, no solo la tasa.
+        let out = db.list_outbox("crm").unwrap();
+        let item = out.iter().find(|o| o.tbl == "crm_settings").unwrap();
+        assert_eq!(item.payload["name"], "Otro");
     }
 }

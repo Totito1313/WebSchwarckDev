@@ -18,12 +18,30 @@ pub struct DocDiscount {
     pub kind: String,
     #[serde(default)]
     pub value: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocTax {
     #[serde(default)]
     pub rate: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl DocTax {
+    /// `taxOf(settings)` con la tasa dada: «IVA».
+    pub fn iva(rate: f64) -> Self {
+        let mut extra = serde_json::Map::new();
+        extra.insert("label".into(), serde_json::Value::String("IVA".into()));
+        Self { rate, extra }
+    }
+
+    /// El nombre del impuesto (`tax.label`), «IVA» si no lo tiene.
+    pub fn label(&self) -> &str {
+        self.extra.get("label").and_then(|v| v.as_str()).map(str::trim).filter(|x| !x.is_empty()).unwrap_or("IVA")
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,12 +50,16 @@ pub struct DocWithholding {
     pub on: String,
     #[serde(default)]
     pub rate: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocShipping {
     #[serde(default)]
     pub amount: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

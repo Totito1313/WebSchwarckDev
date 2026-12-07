@@ -227,38 +227,80 @@ pub fn floating_action_bar(
     clear_btn: AnyElement,
     p: Palette,
 ) -> impl IntoElement {
+    // `ActionBar.jsx`: `rounded-full bg-overlay p-1.5 gap-1` con la sombra de superposición (sin
+    // borde), la cifra en `h-8 min-w-8 rounded-full bg-default px-2 text-sm font-semibold`
+    // («seleccionados» solo para lectores de pantalla), un `Separator` vertical `mx-1 h-5`, las
+    // acciones con `gap-0.5` y la X `ghost` para soltar la selección.
     let bar = div()
+        .max_w_full()
         .rounded_full()
         .bg(p.overlay)
-        .border_1()
-        .border_color(p.border)
         .shadow(p.overlay_shadow())
         .p(px(6.0))
         .flex()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(4.0))
         .child(
             div()
-                .h(px(30.0))
-                .min_w(px(30.0))
-                .px(px(9.0))
+                .flex_none()
+                .h(px(32.0))
+                .min_w(px(32.0))
+                .px(px(8.0))
                 .rounded_full()
-                .bg(p.accent)
-                .text_color(p.accent_fg)
-                .text_size(px(11.0))
+                .bg(p.surface_tertiary)
+                .text_color(p.fg)
+                .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(format!("{count}")),
         )
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).px(px(2.0)).child(
-            if count == 1 { "seleccionado" } else { "seleccionados" },
-        ))
-        .child(separator_v(18.0, p))
-        .children(actions)
-        .child(separator_v(18.0, p))
+        .child(div().flex_none().mx(px(4.0)).child(separator_v(20.0, p)))
+        .child(div().min_w(px(0.0)).flex().items_center().gap(px(2.0)).children(actions))
         .child(clear_btn);
 
     animate_action_bar_enter(ElementId::Name(format!("act-bar-{seq}").into()), bar)
+}
+
+/// Una acción de la `ActionBar`: `Button size="sm" variant="ghost"` con su icono de 16 px; la
+/// peligrosa, en `text-danger`.
+pub fn action_bar_button(id: impl Into<ElementId>, ico: IconName, label: impl Into<SharedString>, danger: bool, p: Palette) -> Stateful<Div> {
+    let fg = if danger { p.danger } else { p.fg };
+    let hover = p.surface_tertiary;
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(32.0))
+        .px(px(12.0))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .text_color(fg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(hover).opacity(0.88))
+        .child(icon(ico, 16.0, fg))
+        .child(label.into())
+}
+
+/// La X de la `ActionBar` («Soltar la selección»): `isIconOnly size="sm" variant="ghost"`.
+pub fn action_bar_clear(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
+    let hover = p.surface_tertiary;
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(32.0))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(hover).opacity(0.88))
+        .child(icon(IconName::Xmark, 16.0, p.fg))
 }

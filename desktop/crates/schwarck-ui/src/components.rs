@@ -10,8 +10,9 @@ use crate::tokens::{FIGURE_FONT, Palette, Tone};
 use gpui::{
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
-    div, hsla, point, px, quad, size,
+    div, hsla, point, px, quad, relative, size,
 };
+use gpui::prelude::FluentBuilder;
 
 /// Cifra `.sw-figure` (`theme.css`): letra de display, peso 400, `line-height: 1`, al tamaño del
 /// `text-xl`/`2xl`/`3xl`/`4xl`/`5xl` de cada sitio (20/24/30/36/48 px).
@@ -630,8 +631,40 @@ pub fn progress_meter(
         .child(mini_proportion_bar(ratio, 7.0, color, p))
 }
 
-/// Fila horizontal de 3 columnas del `Embudo` (`[Etapa] | [Barra responsiva full-width] | [Conteo 0/1/2/10]`)
-/// con paridad exacta respecto a `src/ui/negocio/home/widgets.jsx:445-460`.
+/// `Meter size="sm"` de HeroUI v3 (`meter.css`): `grid gap-1`, etiqueta y salida `text-sm
+/// font-medium`, riel `h-1 rounded-xs bg-default` y relleno del color pedido.
+pub fn hero_meter_sm(label: impl Into<SharedString>, output: impl Into<SharedString>, ratio: f32, color: Hsla, p: Palette) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.fg)
+                .child(label.into())
+                .child(output.into()),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.0))
+                .rounded(px(2.0))
+                .bg(p.surface_tertiary)
+                .child(div().h_full().rounded(px(2.0)).bg(color).w(relative(ratio.clamp(0.0, 1.0)))),
+        )
+}
+
+/// Fila de `Embudo` en Inicio (`home/widgets.jsx:446-458`): `grid grid-cols-[6.5rem_1fr_2rem]
+/// items-center gap-2 rounded-xl px-1 py-0.5 text-sm hover:bg-surface-secondary`, nombre `truncate
+/// text-muted`, barra `h-2.5 rounded-full bg-default` con el relleno (`minWidth: 8` si hay alguno) y
+/// el número `text-end font-medium`.
 pub fn funnel_stage_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -640,43 +673,31 @@ pub fn funnel_stage_row(
     color: Hsla,
     p: Palette,
 ) -> Stateful<Div> {
-    let eff_ratio = if count == 0 { 0.0 } else { ratio.clamp(0.0, 1.0) };
+    let ratio = if count == 0 { 0.0 } else { ratio.clamp(0.0, 1.0) };
     div()
         .id(id)
         .w_full()
-        .px(px(8.0))
-        .py(px(6.0))
+        .px(px(4.0))
+        .py(px(2.0))
         .rounded(px(12.0))
         .cursor_pointer()
         .hover(move |s| s.bg(p.surface_secondary))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(8.0))
+        .text_sm()
+        .child(div().w(px(104.0)).flex_none().truncate().text_color(p.muted).child(label.into()))
         .child(
-            div()
-                .w(px(90.0))
-                .flex_none()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if count > 0 { p.fg } else { p.muted })
-                .child(label.into()),
+            div().flex_1().min_w(px(0.0)).h(px(10.0)).rounded_full().bg(p.surface_tertiary).child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(color)
+                    .w(relative(ratio))
+                    .when(count > 0, |d| d.min_w(px(8.0))),
+            ),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(40.0))
-                .child(mini_proportion_bar(eff_ratio, 10.0, color, p)),
-        )
-        .child(
-            div()
-                .w(px(30.0))
-                .flex_none()
-                .text_right()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if count > 0 { p.fg } else { p.muted })
-                .child(count.to_string()),
-        )
+        .child(div().w(px(32.0)).flex_none().text_right().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(count.to_string()))
 }
 
 /// Barra de progreso segmentada con **hitos (dots)** para `Proyectos en curso` y pantalla `Proyectos`.
@@ -867,6 +888,7 @@ fn kanban_column_header(
 /// Columna `Kanban` HeroUI Pro interactiva (`Kanban.jsx:238-243`): `rounded-[1.75rem] bg-surface-secondary p-2`
 /// sin borde, con la lista de tarjetas en `flex-col gap-2 min-h-16`. Admite arrastrar y soltar.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub fn kanban_column_pro(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
@@ -874,21 +896,49 @@ pub fn kanban_column_pro(
     meta: Option<SharedString>,
     ico: IconName,
     tone: Tone,
+    width: f32,
     cards: Vec<AnyElement>,
     p: Palette,
 ) -> Stateful<Div> {
+    let empty = cards.is_empty();
     div()
         .id(id)
-        .flex_1()
-        .min_w(px(220.0))
-        .min_h(px(320.0))
+        .w(px(width))
+        .flex_none()
         .rounded(px(28.0))
         .bg(p.surface_secondary)
         .p(px(8.0))
         .flex()
         .flex_col()
         .child(kanban_column_header(title.into(), count, meta, ico, tone, p))
-        .child(div().flex_1().min_h(px(64.0)).flex().flex_col().gap(px(8.0)).children(cards))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(64.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .children(cards)
+                .children(empty.then(|| kanban_drop_hint(p))),
+        )
+}
+
+/// Columna vacía de `Kanban.jsx:316`: `rounded-[1.25rem] border border-dashed px-3 py-6 text-center
+/// text-xs text-muted` con «Suelta aquí».
+pub fn kanban_drop_hint(p: Palette) -> Div {
+    div()
+        .w_full()
+        .rounded(px(20.0))
+        .border_1()
+        .border_dashed()
+        .border_color(p.border)
+        .px(px(12.0))
+        .py(px(24.0))
+        .flex()
+        .justify_center()
+        .text_xs()
+        .text_color(p.muted)
+        .child("Suelta aquí")
 }
 
 /// Columna `Kanban` HeroUI Pro sin arrastre (`src/ui/pro/Kanban.jsx`).

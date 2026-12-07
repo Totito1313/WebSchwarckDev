@@ -6,9 +6,10 @@
 
 use crate::icons::{IconName, icon, icon_rotated, spinner_icon};
 use crate::motion::{animate_live_dot, animate_loader_dot, animate_popover_enter};
+use crate::controls::{ChipVariant, hero_chip};
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, Stateful, Styled, deferred, div, hsla, px, rgb,
 };
 
@@ -32,35 +33,17 @@ pub enum CardVariant {
     Transparent,
 }
 
+/// `Card` de HeroUI v3 (`card.css`): `flex flex-col gap-3 p-4 shadow-surface`, radio
+/// `min(32px, --radius-3xl)` = 24 px y sin borde; la variante cambia solo el fondo
+/// (`transparent` quita fondo y sombra).
 pub fn hero_card(variant: CardVariant, p: Palette) -> Div {
-    let mut c = div()
-        .rounded(px(24.0))
-        .p(px(16.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0));
+    let c = div().rounded(px(24.0)).p(px(16.0)).flex().flex_col().gap(px(12.0));
     match variant {
-        CardVariant::Default => {
-            c = c
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.border)
-                .shadow(p.surface_shadow());
-        }
-        CardVariant::Secondary => {
-            c = c
-                .bg(p.surface_secondary)
-                .border_1()
-                .border_color(p.border);
-        }
-        CardVariant::Tertiary => {
-            c = c.bg(p.surface_tertiary);
-        }
-        CardVariant::Transparent => {
-            c = c.bg(hsla(0.0, 0.0, 0.0, 0.0)).border_1().border_color(p.border);
-        }
+        CardVariant::Default => c.bg(p.surface).shadow(p.surface_shadow()),
+        CardVariant::Secondary => c.bg(p.surface_secondary).shadow(p.surface_shadow()),
+        CardVariant::Tertiary => c.bg(p.surface_tertiary).shadow(p.surface_shadow()),
+        CardVariant::Transparent => c,
     }
-    c
 }
 
 /* ── Dropdown & Popover (dropdown.css / popover.css) ─────────────────────── */
@@ -573,6 +556,91 @@ pub fn hero_stepper_horizontal(steps: &[(&str, &str)], current: usize, p: Palett
 }
 
 /* ── Timeline (HeroUI Pro: src/ui/pro/Timeline.jsx) ──────────────────────── */
+
+/// La marca de cada paso del `Timeline` (`Marker` de `Timeline.jsx:10`).
+#[derive(Clone, Copy)]
+pub enum TimelineMarker {
+    /// `kind: 'icon'`: icono de 14 px en una pastilla de 28 px (`rounded-[0.6rem]`,
+    /// `bg-surface-secondary`, sombra de superficie) con su color o el del texto.
+    Icon(IconName, Option<Hsla>),
+    /// `kind: 'check'`: círculo de 24 px del color dado con el visto de 14 px.
+    Check(Hsla),
+    /// `kind: 'dot'`: punto de 10 px con un aro del color de la superficie.
+    Dot(Option<Hsla>),
+}
+
+/// Un paso: marca, título (texto o enlace), ficha opcional, hora a la derecha y texto debajo.
+pub struct TimelineItem {
+    pub marker: TimelineMarker,
+    pub title: AnyElement,
+    pub badge: Option<(String, Tone)>,
+    pub trailing: String,
+    pub description: Option<String>,
+}
+
+/// `Timeline` sin `split`: `grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3`, cada paso con `pb-5` salvo
+/// el último y la línea de 1 px (`bg-separator`) de `top-8` a `bottom-[-0.25rem]` bajo la marca.
+pub fn pro_timeline(items: Vec<TimelineItem>, p: Palette) -> Div {
+    let n = items.len();
+    div().flex().flex_col().children(items.into_iter().enumerate().map(move |(i, it)| {
+        let last = i + 1 == n;
+        let marker: AnyElement = match it.marker {
+            TimelineMarker::Icon(ico, color) => div()
+                .size(px(28.0))
+                .rounded(px(9.6))
+                .bg(p.surface_secondary)
+                .shadow(p.surface_shadow())
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(ico, 14.0, color.unwrap_or(p.fg)))
+                .into_any_element(),
+            TimelineMarker::Check(color) => div()
+                .size(px(24.0))
+                .rounded_full()
+                .bg(color)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(IconName::Check, 14.0, p.accent_fg))
+                .into_any_element(),
+            TimelineMarker::Dot(color) => div()
+                .size(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(18.0)).rounded_full().bg(p.surface).flex().items_center().justify_center().child(
+                    div().size(px(10.0)).rounded_full().bg(color.unwrap_or(p.muted)),
+                ))
+                .into_any_element(),
+        };
+        let mut rail = div()
+            .relative()
+            .w(px(28.0))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .child(div().h(px(28.0)).flex().items_center().child(marker));
+        if !last {
+            rail = rail.child(div().absolute().top(px(32.0)).bottom(px(-4.0)).left(px(13.5)).w(px(1.0)).bg(p.separator));
+        }
+        let mut head_left = div().flex().min_w(px(0.0)).flex_wrap().items_center().gap_x(px(8.0)).gap_y(px(4.0)).child(
+            div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(it.title),
+        );
+        if let Some((label, tone)) = it.badge {
+            head_left = head_left.child(hero_chip(label, tone, ChipVariant::Soft, None, false, p));
+        }
+        let mut head = div().flex().min_w(px(0.0)).items_start().justify_between().gap(px(12.0)).child(head_left);
+        if !it.trailing.is_empty() {
+            head = head.child(div().flex_none().text_xs().text_color(p.muted).child(it.trailing));
+        }
+        let mut body = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(6.0)).pt(px(2.0)).child(head);
+        if let Some(d) = it.description {
+            body = body.child(div().text_sm().text_color(p.muted).child(d));
+        }
+        div().w_full().flex().gap_x(px(12.0)).pb(px(if last { 0.0 } else { 20.0 })).child(rail).child(body)
+    }))
+}
 
 #[derive(Clone)]
 pub struct TimelineEvent {

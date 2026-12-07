@@ -255,7 +255,7 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
             fill_rect(&mut c, 44.0, y - 5.0, 507.0, 20.0, soft_bg);
         }
         let line_total = item.qty * item.price;
-        draw_text(&mut c, f_reg, 9.5, 52.0, y + 1.0, text_dark, &truncate(&item.description, 52));
+        draw_text(&mut c, f_reg, 9.5, 52.0, y + 1.0, text_dark, &truncate(item.label(), 52));
         draw_text(&mut c, f_reg, 9.5, 345.0, y + 1.0, text_dark, &format!("{:.2}", item.qty));
         draw_text(&mut c, f_reg, 9.5, 405.0, y + 1.0, text_dark, &format!("{:.2}", item.price));
         draw_text(&mut c, f_bold, 9.5, 480.0, y + 1.0, text_dark, &format!("{:.2}", line_total));
@@ -522,20 +522,22 @@ mod tests {
             notes: "Pago vía transferencia bancaria o Zelle.".into(),
             items: vec![
                 DocLineItem {
-                    description: "Desarrollo App Nativa Rust + SQLite WAL".into(),
+                    name: "Desarrollo App Nativa Rust + SQLite WAL".into(),
                     qty: 1.0,
                     price: 1000.0,
+                    ..Default::default()
                 },
             ],
-            discount: Some(DocDiscount { kind: "percent".into(), value: 10.0 }),
-            tax: Some(DocTax { rate: 16.0 }),
-            withholding: Some(DocWithholding { on: "tax".into(), rate: 75.0 }),
+            discount: Some(DocDiscount { kind: "percent".into(), value: 10.0, ..Default::default() }),
+            tax: Some(DocTax::iva(16.0)),
+            withholding: Some(DocWithholding { on: "tax".into(), rate: 75.0, ..Default::default() }),
             payments: vec![DocPaymentRecord {
                 id: "pay_1".into(),
                 amount: 500.0,
                 date: "2026-12-05".into(),
                 method: "Zelle".into(),
                 note: String::new(),
+                ..Default::default()
             }],
             share_token: Some("tok_demo123".into()),
             ..Default::default()
