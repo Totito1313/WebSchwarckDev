@@ -108,6 +108,9 @@ pub enum IconName {
     Underline,
     Wallet,
     Xmark,
+    Bookmark,
+    Briefcase,
+    Picture,
 }
 
 impl IconName {
@@ -213,6 +216,9 @@ impl IconName {
         IconName::Underline,
         IconName::Wallet,
         IconName::Xmark,
+        IconName::Bookmark,
+        IconName::Briefcase,
+        IconName::Picture,
     ];
 
     pub fn svg_bytes(self) -> &'static [u8] {
@@ -318,6 +324,9 @@ impl IconName {
             IconName::Underline => include_bytes!("../assets/icons/underline.svg"),
             IconName::Wallet => include_bytes!("../assets/icons/wallet.svg"),
             IconName::Xmark => include_bytes!("../assets/icons/xmark.svg"),
+            IconName::Bookmark => include_bytes!("../assets/icons/bookmark.svg"),
+            IconName::Briefcase => include_bytes!("../assets/icons/briefcase.svg"),
+            IconName::Picture => include_bytes!("../assets/icons/picture.svg"),
         }
     }
 }

@@ -14,3 +14,5 @@ reqwest.workspace = true
 tokio.workspace = true
 directories.workspace = true
 tracing.workspace = true
+# Ya en Cargo.lock (0.2.17): bytes aleatorios del sistema para los tokens de los enlaces.
+getrandom = "0.2"

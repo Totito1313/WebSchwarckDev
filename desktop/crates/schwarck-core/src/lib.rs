@@ -7,6 +7,8 @@
 
 pub mod chat;
 pub mod db;
+pub mod editor;
+pub mod share;
 pub mod finance;
 pub mod markup;
 pub mod models;

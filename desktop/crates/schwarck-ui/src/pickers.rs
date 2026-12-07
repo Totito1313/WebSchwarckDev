@@ -430,6 +430,28 @@ pub fn alert_dialog_shell(
     confirm_btn: AnyElement,
     p: Palette,
 ) -> Div {
+    alert_dialog_status(seq, Tone::Danger, heading, body, cancel_btn, confirm_btn, p)
+}
+
+/// El mismo `AlertDialog` con su `AlertDialog.Icon status` (`alert-dialog.js:280`): `accent` y
+/// `default` llevan `InfoIcon` (aquí `CircleInfo`) sobre `bg-accent-soft` / `bg-default`; `success`,
+/// `warning` y `danger`, su icono sobre el fondo suave del tono. Es el `ConfirmDialog status` de `fields.jsx`.
+pub fn alert_dialog_status(
+    seq: u64,
+    status: Tone,
+    heading: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    cancel_btn: AnyElement,
+    confirm_btn: AnyElement,
+    p: Palette,
+) -> Div {
+    let (ico, ico_bg, ico_fg) = match status {
+        Tone::Danger => (IconName::CircleExclamation, p.tone_soft_bg(Tone::Danger), p.danger_soft_fg),
+        Tone::Warning => (IconName::TriangleExclamation, p.tone_soft_bg(Tone::Warning), p.warning_soft_fg),
+        Tone::Success => (IconName::CircleCheck, p.tone_soft_bg(Tone::Success), p.success_soft_fg),
+        Tone::Default => (IconName::CircleInfo, p.default_soft, p.fg),
+        _ => (IconName::CircleInfo, p.accent_soft, p.accent_soft_fg),
+    };
     let body: SharedString = body.into();
     let card = div()
         .w(px(420.0))
@@ -451,11 +473,11 @@ pub fn alert_dialog_shell(
                         .size(px(40.0))
                         .flex_none()
                         .rounded_full()
-                        .bg(p.tone_soft_bg(Tone::Danger))
+                        .bg(ico_bg)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(IconName::CircleExclamation, 20.0, p.danger_soft_fg)),
+                        .child(icon(ico, 20.0, ico_fg)),
                 )
                 .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into())),
         )

@@ -1140,12 +1140,22 @@ pub struct PayTemplate {
     pub name: String,
     #[serde(default)]
     pub method: String,
-    #[serde(default)]
+    /// Nota libre del formulario del escritorio (la web no la usa).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub details: String,
+    /// Los datos de la forma de cobro (`[{ label, value }]` de `PayForm`): banco, titular, cuenta…
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub fields: Vec<Value>,
+    /// El enlace de pago (`safeLink`), o vacío.
+    #[serde(default, deserialize_with = "de_str")]
+    pub link: String,
     #[serde(rename = "isDefault", default)]
     pub is_default: bool,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+    /// Lo que la web guarde y aquí no se usa se conserva al guardar.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1713,24 +1723,11 @@ impl LocalDb {
 
     /// Duplica un documento como borrador limpio (misma regla que `src/ui/negocio/editor/Editor.jsx:96`).
     pub fn duplicate_doc(&self, doc_id: &str) -> Result<Option<DocRecord>> {
-        let Some(mut doc) = self.list_docs()?.into_iter().find(|d| d.id == doc_id) else {
+        let Some(doc) = self.doc_value(doc_id)? else {
             return Ok(None);
         };
-        doc.id = String::new();
-        doc.number = String::new();
-        doc.status = "draft".into();
-        doc.issue_date = today_iso();
-        doc.payments.clear();
-        doc.share_token = None;
-        doc.created_at = String::new();
-        doc.sent_at = String::new();
-        doc.invoice_id = String::new();
-        doc.extra.insert("share".into(), Value::Null);
-        for item in &mut doc.items {
-            item.id = gen_crm_id("itm");
-        }
-        let saved = self.save_doc(doc)?;
-        Ok(Some(saved))
+        let copy = crate::editor::duplicate(&doc, &self.load_settings()?);
+        Ok(Some(self.save_doc_value(&copy)?))
     }
 
     /// `toInvoice` de `payments.jsx:136`: la cotización o propuesta queda aceptada y enlazada a una
@@ -1745,6 +1742,10 @@ impl LocalDb {
             return Ok(None);
         };
         let today = today_iso();
+        // `state.settings`: días de vencimiento, portada de las facturas y forma de cobro por defecto.
+        let settings = self.load_settings()?;
+        let due_days = crate::editor::number_of(settings.get("dueDays")).filter(|n| *n != 0.0).unwrap_or(15.0) as i64;
+        let cover = settings.get("style").and_then(|st| st.get("cover")).and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or("none").to_string();
         let mut inv = doc.clone();
         if let Some(e) = inv.equiv.as_mut()
             && !e.extra.get("date").and_then(Value::as_str).is_some_and(|x| !x.is_empty())
@@ -1755,7 +1756,7 @@ impl LocalDb {
         inv.doc_type = "invoice".into();
         inv.status = "draft".into();
         inv.number = String::new();
-        inv.due_date = Some(add_days_iso(&today, 15));
+        inv.due_date = Some(add_days_iso(&today, due_days));
         inv.issue_date = today;
         inv.valid_until = Some(String::new());
         inv.payments.clear();
@@ -1770,7 +1771,12 @@ impl LocalDb {
         inv.invoice_id = String::new();
         inv.sent_at = String::new();
         if let Some(Value::Object(style)) = inv.extra.get_mut("style") {
-            style.insert("cover".into(), Value::String("none".into()));
+            style.insert("cover".into(), Value::String(cover));
+        }
+        // `if (!inv.payment) inv.payment = snapshotPayment(state.paytemplates.find((x) => x.isDefault))`.
+        if inv.extra.get("payment").is_none_or(Value::is_null) {
+            let templates = self.list_pay_templates()?;
+            inv.extra.insert("payment".into(), crate::editor::snapshot_payment(templates.iter().find(|t| t.is_default)));
         }
         for item in &mut inv.items {
             item.id = gen_crm_id("itm");

@@ -10,6 +10,8 @@
 mod catalog_view;
 mod customers;
 mod doc_editor;
+mod doc_panels;
+mod doc_sheet;
 mod documents;
 mod forms;
 mod lead_dialogs;
@@ -443,9 +445,8 @@ pub struct SchwarckApp {
     pub gastos_chart_focus: Option<usize>,
     pub gastos_donut_focus: Option<usize>,
     pub editing_doc_id: Option<String>,
-    pub doc_editor_panel_tab: usize,
-    pub doc_editor_menu_open: bool,
-    pub doc_editor_customer_picker_open: bool,
+    /// El editor de documentos abierto (`DocEditor`): la hoja, sus campos y lo desplegado.
+    pub doc_edit: doc_editor::DocEdit,
     // Fase P1: DataGrid + ActionBar
     pub grid_sort_col: &'static str,
     pub grid_sort_dir: SortDir,
@@ -733,6 +734,7 @@ impl SchwarckApp {
             InputEvent::PressEnter { .. } => {}
         })
         .detach();
+        let doc_edit = doc_editor::DocEdit::new(window, cx);
 
         Self {
             db,
@@ -773,9 +775,7 @@ impl SchwarckApp {
             gastos_chart_focus: None,
             gastos_donut_focus: None,
             editing_doc_id: None,
-            doc_editor_panel_tab: 0,
-            doc_editor_menu_open: false,
-            doc_editor_customer_picker_open: false,
+            doc_edit,
             grid_sort_col: "date",
             grid_sort_dir: SortDir::Desc,
             selected_ids: BTreeSet::new(),
@@ -1257,8 +1257,6 @@ impl SchwarckApp {
         self.doc_row_menu = None;
         self.timer_picker_open = false;
         self.editing_doc_id = None;
-        self.doc_editor_menu_open = false;
-        self.doc_editor_customer_picker_open = false;
         self.selected_ids.clear();
         self.home_bulk_kind = None;
         self.docs_filter = "all";
@@ -1511,8 +1509,8 @@ impl SchwarckApp {
             || self.lead_row_menu.is_some()
             || self.doc_row_menu.is_some()
             || self.doc_actions_open
-            || self.doc_editor_menu_open
-            || self.doc_editor_customer_picker_open
+            || self.doc_edit.menu.is_some()
+            || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
         if changed {
             self.active_combobox = None;
@@ -1521,8 +1519,8 @@ impl SchwarckApp {
             self.lead_row_menu = None;
             self.doc_row_menu = None;
             self.doc_actions_open = false;
-            self.doc_editor_menu_open = false;
-            self.doc_editor_customer_picker_open = false;
+            self.doc_edit.menu = None;
+            self.doc_edit.pick = None;
             self.timer_picker_open = false;
             cx.notify();
         }
@@ -1539,68 +1537,37 @@ impl SchwarckApp {
             cx.notify();
             return;
         }
-        let today = today_iso();
-        let in15 = schwarck_core::models::add_days_iso(&today, 15);
-        let saved = self.db.save_doc(DocRecord {
-            doc_type: doc_type.into(),
-            status: "draft".into(),
-            currency: schwarck_core::models::BASE_CURRENCY.into(),
-            issue_date: today,
-            due_date: Some(if doc_type == "invoice" { in15.clone() } else { String::new() }),
-            valid_until: Some(if doc_type == "quote" { in15 } else { String::new() }),
-            customer: Some(Default::default()),
-            items: vec![DocLineItem { id: schwarck_core::models::gen_crm_id("itm"), qty: 1.0, ..Default::default() }],
-            ..Default::default()
-        });
+        // `newDoc(type)` + `put('docs', doc, { now: true })` + `go(editorHash(doc.id))`.
+        let doc = self.ed_new_doc(doc_type);
         let sec = if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas };
         self.go_section(sec, cx);
-        match saved {
-            Ok(doc) => {
-                self.editing_doc_id = Some(doc.id);
-                self.refresh_data();
-                cx.notify();
-            }
-            Err(e) => self.push_toast(format!("No se pudo guardar: {e}"), Tone::Danger, cx),
-        }
+        self.ed_put_new(doc, cx);
     }
 
     /// `onSubmit` de `NewProposal`: borrador sin cliente con las líneas de la plantilla y directo al
     /// editor, sin aviso. El título y los bloques de la hoja web llegan con la paridad del `DocEditor`.
     pub fn create_proposal_from_template(&mut self, key: &str, cx: &mut Context<Self>) {
-        let (_, _, title, lines) = forms::proposal_template(key);
-        let valid = schwarck_core::models::add_days_iso(&today_iso(), 15);
-        let line = |name: &str, description: &str| DocLineItem {
-            id: schwarck_core::models::gen_crm_id("itm"),
-            name: name.to_string(),
-            description: description.to_string(),
-            qty: 1.0,
-            ..Default::default()
-        };
-        // `applyTemplate`: título y líneas de la plantilla (o una línea vacía en blanco).
-        let mut items: Vec<DocLineItem> = lines.iter().map(|(name, desc)| line(name, desc)).collect();
-        if items.is_empty() {
-            items.push(line("", ""));
-        }
-        let saved = self.db.save_doc(DocRecord {
-            doc_type: "proposal".into(),
-            status: "draft".into(),
-            currency: schwarck_core::models::BASE_CURRENCY.into(),
-            issue_date: today_iso(),
-            due_date: Some(String::new()),
-            valid_until: Some(valid),
-            title: title.to_string(),
-            customer: Some(Default::default()),
-            items,
-            ..Default::default()
-        });
+        let mut doc = self.ed_new_doc("proposal");
+        schwarck_core::editor::apply_template(&mut doc, key);
         self.go_section(Section::Propuestas, cx);
-        match saved {
-            Ok(doc) => {
-                self.editing_doc_id = Some(doc.id);
+        self.ed_put_new(doc, cx);
+    }
+
+    /// `newDoc(type)` con los ajustes y las formas de cobro de ahora.
+    fn ed_new_doc(&self, doc_type: &str) -> serde_json::Value {
+        let settings = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
+        schwarck_core::editor::new_doc(doc_type, None, &settings, &self.snapshot.pay_templates)
+    }
+
+    /// Guarda el borrador recién creado y lo abre en el editor.
+    fn ed_put_new(&mut self, doc: serde_json::Value, cx: &mut Context<Self>) {
+        match self.db.save_doc_value(&doc) {
+            Ok(rec) => {
+                self.editing_doc_id = Some(rec.id);
                 self.refresh_data();
                 cx.notify();
             }
-            Err(e) => self.push_toast(format!("No se pudo crear la propuesta: {e}"), Tone::Danger, cx),
+            Err(e) => self.push_toast(format!("No se pudo guardar: {e}"), Tone::Danger, cx),
         }
     }
 
@@ -2311,7 +2278,8 @@ impl SchwarckApp {
 
     pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
         self.editing_doc_id = Some(doc_id.to_string());
-        self.doc_editor_menu_open = false;
+        self.doc_edit.menu = None;
+        self.doc_edit.pick = None;
         self.selected_ids.clear();
         self.reset_main_scroll();
         self.nav_seq += 1;
@@ -2336,24 +2304,6 @@ impl SchwarckApp {
     pub fn set_doc_status(&mut self, doc_id: &str, status: &str, cx: &mut Context<Self>) {
         if let Ok(Some(_)) = self.db.set_doc_status(doc_id, status) {
             self.reload("Estado del documento actualizado", Tone::Accent, cx);
-        }
-    }
-
-    pub fn remove_doc_line(&mut self, doc_id: &str, idx: usize, cx: &mut Context<Self>) {
-        if let Ok(Some(_)) = self.db.remove_doc_line_item(doc_id, idx) {
-            self.reload("Línea eliminada", Tone::Default, cx);
-        }
-    }
-
-    pub fn set_doc_customer(&mut self, doc_id: &str, customer_id: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(_)) = self.db.set_doc_customer(doc_id, customer_id) {
-            self.reload("Cliente del documento actualizado", Tone::Accent, cx);
-        }
-    }
-
-    pub fn set_doc_currency(&mut self, doc_id: &str, currency: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(_)) = self.db.set_doc_currency(doc_id, currency) {
-            self.reload(format!("Moneda cambiada a {currency}"), Tone::Accent, cx);
         }
     }
 
@@ -2523,6 +2473,7 @@ impl SchwarckApp {
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
         self.active_modal = None;
+        self.doc_edit.after_form = None;
         self.form_open_select = None;
         self.form_open_date = None;
         cx.notify();
@@ -2577,7 +2528,9 @@ impl SchwarckApp {
             cx.notify();
             return;
         }
-        let from_home = self.active_section == Section::Resumen;
+        // Un formulario abierto desde el editor vuelve a él (`onSaved` / `then`) y no cambia de pantalla.
+        let after = self.doc_edit.after_form.take();
+        let from_home = self.active_section == Section::Resumen || after.is_some();
 
         match kind {
             ModalKind::Login => {
@@ -2638,6 +2591,11 @@ impl SchwarckApp {
                 {
                     self.open_customer(&c.id, cx);
                 }
+                if after == Some(doc_editor::AfterForm::Customer)
+                    && let Ok(c) = &saved
+                {
+                    self.ed_after_customer(c, cx);
+                }
                 self.reload(if editing { "Cliente guardado".to_string() } else { format!("{name} ya está en tus clientes") }, Tone::Success, cx);
             }
             ModalKind::NewLead => {
@@ -2693,9 +2651,14 @@ impl SchwarckApp {
                 it.currency = cur("currency");
                 it.image = text("image");
                 let name = it.name.clone();
-                let _ = self.db.save_catalog_item(it);
+                let saved = self.db.save_catalog_item(it);
                 self.editing_catalog_id = None;
                 self.close_modal(cx);
+                if after == Some(doc_editor::AfterForm::CatalogAdd)
+                    && let Ok(item) = saved
+                {
+                    self.ed_add_item(Some(item), cx);
+                }
                 if !editing && !from_home && self.active_section != Section::Catalogo {
                     self.go_section(Section::Catalogo, cx);
                 }
@@ -2713,8 +2676,13 @@ impl SchwarckApp {
                         let _ = self.db.save_pay_template(other);
                     }
                 }
-                let _ = self.db.save_pay_template(PayTemplate { name, method, details: text("details"), is_default, ..Default::default() });
+                let saved = self.db.save_pay_template(PayTemplate { name, method, details: text("details"), is_default, ..Default::default() });
                 self.close_modal(cx);
+                if after == Some(doc_editor::AfterForm::PayTemplate)
+                    && let Ok(tp) = &saved
+                {
+                    self.ed_after_pay_template(tp, cx);
+                }
                 if !from_home && self.active_section != Section::FormasCobro {
                     self.go_section(Section::FormasCobro, cx);
                 }
@@ -3735,7 +3703,10 @@ impl SchwarckApp {
             return;
         }
         if key == "escape" {
-            if self.confirm_void.is_some() {
+            if self.doc_edit.ask.is_some() {
+                self.doc_edit.ask = None;
+                cx.notify();
+            } else if self.confirm_void.is_some() {
                 self.confirm_void = None;
                 cx.notify();
             } else if self.confirm_delete.is_some() {
@@ -3747,6 +3718,7 @@ impl SchwarckApp {
                 cx.notify();
             } else if self.active_modal.is_some() {
                 self.close_modal(cx);
+            } else if self.ed_escape(cx) {
             } else if let Some(d) = self.lead_detail.as_mut() {
                 if d.date_open {
                     d.date_open = false;
@@ -4255,6 +4227,8 @@ impl Render for SchwarckApp {
         let p = self.theme.palette();
         let vh = f32::from(window.viewport_size().height);
         self.view_w = f32::from(window.viewport_size().width);
+        // El editor abierto: carga el documento nuevo o vuelve a leer el que cambió fuera.
+        self.ed_sync(window, cx);
         if self.ventas_search_for != Some(self.active_section) {
             self.ventas_search_for = Some(self.active_section);
             let placeholder = ventas_search_placeholder(self.active_section);
@@ -4269,6 +4243,7 @@ impl Render for SchwarckApp {
             .iter()
             .chain([&self.in_pass, &self.in_1, &self.in_ventas_search, &self.in_lost_other, &self.in_onb_project])
             .chain(self.lead_form.inputs())
+            .chain(self.doc_edit.ui_inputs())
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
             .chain(
                 self.form_areas
@@ -4289,12 +4264,7 @@ impl Render for SchwarckApp {
         let timer_active = self.timer_is_active();
         let timer_running = self.timer_started_at.is_some();
 
-        let editing_doc = self
-            .editing_doc_id
-            .as_ref()
-            .and_then(|id| self.snapshot.docs.iter().find(|d| &d.id == id))
-            .cloned();
-        let is_doc_editor = editing_doc.is_some();
+        let is_doc_editor = self.editing_doc_id.is_some();
 
         let zone_tabs = sliding_tabs(
             &self.tabs_reg,
@@ -4399,8 +4369,8 @@ impl Render for SchwarckApp {
 
         let incoming_body = if self.show_ui_catalog {
             catalog_view::render_ui_catalog(self, p, cx).into_any_element()
-        } else if let Some(ref doc) = editing_doc {
-            doc_editor::render_doc_editor(self, doc, p, cx).into_any_element()
+        } else if is_doc_editor {
+            self.render_doc_editor(window, cx)
         } else {
             self.render_section_body(active_sec, p, cx)
         };
@@ -4830,6 +4800,11 @@ impl Render for SchwarckApp {
                         .right(px(right_px))
                         .child(content),
                 );
+        }
+
+        // El editor de documentos: su barra, la navegación de abajo, el panel como hoja y sus diálogos.
+        if is_doc_editor && !self.show_ui_catalog {
+            root = self.render_doc_editor_overlays(root, window, cx);
         }
 
         // Fase P3: Drawer lateral derecho (prioridad 40 sobre popovers e isla)

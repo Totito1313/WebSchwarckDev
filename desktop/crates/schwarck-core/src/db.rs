@@ -230,15 +230,10 @@ impl LocalDb {
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
-    /// Fusiona claves en los ajustes del negocio (`crm_settings/default`) sin pisar el resto.
-    ///
-    /// `crm_sync_push` reemplaza `data` entero, igual que la web y el móvil guardan
-    /// `state.settings` completo: mandar solo la clave que cambió borraría en el servidor el
-    /// nombre, el RIF, el estilo y los términos del negocio. Acepta la fila suelta (forma de la
-    /// web y el móvil) o tal como la deja el pull (`{ id, data: {..}, server_updated_at }`), y
-    /// siempre escribe los ajustes sueltos con su `updatedAt` nuevo.
-    pub fn merge_crm_settings(&self, patch: serde_json::Map<String, Value>) -> Result<Value> {
-        let mut base = match self.get_crm_row("crm_settings", "default")? {
+    /// Los ajustes guardados del negocio (`crm_settings/default`), sueltos: si la fila viene cruda
+    /// del pull (`{ id, data: {..}, server_updated_at }`) se desenvuelve `data`.
+    pub fn stored_settings(&self) -> Result<serde_json::Map<String, Value>> {
+        Ok(match self.get_crm_row("crm_settings", "default")? {
             Some(Value::Object(mut row)) => match row.remove("data") {
                 Some(Value::Object(data)) => data,
                 Some(other) => {
@@ -248,7 +243,18 @@ impl LocalDb {
                 None => row,
             },
             _ => serde_json::Map::new(),
-        };
+        })
+    }
+
+    /// Fusiona claves en los ajustes del negocio (`crm_settings/default`) sin pisar el resto.
+    ///
+    /// `crm_sync_push` reemplaza `data` entero, igual que la web y el móvil guardan
+    /// `state.settings` completo: mandar solo la clave que cambió borraría en el servidor el
+    /// nombre, el RIF, el estilo y los términos del negocio. Acepta la fila suelta (forma de la
+    /// web y el móvil) o tal como la deja el pull (`{ id, data: {..}, server_updated_at }`), y
+    /// siempre escribe los ajustes sueltos con su `updatedAt` nuevo.
+    pub fn merge_crm_settings(&self, patch: serde_json::Map<String, Value>) -> Result<Value> {
+        let mut base = self.stored_settings()?;
         for (k, v) in patch {
             base.insert(k, v);
         }
