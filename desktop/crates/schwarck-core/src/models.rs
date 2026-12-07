@@ -401,65 +401,228 @@ impl Lead {
     }
 }
 
+/// Una etapa del proyecto (`{ id, name, done, doneAt }`): se completan en orden.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProjectStage {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_bool")]
+    pub done: bool,
+    #[serde(rename = "doneAt", default, deserialize_with = "de_str")]
+    pub done_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Un proyecto (`newProject` de `negocio-work.js`). La tarifa es `rate`; los proyectos guardados
+/// antes por el escritorio la tenían como `hourlyRate` y se leen igual (`list_projects`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, deserialize_with = "de_str")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub name: String,
-    #[serde(rename = "customerId", default)]
+    /// La clave corta (`WEB`, `CF`) con la que se numeran sus tareas.
+    #[serde(default, deserialize_with = "de_str")]
+    pub code: String,
+    /// Claves de antes: las claves viejas de sus tareas siguen llevando a ellas.
+    #[serde(rename = "oldCodes", default, deserialize_with = "de_str_vec", skip_serializing_if = "Vec::is_empty")]
+    pub old_codes: Vec<String>,
+    #[serde(rename = "customerId", default, deserialize_with = "de_str")]
     pub customer_id: String,
-    #[serde(default)]
-    pub status: String, // "active" | "paused" | "done"
-    #[serde(default)]
-    pub budget: f64,
-    #[serde(rename = "hourlyRate", default)]
-    pub hourly_rate: f64,
-    #[serde(default)]
+    /// `pending` | `active` | `paused` | `completed`.
+    #[serde(default, deserialize_with = "de_str")]
+    pub status: String,
+    #[serde(default, deserialize_with = "de_str")]
     pub currency: String,
-    #[serde(rename = "dueDate", default)]
+    #[serde(default, deserialize_with = "de_num")]
+    pub budget: f64,
+    /// Tarifa por hora de sus tareas y horas (si no tienen otra).
+    #[serde(default, deserialize_with = "de_num")]
+    pub rate: f64,
+    #[serde(rename = "startDate", default, deserialize_with = "de_str")]
+    pub start_date: String,
+    #[serde(rename = "dueDate", default, deserialize_with = "de_str")]
     pub due_date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub description: String,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub stages: Vec<ProjectStage>,
+    /// `logProject`: cambios de estado y tareas borradas (`{ at, kind, text }`), lo último primero.
+    #[serde(default, deserialize_with = "de_null_vec", skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<Value>,
+    #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
+/// Un punto del checklist de una tarea.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskCheck {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub text: String,
+    #[serde(default, deserialize_with = "de_bool")]
+    pub done: bool,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Un comentario de la conversación de una tarea.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskComment {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub text: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una relación guardada en la tarea (`{ id, type: blocks | related | duplicate, to }`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskLink {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(rename = "type", default, deserialize_with = "de_str")]
+    pub kind: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub to: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una tarea (`newTask` de `negocio-work.js`): su número dentro del proyecto da la clave (`WEB-12`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default, deserialize_with = "de_str")]
     pub id: String,
-    #[serde(rename = "projectId", default)]
+    #[serde(default, deserialize_with = "de_count")]
+    pub num: u64,
+    #[serde(rename = "projectId", default, deserialize_with = "de_str")]
     pub project_id: String,
-    #[serde(default)]
+    #[serde(rename = "parentId", default, deserialize_with = "de_str")]
+    pub parent_id: String,
+    #[serde(default, deserialize_with = "de_str")]
     pub title: String,
-    #[serde(default)]
-    pub status: String, // "todo" | "doing" | "done"
-    #[serde(default)]
-    pub priority: String, // "low" | "normal" | "high"
-    #[serde(rename = "dueDate", default)]
+    /// `request` | `todo` | `doing` | `review` | `done`.
+    #[serde(default, deserialize_with = "de_str")]
+    pub status: String,
+    /// `""` | `low` | `medium` | `high`.
+    #[serde(default, deserialize_with = "de_str")]
+    pub priority: String,
+    #[serde(rename = "startDate", default, deserialize_with = "de_str")]
+    pub start_date: String,
+    #[serde(rename = "dueDate", default, deserialize_with = "de_str")]
     pub due_date: String,
-    #[serde(rename = "updatedAt", default)]
+    /// Precio cerrado: si es mayor que cero, la tarea se cobra por ese valor y sus horas no suman dinero.
+    #[serde(default, deserialize_with = "de_num")]
+    pub value: f64,
+    /// Su tarifa; `null` = la del proyecto (o la general).
+    #[serde(default, deserialize_with = "de_opt_num")]
+    pub rate: Option<f64>,
+    #[serde(default, deserialize_with = "de_str")]
+    pub description: String,
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub checklist: Vec<TaskCheck>,
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub comments: Vec<TaskComment>,
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub links: Vec<TaskLink>,
+    #[serde(default, deserialize_with = "de_null_vec")]
+    pub refs: Vec<Value>,
+    /// Claves de antes (al cambiar de proyecto).
+    #[serde(rename = "oldKeys", default, deserialize_with = "de_str_vec", skip_serializing_if = "Vec::is_empty")]
+    pub old_keys: Vec<String>,
+    /// Su sitio en la columna del tablero.
+    #[serde(default, deserialize_with = "de_num")]
+    pub order: f64,
+    #[serde(rename = "doneAt", default, deserialize_with = "de_str")]
+    pub done_at: String,
+    #[serde(rename = "invoiceId", default, deserialize_with = "de_str")]
+    pub invoice_id: String,
+    #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Unas horas (`newEntry` de `negocio-work.js`). El temporizador es la entrada con `running`.
+/// Las guardadas antes por el escritorio tenían `description` y `billedDocId`; se leen igual.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeEntry {
+    #[serde(default, deserialize_with = "de_str")]
     pub id: String,
-    #[serde(rename = "projectId", default)]
+    #[serde(rename = "projectId", default, deserialize_with = "de_str")]
     pub project_id: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
+    #[serde(rename = "taskId", default, deserialize_with = "de_str")]
+    pub task_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub note: String,
+    #[serde(default, deserialize_with = "de_str")]
     pub date: String,
-    #[serde(default)]
-    pub minutes: u64,
-    #[serde(default)]
-    pub rate: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
+    pub start: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub end: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub minutes: f64,
+    #[serde(default, deserialize_with = "de_bool")]
+    pub running: bool,
+    /// Lo acumulado antes de cada pausa, en milisegundos.
+    #[serde(rename = "accMs", default, deserialize_with = "de_num")]
+    pub acc_ms: f64,
+    /// Cuándo se reanudó (vacío = en pausa).
+    #[serde(rename = "resumedAt", default, deserialize_with = "de_str")]
+    pub resumed_at: String,
+    /// Tarifa puesta a mano; `null` = la de su tarea, su proyecto o la general en cada momento.
+    #[serde(default, deserialize_with = "de_opt_num")]
+    pub rate: Option<f64>,
+    /// `billable !== false`: si falta o es `null`, cuenta como facturable.
+    #[serde(default = "yes", deserialize_with = "de_billable")]
     pub billable: bool,
-    #[serde(rename = "billedDocId", default)]
-    pub billed_doc_id: Option<String>,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(rename = "invoiceId", default, deserialize_with = "de_str")]
+    pub invoice_id: String,
+    #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Default for TimeEntry {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            project_id: String::new(),
+            task_id: String::new(),
+            note: String::new(),
+            date: String::new(),
+            start: String::new(),
+            end: String::new(),
+            minutes: 0.0,
+            running: false,
+            acc_ms: 0.0,
+            resumed_at: String::new(),
+            rate: None,
+            billable: true,
+            invoice_id: String::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            extra: serde_json::Map::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -511,6 +674,48 @@ where
     T: serde::Deserialize<'de>,
 {
     Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+/// `Boolean(x)` de la web para los interruptores guardados (`true`, `1`, `"true"`).
+fn de_bool<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Bool(b) => b,
+        Value::Number(n) => n.as_f64().is_some_and(|v| v != 0.0),
+        Value::String(t) => !t.is_empty() && t != "false",
+        _ => false,
+    })
+}
+
+/// `billable !== false`: solo un `false` explícito deja las horas fuera de lo que se cobra.
+fn de_billable<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(!matches!(Value::deserialize(d)?, Value::Bool(false)))
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Un número que puede faltar o ser `null` (la tarifa «heredada»).
+fn de_opt_num<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<f64>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_f64().filter(|v| v.is_finite()),
+        Value::String(t) if !t.trim().is_empty() => t.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+        _ => None,
+    })
+}
+
+/// Un contador entero (`num` de las tareas) que puede llegar como texto o decimal.
+fn de_count<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<u64, D::Error> {
+    let v = de_num(d)?;
+    Ok(if v > 0.0 { v.round() as u64 } else { 0 })
+}
+
+/// Una lista de textos que puede llegar como `null` (los que no son texto se saltan).
+fn de_str_vec<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(a) => a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    })
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -1405,11 +1610,13 @@ impl LocalDb {
         Ok(tpl)
     }
 
+    /// `setTaskStatus`: al final de su columna nueva, con `doneAt` si se terminó.
     pub fn set_task_status(&self, task_id: &str, status: &str) -> Result<Option<Task>> {
-        let Some(mut task) = self.list_tasks()?.into_iter().find(|t| t.id == task_id) else {
+        let tasks = self.list_tasks()?;
+        let Some(mut task) = tasks.iter().find(|t| t.id == task_id).cloned() else {
             return Ok(None);
         };
-        task.status = status.to_string();
+        crate::work::set_task_status(&mut task, status, &tasks);
         Ok(Some(self.save_task(task)?))
     }
 
@@ -1422,7 +1629,16 @@ impl LocalDb {
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
-        parse_rows(self.list_crm_rows("crm_projects")?)
+        let mut list: Vec<Project> = parse_rows(self.list_crm_rows("crm_projects")?)?;
+        for p in &mut list {
+            // Los proyectos que guardó el escritorio antes tenían la tarifa en `hourlyRate`.
+            if let Some(old) = p.extra.remove("hourlyRate")
+                && p.rate == 0.0
+            {
+                p.rate = old.as_f64().unwrap_or(0.0);
+            }
+        }
+        Ok(list)
     }
 
     pub fn save_project(&self, mut p: Project) -> Result<Project> {
@@ -1430,12 +1646,13 @@ impl LocalDb {
             p.id = gen_crm_id("prj");
         }
         if p.status.is_empty() {
-            p.status = "active".into();
+            p.status = "pending".into();
         }
-        if p.currency.is_empty() {
-            p.currency = "USD".into();
+        let now = now_iso();
+        if p.created_at.is_empty() {
+            p.created_at = now.clone();
         }
-        p.updated_at = now_iso();
+        p.updated_at = now;
         self.upsert_crm_local("crm_projects", &p.id, &serde_json::to_value(&p)?)?;
         Ok(p)
     }
@@ -1451,25 +1668,27 @@ impl LocalDb {
         if t.status.is_empty() {
             t.status = "todo".into();
         }
-        if t.priority.is_empty() {
-            t.priority = "normal".into();
+        let now = now_iso();
+        if t.created_at.is_empty() {
+            t.created_at = now.clone();
         }
-        t.updated_at = now_iso();
+        t.updated_at = now;
         self.upsert_crm_local("crm_tasks", &t.id, &serde_json::to_value(&t)?)?;
         Ok(t)
     }
 
     pub fn cycle_task_status(&self, task_id: &str) -> Result<Option<Task>> {
         let tasks = self.list_tasks()?;
-        let Some(mut task) = tasks.into_iter().find(|t| t.id == task_id) else {
+        let Some(mut task) = tasks.iter().find(|t| t.id == task_id).cloned() else {
             return Ok(None);
         };
-        task.status = match task.status.as_str() {
-            "todo" => "doing".into(),
-            "doing" => "review".into(),
-            "review" => "done".into(),
-            _ => "todo".into(),
+        let next = match task.status.as_str() {
+            "todo" => "doing",
+            "doing" => "review",
+            "review" => "done",
+            _ => "todo",
         };
+        crate::work::set_task_status(&mut task, next, &tasks);
         Ok(Some(self.save_task(task)?))
     }
 
@@ -1492,7 +1711,21 @@ impl LocalDb {
     }
 
     pub fn list_time_entries(&self) -> Result<Vec<TimeEntry>> {
-        parse_rows(self.list_crm_rows("crm_time_entries")?)
+        let mut list: Vec<TimeEntry> = parse_rows(self.list_crm_rows("crm_time_entries")?)?;
+        for e in &mut list {
+            // Las horas que guardó el escritorio antes tenían `description` y `billedDocId`.
+            if let Some(Value::String(old)) = e.extra.remove("description")
+                && e.note.is_empty()
+            {
+                e.note = old;
+            }
+            if let Some(Value::String(old)) = e.extra.remove("billedDocId")
+                && e.invoice_id.is_empty()
+            {
+                e.invoice_id = old;
+            }
+        }
+        Ok(list)
     }
 
     pub fn save_time_entry(&self, mut e: TimeEntry) -> Result<TimeEntry> {
@@ -1502,60 +1735,13 @@ impl LocalDb {
         if e.date.is_empty() {
             e.date = today_iso();
         }
-        e.updated_at = now_iso();
+        let now = now_iso();
+        if e.created_at.is_empty() {
+            e.created_at = now.clone();
+        }
+        e.updated_at = now;
         self.upsert_crm_local("crm_time_entries", &e.id, &serde_json::to_value(&e)?)?;
         Ok(e)
-    }
-
-    /// `billWork`: agrupa horas facturables sin facturar de un proyecto en un borrador de factura `crm_docs`.
-    pub fn bill_unbilled_hours(&self, project_id: &str) -> Result<Option<String>> {
-        let projects = self.list_projects()?;
-        let Some(project) = projects.into_iter().find(|p| p.id == project_id) else {
-            return Ok(None);
-        };
-        let entries: Vec<TimeEntry> = self
-            .list_time_entries()?
-            .into_iter()
-            .filter(|e| e.project_id == project_id && e.billable && e.billed_doc_id.is_none() && e.minutes > 0)
-            .collect();
-        if entries.is_empty() {
-            return Ok(None);
-        }
-
-        let doc_id = gen_crm_id("doc");
-        let items: Vec<Value> = entries
-            .iter()
-            .map(|e| {
-                let hrs = ((e.minutes as f64 / 60.0) * 100.0).round() / 100.0;
-                let rate = if e.rate > 0.0 { e.rate } else { project.hourly_rate.max(45.0) };
-                json!({
-                    "description": format!("{} ({})", e.description, e.date),
-                    "qty": hrs,
-                    "price": rate,
-                })
-            })
-            .collect();
-
-        let doc = json!({
-            "id": doc_id,
-            "type": "invoice",
-            "status": "draft",
-            "number": "",
-            "customerId": project.customer_id,
-            "projectId": project.id,
-            "currency": if project.currency.is_empty() { "USD" } else { &project.currency },
-            "issueDate": today_iso(),
-            "items": items,
-            "payments": [],
-            "updatedAt": now_iso(),
-        });
-        self.upsert_crm_local("crm_docs", &doc_id, &doc)?;
-
-        for mut entry in entries {
-            entry.billed_doc_id = Some(doc_id.clone());
-            self.save_time_entry(entry)?;
-        }
-        Ok(Some(doc_id))
     }
 
     pub fn list_expenses(&self) -> Result<Vec<Expense>> {
@@ -1797,14 +1983,13 @@ impl LocalDb {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let p = self.save_project(Project {
-                name: if doc.title.is_empty() { format!("{who} · {}", doc.number) } else { doc.title.clone() },
-                customer_id: customer.map(|c| c.id).unwrap_or_default(),
-                budget: doc.totals().total,
-                currency: doc.currency.clone(),
-                description: intro,
-                ..Default::default()
-            })?;
+            // `{ ...newProject(customer), name, budget, currency, description }`.
+            let mut project = crate::work::new_project(customer.as_ref(), &self.load_settings()?);
+            project.name = if doc.title.is_empty() { format!("{who} · {}", doc.number) } else { doc.title.clone() };
+            project.budget = doc.totals().total;
+            project.currency = doc.currency.clone();
+            project.description = intro;
+            let p = self.save_project(project)?;
             inv.project_id = p.id.clone();
             doc.project_id = p.id;
         }
@@ -2108,13 +2293,13 @@ impl LocalDb {
             .map(|l| l.value)
             .sum();
 
+        // `isUnbilled` / `entryMinutes` / `entryValue` de `negocio-work.js`.
+        let settings = self.load_settings()?;
+        let work = crate::work::Work::new(&projects, &tasks, &time_entries, &docs, &customers, &settings);
         let (unbilled_mins, unbilled_amount) = time_entries
             .iter()
-            .filter(|t| t.billable && t.billed_doc_id.is_none())
-            .fold((0u64, 0.0f64), |(mins, amt), t| {
-                let hrs = t.minutes as f64 / 60.0;
-                (mins + t.minutes, amt + hrs * t.rate)
-            });
+            .filter(|e| work.is_unbilled(e))
+            .fold((0.0f64, 0.0f64), |(mins, amt), e| (mins + work.entry_minutes(e), amt + work.entry_value(e)));
 
         let total_expenses: f64 = expenses.iter().map(|e| e.amount).sum();
 
@@ -2139,8 +2324,8 @@ impl LocalDb {
             receivable_total: round2(receivable_total),
             overdue_count,
             pipeline_value,
-            unbilled_hours: (unbilled_mins as f64) / 60.0,
-            unbilled_amount,
+            unbilled_hours: unbilled_mins / 60.0,
+            unbilled_amount: round2(unbilled_amount),
             total_expenses,
         })
     }
@@ -2229,7 +2414,7 @@ impl LocalDb {
             customer_id: c1.id.clone(),
             status: "active".into(),
             budget: 1800.0,
-            hourly_rate: 55.0,
+            rate: 55.0,
             currency: "USD".into(),
             due_date: today.clone(),
             updated_at: now.clone(),
@@ -2241,7 +2426,7 @@ impl LocalDb {
             customer_id: c2.id.clone(),
             status: "active".into(),
             budget: 1200.0,
-            hourly_rate: 50.0,
+            rate: 50.0,
             currency: "USD".into(),
             due_date: today.clone(),
             updated_at: now.clone(),
@@ -2259,6 +2444,7 @@ impl LocalDb {
                 priority: "high".into(),
                 due_date: today.clone(),
                 updated_at: now.clone(),
+                ..Default::default()
             },
             Task {
                 id: "m_demo_tsk_2".into(),
@@ -2268,15 +2454,17 @@ impl LocalDb {
                 priority: "high".into(),
                 due_date: today.clone(),
                 updated_at: now.clone(),
+                ..Default::default()
             },
             Task {
                 id: "m_demo_tsk_3".into(),
                 project_id: p2.id.clone(),
                 title: "Configurar webhook de citas en Kapso".into(),
                 status: "todo".into(),
-                priority: "normal".into(),
+                priority: "medium".into(),
                 due_date: today.clone(),
                 updated_at: now.clone(),
+                ..Default::default()
             },
         ];
         for t in tasks {
@@ -2286,13 +2474,12 @@ impl LocalDb {
         let t1 = TimeEntry {
             id: "m_demo_tim_1".into(),
             project_id: p1.id.clone(),
-            description: "Arquitectura de catálogo y diseño Figma".into(),
+            note: "Arquitectura de catálogo y diseño Figma".into(),
             date: today.clone(),
-            minutes: 150,
-            rate: 55.0,
+            minutes: 150.0,
             billable: true,
-            billed_doc_id: None,
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_time_entries", &t1.id, &serde_json::to_value(&t1)?, &now, None)?;
 
@@ -2613,11 +2800,17 @@ mod tests {
         assert_eq!(db.list_customers().expect("customers").len(), 3);
 
         // billWork -> genera factura borrador en crm_docs y marca las horas como facturadas
-        let doc_id = db
-            .bill_unbilled_hours("m_demo_prj_1")
-            .expect("bill")
-            .expect("doc_id");
-        assert!(doc_id.starts_with("mdoc_"));
+        let data = db.work_data().expect("work");
+        let work = data.view();
+        let project = work.project("m_demo_prj_1").expect("project");
+        let (entries, done_tasks) = work.unbilled_work(project, "all", &today_iso());
+        assert_eq!(entries.len(), 1);
+        assert!(done_tasks.is_empty());
+        let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+        let billed = db.bill_work("m_demo_prj_1", &ids, &[], "task").expect("bill").expect("doc");
+        assert_eq!(billed.items[0].name, "Horas de Rebranding + Tienda Online");
+        assert_eq!((billed.items[0].qty, billed.items[0].price), (2.5, 55.0));
+        let doc_id = billed.id;
         let snap2 = db.dashboard_snapshot().expect("snap2");
         assert_eq!(snap2.unbilled_hours, 0.0);
         assert_eq!(snap2.docs_count, 2);

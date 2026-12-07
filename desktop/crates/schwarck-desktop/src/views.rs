@@ -20,6 +20,7 @@ use gpui::{
 use gpui::prelude::FluentBuilder;
 use gpui_component::input::{Input, Textarea};
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
+use schwarck_core::work::duration_text;
 use schwarck_ui::{
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
@@ -2147,17 +2148,10 @@ fn render_home_widget_slot(
                 .iter()
                 .filter(|x| x.date == today)
                 .collect();
-            let today_min: u64 = today_entries.iter().map(|x| x.minutes).sum();
-            let today_bill_val: f64 = today_entries
-                .iter()
-                .filter(|x| x.billable)
-                .map(|x| (x.minutes as f64 / 60.0) * x.rate.max(50.0))
-                .sum();
-            let today_txt = if today_min >= 60 {
-                format!("{} h {} min", today_min / 60, today_min % 60)
-            } else {
-                format!("{today_min} min")
-            };
+            let work = app.work();
+            let today_min: f64 = today_entries.iter().map(|x| work.entry_minutes(x)).sum();
+            let today_bill_val: f64 = today_entries.iter().map(|x| work.entry_value(x)).sum();
+            let today_txt = duration_text(today_min);
             let progress_ratio = if active && pomo {
                 app.timer_pomodoro_progress()
             } else {
@@ -2333,7 +2327,7 @@ fn render_home_widget_slot(
                                 Some(IconName::Folder),
                                 pr.name.clone(),
                                 Some(cust_nm.to_string().into()),
-                                Some(if selected { "Activo".into() } else { format!("${:.0}/h", pr.hourly_rate.max(50.0)).into() }),
+                                Some(if selected { "Activo".into() } else { format!("${:.0}/h", pr.rate).into() }),
                                 false,
                                 p,
                             )
@@ -2555,17 +2549,9 @@ fn render_home_widget_slot(
                     )
                     .children(latest.into_iter().enumerate().map(|(si, entry)| {
                         let pid_opt = (!entry.project_id.is_empty()).then(|| entry.project_id.clone());
-                        let match_tid = app
-                            .snapshot
-                            .tasks
-                            .iter()
-                            .find(|t| t.title == entry.description)
-                            .map(|t| t.id.clone());
-                        let dur_lbl = if entry.minutes >= 60 {
-                            format!("{}h {}m", entry.minutes / 60, entry.minutes % 60)
-                        } else {
-                            format!("{}m", entry.minutes)
-                        };
+                        let match_tid = (!entry.task_id.is_empty()).then(|| entry.task_id.clone());
+                        let entry_lbl = app.work().entry_title(entry);
+                        let dur_lbl = duration_text(entry.minutes);
                         div()
                             .id(ElementId::Name(format!("hw-tm-ses-{si}").into()))
                             .px(px(8.0))
@@ -2576,7 +2562,7 @@ fn render_home_widget_slot(
                             .items_center()
                             .gap(px(7.0))
                             .child(div().w(px(6.0)).h(px(6.0)).flex_none().rounded_full().bg(if entry.billable { p.success } else { p.muted }))
-                            .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(entry.description.clone()))
+                            .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.fg).child(entry_lbl))
                             .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(dur_lbl))
                             .child(
                                 icon_button(
@@ -2724,18 +2710,19 @@ fn render_home_widget_slot(
                     1 => "ene", 2 => "feb", 3 => "mar", 4 => "abr", 5 => "may", 6 => "jun",
                     7 => "jul", 8 => "ago", 9 => "sep", 10 => "oct", 11 => "nov", _ => "dic",
                 });
-                let mut b_min = 0u64;
-                let mut o_min = 0u64;
+                let mut b_min = 0.0;
+                let mut o_min = 0.0;
                 let mut b_usd = 0.0;
                 let mut entries = Vec::new();
+                let work = app.work();
                 for e in &app.snapshot.time_entries {
                     if e.date == iso {
                         entries.push(e);
                         if e.billable {
-                            b_min += e.minutes;
-                            b_usd += (e.minutes as f64 / 60.0) * e.rate.max(50.0);
+                            b_min += work.entry_minutes(e);
+                            b_usd += work.entry_value(e);
                         } else {
-                            o_min += e.minutes;
+                            o_min += work.entry_minutes(e);
                         }
                     }
                 }
@@ -2953,11 +2940,7 @@ fn render_home_widget_slot(
                                         .find(|pr| pr.id == e.project_id)
                                         .map(|pr| pr.name.as_str())
                                         .unwrap_or("Estudio");
-                                    let dur = if e.minutes >= 60 {
-                                        format!("{}h {}m", e.minutes / 60, e.minutes % 60)
-                                    } else {
-                                        format!("{}m", e.minutes)
-                                    };
+                                    let dur = duration_text(e.minutes);
                                     div()
                                         .px(px(8.0))
                                         .py(px(6.0))
@@ -2973,7 +2956,7 @@ fn render_home_widget_slot(
                                                 .min_w(px(0.0))
                                                 .flex()
                                                 .flex_col()
-                                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.description.clone()))
+                                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(app.work().entry_title(e)))
                                                 .child(div().text_xs().text_color(p.muted).child(prj.to_string())),
                                         )
                                         .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(dur))
@@ -3758,12 +3741,10 @@ fn render_home_widget_slot(
                                 .unwrap_or("Proyecto interno");
 
                             let prj_entries: Vec<_> = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).collect();
-                            let mins: u64 = prj_entries.iter().map(|e| e.minutes).sum();
-                            let unbilled_usd: f64 = prj_entries
-                                .iter()
-                                .filter(|e| e.billable && e.billed_doc_id.is_none())
-                                .map(|e| (e.minutes as f64 / 60.0) * e.rate.max(pr.hourly_rate.max(50.0)))
-                                .sum();
+                            let work = app.work();
+                            let mins: f64 = prj_entries.iter().map(|e| work.entry_minutes(e)).sum();
+                            let unbilled_usd: f64 =
+                                prj_entries.iter().filter(|e| work.is_unbilled(e)).map(|e| work.entry_value(e)).sum();
                             let prj_due: f64 = app
                                 .snapshot
                                 .docs
@@ -3930,7 +3911,7 @@ fn render_home_widget_slot(
                                                 } else if pr.budget > 0.01 {
                                                     format!("Presup. ${:.0}", pr.budget)
                                                 } else {
-                                                    format!("${:.0}/h", pr.hourly_rate.max(50.0))
+                                                    format!("${:.0}/h", pr.rate)
                                                 }),
                                         )
                                         .children((unbilled_usd > 0.5).then(|| {
@@ -5606,7 +5587,7 @@ pub fn render_projects(
             div().flex().flex_col().gap(px(10.0)).children(app.snapshot.projects.iter().map(|pr| {
                 let pr_tasks = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).count();
                 let pr_done = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id && t.status == "done").count();
-                let mins: u64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
+                let mins: f64 = app.snapshot.time_entries.iter().filter(|e| e.project_id == pr.id).map(|e| e.minutes).sum();
                 let pct = if pr_tasks > 0 { (pr_done as f32 / pr_tasks as f32) * 100.0 } else { 0.0 };
                 let segs = pr_tasks.clamp(4, 8);
                 let done_segs = if pr_tasks > 0 { ((pr_done * segs) / pr_tasks).min(segs) } else { 0 };
@@ -5673,7 +5654,7 @@ pub fn render_projects(
                             .text_xs()
                             .text_color(p.muted)
                             .child(format!("{pr_done}/{pr_tasks} hitos y tareas · {:.1} h registradas", (mins as f64 / 60.0 * 10.0).round() / 10.0))
-                            .child(format!("Presupuesto ${:.0} · ${:.0}/h", pr.budget, pr.hourly_rate)),
+                            .child(format!("Presupuesto ${:.0} · ${:.0}/h", pr.budget, pr.rate)),
                     )
             })),
             p,
@@ -5872,7 +5853,7 @@ pub fn render_hours(
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
     let running = app.timer_started_at.is_some();
-    let total_min: u64 = app.snapshot.time_entries.iter().map(|t| t.minutes).sum();
+    let total_min: f64 = app.snapshot.time_entries.iter().map(|t| t.minutes).sum();
 
     div()
         .w_full()
@@ -5952,8 +5933,8 @@ pub fn render_hours(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", e.date, e.description)))
-                        .child(soft_chip(format!("{} min · ${:.0}/h", e.minutes, e.rate), Tone::Accent, p))
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", e.date, app.work().entry_title(e))))
+                        .child(soft_chip(format!("{} · ${:.0}/h", duration_text(e.minutes), app.work().rate_of(e)), Tone::Accent, p))
                 })),
                 p,
             )

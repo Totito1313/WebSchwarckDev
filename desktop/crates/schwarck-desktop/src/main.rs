@@ -33,7 +33,7 @@ use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense,
-    HomeWidgetSlot, Lead, Page, PayTemplate, Project, Task, TimeEntry, build_whatsapp_reminder,
+    HomeWidgetSlot, Lead, Page, PayTemplate, build_whatsapp_reminder,
     default_home_layout, today_iso,
 };
 use schwarck_core::notifications::{
@@ -409,6 +409,8 @@ pub struct SchwarckApp {
     pub db: LocalDb,
     pub db_path: String,
     pub snapshot: DashboardSnapshot,
+    /// `state.settings`: los ajustes efectivos del negocio (tarifa general, moneda…).
+    pub biz: schwarck_core::editor::Settings,
     pub stats: LocalDbStats,
     pub notifications: Vec<StudioNotification>,
     pub dnd_prefs: DndPrefs,
@@ -634,7 +636,10 @@ impl SchwarckApp {
         let home_layout = db.load_home_layout();
         let home_shortcuts = db.load_home_shortcuts();
         let saved_notes = db.load_home_notes();
+        // `ensureKeys()` al abrir: clave a cada proyecto y número a cada tarea que no los tengan.
+        let _ = db.ensure_work_keys();
         let snapshot = db.dashboard_snapshot().unwrap_or_default();
+        let biz = db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
         let dnd_status = evaluate_dnd(&dnd_prefs, chrono::Local::now());
@@ -740,6 +745,7 @@ impl SchwarckApp {
             db,
             db_path,
             snapshot,
+            biz,
             stats,
             notifications,
             dnd_prefs,
@@ -926,13 +932,18 @@ impl SchwarckApp {
         (self.timer_elapsed_secs() as f32 / 1500.0).clamp(0.0, 1.0)
     }
 
+    /// Las cuentas de `negocio-work.js` sobre lo cargado.
+    pub fn work(&self) -> schwarck_core::work::Work<'_> {
+        schwarck_core::work::Work::of(&self.snapshot, &self.biz)
+    }
+
+    /// `rateOf` de la entrada que se guardaría: la de su tarea, su proyecto o la general.
     pub fn timer_current_rate(&self) -> f64 {
-        self.timer_project_id
-            .as_deref()
-            .and_then(|pid| self.snapshot.projects.iter().find(|pr| pr.id == pid))
-            .or_else(|| self.snapshot.projects.first())
-            .map(|pr| pr.hourly_rate.max(50.0))
-            .unwrap_or(50.0)
+        let w = self.work();
+        if let Some(t) = self.timer_task_id.as_deref().and_then(|id| w.task(id)) {
+            return w.task_rate(t);
+        }
+        self.timer_project_id.as_deref().and_then(|id| w.project(id)).map_or(w.hourly_rate, |p| p.rate)
     }
 
     pub fn timer_live_value(&self) -> f64 {
@@ -1024,6 +1035,7 @@ impl SchwarckApp {
     /// Vuelve a leer SQLite sin avisar (lo que la web guarda en silencio, como un lead nuevo).
     fn refresh_data(&mut self) {
         self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
+        self.biz = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
         self.stats = self.db.stats().unwrap_or_default();
         self.dnd_prefs = self.db.load_dnd_prefs().unwrap_or_default();
         self.dnd_status = evaluate_dnd(&self.dnd_prefs, chrono::Local::now());
@@ -1769,15 +1781,14 @@ impl SchwarckApp {
             } else {
                 format!("{} · Proyecto", if customer.company.is_empty() { &customer.name } else { &customer.company })
             };
-            if let Ok(pr) = self.db.save_project(Project {
-                name: name.clone(),
-                customer_id: customer.id.clone(),
-                status: "active".into(),
-                budget: lead.value,
-                currency: currency.clone(),
-                description: lead.interest.trim().to_string(),
-                ..Default::default()
-            }) {
+            // `{ ...newProject(customer), name, status: 'active', currency, budget, description }`.
+            let mut project = schwarck_core::work::new_project(Some(&customer), &self.biz);
+            project.name = name.clone();
+            project.status = "active".into();
+            project.budget = lead.value;
+            project.currency = currency.clone();
+            project.description = lead.interest.trim().to_string();
+            if let Ok(pr) = self.db.save_project(project) {
                 let _ = self.db.update_lead(&lead_id, |l| l.log_activity("note", format!("Proyecto inicial creado: {}", pr.name)));
                 project_id = Some(pr.id);
                 project_name = name;
@@ -2690,16 +2701,16 @@ impl SchwarckApp {
             }
             ModalKind::NewProject => {
                 let name = text("name");
-                let _ = self.db.save_project(Project {
-                    name: name.clone(),
-                    customer_id: text("customer"),
-                    status: "pending".into(),
-                    budget: amount("budget"),
-                    hourly_rate: amount("rate"),
-                    currency: cur("currency"),
-                    due_date: text("due"),
-                    ..Default::default()
-                });
+                let customer_id = text("customer");
+                let customer = self.snapshot.customers.iter().find(|c| c.id == customer_id);
+                let mut project = schwarck_core::work::new_project(customer, &self.biz);
+                project.code = schwarck_core::work::code_from(&name, &self.work().taken_codes(""));
+                project.name = name.clone();
+                project.budget = amount("budget");
+                project.rate = amount("rate");
+                project.currency = cur("currency");
+                project.due_date = text("due");
+                let _ = self.db.save_project(project);
                 self.close_modal(cx);
                 if !from_home && self.active_section != Section::Proyectos {
                     self.go_section(Section::Proyectos, cx);
@@ -2707,14 +2718,11 @@ impl SchwarckApp {
                 self.reload(format!("Proyecto {name} creado"), Tone::Success, cx);
             }
             ModalKind::NewTask => {
-                let _ = self.db.save_task(Task {
-                    project_id: text("project"),
-                    title: text("title"),
-                    status: "todo".into(),
-                    priority: Some(text("priority")).filter(|x| !x.is_empty()).unwrap_or_else(|| "medium".into()),
-                    due_date: text("due"),
-                    ..Default::default()
-                });
+                let mut task = self.work().new_task(&text("project"), "todo", "");
+                task.title = text("title");
+                task.priority = text("priority");
+                task.due_date = text("due");
+                let _ = self.db.save_task(task);
                 self.close_modal(cx);
                 if !from_home && self.active_section != Section::Tareas {
                     self.go_section(Section::Tareas, cx);
@@ -3372,14 +3380,21 @@ impl SchwarckApp {
         }
     }
 
+    /// `billWork` con todo lo pendiente del proyecto, agrupado por tarea.
     pub fn bill_project_hours(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        match self.db.bill_unbilled_hours(project_id) {
-            Ok(Some(doc_id)) => {
+        let (entries, tasks): (Vec<String>, Vec<String>) = {
+            let w = self.work();
+            let Some(p) = w.project(project_id) else { return };
+            let (entries, tasks) = w.unbilled_work(p, "all", &today_iso());
+            (entries.iter().map(|e| e.id.clone()).collect(), tasks.iter().map(|t| t.id.clone()).collect())
+        };
+        match self.db.bill_work(project_id, &entries, &tasks, "task") {
+            Ok(Some(doc)) => {
                 self.go_section(Section::Facturas, cx);
-                self.editing_doc_id = Some(doc_id.clone());
-                self.reload(format!("billWork: borrador {doc_id} abierto"), Tone::Success, cx);
+                self.editing_doc_id = Some(doc.id.clone());
+                self.reload("Factura creada con las horas", Tone::Success, cx);
             }
-            _ => self.push_toast("Sin horas facturables pendientes", Tone::Warning, cx),
+            _ => self.push_toast("No hay horas ni tareas por facturar", Tone::Warning, cx),
         }
     }
 
@@ -3502,31 +3517,26 @@ impl SchwarckApp {
     }
 
     pub fn quick_add_time_on_date(&mut self, date_iso: String, minutes: u64, cx: &mut Context<Self>) {
-        let target_proj = self
-            .timer_project_id
-            .as_deref()
-            .and_then(|pid| self.snapshot.projects.iter().find(|p| p.id == pid))
-            .or_else(|| self.snapshot.projects.first());
-        let (prj_id, rate) = target_proj
-            .map(|p| (p.id.clone(), p.hourly_rate.max(50.0)))
-            .unwrap_or_else(|| (String::new(), 50.0));
-        let desc = self
-            .timer_task_id
-            .as_deref()
-            .and_then(|tid| self.snapshot.tasks.iter().find(|t| t.id == tid))
-            .map(|t| t.title.clone())
-            .unwrap_or_else(|| "Bloque de trabajo registrado".into());
-        let _ = self.db.save_time_entry(TimeEntry {
-            project_id: prj_id,
-            description: desc.clone(),
-            date: date_iso,
-            minutes,
-            rate,
-            billable: self.timer_billable,
-            ..Default::default()
-        });
+        // Como `startTimer({ projectId: t?.projectId || projectId, taskId })` de `Horas.jsx`.
+        let (entry, title) = {
+            let w = self.work();
+            let task = self.timer_task_id.as_deref().and_then(|id| w.task(id));
+            let project_id =
+                task.map(|t| t.project_id.clone()).filter(|id| !id.is_empty()).or_else(|| self.timer_project_id.clone());
+            let mut e = schwarck_core::work::new_entry(
+                project_id.as_deref().unwrap_or(""),
+                task.map_or("", |t| t.id.as_str()),
+                &date_iso,
+                minutes as f64,
+                "",
+            );
+            e.billable = self.timer_billable;
+            let title = w.entry_title(&e);
+            (e, title)
+        };
+        let _ = self.db.save_time_entry(entry);
         self.reload(
-            format!("+{minutes} min en «{desc}»{}", if self.timer_billable { "" } else { " (interno)" }),
+            format!("Guardado: {} en «{title}».", schwarck_core::work::duration_text(minutes as f64)),
             Tone::Success,
             cx,
         );

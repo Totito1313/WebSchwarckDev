@@ -14,6 +14,7 @@ pub mod markup;
 pub mod models;
 pub mod notifications;
 pub mod sync;
+pub mod work;
 
 use std::path::PathBuf;
 use thiserror::Error;

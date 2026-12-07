@@ -194,7 +194,9 @@ impl LocalDb {
         Ok(outbox_id)
     }
 
-    /// Aplica una fila recibida desde `crm_sync_pull` (sin tocar `outbox`).
+    /// Aplica una fila recibida desde `crm_sync_pull` (sin tocar `outbox`). Se guarda como el móvil
+    /// (`crm-sync.ts`): el `data` de la fila, suelto, con su `id` (y en los documentos el número y el
+    /// estado que da el servidor); los eventos, enlaces y pagos de documentos van tal cual.
     pub fn apply_remote_crm_row(
         &self,
         tbl: &str,
@@ -203,7 +205,7 @@ impl LocalDb {
         server_updated_at: &str,
         deleted_at: Option<&str>,
     ) -> Result<()> {
-        let json = serde_json::to_string(payload)?;
+        let json = serde_json::to_string(&pulled_body(tbl, row_id, payload))?;
         let conn = self.conn.lock().expect("sqlite lock poisoned");
         conn.execute(
             "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at)
@@ -227,7 +229,7 @@ impl LocalDb {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).map(|v| unwrap_pulled(tbl, row_id, v)))
     }
 
     /// Los ajustes guardados del negocio (`crm_settings/default`), sueltos: si la fila viene cruda
@@ -268,14 +270,14 @@ impl LocalDb {
     pub fn list_crm_rows(&self, tbl: &str) -> Result<Vec<Value>> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");
         let mut stmt = conn.prepare(
-            "SELECT json FROM crm_rows WHERE tbl = ?1 AND deleted_at IS NULL ORDER BY server_updated_at DESC",
+            "SELECT id, json FROM crm_rows WHERE tbl = ?1 AND deleted_at IS NULL ORDER BY server_updated_at DESC",
         )?;
-        let rows = stmt.query_map(params![tbl], |r| r.get::<_, String>(0))?;
+        let rows = stmt.query_map(params![tbl], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut out = Vec::new();
         for item in rows {
-            let raw = item?;
+            let (id, raw) = item?;
             if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                out.push(v);
+                out.push(unwrap_pulled(tbl, &id, v));
             }
         }
         Ok(out)
@@ -370,6 +372,41 @@ impl LocalDb {
     }
 }
 
+/// Una fila tal como la manda `crm_sync_pull` (`{ id, data: {..}, server_updated_at, … }`).
+fn is_server_row(v: &Value) -> bool {
+    v.get("data").is_some_and(Value::is_object) && v.get("server_updated_at").is_some()
+}
+
+/// Una fila que un pull anterior guardó cruda se lee suelta.
+fn unwrap_pulled(tbl: &str, row_id: &str, v: Value) -> Value {
+    if tbl != "crm_settings" && is_server_row(&v) { pulled_body(tbl, row_id, &v) } else { v }
+}
+
+/// Lo que se guarda de una fila del pull (`crm-sync.ts:369`). Lo que ya viene suelto (lo que se
+/// aplica desde el propio escritorio) se guarda tal cual.
+pub fn pulled_body(tbl: &str, row_id: &str, row: &Value) -> Value {
+    if matches!(tbl, "crm_doc_events" | "crm_doc_shares" | "crm_doc_payments") || !is_server_row(row) {
+        return row.clone();
+    }
+    let mut body = match row.get("data") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    if tbl != "crm_settings" {
+        body.insert("id".into(), Value::String(row_id.to_string()));
+    }
+    if tbl == "crm_docs" {
+        for key in ["number", "status"] {
+            if let Some(Value::String(v)) = row.get(key)
+                && !v.is_empty()
+            {
+                body.insert(key.into(), Value::String(v.clone()));
+            }
+        }
+    }
+    Value::Object(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +483,34 @@ mod tests {
         let out = db.list_outbox("crm").unwrap();
         let item = out.iter().find(|o| o.tbl == "crm_settings").unwrap();
         assert_eq!(item.payload["name"], "Otro");
+    }
+
+    #[test]
+    fn pulled_rows_are_stored_flat_like_crm_sync() {
+        let db = LocalDb::open_in_memory().expect("db");
+        let at = "2026-12-07T10:00:00Z";
+        let raw = json!({ "id": "p1", "data": { "name": "Sitio", "rate": 40 }, "server_updated_at": at, "tenant_id": "t" });
+        db.apply_remote_crm_row("crm_projects", "p1", &raw, at, None).expect("project");
+        assert_eq!(db.list_crm_rows("crm_projects").expect("rows")[0], json!({ "id": "p1", "name": "Sitio", "rate": 40 }));
+
+        let doc = json!({ "id": "d1", "data": { "type": "invoice", "number": "" }, "number": "FAC-2026-0001", "status": "sent", "server_updated_at": at });
+        db.apply_remote_crm_row("crm_docs", "d1", &doc, at, None).expect("doc");
+        assert_eq!(
+            db.get_crm_row("crm_docs", "d1").expect("get"),
+            Some(json!({ "id": "d1", "type": "invoice", "number": "FAC-2026-0001", "status": "sent" }))
+        );
+
+        // Los pagos de documentos van tal cual; lo que ya viene suelto, también.
+        let pay = json!({ "id": "x1", "doc_id": "d1", "data": { "amount": 5 }, "server_updated_at": at });
+        db.apply_remote_crm_row("crm_doc_payments", "x1", &pay, at, None).expect("pay");
+        assert_eq!(db.get_crm_row("crm_doc_payments", "x1").expect("get"), Some(pay));
+        let flat = json!({ "id": "t1", "title": "Hola" });
+        db.apply_remote_crm_row("crm_tasks", "t1", &flat, at, None).expect("task");
+        assert_eq!(db.get_crm_row("crm_tasks", "t1").expect("get"), Some(flat));
+
+        // Una fila que un pull anterior dejó cruda se lee suelta.
+        db.upsert_crm_local("crm_pages", "g1", &json!({ "id": "g1", "data": { "title": "Brief" }, "server_updated_at": at }))
+            .expect("old raw");
+        assert_eq!(db.list_crm_rows("crm_pages").expect("pages")[0], json!({ "id": "g1", "title": "Brief" }));
     }
 }

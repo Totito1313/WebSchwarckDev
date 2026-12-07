@@ -114,14 +114,11 @@ impl LocalDb {
             let trimmed: String = msg.body.chars().take(72).collect();
             format!("Chat ({}): {trimmed}", msg.author)
         };
-        let task = self.save_task(Task {
-            project_id: prj_id,
-            title,
-            status: "todo".into(),
-            priority: "high".into(),
-            due_date: today_iso(),
-            ..Default::default()
-        })?;
+        let mut task = self.work_data()?.view().new_task(&prj_id, "todo", "");
+        task.title = title;
+        task.priority = "high".into();
+        task.due_date = today_iso();
+        let task = self.save_task(task)?;
         msg.converted_task_id = Some(task.id.clone());
         self.save_chat_message(msg)?;
         Ok(Some(task))

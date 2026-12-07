@@ -185,53 +185,64 @@ impl SupabaseClient {
             .unwrap_or_default();
 
         let url = format!("{}/rest/v1/rpc/crm_sync_pull", self.base_url);
-        let res = self
-            .http
-            .post(&url)
-            .header("apikey", &self.anon_key)
-            .bearer_auth(self.bearer())
-            .json(&json!({ "p_cursors": cursors, "p_limit": 500 }))
-            .send()
-            .await?;
-
-        let status = res.status().as_u16();
-        let body: Value = res.json().await?;
-        if status >= 400 {
-            return Err(CoreError::Api {
-                status,
-                message: body.to_string(),
-            });
-        }
-
         let mut changed = 0usize;
-        if let Some(tables) = body.get("tables").and_then(Value::as_object) {
-            for (tbl, rows_val) in tables {
-                if let Some(rows) = rows_val.as_array() {
-                    for row in rows {
-                        let id = row
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or("default");
-                        let srv = row
-                            .get("server_updated_at")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let deleted = row.get("deleted_at").and_then(Value::as_str);
-                        db.apply_remote_crm_row(tbl, id, row, srv, deleted)?;
-                        changed += 1;
+        // Como el móvil (`crm-sync.ts`): páginas de 500 mientras alguna tabla diga `has_more`.
+        for _page in 0..200 {
+            let res = self
+                .http
+                .post(&url)
+                .header("apikey", &self.anon_key)
+                .bearer_auth(self.bearer())
+                .json(&json!({ "p_cursors": cursors, "p_limit": 500 }))
+                .send()
+                .await?;
+
+            let status = res.status().as_u16();
+            let body: Value = res.json().await?;
+            if status >= 400 {
+                return Err(CoreError::Api {
+                    status,
+                    message: body.to_string(),
+                });
+            }
+
+            if let Some(tables) = body.get("tables").and_then(Value::as_object) {
+                for (tbl, rows_val) in tables {
+                    if let Some(rows) = rows_val.as_array() {
+                        for row in rows {
+                            let id = row
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("default");
+                            let srv = row
+                                .get("server_updated_at")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            let deleted = row.get("deleted_at").and_then(Value::as_str);
+                            db.apply_remote_crm_row(tbl, id, row, srv, deleted)?;
+                            // El servidor no devuelve cursores: el de cada tabla es la marca más nueva.
+                            if !srv.is_empty() && cursors.get(tbl.as_str()).is_none_or(|c| srv > c.as_str()) {
+                                cursors.insert(tbl.clone(), srv.to_string());
+                            }
+                            changed += 1;
+                        }
                     }
                 }
             }
-        }
 
-        if let Some(next_cursors) = body.get("cursors").and_then(Value::as_object) {
-            for (k, v) in next_cursors {
-                if let Some(ts) = v.as_str() {
-                    cursors.insert(k.clone(), ts.to_string());
+            if let Some(next_cursors) = body.get("cursors").and_then(Value::as_object) {
+                for (k, v) in next_cursors {
+                    if let Some(ts) = v.as_str() {
+                        cursors.insert(k.clone(), ts.to_string());
+                    }
                 }
             }
             let raw = serde_json::to_string(&cursors)?;
             db.set_meta(CURSORS_META_KEY, &raw)?;
+            let more = body.get("has_more").and_then(Value::as_object).is_some_and(|m| m.values().any(|v| v.as_bool() == Some(true)));
+            if !more {
+                break;
+            }
         }
 
         Ok(changed)
