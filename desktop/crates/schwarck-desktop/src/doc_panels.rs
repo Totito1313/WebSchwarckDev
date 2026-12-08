@@ -561,7 +561,7 @@ impl SchwarckApp {
                     .h(px(4.0))
                     .rounded(px(2.0))
                     .overflow_hidden()
-                    .bg(p.default_soft)
+                    .bg(p.surface_tertiary)
                     .child(div().absolute().left_0().top_0().h_full().w(gpui::relative(ratio as f32)).rounded(px(2.0)).bg(if paid_all { p.success } else { p.accent })),
             )
             .child(

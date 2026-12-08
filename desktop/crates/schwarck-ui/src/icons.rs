@@ -111,6 +111,7 @@ pub enum IconName {
     Bookmark,
     Briefcase,
     Picture,
+    Wrench,
 }
 
 impl IconName {
@@ -219,6 +220,7 @@ impl IconName {
         IconName::Bookmark,
         IconName::Briefcase,
         IconName::Picture,
+        IconName::Wrench,
     ];
 
     pub fn svg_bytes(self) -> &'static [u8] {
@@ -327,6 +329,7 @@ impl IconName {
             IconName::Bookmark => include_bytes!("../assets/icons/bookmark.svg"),
             IconName::Briefcase => include_bytes!("../assets/icons/briefcase.svg"),
             IconName::Picture => include_bytes!("../assets/icons/picture.svg"),
+            IconName::Wrench => include_bytes!("../assets/icons/wrench.svg"),
         }
     }
 }

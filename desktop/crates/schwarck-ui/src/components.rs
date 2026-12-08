@@ -397,35 +397,17 @@ pub fn page_header(
     actions: Option<AnyElement>,
     p: Palette,
 ) -> Div {
-    let mut row = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(px(16.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.muted)
-                        .child(eyebrow.into()),
-                )
-                .child(
-                    div()
-                        .text_size(px(30.0))
-                        .line_height(px(36.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child(title.into()),
-                )
-                .child(div().text_sm().text_color(p.muted).child(description.into())),
-        );
+    let eyebrow: SharedString = eyebrow.into();
+    let description: SharedString = description.into();
+    let mut text = div().flex().min_w(px(0.0)).flex_col().gap(px(4.0));
+    if !eyebrow.is_empty() {
+        text = text.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow));
+    }
+    text = text.child(div().text_size(px(30.0)).line_height(px(36.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()));
+    if !description.is_empty() {
+        text = text.child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child(description));
+    }
+    let mut row = div().w_full().flex().flex_wrap().items_end().justify_between().gap(px(16.0)).child(text);
     if let Some(a) = actions {
         row = row.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(a));
     }

@@ -252,6 +252,12 @@ pub enum Tone {
 }
 
 impl Palette {
+    /// `--surface-hover` de HeroUI v3 (`color-mix(in oklab, var(--surface) 92%, var(--surface-foreground) 8%)`):
+    /// el fondo de una `Card` enlazada al pasar (`hover:bg-surface-hover`).
+    pub fn card_hover(self) -> Hsla {
+        if self.dark { color_mix_oklab(0x17171a, 92.0, 0xffffff, 8.0) } else { color_mix_oklab(0xffffff, 92.0, 0x0b0b0c, 8.0) }
+    }
+
     /// Color de texto/icono sobre fondo suave (`--*-soft-foreground` en HeroUI v3).
     pub fn tone_fg(self, tone: Tone) -> Hsla {
         match tone {

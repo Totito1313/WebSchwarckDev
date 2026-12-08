@@ -39,6 +39,8 @@ pub enum FieldKind {
     Date,
     /// `SwitchField`.
     Switch,
+    /// `RadioGroup` con su `Label` y un `Radio` por opción (clave, texto y `Description`).
+    Radio(&'static [(&'static str, &'static str, &'static str)]),
     /// La foto de `ServiceForm`: miniatura `size-16`, `UploadButton` («Subir foto» o «Cambiar foto»),
     /// «Quitar» y la nota `text-xs text-muted`. Guarda la URL (o nada) en el valor del campo.
     Photo,
@@ -56,10 +58,12 @@ pub struct FieldSpec {
     pub description: SharedString,
     /// Texto de `FieldError` cuando falta un obligatorio (vacío: solo el borde rojo).
     pub missing: SharedString,
+    /// `className="font-mono uppercase"` del `Input` (la Clave de un proyecto).
+    pub mono: bool,
 }
 
 impl FieldSpec {
-    fn new(key: &'static str, label: impl Into<SharedString>, kind: FieldKind) -> Self {
+    pub(crate) fn new(key: &'static str, label: impl Into<SharedString>, kind: FieldKind) -> Self {
         Self {
             key,
             label: label.into(),
@@ -69,23 +73,28 @@ impl FieldSpec {
             placeholder: SharedString::default(),
             description: SharedString::default(),
             missing: SharedString::default(),
+            mono: false,
         }
     }
-    fn req(mut self, missing: &'static str) -> Self {
+    pub(crate) fn req(mut self, missing: &'static str) -> Self {
         self.required = true;
         self.missing = missing.into();
         self
     }
-    fn full(mut self) -> Self {
+    pub(crate) fn full(mut self) -> Self {
         self.full = true;
         self
     }
-    fn ph(mut self, text: impl Into<SharedString>) -> Self {
+    pub(crate) fn ph(mut self, text: impl Into<SharedString>) -> Self {
         self.placeholder = text.into();
         self
     }
-    fn desc(mut self, text: impl Into<SharedString>) -> Self {
+    pub(crate) fn desc(mut self, text: impl Into<SharedString>) -> Self {
         self.description = text.into();
+        self
+    }
+    pub(crate) fn mono(mut self) -> Self {
+        self.mono = true;
         self
     }
 }
@@ -113,6 +122,10 @@ pub struct FormSpec {
     /// Arriba y abajo: 3 (`p-[3px]`) o 7 en `FormModal` (3 + rejilla `py-1`).
     pub body_pad_y: f32,
     pub fields: Vec<FieldSpec>,
+    /// Párrafo `rounded-2xl bg-surface-secondary p-3 text-sm sm:col-span-2` al final (el resumen de
+    /// «Facturar horas»); `true` cuando no hay nada que facturar (`text-muted`, que ya hereda de
+    /// `Modal.Body`, así que se pinta igual).
+    pub callout: Option<(SharedString, bool)>,
 }
 
 /// Dónde vive el valor de cada campo.
@@ -361,6 +374,13 @@ pub fn proposal_template(key: &str) -> ProposalTemplate {
     PROPOSAL_TEMPLATES.iter().copied().find(|t| t.0 == key).unwrap_or(PROPOSAL_TEMPLATES[PROPOSAL_TEMPLATES.len() - 1])
 }
 
+/// «Una línea por» de `BillHours`: clave de `billWork`, texto y `Description` de cada `Radio`.
+pub const BILL_GROUPS: &[(&str, &str, &str)] = &[
+    ("task", "Tarea", "Las horas de cada tarea juntas."),
+    ("day", "Día", "El trabajo de cada día."),
+    ("entry", "Entrada", "Cada registro de horas por separado."),
+];
+
 /// `CAMPAIGN_STATUS` de `negocio-contenido.js`.
 pub const CAMPAIGN_STATUS: &[(&str, &str)] = &[("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
 
@@ -393,6 +413,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         body_pad_x: 4.0,
         body_pad_y: 7.0,
         fields,
+        callout: None,
     };
     match kind {
         ModalKind::Login => FormSpec {
@@ -475,23 +496,47 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 ],
             )
         }
-        // `ProjectForm` (`Proyectos.jsx:77-164`).
-        ModalKind::NewProject => FormSpec {
-            inline_errors: false,
-            ..base(
-            "Nuevo proyecto",
-            "Crear proyecto",
-            560.0,
-            vec![
-                FieldSpec::new("name", "Nombre", Text).req("Escribe el nombre.").ph("Rediseño de la web"),
-                FieldSpec::new("customer", "Cliente", Select(Options::Customers)).req("Elige de qué cliente es el proyecto.").ph("¿De quién es?"),
-                FieldSpec::new("currency", "Moneda", Currency).full(),
-                FieldSpec::new("budget", format!("Presupuesto ({cur})"), Amount),
-                FieldSpec::new("rate", format!("Tarifa por hora ({cur})"), Amount).desc("La de sus tareas y horas, si no tienen otra."),
-                FieldSpec::new("due", "Entrega", Date),
-            ],
-        )
-        },
+        // `ProjectForm` (`Proyectos.jsx:77-164`): solo para editar; crear es el asistente `NuevoProyecto`.
+        ModalKind::EditProject => {
+            let code = values.get("code").map(|c| schwarck_core::work::clean_code(c)).filter(|c| !c.is_empty()).unwrap_or_else(|| "WEB".into());
+            FormSpec {
+                inline_errors: false,
+                ..base(
+                    "Editar proyecto",
+                    "Guardar",
+                    560.0,
+                    vec![
+                        FieldSpec::new("name", "Nombre", Text).req("").ph("Rediseño de la web"),
+                        FieldSpec::new("code", "Clave", Text).mono().ph("WEB").desc(format!("Las tareas se numeran con ella: {code}-12.")),
+                        FieldSpec::new("customer", "Cliente", Select(Options::Customers)).ph("¿De quién es?"),
+                        FieldSpec::new("currency", "Moneda", Currency).full(),
+                        FieldSpec::new("budget", format!("Presupuesto ({cur})"), Amount),
+                        FieldSpec::new("rate", format!("Tarifa por hora ({cur})"), Amount).desc("La de sus tareas y horas, si no tienen otra."),
+                        FieldSpec::new("start", "Empieza", Date),
+                        FieldSpec::new("due", "Entrega", Date),
+                        FieldSpec::new("description", "Descripción", Area(2)).full(),
+                    ],
+                )
+            }
+        }
+        // `BillHours` (`Proyectos.jsx:276-319`): el tramo, cómo agrupar y el resumen de lo que entra.
+        ModalKind::BillHours => {
+            let name = values.get("__project").cloned().unwrap_or_default();
+            let summary = values.get("__summary").cloned().unwrap_or_default();
+            let nothing = values.get("__nothing").is_some_and(|v| !v.is_empty());
+            FormSpec {
+                callout: Some((summary.into(), nothing)),
+                ..base(
+                    &format!("Facturar horas de {name}"),
+                    "Crear la factura",
+                    560.0,
+                    vec![
+                        FieldSpec::new("period", "Qué horas", Select(Options::Static(&schwarck_core::work::BILL_PERIODS))).full(),
+                        FieldSpec::new("group", "Una línea por", Radio(BILL_GROUPS)).full(),
+                    ],
+                )
+            }
+        }
         // La web crea la tarea en el tablero y abre su ficha (`Tarea.jsx`); aquí se piden sus datos.
         ModalKind::NewTask => base(
             "Nueva tarea",
@@ -627,9 +672,12 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
             }));
             FormSpec { inline_errors: false, ..base(&format!("Registrar pago · {number}"), &submit, 560.0, fields) }
         }
-        ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding => {
-            base("", "", 560.0, vec![])
-        }
+        ModalKind::CommandPalette
+        | ModalKind::WidgetGallery
+        | ModalKind::ProposalTemplates
+        | ModalKind::LostLead
+        | ModalKind::LeadOnboarding
+        | ModalKind::NewProject => base("", "", 560.0, vec![]),
     }
 }
 
@@ -784,12 +832,41 @@ mod tests {
     }
 
     #[test]
-    fn project_labels_follow_the_chosen_currency() {
+    fn project_form_follows_proyectos_jsx() {
         let mut v = BTreeMap::new();
         v.insert("currency", "VES".to_string());
-        let spec = form_spec(ModalKind::NewProject, false, &v);
-        assert_eq!(spec.fields[3].label.as_ref(), "Presupuesto (VES)");
-        assert_eq!(spec.fields[4].label.as_ref(), "Tarifa por hora (VES)");
+        v.insert("code", "cafe1".to_string());
+        let spec = form_spec(ModalKind::EditProject, true, &v);
+        assert_eq!(spec.title.as_ref(), "Editar proyecto");
+        assert_eq!(spec.submit.as_ref(), "Guardar");
+        assert!(!spec.inline_errors);
+        let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, ["name", "code", "customer", "currency", "budget", "rate", "start", "due", "description"]);
+        assert!(spec.fields[1].mono);
+        assert_eq!(spec.fields[1].description.as_ref(), "Las tareas se numeran con ella: CAFE1-12.");
+        assert_eq!(spec.fields[4].label.as_ref(), "Presupuesto (VES)");
+        assert_eq!(spec.fields[5].label.as_ref(), "Tarifa por hora (VES)");
+        assert!(spec.fields[0].required && !spec.fields[2].required);
+        assert!(spec.fields[3].full && spec.fields[8].full);
+        // Sin clave escrita, la ayuda usa «WEB».
+        let blank = form_spec(ModalKind::EditProject, true, &BTreeMap::new());
+        assert_eq!(blank.fields[1].description.as_ref(), "Las tareas se numeran con ella: WEB-12.");
+    }
+
+    #[test]
+    fn bill_hours_form_follows_bill_hours_jsx() {
+        let mut v = BTreeMap::new();
+        v.insert("__project", "Tienda".to_string());
+        v.insert("__summary", "No hay nada pendiente de facturar en ese tramo.".to_string());
+        v.insert("__nothing", "1".to_string());
+        let spec = form_spec(ModalKind::BillHours, false, &v);
+        assert_eq!(spec.title.as_ref(), "Facturar horas de Tienda");
+        assert_eq!(spec.submit.as_ref(), "Crear la factura");
+        assert_eq!(spec.width, 560.0);
+        assert_eq!(spec.fields[0].kind, FieldKind::Select(Options::Static(&schwarck_core::work::BILL_PERIODS)));
+        assert_eq!(spec.fields[1].kind, FieldKind::Radio(BILL_GROUPS));
+        assert_eq!(spec.callout, Some(("No hay nada pendiente de facturar en ese tramo.".into(), true)));
+        assert_eq!(BILL_GROUPS.iter().map(|g| g.0).collect::<Vec<_>>(), ["task", "day", "entry"]);
     }
 
     #[test]

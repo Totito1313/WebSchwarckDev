@@ -15,6 +15,8 @@ mod doc_sheet;
 mod documents;
 mod forms;
 mod lead_dialogs;
+mod markdown;
+mod projects;
 mod views;
 
 use gpui::{
@@ -54,7 +56,7 @@ use schwarck_ui::{
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
     currency_segment_content, form_grid, format_date_es, hero_calendar, hero_calendar_cell,
     hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_description, hero_field_frame,
-    hero_field_group, hero_label, hero_chip, hero_list_item, hero_listbox_item, hero_search_field, hero_select_popover, hero_select_trigger,
+    hero_field_group, hero_label, hero_chip, hero_list_item, hero_radio, hero_listbox_item, hero_search_field, hero_select_popover, hero_select_trigger,
     hero_text_field, hero_toggle_segment, search_clear_button, step_month, switch_field,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -365,7 +367,12 @@ pub enum ModalKind {
     NewCatalogItem,
     EditCatalogItem,
     NewPayTemplate,
+    /// `NuevoProyecto.jsx`: el asistente por pasos (no es un `FormModal`).
     NewProject,
+    /// `ProjectForm` (`Proyectos.jsx`): «Editar proyecto».
+    EditProject,
+    /// `BillHours` (`Proyectos.jsx`): «Facturar horas» de un proyecto.
+    BillHours,
     NewTask,
     NewDoc(&'static str),
     AddDocLine,
@@ -511,6 +518,19 @@ pub struct SchwarckApp {
     pub view_w: f32,
     /// Ficha desde la que se creó una página nueva (`PagesPanel` → `createPage({ customerId })`).
     pub page_scope_customer: Option<String>,
+    /// Ficha de proyecto desde la que se creó una página (`createPage({ projectId })`).
+    pub page_scope_project: Option<String>,
+    /// Ficha abierta (`#/proyectos/<id>`): ocupa la sección Proyectos en lugar de la lista.
+    pub project_page: Option<String>,
+    /// Pestaña de la lista de proyectos (`useState('open')`).
+    pub projects_filter: &'static str,
+    /// Menú abierto en la ficha: `status` (el estado) o `more` (la flecha de «Nueva tarea»).
+    pub project_menu: Option<&'static str>,
+    pub editing_project_id: Option<String>,
+    pub billing_project_id: Option<String>,
+    /// El asistente «Nuevo proyecto» abierto y sus campos de texto.
+    pub project_wizard: Option<projects::ProjectWizard>,
+    pub wiz: projects::WizardInputs,
     pub docs_filter: &'static str,
     pub docs_chart_focus: Option<usize>,
     pub docs_donut_focus: Option<usize>,
@@ -713,6 +733,15 @@ impl SchwarckApp {
                     {
                         this.payment_field_changed(key, cx);
                     }
+                    // `ProjectForm`: la clave se limpia al escribir y su descripción la repite.
+                    if this.active_modal == Some(ModalKind::EditProject) && this.form_key_of(st.entity_id()) == Some("code") {
+                        let typed = st.read(cx).value().to_string();
+                        let clean = schwarck_core::work::clean_code(&typed);
+                        if clean != typed {
+                            st.update(cx, |s, cx| s.set_value(clean, window, cx));
+                        }
+                        cx.notify();
+                    }
                     if !this.form_errors.is_empty() || this.form_error.is_some() {
                         this.clear_form_error_for(st.entity_id(), cx);
                     }
@@ -740,6 +769,7 @@ impl SchwarckApp {
         })
         .detach();
         let doc_edit = doc_editor::DocEdit::new(window, cx);
+        let wiz = projects::WizardInputs::new(window, cx);
 
         Self {
             db,
@@ -830,6 +860,14 @@ impl SchwarckApp {
             customers_currency_picked: BTreeSet::new(),
             view_w: 1280.0,
             page_scope_customer: None,
+            page_scope_project: None,
+            project_page: None,
+            projects_filter: "open",
+            project_menu: None,
+            editing_project_id: None,
+            billing_project_id: None,
+            project_wizard: None,
+            wiz,
             docs_filter: "all",
             docs_chart_focus: None,
             docs_donut_focus: None,
@@ -1254,6 +1292,10 @@ impl SchwarckApp {
             self.lead_detail = None;
         }
         self.customer_page = None;
+        self.project_page = None;
+        self.project_menu = None;
+        self.projects_filter = "open";
+        self.project_wizard = None;
         self.customers_sort = customers::DEFAULT_SORT;
         self.customers_currency_picked.clear();
         self.customers_show_email = false;
@@ -1521,6 +1563,7 @@ impl SchwarckApp {
             || self.lead_row_menu.is_some()
             || self.doc_row_menu.is_some()
             || self.doc_actions_open
+            || self.project_menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1531,6 +1574,7 @@ impl SchwarckApp {
             self.lead_row_menu = None;
             self.doc_row_menu = None;
             self.doc_actions_open = false;
+            self.project_menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2346,6 +2390,17 @@ impl SchwarckApp {
             self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
             return;
         }
+        if req.table == "crm_projects" {
+            for id in &req.ids {
+                let _ = self.db.remove_project(id);
+            }
+            if self.project_page.as_ref().is_some_and(|id| req.ids.contains(id)) {
+                self.project_page = None;
+            }
+            self.refresh_data();
+            cx.notify();
+            return;
+        }
         let n = req.ids.len();
         for id in &req.ids {
             let _ = self.db.delete_crm_local(req.table, id);
@@ -2415,6 +2470,11 @@ impl SchwarckApp {
     pub fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
         self.active_popover = None;
         self.page_scope_customer = None;
+        self.page_scope_project = None;
+        if kind == ModalKind::NewProject {
+            self.open_project_wizard(window, cx);
+            return;
+        }
         if let ModalKind::NewDoc(doc_type) = kind {
             self.create_and_edit_doc(doc_type, cx);
             return;
@@ -2451,11 +2511,6 @@ impl SchwarckApp {
                 v.insert("method", "pagomovil".into());
                 v.insert("is_default", if self.snapshot.pay_templates.is_empty() { "1".into() } else { String::new() });
             }
-            ModalKind::NewProject => {
-                v.insert("currency", "USD".into());
-                v.insert("budget", "0".into());
-                v.insert("rate", "0".into());
-            }
             ModalKind::NewTask => {
                 v.insert("priority", "medium".into());
             }
@@ -2483,7 +2538,23 @@ impl SchwarckApp {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        // `CustomerForm` abierto desde el asistente: al cerrarse queda el asistente como estaba.
+        if self.active_modal == Some(ModalKind::NewCustomer)
+            && let Some(w) = self.project_wizard.as_mut()
+            && w.customer_open
+        {
+            w.customer_open = false;
+            self.form_values = std::mem::take(&mut w.stash);
+            self.form_errors.clear();
+            self.form_error = None;
+            self.form_open_select = None;
+            self.form_open_date = None;
+            self.active_modal = Some(ModalKind::NewProject);
+            cx.notify();
+            return;
+        }
         self.active_modal = None;
+        self.project_wizard = None;
         self.doc_edit.after_form = None;
         self.form_open_select = None;
         self.form_open_date = None;
@@ -2515,7 +2586,8 @@ impl SchwarckApp {
                     self.form_errors.insert(f.key, f.missing.clone());
                 } else {
                     self.form_errors.insert(f.key, SharedString::default());
-                    self.form_error = Some(f.missing.clone());
+                    // Sin mensaje propio, React Aria solo marca el campo (`isRequired` nativo).
+                    self.form_error = (!f.missing.is_empty()).then(|| f.missing.clone());
                     break;
                 }
             }
@@ -2594,10 +2666,22 @@ impl SchwarckApp {
                 let name = c.name.clone();
                 let saved = self.db.save_customer(c);
                 self.editing_customer_id = None;
+                let from_wizard = !editing && self.project_wizard.as_ref().is_some_and(|w| w.customer_open);
                 self.close_modal(cx);
+                // «Cliente nuevo» del asistente: queda elegido y trae su moneda (`onSaved` de `NuevoProyecto`).
+                if from_wizard && let Ok(c) = &saved {
+                    if let Some(w) = self.project_wizard.as_mut() {
+                        w.customer_id = c.id.clone();
+                        w.error = None;
+                    }
+                    if !c.currency.is_empty() {
+                        self.form_values.insert("currency", c.currency.clone());
+                    }
+                }
                 // `onSaved={(c) => go('#/clientes/<id>')}`: el cliente nuevo abre su ficha (desde Inicio no se navega).
                 if !editing
                     && !from_home
+                    && !from_wizard
                     && let Ok(c) = &saved
                 {
                     self.open_customer(&c.id, cx);
@@ -2699,24 +2783,8 @@ impl SchwarckApp {
                 }
                 self.reload("Forma de cobro guardada", Tone::Success, cx);
             }
-            ModalKind::NewProject => {
-                let name = text("name");
-                let customer_id = text("customer");
-                let customer = self.snapshot.customers.iter().find(|c| c.id == customer_id);
-                let mut project = schwarck_core::work::new_project(customer, &self.biz);
-                project.code = schwarck_core::work::code_from(&name, &self.work().taken_codes(""));
-                project.name = name.clone();
-                project.budget = amount("budget");
-                project.rate = amount("rate");
-                project.currency = cur("currency");
-                project.due_date = text("due");
-                let _ = self.db.save_project(project);
-                self.close_modal(cx);
-                if !from_home && self.active_section != Section::Proyectos {
-                    self.go_section(Section::Proyectos, cx);
-                }
-                self.reload(format!("Proyecto {name} creado"), Tone::Success, cx);
-            }
+            ModalKind::EditProject => self.submit_edit_project(&v, cx),
+            ModalKind::BillHours => self.submit_bill_hours(&v, cx),
             ModalKind::NewTask => {
                 let mut task = self.work().new_task(&text("project"), "todo", "");
                 task.title = text("title");
@@ -2782,16 +2850,18 @@ impl SchwarckApp {
             }
             ModalKind::NewPage => {
                 let scope = self.page_scope_customer.take();
+                let scope_project = self.page_scope_project.take();
                 let _ = self.db.save_page(Page {
                     title: text("title"),
                     icon: "article".into(),
                     summary: text("summary"),
                     customer_id: scope.clone().unwrap_or_default(),
+                    project_id: scope_project.clone().unwrap_or_default(),
                     ..Default::default()
                 });
                 self.close_modal(cx);
-                // Desde la ficha de un cliente se queda en ella (`PagesPanel`).
-                if scope.is_none() && !from_home && self.active_section != Section::Paginas {
+                // Desde la ficha de un cliente o de un proyecto se queda en ella (`PagesPanel`).
+                if scope.is_none() && scope_project.is_none() && !from_home && self.active_section != Section::Paginas {
                     self.go_section(Section::Paginas, cx);
                 }
                 self.reload("Página creada", Tone::Success, cx);
@@ -2819,9 +2889,12 @@ impl SchwarckApp {
                 self.reload(format!("Tasa del día: 1 USD = {} Bs", forms::amount_text_es(rate)), Tone::Success, cx);
             }
             ModalKind::RecordPayment => self.submit_payment(&v, cx),
-            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding => {
-                self.close_modal(cx)
-            }
+            ModalKind::CommandPalette
+            | ModalKind::WidgetGallery
+            | ModalKind::ProposalTemplates
+            | ModalKind::LostLead
+            | ModalKind::LeadOnboarding
+            | ModalKind::NewProject => self.close_modal(cx),
         }
     }
 
@@ -2831,12 +2904,17 @@ impl SchwarckApp {
     fn is_form_modal(kind: ModalKind) -> bool {
         !matches!(
             kind,
-            ModalKind::CommandPalette | ModalKind::WidgetGallery | ModalKind::ProposalTemplates | ModalKind::LostLead | ModalKind::LeadOnboarding
+            ModalKind::CommandPalette
+                | ModalKind::WidgetGallery
+                | ModalKind::ProposalTemplates
+                | ModalKind::LostLead
+                | ModalKind::LeadOnboarding
+                | ModalKind::NewProject
         )
     }
 
     fn form_editing(kind: ModalKind) -> bool {
-        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem)
+        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject)
     }
 
     fn current_form_spec(&self) -> Option<forms::FormSpec> {
@@ -2887,6 +2965,27 @@ impl SchwarckApp {
     /// `confirmOver`.
     fn form_values_live(&self, kind: ModalKind, cx: &App) -> BTreeMap<&'static str, String> {
         let mut v = self.form_values.clone();
+        // `BillHours`: el nombre del proyecto y lo que entra con el tramo elegido.
+        if kind == ModalKind::BillHours {
+            let w = self.work();
+            if let Some(pr) = self.billing_project_id.as_deref().and_then(|id| w.project(id)) {
+                let period = v.get("period").cloned().filter(|x| !x.is_empty()).unwrap_or_else(|| "all".into());
+                let (entries, tasks) = w.unbilled_work(pr, &period, &forms::local_today());
+                let (summary, nothing) = projects::bill_summary(&entries, &tasks);
+                v.insert("__project", pr.name.clone());
+                v.insert("__summary", summary);
+                v.insert("__nothing", if nothing { "1".into() } else { String::new() });
+            }
+        }
+        // `ProjectForm`: la descripción de la clave repite lo escrito.
+        if kind == ModalKind::EditProject {
+            let spec = forms::form_spec(kind, true, &self.form_values);
+            for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+                if matches!(slot, forms::Slot::Input(_)) {
+                    v.insert(f.key, self.form_value(f.key, slot, cx));
+                }
+            }
+        }
         if kind == ModalKind::RecordPayment {
             let spec = forms::form_spec(kind, false, &self.form_values);
             for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
@@ -3046,12 +3145,10 @@ impl SchwarckApp {
                         Slot::Input(i) => &self.form_inputs[i],
                         _ => &self.in_pass,
                     };
-                    let control = hero_field_group(
-                        Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(),
-                        self.focused_input == Some(st.entity_id()),
-                        invalid,
-                        p,
-                    );
+                    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+                    // `className="font-mono uppercase"` (la clave de un proyecto).
+                    let input = if f.mono { input.font_family("Consolas") } else { input };
+                    let control = hero_field_group(input.into_any_element(), self.focused_input == Some(st.entity_id()), invalid, p);
                     hero_text_field(Some(f.label.clone()), f.required, desc, error, control, p).into_any_element()
                 }
                 (_, Slot::Area(i)) => {
@@ -3068,6 +3165,26 @@ impl SchwarckApp {
                 }
                 (FieldKind::Select(opts), _) => self.render_form_select(f, opts, cell_w, invalid, error, desc, p, cx),
                 (FieldKind::Currency, _) => self.render_form_currency(f, desc, p, cx),
+                (FieldKind::Radio(opts), _) => {
+                    // `RadioGroup` vertical (`radio-group.css`): `Label` y cada `Radio` con `mt-4`.
+                    let key = f.key;
+                    let current = self.form_values.get(key).cloned().unwrap_or_default();
+                    let mut group = div().w_full().flex().flex_col().child(hero_label(f.label.clone(), f.required, p));
+                    for &(k, label, text) in opts {
+                        group = group.child(
+                            hero_radio(
+                                ElementId::Name(format!("frd-{key}-{k}").into()),
+                                label,
+                                (!text.is_empty()).then(|| SharedString::from(text)),
+                                current == k,
+                                p,
+                            )
+                            .mt(px(16.0))
+                            .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, k.to_string(), window, cx))),
+                        );
+                    }
+                    group.into_any_element()
+                }
                 (FieldKind::Date, _) => self.render_form_date(f, cell_w, invalid, error, desc, p, cx),
                 (FieldKind::Switch, _) => {
                     let key = f.key;
@@ -3148,6 +3265,11 @@ impl SchwarckApp {
         };
         if let Some(note) = spec.note.clone() {
             body = body.child(hero_description(note, p));
+        }
+        // `<p className="rounded-2xl bg-surface-secondary p-3 text-sm …">`: el color es el `text-muted`
+        // de `Modal.Body` tanto si hay algo como si no.
+        if let Some((text, _)) = spec.callout.clone() {
+            body = body.child(div().w_full().rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm().text_color(p.muted).child(text));
         }
         if let Some(err) = self.form_error.clone() {
             body = body.child(div().text_sm().text_color(p.danger).child(err));
@@ -3767,7 +3889,7 @@ impl SchwarckApp {
             Section::Cotizaciones => documents::render_documents(self, "quote", p, cx),
             Section::Facturas => documents::render_documents(self, "invoice", p, cx),
             Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
-            Section::Proyectos => views::render_projects(self, p, cx).into_any_element(),
+            Section::Proyectos => projects::render_projects(self, p, cx),
             Section::Tareas => views::render_tasks(self, p, cx).into_any_element(),
             Section::Horas => views::render_hours(self, p, cx).into_any_element(),
             Section::Paginas => views::render_pages(self, p, cx).into_any_element(),
@@ -3967,6 +4089,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::LeadOnboarding {
             return lead_dialogs::render_lead_onboarding(self, p, vh, cx);
+        }
+        if kind == ModalKind::NewProject {
+            return projects::render_project_wizard(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
@@ -4219,7 +4344,7 @@ impl SchwarckApp {
         }
 
         let card = self.render_form_card(kind, p, vh, cx);
-        div()
+        let backdrop = div()
             .id("modal-backdrop")
             .absolute()
             .inset_0()
@@ -4228,7 +4353,17 @@ impl SchwarckApp {
             .flex()
             .items_center()
             .justify_center()
-            .child(animate_modal_enter(modal_id, card))
+            .child(animate_modal_enter(modal_id, card));
+        // «Cliente nuevo» desde el asistente: el `CustomerForm` va encima y tapa los clics del de abajo.
+        if kind == ModalKind::NewCustomer && self.project_wizard.as_ref().is_some_and(|w| w.customer_open) {
+            return div()
+                .id("modal-stack")
+                .absolute()
+                .inset_0()
+                .child(projects::render_project_wizard(self, p, vh, cx))
+                .child(div().absolute().inset_0().occlude().child(backdrop));
+        }
+        backdrop
     }
 }
 
@@ -4254,12 +4389,14 @@ impl Render for SchwarckApp {
             .chain([&self.in_pass, &self.in_1, &self.in_ventas_search, &self.in_lost_other, &self.in_onb_project])
             .chain(self.lead_form.inputs())
             .chain(self.doc_edit.ui_inputs())
+            .chain(self.wiz.inputs())
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
             .chain(
                 self.form_areas
                     .iter()
                     .chain(std::iter::once(&self.in_home_notes))
                     .chain(self.lead_form.areas())
+                    .chain(self.wiz.areas())
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))

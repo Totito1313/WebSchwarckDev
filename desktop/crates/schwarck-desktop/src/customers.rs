@@ -145,7 +145,7 @@ pub(crate) fn panel(title: &str, description: Option<String>, action: Option<Any
 }
 
 /// `Stat` de `parts.jsx:34`: etiqueta `sw-eyebrow`, la cifra en `sw-figure text-4xl` y la línea de contexto.
-fn stat(label: &str, value: String, sub: String, tone: Option<gpui::Hsla>, p: Palette) -> Div {
+pub(crate) fn stat(label: &str, value: String, sub: String, tone: Option<gpui::Hsla>, p: Palette) -> Div {
     hero_card(CardVariant::Default, p)
         .h_full()
         .min_w(px(0.0))
@@ -698,7 +698,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
 
     let contact = contact_panel(&c, p, cx);
     let docs_panel = docs_panel(&docs, p, cx);
-    let pages_panel = pages_panel(app, &c.id, p, cx);
+    let pages_panel = pages_panel(app, PageScope::Customer(&c.id), p, cx);
     let grid = if wide {
         div().w_full().grid().grid_cols(3).gap(px(16.0)).child(contact).child(docs_panel.col_span(2)).child(pages_panel.col_span(3))
     } else {
@@ -792,17 +792,39 @@ fn docs_panel(docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) ->
     panel("Documentos", Some(format!("{} en total", docs.len())), None, body, p)
 }
 
-/// `PagesPanel` de `Paginas.jsx:1953`: las páginas del cliente, la última editada primero.
-fn pages_panel(app: &SchwarckApp, cid: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let mut pages: Vec<&Page> = app.snapshot.pages.iter().filter(|pg| pg.customer_id == cid).collect();
+/// De quién son las páginas de un `PagesPanel` (`customerId` o `projectId`).
+#[derive(Clone, Copy)]
+pub(crate) enum PageScope<'a> {
+    Customer(&'a str),
+    Project(&'a str),
+}
+
+/// `PagesPanel` de `Paginas.jsx:1953`: las páginas del cliente o del proyecto, la última editada primero.
+pub(crate) fn pages_panel(app: &SchwarckApp, scope: PageScope, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let mut pages: Vec<&Page> = app
+        .snapshot
+        .pages
+        .iter()
+        .filter(|pg| match scope {
+            PageScope::Customer(cid) => pg.customer_id == cid,
+            PageScope::Project(pid) => pg.project_id == pid,
+        })
+        .collect();
     pages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     let n = pages.len();
     let description = if n == 0 { "Notas, briefs y actas de reunión".to_string() } else { format!("{n} {}", if n == 1 { "página" } else { "páginas" }) };
-    let cid_new = cid.to_string();
+    let (id_new, project): (String, bool) = match scope {
+        PageScope::Customer(cid) => (cid.to_string(), false),
+        PageScope::Project(pid) => (pid.to_string(), true),
+    };
     let action = button("cu-pg-newpage", "Nueva", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Plus), None, false, false, p)
         .on_click(cx.listener(move |this, _ev, w, cx| {
             this.open_modal(ModalKind::NewPage, w, cx);
-            this.page_scope_customer = Some(cid_new.clone());
+            if project {
+                this.page_scope_project = Some(id_new.clone());
+            } else {
+                this.page_scope_customer = Some(id_new.clone());
+            }
         }))
         .into_any_element();
     let body: AnyElement = if pages.is_empty() {
