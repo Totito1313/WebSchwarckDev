@@ -112,6 +112,16 @@ pub enum IconName {
     Briefcase,
     Picture,
     Wrench,
+    ListUl,
+    Flag,
+    Stop,
+    CheckDouble,
+    Strikethrough,
+    Code,
+    QuoteOpen,
+    ListOl,
+    BroomMotion,
+    ArrowRotateRight,
 }
 
 impl IconName {
@@ -221,6 +231,16 @@ impl IconName {
         IconName::Briefcase,
         IconName::Picture,
         IconName::Wrench,
+        IconName::ListUl,
+        IconName::Flag,
+        IconName::Stop,
+        IconName::CheckDouble,
+        IconName::Strikethrough,
+        IconName::Code,
+        IconName::QuoteOpen,
+        IconName::ListOl,
+        IconName::BroomMotion,
+        IconName::ArrowRotateRight,
     ];
 
     pub fn svg_bytes(self) -> &'static [u8] {
@@ -330,6 +350,16 @@ impl IconName {
             IconName::Briefcase => include_bytes!("../assets/icons/briefcase.svg"),
             IconName::Picture => include_bytes!("../assets/icons/picture.svg"),
             IconName::Wrench => include_bytes!("../assets/icons/wrench.svg"),
+            IconName::ListUl => include_bytes!("../assets/icons/list-ul.svg"),
+            IconName::Flag => include_bytes!("../assets/icons/flag.svg"),
+            IconName::Stop => include_bytes!("../assets/icons/stop.svg"),
+            IconName::CheckDouble => include_bytes!("../assets/icons/check-double.svg"),
+            IconName::Strikethrough => include_bytes!("../assets/icons/strikethrough.svg"),
+            IconName::Code => include_bytes!("../assets/icons/code.svg"),
+            IconName::QuoteOpen => include_bytes!("../assets/icons/quote-open.svg"),
+            IconName::ListOl => include_bytes!("../assets/icons/list-ol.svg"),
+            IconName::BroomMotion => include_bytes!("../assets/icons/broom-motion.svg"),
+            IconName::ArrowRotateRight => include_bytes!("../assets/icons/arrow-rotate-right.svg"),
         }
     }
 }

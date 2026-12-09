@@ -835,7 +835,7 @@ fn kanban_icon_color(tone: Tone, p: Palette) -> Hsla {
 /// Cabecera de columna de `Kanban.jsx:244-249`: `flex items-center gap-2 px-2 pt-1 pb-2.5`,
 /// icono `size-4` del color de la etapa, título `text-sm font-semibold`, recuento `text-xs text-muted`
 /// y la meta (importe) a la derecha en `text-xs text-muted`.
-fn kanban_column_header(
+pub fn kanban_column_header(
     title: SharedString,
     count: usize,
     meta: Option<SharedString>,

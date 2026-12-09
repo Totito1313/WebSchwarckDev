@@ -464,7 +464,7 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
 
 /// `ProgressBar size="sm"` (`progress-bar.css`): rejilla «label output / track track» con `gap-1`,
 /// la salida `text-xs font-medium text-muted` y la pista de 4 px (`rounded` 2 px, `bg-default`).
-fn progress_sm(label: String, output: String, ratio: f64, fill: Hsla, p: Palette) -> Div {
+pub(crate) fn progress_sm(label: String, output: String, ratio: f64, fill: Hsla, p: Palette) -> Div {
     let ratio = if ratio.is_finite() { ratio.clamp(0.0, 1.0) as f32 } else { 0.0 };
     div()
         .w_full()
@@ -494,15 +494,26 @@ fn progress_sm(label: String, output: String, ratio: f64, fill: Hsla, p: Palette
 
 /// Qué hace tocar un paso.
 #[derive(Clone)]
-enum StepTarget {
+pub(crate) enum StepTarget {
     Wizard,
     Stages(String),
+    /// El estado de una tarea (`Tarea.jsx`).
+    Task(String),
 }
 
 /// `ol flex items-start`: cada paso `flex-1` centrado con su botón `rounded-2xl p-1`, el punto
 /// `size-7` y el texto debajo (`gap-2`). La línea `h-0.5` a `top-3.5` va del centro de un paso + 20 px
 /// al centro del siguiente − 20 px: aquí cada paso pinta su mitad de las dos líneas que lo tocan.
-fn stepper(id: &str, steps: Vec<(String, Option<String>)>, current: usize, target: StepTarget, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+/// `numbered={false}`: el actual lleva un punto `size-2 bg-accent` y los que faltan, el círculo vacío.
+pub(crate) fn stepper(
+    id: &str,
+    steps: Vec<(String, Option<String>)>,
+    current: usize,
+    target: StepTarget,
+    numbered: bool,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> Div {
     let n = steps.len();
     let line_color = move |i: usize| if i < current { p.accent } else { p.surface_tertiary };
     div().w_full().flex().items_start().children(steps.into_iter().enumerate().map(|(i, (title, desc))| {
@@ -531,9 +542,11 @@ fn stepper(id: &str, steps: Vec<(String, Option<String>)>, current: usize, targe
         let dot = if done {
             dot.bg(p.accent).child(icon(IconName::Check, 14.0, p.accent_fg))
         } else if active {
-            dot.border_2().border_color(p.accent).bg(p.surface).text_color(p.accent).child((i + 1).to_string())
+            let dot = dot.border_2().border_color(p.accent).bg(p.surface).text_color(p.accent);
+            if numbered { dot.child((i + 1).to_string()) } else { dot.child(div().size(px(8.0)).rounded_full().bg(p.accent)) }
         } else {
-            dot.border_2().border_color(p.surface_tertiary).bg(p.surface).text_color(p.muted).child((i + 1).to_string())
+            let dot = dot.border_2().border_color(p.surface_tertiary).bg(p.surface).text_color(p.muted);
+            if numbered { dot.child((i + 1).to_string()) } else { dot }
         };
         let mut text = div().flex().min_w(px(0.0)).flex_col().items_center().text_center().child(
             div()
@@ -562,6 +575,7 @@ fn stepper(id: &str, steps: Vec<(String, Option<String>)>, current: usize, targe
             .on_click(cx.listener(move |this, _ev, window, cx| match &tgt {
                 StepTarget::Wizard => this.wizard_go(i, window, cx),
                 StepTarget::Stages(pid) => this.toggle_project_stage(pid, i, cx),
+                StepTarget::Task(tid) => this.set_task_status_from_page(tid, i, cx),
             }))
             .child(div().flex().flex_col().items_center().gap(px(8.0)).child(dot).child(text));
         div().relative().flex().min_w(px(0.0)).flex_1().justify_center().child(line).child(button)
@@ -674,7 +688,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
             .mx(px(-4.0))
             .px(px(4.0))
             .pb(px(4.0))
-            .child(stepper("pr-stage", steps, current, StepTarget::Stages(pr.id.clone()), p, cx).min_w(px(480.0)));
+            .child(stepper("pr-stage", steps, current, StepTarget::Stages(pr.id.clone()), true, p, cx).min_w(px(480.0)));
         page = page.child(panel(
             "Etapas",
             Some("Toca una etapa para marcarla hecha (y las de antes); toca una hecha para volver a ella.".into()),
@@ -966,7 +980,7 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
         .flex_col()
         .gap(px(16.0))
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nuevo proyecto"))
-        .child(stepper("wiz-step", STEPS.iter().map(|t| (t.to_string(), None)).collect(), step, StepTarget::Wizard, p, cx));
+        .child(stepper("wiz-step", STEPS.iter().map(|t| (t.to_string(), None)).collect(), step, StepTarget::Wizard, true, p, cx));
 
     let content: Vec<AnyElement> = match step {
         0 => wizard_step_what(app, wz, sm, p, cx),
@@ -1030,10 +1044,9 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
 fn text_input(app: &SchwarckApp, st: &Entity<InputState>, label: &str, desc: Option<String>, mono: bool, big: bool, p: Palette) -> Div {
     let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
     let input = if mono { input.font_family("Consolas") } else { input };
-    let mut control = hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p);
-    if big {
-        control = control.text_base();
-    }
+    // `Input` pone su propio tamaño de letra y después lo que se le pasa: el grande va en él.
+    let input = if big { input.text_base() } else { input };
+    let control = hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p);
     hero_text_field(Some(label.to_string().into()), false, desc.map(SharedString::from), None, control, p)
 }
 
@@ -1408,22 +1421,25 @@ impl SchwarckApp {
         self.update_project(id, cx, |pr| work::toggle_stage(pr, index));
     }
 
-    /// `#/tareas/nueva?p=<id>`: la tarea se crea al momento en el proyecto y se va a Tareas.
+    /// `#/tareas/nueva?p=<id>`: Tareas se abre con ese proyecto elegido, la tarea se crea al momento
+    /// en él y se abre su ficha (al volver, la lista sigue en el proyecto).
     pub fn new_task_in_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        let task = self.work().new_task(project_id, "todo", "");
-        let _ = self.db.save_task(task);
-        self.refresh_data();
         self.go_section(Section::Tareas, cx);
+        self.tasks_project = project_id.to_string();
+        self.add_task("todo", cx);
     }
 
     /// `#/tareas/<id>`: la ficha de la tarea vive en Tareas.
-    pub fn open_task(&mut self, _id: &str, cx: &mut Context<Self>) {
+    pub fn open_task(&mut self, id: &str, cx: &mut Context<Self>) {
         self.go_section(Section::Tareas, cx);
+        self.open_task_page(id, cx);
     }
 
     /// «Tablero» (`#/tareas?p=<id>`).
-    pub fn open_project_board(&mut self, _project_id: &str, cx: &mut Context<Self>) {
+    pub fn open_project_board(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.go_section(Section::Tareas, cx);
+        self.tasks_project = project_id.to_string();
+        cx.notify();
     }
 
     /// «Registrar horas» (`#/horas/nueva?p=<id>`).

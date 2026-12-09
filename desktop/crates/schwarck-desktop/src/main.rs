@@ -17,6 +17,9 @@ mod forms;
 mod lead_dialogs;
 mod markdown;
 mod projects;
+mod richtext;
+mod task_page;
+mod tasks;
 mod views;
 
 use gpui::{
@@ -267,6 +270,7 @@ fn ventas_search_placeholder(section: Section) -> &'static str {
         Section::Leads => "Buscar un lead…",
         Section::Catalogo => "Buscar en el catálogo…",
         Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente",
+        Section::Tareas => "Clave o título…",
         _ => "Nombre, empresa, correo o teléfono",
     }
 }
@@ -553,6 +557,28 @@ pub struct SchwarckApp {
     pub editing_customer_id: Option<String>,
     pub editing_catalog_id: Option<String>,
     pub tasks_kanban: bool,
+    /// Tareas (`Tareas.jsx`): la ficha abierta (`#/tareas/<id>`), el proyecto elegido (`?p=`),
+    /// «Ocultar hechas», el menú de una tarea (y su submenú), el de la barra de acciones, la lista
+    /// (orden, filtros, columnas ocultas y cuántas filas se ven), el arrastre del tablero (la
+    /// tarjeta y su alto; la columna y el sitio donde caería) y el mes del calendario de la ficha.
+    pub task_page: Option<String>,
+    pub tasks_project: String,
+    pub tasks_hide_done: bool,
+    pub tasks_menu: Option<tasks::TaskMenu>,
+    pub tasks_sub: Option<&'static str>,
+    pub tasks_bar_menu: Option<&'static str>,
+    pub tasks_sort: Option<(&'static str, SortDir)>,
+    pub tasks_f_status: BTreeSet<String>,
+    pub tasks_f_prio: BTreeSet<String>,
+    pub tasks_hidden: BTreeSet<&'static str>,
+    pub tasks_limit: usize,
+    pub tasks_drag: Option<(String, f32)>,
+    pub tasks_drop: Option<(&'static str, usize)>,
+    pub task_cal: (i32, u32),
+    pub task_in: task_page::TaskInputs,
+    /// `RichText`: el enlace que se está poniendo y su campo.
+    pub rich_link: Option<richtext::LinkDraft>,
+    pub rich_link_url: Entity<InputState>,
     pub cobros_history: bool,
     pub portal_tab_markup: bool,
     pub active_popover: Option<IslandPopover>,
@@ -745,6 +771,14 @@ impl SchwarckApp {
                     if !this.form_errors.is_empty() || this.form_error.is_some() {
                         this.clear_form_error_for(st.entity_id(), cx);
                     }
+                    // Tareas: al cambiar la búsqueda, lo marcado se suelta (ya no se vería).
+                    if this.active_section == Section::Tareas
+                        && st.entity_id() == this.in_ventas_search.entity_id()
+                        && !this.selected_ids.is_empty()
+                    {
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }
                 }
             })
             .detach();
@@ -770,6 +804,10 @@ impl SchwarckApp {
         .detach();
         let doc_edit = doc_editor::DocEdit::new(window, cx);
         let wiz = projects::WizardInputs::new(window, cx);
+        let task_in = task_page::TaskInputs::new(window, cx);
+        let rich_link_url = richtext::link_input(window, cx);
+        // `localStorage['negocio-tareas-vista']`: el tablero salvo que se eligiera la lista.
+        let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
 
         Self {
             db,
@@ -882,7 +920,24 @@ impl SchwarckApp {
             confirm_void: None,
             editing_customer_id: None,
             editing_catalog_id: None,
-            tasks_kanban: true,
+            tasks_kanban: tasks_board,
+            task_page: None,
+            tasks_project: "all".into(),
+            tasks_hide_done: false,
+            tasks_menu: None,
+            tasks_sub: None,
+            tasks_bar_menu: None,
+            tasks_sort: None,
+            tasks_f_status: BTreeSet::new(),
+            tasks_f_prio: BTreeSet::new(),
+            tasks_hidden: BTreeSet::from(["value"]),
+            tasks_limit: tasks::PAGE,
+            tasks_drag: None,
+            tasks_drop: None,
+            task_cal: (2026, 12),
+            task_in,
+            rich_link: None,
+            rich_link_url,
             cobros_history: false,
             portal_tab_markup: false,
             active_popover: None,
@@ -1294,6 +1349,21 @@ impl SchwarckApp {
         self.customer_page = None;
         self.project_page = None;
         self.project_menu = None;
+        // Tareas se monta de nuevo: todos los proyectos, el tablero o la lista que se eligió.
+        self.task_page = None;
+        self.tasks_project = "all".into();
+        self.tasks_hide_done = false;
+        self.tasks_menu = None;
+        self.tasks_sub = None;
+        self.tasks_bar_menu = None;
+        self.tasks_sort = None;
+        self.tasks_f_status.clear();
+        self.tasks_f_prio.clear();
+        self.tasks_hidden = BTreeSet::from(["value"]);
+        self.tasks_limit = tasks::PAGE;
+        self.tasks_drag = None;
+        self.tasks_drop = None;
+        self.rich_link = None;
         self.projects_filter = "open";
         self.project_wizard = None;
         self.customers_sort = customers::DEFAULT_SORT;
@@ -1564,6 +1634,8 @@ impl SchwarckApp {
             || self.doc_row_menu.is_some()
             || self.doc_actions_open
             || self.project_menu.is_some()
+            || self.tasks_menu.is_some()
+            || self.tasks_bar_menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1575,6 +1647,9 @@ impl SchwarckApp {
             self.doc_row_menu = None;
             self.doc_actions_open = false;
             self.project_menu = None;
+            self.tasks_menu = None;
+            self.tasks_sub = None;
+            self.tasks_bar_menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2390,6 +2465,26 @@ impl SchwarckApp {
             self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
             return;
         }
+        // `removeTask`: con sus subtareas; sus horas se quedan sin tarea. Desde la ficha se vuelve a
+        // la lista sin aviso; desde la lista o el tablero, «Tarea eliminada».
+        if req.table == "crm_tasks" {
+            let n = req.ids.len();
+            for id in &req.ids {
+                let _ = self.db.remove_task(id);
+                self.selected_ids.remove(id);
+            }
+            if req.close_editor {
+                self.task_page = None;
+                self.reset_main_scroll();
+            }
+            self.refresh_data();
+            if req.close_editor {
+                cx.notify();
+            } else {
+                self.push_toast(if n == 1 { "Tarea eliminada".to_string() } else { format!("{n} tareas eliminadas") }, Tone::Default, cx);
+            }
+            return;
+        }
         if req.table == "crm_projects" {
             for id in &req.ids {
                 let _ = self.db.remove_project(id);
@@ -2473,6 +2568,12 @@ impl SchwarckApp {
         self.page_scope_project = None;
         if kind == ModalKind::NewProject {
             self.open_project_wizard(window, cx);
+            return;
+        }
+        // `#/tareas/nueva`: la tarea se crea al momento y se abre su ficha.
+        if kind == ModalKind::NewTask {
+            self.go_section(Section::Tareas, cx);
+            self.add_task("todo", cx);
             return;
         }
         if let ModalKind::NewDoc(doc_type) = kind {
@@ -3867,8 +3968,14 @@ impl SchwarckApp {
                 || self.doc_row_menu.is_some()
                 || self.doc_actions_open
                 || self.timer_picker_open
+                || self.project_menu.is_some()
+                || self.tasks_menu.is_some()
+                || self.tasks_bar_menu.is_some()
             {
                 self.close_floating_menus(cx);
+            } else if self.rich_link.is_some() {
+                self.rich_link = None;
+                cx.notify();
             } else if self.active_popover.is_some() {
                 self.active_popover = None;
                 cx.notify();
@@ -3890,7 +3997,7 @@ impl SchwarckApp {
             Section::Facturas => documents::render_documents(self, "invoice", p, cx),
             Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
             Section::Proyectos => projects::render_projects(self, p, cx),
-            Section::Tareas => views::render_tasks(self, p, cx).into_any_element(),
+            Section::Tareas => tasks::render_tasks(self, p, cx),
             Section::Horas => views::render_hours(self, p, cx).into_any_element(),
             Section::Paginas => views::render_pages(self, p, cx).into_any_element(),
             Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
@@ -4374,6 +4481,8 @@ impl Render for SchwarckApp {
         self.view_w = f32::from(window.viewport_size().width);
         // El editor abierto: carga el documento nuevo o vuelve a leer el que cambió fuera.
         self.ed_sync(window, cx);
+        // La ficha de una tarea: carga sus campos al abrir otra.
+        self.task_sync(window, cx);
         if self.ventas_search_for != Some(self.active_section) {
             self.ventas_search_for = Some(self.active_section);
             let placeholder = ventas_search_placeholder(self.active_section);
@@ -4390,6 +4499,8 @@ impl Render for SchwarckApp {
             .chain(self.lead_form.inputs())
             .chain(self.doc_edit.ui_inputs())
             .chain(self.wiz.inputs())
+            .chain(self.task_in.inputs())
+            .chain([&self.rich_link_url])
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
             .chain(
                 self.form_areas
@@ -4397,6 +4508,7 @@ impl Render for SchwarckApp {
                     .chain(std::iter::once(&self.in_home_notes))
                     .chain(self.lead_form.areas())
                     .chain(self.wiz.areas())
+                    .chain(self.task_in.areas())
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))
@@ -4917,6 +5029,23 @@ impl Render for SchwarckApp {
                 .with_priority(35),
             );
             }
+        }
+
+        // Tareas: la `ActionBar` de lo marcado en el tablero o en la lista.
+        if let Some(bar) = tasks::action_bar(self, p, cx) {
+            root = root.child(
+                deferred(
+                    div()
+                        .absolute()
+                        .bottom(px(24.0))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(bar)),
+                )
+                .with_priority(35),
+            );
         }
 
         if let Some(pop) = self.active_popover {

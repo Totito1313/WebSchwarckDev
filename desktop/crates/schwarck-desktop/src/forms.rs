@@ -233,18 +233,6 @@ pub fn task_status(status: &str) -> StatusTag {
     }
 }
 
-/// `PRIORITY` (`negocio-work.js:30`) con `PRIO_COLOR` de `Tareas.jsx:61`; sin prioridad, nada.
-pub fn task_priority(priority: &str) -> Option<StatusTag> {
-    use schwarck_ui::Tone;
-    let tone = match task_priority_key(priority) {
-        "low" => Tone::Default,
-        "medium" => Tone::Warning,
-        "high" => Tone::Danger,
-        _ => return None,
-    };
-    task_priority_label(priority).map(|l| (l, tone))
-}
-
 /// `CAMPAIGN_STATUS` (`negocio-contenido.js:212`) con el color del chip de `CAMPAIGN_CHIP`
 /// (`MarketingMas.jsx:59`): planificada en gris, en marcha en acento y terminada en verde.
 /// Un estado vacío o desconocido cuenta como «Planificada», igual que `c.status || 'planned'`.
@@ -765,9 +753,6 @@ mod tests {
         assert_eq!(project_status("completed"), ("Completado", Tone::Success));
         assert_eq!(task_status("done"), ("Hecho", Tone::Success));
         assert_eq!(task_status("review"), ("Revisión", Tone::Warning));
-        assert_eq!(task_priority("normal"), Some(("Media", Tone::Warning)));
-        assert_eq!(task_priority("high"), Some(("Alta", Tone::Danger)));
-        assert_eq!(task_priority(""), None);
     }
 
     #[test]
