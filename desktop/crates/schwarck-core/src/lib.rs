@@ -14,6 +14,7 @@ pub mod markup;
 pub mod models;
 pub mod notifications;
 pub mod pages;
+pub mod pages_io;
 pub mod sync;
 pub mod work;
 

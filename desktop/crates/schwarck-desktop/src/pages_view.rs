@@ -11,12 +11,13 @@ use crate::customers::eyebrow;
 use crate::{ConfirmDelete, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClipboardItem, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Window, anchored, deferred, div, linear_color_stop, linear_gradient, point, px, relative, rgb, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use schwarck_core::models::{Page, edited_text_es};
+use schwarck_core::pages_io;
 use schwarck_core::pages::{
     self, Backlink, PageScope, TEMPLATES, Token, b_checked, b_kind, b_str, b_text, block, is_list, is_textual, kind_label, kind_placeholder, page_title,
 };
@@ -147,6 +148,26 @@ pub enum PageMenu {
     Pick(Pick, At),
 }
 
+/// Qué se escribe del bloque activo: su texto, el cuerpo de un desplegable o una celda.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Field {
+    Text,
+    Body,
+    Cell(usize, usize),
+    /// El título de un enlace web.
+    Title,
+}
+
+/// Lo que se hace con una tabla.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TableAction {
+    AddRow,
+    AddCol,
+    ToggleHeader,
+    RemoveRow(usize),
+    RemoveCol(usize),
+}
+
 /// Los campos de la pantalla y el bloque que se está escribiendo.
 pub struct PagesUi {
     pub search: Entity<InputState>,
@@ -155,6 +176,17 @@ pub struct PagesUi {
     pub pick_q: Entity<InputState>,
     pub pick_active: usize,
     pub active: Option<String>,
+    pub field: Field,
+    /// La dirección que se pega en un enlace web o un vídeo, y de qué bloque.
+    pub url_in: Entity<InputState>,
+    pub url_for: Option<String>,
+    /// El bloque que se arrastra y dónde caería.
+    pub drag: Option<String>,
+    pub drop_at: Option<usize>,
+    /// Dónde van las páginas que se importan.
+    pub import_scope: PageScope,
+    /// El título al que lleva el índice (se busca al pintar su fila).
+    pub scroll_to: Option<String>,
     pub loaded: Option<String>,
     pub title_before: String,
     pub open: BTreeSet<String>,
@@ -171,6 +203,12 @@ impl PagesUi {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Sin título"));
         let block_in = cx.new(|cx| TextareaState::new(window, cx).rows(1));
         let pick_q = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar…"));
+        let url_in = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(&url_in, window, |this, _st, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.page_url_submit(window, cx),
+            _ => cx.notify(),
+        })
+        .detach();
         cx.subscribe_in(&search, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         cx.subscribe_in(&title, window, |this, st, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => {
@@ -214,6 +252,13 @@ impl PagesUi {
             pick_q,
             pick_active: 0,
             active: None,
+            field: Field::Text,
+            url_in,
+            url_for: None,
+            drag: None,
+            drop_at: None,
+            import_scope: PageScope::default(),
+            scroll_to: None,
             loaded: None,
             title_before: String::new(),
             open,
@@ -224,8 +269,8 @@ impl PagesUi {
         }
     }
 
-    pub fn inputs(&self) -> [&Entity<InputState>; 3] {
-        [&self.search, &self.title, &self.pick_q]
+    pub fn inputs(&self) -> [&Entity<InputState>; 4] {
+        [&self.search, &self.title, &self.pick_q, &self.url_in]
     }
 }
 
@@ -525,6 +570,20 @@ fn new_page_button(app: &SchwarckApp, place: &'static str, scope: PageScope, sma
                     .into_any_element(),
             );
         }
+        let s_imp = scope.clone();
+        rows.push(
+            dropdown_item(
+                ElementId::Name(format!("pg-tpl-{place}-import").into()),
+                Some(IconName::FileArrowUp),
+                "Importar archivos…",
+                Some("Markdown, texto o HTML (Notion, Google Docs…)".into()),
+                None,
+                false,
+                p,
+            )
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.import_pages(s_imp.clone(), cx)))
+            .into_any_element(),
+        );
         let h = if small { 32.0 } else { 36.0 };
         wrap = wrap.child(div().absolute().top(px(h + 4.0)).right_0().child(below_end(app.pages_ui.seq, h + 8.0, panel_box(288.0, rows, p))));
     }
@@ -736,6 +795,27 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.create_page_now(&PageScope::default(), key, cx))),
         );
     }
+    let hover = p.surface_secondary;
+    templates = templates.child(
+        div()
+            .id("pg-ov-import")
+            .w(px(192.0))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(24.0))
+            .border_2()
+            .border_dashed()
+            .border_color(p.border)
+            .p(px(16.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(icon(IconName::FileArrowUp, 28.0, p.muted))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Importar"))
+            .child(div().line_clamp(2).text_xs().text_color(p.muted).child("Markdown, texto o HTML: de Notion, Google Docs u Obsidian."))
+            .on_click(cx.listener(|this, _ev, _w, cx| this.import_pages(PageScope::default(), cx))),
+    );
     let mut out = div().flex().min_w(px(0.0)).flex_col().gap(px(32.0)).child(
         div()
             .flex()
@@ -892,7 +972,7 @@ fn text_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Conte
     } else {
         wrap = wrap.text_color(p.fg);
     }
-    if app.pages_ui.active.as_deref() == Some(id.as_str()) {
+    if app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == Field::Text {
         let area = Textarea::new(&app.pages_ui.block)
             .appearance(false)
             .text_size(px(size_px))
@@ -909,14 +989,15 @@ fn text_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Conte
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::MoveUp, window, cx| this.page_block_arrow(true, window, cx)))
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::MoveDown, window, cx| this.page_block_arrow(false, window, cx)))
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::IndentInline, window, cx| this.page_block_tab(window, cx)))
+                .capture_action(cx.listener(|this, _a: &gpui_component::input::Paste, window, cx| this.page_block_paste(window, cx)))
                 .child(area),
         );
     }
     let text = b_text(b);
     let bid = id.clone();
     let body: AnyElement = if text.is_empty() {
-        let ph = if kind == "p" { "" } else { kind_placeholder(&kind) };
-        div().min_h(px(line)).text_color(p.muted.opacity(0.7)).font_weight(weight).child(ph.to_string()).into_any_element()
+        let ph = if kind == "p" { String::new() } else { kind_placeholder(&kind).to_string() };
+        div().min_h(px(line)).text_color(p.muted.opacity(0.7)).font_weight(weight).child(ph).into_any_element()
     } else if kind == "code" {
         div().flex().flex_col().children(text.split('\n').map(|l| div().whitespace_nowrap().child(l.to_string()))).into_any_element()
     } else {
@@ -1028,55 +1109,6 @@ fn link_card(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Contex
     }
 }
 
-/// Un enlace, vídeo o PDF: la tarjeta con su dirección (se abre en el navegador).
-fn url_card(id: &str, ico: IconName, title: &str, url: &str, empty: &str, p: Palette) -> AnyElement {
-    if url.is_empty() {
-        return div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .rounded(px(16.0))
-            .border_1()
-            .border_dashed()
-            .border_color(p.border)
-            .px(px(12.0))
-            .py(px(10.0))
-            .text_sm()
-            .text_color(p.muted)
-            .child(icon(ico, 16.0, p.muted))
-            .child(empty.to_string())
-            .into_any_element();
-    }
-    let href = url.to_string();
-    let host = url.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").split('/').next().unwrap_or("").to_string();
-    let hover = p.surface_tertiary;
-    div()
-        .id(ElementId::Name(format!("pg-url-{id}").into()))
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .rounded(px(16.0))
-        .bg(p.surface_secondary)
-        .px(px(12.0))
-        .py(px(10.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(icon(ico, 18.0, p.muted))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .flex_1()
-                .flex_col()
-                .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if title.is_empty() { host.clone() } else { title.to_string() }))
-                .child(div().truncate().text_xs().text_color(p.muted).child(host)),
-        )
-        .child(icon(IconName::ArrowUpRightFromSquare, 14.0, p.muted))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_ev, _w, cx| cx.open_url(&href))
-        .into_any_element()
-}
-
 /// Un bloque con su asa (`BlockRow`).
 fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let b = &page.blocks[i];
@@ -1151,31 +1183,64 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
             .into_any_element(),
         "code" => div().flex().min_w(px(0.0)).flex_1().rounded(px(16.0)).bg(p.surface_secondary).px(px(14.0)).py(px(12.0)).child(text_block(app, w, b, p, cx)).into_any_element(),
         "toggle" => {
-            let open = b.get("open").and_then(Value::as_bool).unwrap_or(true);
+            let open = b.get("open").and_then(Value::as_bool).unwrap_or(false);
             let bid = id.clone();
-            let body = b_str(b, "body");
             let mut col = div().flex().min_w(px(0.0)).flex_1().flex_col().child(
                 div()
                     .flex()
                     .items_start()
                     .gap(px(4.0))
                     .child(
-                        icon_button(ElementId::Name(format!("pg-tg-{id}").into()), if open { IconName::ChevronDown } else { IconName::ChevronRight }, BtnVariant::Ghost, BtnSize::Xs, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.page_block_edit(&bid, cx, |b| b["open"] = json!(!b.get("open").and_then(Value::as_bool).unwrap_or(true))))),
+                        div()
+                            .id(ElementId::Name(format!("pg-tg-{id}").into()))
+                            .mt(px(2.0))
+                            .size(px(24.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_tertiary))
+                            .child(icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 16.0, p.muted))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.page_block_edit(&bid, cx, |b| b["open"] = json!(!b.get("open").and_then(Value::as_bool).unwrap_or(false))))),
                     )
                     .child(text_block(app, w, b, p, cx)),
             );
-            if open && !body.is_empty() {
-                col = col.child(div().pl(px(28.0)).text_size(px(TEXT_SIZE)).text_color(p.fg).child(inline(&format!("pg-tb-{id}"), body, w, &app.snapshot.pages, p, cx)));
+            if open {
+                // `ms-3 border-s-2 border-border ps-4 pt-1` con el cuerpo, que se escribe en el sitio.
+                let body = b_str(b, "body");
+                let editing = app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == Field::Body;
+                let inner: AnyElement = if editing {
+                    field_editor(app, TEXT_SIZE, 24.375, p).into_any_element()
+                } else {
+                    let bid = id.clone();
+                    let shown: AnyElement = if body.is_empty() {
+                        div().text_color(p.muted.opacity(0.7)).child("Lo que se ve al abrirlo…").into_any_element()
+                    } else {
+                        inline(&format!("pg-tb-{id}"), body, w, &app.snapshot.pages, p, cx).into_any_element()
+                    };
+                    div()
+                        .id(ElementId::Name(format!("pg-tbody-{id}").into()))
+                        .min_h(px(24.0))
+                        .cursor_text()
+                        .child(shown)
+                        .on_click(cx.listener(move |this, _ev, window, cx| this.page_activate_field(&bid, Field::Body, None, window, cx)))
+                        .into_any_element()
+                };
+                col = col.child(
+                    div().ml(px(12.0)).border_l_2().border_color(p.border).pl(px(16.0)).pt(px(4.0)).text_size(px(TEXT_SIZE)).line_height(px(24.375)).text_color(p.fg).child(inner),
+                );
             }
             col.into_any_element()
         }
         k if is_textual(k) => text_block(app, w, b, p, cx).into_any_element(),
         "divider" => div().flex_1().my(px(12.0)).child(separator_h(p)).into_any_element(),
         "image" => {
-            let url = b_str(b, "url");
+            let url = b_str(b, "url").to_string();
             let fig: AnyElement = if url.is_empty() {
                 div()
+                    .id(ElementId::Name(format!("pg-img-up-{id}").into()))
                     .h(px(128.0))
                     .flex()
                     .items_center()
@@ -1187,64 +1252,254 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .border_color(p.border)
                     .text_sm()
                     .text_color(p.muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.surface_secondary))
                     .child(icon(IconName::Picture, 16.0, p.muted))
-                    .child("Las imágenes se suben desde el panel web")
+                    .child("Subir una imagen")
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.page_upload_soon(cx)))
                     .into_any_element()
             } else {
-                url_card(&id, IconName::Picture, "Imagen", url, "", p)
+                let href = pages_abs(&url);
+                div()
+                    .id(ElementId::Name(format!("pg-img-{id}").into()))
+                    .h(px(160.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .rounded(px(16.0))
+                    .bg(p.surface_secondary)
+                    .text_sm()
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .child(icon(IconName::Picture, 24.0, p.muted))
+                    .child("Abrir la imagen")
+                    .on_click(move |_ev, _w, cx| cx.open_url(&href))
+                    .into_any_element()
             };
             div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(6.0)).child(fig).child(text_block(app, w, b, p, cx)).into_any_element()
         }
         "link" => div().min_w(px(0.0)).flex_1().child(link_card(app, w, b, p, cx)).into_any_element(),
-        "bookmark" => div().min_w(px(0.0)).flex_1().child(url_card(&id, IconName::Globe, b_text(b), b_str(b, "url"), "Enlace web sin dirección", p)).into_any_element(),
-        "video" => div().min_w(px(0.0)).flex_1().child(url_card(&id, IconName::CirclePlay, b_text(b), b_str(b, "url"), "Vídeo sin dirección", p)).into_any_element(),
-        "file" => div().min_w(px(0.0)).flex_1().child(url_card(&id, IconName::Paperclip, b_text(b), b_str(b, "url"), "PDF sin archivo", p)).into_any_element(),
-        "table" => {
-            let rows: Vec<Vec<String>> = b
-                .get("rows")
-                .and_then(Value::as_array)
-                .map(|r| r.iter().map(|row| row.as_array().map(|c| c.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()).collect())
-                .unwrap_or_default();
-            let header = b.get("header").and_then(Value::as_bool) != Some(false);
-            let mut grid = div().w_full().flex().flex_col().rounded(px(16.0)).border_1().border_color(p.border).overflow_hidden();
-            for (ri, r) in rows.iter().enumerate() {
-                let head = header && ri == 0;
-                grid = grid.child(
+        "bookmark" => {
+            let url = b_str(b, "url").to_string();
+            match pages_io::safe_http_href(&url) {
+                None => url_form(app, &id, "Pega un enlace: https://…", p, cx),
+                Some(href) => {
+                    let open = href.clone();
                     div()
                         .flex()
-                        .when(ri > 0, |d| d.border_t_1().border_color(p.separator))
-                        .when(head, |d| d.bg(p.surface_secondary).font_weight(FontWeight::SEMIBOLD))
-                        .children(r.iter().map(|c| div().flex_1().min_w(px(0.0)).px(px(12.0)).py(px(8.0)).text_sm().text_color(p.fg).child(c.clone()))),
-                );
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .items_center()
+                        .gap(px(12.0))
+                        .rounded(px(16.0))
+                        .border_1()
+                        .border_color(p.border)
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .child(div().size(px(36.0)).flex_none().rounded(px(12.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(IconName::Globe, 16.0, p.muted)))
+                        .child({
+                            let editing = app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == Field::Title;
+                            let title: AnyElement = if editing {
+                                field_editor_w(app, 14.0, 20.0, FontWeight::SEMIBOLD, p).into_any_element()
+                            } else {
+                                let bid = id.clone();
+                                let t = b_text(b);
+                                let (shown, color) = if t.is_empty() { (pages_io::host_of(&href), p.muted.opacity(0.7)) } else { (t.to_string(), p.fg) };
+                                div()
+                                    .id(ElementId::Name(format!("pg-bm-t-{id}").into()))
+                                    .min_h(px(20.0))
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .cursor_text()
+                                    .child(shown)
+                                    .on_click(cx.listener(move |this, _ev, window, cx| this.page_activate_field(&bid, Field::Title, None, window, cx)))
+                                    .into_any_element()
+                            };
+                            let link = href.clone();
+                            div().flex().min_w(px(0.0)).flex_1().flex_col().child(title).child(
+                                div()
+                                    .id(ElementId::Name(format!("pg-bm-a-{id}").into()))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .cursor_pointer()
+                                    .hover(|s| s.underline())
+                                    .child(href.clone())
+                                    .on_click(move |_ev, _w, cx| cx.open_url(&link)),
+                            )
+                        })
+                        .child(
+                            icon_button(ElementId::Name(format!("pg-bm-open-{id}").into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p)
+                                .on_click(move |_ev, _w, cx| cx.open_url(&open)),
+                        )
+                        .into_any_element()
+                }
             }
-            div().min_w(px(0.0)).flex_1().child(grid).into_any_element()
         }
+        "video" => {
+            let url = b_str(b, "url").to_string();
+            if pages_io::embed_url(&url).is_none() {
+                url_form(app, &id, "Pega el enlace de YouTube, Vimeo o Loom", p, cx)
+            } else {
+                let site = pages_io::video_site(&url);
+                let open = url.clone();
+                div()
+                    .flex()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id(ElementId::Name(format!("pg-vid-{id}").into()))
+                            .w_full()
+                            .aspect_ratio(16.0 / 9.0)
+                            .rounded(px(16.0))
+                            .bg(gpui::black())
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(10.0))
+                            .cursor_pointer()
+                            .child(div().size(px(56.0)).rounded_full().bg(gpui::white().opacity(0.14)).flex().items_center().justify_center().child(icon(IconName::Play, 24.0, gpui::white())))
+                            .child(div().text_sm().text_color(gpui::white().opacity(0.8)).child(format!("Ver en {site}")))
+                            .on_click(move |_ev, _w, cx| cx.open_url(&open)),
+                    )
+                    .child(text_block(app, w, b, p, cx))
+                    .into_any_element()
+            }
+        }
+        "file" => {
+            let url = b_str(b, "url").to_string();
+            if url.is_empty() {
+                div()
+                    .id(ElementId::Name(format!("pg-file-up-{id}").into()))
+                    .h(px(80.0))
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .rounded(px(16.0))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(p.border)
+                    .text_sm()
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.surface_secondary))
+                    .child(icon(IconName::Paperclip, 16.0, p.muted))
+                    .child("Subir un PDF")
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.page_upload_soon(cx)))
+                    .into_any_element()
+            } else {
+                let href = pages_abs(&url);
+                let size_n = b.get("size").and_then(Value::as_f64).unwrap_or(0.0);
+                let sub = ["PDF".to_string(), pages_io::size_text(size_n)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                let name = if b_text(b).is_empty() { "Documento.pdf".to_string() } else { b_text(b).to_string() };
+                let hover = p.surface_secondary;
+                div()
+                    .id(ElementId::Name(format!("pg-file-{id}").into()))
+                    .flex()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .items_center()
+                    .gap(px(12.0))
+                    .rounded(px(16.0))
+                    .border_1()
+                    .border_color(p.border)
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        div()
+                            .size(px(36.0))
+                            .flex_none()
+                            .rounded(px(12.0))
+                            .bg(p.tone_solid(Tone::Danger).opacity(0.1))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(IconName::FileText, 16.0, p.tone_solid(Tone::Danger))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .flex_col()
+                            .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
+                            .child(div().text_xs().text_color(p.muted).child(sub)),
+                    )
+                    .child(icon(IconName::ArrowUpRightFromSquare, 16.0, p.muted))
+                    .on_click(move |_ev, _w, cx| cx.open_url(&href))
+                    .into_any_element()
+            }
+        }
+        "table" => table_block(app, w, b, p, cx),
         "toc" => {
-            let heads: Vec<(String, String)> = page
+            let heads: Vec<(String, String, String)> = page
                 .blocks
                 .iter()
                 .filter(|x| matches!(b_kind(x), "h1" | "h2" | "h3") && !b_text(x).trim().is_empty())
-                .map(|x| (b_kind(x).to_string(), b_text(x).to_string()))
+                .map(|x| (b_str(x, "id").to_string(), b_kind(x).to_string(), b_text(x).to_string()))
                 .collect();
-            let mut list = div().flex().flex_col().gap(px(2.0)).rounded(px(16.0)).bg(p.surface_secondary).px(px(12.0)).py(px(10.0));
             if heads.is_empty() {
-                list = list.child(div().text_sm().text_color(p.muted).child("Los títulos de esta página salen aquí."));
+                div()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .rounded(px(16.0))
+                    .bg(p.surface_secondary)
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child("Añade títulos a la página y aquí saldrá su índice.")
+                    .into_any_element()
+            } else {
+                let mut nav = div().min_w(px(0.0)).flex_1().flex().flex_col().rounded(px(16.0)).bg(p.surface_secondary).px(px(8.0)).py(px(8.0));
+                for (hid, k, t) in heads {
+                    let hover = p.surface_tertiary;
+                    nav = nav.child(
+                        div()
+                            .id(ElementId::Name(format!("pg-toc-{id}-{hid}").into()))
+                            .truncate()
+                            .rounded(px(8.0))
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .text_sm()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .when(k == "h1", |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.fg))
+                            .when(k == "h2", |d| d.pl(px(20.0)).text_color(p.fg))
+                            .when(k == "h3", |d| d.pl(px(32.0)).text_color(p.muted))
+                            .child(t)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.pages_ui.scroll_to = Some(hid.clone());
+                                cx.notify();
+                            })),
+                    );
+                }
+                nav.into_any_element()
             }
-            for (k, t) in heads {
-                let pad = match k.as_str() {
-                    "h2" => 12.0,
-                    "h3" => 24.0,
-                    _ => 0.0,
-                };
-                list = list.child(div().pl(px(pad)).text_sm().text_color(p.fg).child(t));
-            }
-            div().min_w(px(0.0)).flex_1().child(list).into_any_element()
         }
         _ => div().flex_1().into_any_element(),
     };
 
-    // El asa: tocarla abre las opciones del bloque en ese punto.
+    // El asa: tocarla abre las opciones del bloque; arrastrarla lo cambia de sitio.
     let bid = id.clone();
+    let label = {
+        let t = b_text(b).trim();
+        if t.is_empty() { kind_label(&kind).to_string() } else { t.chars().take(60).collect() }
+    };
+    let dragged = DraggedBlock { id: id.clone(), label };
     let handle = div()
         .id(ElementId::Name(format!("pg-grip-{id}").into()))
         .absolute()
@@ -1256,19 +1511,65 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .cursor_pointer()
+        .cursor_grab()
         .opacity(0.0)
         .group_hover(group.clone(), |s| s.opacity(1.0))
         .hover(move |s| s.bg(p.surface_tertiary))
         .child(icon(IconName::Grip, 14.0, p.muted))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
-                cx.stop_propagation();
-                this.toggle_page_menu(PageMenu::Block(bid.clone(), ev.position), cx);
-            }),
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _w, cx| this.toggle_page_menu(PageMenu::Block(bid.clone(), ev.position()), cx)))
+        .on_drag(dragged, move |d, _offset, _w, cx| cx.new(|_| BlockDragPreview { label: d.label.clone(), p }));
+    let bid_move = id.clone();
+    let faded = cx.has_active_drag() && app.pages_ui.drag.as_deref() == Some(id.as_str());
+    let mut row = div()
+        .id(ElementId::Name(format!("pg-row-{id}").into()))
+        .group(group)
+        .relative()
+        .flex()
+        .items_start()
+        .gap(px(8.0))
+        .py(px(2.0))
+        .mt(px(top))
+        .when(faded, |d| d.opacity(0.4))
+        .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedBlock>, _w, cx| {
+            let b = ev.bounds;
+            if ev.drag(cx).id == bid_move && this.pages_ui.drag.as_deref() != Some(bid_move.as_str()) {
+                this.pages_ui.drag = Some(bid_move.clone());
+                this.pages_ui.drop_at = None;
+                cx.notify();
+            }
+            let pos = ev.event.position;
+            if b.contains(&pos) {
+                let at = if pos.y < b.origin.y + b.size.height / 2.0 { i } else { i + 1 };
+                if this.pages_ui.drop_at != Some(at) {
+                    this.pages_ui.drop_at = Some(at);
+                    cx.notify();
+                }
+            }
+        }))
+        .child(handle)
+        .children(mark)
+        .child(content);
+    // El índice lleva hasta aquí: el bloque al centro de la vista (`scrollIntoView`, `block: center`).
+    if app.pages_ui.scroll_to.as_deref() == Some(id.as_str()) {
+        let handle = app.main_scroll.clone();
+        let weak = cx.entity().downgrade();
+        row = row.child(
+            gpui::canvas(
+                move |b, _window, cx| {
+                    let view = handle.bounds();
+                    let now: f32 = handle.offset().y.into();
+                    let delta: f32 = ((b.origin.y + b.size.height / 2.0) - (view.origin.y + view.size.height / 2.0)).into();
+                    let _ = weak.update(cx, |this, cx| {
+                        this.pages_ui.scroll_to = None;
+                        this.scroll_main_to_y(now - delta, cx);
+                    });
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
         );
-    let mut row = div().group(group).relative().flex().items_start().gap(px(8.0)).py(px(2.0)).mt(px(top)).child(handle).children(mark).child(content);
+    }
     // «/» y «[[» abren su buscador debajo del bloque.
     if let Some(PageMenu::Pick(pick, At::Block)) = &app.pages_ui.menu {
         let mine = match pick {
@@ -1280,6 +1581,219 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
         }
     }
     row.into_any_element()
+}
+
+/// `file:///C:/…` con lo que no es letra, cifra o `/:.-_~` en `%XX` (para abrirlo en el navegador).
+fn file_url(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::from("file:///");
+    for byte in raw.trim_start_matches('/').bytes() {
+        if byte.is_ascii_alphanumeric() || b"/:.-_~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// La dirección completa de algo subido a la web (las rutas relativas son del panel).
+fn pages_abs(url: &str) -> String {
+    if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("{}{}", pages::WEB_ORIGIN, if url.starts_with('/') { url.to_string() } else { format!("/{url}") }) }
+}
+
+/// El campo que se escribe para el cuerpo de un desplegable o una celda (salto con Intro).
+fn field_editor(app: &SchwarckApp, size_px: f32, line: f32, p: Palette) -> Div {
+    field_editor_w(app, size_px, line, FontWeight::NORMAL, p)
+}
+
+fn field_editor_w(app: &SchwarckApp, size_px: f32, line: f32, weight: FontWeight, p: Palette) -> Div {
+    div().w_full().child(Textarea::new(&app.pages_ui.block).appearance(false).text_size(px(size_px)).line_height(px(line)).font_weight(weight).text_color(p.fg))
+}
+
+/// `UrlInput`: el recuadro discontinuo para pegar una dirección y «Añadir».
+fn url_form(app: &SchwarckApp, id: &str, placeholder: &'static str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let mine = app.pages_ui.url_for.as_deref() == Some(id);
+    let mut form = div()
+        .id(ElementId::Name(format!("pg-url-form-{id}").into()))
+        .flex()
+        .min_w(px(0.0))
+        .flex_1()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_dashed()
+        .border_color(p.border)
+        .p(px(6.0));
+    if mine {
+        form = form
+            .child(div().flex_1().min_w(px(0.0)).text_sm().child(Input::new(&app.pages_ui.url_in).appearance(false).px(px(8.0)).py(px(6.0)).w_full()))
+            .child(hero_button(ElementId::Name(format!("pg-url-add-{id}").into()), "Añadir", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.page_url_submit(window, cx))));
+    } else {
+        let bid = id.to_string();
+        form = form
+            .cursor_text()
+            .child(div().flex_1().min_w(px(0.0)).px(px(8.0)).py(px(6.0)).text_sm().text_color(p.muted.opacity(0.7)).child(placeholder))
+            .child(hero_button(ElementId::Name(format!("pg-url-add-{id}").into()), "Añadir", BtnVariant::Primary, p))
+            .on_click(cx.listener(move |this, _ev, window, cx| this.page_url_open(&bid, placeholder, window, cx)));
+    }
+    form.into_any_element()
+}
+
+/// `TableBlock`: celdas que se escriben, con filas y columnas que se añaden y se quitan. Como en
+/// la web, las «×» de las columnas salen dentro del borde, arriba, al pasar por la tabla, y las de
+/// las filas en su columna estrecha de la derecha.
+fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let _ = w;
+    let id = b_str(b, "id").to_string();
+    let rows: Vec<Vec<String>> = b
+        .get("rows")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().map(|row| row.as_array().map(|c| c.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()).collect())
+        .unwrap_or_else(|| vec![vec![String::new(); 2]; 2]);
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let header = b.get("header").and_then(Value::as_bool).unwrap_or(false);
+    let n_rows = rows.len();
+    let group: SharedString = format!("pg-tbl-{id}").into();
+    // `min-w-28` cada celda y `ms-1 size-6` la columna de las «×» de las filas.
+    let (cell_w, x_w) = (112.0, 28.0);
+    let danger = p.tone_solid(Tone::Danger);
+
+    // `thead`: `h-0` y sus botones `hidden … group-hover/table:flex` (la tabla crece al pasar).
+    let mut head = div().hidden().group_hover(group.clone(), |s| s.flex());
+    for c in 0..cols {
+        let (bid, act) = (id.clone(), TableAction::RemoveCol(c));
+        head = head.child(
+            div().flex_1().min_w(px(cell_w)).flex().justify_center().when(cols > 1, |d| {
+                d.child(
+                    div()
+                        .id(ElementId::Name(format!("pg-tc-x-{id}-{c}").into()))
+                        .h(px(16.0))
+                        .w(px(32.0))
+                        .rounded_b(px(6.0))
+                        .bg(p.surface_tertiary)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .group("pg-xbtn")
+                        .child(icon(IconName::Xmark, 12.0, p.muted).group_hover("pg-xbtn", move |s| s.text_color(danger)))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))),
+                )
+            }),
+        );
+    }
+    head = head.child(div().w(px(x_w)).flex_none());
+
+    let mut table = div().flex().flex_col().rounded(px(12.0)).border_1().border_color(p.border).text_sm().child(head);
+    for (r, row) in rows.iter().enumerate() {
+        let is_head = header && r == 0;
+        let last_row = r + 1 == n_rows;
+        let row_group: SharedString = format!("pg-tr-{id}-{r}").into();
+        let mut line = div().group(row_group.clone()).flex().items_stretch();
+        for c in 0..cols {
+            let value = row.get(c).cloned().unwrap_or_default();
+            let editing = app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == Field::Cell(r, c);
+            // La esquina de abajo a la izquierda es la de la tabla (la de arriba la ocupa `thead`).
+            let mut cell = div()
+                .id(ElementId::Name(format!("pg-cell-{id}-{r}-{c}").into()))
+                .flex_1()
+                .min_w(px(cell_w))
+                .border_r_1()
+                .border_color(p.border)
+                .when(!last_row, |d| d.border_b_1())
+                .when(last_row && c == 0, |d| d.rounded_bl(px(11.0)))
+                .when(r == 0 && c == 0, |d| d.rounded_tl(px(11.0)).group_hover(group.clone(), |s| s.rounded_tl(px(0.0))))
+                .when(is_head, |d| d.bg(p.surface_secondary).font_weight(FontWeight::SEMIBOLD))
+                .px(px(10.0))
+                .py(px(8.0))
+                .text_color(p.fg);
+            if editing {
+                cell = cell.bg(p.accent.opacity(0.08)).child(field_editor(app, 14.0, 20.0, p));
+            } else {
+                let bid = id.clone();
+                cell = cell.cursor_text().min_h(px(36.0)).child(value).on_click(cx.listener(move |this, _ev, window, cx| this.page_activate_field(&bid, Field::Cell(r, c), None, window, cx)));
+            }
+            line = line.child(cell);
+        }
+        let (bid, act) = (id.clone(), TableAction::RemoveRow(r));
+        line = line.child(
+            div().w(px(x_w)).flex_none().flex().items_center().child(
+                div()
+                    .id(ElementId::Name(format!("pg-tr-x-{id}-{r}").into()))
+                    .ml(px(4.0))
+                    .size(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .group("pg-xbtn")
+                    .opacity(0.0)
+                    .group_hover(row_group, |s| s.opacity(1.0))
+                    .child(icon(IconName::Xmark, 14.0, p.muted).group_hover("pg-xbtn", move |s| s.text_color(danger)))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))),
+            ),
+        );
+        table = table.child(line);
+    }
+    let ghost = |key: &str, label: &str, plus: bool, act: TableAction, cx: &mut Context<SchwarckApp>| {
+        let bid = id.clone();
+        button(ElementId::Name(format!("pg-tb-{key}-{id}").into()), label.to_string(), BtnVariant::Ghost, BtnSize::Sm, plus.then_some(IconName::Plus), None, false, false, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx)))
+    };
+    let tools = div()
+        .mt(px(6.0))
+        .flex()
+        .flex_wrap()
+        .gap(px(4.0))
+        .opacity(0.7)
+        .group_hover(group.clone(), |s| s.opacity(1.0))
+        .child(ghost("row", "Fila", true, TableAction::AddRow, cx))
+        .child(ghost("col", "Columna", true, TableAction::AddCol, cx))
+        .child(ghost("head", if header { "Sin fila de títulos" } else { "Primera fila como títulos" }, false, TableAction::ToggleHeader, cx));
+    div()
+        .group(group)
+        .min_w(px(0.0))
+        .flex_1()
+        .child(div().id(ElementId::Name(format!("pg-tbl-x-{id}").into())).w_full().overflow_x_scroll().child(div().min_w(px(cols as f32 * cell_w + x_w + 2.0)).child(table)))
+        .child(tools)
+        .into_any_element()
+}
+
+/// Lo que viaja al arrastrar un bloque por su asa.
+#[derive(Clone)]
+pub struct DraggedBlock {
+    pub id: String,
+    pub label: String,
+}
+
+/// La etiqueta que sigue al puntero mientras se arrastra un bloque.
+struct BlockDragPreview {
+    label: String,
+    p: Palette,
+}
+
+impl gpui::Render for BlockDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        div()
+            .max_w(px(320.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .rounded(px(12.0))
+            .bg(p.overlay)
+            .shadow(p.overlay_shadow())
+            .px(px(10.0))
+            .py(px(6.0))
+            .text_sm()
+            .text_color(p.fg)
+            .opacity(0.95)
+            .child(icon(IconName::Grip, 14.0, p.muted))
+            .child(div().truncate().child(self.label.clone()))
+    }
 }
 
 /// El selector de iconos (`EmojiGrid`): ocho por fila y «Quitar icono» si se puede.
@@ -1607,7 +2121,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(star_hover))
-        .child(icon(IconName::Star, 16.0, if fav { p.tone_solid(Tone::Warning) } else { p.fg }))
+        .child(if fav { icon(IconName::StarFill, 16.0, p.tone_solid(Tone::Warning)) } else { icon(IconName::Star, 16.0, p.fg) })
         .on_click(cx.listener(|this, _ev, _w, cx| this.page_edit_now(cx, |pg| pg.favorite = !pg.favorite)));
     let more_btn = icon_button("pg-more", IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1625,8 +2139,10 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         );
         rows.push(item("dup", IconName::Copy, "Duplicar", false).on_click(cx.listener(|this, _ev, _w, cx| this.page_more("dup", cx))).into_any_element());
         rows.push(div().my(px(2.0)).child(separator_h(p)).into_any_element());
-        rows.push(item("md", IconName::Copy, "Copiar como Markdown", false).on_click(cx.listener(|this, _ev, _w, cx| this.page_more("md", cx))).into_any_element());
+        rows.push(item("md", IconName::LogoMarkdown, "Copiar como Markdown", false).on_click(cx.listener(|this, _ev, _w, cx| this.page_more("md", cx))).into_any_element());
         rows.push(item("dl", IconName::ArrowDownToLine, "Descargar (.md)", false).on_click(cx.listener(|this, _ev, _w, cx| this.page_more("download", cx))).into_any_element());
+        rows.push(item("imp", IconName::FileArrowUp, "Importar aquí…", false).on_click(cx.listener(|this, _ev, _w, cx| this.import_here(cx))).into_any_element());
+        rows.push(item("print", IconName::Printer, "Imprimir o PDF", false).on_click(cx.listener(|this, _ev, _w, cx| this.page_more("print", cx))).into_any_element());
         rows.push(div().my(px(2.0)).child(separator_h(p)).into_any_element());
         rows.push(
             item("del", IconName::TrashBin, "Eliminar página", true)
@@ -1764,9 +2280,29 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     col = col.child(head).child(div().my(px(20.0)).child(separator_h(p)));
 
     // Los bloques. Tocar debajo del último es seguir escribiendo.
-    let mut blocks = div().relative().flex().min_h(px(96.0)).flex_col();
+    let dragging = cx.has_active_drag() && app.pages_ui.drag.is_some();
+    let drop_line = || div().h(px(2.0)).w_full().rounded_full().bg(p.accent);
+    let mut blocks = div()
+        .relative()
+        .flex()
+        .min_h(px(96.0))
+        .flex_col()
+        .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<DraggedBlock>, _w, cx| {
+            if !ev.bounds.contains(&ev.event.position) && this.pages_ui.drop_at.is_some() {
+                this.pages_ui.drop_at = None;
+                cx.notify();
+            }
+        }))
+        .on_drop(cx.listener(|this, d: &DraggedBlock, _w, cx| this.page_drop_block(&d.id, cx)))
+        .on_drop(cx.listener(|this, _paths: &gpui::ExternalPaths, _w, cx| this.page_upload_soon(cx)));
     for i in 0..page.blocks.len() {
+        if dragging && app.pages_ui.drop_at == Some(i) {
+            blocks = blocks.child(drop_line());
+        }
         blocks = blocks.child(block_row(app, w, page, i, p, cx));
+    }
+    if dragging && app.pages_ui.drop_at == Some(page.blocks.len()) {
+        blocks = blocks.child(drop_line());
     }
     blocks = blocks.child(div().id("pg-tail").h(px(24.0)).w_full().cursor_text().on_click(cx.listener(|this, _ev, window, cx| this.page_tail(window, cx))));
     col = col.child(blocks);
@@ -2049,6 +2585,7 @@ impl SchwarckApp {
         };
         let kind = self.page_block(id).map(|b| b_kind(b).to_string()).unwrap_or_default();
         self.pages_ui.active = Some(id.to_string());
+        self.pages_ui.field = Field::Text;
         let pos = caret.unwrap_or(text.len()).min(text.len());
         let placeholder = kind_placeholder(&kind).to_string();
         let code = kind == "code";
@@ -2056,6 +2593,38 @@ impl SchwarckApp {
             s.set_value(text, window, cx);
             s.set_placeholder(placeholder, window, cx);
             s.set_submit_on_enter(!code, cx);
+            s.set_selected_range(pos..pos, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Escribir el cuerpo de un desplegable o una celda (Intro es un salto de línea).
+    pub fn page_activate_field(&mut self, id: &str, field: Field, caret: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(b) = self.page_block(id) else { return };
+        let text = match field {
+            Field::Text | Field::Title => b_text(b).to_string(),
+            Field::Body => b_str(b, "body").to_string(),
+            Field::Cell(r, c) => b.get("rows").and_then(|rows| rows.get(r)).and_then(|row| row.get(c)).and_then(Value::as_str).unwrap_or("").to_string(),
+        };
+        let host = pages_io::host_of(b_str(b, "url"));
+        if field == Field::Text {
+            self.page_activate(id, caret, window, cx);
+            return;
+        }
+        self.pages_ui.active = Some(id.to_string());
+        self.pages_ui.field = field;
+        let pos = caret.unwrap_or(text.len()).min(text.len());
+        let placeholder = match field {
+            Field::Body => "Lo que se ve al abrirlo…".to_string(),
+            Field::Title => host,
+            _ => String::new(),
+        };
+        self.pages_ui.block.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            s.set_placeholder(placeholder, window, cx);
+            // Un `<input>` no salta de línea: Intro no hace nada.
+            s.set_submit_on_enter(field == Field::Title, cx);
             s.set_selected_range(pos..pos, cx);
             s.focus(window, cx);
         });
@@ -2078,6 +2647,25 @@ impl SchwarckApp {
     /// `onInput`: el texto del bloque, «/» abre los tipos, los atajos convierten y «[[» enlaza.
     fn page_block_input(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.pages_ui.active.clone() else { return };
+        // El cuerpo de un desplegable o una celda: se guarda tal cual.
+        if self.pages_ui.field != Field::Text {
+            let field = self.pages_ui.field;
+            self.page_edit(cx, |pg| {
+                if let Some(b) = pg.blocks.iter_mut().find(|b| b_str(b, "id") == id) {
+                    match field {
+                        Field::Body => b["body"] = json!(text),
+                        Field::Title => b["text"] = json!(text.replace('\n', " ")),
+                        Field::Cell(r, c) => {
+                            if let Some(cell) = b.get_mut("rows").and_then(|rows| rows.get_mut(r)).and_then(|row| row.get_mut(c)) {
+                                *cell = json!(text);
+                            }
+                        }
+                        Field::Text => {}
+                    }
+                }
+            });
+            return;
+        }
         let Some(kind) = self.page_block(&id).map(|b| b_kind(b).to_string()) else { return };
         let prev = self.page_block(&id).map(|b| b_text(b).to_string()).unwrap_or_default();
         let t = text.clone();
@@ -2130,17 +2718,9 @@ impl SchwarckApp {
                 });
                 self.page_activate(&next_id, Some(0), window, cx);
             }
-            "image" => {
-                self.page_block_edit(id, cx, |b| {
-                    b["kind"] = json!("image");
-                    b["text"] = json!("");
-                });
-                self.pages_ui.active = None;
-                self.push_toast("Las imágenes se suben desde el panel web por ahora", Tone::Accent, cx);
-            }
-            "file" => {
-                self.push_toast("Los PDF se adjuntan desde el panel web por ahora", Tone::Accent, cx);
-            }
+            // `pickImage` / `pickFile`: el bloque solo cambia cuando la subida sale bien, y subir
+            // necesita la sesión del panel web.
+            "image" | "file" => self.page_upload_soon(cx),
             "link" => self.open_pick(Pick::LinkBlock { block: id_s }, At::Block, window, cx),
             "table" | "bookmark" | "video" | "toc" => {
                 let next = block("p", "");
@@ -2163,8 +2743,11 @@ impl SchwarckApp {
                     }
                 });
                 self.pages_ui.active = None;
-                if kind == "toc" {
-                    self.page_activate(&next_id, Some(0), window, cx);
+                match kind {
+                    "toc" => self.page_activate(&next_id, Some(0), window, cx),
+                    "bookmark" => self.page_url_open(id, "Pega un enlace: https://…", window, cx),
+                    "video" => self.page_url_open(id, "Pega el enlace de YouTube, Vimeo o Loom", window, cx),
+                    _ => {}
                 }
             }
             "subpage" => {
@@ -2207,6 +2790,9 @@ impl SchwarckApp {
 
     /// El bloque activo: su página, su posición, su tipo, el texto del campo y lo elegido.
     fn page_active_state(&self, cx: &gpui::App) -> Option<(Page, usize, String, String, usize, usize)> {
+        if self.pages_ui.field != Field::Text {
+            return None;
+        }
         let id = self.pages_ui.active.clone()?;
         let page = self.page_open.as_deref().and_then(|pid| pages::find_page(&self.snapshot.pages, pid)).cloned()?;
         let i = page.blocks.iter().position(|b| b_str(b, "id") == id)?;
@@ -2348,6 +2934,232 @@ impl SchwarckApp {
                 self.page_activate(&nid, Some(0), window, cx);
             }
         }
+    }
+
+    /// Subir imágenes y PDF necesita la sesión del panel web (`PUT /api/admin/crm/files`).
+    fn page_upload_soon(&mut self, cx: &mut Context<Self>) {
+        self.push_toast("Las imágenes y los PDF se suben desde el panel web por ahora", Tone::Accent, cx);
+    }
+
+    /// Abre el recuadro de la dirección de un enlace web o un vídeo, con el foco en él.
+    fn page_url_open(&mut self, id: &str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages_ui.url_for = Some(id.to_string());
+        self.pages_ui.url_in.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.set_placeholder(placeholder, window, cx);
+            s.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// «Añadir»: una dirección `https://…`; en un vídeo, de YouTube, Vimeo o Loom.
+    fn page_url_submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.pages_ui.url_for.clone() else { return };
+        let url = self.pages_ui.url_in.read(cx).value().trim().to_string();
+        let lower = url.to_lowercase();
+        let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
+        if rest.is_none_or(|r| r.is_empty()) || url.contains(char::is_whitespace) {
+            self.push_toast("Escribe una dirección que empiece por https://", Tone::Warning, cx);
+            return;
+        }
+        let kind = self.page_block(&id).map(|b| b_kind(b).to_string()).unwrap_or_default();
+        if kind == "video" && pages_io::embed_url(&url).is_none() {
+            self.push_toast("Ese enlace no es de un vídeo de YouTube, Vimeo o Loom", Tone::Warning, cx);
+            return;
+        }
+        self.pages_ui.url_for = None;
+        let host = pages_io::host_of(&url);
+        self.page_block_edit(&id, cx, |b| {
+            b["url"] = json!(url);
+            if kind == "bookmark" && b_text(b).is_empty() {
+                b["text"] = json!(host);
+            }
+        });
+    }
+
+    /// Lo que se hace con una tabla (filas, columnas y fila de títulos).
+    fn page_table(&mut self, id: &str, act: TableAction, cx: &mut Context<Self>) {
+        self.pages_ui.active = None;
+        self.page_block_edit(id, cx, |b| {
+            let mut rows: Vec<Vec<String>> = b
+                .get("rows")
+                .and_then(Value::as_array)
+                .map(|r| r.iter().map(|row| row.as_array().map(|c| c.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()).collect())
+                .unwrap_or_else(|| vec![vec![String::new(); 2]; 2]);
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            match act {
+                TableAction::AddRow => rows.push(vec![String::new(); cols]),
+                TableAction::AddCol => {
+                    for r in &mut rows {
+                        r.resize(cols, String::new());
+                        r.push(String::new());
+                    }
+                }
+                TableAction::ToggleHeader => {
+                    let on = b.get("header").and_then(Value::as_bool).unwrap_or(false);
+                    b["header"] = json!(!on);
+                }
+                TableAction::RemoveRow(i) => {
+                    if i < rows.len() {
+                        rows.remove(i);
+                    }
+                    if rows.is_empty() {
+                        rows.push(vec![String::new(); cols]);
+                    }
+                }
+                TableAction::RemoveCol(c) => {
+                    if cols > 1 {
+                        for r in &mut rows {
+                            if c < r.len() {
+                                r.remove(c);
+                            }
+                        }
+                    }
+                }
+            }
+            b["rows"] = json!(rows);
+        });
+    }
+
+    /// Soltar un bloque arrastrado: va al hueco que marcaba la línea.
+    pub fn page_drop_block(&mut self, id: &str, cx: &mut Context<Self>) {
+        let to = self.pages_ui.drop_at.take();
+        self.pages_ui.drag = None;
+        let Some(to) = to else {
+            cx.notify();
+            return;
+        };
+        let id = id.to_string();
+        self.page_edit_now(cx, |pg| {
+            if let Some(from) = pg.blocks.iter().position(|b| b_str(b, "id") == id) {
+                let b = pg.blocks.remove(from);
+                let at = if to > from { to - 1 } else { to };
+                pg.blocks.insert(at.min(pg.blocks.len()), b);
+            }
+        });
+    }
+
+    /// Pegar Markdown en un bloque: si son varios bloques (o uno que no es texto), entran como
+    /// bloques: ocupan el bloque vacío o van detrás. En código se pega tal cual.
+    fn page_block_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, _, kind, value, _, _)) = self.page_active_state(cx) else { return };
+        if kind == "code" {
+            return;
+        }
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if item.text().is_none() && item.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::Image(_))) {
+            cx.stop_propagation();
+            self.page_upload_soon(cx);
+            return;
+        }
+        let Some(plain) = item.text() else { return };
+        let Some(list) = pages_io::paste_blocks(&plain) else { return };
+        let Some(id) = self.pages_ui.active.clone() else { return };
+        cx.stop_propagation();
+        let n = list.len();
+        let last = list.iter().rev().find(|b| is_textual(b_kind(b))).map(|b| b_str(b, "id").to_string());
+        let replace = is_textual(&kind) && value.trim().is_empty();
+        self.page_edit_now(cx, |pg| {
+            if let Some(i) = pg.blocks.iter().position(|b| b_str(b, "id") == id) {
+                if replace {
+                    pg.blocks.splice(i..=i, list);
+                } else {
+                    pg.blocks.splice(i + 1..i + 1, list);
+                }
+            }
+        });
+        match last {
+            Some(lid) => self.page_activate(&lid, None, window, cx),
+            None => self.pages_ui.active = None,
+        }
+        self.push_toast(format!("Pegado como {}", pages::plural(n, "bloque", "bloques")), Tone::Default, cx);
+    }
+
+    /// Elige archivos de texto (.md, .markdown, .txt, .html, .htm) y los lee.
+    fn pick_text_files(&mut self, cx: &mut Context<Self>, then: fn(&mut SchwarckApp, Vec<(String, String)>, &mut Context<SchwarckApp>)) {
+        self.pages_ui.menu = None;
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let mut files: Vec<(String, String)> = Vec::new();
+            let mut bad: Vec<String> = Vec::new();
+            for path in paths {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                let ok_ext = ["md", "markdown", "txt", "html", "htm"].iter().any(|e| name.to_lowercase().ends_with(&format!(".{e}")));
+                match std::fs::read(&path) {
+                    Ok(bytes) if ok_ext => files.push((name, String::from_utf8_lossy(&bytes).into_owned())),
+                    _ => bad.push(name),
+                }
+            }
+            let _ = weak.update(cx, |this, cx| {
+                for name in bad {
+                    this.push_toast(format!("No se pudo leer {name}"), Tone::Danger, cx);
+                }
+                if !files.is_empty() {
+                    then(this, files, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `importPages`: cada archivo, una página nueva (dentro de su sitio, si lo hay), y se abre la última.
+    pub fn import_pages(&mut self, scope: PageScope, cx: &mut Context<Self>) {
+        self.pages_ui.import_scope = scope;
+        self.pick_text_files(cx, |this, files, cx| {
+            let scope = std::mem::take(&mut this.pages_ui.import_scope);
+            let n = files.len();
+            let mut last: Option<(String, String)> = None;
+            for (name, raw) in files {
+                let (title, blocks) = pages_io::read_page_file(&name, &raw);
+                let mut page = pages::create_page(&this.snapshot.pages, &PageScope { title: title.clone(), ..scope.clone() }, "blank", SchwarckApp::page_now_ms());
+                page.blocks = if blocks.is_empty() { vec![block("p", "")] } else { blocks };
+                if let Ok(saved) = this.db.save_page(page) {
+                    this.refresh_data();
+                    last = Some((saved.id, title));
+                }
+            }
+            let Some((id, title)) = last else { return };
+            this.open_page(&id, cx);
+            let shown = if title.trim().is_empty() { "Sin título".to_string() } else { title };
+            this.push_toast(if n > 1 { format!("Importadas {n} páginas") } else { format!("Importada «{shown}»") }, Tone::Success, cx);
+        });
+    }
+
+    /// «Importar aquí…»: los bloques de los archivos van al final de la página abierta.
+    fn import_here(&mut self, cx: &mut Context<Self>) {
+        self.pick_text_files(cx, |this, files, cx| {
+            let many = files.len() > 1;
+            let mut added = 0usize;
+            let mut first_title: Option<String> = None;
+            let mut all: Vec<Value> = Vec::new();
+            for (name, raw) in files {
+                let (title, blocks) = pages_io::read_page_file(&name, &raw);
+                if blocks.is_empty() {
+                    continue;
+                }
+                if many {
+                    all.push(block("h2", &title));
+                }
+                added += blocks.len();
+                all.extend(blocks);
+                first_title.get_or_insert(title);
+            }
+            if added > 0 {
+                this.page_edit_now(cx, |pg| {
+                    let empty = pg.blocks.len() == 1 && is_textual(b_kind(&pg.blocks[0])) && b_text(&pg.blocks[0]).is_empty();
+                    if empty {
+                        pg.blocks.clear();
+                    }
+                    pg.blocks.extend(all);
+                    if pg.title.is_empty() && !many {
+                        pg.title = first_title.unwrap_or_default();
+                    }
+                });
+                this.pages_ui.loaded = None;
+            }
+            this.push_toast(if added > 0 { format!("Importados {}", pages::plural(added, "bloque", "bloques")) } else { "No había nada que importar".to_string() }, if added > 0 { Tone::Success } else { Tone::Default }, cx);
+        });
     }
 
     /// `onBlockAction`.
@@ -2553,6 +3365,19 @@ impl SchwarckApp {
                 match std::fs::write(&path, md) {
                     Ok(()) => self.push_toast(format!("Guardada en Descargas: {}", path.file_name().and_then(|f| f.to_str()).unwrap_or("")), Tone::Success, cx),
                     Err(e) => self.push_toast(format!("No se pudo guardar el archivo: {e}"), Tone::Danger, cx),
+                }
+            }
+            // `printPage`: la página sola, en el navegador, con su diálogo de imprimir (o guardar en PDF).
+            "print" => {
+                let html = {
+                    let w = self.work();
+                    pages_io::to_print_html(&page, &w, &self.snapshot.pages)
+                };
+                let dir = std::env::temp_dir().join("schwarck-paginas");
+                let path = dir.join(format!("pagina-{}.html", page.id));
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, html)) {
+                    Ok(()) => cx.open_url(&file_url(&path)),
+                    Err(e) => self.push_toast(format!("No se pudo preparar la página para imprimir: {e}"), Tone::Danger, cx),
                 }
             }
             _ => {}

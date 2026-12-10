@@ -1245,6 +1245,11 @@ impl SchwarckApp {
             self.scroll_vel_y = (self.scroll_vel_y * 0.45 + dy * 0.14).clamp(-92.0, 92.0);
         }
 
+        self.start_main_scroll_anim(cx);
+    }
+
+    /// Arranca (si no va ya) el movimiento suave hacia `scroll_target_x/y`.
+    fn start_main_scroll_anim(&mut self, cx: &mut Context<Self>) {
         if !self.scroll_animating {
             self.scroll_animating = true;
             cx.spawn(async move |weak, cx| {
@@ -1294,6 +1299,18 @@ impl SchwarckApp {
             })
             .detach();
         }
+    }
+
+    /// Desplaza el contenido hasta `y` (negativa, como el `offset`) con el mismo movimiento suave.
+    pub fn scroll_main_to_y(&mut self, y: f32, cx: &mut Context<Self>) {
+        let max_y: f32 = f32::from(self.main_scroll.max_offset().y).max(0.0);
+        if !self.scroll_animating {
+            self.scroll_target_x = self.main_scroll.offset().x.into();
+        }
+        self.scroll_target_y = y.clamp(-max_y, 0.0);
+        self.scroll_vel_x = 0.0;
+        self.scroll_vel_y = 0.0;
+        self.start_main_scroll_anim(cx);
     }
 
     /// Motor de desplazamiento horizontal suave e inercial a 120 FPS para tableros Kanban anchos

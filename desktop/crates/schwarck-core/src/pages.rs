@@ -694,7 +694,7 @@ pub fn rename_page_refs(pages: &[Page], tasks: &[Task], from: &str, to: &str) ->
 /// La dirección pública del panel (las imágenes y archivos subidos van con su dirección completa).
 pub const WEB_ORIGIN: &str = "https://schwarckdev.com";
 
-fn absolute(url: &str) -> String {
+pub(crate) fn absolute(url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         url.to_string()
     } else if url.starts_with('/') {
@@ -716,7 +716,7 @@ pub fn table_md(rows: &[Vec<String>], header: bool) -> String {
     out.join("\n")
 }
 
-fn table_rows(b: &Value) -> Vec<Vec<String>> {
+pub(crate) fn table_rows(b: &Value) -> Vec<Vec<String>> {
     b.get("rows")
         .and_then(Value::as_array)
         .map(|rows| {
