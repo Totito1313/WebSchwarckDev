@@ -793,7 +793,7 @@ fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: P
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_project(&pid_e, w, cx)))
                 .into_any_element(),
             dropdown_item("pr-hours", Some(IconName::Clock), "Registrar horas", None, None, false, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_hours_for_project(&pid_h, cx)))
+                .on_click(cx.listener(move |this, _ev, w, cx| this.open_hours_for_project(&pid_h, w, cx)))
                 .into_any_element(),
             dropdown_item("pr-bill", Some(IconName::Receipt), "Facturar horas", Some(bill_desc), None, false, p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_b, w, cx)))
@@ -1442,10 +1442,11 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    /// «Registrar horas» (`#/horas/nueva?p=<id>`).
-    pub fn open_hours_for_project(&mut self, _project_id: &str, cx: &mut Context<Self>) {
+    /// «Registrar horas» (`#/horas/nueva?p=<id>`): Horas con el formulario abierto en el proyecto.
+    pub fn open_hours_for_project(&mut self, project_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.project_menu = None;
         self.go_section(Section::Horas, cx);
+        self.open_hours_form(None, None, Some(project_id), window, cx);
     }
 
     /// «Editar proyecto»: `ProjectForm` con lo guardado.

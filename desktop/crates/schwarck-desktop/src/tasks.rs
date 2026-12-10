@@ -1647,7 +1647,7 @@ impl SchwarckApp {
 
     /// `runningEntry()?.taskId === t.id`.
     pub fn task_timing(&self, id: &str) -> bool {
-        self.timer_is_active() && self.timer_task_id.as_deref() == Some(id)
+        self.running_entry().is_some_and(|e| e.task_id == id)
     }
 
     /// `go('#/tareas/<id>')`: la ficha ocupa la pantalla.
@@ -1913,45 +1913,17 @@ impl SchwarckApp {
 
     /* ── El temporizador de una tarea (`startTimer` / `stopTimer`) ─────── */
 
-    /// `stopTimer({ quiet: true })`: guarda lo hecho en la tarea (o proyecto) del cronómetro;
-    /// menos de un minuto no se guarda. Devuelve los minutos guardados.
+    /// `stopTimer({ quiet: true })`: los minutos guardados (nada si fue menos de un minuto).
     pub fn task_timer_finish(&mut self) -> Option<f64> {
-        if !self.timer_is_active() {
-            return None;
+        match self.timer_stop() {
+            crate::TimerStop::Saved(e) => Some(e.minutes),
+            _ => None,
         }
-        let secs = self.timer_elapsed_secs();
-        self.timer_started_at = None;
-        self.timer_paused_secs = 0;
-        if secs < 60 {
-            return None;
-        }
-        let minutes = (secs as f64 / 60.0).round();
-        let entry = {
-            let w = self.work();
-            let task = self.timer_task_id.as_deref().and_then(|id| w.task(id));
-            let project = task.map(|t| t.project_id.clone()).filter(|id| !id.is_empty()).or_else(|| self.timer_project_id.clone()).unwrap_or_default();
-            let mut e = work::new_entry(&project, task.map_or("", |t| t.id.as_str()), "", minutes, "");
-            e.billable = self.timer_billable;
-            e
-        };
-        let _ = self.db.save_time_entry(entry);
-        self.refresh_data();
-        Some(minutes)
     }
 
     /// `startTimer({ projectId, taskId })`: para el que hubiera (guardándolo) y arranca con esta tarea.
     pub fn task_timer_start(&mut self, task_id: &str, project_id: &str, cx: &mut Context<Self>) {
-        // El contador que ya corre sigue sirviendo (solo se para si ve el cronómetro quieto).
-        let ticking = self.timer_started_at.is_some();
-        self.task_timer_finish();
-        self.timer_task_id = Some(task_id.to_string());
-        self.timer_project_id = (!project_id.is_empty()).then(|| project_id.to_string());
-        self.timer_paused_secs = 0;
-        self.timer_started_at = Some(std::time::Instant::now());
-        if !ticking {
-            self.spawn_timer_ticker(cx);
-        }
-        cx.notify();
+        self.timer_start(project_id, task_id, "", cx);
     }
 
     /// El botón de la ficha: «Parar» guarda y avisa; «Iniciar temporizador» para el que hubiera.

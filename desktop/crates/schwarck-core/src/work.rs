@@ -329,6 +329,58 @@ pub fn clock_text(ms: f64) -> String {
     if h > 0 { format!("{h}:{mm:02}:{ss:02}") } else { format!("{mm:02}:{ss:02}") }
 }
 
+/// `parseDuration`: «1:30», «90 min», «2 h», «1,5 h», «1h 30m» o «1,5» (horas). Lo que no se
+/// entiende, nada.
+pub fn parse_duration(text: &str) -> Option<f64> {
+    let s = text.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.is_empty() {
+        return None;
+    }
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    // `^(\d+):(\d{1,2})$`
+    if let Some((h, m)) = s.split_once(':') {
+        return (digits(h) && digits(m) && m.len() <= 2).then(|| h.parse::<f64>().unwrap_or(0.0) * 60.0 + m.parse::<f64>().unwrap_or(0.0));
+    }
+    // `^(?:(\d+(?:[.,]\d+)?) ?h(?:oras?|rs?)?)? ?(?:(\d+) ?m(?:in(?:utos?)?)?)?$`
+    let b = s.as_bytes();
+    let number = |mut i: usize, decimals: bool| -> Option<usize> {
+        let start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        if decimals && i + 1 < b.len() && (b[i] == b'.' || b[i] == b',') && b[i + 1].is_ascii_digit() {
+            i += 1;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        Some(i)
+    };
+    let space = |i: usize| if i < b.len() && b[i] == b' ' { i + 1 } else { i };
+    let suffix = |i: usize, options: &[&str]| options.iter().find(|o| s[i..].starts_with(*o)).map_or(i, |o| i + o.len());
+    let hours = number(0, true).and_then(|end| {
+        let at = space(end);
+        (at < b.len() && b[at] == b'h').then(|| (&s[..end], suffix(at + 1, &["oras", "ora", "rs", "r"])))
+    });
+    let (h_text, mut i) = hours.map_or(("", 0), |(t, at)| (t, at));
+    let after_h = i;
+    i = space(i);
+    let minutes = number(i, false).and_then(|end| {
+        let at = space(end);
+        (at < b.len() && b[at] == b'm').then(|| (&s[i..end], suffix(at + 1, &["inutos", "inuto", "in"])))
+    });
+    let end = minutes.map_or(after_h, |(_, at)| at);
+    if end == b.len() && (!h_text.is_empty() || minutes.is_some()) {
+        let m = minutes.map_or(0.0, |(t, _)| t.parse::<f64>().unwrap_or(0.0));
+        return Some((crate::editor::parse_num(if h_text.is_empty() { "0" } else { h_text }) * 60.0).round() + m);
+    }
+    // `^\d+(?:[.,]\d+)?$`: horas.
+    (number(0, true) == Some(b.len())).then(|| (crate::editor::parse_num(&s) * 60.0).round())
+}
+
 /* ── Facturar horas ──────────────────────────────────────────────────── */
 
 /// `periodRange`: el tramo `[desde, hasta]` de un periodo de `BILL_PERIODS` (o `week`); vacío = todo.
@@ -1368,6 +1420,31 @@ mod tests {
         assert_eq!(tasks_due.len(), 1);
         let (entries, _) = w.unbilled_work(&projects[0], "7d", "2026-12-07");
         assert_eq!(entries.len(), 3);
+    }
+
+    #[test]
+    fn durations_parse_like_parse_duration() {
+        let d = |t: &str| parse_duration(t);
+        assert_eq!(d("1:30"), Some(90.0));
+        assert_eq!(d("0:05"), Some(5.0));
+        assert_eq!(d("1:300"), None);
+        assert_eq!(d("90 min"), Some(90.0));
+        assert_eq!(d("90min"), Some(90.0));
+        assert_eq!(d("45 minutos"), Some(45.0));
+        assert_eq!(d("2 h"), Some(120.0));
+        assert_eq!(d("2 horas"), Some(120.0));
+        assert_eq!(d("1,5 h"), Some(90.0));
+        assert_eq!(d("1.25hrs"), Some(75.0));
+        assert_eq!(d("1h 30m"), Some(90.0));
+        assert_eq!(d("1h30min"), Some(90.0));
+        assert_eq!(d("  2 H  "), Some(120.0));
+        assert_eq!(d("1,5"), Some(90.0));
+        assert_eq!(d("3"), Some(180.0));
+        assert_eq!(d("1h 30"), None);
+        assert_eq!(d("2hs"), None);
+        assert_eq!(d("h"), None);
+        assert_eq!(d(""), None);
+        assert_eq!(d("abc"), None);
     }
 
     #[test]

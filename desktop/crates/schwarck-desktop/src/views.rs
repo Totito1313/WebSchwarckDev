@@ -25,7 +25,7 @@ use schwarck_ui::{
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
-    animate_live_dot, animate_widget_expand_contract, button, button_group,
+    animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_interactive, composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row, data_grid_shell, donut_chart_interactive,
     donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
@@ -1814,8 +1814,8 @@ fn render_home_widget_slot(
                                         let prj_opt = (!t.project_id.is_empty()).then(|| t.project_id.clone());
                                         let is_checked = app.home_bulk_kind == Some(HomeBulkKind::Tasks)
                                             && app.selected_ids.contains(&t.id);
-                                        let is_timing = app.timer_started_at.is_some()
-                                            && app.timer_task_id.as_deref() == Some(t.id.as_str());
+                                        let is_timing = app.timer_is_running()
+                                            && app.running_entry().is_some_and(|e| e.task_id == t.id);
                                         let ctx_open = matches!(
                                             app.home_context_menu,
                                             Some(HomeContextMenu::Task(ref id)) if id == &t.id
@@ -2137,7 +2137,7 @@ fn render_home_widget_slot(
         /* ── 6. Temporizador Pro (Cronómetro / Pomodoro 25m + valor $ en vivo + sesiones hoy + selector deferred) ── */
         "timer" => {
             let active = app.timer_is_active();
-            let running = app.timer_started_at.is_some();
+            let running = app.timer_is_running();
             let pomo = app.timer_pomodoro_mode;
             let rate = app.timer_current_rate();
             let live_val = app.timer_live_value();
@@ -3756,8 +3756,8 @@ fn render_home_widget_slot(
                             let segs = tot.clamp(4, 7);
                             let done_segs = if tot > 0 { ((dn * segs) / tot).min(segs) } else { 0 };
                             let tone = if pct >= 99.5 { Tone::Success } else { Tone::Accent };
-                            let is_timing_prj = app.timer_started_at.is_some()
-                                && app.timer_project_id.as_deref() == Some(pr.id.as_str());
+                            let is_timing_prj = app.timer_is_running()
+                                && app.running_entry().is_some_and(|e| e.project_id == pr.id);
                             let pid_play = pr.id.clone();
                             let pid_bill = pr.id.clone();
                             let hover_b = p.fg.opacity(if p.dark { 0.18 } else { 0.14 });
@@ -5544,101 +5544,6 @@ pub fn render_catalog(
 }
 
 /* ── 3. TRABAJO: Proyectos, Tareas, Horas, Páginas ───────────────────────── */
-
-pub fn render_hours(
-    app: &SchwarckApp,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> impl IntoElement {
-    let running = app.timer_started_at.is_some();
-    let total_min: f64 = app.snapshot.time_entries.iter().map(|t| t.minutes).sum();
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(page_header(
-            "TRABAJO · CONTROL DE TIEMPO",
-            "Horas",
-            "Cronómetro nativo en vivo y bloques facturables listos para billWork.",
-            Some(
-                div()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(
-                        hero_button_icon("hr-30", IconName::Plus, "+30 min", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.quick_add_time(30, cx))),
-                    )
-                    .child(
-                        hero_button_icon("hr-60", IconName::Plus, "+60 min", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.quick_add_time(60, cx))),
-                    )
-                    .into_any_element(),
-            ),
-            p,
-        ))
-        .child(widget(
-            "Temporizador en vivo",
-            Some(format!("Total acumulado: {:.1} h ({total_min} min)", total_min as f64 / 60.0).into()),
-            None,
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(if running {
-                            animate_live_dot("hr-dot", div().w(px(10.0)).h(px(10.0)).rounded_full().bg(p.success)).into_any_element()
-                        } else {
-                            icon(IconName::Clock, 22.0, p.muted).into_any_element()
-                        })
-                        // `Horas.jsx:60`: `sw-figure text-5xl tabular-nums`.
-                        .child(sw_figure(app.timer_clock_text(), 48.0, p.fg)),
-                )
-                .child(
-                    button(
-                        "hr-toggle",
-                        if running { "Parar y guardar" } else { "Iniciar cronómetro" },
-                        if running { BtnVariant::Danger } else { BtnVariant::Primary },
-                        BtnSize::Md,
-                        Some(if running { IconName::Square } else { IconName::Play }),
-                        None,
-                        false,
-                        false,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx))),
-                ),
-            p,
-        ))
-        .child(if app.snapshot.time_entries.is_empty() {
-            empty_state(IconName::Clock, "Sin bloques registrados", "Inicia el cronómetro o registra +30/+60 min para imputar horas.", None, p).into_any_element()
-        } else {
-            widget(
-                "Historial de horas",
-                None,
-                None,
-                div().flex().flex_col().gap(px(8.0)).children(app.snapshot.time_entries.iter().map(|e| {
-                    div()
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(14.0))
-                        .bg(p.surface_secondary)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", e.date, app.work().entry_title(e))))
-                        .child(soft_chip(format!("{} · ${:.0}/h", duration_text(e.minutes), app.work().rate_of(e)), Tone::Accent, p))
-                })),
-                p,
-            )
-            .into_any_element()
-        })
-}
 
 pub fn render_pages(
     app: &SchwarckApp,

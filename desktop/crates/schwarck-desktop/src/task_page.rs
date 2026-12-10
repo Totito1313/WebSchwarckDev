@@ -344,9 +344,13 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         p,
     )
     .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_task_timer(&tid_timer, cx)));
-    // «Registrar horas» (`#/horas/nueva?t=<id>`): de momento lleva a Horas.
+    // «Registrar horas» (`#/horas/nueva?t=<id>`): Horas con el formulario abierto en esta tarea.
+    let tid_hours = t.id.clone();
     let hours = group_segment_right("tk-hours", Some(IconName::Clock), Some("Registrar horas".into()), BtnVariant::Secondary, BtnSize::Sm, p)
-        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)));
+        .on_click(cx.listener(move |this, _ev, window, cx| {
+            this.go_section(Section::Horas, cx);
+            this.open_hours_form(None, Some(&tid_hours), None, window, cx);
+        }));
     let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(split_button_shell(
         timer.into_any_element(),
         hours.into_any_element(),

@@ -14,6 +14,7 @@ mod doc_panels;
 mod doc_sheet;
 mod documents;
 mod forms;
+mod hours;
 mod lead_dialogs;
 mod markdown;
 mod projects;
@@ -38,13 +39,14 @@ use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense,
-    HomeWidgetSlot, Lead, Page, PayTemplate, build_whatsapp_reminder,
+    HomeWidgetSlot, Lead, Page, PayTemplate, TimeEntry, build_whatsapp_reminder,
     default_home_layout, today_iso,
 };
 use schwarck_core::notifications::{
     DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
     pause_until_hours,
 };
+use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
@@ -63,7 +65,7 @@ use schwarck_ui::{
     hero_text_field, hero_toggle_segment, search_clear_button, step_month, switch_field,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Area {
@@ -394,6 +396,8 @@ pub enum ModalKind {
     LeadOnboarding,
     /// `PaymentForm` (`payments.jsx`): «Registrar pago» de una factura.
     RecordPayment,
+    /// `EntryForm` (`Horas.jsx`): «Registrar horas» (varias tareas) o «Editar horas».
+    HoursEntry,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -579,14 +583,21 @@ pub struct SchwarckApp {
     /// `RichText`: el enlace que se está poniendo y su campo.
     pub rich_link: Option<richtext::LinkDraft>,
     pub rich_link_url: Entity<InputState>,
+    /// Horas (`Horas.jsx`): «Registrar horas» abierto, y el proyecto, la tarea y la nota del
+    /// temporizador antes de iniciarlo.
+    pub hours_form: Option<hours::HoursForm>,
+    pub hours_note: Entity<InputState>,
+    pub hours_t_project: String,
+    pub hours_t_task: String,
     pub cobros_history: bool,
     pub portal_tab_markup: bool,
     pub active_popover: Option<IslandPopover>,
     pub popover_seq: u64,
     pub last_create_key: Option<String>,
     pub create_usage: BTreeMap<String, u32>,
-    pub timer_started_at: Option<Instant>,
-    pub timer_paused_secs: u64,
+    /// El temporizador vive en los datos (`runningEntry()`); esto solo dice si ya hay un contador
+    /// de segundos repintando.
+    pub timer_ticking: bool,
     pub timer_task_id: Option<String>,
     pub timer_project_id: Option<String>,
     pub timer_billable: bool,
@@ -806,6 +817,13 @@ impl SchwarckApp {
         let wiz = projects::WizardInputs::new(window, cx);
         let task_in = task_page::TaskInputs::new(window, cx);
         let rich_link_url = richtext::link_input(window, cx);
+        let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
+        // Intro en la nota del temporizador lo inicia.
+        cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.hours_start_timer(window, cx),
+            _ => cx.notify(),
+        })
+        .detach();
         // `localStorage['negocio-tareas-vista']`: el tablero salvo que se eligiera la lista.
         let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
 
@@ -938,14 +956,17 @@ impl SchwarckApp {
             task_in,
             rich_link: None,
             rich_link_url,
+            hours_form: None,
+            hours_note,
+            hours_t_project: String::new(),
+            hours_t_task: "_none".into(),
             cobros_history: false,
             portal_tab_markup: false,
             active_popover: None,
             popover_seq: 0,
             last_create_key,
             create_usage,
-            timer_started_at: None,
-            timer_paused_secs: 0,
+            timer_ticking: false,
             timer_task_id: None,
             timer_project_id: None,
             timer_billable: true,
@@ -1002,13 +1023,25 @@ impl SchwarckApp {
         }
     }
 
-    pub fn timer_elapsed_secs(&self) -> u64 {
-        self.timer_paused_secs
-            + self.timer_started_at.map(|st| st.elapsed().as_secs()).unwrap_or(0)
+    /// `runningEntry()`: el temporizador es una entrada `running` (sobrevive a cerrar la app y se
+    /// sincroniza con la web).
+    pub fn running_entry(&self) -> Option<&TimeEntry> {
+        self.snapshot.time_entries.iter().find(|e| e.running)
     }
 
+    /// Hay temporizador (en marcha o en pausa).
     pub fn timer_is_active(&self) -> bool {
-        self.timer_started_at.is_some() || self.timer_paused_secs > 0
+        self.running_entry().is_some()
+    }
+
+    /// En marcha (no en pausa).
+    pub fn timer_is_running(&self) -> bool {
+        self.running_entry().is_some_and(|e| !e.resumed_at.is_empty())
+    }
+
+    pub fn timer_elapsed_secs(&self) -> u64 {
+        self.running_entry()
+            .map_or(0, |e| (schwarck_core::work::elapsed_ms(e, schwarck_core::work::now_ms()) / 1000.0).max(0.0) as u64)
     }
 
     pub fn timer_clock_text(&self) -> String {
@@ -1033,6 +1066,9 @@ impl SchwarckApp {
     /// `rateOf` de la entrada que se guardaría: la de su tarea, su proyecto o la general.
     pub fn timer_current_rate(&self) -> f64 {
         let w = self.work();
+        if let Some(e) = self.running_entry() {
+            return w.rate_of(e);
+        }
         if let Some(t) = self.timer_task_id.as_deref().and_then(|id| w.task(id)) {
             return w.task_rate(t);
         }
@@ -1040,7 +1076,7 @@ impl SchwarckApp {
     }
 
     pub fn timer_live_value(&self) -> f64 {
-        if !self.timer_billable {
+        if !self.running_entry().map_or(self.timer_billable, |e| e.billable) {
             return 0.0;
         }
         (self.timer_elapsed_secs() as f64 / 3600.0) * self.timer_current_rate()
@@ -1085,13 +1121,16 @@ impl SchwarckApp {
     }
 
     pub fn timer_target_label(&self) -> String {
-        let task_name = self
-            .timer_task_id
+        // Con el temporizador en marcha, lo de su entrada; si no, lo elegido para el siguiente.
+        let (task_id, project_id) = match self.running_entry() {
+            Some(e) => (Some(e.task_id.clone()).filter(|x| !x.is_empty()), Some(e.project_id.clone()).filter(|x| !x.is_empty())),
+            None => (self.timer_task_id.clone(), self.timer_project_id.clone()),
+        };
+        let task_name = task_id
             .as_deref()
             .and_then(|tid| self.snapshot.tasks.iter().find(|t| t.id == tid))
             .map(|t| t.title.clone());
-        let proj_name = self
-            .timer_project_id
+        let proj_name = project_id
             .as_deref()
             .and_then(|pid| self.snapshot.projects.iter().find(|pr| pr.id == pid))
             .map(|pr| pr.name.clone());
@@ -1364,6 +1403,9 @@ impl SchwarckApp {
         self.tasks_drag = None;
         self.tasks_drop = None;
         self.rich_link = None;
+        // Horas: el temporizador sin proyecto ni tarea elegidos.
+        self.hours_t_project.clear();
+        self.hours_t_task = "_none".into();
         self.projects_filter = "open";
         self.project_wizard = None;
         self.customers_sort = customers::DEFAULT_SORT;
@@ -2465,6 +2507,24 @@ impl SchwarckApp {
             self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
             return;
         }
+        // «Descartar» el temporizador: lo contado no se guarda.
+        if req.table == "__timer__" {
+            let _ = self.db.discard_timer();
+            self.refresh_data();
+            cx.notify();
+            return;
+        }
+        // Horas: «Borrado.» / «3 borrados.» y se suelta lo marcado.
+        if req.table == "crm_time_entries" {
+            let n = req.ids.len();
+            for id in &req.ids {
+                let _ = self.db.delete_crm_local("crm_time_entries", id);
+            }
+            self.selected_ids.clear();
+            self.refresh_data();
+            self.push_toast(if n == 1 { "Borrado.".to_string() } else { format!("{n} borrados.") }, Tone::Default, cx);
+            return;
+        }
         // `removeTask`: con sus subtareas; sus horas se quedan sin tarea. Desde la ficha se vuelve a
         // la lista sin aviso; desde la lista o el tablero, «Tarea eliminada».
         if req.table == "crm_tasks" {
@@ -2656,6 +2716,7 @@ impl SchwarckApp {
         }
         self.active_modal = None;
         self.project_wizard = None;
+        self.hours_form = None;
         self.doc_edit.after_form = None;
         self.form_open_select = None;
         self.form_open_date = None;
@@ -2995,7 +3056,8 @@ impl SchwarckApp {
             | ModalKind::ProposalTemplates
             | ModalKind::LostLead
             | ModalKind::LeadOnboarding
-            | ModalKind::NewProject => self.close_modal(cx),
+            | ModalKind::NewProject
+            | ModalKind::HoursEntry => self.close_modal(cx),
         }
     }
 
@@ -3011,6 +3073,7 @@ impl SchwarckApp {
                 | ModalKind::LostLead
                 | ModalKind::LeadOnboarding
                 | ModalKind::NewProject
+                | ModalKind::HoursEntry
         )
     }
 
@@ -3621,23 +3684,28 @@ impl SchwarckApp {
         }
     }
 
-    fn spawn_timer_ticker(&mut self, cx: &mut Context<Self>) {
+    /// Repinta cada segundo mientras el temporizador corre (un solo contador a la vez). En modo
+    /// pomodoro, a los 25 minutos se para y se guarda.
+    pub fn ensure_timer_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.timer_ticking || !self.timer_is_running() {
+            return;
+        }
+        self.timer_ticking = true;
         cx.spawn(async move |weak, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let keep = weak
                 .update(cx, |this, cx| {
-                    if this.timer_started_at.is_some() {
-                        if this.timer_pomodoro_mode && this.timer_elapsed_secs() >= 1500 {
-                            this.timer_started_at = None;
-                            this.timer_paused_secs = 0;
-                            this.quick_add_time_for(25, cx);
-                            return false;
-                        }
-                        cx.notify();
-                        true
-                    } else {
-                        false
+                    if !this.timer_is_running() {
+                        this.timer_ticking = false;
+                        return false;
                     }
+                    if this.timer_pomodoro_mode && this.timer_elapsed_secs() >= 1500 {
+                        this.timer_ticking = false;
+                        this.stop_and_save_timer(cx);
+                        return false;
+                    }
+                    cx.notify();
+                    true
                 })
                 .unwrap_or(false);
             if !keep {
@@ -3645,6 +3713,48 @@ impl SchwarckApp {
             }
         })
         .detach();
+    }
+
+    /// `startTimer({ projectId, taskId, note })`: para el que hubiera (guardándolo) y arranca uno
+    /// nuevo en los datos. Devuelve lo que se guardó del anterior.
+    pub fn timer_start(&mut self, project_id: &str, task_id: &str, note: &str, cx: &mut Context<Self>) -> Option<TimeEntry> {
+        let saved = match self.db.start_timer(project_id, task_id, note) {
+            Ok((mut entry, saved)) => {
+                if !self.timer_billable {
+                    entry.billable = false;
+                    let _ = self.db.save_time_entry(entry);
+                }
+                saved
+            }
+            Err(_) => None,
+        };
+        self.timer_task_id = (!task_id.is_empty()).then(|| task_id.to_string());
+        self.timer_project_id = (!project_id.is_empty()).then(|| project_id.to_string());
+        self.refresh_data();
+        self.ensure_timer_ticker(cx);
+        cx.notify();
+        saved
+    }
+
+    /// `stopTimer({ quiet: true })`: lo guardado, o nada si fue menos de un minuto.
+    pub fn timer_stop(&mut self) -> TimerStop {
+        let out = self.db.stop_timer().unwrap_or(TimerStop::Nothing);
+        self.refresh_data();
+        out
+    }
+
+    /// `pauseTimer` / `resumeTimer`.
+    pub fn timer_pause(&mut self, cx: &mut Context<Self>) {
+        let _ = self.db.pause_timer();
+        self.refresh_data();
+        cx.notify();
+    }
+
+    pub fn timer_resume(&mut self, cx: &mut Context<Self>) {
+        let _ = self.db.resume_timer();
+        self.refresh_data();
+        self.ensure_timer_ticker(cx);
+        cx.notify();
     }
 
     pub fn start_timer_for(
@@ -3655,28 +3765,17 @@ impl SchwarckApp {
     ) {
         self.home_context_menu = None;
         self.timer_picker_open = false;
-        let resolved_project = project_id.or_else(|| {
-            task_id
-                .as_deref()
-                .and_then(|tid| self.snapshot.tasks.iter().find(|t| t.id == tid))
-                .map(|t| t.project_id.clone())
-                .filter(|pid| !pid.is_empty())
-        });
-        if task_id.is_some() {
-            self.timer_task_id = task_id;
-        }
-        if resolved_project.is_some() {
-            self.timer_project_id = resolved_project;
-        }
-        let was_running = self.timer_started_at.is_some();
-        if !was_running {
-            self.timer_started_at = Some(Instant::now());
-            self.spawn_timer_ticker(cx);
-        }
+        let task = task_id.or_else(|| self.timer_task_id.clone()).unwrap_or_default();
+        let project = project_id
+            .or_else(|| self.snapshot.tasks.iter().find(|t| t.id == task).map(|t| t.project_id.clone()).filter(|pid| !pid.is_empty()))
+            .or_else(|| self.timer_project_id.clone())
+            .unwrap_or_default();
+        self.timer_start(&project, &task, "", cx);
         let lbl = self.timer_target_label();
         self.push_toast(format!("Cronómetro en marcha · {lbl}"), Tone::Accent, cx);
     }
 
+    /// Elegir a qué va el temporizador; si ya corre, la entrada en marcha cambia con él.
     pub fn assign_timer_target(
         &mut self,
         task_id: Option<String>,
@@ -3693,33 +3792,41 @@ impl SchwarckApp {
         });
         self.timer_task_id = task_id;
         self.timer_project_id = resolved_project;
+        if let Some(mut e) = self.running_entry().cloned() {
+            e.task_id = self.timer_task_id.clone().unwrap_or_default();
+            e.project_id = self.timer_project_id.clone().unwrap_or_default();
+            let _ = self.db.save_time_entry(e);
+            self.refresh_data();
+        }
         cx.notify();
     }
 
     pub fn pause_or_resume_timer(&mut self, cx: &mut Context<Self>) {
-        if let Some(started) = self.timer_started_at.take() {
-            self.timer_paused_secs += started.elapsed().as_secs();
-            self.push_toast("Cronómetro en pausa", Tone::Warning, cx);
-        } else if self.timer_paused_secs > 0 {
-            self.timer_started_at = Some(Instant::now());
-            self.spawn_timer_ticker(cx);
-            self.push_toast("Cronómetro reanudado", Tone::Success, cx);
-        } else {
-            self.start_timer_for(self.timer_task_id.clone(), self.timer_project_id.clone(), cx);
+        match self.running_entry().map(|e| !e.resumed_at.is_empty()) {
+            Some(true) => {
+                self.timer_pause(cx);
+                self.push_toast("Cronómetro en pausa", Tone::Warning, cx);
+            }
+            Some(false) => {
+                self.timer_resume(cx);
+                self.push_toast("Cronómetro reanudado", Tone::Success, cx);
+            }
+            None => self.start_timer_for(self.timer_task_id.clone(), self.timer_project_id.clone(), cx),
         }
     }
 
+    /// «Parar y guardar»: «Guardado: 1 h 5 min» o «Menos de un minuto: no se guardó.».
     pub fn stop_and_save_timer(&mut self, cx: &mut Context<Self>) {
-        let secs = self.timer_elapsed_secs();
-        self.timer_started_at = None;
-        self.timer_paused_secs = 0;
-        let mins = (secs / 60).max(1);
-        self.quick_add_time_for(mins, cx);
+        let msg = match self.timer_stop() {
+            TimerStop::Saved(e) => format!("Guardado: {}", schwarck_core::work::duration_text(e.minutes)),
+            _ => "Menos de un minuto: no se guardó.".to_string(),
+        };
+        self.push_toast(msg, Tone::Default, cx);
     }
 
     pub fn discard_timer(&mut self, cx: &mut Context<Self>) {
-        self.timer_started_at = None;
-        self.timer_paused_secs = 0;
+        let _ = self.db.discard_timer();
+        self.refresh_data();
         self.push_toast("Sesión de cronómetro descartada", Tone::Default, cx);
     }
 
@@ -3945,6 +4052,11 @@ impl SchwarckApp {
             } else if self.confirm_delete.is_some() {
                 self.confirm_delete = None;
                 cx.notify();
+            } else if let Some(f) = self.hours_form.as_mut()
+                && f.open.is_some()
+            {
+                f.open = None;
+                cx.notify();
             } else if self.form_open_select.is_some() || self.form_open_date.is_some() {
                 self.form_open_select = None;
                 self.form_open_date = None;
@@ -3998,7 +4110,7 @@ impl SchwarckApp {
             Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
             Section::Proyectos => projects::render_projects(self, p, cx),
             Section::Tareas => tasks::render_tasks(self, p, cx),
-            Section::Horas => views::render_hours(self, p, cx).into_any_element(),
+            Section::Horas => hours::render_hours(self, p, cx),
             Section::Paginas => views::render_pages(self, p, cx).into_any_element(),
             Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
             Section::Gastos => views::render_gastos(self, p, cx).into_any_element(),
@@ -4199,6 +4311,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::NewProject {
             return projects::render_project_wizard(self, p, vh, cx);
+        }
+        if kind == ModalKind::HoursEntry {
+            return hours::render_hours_form(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
@@ -4483,6 +4598,10 @@ impl Render for SchwarckApp {
         self.ed_sync(window, cx);
         // La ficha de una tarea: carga sus campos al abrir otra.
         self.task_sync(window, cx);
+        // Un temporizador en marcha (de antes de abrir la app o de la web) cuenta los segundos.
+        if !self.timer_ticking && self.timer_is_running() {
+            self.ensure_timer_ticker(cx);
+        }
         if self.ventas_search_for != Some(self.active_section) {
             self.ventas_search_for = Some(self.active_section);
             let placeholder = ventas_search_placeholder(self.active_section);
@@ -4500,7 +4619,8 @@ impl Render for SchwarckApp {
             .chain(self.doc_edit.ui_inputs())
             .chain(self.wiz.inputs())
             .chain(self.task_in.inputs())
-            .chain([&self.rich_link_url])
+            .chain([&self.rich_link_url, &self.hours_note])
+            .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
             .chain(
                 self.form_areas
@@ -4521,7 +4641,7 @@ impl Render for SchwarckApp {
         let (create_label, create_kind) = self.resolve_primary_create();
         let alerts_count = self.notifications.len();
         let timer_active = self.timer_is_active();
-        let timer_running = self.timer_started_at.is_some();
+        let timer_running = self.timer_is_running();
 
         let is_doc_editor = self.editing_doc_id.is_some();
 
@@ -5031,8 +5151,13 @@ impl Render for SchwarckApp {
             }
         }
 
-        // Tareas: la `ActionBar` de lo marcado en el tablero o en la lista.
-        if let Some(bar) = tasks::action_bar(self, p, cx) {
+        // Tareas y Horas: la `ActionBar` de lo marcado.
+        let screen_bar = match active_sec {
+            Section::Tareas => tasks::action_bar(self, p, cx),
+            Section::Horas if self.active_modal.is_none() => hours::action_bar(self, p, cx),
+            _ => None,
+        };
+        if let Some(bar) = screen_bar {
             root = root.child(
                 deferred(
                     div()
@@ -5111,7 +5236,17 @@ impl Render for SchwarckApp {
                             cx.notify();
                         }))
                         .into_any_element(),
-                    hero_button_md("ad-confirm", None, "Eliminar", BtnVariant::Danger, p)
+                    hero_button_md(
+                        "ad-confirm",
+                        None,
+                        match req.table {
+                            "crm_time_entries" => "Borrar",
+                            "__timer__" => "Descartar",
+                            _ => "Eliminar",
+                        },
+                        BtnVariant::Danger,
+                        p,
+                    )
                         .on_click(cx.listener(|this, _ev, _w, cx| this.confirm_delete_now(cx)))
                         .into_any_element(),
                     p,
