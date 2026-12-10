@@ -219,6 +219,24 @@ pub fn data_grid_row(
         .children(cells)
 }
 
+/// Radio interior del cuerpo de la tabla (`rounded-[16px]` menos su borde de 1 px).
+const BODY_INNER_RADIUS: f32 = 15.0;
+
+/// Una fila con su sitio en la tabla: la primera y la última llevan las esquinas del cuerpo
+/// (`table.css`: `tr:first-child td:first-child`…), así su fondo al pasar o marcada sigue la curva
+/// de la tarjeta en vez de salir en cuadrado.
+pub fn data_grid_row_at(index: usize, count: usize, id: impl Into<ElementId>, selected: bool, cells: Vec<AnyElement>, p: Palette) -> Stateful<Div> {
+    let r = px(BODY_INNER_RADIUS);
+    let mut row = data_grid_row(id, selected, cells, p);
+    if index == 0 {
+        row = row.rounded_tl(r).rounded_tr(r);
+    }
+    if index + 1 == count {
+        row = row.rounded_bl(r).rounded_br(r);
+    }
+    row
+}
+
 /// `ActionBar` flotante inferior centrada (`src/ui/pro/ActionBar.jsx`), con contador, acciones y botón `Xmark`.
 pub fn floating_action_bar(
     seq: u64,

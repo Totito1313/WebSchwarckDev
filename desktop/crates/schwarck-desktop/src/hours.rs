@@ -282,10 +282,14 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
         let running = !e.resumed_at.is_empty();
         let (sec_bg, sec_hover, sec_fg, _) = resolve_button_colors(BtnVariant::Secondary, p);
         let (pri_bg, pri_hover, pri_fg, _) = resolve_button_colors(BtnVariant::Primary, p);
+        // GPUI no recorta a los hijos con la curva del grupo: cada mitad lleva sus esquinas.
+        let r = px(18.0);
         let pause = div()
             .id("hr-pause")
             .h(px(36.0))
             .px(px(16.0))
+            .rounded_tl(r)
+            .rounded_bl(r)
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -294,7 +298,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .hover(move |s| s.bg(sec_hover))
+            .hover(move |s| s.bg(sec_hover).rounded_tl(r).rounded_bl(r))
             .child(icon(if running { IconName::Pause } else { IconName::Play }, 16.0, sec_fg))
             .child(if running { "Pausar" } else { "Seguir" })
             .on_click(cx.listener(move |this, _ev, _w, cx| if running { this.timer_pause(cx) } else { this.timer_resume(cx) }));
@@ -304,6 +308,8 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .relative()
             .h(px(36.0))
             .px(px(16.0))
+            .rounded_tr(r)
+            .rounded_br(r)
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -312,12 +318,12 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .hover(move |s| s.bg(pri_hover))
+            .hover(move |s| s.bg(pri_hover).rounded_tr(r).rounded_br(r))
             .child(div().absolute().left_0().top(relative(0.25)).h(relative(0.5)).w(px(1.0)).bg(p.accent_fg.opacity(0.22)))
             .child(icon(IconName::Square, 16.0, pri_fg))
             .child("Parar y guardar")
             .on_click(cx.listener(|this, _ev, _w, cx| this.stop_and_save_timer(cx)));
-        let group = div().flex().items_center().rounded_full().overflow_hidden().child(pause).child(stop);
+        let group = div().flex().items_center().child(pause).child(stop);
         let clock = clock_text(w.elapsed_ms(e));
         return card
             .child(

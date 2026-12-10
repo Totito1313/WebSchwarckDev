@@ -409,9 +409,11 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
     }
     headers.push(div().w(px(48.0)).flex_none().into_any_element());
 
+    let n_rows = rows.len();
     let row_els: Vec<AnyElement> = rows
         .into_iter()
-        .map(|CustomerRow { c, s }| {
+        .enumerate()
+        .map(|(ri, CustomerRow { c, s })| {
             let is_sel = app.selected_ids.contains(&c.id);
             let menu_open = app.customer_row_menu.as_deref() == Some(c.id.as_str());
             let sub = [&c.company, &c.email, &c.phone].into_iter().find(|x| !x.is_empty()).cloned().unwrap_or_else(|| "—".into());
@@ -523,7 +525,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
 
             let cid_open = c.id.clone();
             let cid_rclick = c.id.clone();
-            data_grid_row(ElementId::Name(format!("cu-row-{}", c.id).into()), is_sel, cells, p)
+            data_grid_row_at(ri, n_rows, ElementId::Name(format!("cu-row-{}", c.id).into()), is_sel, cells, p)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_customer(&cid_open, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {

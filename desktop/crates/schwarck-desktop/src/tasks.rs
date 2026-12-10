@@ -1203,7 +1203,8 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
     let total = rows.len();
     let limit = app.tasks_limit.max(PAGE);
     let mut row_els: Vec<AnyElement> = Vec::new();
-    for t in rows.iter().take(limit) {
+    let shown_n = rows.len().min(limit);
+    for (ri, t) in rows.iter().take(limit).enumerate() {
         let sel = app.selected_ids.contains(&t.id);
         let done = t.status == "done";
         let key = w.task_key(t);
@@ -1316,7 +1317,7 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
         let tid_open = t.id.clone();
         let tid_menu = t.id.clone();
         row_els.push(
-            data_grid_row(ElementId::Name(format!("tk-row-{}", t.id).into()), sel, cells, p)
+            data_grid_row_at(ri, shown_n, ElementId::Name(format!("tk-row-{}", t.id).into()), sel, cells, p)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_page(&tid_open, cx)))
                 .on_mouse_down(

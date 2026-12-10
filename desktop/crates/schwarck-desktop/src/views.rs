@@ -27,7 +27,7 @@ use schwarck_ui::{
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
     animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
-    composed_chart_interactive, composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row, data_grid_shell, donut_chart_interactive,
+    composed_chart_interactive, composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row_at, data_grid_shell, donut_chart_interactive,
     donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
@@ -4990,9 +4990,11 @@ pub fn render_leads(
                 div().w(px(48.0)).into_any_element(),
             ];
 
+            let n_rows = sorted.len();
             let rows: Vec<AnyElement> = sorted
                 .into_iter()
-                .map(|l| {
+                .enumerate()
+                .map(|(ri, l)| {
                     let lid_sel = l.id.clone();
                     let lid_open = l.id.clone();
                     let lid_menu = l.id.clone();
@@ -5103,7 +5105,9 @@ pub fn render_leads(
                     let source = lead_source_key(&l.source).map(lead_source_label).unwrap_or_else(|| "Otro".into());
                     let sub = [&l.interest, &l.company].into_iter().find(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| "—".into());
                     let currency = if l.currency.is_empty() { "USD" } else { l.currency.as_str() };
-                    data_grid_row(
+                    data_grid_row_at(
+                        ri,
+                        n_rows,
                         ElementId::Name(format!("ld-row-{}", l.id).into()),
                         is_sel,
                         vec![
@@ -5831,14 +5835,18 @@ pub fn render_gastos(
             div().w(px(44.0)).into_any_element(),
         ];
 
+        let n_rows = sorted.len();
         let rows = sorted
             .into_iter()
-            .map(|e| {
+            .enumerate()
+            .map(|(ri, e)| {
                 let eid_sel = e.id.clone();
                 let eid_del = e.id.clone();
                 let cname = e.concept.clone();
                 let is_sel = app.selected_ids.contains(&e.id);
-                data_grid_row(
+                data_grid_row_at(
+                    ri,
+                    n_rows,
                     ElementId::Name(format!("ex-row-{}", e.id).into()),
                     is_sel,
                     vec![

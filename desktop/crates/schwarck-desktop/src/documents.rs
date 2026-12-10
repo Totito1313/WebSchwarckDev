@@ -719,9 +719,11 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
     );
     headers.push(div().w(px(48.0)).flex_none().into_any_element());
 
+    let n_rows = rows.len();
     let row_els: Vec<AnyElement> = rows
         .into_iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(ri, r)| {
             let d = &r.d;
             let is_sel = app.selected_ids.contains(&d.id);
             let menu_open = app.doc_row_menu.as_deref() == Some(d.id.as_str());
@@ -829,7 +831,7 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
 
             let did_open = d.id.clone();
             let did_rclick = d.id.clone();
-            data_grid_row(ElementId::Name(format!("dc-row-{}", d.id).into()), is_sel, cells, p)
+            data_grid_row_at(ri, n_rows, ElementId::Name(format!("dc-row-{}", d.id).into()), is_sel, cells, p)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&did_open, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {

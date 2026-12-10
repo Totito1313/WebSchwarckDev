@@ -14,7 +14,7 @@ use schwarck_ui::{
     KpiSpec, LoaderVariant, Palette, SeriesKind, SwitchIcons, SwitchSize, TabsVariant,
     TimelineEvent, Tone, accordion_item, avatar_group, badge_anchor, breadcrumbs, button,
     button_group, calendar_month_days, format_date_es, hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_listbox_item, hero_select_popover, hero_select_trigger, hero_text_field, close_button, color_swatch,
-    composed_chart_interactive, data_grid_row, data_grid_shell, days_in_month,
+    composed_chart_interactive, data_grid_row_at, data_grid_shell, days_in_month,
     donut_chart_interactive, dropdown_item, dropdown_section_header, empty_state, fold_parts,
     grid_col_header, group_segment_button, group_segment_left, group_segment_right, hero_alert,
     hero_button, hero_button_ex,
@@ -601,6 +601,7 @@ fn render_tab_charts_pro(
         ("d2", "FAC-2026-0042", "Lion Fitness", "pending", "$2,400"),
         ("d3", "FAC-2026-0043", "PatrykBioHacker", "overdue", "$780"),
     ];
+    let demo_n = sample_rows.len();
     let grid_demo = data_grid_shell(
         Some(
             div()
@@ -627,10 +628,13 @@ fn render_tab_charts_pro(
         ],
         sample_rows
             .into_iter()
-            .map(|(id, num, client, st, amt)| {
+            .enumerate()
+            .map(|(ri, (id, num, client, st, amt))| {
                 let sel = app.catalog_grid_selected.contains(id);
                 let sid = id.to_string();
-                data_grid_row(
+                data_grid_row_at(
+                    ri,
+                    demo_n,
                     ElementId::Name(format!("cg-r-{id}").into()),
                     sel,
                     vec![
