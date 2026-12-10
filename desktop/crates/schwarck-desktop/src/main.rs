@@ -280,6 +280,8 @@ fn ventas_search_placeholder(section: Section) -> &'static str {
 
 fn sync_field_colors(p: Palette, cx: &mut App) {
     let t = ComponentTheme::global_mut(cx);
+    // `--font-sans`: Inter en toda la ventana (el `Root` la aplica a todo lo que pinta).
+    t.font_family = schwarck_ui::UI_FONT.into();
     t.muted_foreground = p.field_placeholder;
     t.foreground = p.fg;
     t.caret = p.fg;
@@ -5347,6 +5349,8 @@ fn main() {
 
     gpui_platform::application().run(|cx: &mut App| {
         gpui_component::init(cx);
+        // Inter y Anton, incrustadas: la misma letra que la web sin depender del equipo.
+        schwarck_ui::load_fonts(cx);
         let bounds = Bounds::centered(None, size(px(1400.0), px(880.0)), cx);
         let _ = cx.open_window(
             WindowOptions {
@@ -5363,4 +5367,38 @@ fn main() {
             },
         );
     });
+}
+
+#[cfg(all(test, windows))]
+mod font_tests {
+    use gpui::{FontRun, FontWeight, font, px};
+
+    /// Inter es variable: DirectWrite tiene que dar un ancho distinto (y creciente) para 400, 500
+    /// y 600 desde el archivo cargado en memoria, y Anton tiene que existir con su nombre.
+    #[test]
+    fn embedded_inter_and_anton_load_with_their_weights() {
+        // La plataforma «headless» no trae texto: la normal sí (DirectWrite), sin abrir ventanas.
+        let ts = gpui_platform::current_platform(false).text_system();
+        ts.add_fonts(schwarck_ui::font_data()).expect("las fuentes se cargan");
+        let names = ts.all_font_names();
+        assert!(names.iter().any(|n| n == "Inter"), "Inter no aparece: {names:?}");
+        assert!(names.iter().any(|n| n == "Anton"), "Anton no aparece: {names:?}");
+        let text = "Facturación de horas 0123456789 Schwarck";
+        let measure = |family: &str, weight: FontWeight| {
+            let mut f = font(family.to_string());
+            f.weight = weight;
+            let id = ts.font_id(&f).expect("la fuente se encuentra");
+            (id, f32::from(ts.layout_line(text, px(16.0), &[FontRun { len: text.len(), font_id: id }]).width))
+        };
+        let (id4, w4) = measure("Inter", FontWeight::NORMAL);
+        let (id5, w5) = measure("Inter", FontWeight::MEDIUM);
+        let (id6, w6) = measure("Inter", FontWeight::SEMIBOLD);
+        let (_, w7) = measure("Inter", FontWeight::BOLD);
+        eprintln!("Inter 400 {w4:.2} px · 500 {w5:.2} px · 600 {w6:.2} px · 700 {w7:.2} px");
+        assert!(id4 != id5 && id5 != id6, "los pesos dan la misma fuente: {id4:?} {id5:?} {id6:?}");
+        assert!(w4 < w5 && w5 < w6 && w6 < w7, "los pesos no cambian el ancho: {w4} {w5} {w6} {w7}");
+        let (_, anton) = measure("Anton", FontWeight::NORMAL);
+        eprintln!("Anton 400 {anton:.2} px");
+        assert!(anton > 0.0 && anton < w4, "Anton es más estrecha que Inter: {anton} frente a {w4}");
+    }
 }

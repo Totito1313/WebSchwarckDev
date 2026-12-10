@@ -503,6 +503,5 @@ mod tests {
 }
 
 /// Letra de las cifras (`.sw-figure` de `theme.css`: `font-family: var(--font-display)` con
-/// `'Anton', 'Bebas Neue', 'Arial Narrow', Impact`, peso 400 y `line-height: 1`). Sin Anton en el
-/// equipo, la propia cadena web cae en Impact, que Windows trae siempre.
-pub const FIGURE_FONT: &str = "Impact";
+/// `'Anton', …`, peso 400 y `line-height: 1`). Anton va incrustada (`fonts.rs`).
+pub const FIGURE_FONT: &str = "Anton";
