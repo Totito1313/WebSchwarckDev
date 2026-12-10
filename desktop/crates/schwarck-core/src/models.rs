@@ -1240,22 +1240,40 @@ pub struct Campaign {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Page {
+    #[serde(default, deserialize_with = "de_str")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub title: String,
     /// `customerId` / `projectId` de la web: la ficha a la que pertenece (`PagesPanel`).
-    #[serde(rename = "customerId", default)]
+    #[serde(rename = "customerId", default, deserialize_with = "de_str")]
     pub customer_id: String,
-    #[serde(rename = "projectId", default)]
+    #[serde(rename = "projectId", default, deserialize_with = "de_str")]
     pub project_id: String,
-    #[serde(default)]
+    /// El emoji de la página (vacío: sin icono).
+    #[serde(default, deserialize_with = "de_str")]
     pub icon: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
     pub summary: String,
+    /// La página madre (`parentId`): las subpáginas cuelgan de ella en el árbol.
+    #[serde(rename = "parentId", default, deserialize_with = "de_str")]
+    pub parent_id: String,
+    /// La portada: `null`, `{ color }` o `{ url }`.
     #[serde(default)]
+    pub cover: Value,
+    #[serde(default, deserialize_with = "de_bool")]
+    pub favorite: bool,
+    /// `Date.now()` al crearla: el orden del árbol.
+    #[serde(default, deserialize_with = "de_num")]
+    pub order: f64,
+    #[serde(default, deserialize_with = "de_null_vec")]
     pub blocks: Vec<Value>,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(rename = "createdAt", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    /// Lo que la web añada y el escritorio aún no use, para no perderlo al guardar.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2117,12 +2135,24 @@ impl LocalDb {
         if p.id.is_empty() {
             p.id = gen_crm_id("pag");
         }
-        if p.icon.is_empty() {
-            p.icon = "article".into();
+        let now = now_iso();
+        if p.created_at.is_empty() {
+            p.created_at = now.clone();
         }
-        p.updated_at = now_iso();
+        p.updated_at = now;
         self.upsert_crm_local("crm_pages", &p.id, &serde_json::to_value(&p)?)?;
         Ok(p)
+    }
+
+    /// Borra la página y todo lo que cuelga de ella (`familyOf`).
+    pub fn remove_page_family(&self, id: &str) -> Result<usize> {
+        let pages = self.list_pages()?;
+        let Some(page) = pages.iter().find(|p| p.id == id) else { return Ok(0) };
+        let ids: Vec<String> = crate::pages::family_of(page, &pages).iter().map(|p| p.id.clone()).collect();
+        for pid in &ids {
+            self.delete_crm_local("crm_pages", pid)?;
+        }
+        Ok(ids.len())
     }
 
     pub fn load_bcv_rate(&self) -> Result<f64> {

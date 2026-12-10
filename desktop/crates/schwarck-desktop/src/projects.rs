@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::customers::{PageScope, hover_underline, pages_panel, panel, stat};
+use crate::customers::{hover_underline, panel, stat};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms, markdown};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -705,7 +705,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         .flex_col()
         .gap(px(16.0))
         .child(docs_panel(&s.docs, p, cx))
-        .child(pages_panel(app, PageScope::Project(&pr.id), p, cx))
+        .child(crate::pages_view::pages_panel(app, "", &pr.id, p, cx))
         .child(activity_panel(&w, pr, &s.tasks, &s.docs, p, cx));
     page = page.child(if lg {
         div().w_full().grid().grid_cols(3).gap(px(16.0)).child(tasks.col_span(2)).child(right)

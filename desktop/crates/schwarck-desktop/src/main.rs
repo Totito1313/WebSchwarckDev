@@ -17,6 +17,7 @@ mod forms;
 mod hours;
 mod lead_dialogs;
 mod markdown;
+mod pages_view;
 mod projects;
 mod richtext;
 mod task_page;
@@ -586,6 +587,9 @@ pub struct SchwarckApp {
     /// Horas (`Horas.jsx`): «Registrar horas» abierto, y el proyecto, la tarea y la nota del
     /// temporizador antes de iniciarlo.
     pub hours_form: Option<hours::HoursForm>,
+    /// Páginas (`Paginas.jsx`): la página abierta (`#/paginas/<id>`) y lo de la pantalla.
+    pub page_open: Option<String>,
+    pub pages_ui: pages_view::PagesUi,
     pub hours_note: Entity<InputState>,
     pub hours_t_project: String,
     pub hours_t_task: String,
@@ -817,6 +821,7 @@ impl SchwarckApp {
         let wiz = projects::WizardInputs::new(window, cx);
         let task_in = task_page::TaskInputs::new(window, cx);
         let rich_link_url = richtext::link_input(window, cx);
+        let pages_ui = pages_view::PagesUi::new(window, cx, pages_view::read_open(db.get_meta(pages_view::OPEN_META).ok().flatten()));
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
@@ -957,6 +962,8 @@ impl SchwarckApp {
             rich_link: None,
             rich_link_url,
             hours_form: None,
+            page_open: None,
+            pages_ui,
             hours_note,
             hours_t_project: String::new(),
             hours_t_task: "_none".into(),
@@ -1166,6 +1173,8 @@ impl SchwarckApp {
 
     /// Vuelve a leer SQLite sin avisar (lo que la web guarda en silencio, como un lead nuevo).
     fn refresh_data(&mut self) {
+        // Lo escrito en una página y aún sin guardar no se pierde al volver a leer.
+        self.page_save_pending();
         self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
         self.biz = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
         self.stats = self.db.stats().unwrap_or_default();
@@ -1381,6 +1390,11 @@ impl SchwarckApp {
     }
 
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        // Una página a medio escribir se guarda antes de salir.
+        self.page_flush(cx);
+        self.page_open = None;
+        self.pages_ui.menu = None;
+        self.pages_ui.active = None;
         if self.lead_detail.is_some() {
             self.flush_lead_save(cx);
             self.lead_detail = None;
@@ -1678,6 +1692,7 @@ impl SchwarckApp {
             || self.project_menu.is_some()
             || self.tasks_menu.is_some()
             || self.tasks_bar_menu.is_some()
+            || self.pages_ui.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1692,6 +1707,7 @@ impl SchwarckApp {
             self.tasks_menu = None;
             self.tasks_sub = None;
             self.tasks_bar_menu = None;
+            self.pages_ui.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2507,6 +2523,13 @@ impl SchwarckApp {
             self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
             return;
         }
+        // «Eliminar página»: con sus subpáginas; se vuelve a la madre (o a la lista).
+        if req.table == "crm_pages" {
+            if let Some(id) = req.ids.first() {
+                self.page_delete_now(id, cx);
+            }
+            return;
+        }
         // «Descartar» el temporizador: lo contado no se guarda.
         if req.table == "__timer__" {
             let _ = self.db.discard_timer();
@@ -2628,6 +2651,16 @@ impl SchwarckApp {
         self.page_scope_project = None;
         if kind == ModalKind::NewProject {
             self.open_project_wizard(window, cx);
+            return;
+        }
+        // `createPage()`: la página se crea al momento (en blanco) y se abre.
+        if kind == ModalKind::NewPage {
+            let scope = schwarck_core::pages::PageScope {
+                customer_id: self.page_scope_customer.take().unwrap_or_default(),
+                project_id: self.page_scope_project.take().unwrap_or_default(),
+                ..Default::default()
+            };
+            self.create_page_now(&scope, "blank", cx);
             return;
         }
         // `#/tareas/nueva`: la tarea se crea al momento y se abre su ficha.
@@ -4083,6 +4116,7 @@ impl SchwarckApp {
                 || self.project_menu.is_some()
                 || self.tasks_menu.is_some()
                 || self.tasks_bar_menu.is_some()
+                || self.pages_ui.menu.is_some()
             {
                 self.close_floating_menus(cx);
             } else if self.rich_link.is_some() {
@@ -4111,7 +4145,7 @@ impl SchwarckApp {
             Section::Proyectos => projects::render_projects(self, p, cx),
             Section::Tareas => tasks::render_tasks(self, p, cx),
             Section::Horas => hours::render_hours(self, p, cx),
-            Section::Paginas => views::render_pages(self, p, cx).into_any_element(),
+            Section::Paginas => pages_view::render_pages(self, p, cx),
             Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
             Section::Gastos => views::render_gastos(self, p, cx).into_any_element(),
             Section::Marketing => views::render_marketing(self, p, cx).into_any_element(),
@@ -4596,8 +4630,9 @@ impl Render for SchwarckApp {
         self.view_w = f32::from(window.viewport_size().width);
         // El editor abierto: carga el documento nuevo o vuelve a leer el que cambió fuera.
         self.ed_sync(window, cx);
-        // La ficha de una tarea: carga sus campos al abrir otra.
+        // La ficha de una tarea: carga sus campos al abrir otra; lo mismo con una página.
         self.task_sync(window, cx);
+        self.page_sync(window, cx);
         // Un temporizador en marcha (de antes de abrir la app o de la web) cuenta los segundos.
         if !self.timer_ticking && self.timer_is_running() {
             self.ensure_timer_ticker(cx);
@@ -4619,6 +4654,7 @@ impl Render for SchwarckApp {
             .chain(self.doc_edit.ui_inputs())
             .chain(self.wiz.inputs())
             .chain(self.task_in.inputs())
+            .chain(self.pages_ui.inputs())
             .chain([&self.rich_link_url, &self.hours_note])
             .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
@@ -4629,6 +4665,7 @@ impl Render for SchwarckApp {
                     .chain(self.lead_form.areas())
                     .chain(self.wiz.areas())
                     .chain(self.task_in.areas())
+                    .chain([&self.pages_ui.block])
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))

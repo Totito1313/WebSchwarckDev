@@ -8,7 +8,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, hsla, px,
 };
 use schwarck_core::models::{
-    BASE_CURRENCY, Customer, CustomerStats, DocRecord, Page, csv_text, customer_stats, edited_text_es, js_number, money, short_date_es,
+    BASE_CURRENCY, Customer, CustomerStats, DocRecord, csv_text, customer_stats, js_number, money, short_date_es,
 };
 use schwarck_ui::*;
 
@@ -698,7 +698,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
 
     let contact = contact_panel(&c, p, cx);
     let docs_panel = docs_panel(&docs, p, cx);
-    let pages_panel = pages_panel(app, PageScope::Customer(&c.id), p, cx);
+    let pages_panel = crate::pages_view::pages_panel(app, &c.id, "", p, cx);
     let grid = if wide {
         div().w_full().grid().grid_cols(3).gap(px(16.0)).child(contact).child(docs_panel.col_span(2)).child(pages_panel.col_span(3))
     } else {
@@ -790,77 +790,6 @@ fn docs_panel(docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) ->
             .into_any_element()
     };
     panel("Documentos", Some(format!("{} en total", docs.len())), None, body, p)
-}
-
-/// De quién son las páginas de un `PagesPanel` (`customerId` o `projectId`).
-#[derive(Clone, Copy)]
-pub(crate) enum PageScope<'a> {
-    Customer(&'a str),
-    Project(&'a str),
-}
-
-/// `PagesPanel` de `Paginas.jsx:1953`: las páginas del cliente o del proyecto, la última editada primero.
-pub(crate) fn pages_panel(app: &SchwarckApp, scope: PageScope, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let mut pages: Vec<&Page> = app
-        .snapshot
-        .pages
-        .iter()
-        .filter(|pg| match scope {
-            PageScope::Customer(cid) => pg.customer_id == cid,
-            PageScope::Project(pid) => pg.project_id == pid,
-        })
-        .collect();
-    pages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    let n = pages.len();
-    let description = if n == 0 { "Notas, briefs y actas de reunión".to_string() } else { format!("{n} {}", if n == 1 { "página" } else { "páginas" }) };
-    let (id_new, project): (String, bool) = match scope {
-        PageScope::Customer(cid) => (cid.to_string(), false),
-        PageScope::Project(pid) => (pid.to_string(), true),
-    };
-    let action = button("cu-pg-newpage", "Nueva", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Plus), None, false, false, p)
-        .on_click(cx.listener(move |this, _ev, w, cx| {
-            this.open_modal(ModalKind::NewPage, w, cx);
-            if project {
-                this.page_scope_project = Some(id_new.clone());
-            } else {
-                this.page_scope_customer = Some(id_new.clone());
-            }
-        }))
-        .into_any_element();
-    let body: AnyElement = if pages.is_empty() {
-        div().text_sm().text_color(p.muted).child("Todavía no hay páginas aquí.").into_any_element()
-    } else {
-        div()
-            .flex()
-            .flex_col()
-            .children(pages.into_iter().map(|pg| {
-                let title = if pg.title.trim().is_empty() { "Sin título".to_string() } else { pg.title.trim().to_string() };
-                div()
-                    .id(ElementId::Name(format!("cu-page-{}", pg.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(12.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_secondary))
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Paginas, cx)))
-                    .child(div().flex_none().child(icon(IconName::SquareArticle, 18.0, p.muted)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
-                            .child(div().truncate().text_xs().text_color(p.muted).child(edited_text_es(&pg.updated_at))),
-                    )
-                    .child(div().flex_none().child(icon(IconName::ChevronRight, 16.0, p.muted)))
-            }))
-            .into_any_element()
-    };
-    panel("Páginas", Some(description), Some(action), body, p)
 }
 
 /* ── Acciones ──────────────────────────────────────────────────────────── */
