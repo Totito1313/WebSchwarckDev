@@ -1043,26 +1043,44 @@ fn render_home_widget_slot(
     match slot.id.as_str() {
         /* ── 1. Cifras (`KpiGroup` responsivo: fila 4-col en XL / Bento 2×2 + pie en L) ── */
         "kpis" => {
-            let mut collected = 0.0;
-            let mut pay_count = 0usize;
-            for d in &app.snapshot.docs {
-                for pay in &d.payments {
-                    if in_period(&pay.date, p_start_ref) {
-                        collected += pay.amount;
-                        pay_count += 1;
-                    }
-                }
-            }
-            if pay_count == 0 && p_start_ref.is_none() {
-                collected = app.snapshot.collected_total;
-            }
-            let spent_list: Vec<_> = app.snapshot.expenses.iter().filter(|e| in_period(&e.date, p_start_ref)).collect();
-            let spent: f64 = spent_list.iter().map(|e| e.amount).sum();
-            let profit = collected - spent;
-            let receivable: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
-            let overdue_n = open_invoices.iter().filter(|d| d.computed_status() == "overdue").count();
-            let is_bento_2x2 = slot.size == "l";
-            let (sp_w, sp_h) = if is_bento_2x2 { (112.0, 42.0) } else { (92.0, 34.0) };
+            // `Cifras` con los datos de `Inicio.jsx`: todo en la moneda principal, con la variación frente
+            // al periodo anterior (`periodRange`) y la línea de los últimos 12 meses.
+            let base_cur = schwarck_core::models::BASE_CURRENCY;
+            let fmt = |v: f64| money(v, base_cur);
+            let docs = &app.snapshot.docs;
+            let expenses = &app.snapshot.expenses;
+            let r = schwarck_core::dinero::period_range(app.home_period, &today);
+            let in_now = schwarck_core::dinero::collected(docs, &r.range);
+            let out_now = schwarck_core::dinero::spent(expenses, &r.range);
+            let in_prev = r.prev.as_ref().map(|pr| schwarck_core::dinero::collected(docs, pr));
+            let out_prev = r.prev.as_ref().map(|pr| schwarck_core::dinero::spent(expenses, pr));
+            let profit = in_now.sum - out_now.sum;
+            let profit_prev = match (in_prev, out_prev) {
+                (Some(i), Some(o)) => Some(i.sum - o.sum),
+                _ => None,
+            };
+            let d_in = in_prev.and_then(|i| schwarck_core::dinero::change(in_now.sum, i.sum));
+            let d_out = out_prev.and_then(|o| schwarck_core::dinero::change(out_now.sum, o.sum));
+            let profit_delta = profit_prev.filter(|pp| *pp > 0.0).and_then(|pp| schwarck_core::dinero::change(profit, pp));
+            let rec = schwarck_core::dinero::receivable(docs);
+            let overdue_n = rec.open.iter().filter(|d| schwarck_core::dinero::status_of(d, &today) == "overdue").count();
+            let months: Vec<(f64, f64)> = schwarck_core::dinero::month_keys(12, &today)
+                .iter()
+                .map(|k| {
+                    let mr = schwarck_core::dinero::month_range(k);
+                    (schwarck_core::dinero::collected(docs, &mr).sum, schwarck_core::dinero::spent(expenses, &mr).sum)
+                })
+                .collect();
+            let inc_series: Vec<f64> = months.iter().map(|m| m.0).collect();
+            let out_series: Vec<f64> = months.iter().map(|m| m.1).collect();
+            let net_series: Vec<f64> = months.iter().map(|m| m.0 - m.1).collect();
+            let (sp_w, sp_h) = (92.0, 34.0);
+            let prev_text = match app.home_period {
+                "30d" => Some("vs. 30 días antes"),
+                "month" => Some("vs. el mes pasado"),
+                "year" => Some("vs. el año pasado"),
+                _ => None,
+            };
 
             let action = widget_header_with_ctx(
                 "kpis",
@@ -1071,7 +1089,10 @@ fn render_home_widget_slot(
                     div()
                         .text_xs()
                         .text_color(p.muted)
-                        .child(format!("{period_label} · Bs. {:.2}/USD", app.bcv_rate))
+                        .child(match prev_text {
+                            Some(t) => format!("{period_label} · {t}"),
+                            None => period_label.to_string(),
+                        })
                         .into_any_element(),
                 ),
                 p,
@@ -1082,10 +1103,10 @@ fn render_home_widget_slot(
                 "kpi-cobrado",
                 KpiSpec {
                     label: "Cobrado",
-                    value: format!("${collected:.2}"),
-                    sub: format!("{pay_count} {} · Bs. {:.0}", if pay_count == 1 { "cobro" } else { "cobros" }, collected * app.bcv_rate),
+                    value: fmt(in_now.sum),
+                    sub: format!("{} {}", in_now.count, if in_now.count == 1 { "cobro" } else { "cobros" }),
                     tone: None,
-                    delta: None,
+                    delta: d_in.map(|d| (d, true)),
                     spark: inc_series,
                     spark_color: Some(p.chart_in),
                 },
@@ -1105,10 +1126,10 @@ fn render_home_widget_slot(
                 "kpi-gastado",
                 KpiSpec {
                     label: "Gastado",
-                    value: format!("${spent:.2}"),
-                    sub: format!("{} gastos", spent_list.len()),
+                    value: fmt(out_now.sum),
+                    sub: if out_now.skipped > 0 { format!("{} sin tasa", out_now.skipped) } else { "En gastos".into() },
                     tone: None,
-                    delta: None,
+                    delta: d_out.map(|d| (d, false)),
                     spark: out_series,
                     spark_color: Some(p.chart_out),
                 },
@@ -1128,36 +1149,32 @@ fn render_home_widget_slot(
                 "kpi-beneficio",
                 KpiSpec {
                     label: "Beneficio",
-                    value: format!("${profit:.2}"),
+                    value: fmt(profit),
                     sub: "Cobrado menos gastado".into(),
                     tone: if profit < 0.0 { Some(Tone::Danger) } else { None },
-                    delta: None,
+                    delta: profit_delta.map(|d| (d, true)),
                     spark: net_series,
-                    spark_color: Some(if profit < 0.0 { p.danger } else { p.success }),
+                    spark_color: None,
                 },
                 !editing,
                 sp_w,
                 sp_h,
                 p,
             )
-            .on_click(cx.listener(|this, _ev, _w, cx| {
-                if !this.home_editing {
-                    this.go_section(Section::Cobros, cx);
-                }
-            }))
             .into_any_element();
 
+            let n_open = rec.open.len();
             let c_rec = kpi_cell_sized(
                 "kpi-por-cobrar",
                 KpiSpec {
                     label: "Por cobrar",
-                    value: format!("${receivable:.2}"),
+                    value: fmt(rec.sum),
                     sub: if overdue_n > 0 {
-                        format!("{overdue_n} vencidas de {}", open_invoices.len())
+                        format!("{overdue_n} vencidas de {n_open}")
                     } else {
-                        format!("{} {}", open_invoices.len(), if open_invoices.len() == 1 { "factura abierta" } else { "facturas abiertas" })
+                        format!("{n_open} {}", if n_open == 1 { "factura abierta" } else { "facturas abiertas" })
                     },
-                    tone: if overdue_n > 0 { Some(Tone::Danger) } else { Some(Tone::Accent) },
+                    tone: if overdue_n > 0 { Some(Tone::Danger) } else { None },
                     delta: None,
                     spark: vec![],
                     spark_color: None,
@@ -1174,78 +1191,7 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            if is_bento_2x2 {
-                let margin_pct = if collected > 0.01 { ((profit / collected) * 100.0).round() as i32 } else { 0 };
-                let billed_tot = collected + receivable;
-                let collect_pct = if billed_tot > 0.01 { ((collected / billed_tot) * 100.0).round() as u32 } else { 0 };
-                let wrap_tile = |el: AnyElement| {
-                    div()
-                        .rounded(px(16.0))
-                        .bg(p.surface_secondary.opacity(0.45))
-                        .border_1()
-                        .border_color(p.border.opacity(0.65))
-                        .h_full()
-                        .child(el)
-                };
-                widget_pro(
-                    "Cifras",
-                    None,
-                    action,
-                    false,
-                    div()
-                        .w_full()
-                        .h_full()
-                        .flex()
-                        .flex_col()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .w_full()
-                                .flex_1()
-                                .grid()
-                                .grid_cols(2)
-                                .gap(px(10.0))
-                                .child(wrap_tile(c_in))
-                                .child(wrap_tile(c_out))
-                                .child(wrap_tile(c_net))
-                                .child(wrap_tile(c_rec)),
-                        )
-                        .child(
-                            div()
-                                .pt(px(10.0))
-                                .border_t_1()
-                                .border_color(p.separator)
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(soft_chip(
-                                            format!("Margen neto: {margin_pct}%"),
-                                            if margin_pct < 0 { Tone::Danger } else if margin_pct > 0 { Tone::Success } else { Tone::Default },
-                                            p,
-                                        ))
-                                        .child(soft_chip(format!("Cobranza: {collect_pct}%"), Tone::Accent, p)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(p.muted)
-                                        .child(format!("En bolívares: Bs. {:.2}", receivable * app.bcv_rate)),
-                                ),
-                        ),
-                    p,
-                )
-                .into_any_element()
-            } else {
-                kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
-            }
+            kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
         }
 
         /* ── 2. Entradas y salidas (`ComposedChart` 100 % al unísono sin parpadeo) ── */
@@ -1427,13 +1373,9 @@ fn render_home_widget_slot(
             let body = if cat_parts.is_empty() {
                 empty_state(
                     IconName::Wallet,
-                    "Sin gastos en este periodo",
-                    "Registra gastos para ver su distribución por categoría y peso en tu flujo.",
-                    Some(
-                        hero_button_icon("hw-cat-emp-new", IconName::Plus, "Registrar gasto", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewExpense, w, cx)))
-                            .into_any_element(),
-                    ),
+                    "Sin gastos",
+                    "Cuando anotes gastos, aquí verás en qué se va el dinero.",
+                    None,
                     p,
                 )
                 .into_any_element()
@@ -1773,11 +1715,7 @@ fn render_home_widget_slot(
                     IconName::ListCheck,
                     "Nada urgente",
                     "Las tareas en curso y las que vencen esta semana salen aquí.",
-                    Some(
-                        hero_button_icon("ht-emp-add", IconName::Plus, "Nueva tarea", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewTask, w, cx)))
-                            .into_any_element(),
-                    ),
+                    None,
                     p,
                 )
                 .into_any_element()
@@ -3239,12 +3177,8 @@ fn render_home_widget_slot(
                 empty_state(
                     IconName::CircleDollar,
                     "Nada por cobrar",
-                    "Las facturas con saldo pendiente salen aquí, ordenadas por vencimiento.",
-                    Some(
-                        hero_button_icon("hr-emp-new", IconName::Plus, "Nueva factura", BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewDoc("invoice"), w, cx)))
-                            .into_any_element(),
-                    ),
+                    "Las facturas con saldo pendiente salen aquí.",
+                    None,
                     p,
                 )
                 .into_any_element()
@@ -3713,12 +3647,8 @@ fn render_home_widget_slot(
                     empty_state(
                         IconName::Folder,
                         "Sin proyectos en curso",
-                        "Los proyectos activos, con su avance, siguiente hito, horas y saldo por cobrar, salen aquí.",
-                        Some(
-                            hero_button_icon("hw-prj-emp", IconName::Plus, "Nuevo proyecto", BtnVariant::Secondary, p)
-                                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewProject, w, cx)))
-                                .into_any_element(),
-                        ),
+                        "Los proyectos activos, con su avance y lo que falta por cobrar, salen aquí.",
+                        None,
                         p,
                     )
                     .into_any_element()
@@ -4333,7 +4263,7 @@ fn render_home_widget_slot(
                     empty_state(
                         IconName::FileText,
                         "Todavía no hay movimiento",
-                        "Cobros, facturas, firmas, gastos, leads y clientes nuevos salen aquí.",
+                        "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.",
                         None,
                         p,
                     )
