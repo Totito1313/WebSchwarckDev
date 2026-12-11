@@ -1300,11 +1300,13 @@ fn wizard_space_picker(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palet
             choice(ElementId::Name(format!("wiz-sp-{}", sp.id).into()), wz.space_id == sp.id, p)
                 .h_full()
                 .flex_col()
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                .on_click(cx.listener(move |this, _ev, window, cx| {
+                    let before = this.project_wizard.as_ref().map(|w| w.space_id.clone()).unwrap_or_default();
                     if let Some(w) = this.project_wizard.as_mut() {
                         w.space_id = sid.clone();
                         w.error = None;
                     }
+                    this.wizard_follow_space(&before, &sid, window, cx);
                     cx.notify();
                 }))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name)))
@@ -1692,10 +1694,35 @@ impl SchwarckApp {
 
     /* El asistente */
 
-    /// Abre `NuevoProyecto`: sin cliente, moneda y tarifa de los ajustes, empieza hoy.
+    /// La tarifa por hora y la moneda con que nace un proyecto de un espacio: las del espacio
+    /// (Negocio › Espacios) si las tiene, y si no las de los ajustes.
+    pub fn space_project_defaults(&self, space_id: &str) -> (f64, String) {
+        let sp = self.spaces.iter().find(|s| !space_id.is_empty() && s.id == space_id);
+        let rate = sp.and_then(|s| s.rate).filter(|r| *r > 0.0).unwrap_or_else(|| work::settings_rate(&self.biz));
+        let cur = sp.map(|s| s.currency.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| work::settings_currency(&self.biz));
+        (rate, cur)
+    }
+
+    /// Al cambiar de espacio en el asistente: la tarifa y la moneda siguen al espacio nuevo, salvo
+    /// que ya se hayan cambiado a mano.
+    fn wizard_follow_space(&mut self, before: &str, after: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (old_rate, old_cur) = self.space_project_defaults(before);
+        let (new_rate, new_cur) = self.space_project_defaults(after);
+        let typed = self.wiz.rate.read(cx).value().trim().to_string();
+        if forms::parse_amount_es(&typed).unwrap_or(0.0) == old_rate && old_rate != new_rate {
+            let text = forms::amount_text_es(new_rate);
+            self.wiz.rate.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        if self.form_values.get("currency").is_some_and(|c| *c == old_cur) {
+            self.form_values.insert("currency", new_cur);
+        }
+    }
+
+    /// Abre `NuevoProyecto`: sin cliente, moneda y tarifa del espacio (o de los ajustes), empieza hoy.
     pub fn open_project_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_popover = None;
-        let (cur, rate) = (work::settings_currency(&self.biz), work::settings_rate(&self.biz));
+        // Moneda y tarifa del espacio en el que se crea (si las tiene); si no, las de los ajustes.
+        let (rate, cur) = self.space_project_defaults(&self.space_filter.new_space());
         let mut v: BTreeMap<&'static str, String> = BTreeMap::new();
         v.insert("currency", cur);
         v.insert("start", forms::local_today());

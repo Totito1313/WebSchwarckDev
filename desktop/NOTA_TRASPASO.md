@@ -151,3 +151,8 @@ Para mirar en Windows:
 - Los archivos nuevos guardan el espacio elegido al subirlos (`space_id` de `crm_files`, columna que ya existía).
 - **Dinero › Cobros › Por espacio** (solo con «Todos»): una fila por espacio de primer nivel con horas, cobrado y gasto del mes (con su presupuesto si tiene) y lo que falta por cobrar con cuántas facturas van tarde. En espacios sin facturación (GTC) el dinero sale «—». Tocar una fila elige ese espacio. Lógica en `spaces::figures_by_space` (con prueba).
 - Por probar en Windows: «Mostrar en la carpeta» (`cx.reveal_path`) y que el enlace firmado se abra en el navegador.
+
+## Presupuesto y tarifa del espacio (11 de diciembre, tarde)
+
+- **Gastos › presupuesto del mes**: con un espacio elegido que tenga presupuesto mensual (Negocio › Espacios), Gastos enseña una barra con lo gastado este mes, cuánto queda o cuánto te pasaste (verde, ámbar desde el 80 %, rojo pasado). `budget_card` y `budget_text` en `dinero_view.rs`, con prueba.
+- **Proyectos nuevos con la tarifa y moneda del espacio**: el asistente de Nuevo proyecto empieza con la tarifa por hora y la moneda del espacio (si las tiene) y las cambia al elegir otro espacio, salvo que ya las hayas tocado. `space_project_defaults` y `wizard_follow_space` en `projects.rs`.

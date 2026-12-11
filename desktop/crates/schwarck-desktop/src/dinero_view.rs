@@ -534,7 +534,10 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let donut_card = widget_pro("Por categoría", Some(top.map(|t| format!("La mayor: {t}")).unwrap_or_else(|| "En el periodo".into()).into()), None, false, donut_body, p);
 
     let search_w = if app.view_w >= 640.0 { 384.0 } else { (app.view_w - 56.0).max(200.0) };
-    let mut page = page.child(charts_row(app, chart_card, donut_card)).child(crate::views::ventas_search_field(app, "gs-search-x", search_w, p, cx));
+    let mut page = page
+        .child(charts_row(app, chart_card, donut_card))
+        .when_some(budget_card(app, &today, p), |d, card| d.child(card))
+        .child(crate::views::ventas_search_field(app, "gs-search-x", search_w, p, cx));
 
     if data.months.is_empty() {
         let action = hero_button_md("gs-empty-new", None, "Nuevo gasto", BtnVariant::Primary, p)
@@ -555,6 +558,30 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         page = page.child(panel(&dinero::month_text(key), Some(fmt(total)), None, rows, p));
     }
     page.into_any_element()
+}
+
+/// El presupuesto de gasto del mes del espacio elegido (el que se pone en Negocio › Espacios), con
+/// lo gastado este mes y cuánto queda. Sin espacio elegido o sin presupuesto, nada.
+fn budget_card(app: &SchwarckApp, today: &str, p: Palette) -> Option<AnyElement> {
+    let sp = app.current_space().filter(|s| s.monthly_budget > 0.0)?;
+    let month = dinero::period_range("month", today).range;
+    let spent = dinero::spent(&app.snapshot.expenses, &month).sum;
+    let (text, tone) = budget_text(spent, sp.monthly_budget);
+    let ratio = (spent / sp.monthly_budget).clamp(0.0, 1.0) as f32;
+    let name = if sp.key.is_empty() { sp.name.clone() } else { sp.key.clone() };
+    let label = format!("Presupuesto de {name} en {}", dinero::month_text(today.get(..7).unwrap_or(today)).to_lowercase());
+    Some(hero_card(CardVariant::Default, p).child(progress_meter("gs-budget", label, text, ratio, p.tone_fg(tone), p)).into_any_element())
+}
+
+/// «$120 de $300 · quedan $180» y su tono: verde hasta el 80 %, ámbar hasta el 100 % y rojo pasado.
+pub fn budget_text(spent: f64, budget: f64) -> (String, Tone) {
+    let left = budget - spent;
+    if left < 0.0 {
+        (format!("{} de {} · te pasaste {}", fmt(spent), fmt(budget), fmt(-left)), Tone::Danger)
+    } else {
+        let tone = if spent > budget * 0.8 { Tone::Warning } else { Tone::Success };
+        (format!("{} de {} · quedan {}", fmt(spent), fmt(budget), fmt(left)), tone)
+    }
 }
 
 /// Una fila del `ListView` de un mes: la casilla, el proveedor, el concepto con lo de debajo y, a
@@ -1089,5 +1116,21 @@ impl SchwarckApp {
         }
         self.form_open_select = None;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_text_says_what_is_left_and_warns_near_the_limit() {
+        let (t, tone) = budget_text(120.0, 300.0);
+        assert!(t.contains("quedan"), "{t}");
+        assert_eq!(tone, Tone::Success);
+        assert_eq!(budget_text(250.0, 300.0).1, Tone::Warning);
+        let (t, tone) = budget_text(350.0, 300.0);
+        assert!(t.contains("te pasaste"), "{t}");
+        assert_eq!(tone, Tone::Danger);
     }
 }
