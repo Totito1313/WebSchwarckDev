@@ -229,7 +229,14 @@ const BODY_INNER_RADIUS: f32 = 15.0;
 /// de la tarjeta en vez de salir en cuadrado.
 pub fn data_grid_row_at(index: usize, count: usize, id: impl Into<ElementId>, selected: bool, cells: Vec<AnyElement>, p: Palette) -> Stateful<Div> {
     let r = px(BODY_INNER_RADIUS);
-    let mut row = data_grid_row(id, selected, cells, p);
+    let id: ElementId = id.into();
+    // Las celdas entran escalonadas al abrir la tabla; el fondo de la fila no se mueve.
+    let content = crate::motion::animate_row_enter(
+        ElementId::Name(format!("{id}-enter").into()),
+        index,
+        div().w_full().min_w(px(0.0)).flex().items_center().children(cells),
+    );
+    let mut row = data_grid_row(id, selected, vec![content.into_any_element()], p);
     if index == 0 {
         row = row.rounded_tl(r).rounded_tr(r);
     }

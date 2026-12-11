@@ -1026,6 +1026,27 @@ pub fn toast_banner(
     tone: Tone,
     p: Palette,
 ) -> impl IntoElement {
+    animate_toast_enter(ElementId::Name(format!("toast-{seq}").into()), toast_card(seq, msg.into(), tone, p))
+}
+
+/// El mismo aviso mientras se va: baja 10 px y se desvanece en 180 ms.
+pub fn toast_banner_leaving(
+    seq: u64,
+    msg: impl Into<SharedString>,
+    tone: Tone,
+    p: Palette,
+) -> impl IntoElement {
+    toast_card(seq, msg.into(), tone, p).with_animation(
+        ElementId::Name(format!("toast-out-{seq}").into()),
+        gpui::Animation::new(std::time::Duration::from_millis(180)).with_easing(crate::motion::ease_out_fluid),
+        |this, delta| this.opacity(1.0 - delta).mb(px(-10.0 * delta)),
+    )
+}
+
+/// Cuánto dura un aviso en pantalla; la línea fina del pie se vacía en ese tiempo.
+pub const TOAST_MS: u64 = 4000;
+
+fn toast_card(seq: u64, msg: SharedString, tone: Tone, p: Palette) -> Div {
     let ico = match tone {
         Tone::Success => IconName::CircleCheck,
         Tone::Warning => IconName::TriangleExclamation,
@@ -1034,7 +1055,22 @@ pub fn toast_banner(
     };
     let fg = p.tone_fg(tone);
     let badge_bg = p.tone_soft_bg(tone);
-    let card = div()
+    // Línea de tiempo restante: se vacía de derecha a izquierda mientras el aviso sigue visible.
+    let timer = div()
+        .absolute()
+        .left_0()
+        .bottom_0()
+        .h(px(2.0))
+        .w_full()
+        .bg(fg.opacity(0.45))
+        .with_animation(
+            ElementId::Name(format!("toast-timer-{seq}").into()),
+            gpui::Animation::new(std::time::Duration::from_millis(TOAST_MS)),
+            |this, delta| this.w(gpui::relative(1.0 - delta)),
+        );
+    div()
+        .relative()
+        .overflow_hidden()
         .rounded(px(18.0))
         .bg(p.overlay)
         .border_1()
@@ -1061,9 +1097,9 @@ pub fn toast_banner(
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
-                .child(msg.into()),
-        );
-    animate_toast_enter(ElementId::Name(format!("toast-{seq}").into()), card)
+                .child(msg),
+        )
+        .child(timer)
 }
 
 /// Compatibilidad simple de píldora sin registro (para usos estáticos puntuales).

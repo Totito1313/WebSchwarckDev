@@ -23,8 +23,9 @@ pub struct HeroTooltip {
 impl Render for HeroTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
-        // Margen para que no quede pegado al cursor.
-        div().pl(px(6.0)).pt(px(10.0)).child(
+        // Margen para que no quede pegado al cursor. Aparece con un fundido corto y sube 4 px.
+        div().pl(px(6.0)).pt(px(10.0)).child(crate::motion::animate_tooltip_fade(
+            "hero-tip",
             div()
                 .flex()
                 .items_center()
@@ -55,7 +56,7 @@ impl Render for HeroTooltip {
                             .child(k),
                     )
                 }),
-        )
+        ))
     }
 }
 

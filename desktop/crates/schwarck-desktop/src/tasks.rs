@@ -801,8 +801,11 @@ fn board_card(
     let group: SharedString = format!("tkc-{}", t.id).into();
 
     let mut shadow = p.surface_shadow();
+    // Al pasar el ratón la tarjeta se eleva con la sombra de superposición.
+    let mut hover_shadow = p.overlay_shadow();
     if sel {
         shadow.push(ring(p.accent));
+        hover_shadow.push(ring(p.accent));
     }
 
     // `absolute -top-1.5 -left-1.5 size-6 rounded-full border-2 border-surface-secondary`.
@@ -868,6 +871,7 @@ fn board_card(
         .rounded(px(20.0))
         .bg(p.surface)
         .shadow(shadow)
+        .hover(move |s| s.shadow(hover_shadow))
         .cursor_pointer()
         // Un arrastre nuevo empieza sin lo del anterior.
         .on_mouse_down(
@@ -915,7 +919,7 @@ fn board_card(
                 }
             }
         }))
-        .child(card_body(&data, p))
+        .child(schwarck_ui::animate_row_enter(ElementId::Name(format!("tkc-enter-{}", t.id).into()), ix, card_body(&data, p)))
         .child(circle)
         .child(dots).pressable(None, 20.0, p)
         .into_any_element()

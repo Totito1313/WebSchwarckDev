@@ -328,3 +328,22 @@ mod tests {
         assert!(pulse(0.0) >= 0.34 && pulse(0.5) <= 1.01);
     }
 }
+
+/// Entrada escalonada de filas de lista o tabla: cada fila aparece con un fundido y sube 6 px,
+/// un poco después de la anterior (28 ms por fila, hasta la fila 14). Usa `top` relativo, así no
+/// mueve el resto de la tabla mientras entra.
+pub fn animate_row_enter(id: impl Into<ElementId>, index: usize, el: Div) -> AnimationElement<Div> {
+    const BASE_MS: f32 = 260.0;
+    const STEP_MS: f32 = 28.0;
+    let lag = index.min(14) as f32 * STEP_MS;
+    let total = BASE_MS + lag;
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(total as u64)),
+        move |this, delta| {
+            let local = ((delta * total - lag) / BASE_MS).clamp(0.0, 1.0);
+            let e = ease_out_fluid(local);
+            this.relative().top(px((1.0 - e) * 6.0)).opacity(e)
+        },
+    )
+}
