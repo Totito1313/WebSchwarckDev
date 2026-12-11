@@ -139,6 +139,9 @@ pub struct BillingProfile {
     pub address: String,
     #[serde(default)]
     pub email: String,
+    /// El espacio que factura con estos datos (PBR, FFH o TSM).
+    #[serde(rename = "spaceId", default, skip_serializing_if = "String::is_empty")]
+    pub space_id: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -361,10 +364,27 @@ pub fn invoicing_allowed(spaces: &[Space], space_id: &str) -> bool {
 
 /// Los datos de facturación que tocan a un espacio para un cliente, si el espacio los fija.
 pub fn billing_profile_for<'a>(space: &Space, customer: &'a Customer) -> Option<&'a BillingProfile> {
-    if space.billing_profile_id.is_empty() {
-        return None;
-    }
-    customer.billing_profiles.iter().find(|b| b.id == space.billing_profile_id)
+    customer
+        .billing_profiles
+        .iter()
+        .find(|b| !b.space_id.is_empty() && b.space_id == space.id)
+        .or_else(|| customer.billing_profiles.iter().find(|b| !space.billing_profile_id.is_empty() && b.id == space.billing_profile_id))
+}
+
+/// La copia del cliente en un documento, con los datos fiscales del perfil puestos encima
+/// (razón social como empresa, RIF, dirección y correo, si los tiene).
+pub fn doc_customer_with(c: &Customer, b: &BillingProfile) -> crate::models::DocCustomer {
+    let mut dc = crate::models::DocCustomer::of(c);
+    let put = |dst: &mut String, v: &str| {
+        if !v.trim().is_empty() {
+            *dst = v.trim().to_string();
+        }
+    };
+    put(&mut dc.company, &b.legal_name);
+    put(&mut dc.tax_id, &b.tax_id);
+    put(&mut dc.address, &b.address);
+    put(&mut dc.email, &b.email);
+    dc
 }
 
 /// El snapshot de un solo espacio: proyectos, tareas, horas, documentos, gastos, leads, campañas,
@@ -539,6 +559,30 @@ impl LocalDb {
 
     pub fn save_space_filter(&self, f: &SpaceFilter) -> Result<()> {
         self.set_meta(FILTER_META_KEY, f.saved())
+    }
+
+    /// Si la fila aún no existe en este equipo (sin id, o con un id que se acaba de inventar).
+    pub(crate) fn is_new_row(&self, tbl: &str, id: &str) -> bool {
+        id.is_empty() || self.get_crm_row(tbl, id).ok().flatten().is_none()
+    }
+
+    /// Para un documento nuevo de un cliente con datos fiscales por espacio: copia los del espacio.
+    pub(crate) fn apply_billing_profile(&self, d: &mut DocRecord) -> Result<()> {
+        if d.customer_id.is_empty() {
+            return Ok(());
+        }
+        let Some(c) = self.list_customers()?.into_iter().find(|c| c.id == d.customer_id) else { return Ok(()) };
+        if c.billing_profiles.is_empty() {
+            return Ok(());
+        }
+        let space_id = doc_space(d, &self.list_projects()?);
+        let spaces = self.list_spaces()?;
+        if let Some(sp) = spaces.iter().find(|s| s.id == space_id)
+            && let Some(b) = billing_profile_for(sp, &c)
+        {
+            d.customer = Some(doc_customer_with(&c, b));
+        }
+        Ok(())
     }
 
     /// Pone el espacio que se está viendo a algo nuevo que no traiga uno, para que no
@@ -723,5 +767,30 @@ mod tests {
         assert_eq!(tbls, vec!["crm_projects".to_string()]);
         db.set_meta(SPACES_READY_META_KEY, "1").unwrap();
         assert_eq!(crate::sync::pushable_outbox(&db).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn patricio_invoices_carry_the_space_billing_data() {
+        let db = LocalDb::open_in_memory().unwrap();
+        db.ensure_spaces().unwrap();
+        let mut c = Customer { id: "cus_pat".into(), name: "Patricio Fernández".into(), tax_id: "V-1".into(), ..Default::default() };
+        c.billing_profiles = vec![
+            BillingProfile { id: "bp1".into(), label: "PBR".into(), legal_name: "Patryk BioHacker LLC".into(), tax_id: "J-111".into(), space_id: SPACE_PBR.into(), ..Default::default() },
+            BillingProfile { id: "bp2".into(), label: "FFH".into(), legal_name: "FisioForHealth C.A.".into(), tax_id: "J-222".into(), space_id: SPACE_FFH.into(), ..Default::default() },
+        ];
+        db.save_customer(c.clone()).unwrap();
+        let ffh = db.save_project(project("prj_ffh", SPACE_FFH)).unwrap();
+        // Un documento con id ya inventado (como los del editor) también cuenta como nuevo.
+        let doc = DocRecord { id: "doc_x".into(), doc_type: "invoice".into(), customer_id: c.id.clone(), project_id: ffh.id.clone(), customer: Some(crate::models::DocCustomer::of(&c)), ..Default::default() };
+        let saved = db.save_doc(doc).unwrap();
+        let dc = saved.customer.clone().unwrap();
+        assert_eq!((dc.company.as_str(), dc.tax_id.as_str()), ("FisioForHealth C.A.", "J-222"));
+        // Al volver a guardarlo no se pisan los cambios hechos a mano.
+        let mut again = saved.clone();
+        again.customer.as_mut().unwrap().tax_id = "J-999".into();
+        assert_eq!(db.save_doc(again).unwrap().customer.unwrap().tax_id, "J-999");
+        // Sin espacio con perfil, quedan los datos del cliente.
+        let plain = db.save_doc(DocRecord { doc_type: "invoice".into(), customer_id: c.id.clone(), customer: Some(crate::models::DocCustomer::of(&c)), ..Default::default() }).unwrap();
+        assert_eq!(plain.customer.unwrap().tax_id, "V-1");
     }
 }

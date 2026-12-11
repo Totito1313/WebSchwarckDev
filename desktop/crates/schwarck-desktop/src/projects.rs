@@ -268,6 +268,8 @@ pub struct ProjectWizard {
     pub code_touched: bool,
     pub tpl: &'static str,
     pub customer_id: String,
+    /// El espacio del proyecto (GTC, PBR, FFH, TSM o Estudio): de inicio, el que se está viendo.
+    pub space_id: String,
     pub mode: &'static str,
     pub make_tasks: bool,
     pub start_now: bool,
@@ -1273,7 +1275,50 @@ fn wizard_step_who(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, 
     if customers.is_empty() {
         out.push(div().text_sm().text_color(p.muted).child("Ningún cliente coincide. Crea uno nuevo.").into_any_element());
     }
+    if !app.spaces.is_empty() {
+        out.push(wizard_space_picker(app, wz, sm, p, cx));
+    }
     out
+}
+
+/// «¿En qué espacio?»: un `Choice` por espacio, con su clave y su nombre.
+fn wizard_space_picker(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let tiles: Vec<AnyElement> = schwarck_core::spaces::ordered(&app.spaces)
+        .into_iter()
+        .map(|sp| {
+            let sid = sp.id.clone();
+            let sub = if !sp.invoicing {
+                "Solo tareas y horas".to_string()
+            } else if !sp.group.is_empty() {
+                sp.group.clone()
+            } else if sp.internal {
+                "Trabajo interno".to_string()
+            } else {
+                sp.name.clone()
+            };
+            choice(ElementId::Name(format!("wiz-sp-{}", sp.id).into()), wz.space_id == sp.id, p)
+                .h_full()
+                .flex_col()
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    if let Some(w) = this.project_wizard.as_mut() {
+                        w.space_id = sid.clone();
+                        w.error = None;
+                    }
+                    cx.notify();
+                }))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name)))
+                .child(div().text_xs().text_color(p.muted).child(sub))
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(hero_label("¿En qué espacio va?", false, p))
+        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 1 }).gap(px(8.0)).children(tiles))
+        .into_any_element()
 }
 
 /// Paso «Cobro»: el modo, la moneda y los importes.
@@ -1363,9 +1408,11 @@ fn wizard_step_done(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
     let start = app.form_values.get("start").cloned().unwrap_or_default();
     let due = app.form_values.get("due").cloned().unwrap_or_default();
     let customer = app.snapshot.customers.iter().find(|c| c.id == wz.customer_id).map(|c| c.name.clone()).unwrap_or_else(|| "—".into());
-    let rows: [(&str, String); 6] = [
+    let space = app.spaces.iter().find(|s| s.id == wz.space_id).map(|s| format!("{} · {}", s.key, s.name)).unwrap_or_else(|| "Sin espacio".into());
+    let rows: [(&str, String); 7] = [
         ("Proyecto", format!("{name} · {code}")),
         ("Cliente", customer),
+        ("Espacio", space),
         ("Tipo", format!("{} ({} etapas)", tpl.label, tpl.stages.len())),
         ("Cobro", charge_text(wz.mode, budget, rate, &cur)),
         ("Empieza", if start.is_empty() { "—".into() } else { date_text_es(&start) }),
@@ -1675,6 +1722,7 @@ impl SchwarckApp {
             code_touched: false,
             tpl: "web",
             customer_id: String::new(),
+            space_id: self.space_filter.new_space(),
             mode: "fixed",
             make_tasks: true,
             start_now: true,
@@ -1705,7 +1753,9 @@ impl SchwarckApp {
         let start = self.form_values.get("start").cloned().unwrap_or_default();
         let due = self.form_values.get("due").cloned().unwrap_or_default();
         let draft = WizardDraft { name: &name, code: &code, customer_id: &wz.customer_id, start: &start, due: &due };
-        wizard_check(step, &draft, &self.work_all().taken_codes(""))
+        wizard_check(step, &draft, &self.work_all().taken_codes("")).or_else(|| {
+            (step == 1 && wz.space_id.is_empty() && !self.spaces.is_empty()).then(|| "Elige en qué espacio va (GTC, PBR, FFH, TSM o Estudio).".to_string())
+        })
     }
 
     /// `go(to)`: hacia delante cada paso tiene que estar bien; hacia atrás, siempre se puede.
@@ -1791,6 +1841,7 @@ impl SchwarckApp {
         pr.name = name;
         pr.code = code.clone();
         pr.customer_id = wz.customer_id.clone();
+        schwarck_core::spaces::Spaced::set_space_id(&mut pr, &wz.space_id);
         pr.currency = value("currency");
         pr.budget = if wz.mode == "hours" { 0.0 } else { budget };
         pr.rate = rate;
@@ -1803,6 +1854,11 @@ impl SchwarckApp {
             self.push_toast("No se pudo crear el proyecto", Tone::Danger, cx);
             return;
         };
+        // Creado en otro espacio que el que se ve: se pasa a verlo para no perderlo de vista.
+        if !wz.space_id.is_empty() && !self.space_filter.allows(&wz.space_id) {
+            self.space_filter = schwarck_core::spaces::SpaceFilter::One(wz.space_id.clone());
+            let _ = self.db.save_space_filter(&self.space_filter);
+        }
         let made = if wz.make_tasks { tpl.tasks.len() } else { 0 };
         if made > 0 {
             // Cada `newTask` ve el proyecto nuevo y las tareas ya creadas (`put` va a `state`).

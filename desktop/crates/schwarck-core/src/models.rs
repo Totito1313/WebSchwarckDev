@@ -1783,7 +1783,7 @@ impl LocalDb {
 
     pub fn save_lead(&self, mut l: Lead) -> Result<Lead> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if l.id.is_empty() && l.brand_id.is_empty() {
+        if self.is_new_row("crm_leads", &l.id) && l.brand_id.is_empty() {
             self.stamp_new_space(&mut l);
         }
         if l.id.is_empty() {
@@ -1969,7 +1969,7 @@ impl LocalDb {
 
     pub fn save_project(&self, mut p: Project) -> Result<Project> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if p.id.is_empty() {
+        if self.is_new_row("crm_projects", &p.id) {
             self.stamp_new_space(&mut p);
         }
         if p.id.is_empty() {
@@ -1993,7 +1993,7 @@ impl LocalDb {
 
     pub fn save_task(&self, mut t: Task) -> Result<Task> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if t.id.is_empty() {
+        if self.is_new_row("crm_tasks", &t.id) {
             self.stamp_new_space(&mut t);
         }
         if t.id.is_empty() {
@@ -2064,7 +2064,7 @@ impl LocalDb {
 
     pub fn save_time_entry(&self, mut e: TimeEntry) -> Result<TimeEntry> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if e.id.is_empty() {
+        if self.is_new_row("crm_time_entries", &e.id) {
             self.stamp_new_space(&mut e);
         }
         if e.id.is_empty() {
@@ -2097,7 +2097,7 @@ impl LocalDb {
 
     pub fn save_expense(&self, mut x: Expense) -> Result<Expense> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if x.id.is_empty() {
+        if self.is_new_row("crm_expenses", &x.id) {
             self.stamp_new_space(&mut x);
         }
         if x.id.is_empty() {
@@ -2168,8 +2168,10 @@ impl LocalDb {
 
     pub fn save_doc(&self, mut d: DocRecord) -> Result<DocRecord> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if d.id.is_empty() {
+        if self.is_new_row("crm_docs", &d.id) {
             self.stamp_new_space(&mut d);
+            // Un cliente con varios datos fiscales (Patricio): el documento lleva los del espacio.
+            self.apply_billing_profile(&mut d)?;
         }
         if d.id.is_empty() {
             d.id = gen_crm_id("doc");
@@ -2528,7 +2530,7 @@ impl LocalDb {
 
     pub fn save_campaign(&self, mut c: Campaign) -> Result<Campaign> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if c.id.is_empty() && c.brand_id.is_empty() {
+        if self.is_new_row("crm_campaigns", &c.id) && c.brand_id.is_empty() {
             self.stamp_new_space(&mut c);
         }
         if c.id.is_empty() {
@@ -2556,7 +2558,7 @@ impl LocalDb {
 
     pub fn save_post(&self, mut x: Post) -> Result<Post> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if x.id.is_empty() && x.brand_id.is_empty() {
+        if self.is_new_row("crm_posts", &x.id) && x.brand_id.is_empty() {
             self.stamp_new_space(&mut x);
         }
         if x.id.is_empty() {
@@ -2609,7 +2611,7 @@ impl LocalDb {
 
     pub fn save_page(&self, mut p: Page) -> Result<Page> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
-        if p.id.is_empty() {
+        if self.is_new_row("crm_pages", &p.id) {
             self.stamp_new_space(&mut p);
         }
         if p.id.is_empty() {
