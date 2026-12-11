@@ -630,7 +630,8 @@ pub fn icon_pill(
         .child(icon(ico, 15.0, fg));
 
     if let Some(t) = label {
-        el = el.px(px(10.0)).child(t);
+        // Un nombre largo no ensancha la isla: se corta con «…».
+        el = el.px(px(10.0)).child(div().min_w(px(0.0)).max_w(px(180.0)).truncate().child(t));
     } else {
         el = el.w(px(32.0));
     }

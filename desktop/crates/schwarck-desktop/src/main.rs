@@ -169,6 +169,36 @@ pub enum Section {
     Copia,
 }
 
+/// La sección abierta al cerrar, para volver a ella en el próximo arranque.
+const LAST_SECTION_META: &str = "ui:ultima_seccion";
+
+/// Tamaño de la ventana al salir: «ancho x alto», y «max» si estaba maximizada. La posición no se
+/// guarda: se vuelve a centrar, así nunca abre fuera de una pantalla que ya no está.
+const WINDOW_META: &str = "ui:ventana";
+
+fn encode_window(wb: WindowBounds) -> String {
+    let (b, max) = match wb {
+        WindowBounds::Windowed(b) => (b, false),
+        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+    };
+    let (w, h) = (f32::from(b.size.width).round(), f32::from(b.size.height).round());
+    if max { format!("{w}x{h} max") } else { format!("{w}x{h}") }
+}
+
+/// Lo contrario de `encode_window`; un valor raro o diminuto se descarta y se usa 1400 x 880.
+fn decode_window(s: &str) -> Option<(f32, f32, bool)> {
+    let mut parts = s.split_whitespace();
+    let (w, h) = parts.next()?.split_once('x')?;
+    let (w, h): (f32, f32) = (w.parse().ok()?, h.parse().ok()?);
+    let max = parts.next() == Some("max");
+    (w >= 800.0 && h >= 560.0 && w <= 8000.0 && h <= 8000.0).then_some((w, h, max))
+}
+
+fn last_section(db: &LocalDb) -> Option<Section> {
+    let label = db.get_meta(LAST_SECTION_META).ok().flatten()?;
+    Area::ALL.iter().flat_map(|a| a.sections().iter().copied()).find(|s| s.label() == label)
+}
+
 impl Section {
     fn label(self) -> &'static str {
         match self {
@@ -524,6 +554,8 @@ pub struct SchwarckApp {
     pub spaces: Vec<Space>,
     /// La hoja de atajos (Ctrl+/ o F1) está abierta.
     pub shortcuts_open: bool,
+    /// Tamaño y estado de la ventana, para abrirla igual la próxima vez (se guarda al salir).
+    pub win_bounds: Option<WindowBounds>,
     pub space_filter: SpaceFilter,
     /// `state.settings`: los ajustes efectivos del negocio (tarifa general, moneda…).
     pub biz: schwarck_core::editor::Settings,
@@ -989,6 +1021,10 @@ impl SchwarckApp {
             let _ = weak_self.update(cx, |this, cx| this.flush_before_quit(cx));
             true
         });
+        cx.observe_window_bounds(window, |this, window, _cx| {
+            this.win_bounds = Some(window.window_bounds());
+        })
+        .detach();
         let doc_edit = doc_editor::DocEdit::new(window, cx);
         let wiz = projects::WizardInputs::new(window, cx);
         let task_in = task_page::TaskInputs::new(window, cx);
@@ -1017,13 +1053,14 @@ impl SchwarckApp {
         let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
 
         copia_view::startup(&db);
-        Self {
+        let mut app = Self {
             db,
             db_path,
             snapshot,
             snapshot_all,
             spaces,
             shortcuts_open: false,
+            win_bounds: None,
             space_filter,
             biz,
             stats,
@@ -1232,7 +1269,14 @@ impl SchwarckApp {
             form_seq: 0,
             focused_input: None,
             focus_handle: cx.focus_handle(),
+        };
+        // Se abre donde se dejó: la última sección de la sesión anterior (si sigue existiendo).
+        if let Some(last) = last_section(&app.db) {
+            if last != Section::Resumen {
+                app.go_section(last, cx);
+            }
         }
+        app
     }
 
     /// `runningEntry()`: el temporizador es una entrada `running` (sobrevive a cerrar la app y se
@@ -1638,6 +1682,7 @@ impl SchwarckApp {
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
         // `rememberSection` de `nav.js`.
         let _ = self.db.set_meta(&format!("ui:zona:{}", section.area().label()), section.label());
+        let _ = self.db.set_meta(LAST_SECTION_META, section.label());
         // Una página a medio escribir se guarda antes de salir.
         self.page_flush(cx);
         self.page_open = None;
@@ -1997,6 +2042,9 @@ impl SchwarckApp {
     /// Lo escrito y aún sin guardar (página, lead, notas de Inicio y documento abierto) va a la base
     /// antes de salir, también al cerrar la ventana con la X.
     pub fn flush_before_quit(&mut self, cx: &mut Context<Self>) {
+        if let Some(wb) = self.win_bounds {
+            let _ = self.db.set_meta(WINDOW_META, &encode_window(wb));
+        }
         self.page_close_flush();
         if self.lead_detail.is_some() {
             self.flush_lead_save(cx);
@@ -6463,10 +6511,20 @@ fn main() {
         gpui_component::init(cx);
         // Inter y Anton, incrustadas: la misma letra que la web sin depender del equipo.
         schwarck_ui::load_fonts(cx);
-        let bounds = Bounds::centered(None, size(px(1400.0), px(880.0)), cx);
+        // Abre con el tamaño (y el maximizado) con que se cerró la última vez.
+        let saved = std::env::var_os("SCHWARCK_DB_PATH")
+            .map(std::path::PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(default_db_path)
+            .ok()
+            .and_then(|p| LocalDb::open(&p).ok())
+            .and_then(|db| db.get_meta(WINDOW_META).ok().flatten())
+            .and_then(|s| decode_window(&s));
+        let (w, h, max) = saved.unwrap_or((1400.0, 880.0, false));
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
         let _ = cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(if max { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }),
                 // Sin la barra de título de Windows: la isla de arriba hace de barra (se arrastra
                 // desde sus márgenes y su hueco, doble clic maximiza o restaura) y se sigue
                 // pudiendo redimensionar y encajar con el «snap» de Windows.
@@ -6516,6 +6574,21 @@ mod font_tests {
         let (_, anton) = measure("Anton", FontWeight::NORMAL);
         eprintln!("Anton 400 {anton:.2} px");
         assert!(anton > 0.0 && anton < w4, "Anton es más estrecha que Inter: {anton} frente a {w4}");
+    }
+}
+
+#[cfg(test)]
+mod window_memory_tests {
+    use super::{decode_window, encode_window};
+    use gpui::{Bounds, WindowBounds, point, px, size};
+
+    #[test]
+    fn window_size_round_trips_and_rejects_odd_values() {
+        let b = Bounds { origin: point(px(10.0), px(20.0)), size: size(px(1280.0), px(800.0)) };
+        assert_eq!(decode_window(&encode_window(WindowBounds::Windowed(b))), Some((1280.0, 800.0, false)));
+        assert_eq!(decode_window(&encode_window(WindowBounds::Maximized(b))), Some((1280.0, 800.0, true)));
+        assert_eq!(decode_window("200x100"), None);
+        assert_eq!(decode_window("basura"), None);
     }
 }
 
