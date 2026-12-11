@@ -680,6 +680,8 @@ pub struct SchwarckApp {
     /// Horas (`Horas.jsx`): «Registrar horas» abierto, y el proyecto, la tarea y la nota del
     /// temporizador antes de iniciarlo.
     pub hours_form: Option<hours::HoursForm>,
+    /// Qué registros salen en Horas: `all`, `unbilled` (por facturar) o `billed` (ya en una factura).
+    pub hours_view: &'static str,
     /// Páginas (`Paginas.jsx`): la página abierta (`#/paginas/<id>`) y lo de la pantalla.
     pub page_open: Option<String>,
     pub pages_ui: pages_view::PagesUi,
@@ -1139,6 +1141,7 @@ impl SchwarckApp {
             rich_link: None,
             rich_link_url,
             hours_form: None,
+            hours_view: "all",
             page_open: None,
             pages_ui,
             mk,

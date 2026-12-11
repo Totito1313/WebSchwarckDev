@@ -41,14 +41,23 @@ pub struct HoursData<'a> {
     pub days: Vec<(String, Vec<&'a TimeEntry>)>,
 }
 
-pub fn hours_data<'a>(w: &Work<'a>, today: &str) -> HoursData<'a> {
+pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
     let done: Vec<&TimeEntry> = w.time.iter().filter(|e| !e.running).collect();
     let sum = |list: &[&TimeEntry]| list.iter().map(|e| w.entry_minutes(e)).sum::<f64>();
     let pick = |f: &dyn Fn(&TimeEntry) -> bool| done.iter().copied().filter(|e| f(e)).collect::<Vec<_>>();
     let week = week_start(today);
     let month = today.get(..7).unwrap_or(today);
     let unbilled: Vec<&TimeEntry> = pick(&|e| w.is_unbilled(e));
-    let mut sorted = done.clone();
+    // El filtro de la lista (las cifras de arriba son siempre de todo).
+    let mut sorted: Vec<&TimeEntry> = done
+        .iter()
+        .copied()
+        .filter(|e| match view {
+            "unbilled" => w.is_unbilled(e),
+            "billed" => w.billed_doc_of(&e.invoice_id).is_some(),
+            _ => true,
+        })
+        .collect();
     sorted.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.start.cmp(&a.start)));
     let mut days: Vec<(String, Vec<&TimeEntry>)> = Vec::new();
     for e in sorted {
@@ -433,7 +442,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
 pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let w = app.work();
     let today = today_iso();
-    let data = hours_data(&w, &today);
+    let data = hours_data(&w, &today, app.hours_view);
     let header = page_header(
         "TRABAJO",
         "Horas",
@@ -457,16 +466,42 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         .child(stat_card("Sin facturar", money(data.unbilled_value, &w.currency), Some(duration_text(data.unbilled_minutes)), None, p));
     let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(timer_card(app, &w, p, cx)).child(stats);
 
-    if data.days.is_empty() {
+    let any = w.time.iter().any(|e| !e.running);
+    if !any {
         return page.child(empty_state(IconName::Clock, "Todavía no hay horas", "Inicia el temporizador o registra horas a mano.", None, p)).into_any_element();
     }
+    // Todas, por facturar o ya facturadas.
+    let views: [(&'static str, &str); 3] = [("all", "Todas"), ("unbilled", "Por facturar"), ("billed", "Facturadas")];
+    let tabs = toggle_button_group(
+        views
+            .into_iter()
+            .map(|(k, label)| {
+                toggle_group_item(ElementId::Name(format!("hr-view-{k}").into()), None, Some(label.into()), app.hours_view == k, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.hours_view = k;
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect(),
+        p,
+    );
     page = page.child(
         div()
             .mb(px(-12.0))
-            .text_xs()
-            .text_color(p.muted)
-            .child("Toca un registro para editarlo; marca su casilla para elegir varios y actuar sobre todos."),
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(div().text_xs().text_color(p.muted).child("Toca un registro para editarlo; marca su casilla para elegir varios y actuar sobre todos."))
+            .child(tabs),
     );
+    if data.days.is_empty() {
+        let (title, desc) = if app.hours_view == "billed" { ("Ninguna está en una factura", "Las horas facturadas salen aquí.") } else { ("Nada por facturar", "Todas las horas facturables ya están en una factura.") };
+        return page.child(empty_state(IconName::Clock, title, desc, None, p)).into_any_element();
+    }
     let wide = app.view_w >= 640.0;
     for (day, list) in &data.days {
         let total: f64 = list.iter().map(|e| w.entry_minutes(e)).sum();
@@ -1233,11 +1268,16 @@ mod tests {
         let docs: Vec<DocRecord> = Vec::new();
         let customers: Vec<Customer> = Vec::new();
         let w = Work::new(&projects, &tasks, &time, &docs, &customers, &Default::default());
-        let d = hours_data(&w, "2026-12-09");
+        let d = hours_data(&w, "2026-12-09", "all");
         assert_eq!((d.today, d.week, d.month), (60.0, 90.0, 90.0));
         assert_eq!(d.unbilled_minutes, 150.0);
         assert_eq!(d.unbilled_value, 50.0);
         assert_eq!(d.days.iter().map(|(day, list)| (day.as_str(), list.len())).collect::<Vec<_>>(), [("2026-12-09", 1), ("2026-12-08", 1), ("2026-11-30", 1)]);
+        // «Por facturar» deja fuera la que no es facturable; nada está en una factura.
+        let u = hours_data(&w, "2026-12-09", "unbilled");
+        assert_eq!(u.days.iter().map(|(_, list)| list.len()).sum::<usize>(), 2);
+        assert_eq!(u.unbilled_minutes, 150.0);
+        assert!(hours_data(&w, "2026-12-09", "billed").days.is_empty());
         assert_eq!(day_title("2026-12-09", "2026-12-09"), "Hoy");
         assert_eq!(day_title("2026-12-08", "2026-12-09"), "Ayer");
     }
