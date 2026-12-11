@@ -10,12 +10,12 @@ use crate::marketing_view::hexc;
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::tasks::WEB_ADMIN;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, AppContext, ClipboardItem, Context, ElementId, Entity, Window, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, Window, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use schwarck_core::db::LocalDb;
 use schwarck_core::models::{DashboardSnapshot, now_iso, today_iso};
-use schwarck_core::portal::{self as pt, Ask, AskKind, Differ, PortalClient, PortalUser, WorkGroup};
+use schwarck_core::portal::{self as pt, Ask, AskKind, Differ, Identity, PortalClient, PortalUser, WorkGroup};
 use schwarck_core::portal_io::{self as pio, Summary};
 use schwarck_ui::*;
 use serde_json::Value;
@@ -73,12 +73,30 @@ pub struct PortalUi {
     /// La contraseña nueva, para enseñarla una sola vez: (correo, contraseña).
     pub password_shown: Option<(String, String)>,
     pub access_busy: bool,
+    /* Identidad */
+    /// El portal que se edita, lo que tenía al abrirlo y lo que se va cambiando (sin los textos).
+    pub ident_id: String,
+    pub ident_orig: Option<Identity>,
+    pub ident_draft: Identity,
+    /// Los textos que hay que poner en los campos en el próximo dibujo (hace falta la ventana).
+    pub ident_fill: Option<Identity>,
+    pub ident_saving: bool,
+    pub id_name: Entity<InputState>,
+    pub id_app: Entity<InputState>,
+    pub id_welcome: Entity<TextareaState>,
 }
 
 impl PortalUi {
     pub fn new(window: &mut Window, cx: &mut Context<SchwarckApp>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre o correo"));
         cx.subscribe_in(&search, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
+        let id_name = cx.new(|cx| InputState::new(window, cx));
+        let id_app = cx.new(|cx| InputState::new(window, cx));
+        let id_welcome = cx.new(|cx| TextareaState::new(window, cx).rows(3).placeholder("Aquí verás cada avance de tu proyecto…"));
+        for st in [&id_name, &id_app] {
+            cx.subscribe_in(st, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
+        }
+        cx.subscribe_in(&id_welcome, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         Self {
             tab: "resumen",
             conn: Conn::default(),
@@ -105,6 +123,14 @@ impl PortalUi {
             add_role: "member",
             password_shown: None,
             access_busy: false,
+            ident_id: String::new(),
+            ident_orig: None,
+            ident_draft: Identity::default(),
+            ident_fill: None,
+            ident_saving: false,
+            id_name,
+            id_app,
+            id_welcome,
         }
     }
 }
@@ -156,6 +182,9 @@ impl SchwarckApp {
         if self.portal.tab == "accesos" {
             self.portal_load_access(cx);
         }
+        if self.portal.tab == "identidad" {
+            self.portal_load_portals(cx);
+        }
     }
 
     /// Vuelve a mirar la cuenta y a traer lo de la pestaña abierta.
@@ -178,7 +207,7 @@ impl SchwarckApp {
                 }
                 let summary = block(pio::load_summary(&c, now_ms())).ok();
                 let asks = block(pio::load_asks(&c, &snap));
-                let portals = (tab == "clientes").then(|| block(pio::load_portals(&c)));
+                let portals = matches!(tab, "clientes" | "identidad").then(|| block(pio::load_portals(&c)));
                 Ok((c.email, summary, asks, portals))
             },
             |this, r, cx| {
@@ -210,6 +239,12 @@ impl SchwarckApp {
     fn portal_set_portals(&mut self, r: Result<(Vec<PortalClient>, Vec<Value>), String>) {
         match r {
             Ok(p) => {
+                // Identidad abre el primero (o sigue con el que estaba, si nadie lo cambió).
+                let keep = p.0.iter().any(|c| c.id == self.portal.ident_id) && self.portal.ident_orig.is_some();
+                if !keep && let Some(first) = p.0.first() {
+                    let (id, row) = (first.id.clone(), first.row.clone());
+                    self.portal_ident_load(&id, &row);
+                }
                 self.portal.portals = Some(p);
                 self.portal.portals_error.clear();
             }
@@ -225,6 +260,9 @@ impl SchwarckApp {
         }
         if tab == "accesos" {
             self.portal_load_access(cx);
+        }
+        if tab == "identidad" {
+            self.portal_load_portals(cx);
         }
         cx.notify();
     }
@@ -559,6 +597,7 @@ impl SchwarckApp {
     pub fn portal_confirmed(&mut self, table: &str, ids: &[String], cx: &mut Context<Self>) -> bool {
         match (table, ids) {
             ("__portal__", [id, ..]) => self.portal_delete_now(id, cx),
+            ("__portal_ident__", [id, ..]) => self.portal_ident_go(id, cx),
             ("__portal_leave__", [cid, uid, ..]) => {
                 let (cid, uid) = (cid.clone(), uid.clone());
                 self.portal_access_do(cx, move |c| block(pio::remove_member(c, &cid, &uid)).map(|_| String::new()));
@@ -598,6 +637,106 @@ impl SchwarckApp {
                 }
                 Ok(_) => this.push_toast("No llegó el enlace", Tone::Danger, cx),
                 Err(e) => this.push_toast(e, Tone::Danger, cx),
+            },
+        );
+    }
+}
+
+impl SchwarckApp {
+    /* ── Identidad ── */
+
+    fn portal_ident_load(&mut self, id: &str, row: &Value) {
+        let ident = Identity::from_row(row);
+        self.portal.ident_id = id.to_string();
+        self.portal.ident_orig = Some(ident.clone());
+        self.portal.ident_fill = Some(ident.clone());
+        self.portal.ident_draft = ident;
+    }
+
+    /// Pone los textos del portal elegido en sus campos (se llama al dibujar, con la ventana).
+    pub fn portal_fill_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ident) = self.portal.ident_fill.take() else { return };
+        self.portal.id_name.update(cx, |s, cx| s.set_value(ident.name.clone(), window, cx));
+        self.portal.id_app.update(cx, |s, cx| {
+            s.set_placeholder(ident.name.clone(), window, cx);
+            s.set_value(ident.app_name.clone(), window, cx);
+        });
+        self.portal.id_welcome.update(cx, |s, cx| s.set_value(ident.welcome.clone(), window, cx));
+    }
+
+    /// Lo que se ve ahora: lo elegido más los textos de los campos.
+    pub fn portal_ident_now(&self, cx: &gpui::App) -> Identity {
+        let mut d = self.portal.ident_draft.clone();
+        if self.portal.ident_fill.is_none() {
+            d.name = self.portal.id_name.read(cx).value().to_string();
+            d.app_name = self.portal.id_app.read(cx).value().to_string();
+            d.welcome = self.portal.id_welcome.read(cx).value().to_string();
+        }
+        d
+    }
+
+    pub fn portal_ident_dirty(&self, cx: &gpui::App) -> bool {
+        self.portal.ident_orig.as_ref().is_some_and(|o| *o != self.portal_ident_now(cx))
+    }
+
+    /// Cambiar de portal; con cambios sin guardar, pregunta antes.
+    pub fn portal_ident_pick(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.portal.menu = None;
+        if id == self.portal.ident_id {
+            cx.notify();
+            return;
+        }
+        if self.portal_ident_dirty(cx) {
+            self.portal_confirm("__portal_ident__", vec![id.to_string()], "Hay cambios sin guardar".into(), "¿Cambiar de portal igualmente? Se pierden.".into(), cx);
+            return;
+        }
+        self.portal_ident_go(id, cx);
+    }
+
+    fn portal_ident_go(&mut self, id: &str, cx: &mut Context<Self>) {
+        let row = self.portal.portals.as_ref().and_then(|(l, _)| l.iter().find(|c| c.id == id)).map(|c| c.row.clone());
+        if let Some(row) = row {
+            self.portal_ident_load(id, &row);
+        }
+        cx.notify();
+    }
+
+    pub fn portal_ident_set(&mut self, f: impl FnOnce(&mut Identity), cx: &mut Context<Self>) {
+        f(&mut self.portal.ident_draft);
+        cx.notify();
+    }
+
+    /// «Guardar»: el cliente la ve al abrir su app.
+    pub fn portal_ident_save(&mut self, cx: &mut Context<Self>) {
+        let ident = self.portal_ident_now(cx);
+        if ident.name.trim().is_empty() {
+            self.push_toast("El portal necesita un nombre.", Tone::Warning, cx);
+            return;
+        }
+        if self.portal.ident_saving {
+            return;
+        }
+        self.portal.ident_saving = true;
+        cx.notify();
+        let id = self.portal.ident_id.clone();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                block(pio::save_identity(&c, &id, &ident))?;
+                block(pio::load_portals(&c))
+            },
+            |this, r, cx| {
+                this.portal.ident_saving = false;
+                match r {
+                    Ok(p) => {
+                        // Lo guardado pasa a ser lo de partida, sin tocar lo que se está escribiendo.
+                        this.portal.ident_orig = Some(this.portal_ident_now(cx));
+                        this.portal.portals = Some(p);
+                        this.push_toast("Identidad guardada: el cliente la ve al abrir su app", Tone::Success, cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
             },
         );
     }
@@ -666,7 +805,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
             let view = match ui.tab {
                 "clientes" => portales(app, p, cx),
                 "accesos" => accesos(app, email, p, cx),
-                "identidad" => on_the_web("Identidad", "Los colores, la tipografía, las esquinas, la portada y el nombre de la app de cada cliente.", "#/portal/identidad", p, cx),
+                "identidad" => identidad(app, p, cx),
                 _ => resumen(app, p, cx),
             };
             div().flex().flex_col().gap(px(16.0)).child(bar).child(view).into_any_element()
@@ -713,14 +852,6 @@ fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElem
                 ),
         );
     surface_card(p).p(px(24.0)).flex().flex_wrap().gap(px(24.0)).child(left).child(right).into_any_element()
-}
-
-/// Lo que todavía se hace en el panel web (Accesos e Identidad).
-fn on_the_web(title: &str, text: &str, route: &'static str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let btn = hero_button_md(ElementId::Name(format!("pt-web-{route}").into()), Some(IconName::ArrowUpRightFromSquare), "Abrir en la web", BtnVariant::Secondary, p)
-        .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&format!("{WEB_ADMIN}{route}"))))
-        .into_any_element();
-    empty_state(IconName::Globe, title.to_string(), format!("{text} En el escritorio llega pronto; mientras, se hace en el panel web."), Some(btn), p).into_any_element()
 }
 
 /* ── Resumen ───────────────────────────────────────────────────────────── */
@@ -1541,4 +1672,310 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
         ));
     }
     card.child(actions).into_any_element()
+}
+
+/* ── Identidad ─────────────────────────────────────────────────────────── */
+
+/// Una fila de opciones (`Seg`).
+fn seg(label: &str, id: &str, options: &[(&'static str, &'static str)], value: &str, set: fn(&mut Identity, &'static str), p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let items: Vec<AnyElement> = options
+        .iter()
+        .map(|&(k, l)| {
+            toggle_group_item(ElementId::Name(format!("pt-seg-{id}-{k}").into()), None, Some(l.into()), k == value, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, k), cx)))
+                .into_any_element()
+        })
+        .collect();
+    div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string())).child(div().flex().child(toggle_button_group(items, p)))
+}
+
+/// `Swatches`: los colores de la marca.
+fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let mut row = div().flex().flex_wrap().items_center().gap(px(8.0));
+    for c in pt::COLORS {
+        let on = c.eq_ignore_ascii_case(value);
+        row = row.child(
+            div()
+                .id(ElementId::Name(format!("pt-sw-{id}-{c}").into()))
+                .size(px(32.0))
+                .rounded_full()
+                .bg(hexc(c))
+                .cursor_pointer()
+                .when(on, |d| d.border_2().border_color(p.fg))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx))),
+        );
+    }
+    row
+}
+
+fn text_field(app: &SchwarckApp, label: &str, hint: Option<&str>, st: &Entity<InputState>, p: Palette) -> Div {
+    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+    let control = hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p);
+    hero_text_field(Some(label.to_string().into()), false, hint.map(|h| h.to_string().into()), None, control, p)
+}
+
+/// `IdentityEditor`, sin la app de verdad al lado (en el escritorio va una muestra) ni la subida de imágenes.
+fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let ui = &app.portal;
+    if !ui.portals_error.is_empty() && ui.portals.is_none() {
+        return div().text_sm().text_color(p.danger).child(ui.portals_error.clone()).into_any_element();
+    }
+    let Some((clients, _)) = &ui.portals else {
+        return skeleton_box("pt-sk-id", 1100.0, 384.0, 24.0, p).into_any_element();
+    };
+    if clients.is_empty() {
+        let btn = hero_button_md("pt-id-go", None, "Ir a Portales", BtnVariant::Primary, p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("clientes", cx)))
+            .into_any_element();
+        return empty_state(IconName::Smartphone, "Todavía no hay portales", "Crea uno en Portales y vuelve aquí para ponerle su identidad.", Some(btn), p).into_any_element();
+    }
+    let Some(current) = clients.iter().find(|c| c.id == ui.ident_id) else {
+        return skeleton_box("pt-sk-id2", 1100.0, 384.0, 24.0, p).into_any_element();
+    };
+    let d = app.portal_ident_now(cx);
+    let dirty = app.portal_ident_dirty(cx);
+
+    // Arriba: el portal, «Abrir su app» y «Guardar».
+    let pick_label = if current.archived { format!("{} (archivado)", current.name) } else { current.name.clone() };
+    let mut pick = div().relative().child(
+        hero_button_md("pt-id-pick", Some(IconName::ChevronDown), pick_label, BtnVariant::Secondary, p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("ident".into(), cx))),
+    );
+    if ui.menu.as_deref() == Some("ident") {
+        let rows: Vec<AnyElement> = clients
+            .iter()
+            .map(|c| {
+                let id = c.id.clone();
+                let label = if c.archived { format!("{} (archivado)", c.name) } else { c.name.clone() };
+                menu_row(format!("pt-id-{}", c.id), (c.id == ui.ident_id).then_some(IconName::Check), &label, None, false, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_pick(&id, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(280.0, rows, p))));
+    }
+    let open_url = pt::portal_url(&current.id, "");
+    let saving = ui.ident_saving;
+    let top = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(pick)
+        .child(div().flex_1())
+        .child(
+            hero_button_md("pt-id-open", Some(IconName::ArrowUpRightFromSquare), "Abrir su app", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&open_url))),
+        )
+        .child(
+            hero_button_md("pt-id-save", None, if saving { "Guardando…" } else { "Guardar" }, BtnVariant::Primary, p)
+                .when(dirty && !saving, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_ident_save(cx))))
+                .when(!dirty, |b| b.opacity(0.5)),
+        );
+
+    // Marca.
+    let accent = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
+    let logo = div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .child(
+            div()
+                .size(px(56.0))
+                .flex_none()
+                .rounded(px(16.0))
+                .bg(accent)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui::white())
+                .child(pt::initials(&d.name)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Logo"))
+                .child(div().text_xs().text_color(p.muted).child(if d.logo_url.is_empty() {
+                    "Sin logo: se ven las iniciales. Súbelo desde el panel web (cuadrado, PNG o JPG)."
+                } else {
+                    "Tiene logo. Para cambiarlo o quitarlo, hazlo desde el panel web."
+                })),
+        );
+    let auto2 = d.accent2.is_empty();
+    let marca = surface_card(p)
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Marca"))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(12.0))
+                .child(div().flex_1().min_w(px(220.0)).child(text_field(app, "Nombre del cliente", None, &ui.id_name, p)))
+                .child(div().flex_1().min_w(px(220.0)).child(text_field(app, "Nombre en su app", Some("Sale arriba en su inicio."), &ui.id_app, p))),
+        )
+        .child(logo)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Color principal"))
+                .child(swatches("a1", &d.accent, |d, c| d.accent = c.into(), p, cx)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Color secundario"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(swatches("a2", if auto2 { pt::ACCENT2_FALLBACK } else { &d.accent2 }, |d, c| d.accent2 = c.into(), p, cx))
+                        .child(
+                            hero_button("pt-a2-auto", "Automático", if auto2 { BtnVariant::Secondary } else { BtnVariant::Ghost }, p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| this.portal_ident_set(|d| d.accent2.clear(), cx))),
+                        ),
+                )
+                .child(div().text_xs().text_color(p.muted).child("Se mezcla con el principal en el degradado del inicio.")),
+        )
+        .child(hero_text_field(
+            Some("Bienvenida".into()),
+            false,
+            None,
+            None,
+            hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(&ui.id_welcome).appearance(false)).into_any_element(), app.focused_input == Some(ui.id_welcome.entity_id()), false, None, p),
+            p,
+        ));
+
+    // Diseño.
+    let mut fonts = div().flex().flex_wrap().gap(px(8.0));
+    for (k, family) in pt::FONTS {
+        let on = d.font == k;
+        fonts = fonts.child(
+            div()
+                .id(ElementId::Name(format!("pt-font-{k}").into()))
+                .w(px(112.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.0))
+                .rounded(px(16.0))
+                .border_2()
+                .border_color(if on { p.accent } else { gpui::transparent_black() })
+                .bg(if on { p.accent_soft } else { p.surface_secondary })
+                .p(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| d.font = k.into(), cx)))
+                .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.fg).font_family(family).child("Aa"))
+                .child(div().truncate().text_xs().text_color(p.muted).child(family)),
+        );
+    }
+    let radii: Vec<(&'static str, &'static str)> = pt::RADII.iter().map(|r| (r.0, r.1)).collect();
+    let diseno = surface_card(p)
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Diseño"))
+        .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Tipografía de los títulos")).child(fonts))
+        .child(seg("Esquinas", "rad", &radii, &d.radius, |d, k| d.radius = k.into(), p, cx))
+        .child(seg("Inicio", "hero", &pt::HEROES, &d.hero, |d, k| d.hero = k.into(), p, cx))
+        .when(d.hero == "imagen", |c| {
+            c.child(div().text_xs().text_color(p.muted).child(if d.cover.is_empty() {
+                "Sin imagen todavía: súbela desde el panel web. Mientras, se ve el degradado."
+            } else {
+                "Tiene imagen del inicio; para cambiarla, hazlo desde el panel web."
+            }))
+        })
+        .child(seg("Tema por defecto", "theme", &pt::THEMES, &d.theme, |d, k| d.theme = k.into(), p, cx))
+        .child(div().text_xs().text_color(p.muted).child("Si la persona elige otro en su perfil, manda el suyo."));
+
+    let editor = div().flex().flex_1().min_w(px(0.0)).flex_col().gap(px(20.0)).child(marca).child(diseno);
+    let preview = phone_preview(&d, p);
+    let body = if app.view_w >= 1024.0 {
+        div().flex().items_start().gap(px(20.0)).child(editor).child(preview)
+    } else {
+        div().flex().flex_col().gap(px(20.0)).child(editor).child(preview)
+    };
+    div().flex().flex_col().gap(px(16.0)).child(top).child(body).into_any_element()
+}
+
+/// Una muestra del inicio de su app (en la web, la app de verdad va en un `iframe`).
+fn phone_preview(d: &Identity, p: Palette) -> Div {
+    use gpui::{linear_color_stop, linear_gradient};
+    let a1 = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
+    let a2 = if d.accent2.is_empty() { hexc(pt::ACCENT2_FALLBACK) } else { hexc(&d.accent2) };
+    let dark = d.theme == "dark";
+    let (bg, fg, muted, card) = if dark {
+        (hexc("#0b0b0c"), gpui::white(), hexc("#a1a1aa"), hexc("#1c1c1f"))
+    } else {
+        (gpui::white(), hexc("#111111"), hexc("#71717a"), hexc("#f4f4f5"))
+    };
+    let r = d.card_radius();
+    let title = if d.app_name.trim().is_empty() { d.name.clone() } else { d.app_name.trim().to_string() };
+    let hero = div()
+        .rounded(px(r))
+        .p(px(16.0))
+        .h(px(160.0))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .gap(px(4.0))
+        .map(|h| if d.hero == "liso" { h.bg(a1) } else { h.bg(linear_gradient(135.0, linear_color_stop(a1, 0.0), linear_color_stop(a2, 1.0))) })
+        .child(div().text_xs().text_color(gpui::white().opacity(0.8)).child("Hola"))
+        .child(div().text_xl().font_weight(FontWeight::BOLD).font_family(d.font_family()).text_color(gpui::white()).child(title.clone()));
+    let welcome = if d.welcome.trim().is_empty() { "Aquí verás cada avance de tu proyecto…".to_string() } else { d.welcome.trim().to_string() };
+    let sample = |t: &str, s: &str| {
+        div()
+            .rounded(px(r))
+            .bg(card)
+            .p(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).font_family(d.font_family()).text_color(fg).child(t.to_string()))
+            .child(div().text_xs().text_color(muted).child(s.to_string()))
+    };
+    let screen = div()
+        .h(px(620.0))
+        .overflow_hidden()
+        .rounded(px(32.0))
+        .bg(bg)
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().size(px(28.0)).rounded(px(8.0)).bg(a1).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(gpui::white()).child(pt::initials(&d.name)))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title)),
+        )
+        .child(hero)
+        .child(div().text_sm().text_color(muted).line_clamp(3).child(welcome))
+        .child(sample("Reporte de hoy", "3 cosas hechas"))
+        .child(sample("Por aprobar", "2 publicaciones esperan"))
+        .child(div().h(px(40.0)).rounded(px(if d.radius == "redondo" { 999.0 } else { r * 0.5 })).bg(a1).flex().items_center().justify_center().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child("Enviar"));
+    div()
+        .w(px(360.0))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.0))
+        .child(div().w_full().rounded(px(40.0)).bg(hexc("#0b0b0c")).p(px(10.0)).child(screen))
+        .child(div().text_xs().text_color(p.muted).child("Una muestra con contenido de ejemplo. La app de verdad, con «Abrir su app»."))
 }

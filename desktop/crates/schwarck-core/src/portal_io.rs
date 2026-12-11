@@ -336,3 +336,13 @@ pub async fn access_link(c: &PortalConn, email: &str) -> Result<String> {
 pub async fn delete_user(c: &PortalConn, user_id: &str) -> Result<()> {
     portal_fn(c, "delete_user", json!({"user_id": user_id})).await.map(|_| ())
 }
+
+/* ── Identidad ────────────────────────────────────────────────────────── */
+
+/// «Guardar» en Identidad: nombre, color, bienvenida, logo y `brand` del portal.
+pub async fn save_identity(c: &PortalConn, client_id: &str, id: &portal::Identity) -> Result<()> {
+    if id.name.trim().is_empty() {
+        return Err(CoreError::Other("El portal necesita un nombre.".into()));
+    }
+    c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(client_id)), &id.patch()).await.map_err(human)
+}

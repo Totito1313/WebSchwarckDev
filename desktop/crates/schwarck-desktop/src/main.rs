@@ -4981,6 +4981,8 @@ impl Render for SchwarckApp {
         self.view_w = f32::from(window.viewport_size().width);
         // El editor abierto: carga el documento nuevo o vuelve a leer el que cambió fuera.
         self.ed_sync(window, cx);
+        // Identidad del Portal: los campos de texto del portal elegido.
+        self.portal_fill_inputs(window, cx);
         // La ficha de una tarea: carga sus campos al abrir otra; lo mismo con una página.
         self.task_sync(window, cx);
         self.page_sync(window, cx);
@@ -5654,6 +5656,7 @@ impl Render for SchwarckApp {
                             "__portal_leave__" => "Quitar",
                             "__portal_pass__" => "Crear",
                             "__portal_user__" => "Borrar",
+                            "__portal_ident__" => "Cambiar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

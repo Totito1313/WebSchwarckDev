@@ -861,6 +861,109 @@ pub fn people_in(members: &[Value], client_id: &str) -> usize {
     members.iter().filter(|m| str_of(m, "client_id") == client_id).map(|m| str_of(m, "user_id")).collect::<HashSet<_>>().len()
 }
 
+/* ── Identidad ────────────────────────────────────────────────────────── */
+
+/// `FONTS`: clave y familia de los títulos.
+pub const FONTS: [(&str, &str); 9] = [
+    ("inter", "Inter"),
+    ("dm-sans", "DM Sans"),
+    ("poppins", "Poppins"),
+    ("montserrat", "Montserrat"),
+    ("outfit", "Outfit"),
+    ("space-grotesk", "Space Grotesk"),
+    ("nunito", "Nunito"),
+    ("playfair", "Playfair Display"),
+    ("fraunces", "Fraunces"),
+];
+/// `RADII`: clave, nombre y el radio de las tarjetas.
+pub const RADII: [(&str, &str, f32); 3] = [("recto", "Rectas", 12.0), ("suave", "Suaves", 24.0), ("redondo", "Redondas", 32.0)];
+pub const HEROES: [(&str, &str); 3] = [("degradado", "Degradado"), ("liso", "Color liso"), ("imagen", "Imagen")];
+pub const THEMES: [(&str, &str); 3] = [("auto", "Automático"), ("light", "Claro"), ("dark", "Oscuro")];
+pub const COLORS: [&str; 12] = ["#00b8d4", "#387aff", "#5b4cff", "#7c4dff", "#e1306c", "#ff5a36", "#c26a3d", "#ff9800", "#f5b800", "#34c759", "#14b8a6", "#111111"];
+/// El secundario que se enseña cuando está en «Automático».
+pub const ACCENT2_FALLBACK: &str = "#1b66b8";
+
+/// Lo que edita Identidad (`IdentityEditor`): el portal y su `brand` con `BRAND_DEFAULTS`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Identity {
+    pub name: String,
+    pub accent: String,
+    pub welcome: String,
+    pub logo_url: String,
+    pub app_name: String,
+    pub accent2: String,
+    pub font: String,
+    pub radius: String,
+    pub hero: String,
+    pub theme: String,
+    pub cover: String,
+    /// Lo demás de `brand`, para no perderlo al guardar.
+    pub extra: Map<String, Value>,
+}
+
+impl Identity {
+    pub fn from_row(row: &Value) -> Self {
+        let brand = row.get("brand").and_then(Value::as_object).cloned().unwrap_or_default();
+        let b = |k: &str, def: &str| brand.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(def).to_string();
+        let mut extra = brand.clone();
+        for k in ["app_name", "accent2", "font", "radius", "hero", "theme", "cover"] {
+            extra.remove(k);
+        }
+        Self {
+            name: str_of(row, "name").into(),
+            accent: str_of(row, "accent").into(),
+            welcome: str_of(row, "welcome").into(),
+            logo_url: str_of(row, "logo_url").into(),
+            app_name: b("app_name", ""),
+            accent2: b("accent2", ""),
+            font: b("font", "inter"),
+            radius: b("radius", "suave"),
+            hero: b("hero", "degradado"),
+            theme: b("theme", "auto"),
+            cover: b("cover", ""),
+            extra,
+        }
+    }
+
+    /// Lo que se guarda en `portal_clients` (`save`): sin las claves vacías de `brand`.
+    pub fn patch(&self) -> Value {
+        let mut brand = self.extra.clone();
+        for (k, v) in [
+            ("app_name", self.app_name.trim()),
+            ("accent2", &self.accent2),
+            ("font", &self.font),
+            ("radius", &self.radius),
+            ("hero", &self.hero),
+            ("theme", &self.theme),
+            ("cover", &self.cover),
+        ] {
+            if v.is_empty() {
+                brand.remove(k);
+            } else {
+                brand.insert(k.into(), json!(v));
+            }
+        }
+        brand.retain(|_, v| !v.is_null() && v.as_str() != Some(""));
+        let opt = |v: &str| if v.trim().is_empty() { Value::Null } else { json!(v.trim()) };
+        json!({
+            "name": self.name.trim(),
+            "accent": self.accent,
+            "welcome": opt(&self.welcome),
+            "logo_url": opt(&self.logo_url),
+            "brand": brand,
+        })
+    }
+
+    /// El radio de las tarjetas con sus esquinas.
+    pub fn card_radius(&self) -> f32 {
+        RADII.iter().find(|r| r.0 == self.radius).map_or(24.0, |r| r.2)
+    }
+
+    pub fn font_family(&self) -> &'static str {
+        FONTS.iter().find(|f| f.0 == self.font).map_or("Inter", |f| f.1)
+    }
+}
+
 /* ── Accesos ──────────────────────────────────────────────────────────── */
 
 /// Una cuenta de la función `portal` (`fn('users')`).
@@ -1245,5 +1348,25 @@ mod tests {
         assert_eq!(users[2].label(), "ana@otra.com");
         assert_eq!(users[2].seen_text(0), "aún no ha entrado");
         assert!(member_exceptions(&members[0]) >= 1);
+    }
+
+    #[test]
+    fn identidad_guarda_sin_vacios_y_conserva_lo_demas() {
+        let row = json!({"id": "c1", "name": "Café Sol", "accent": "#ff5a36", "welcome": "", "logo_url": null,
+            "brand": {"font": "poppins", "cover": "", "extra_key": 3}});
+        let mut id = Identity::from_row(&row);
+        assert_eq!(id.font, "poppins");
+        assert_eq!(id.radius, "suave");
+        assert_eq!(id.font_family(), "Poppins");
+        assert!((id.card_radius() - 24.0).abs() < f32::EPSILON);
+        id.app_name = "  Sol  ".into();
+        let p = id.patch();
+        assert_eq!(p["welcome"], Value::Null);
+        assert_eq!(p["logo_url"], Value::Null);
+        assert_eq!(p["brand"]["app_name"], "Sol");
+        assert_eq!(p["brand"]["extra_key"], 3);
+        assert_eq!(p["brand"]["hero"], "degradado");
+        assert!(p["brand"].get("cover").is_none());
+        assert!(p["brand"].get("accent2").is_none());
     }
 }
