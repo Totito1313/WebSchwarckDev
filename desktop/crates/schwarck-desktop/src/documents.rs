@@ -818,7 +818,7 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
 
             let did_menu = d.id.clone();
             let mut menu_cell = div().relative().w(px(48.0)).flex_none().flex().justify_end().child(
-                icon_button(ElementId::Name(format!("dc-m-{}", d.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+                icon_button(ElementId::Name(format!("dc-m-{}", d.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.active_combobox = None;

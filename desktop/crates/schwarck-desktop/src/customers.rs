@@ -500,7 +500,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
 
             let cid_menu = c.id.clone();
             let mut menu_cell = div().relative().w(px(48.0)).flex_none().flex().justify_end().child(
-                icon_button(ElementId::Name(format!("cu-m-{}", c.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+                icon_button(ElementId::Name(format!("cu-m-{}", c.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.active_combobox = None;
@@ -698,7 +698,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
                     hero_button_md("cu-pg-edit", Some(IconName::Pencil), "Editar", BtnVariant::Secondary, p)
                         .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_customer(&cid_edit, w, cx))),
                 )
-                .child(icon_button("cu-pg-del", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Md, p).on_click(cx.listener(
+                .child(icon_button("cu-pg-del", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Md, p).tip("Eliminar cliente", p).on_click(cx.listener(
                     move |this, _ev, _w, cx| {
                         this.request_delete(
                             ConfirmDelete {

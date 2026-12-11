@@ -21,7 +21,7 @@ use gpui::prelude::FluentBuilder;
 use gpui_component::input::{Input, Textarea};
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
-use schwarck_ui::{Pressable, ScrollAxis, scroll_shadow, 
+use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
@@ -888,7 +888,7 @@ fn render_floating_edit_pill(
                 BtnVariant::Ghost,
                 BtnSize::Xs,
                 p,
-            )
+            ).tip("Mover antes", p)
             .opacity(if idx == 0 { 0.35 } else { 1.0 })
             .on_click(cx.listener(move |this, _ev, _w, cx| {
                 if idx > 0 {
@@ -903,7 +903,7 @@ fn render_floating_edit_pill(
                 BtnVariant::Ghost,
                 BtnSize::Xs,
                 p,
-            )
+            ).tip("Mover después", p)
             .opacity(if idx + 1 >= total { 0.35 } else { 1.0 })
             .on_click(cx.listener(move |this, _ev, _w, cx| {
                 if idx + 1 < total {
@@ -942,7 +942,7 @@ fn render_floating_edit_pill(
             BtnVariant::DangerSoft,
             BtnSize::Xs,
             p,
-        )
+        ).tip("Quitar de Inicio", p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.remove_home_widget(&wid_rm, cx))),
     )
     .into_any_element()
@@ -967,7 +967,7 @@ fn widget_header_with_ctx(
         BtnVariant::Ghost,
         BtnSize::Xs,
         p,
-    )
+    ).tip("Más acciones", p)
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_click(cx.listener(move |this, _ev, _w, cx| {
         this.toggle_home_context_menu(HomeContextMenu::Widget(wid.clone()), cx);
@@ -1827,7 +1827,7 @@ fn render_home_widget_slot(
                                                     BtnVariant::Ghost,
                                                     BtnSize::Xs,
                                                     p,
-                                                )
+                                                ).tip("Más acciones", p)
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                                     if !this.home_editing {
@@ -2339,7 +2339,7 @@ fn render_home_widget_slot(
                         p,
                     ))
                     .child(
-                        icon_button("hw-tm-disc", IconName::Xmark, BtnVariant::DangerSoft, BtnSize::Sm, p)
+                        icon_button("hw-tm-disc", IconName::Xmark, BtnVariant::DangerSoft, BtnSize::Sm, p).tip("Descartar", p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 if !this.home_editing {
                                     this.discard_timer(cx);
@@ -2427,7 +2427,7 @@ fn render_home_widget_slot(
                                     BtnVariant::Ghost,
                                     BtnSize::Xs,
                                     p,
-                                )
+                                ).tip("Reanudar", p)
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     if !this.home_editing {
                                         this.start_timer_for(match_tid.clone(), pid_opt.clone(), cx);
@@ -3308,7 +3308,7 @@ fn render_home_widget_slot(
                                                     BtnVariant::Ghost,
                                                     BtnSize::Xs,
                                                     p,
-                                                )
+                                                ).tip("Más acciones", p)
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                                     if !this.home_editing {
@@ -4718,7 +4718,7 @@ pub fn render_leads(
                         .flex()
                         .justify_end()
                         .child(
-                            icon_button(ElementId::Name(format!("ld-m-{}", l.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+                            icon_button(ElementId::Name(format!("ld-m-{}", l.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     this.active_combobox = None;

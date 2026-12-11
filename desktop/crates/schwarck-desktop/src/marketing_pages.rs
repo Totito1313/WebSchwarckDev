@@ -237,7 +237,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
                         div()
                             .id(ElementId::Name(format!("mk-hset-{i}").into()))
                             .cursor_pointer()
-                            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            .tip(tip, p)
                             .on_click(cx.listener(move |this, _ev, window, cx| this.mk_add_hashtags(&tags, window, cx)))
                             .child(hero_chip_sized(name, Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(IconName::Plus), false, p)),
                     );
@@ -270,10 +270,10 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         // Con Mayús va de 10 en 10, para pasar el alcance de una publicación sin cien clics.
         let step = |ev: &ClickEvent| if ev.modifiers().shift { 10.0 } else { 1.0 };
         let dec = stepper_btn(ElementId::Name(format!("mk-m-dec-{k}").into()), IconName::Minus, p)
-            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Restar (Mayús: de 10 en 10)").build(w, cx))
+            .tip("Restar (Mayús: de 10 en 10)", p)
             .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, -step(ev), cx)));
         let inc = stepper_btn(ElementId::Name(format!("mk-m-inc-{k}").into()), IconName::Plus, p)
-            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Sumar (Mayús: de 10 en 10)").build(w, cx))
+            .tip("Sumar (Mayús: de 10 en 10)", p)
             .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, step(ev), cx)));
         steppers = steppers.child(number_stepper(label, js_number(v), dec.into_any_element(), inc.into_any_element(), p));
     }
@@ -604,7 +604,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         p,
     );
     let new_post = hero_button_md("mk-cmp-post", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_campaign_post(&cid_post, cx)));
-    let back = icon_button("mk-cmp-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("campanas", cx)));
+    let back = icon_button("mk-cmp-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("campanas", cx)));
     let head = div()
         .w_full()
         .flex()
@@ -771,7 +771,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .flex_wrap()
         .items_start()
         .gap(px(12.0))
-        .child(icon_button("mk-brd-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))))
+        .child(icon_button("mk-brd-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))))
         .child(brand_mark(Some(b), 56.0, 16.0))
         .child(
             div()
@@ -934,8 +934,8 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .items_center()
                             .gap(px(4.0))
                             .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(p.fg).child(a.title.clone()))
-                            .child(icon_button(ElementId::Name(format!("mk-ast-c-{}", a.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&copy, "Dirección", cx))))
-                            .child(icon_button(ElementId::Name(format!("mk-ast-x-{}", a.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("asset", &bid, &aid, &title, cx)))),
+                            .child(icon_button(ElementId::Name(format!("mk-ast-c-{}", a.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&copy, "Dirección", cx))))
+                            .child(icon_button(ElementId::Name(format!("mk-ast-x-{}", a.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("asset", &bid, &aid, &title, cx)))),
                     ),
             );
         }
@@ -964,12 +964,12 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .items_center()
                             .gap(px(4.0))
                             .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(p.fg).child(s.title.clone()))
-                            .child(icon_button(ElementId::Name(format!("mk-svg-c-{}", s.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&code, "Código SVG", cx))))
+                            .child(icon_button(ElementId::Name(format!("mk-svg-c-{}", s.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&code, "Código SVG", cx))))
                             .child(
-                                icon_button(ElementId::Name(format!("mk-svg-d-{}", s.id).into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p)
+                                icon_button(ElementId::Name(format!("mk-svg-d-{}", s.id).into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p).tip("Descargar", p)
                                     .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_download_svg(&dl_title, &dl_code, cx))),
                             )
-                            .child(icon_button(ElementId::Name(format!("mk-svg-x-{}", s.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("svg", &bid, &sid, &title, cx)))),
+                            .child(icon_button(ElementId::Name(format!("mk-svg-x-{}", s.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("svg", &bid, &sid, &title, cx)))),
                     ),
             );
         }
@@ -1017,7 +1017,7 @@ fn color_field(app: &SchwarckApp, key: &'static str, label: &str, value: &str, p
                 .p(px(6.0))
                 .child(div().size(px(36.0)).flex_none().rounded(px(12.0)).border_1().border_color(p.border).bg(hexc(&shown)))
                 .child(div().flex_1().min_w(px(0.0)).child(Input::new(st).appearance(false).font_family("Consolas").text_sm().w_full()))
-                .child(icon_button(ElementId::Name(format!("mk-col-c-{key}").into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| {
+                .child(icon_button(ElementId::Name(format!("mk-col-c-{key}").into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| {
                     let _ = &what;
                     this.mk_copy(&copy, "Color", cx)
                 }))),

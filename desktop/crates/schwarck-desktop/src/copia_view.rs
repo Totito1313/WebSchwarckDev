@@ -412,7 +412,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .child(button(ElementId::Name(format!("bk-dl-{}", b.id).into()), "Descargar", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::ArrowDownToLine), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_download_one(&b1, cx))))
                     .child(button(ElementId::Name(format!("bk-rs-{}", b.id).into()), "Restaurar", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_ask(Ask::Backup(b2.clone()), cx))));
                 if b.kind != "auto" {
-                    btns = btns.child(icon_button(ElementId::Name(format!("bk-rm-{}", b.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_delete_one(&b3, cx))));
+                    btns = btns.child(icon_button(ElementId::Name(format!("bk-rm-{}", b.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_delete_one(&b3, cx))));
                 }
                 ul = ul.child(
                     div()

@@ -482,7 +482,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
     };
     let (xo, xe, xb) = (x.clone(), x.clone(), x.clone());
     let mut more = div().relative().child(
-        icon_button(ElementId::Name(format!("lib-more-{tag}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener({
+        icon_button(ElementId::Name(format!("lib-more-{tag}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p).on_click(cx.listener({
             let key = key.clone();
             move |this, _ev, _w, cx| this.lib_toggle_menu(key.clone(), cx)
         })),
@@ -625,9 +625,9 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 let buttons = div()
                     .flex()
                     .flex_none()
-                    .child(icon_button(ElementId::Name(format!("lib-it-up-{i}").into()), IconName::ArrowUp, BtnVariant::Ghost, BtnSize::Sm, p).when(i == 0, |b| b.opacity(0.4)).when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_move(i, -1, cx)))))
-                    .child(icon_button(ElementId::Name(format!("lib-it-dn-{i}").into()), IconName::ArrowDown, BtnVariant::Ghost, BtnSize::Sm, p).when(i + 1 == n, |b| b.opacity(0.4)).when(i + 1 < n, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_move(i, 1, cx)))))
-                    .child(icon_button(ElementId::Name(format!("lib-it-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_remove(i, cx))));
+                    .child(icon_button(ElementId::Name(format!("lib-it-up-{i}").into()), IconName::ArrowUp, BtnVariant::Ghost, BtnSize::Sm, p).tip("Subir", p).when(i == 0, |b| b.opacity(0.4)).when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_move(i, -1, cx)))))
+                    .child(icon_button(ElementId::Name(format!("lib-it-dn-{i}").into()), IconName::ArrowDown, BtnVariant::Ghost, BtnSize::Sm, p).tip("Bajar", p).when(i + 1 == n, |b| b.opacity(0.4)).when(i + 1 < n, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_move(i, 1, cx)))))
+                    .child(icon_button(ElementId::Name(format!("lib-it-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.lib_item_remove(i, cx))));
                 let mut card = div()
                     .flex()
                     .flex_col()

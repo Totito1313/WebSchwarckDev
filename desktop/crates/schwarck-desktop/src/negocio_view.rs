@@ -1115,7 +1115,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
         };
         let idm = id.clone();
         let mut more = div().relative().child(
-            icon_button(ElementId::Name(format!("neg-col-more-{id}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("neg-col-more-{id}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_toggle_menu(format!("color:{idm}"), cx))),
         );
         if menu_open {
@@ -1246,10 +1246,10 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         if has {
             if let Some(f) = &extra {
                 let fc = f.clone();
-                corner = corner.child(icon_button(ElementId::Name(format!("neg-logo-dl-{slot}").into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&fc, cx))));
+                corner = corner.child(icon_button(ElementId::Name(format!("neg-logo-dl-{slot}").into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p).tip("Descargar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&fc, cx))));
             }
             corner = corner.child(
-                icon_button(ElementId::Name(format!("neg-logo-rm-{slot}").into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
+                icon_button(ElementId::Name(format!("neg-logo-rm-{slot}").into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_clear_logo(slot, cx))),
             );
         }
@@ -1316,9 +1316,9 @@ fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                             .child(div().text_xs().text_color(p.muted).child(f.meta()))
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&f1, cx))),
                     )
-                    .child(icon_button(ElementId::Name(format!("neg-doc-open-{}", f.id).into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&f2, cx))))
+                    .child(icon_button(ElementId::Name(format!("neg-doc-open-{}", f.id).into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Abrir", p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&f2, cx))))
                     .child(
-                        icon_button(ElementId::Name(format!("neg-doc-rm-{}", f.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
+                        icon_button(ElementId::Name(format!("neg-doc-rm-{}", f.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_ask_remove_file(&fc, cx))),
                     ),
             );

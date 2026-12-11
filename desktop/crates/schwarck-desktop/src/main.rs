@@ -27,6 +27,7 @@ mod marketing_view;
 mod negocio_view;
 mod pages_view;
 mod portal_view;
+mod shortcuts_view;
 mod spaces_view;
 mod projects;
 mod richtext;
@@ -60,7 +61,7 @@ use schwarck_core::notifications::{
 use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_ui::{Pressable, ScrollAxis, scroll_shadow, 
+use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
     AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
@@ -520,6 +521,8 @@ pub struct SchwarckApp {
     pub snapshot_all: DashboardSnapshot,
     /// Los espacios por frente (GTC, PBR, FFH, TSM, Estudio) y el que se está viendo.
     pub spaces: Vec<Space>,
+    /// La hoja de atajos (Ctrl+/ o F1) está abierta.
+    pub shortcuts_open: bool,
     pub space_filter: SpaceFilter,
     /// `state.settings`: los ajustes efectivos del negocio (tarifa general, moneda…).
     pub biz: schwarck_core::editor::Settings,
@@ -1019,6 +1022,7 @@ impl SchwarckApp {
             snapshot,
             snapshot_all,
             spaces,
+            shortcuts_open: false,
             space_filter,
             biz,
             stats,
@@ -4297,7 +4301,7 @@ impl SchwarckApp {
         if spec.delete.is_some() {
             footer = footer
                 .child(
-                    icon_button("m-delete", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
+                    icon_button("m-delete", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p).tip("Eliminar", p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             if matches!(kind, ModalKind::EditExpense) {
                                 this.expense_ask_delete(cx);
@@ -4918,6 +4922,14 @@ impl SchwarckApp {
         self.reload("Sesión Supabase cerrada", Tone::Default, cx);
     }
 
+    pub fn set_shortcuts_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.shortcuts_open = open;
+        if open {
+            self.active_popover = None;
+        }
+        cx.notify();
+    }
+
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing { return; }
         self.syncing = true;
@@ -5007,13 +5019,19 @@ impl SchwarckApp {
                 cx.notify();
                 return;
             }
+            if key == "f1" || (ctrl && key == "/") {
+                self.set_shortcuts_open(!self.shortcuts_open, cx);
+                return;
+            }
             if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
                 self.trigger_sync(cx);
                 return;
             }
         }
         if key == "escape" {
-            if self.doc_edit.ask.is_some() {
+            if self.shortcuts_open {
+                self.set_shortcuts_open(false, cx);
+            } else if self.doc_edit.ask.is_some() {
                 self.doc_edit.ask = None;
                 cx.notify();
             } else if self.confirm_void.is_some() {
@@ -5232,7 +5250,7 @@ impl SchwarckApp {
                                 )
                                 .child(
                                     icon_button(ElementId::Name(format!("ntf-x-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p)
-                                        .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Descartar").build(w, cx))
+                                        .tip("Descartar", p)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             cx.stop_propagation();
@@ -5320,6 +5338,10 @@ impl SchwarckApp {
                     .child(
                         dropdown_item("acc-open-settings", Some(IconName::Gear), "Mi negocio y ajustes", None, None, false, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                    )
+                    .child(
+                        dropdown_item("acc-shortcuts", Some(IconName::Thunderbolt), "Atajos de teclado", Some("Ctrl+/ o F1".into()), None, false, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.set_shortcuts_open(true, cx))),
                     )
                     .child(
                         dropdown_item("acc-open-catalog", Some(IconName::Palette), "Catálogo de componentes", Some("HeroUI v3 · Desarrollador".into()), None, false, p)
@@ -5980,12 +6002,12 @@ impl Render for SchwarckApp {
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Spaces, cx))),
                                     )
                                     .child(
-                                        icon_pill("isl-search", IconName::Magnifier, None, false, p)
+                                        icon_pill("isl-search", IconName::Magnifier, None, false, p).tip_kbd("Buscar y acciones", "Ctrl+K", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
                                     )
                                     .child(badge_anchor(
-                                        icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
+                                        icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p).tip("Avisos", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
                                             .into_any_element(),
@@ -5997,13 +6019,13 @@ impl Render for SchwarckApp {
                                     .child(sync_btn)
                                     .child(create_split)
                                     .child(
-                                        icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
+                                        icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p).tip("Cuenta, tema y ajustes", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
                                     )
                                     // Cerrar la app (la ventana ya no lleva la barra de Windows).
                                     .child(
-                                        icon_pill("isl-close", IconName::Xmark, None, false, p)
+                                        icon_pill("isl-close", IconName::Xmark, None, false, p).tip("Cerrar Schwarck", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.quit_app(cx))),
                                     ),
@@ -6325,6 +6347,9 @@ impl Render for SchwarckApp {
 
         if let Some(modal) = self.active_modal {
             root = root.child(deferred(self.render_modal(modal, p, vh, cx)).with_priority(45));
+        }
+        if self.shortcuts_open {
+            root = root.child(deferred(shortcuts_view::render(self, p, vh, cx)).with_priority(46));
         }
 
         // Fase P3: AlertDialog destructivo (prioridad 50 sobre modales y drawers)

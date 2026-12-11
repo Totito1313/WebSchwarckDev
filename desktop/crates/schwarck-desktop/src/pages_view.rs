@@ -1152,7 +1152,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
             let emoji = b_str(b, "emoji");
             let bid = id.clone();
             let mut pick = div().relative().flex_none().child(
-                icon_button(ElementId::Name(format!("pg-co-{id}").into()), emoji_icon(if emoji.is_empty() { pages::EMOJI_CALLOUT } else { emoji }), BtnVariant::Ghost, BtnSize::Sm, p)
+                icon_button(ElementId::Name(format!("pg-co-{id}").into()), emoji_icon(if emoji.is_empty() { pages::EMOJI_CALLOUT } else { emoji }), BtnVariant::Ghost, BtnSize::Sm, p).tip("Cambiar el emoji", p)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_page_menu(PageMenu::Icon(Some(bid.clone())), cx))),
             );
@@ -1349,7 +1349,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             )
                         })
                         .child(
-                            icon_button(ElementId::Name(format!("pg-bm-open-{id}").into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p)
+                            icon_button(ElementId::Name(format!("pg-bm-open-{id}").into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Abrir", p)
                                 .on_click(move |_ev, _w, cx| cx.open_url(&open)),
                         )
                         .into_any_element()
@@ -2139,7 +2139,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         .hover(move |s| s.bg(star_hover))
         .child(if fav { icon(IconName::StarFill, 16.0, p.tone_solid(Tone::Warning)) } else { icon(IconName::Star, 16.0, p.fg) })
         .on_click(cx.listener(|this, _ev, _w, cx| this.page_edit_now(cx, |pg| pg.favorite = !pg.favorite)));
-    let more_btn = icon_button("pg-more", IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+    let more_btn = icon_button("pg-more", IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_page_menu(PageMenu::More, cx)));
     let mut more = div().relative().flex_none().child(more_btn);
@@ -2171,7 +2171,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         .flex()
         .items_center()
         .gap(px(8.0))
-        .child(icon_button("pg-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_page(cx))))
+        .child(icon_button("pg-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_page(cx))))
         .child(nav)
         .when(app.view_w >= 640.0, |d| d.child(div().flex_none().text_xs().text_color(p.muted).child(edited_text_es(&page.updated_at))))
         .child(star)

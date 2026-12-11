@@ -1304,7 +1304,7 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
         let menu_open = app.tasks_menu.as_ref().is_some_and(|m| m.id == t.id && !m.board && m.at == MenuAt::Dots);
         let tid_dots = t.id.clone();
         let mut menu_cell = div().relative().w(px(48.0)).flex_none().flex().justify_end().child(
-            icon_button(ElementId::Name(format!("tk-m-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("tk-m-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_menu(&tid_dots, MenuAt::Dots, false, cx))),
         );

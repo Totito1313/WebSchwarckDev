@@ -335,7 +335,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
     let menu_open = app.formas.menu.as_deref() == Some(t.id.as_str());
     let tid = t.id.clone();
     let mut more = div().relative().child(
-        icon_button(ElementId::Name(format!("pay-more-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+        icon_button(ElementId::Name(format!("pay-more-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
             .on_click(cx.listener(move |this, _ev, _w, cx| this.pay_toggle_menu(&tid, cx))),
     );
     if menu_open {
@@ -478,7 +478,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .gap(px(8.0))
                 .child(div().w(px(160.0)).flex_none().child(input_box(app, l, false, p)))
                 .child(div().flex_1().min_w(px(0.0)).child(input_box(app, v, false, p)))
-                .child(icon_button(ElementId::Name(format!("pay-f-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.pay_field_remove(i, cx)))),
+                .child(icon_button(ElementId::Name(format!("pay-f-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.pay_field_remove(i, cx)))),
         );
     }
     data = data.child(div().child(hero_button_icon("pay-f-add", IconName::Plus, "Añadir dato", BtnVariant::Tertiary, p).on_click(cx.listener(|this, _ev, w, cx| this.pay_field_add(w, cx)))));

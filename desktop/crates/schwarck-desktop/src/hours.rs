@@ -813,7 +813,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             .children(minutes.map(|m| div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(duration_text(m))));
         if many {
             head = head.child(
-                icon_button(ElementId::Name(format!("hf-rm-{key}").into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
+                icon_button(ElementId::Name(format!("hf-rm-{key}").into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.hours_form_remove_line(key, cx))),
             );
         }

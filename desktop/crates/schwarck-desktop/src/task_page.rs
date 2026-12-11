@@ -453,7 +453,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 )
                 .child(
                     div().flex_none().opacity(0.0).group_hover(group, |s| s.opacity(1.0)).child(
-                        icon_button(ElementId::Name(format!("tkchk-x-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p)
+                        icon_button(ElementId::Name(format!("tkchk-x-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.task_remove_check(i, cx))),
                     ),
                 ),

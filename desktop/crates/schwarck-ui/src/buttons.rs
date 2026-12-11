@@ -7,6 +7,7 @@
 //!   `split_button` (botón multifunción + flecha desplegable con `ButtonGroup.Separator`).
 
 use crate::feedback::{Pressable, ripple_color, ripple_on};
+use crate::tooltip::Tip;
 use crate::icons::{IconName, icon, spinner_icon};
 use crate::tokens::{Palette, Tone};
 use gpui::{
@@ -283,6 +284,7 @@ pub fn close_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .justify_center()
         .child(icon(IconName::Xmark, 16.0, p.muted))
         .ripple(ripple_color(p), 12.0)
+        .tip("Cerrar", p)
 }
 
 /// Botón `ToggleButton` HeroUI: encendido en `--accent` o apagado en `--default`.

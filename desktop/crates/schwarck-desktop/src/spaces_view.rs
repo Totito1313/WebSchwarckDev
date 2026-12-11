@@ -88,21 +88,21 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
             )),
         );
         actions = actions.child(
-            icon_button(ElementId::Name(format!("sp-sub-{id}").into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("sp-sub-{id}").into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p).tip("Añadir subespacio", p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.space_open_new(Some(i2.clone()), w, cx))),
         );
     }
     actions = actions
         .child(
-            icon_button(ElementId::Name(format!("sp-edit-{id}").into()), IconName::Pencil, BtnVariant::Ghost, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("sp-edit-{id}").into()), IconName::Pencil, BtnVariant::Ghost, BtnSize::Sm, p).tip("Editar espacio", p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.space_open_edit(&i3, w, cx))),
         )
         .child(
-            icon_button(ElementId::Name(format!("sp-arch-{id}").into()), IconName::Archive, BtnVariant::Ghost, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("sp-arch-{id}").into()), IconName::Archive, BtnVariant::Ghost, BtnSize::Sm, p).tip("Archivar espacio", p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.space_set_archived(&i4, !archived, cx))),
         )
         .child(
-            icon_button(ElementId::Name(format!("sp-del-{id}").into()), IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
+            icon_button(ElementId::Name(format!("sp-del-{id}").into()), IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p).tip("Eliminar espacio", p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.space_ask_remove(&i5, w, cx))),
         );
 

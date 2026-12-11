@@ -92,7 +92,7 @@ pub fn render_lost_dialog(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwar
                 )
                 .child(
                     div().mr(px(-4.0)).mt(px(-4.0)).child(
-                        icon_button("lost-x", IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p)
+                        icon_button("lost-x", IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p)
                             .on_click(cx.listener(|this, _ev, _w, cx| close_lost(this, cx))),
                     ),
                 ),

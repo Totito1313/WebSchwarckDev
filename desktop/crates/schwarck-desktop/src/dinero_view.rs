@@ -255,7 +255,7 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
                     .when(!cus_wa.is_empty(), |c| {
                         c.child(
                             icon_button(ElementId::Name(format!("cb-wa-{}", d.id).into()), IconName::Comment, BtnVariant::Ghost, BtnSize::Sm, p)
-                                .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Recordar el pago por WhatsApp").build(w, cx))
+                                .tip("Recordar el pago por WhatsApp", p)
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     cx.stop_propagation();
