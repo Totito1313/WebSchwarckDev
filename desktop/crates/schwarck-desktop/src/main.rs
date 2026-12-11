@@ -55,6 +55,7 @@ use schwarck_core::notifications::{
     DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
     pause_until_hours,
 };
+use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_ui::{
@@ -349,6 +350,7 @@ fn serialize_usage_meta(map: &BTreeMap<String, u32>) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IslandPopover {
+    Spaces,
     Alerts,
     Create,
     Account,
@@ -498,7 +500,13 @@ pub struct OnboardingResult {
 pub struct SchwarckApp {
     pub db: LocalDb,
     pub db_path: String,
+    /// Lo que se ve: el snapshot de `snapshot_all` filtrado por el espacio elegido arriba.
     pub snapshot: DashboardSnapshot,
+    /// Todo, sin filtrar por espacio (alertas, claves de proyecto únicas…).
+    pub snapshot_all: DashboardSnapshot,
+    /// Los espacios por frente (GTC, PBR, FFH, TSM, Estudio) y el que se está viendo.
+    pub spaces: Vec<Space>,
+    pub space_filter: SpaceFilter,
     /// `state.settings`: los ajustes efectivos del negocio (tarifa general, moneda…).
     pub biz: schwarck_core::editor::Settings,
     pub stats: LocalDbStats,
@@ -794,13 +802,24 @@ impl SchwarckApp {
         let saved_notes = db.load_home_notes();
         // `ensureKeys()` al abrir: clave a cada proyecto y número a cada tarea que no los tengan.
         let _ = db.ensure_work_keys();
-        let snapshot = db.dashboard_snapshot().unwrap_or_default();
+        // Los cinco espacios de inicio (solo la primera vez) y cada tarea, hora y documento en el de su proyecto.
+        let _ = db.ensure_spaces();
+        let _ = db.align_spaces();
+        let snapshot_all = db.dashboard_snapshot().unwrap_or_default();
         let biz = db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
+        let spaces = db.list_spaces().unwrap_or_default();
+        let mut space_filter = db.load_space_filter();
+        if let SpaceFilter::One(id) = &space_filter
+            && !spaces.iter().any(|s| &s.id == id)
+        {
+            space_filter = SpaceFilter::All;
+        }
+        let snapshot = spaces::filter_snapshot(&snapshot_all, &space_filter, &biz);
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
         let dnd_status = evaluate_dnd(&dnd_prefs, chrono::Local::now());
         let dismissed = db.load_dismissed_notifications().unwrap_or_default();
-        let notifications = build_unified_notifications(&snapshot, &dismissed);
+        let notifications = build_unified_notifications(&snapshot_all, &dismissed);
         let chat_messages = db.list_chat_messages().unwrap_or_default();
         let annotations = db.list_annotations().unwrap_or_default();
         let bcv_rate = db.load_bcv_rate().unwrap_or(52.40);
@@ -977,6 +996,9 @@ impl SchwarckApp {
             db,
             db_path,
             snapshot,
+            snapshot_all,
+            spaces,
+            space_filter,
             biz,
             stats,
             notifications,
@@ -1224,6 +1246,11 @@ impl SchwarckApp {
         schwarck_core::work::Work::of(&self.snapshot, &self.biz)
     }
 
+    /// Como `work()`, pero con todos los espacios (las claves de proyecto no se repiten entre espacios).
+    pub fn work_all(&self) -> schwarck_core::work::Work<'_> {
+        schwarck_core::work::Work::of(&self.snapshot_all, &self.biz)
+    }
+
     /// `rateOf` de la entrada que se guardaría: la de su tarea, su proyecto o la general.
     pub fn timer_current_rate(&self) -> f64 {
         let w = self.work();
@@ -1334,8 +1361,15 @@ impl SchwarckApp {
     fn refresh_data(&mut self) {
         // Lo escrito en una página y aún sin guardar no se pierde al volver a leer.
         self.page_save_pending();
-        self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
+        self.snapshot_all = self.db.dashboard_snapshot().unwrap_or_default();
         self.biz = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
+        self.spaces = self.db.list_spaces().unwrap_or_default();
+        if let SpaceFilter::One(id) = &self.space_filter
+            && !self.spaces.iter().any(|s| &s.id == id)
+        {
+            self.space_filter = SpaceFilter::All;
+        }
+        self.snapshot = spaces::filter_snapshot(&self.snapshot_all, &self.space_filter, &self.biz);
         // La disposición de Inicio viaja en los ajustes: si llegó otra desde la web, se ve aquí.
         self.home_layout = self.db.load_home_layout();
         self.home_shortcuts = self.db.load_home_shortcuts();
@@ -1343,7 +1377,7 @@ impl SchwarckApp {
         self.dnd_prefs = self.db.load_dnd_prefs().unwrap_or_default();
         self.dnd_status = evaluate_dnd(&self.dnd_prefs, chrono::Local::now());
         let dismissed = self.db.load_dismissed_notifications().unwrap_or_default();
-        self.notifications = build_unified_notifications(&self.snapshot, &dismissed);
+        self.notifications = build_unified_notifications(&self.snapshot_all, &dismissed);
         self.chat_messages = self.db.list_chat_messages().unwrap_or_default();
         self.annotations = self.db.list_annotations().unwrap_or_default();
         self.bcv_rate = self.db.load_bcv_rate().unwrap_or(52.40);
@@ -3078,6 +3112,26 @@ impl SchwarckApp {
     }
 
     /* ── Acciones estándar de app ────────────────────────────────────────── */
+
+    /// Cambia el espacio que se ve (Todos, GTC, PBR, FFH, TSM o Estudio) y lo recuerda.
+    pub fn set_space_filter(&mut self, f: SpaceFilter, cx: &mut Context<Self>) {
+        self.active_popover = None;
+        if f != self.space_filter {
+            let _ = self.db.save_space_filter(&f);
+            self.space_filter = f;
+            self.selected_ids.clear();
+            self.refresh_data();
+        }
+        cx.notify();
+    }
+
+    /// El espacio que se ve, o `None` con «Todos».
+    pub fn current_space(&self) -> Option<&Space> {
+        match &self.space_filter {
+            SpaceFilter::All => None,
+            SpaceFilter::One(id) => self.spaces.iter().find(|s| &s.id == id),
+        }
+    }
 
     pub fn toggle_popover(&mut self, pop: IslandPopover, cx: &mut Context<Self>) {
         if self.active_popover == Some(pop) {
@@ -4839,6 +4893,18 @@ impl SchwarckApp {
                 self.go_area(Area::ALL[i - 1], cx);
                 return;
             }
+            // Alt+0 = todos los espacios; Alt+1..5 = GTC, PBR, FFH, TSM, Estudio (en su orden).
+            if ev.keystroke.modifiers.alt && !ctrl && let Some(n) = key.parse::<usize>().ok().filter(|n| *n <= 9) {
+                let next = if n == 0 {
+                    Some(SpaceFilter::All)
+                } else {
+                    spaces::by_shortcut(&self.spaces, n).map(|s| SpaceFilter::One(s.id.clone()))
+                };
+                if let Some(f) = next {
+                    self.set_space_filter(f, cx);
+                }
+                return;
+            }
             if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
                 self.trigger_sync(cx);
                 return;
@@ -4942,6 +5008,53 @@ impl SchwarckApp {
     fn render_island_popover(&self, pop: IslandPopover, p: Palette, cx: &mut Context<Self>) -> (f32, AnyElement) {
         let anim_id = ElementId::Name(format!("isl-pop-{}", self.popover_seq).into());
         match pop {
+            IslandPopover::Spaces => {
+                let mut col = div()
+                    .w(px(268.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(dropdown_section_header("Ver", p))
+                    .child(
+                        dropdown_item(
+                            "sp-all",
+                            Some(if self.space_filter.is_all() { IconName::CircleCheck } else { IconName::Circle }),
+                            "Todos los espacios",
+                            None,
+                            Some("Alt+0".into()),
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.set_space_filter(SpaceFilter::All, cx))),
+                    )
+                    .child(div().my(px(3.0)).child(separator_h(p)));
+                for (i, s) in spaces::ordered(&self.spaces).into_iter().enumerate() {
+                    let id = s.id.clone();
+                    let on = self.space_filter == SpaceFilter::One(id.clone());
+                    let desc: Option<SharedString> = if !s.invoicing {
+                        Some("Solo tareas y horas".into())
+                    } else if !s.group.is_empty() {
+                        Some(s.group.clone().into())
+                    } else if s.internal {
+                        Some("Trabajo interno".into())
+                    } else {
+                        None
+                    };
+                    col = col.child(
+                        dropdown_item(
+                            ElementId::Name(format!("sp-{id}").into()),
+                            Some(if on { IconName::CircleCheck } else { IconName::Circle }),
+                            format!("{} · {}", s.key, s.name),
+                            desc,
+                            (i < 9).then(|| format!("Alt+{}", i + 1).into()),
+                            false,
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.set_space_filter(SpaceFilter::One(id.clone()), cx))),
+                    );
+                }
+                (262.0, popover_surface(anim_id, 280.0, col.into_any_element(), p).into_any_element())
+            }
             IslandPopover::Alerts => {
                 let mut col = div().w(px(340.0)).p(px(8.0)).flex().flex_col().gap(px(10.0)).child(
                     div()
@@ -5468,6 +5581,7 @@ impl Render for SchwarckApp {
         let active_sec_idx = area_sections.iter().position(|s| *s == active_sec).unwrap_or(0);
         let (create_label, create_kind) = self.resolve_primary_create();
         let alerts_count = self.notifications.len();
+        let space_label = self.current_space().map(|s| s.key.clone()).unwrap_or_else(|| "Todos".into());
         let timer_active = self.timer_is_active();
         let timer_running = self.timer_is_running();
 
@@ -5718,6 +5832,12 @@ impl Render for SchwarckApp {
                                 // Controles de la derecha: igual que el slider, se quedan con el clic.
                                 .child(
                                     claim_island_clicks(div().id("island-right").flex().items_center().gap(px(8.0)))
+                                    // El espacio que se ve: Todos, GTC, PBR, FFH, TSM o Estudio (Alt+0..5).
+                                    .child(
+                                        icon_pill("isl-space", IconName::Folder, Some(space_label.into()), self.active_popover == Some(IslandPopover::Spaces), p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Spaces, cx))),
+                                    )
                                     .child(
                                         icon_pill("isl-search", IconName::Magnifier, None, false, p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

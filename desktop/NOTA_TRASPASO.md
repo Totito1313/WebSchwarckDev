@@ -74,3 +74,12 @@ Queda por hacer en esta revisión, cuando el hilo de Espacios termine con `main.
 ## Siguiente
 
 El Portal de clientes, toda la zona Negocio (Mi negocio, Formas de cobro, Biblioteca y Copia de seguridad) e Inicio (disposición, galería y textos) están completos salvo lo de arriba. Todas las pantallas tienen ya su parte en `PLAN_IMPLANTACION.md` §6. Todas las pantallas de `src/ui/negocio/screens/` tienen ya su versión en el escritorio. Lo que queda es compilar y probar en Windows: abrir cada pantalla, revisar lo de la lista de arriba y corregir lo que falle.
+
+## Espacios por frente (11 de diciembre)
+
+Alan eligió organizar el trabajo en «espacios», uno por frente: GTC (solo tareas y horas, sin facturar desde la app), PBR, FFH y TSM (los tres de Patricio Fernández, un cliente con tres datos fiscales) y Estudio (trabajo interno, un proyecto por producto).
+
+- Núcleo: `schwarck-core/src/spaces.rs`. Cada proyecto, tarea, hora, documento, gasto, lead, campaña, publicación y página lleva `spaceId` en su JSON. Las tareas, horas y documentos toman el espacio de su proyecto; al mover un proyecto se mueven con él.
+- Escritorio: en la isla, a la izquierda de la lupa, un botón con el espacio que se ve (Todos, GTC, PBR, FFH, TSM o SCH). Atajos Alt+0 (todos) y Alt+1 a Alt+5 (Ctrl+1..6 sigue siendo de las zonas). Lo nuevo nace en el espacio que se ve. Cada proyecto tiene junto al estado un menú para cambiarlo de espacio. En los espacios sin facturación no sale «Facturar horas».
+- Supabase: la migración `supabase/migrations/20261211120000_crm_spaces.sql` está en el repo pero sin aplicar. Hasta que se aplique, los espacios solo existen en cada equipo y sus cambios esperan en la cola (no bloquean el resto de la sincronización).
+- Probar en Windows: que el botón del espacio abre su menú bajo la isla y en su sitio, que Alt+número no hace nada raro en Windows y que al cambiar de espacio todas las pantallas se filtran.

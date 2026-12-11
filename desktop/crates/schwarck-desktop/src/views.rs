@@ -3755,7 +3755,9 @@ fn render_home_widget_slot(
                                                     format!("${:.0}/h", pr.rate)
                                                 }),
                                         )
-                                        .children((unbilled_usd > 0.5).then(|| {
+                                        .children((unbilled_usd > 0.5
+                                            // Sin «Facturar» en un espacio sin facturación (GTC).
+                                            && schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr))).then(|| {
                                             hero_button_icon(
                                                 ElementId::Name(format!("hw-prj-bl-{}", pr.id).into()),
                                                 IconName::Receipt,

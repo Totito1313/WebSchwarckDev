@@ -303,7 +303,7 @@ impl WizardInputs {
             InputEvent::Change => {
                 if this.project_wizard.as_ref().is_some_and(|w| !w.code_touched) {
                     let name = st.read(cx).value().to_string();
-                    let code = if name.trim().is_empty() { String::new() } else { code_from(&name, &this.work().taken_codes("")) };
+                    let code = if name.trim().is_empty() { String::new() } else { code_from(&name, &this.work_all().taken_codes("")) };
                     this.wiz.code.update(cx, |s, cx| s.set_value(code, window, cx));
                 }
                 cx.notify();
@@ -654,6 +654,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
+        .child(space_dropdown(app, pr, p, cx))
         .child(status_dropdown(app, pr, p, cx))
         .child(actions_group(app, pr, s.unbilled_value, &s.cur, p, cx));
     let header = page_header(eyebrow, pr.name.clone(), when.join(", "), Some(actions.into_any_element()), p);
@@ -757,6 +758,47 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
     .into_any_element()
 }
 
+/// El espacio del proyecto (GTC, PBR, FFH, TSM o Estudio). Al cambiarlo se mueven con él sus
+/// tareas, horas y documentos.
+fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    use schwarck_core::spaces::{self, Spaced};
+    let (bg, hover, fg, _) = resolve_button_colors(BtnVariant::Secondary, p);
+    let cur = pr.space_id();
+    let label: SharedString = app.spaces.iter().find(|s| s.id == cur).map(|s| s.key.clone()).unwrap_or_else(|| "Sin espacio".into()).into();
+    let trigger = div()
+        .id("pr-space")
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded_full()
+        .bg(bg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .text_sm()
+        .text_color(fg)
+        .child(icon(IconName::Folder, 15.0, fg))
+        .child(label)
+        .child(icon(IconName::ChevronDown, 16.0, fg))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_project_menu("space", cx)));
+    let mut wrap = div().relative().child(trigger);
+    if app.project_menu == Some("space") {
+        let items: Vec<AnyElement> = spaces::ordered(&app.spaces)
+            .into_iter()
+            .map(|sp| {
+                let (pid, sid) = (pr.id.clone(), sp.id.clone());
+                dropdown_check_item(ElementId::Name(format!("pr-sp-{}", sp.id).into()), format!("{} · {}", sp.key, sp.name), None, cur == sp.id, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.move_project_to_space(&pid, &sid, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        wrap = wrap.child(div().absolute().top(px(42.0)).right(px(0.0)).child(context_menu_popover(app.context_menu_seq, None, items, 240.0, p)));
+    }
+    wrap
+}
+
 /// El `Dropdown` del estado: `Button variant="secondary"` con el `StatusChip` y la flecha; el menú
 /// (`placement="bottom end"`, `selectionMode="single"`) marca el actual.
 fn status_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -805,17 +847,23 @@ fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: P
     if app.project_menu == Some("more") {
         let (pid_e, pid_h, pid_b) = (pr.id.clone(), pr.id.clone(), pr.id.clone());
         let bill_desc: SharedString = if unbilled != 0.0 { format!("{} pendientes", money(unbilled, cur)).into() } else { "Nada pendiente".into() };
-        let items: Vec<AnyElement> = vec![
+        let invoicing = schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr));
+        let mut items: Vec<AnyElement> = vec![
             dropdown_item("pr-edit", Some(IconName::Pencil), "Editar proyecto", None, None, false, p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_project(&pid_e, w, cx)))
                 .into_any_element(),
             dropdown_item("pr-hours", Some(IconName::Clock), "Registrar horas", None, None, false, p)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_hours_for_project(&pid_h, w, cx)))
                 .into_any_element(),
-            dropdown_item("pr-bill", Some(IconName::Receipt), "Facturar horas", Some(bill_desc), None, false, p)
-                .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_b, w, cx)))
-                .into_any_element(),
         ];
+        // En un espacio sin facturación (GTC: solo tareas y horas) no se ofrece facturar.
+        if invoicing {
+            items.push(
+                dropdown_item("pr-bill", Some(IconName::Receipt), "Facturar horas", Some(bill_desc), None, false, p)
+                    .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_b, w, cx)))
+                    .into_any_element(),
+            );
+        }
         wrap = wrap.child(div().absolute().top(px(42.0)).right(px(0.0)).child(context_menu_popover(app.context_menu_seq, None, items, 220.0, p)));
     }
     wrap
@@ -1422,6 +1470,25 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// Mueve el proyecto (y sus tareas, horas y documentos) a otro espacio.
+    pub fn move_project_to_space(&mut self, id: &str, space_id: &str, cx: &mut Context<Self>) {
+        self.project_menu = None;
+        let name = self.spaces.iter().find(|s| s.id == space_id).map(|s| s.key.clone()).unwrap_or_default();
+        match self.db.set_project_space(id, space_id) {
+            Ok(_) => {
+                // Si el espacio que se ve ya no lo incluye, se pasa a ver el nuevo para no perderlo de vista.
+                if !self.space_filter.allows(space_id) {
+                    self.space_filter = schwarck_core::spaces::SpaceFilter::One(space_id.to_string());
+                    let _ = self.db.save_space_filter(&self.space_filter);
+                }
+                self.refresh_data();
+                self.push_toast(format!("Proyecto movido a {name}, con sus tareas y horas"), Tone::Success, cx);
+            }
+            Err(_) => self.push_toast("No se pudo mover el proyecto", Tone::Danger, cx),
+        }
+        cx.notify();
+    }
+
     fn update_project(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Project)) {
         if let Some(mut pr) = self.snapshot.projects.iter().find(|x| x.id == id).cloned() {
             f(&mut pr);
@@ -1476,7 +1543,7 @@ impl SchwarckApp {
         let Some(pr) = self.snapshot.projects.iter().find(|x| x.id == id).cloned() else {
             return;
         };
-        let code = if pr.code.is_empty() { code_from(&pr.name, &self.work().taken_codes(&pr.id)) } else { pr.code.clone() };
+        let code = if pr.code.is_empty() { code_from(&pr.name, &self.work_all().taken_codes(&pr.id)) } else { pr.code.clone() };
         let mut v: BTreeMap<&'static str, String> = BTreeMap::new();
         v.insert("name", pr.name.clone());
         v.insert("code", code);
@@ -1509,7 +1576,7 @@ impl SchwarckApp {
             return;
         };
         let name = text("name");
-        let taken = self.work().taken_codes(&pr.id);
+        let taken = self.work_all().taken_codes(&pr.id);
         let typed = clean_code(&text("code"));
         let next = if typed.is_empty() { code_from(&name, &taken) } else { typed };
         let error = if !valid_code(&next) {
@@ -1628,7 +1695,7 @@ impl SchwarckApp {
             return self.wiz.code.read(cx).value().to_string();
         }
         let name = self.wiz.name.read(cx).value().to_string();
-        if name.trim().is_empty() { String::new() } else { code_from(&name, &self.work().taken_codes("")) }
+        if name.trim().is_empty() { String::new() } else { code_from(&name, &self.work_all().taken_codes("")) }
     }
 
     fn wizard_check_step(&self, step: usize, cx: &gpui::App) -> Option<String> {
@@ -1638,7 +1705,7 @@ impl SchwarckApp {
         let start = self.form_values.get("start").cloned().unwrap_or_default();
         let due = self.form_values.get("due").cloned().unwrap_or_default();
         let draft = WizardDraft { name: &name, code: &code, customer_id: &wz.customer_id, start: &start, due: &due };
-        wizard_check(step, &draft, &self.work().taken_codes(""))
+        wizard_check(step, &draft, &self.work_all().taken_codes(""))
     }
 
     /// `go(to)`: hacia delante cada paso tiene que estar bien; hacia atrás, siempre se puede.
