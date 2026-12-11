@@ -264,7 +264,7 @@ pub fn startup(db: &schwarck_core::db::LocalDb) {
 
 /* ── La pantalla ─────────────────────────────────────────────────────── */
 
-fn round_icon(ico: IconName, side: f32, radius: f32, bg: gpui::Hsla, fg: gpui::Hsla) -> Div {
+pub(crate) fn round_icon(ico: IconName, side: f32, radius: f32, bg: gpui::Hsla, fg: gpui::Hsla) -> Div {
     div().size(px(side)).flex_none().flex().items_center().justify_center().rounded(px(radius)).bg(bg).child(icon(ico, side / 2.0, fg))
 }
 

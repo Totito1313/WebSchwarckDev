@@ -156,6 +156,8 @@ impl SchwarckApp {
             bytes,
             owner_table: spec.owner_table.map(str::to_string),
             owner_id: spec.owner_id.clone(),
+            // El espacio elegido al subirlo, para que Negocio › Archivos lo filtre como lo demás.
+            space_id: self.current_space().map(|sp| sp.id.clone()),
             path,
             ..Default::default()
         };

@@ -7,6 +7,7 @@
 //! - Fase P2: Tablero `Inicio` personalizable (`Personalizar` + Galería de 10 widgets en SQLite) y `DocEditor` tipo hoja.
 //! - Fase P3: `Select`, `DatePicker`/`Calendar`, `Drawer` lateral derecho (fichas Clientes/Leads) y `AlertDialog` destructivo.
 
+mod archivos_view;
 mod biblioteca_view;
 mod catalog_view;
 mod customers;
@@ -140,7 +141,7 @@ impl Area {
             ],
             Area::Dinero => &[Section::Cobros, Section::Gastos],
             Area::Crecer => &[Section::Marketing, Section::Portal],
-            Area::Negocio => &[Section::MiNegocio, Section::Espacios, Section::FormasCobro, Section::Biblioteca, Section::Copia],
+            Area::Negocio => &[Section::MiNegocio, Section::Espacios, Section::FormasCobro, Section::Biblioteca, Section::Archivos, Section::Copia],
         }
     }
 }
@@ -166,6 +167,7 @@ pub enum Section {
     Espacios,
     FormasCobro,
     Biblioteca,
+    Archivos,
     Copia,
 }
 
@@ -221,6 +223,7 @@ impl Section {
             Section::Espacios => "Espacios",
             Section::FormasCobro => "Formas de cobro",
             Section::Biblioteca => "Biblioteca",
+            Section::Archivos => "Archivos",
             Section::Copia => "Copia de seguridad",
         }
     }
@@ -246,6 +249,7 @@ impl Section {
             Section::Espacios => IconName::Folder,
             Section::FormasCobro => IconName::CreditCard,
             Section::Biblioteca => IconName::BookOpen,
+            Section::Archivos => IconName::Folder,
             Section::Copia => IconName::ArrowDownToLine,
         }
     }
@@ -264,7 +268,7 @@ impl Section {
             }
             Section::Cobros | Section::Gastos => Area::Dinero,
             Section::Marketing | Section::Portal => Area::Crecer,
-            Section::MiNegocio | Section::Espacios | Section::FormasCobro | Section::Biblioteca | Section::Copia => Area::Negocio,
+            Section::MiNegocio | Section::Espacios | Section::FormasCobro | Section::Biblioteca | Section::Archivos | Section::Copia => Area::Negocio,
         }
     }
 
@@ -723,6 +727,8 @@ pub struct SchwarckApp {
     pub hours_form: Option<hours::HoursForm>,
     /// Qué registros salen en Horas: `all`, `unbilled` (por facturar) o `billed` (ya en una factura).
     pub hours_view: &'static str,
+    /// Negocio › Archivos: la vista elegida (`archivos_view::VIEWS`).
+    pub files_view: &'static str,
     /// Páginas (`Paginas.jsx`): la página abierta (`#/paginas/<id>`) y lo de la pantalla.
     pub page_open: Option<String>,
     pub pages_ui: pages_view::PagesUi,
@@ -1191,6 +1197,7 @@ impl SchwarckApp {
             rich_link_url,
             hours_form: None,
             hours_view: "all",
+            files_view: "all",
             page_open: None,
             pages_ui,
             mk,
@@ -1348,7 +1355,7 @@ impl SchwarckApp {
     pub fn resolve_primary_create(&self) -> (&'static str, ModalKind) {
         // Como `SECTION_PRIMARY` de la web, manda la sección abierta. Solo donde la sección no crea
         // nada propio (Inicio y los ajustes de Negocio) se usa lo último o lo más creado.
-        if !matches!(self.active_section, Section::Resumen | Section::Facturas | Section::MiNegocio | Section::Biblioteca | Section::Copia) {
+        if !matches!(self.active_section, Section::Resumen | Section::Facturas | Section::MiNegocio | Section::Biblioteca | Section::Archivos | Section::Copia) {
             return self.active_section.primary_create();
         }
         if let Some(ref key) = self.last_create_key
@@ -5035,7 +5042,7 @@ impl SchwarckApp {
     fn section_has_search(&self) -> bool {
         matches!(
             self.active_section,
-            Section::Leads | Section::Clientes | Section::Propuestas | Section::Cotizaciones | Section::Facturas | Section::Catalogo | Section::Tareas | Section::Gastos
+            Section::Leads | Section::Clientes | Section::Propuestas | Section::Cotizaciones | Section::Facturas | Section::Catalogo | Section::Tareas | Section::Gastos | Section::Archivos
         )
     }
 
@@ -5160,6 +5167,7 @@ impl SchwarckApp {
             Section::Espacios => spaces_view::render(self, p, cx),
             Section::FormasCobro => formas_view::render(self, p, cx),
             Section::Biblioteca => biblioteca_view::render(self, p, cx),
+            Section::Archivos => archivos_view::render(self, p, cx),
             Section::Copia => copia_view::render(self, p, cx),
         }
     }
