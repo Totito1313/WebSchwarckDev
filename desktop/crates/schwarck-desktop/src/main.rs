@@ -784,6 +784,8 @@ pub struct SchwarckApp {
     pub modal_seq: u64,
     pub toast_seq: u64,
     pub toast: Option<(u64, String, Tone)>,
+    /// El aviso de `toast` está saliendo (se pinta con la animación de salida).
+    pub toast_leaving: bool,
     // Estado interactivo del Catálogo UI (en Configuración)
     pub catalog_tab: usize,
     pub catalog_toggle: bool,
@@ -1243,6 +1245,7 @@ impl SchwarckApp {
             proposal_template: "app",
             modal_seq: 1,
             toast_seq: 0,
+            toast_leaving: false,
             toast: None,
             catalog_tab: 0,
             catalog_toggle: false,
@@ -1428,12 +1431,22 @@ impl SchwarckApp {
         self.toast_seq += 1;
         let next_seq = self.toast_seq;
         self.toast = Some((next_seq, msg.into(), tone));
+        self.toast_leaving = false;
         cx.notify();
         cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(Duration::from_secs(4)).await;
+            cx.background_executor().timer(Duration::from_millis(schwarck_ui::TOAST_MS)).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.toast.as_ref().is_some_and(|t| t.0 == next_seq) {
+                    this.toast_leaving = true;
+                    cx.notify();
+                }
+            });
+            // Deja terminar la animación de salida antes de quitarlo.
+            cx.background_executor().timer(Duration::from_millis(200)).await;
             let _ = weak.update(cx, |this, cx| {
                 if this.toast.as_ref().is_some_and(|t| t.0 == next_seq) {
                     this.toast = None;
+                    this.toast_leaving = false;
                     cx.notify();
                 }
             });
@@ -6459,6 +6472,13 @@ impl Render for SchwarckApp {
 
         if let Some(modal) = self.active_modal {
             let scope = div().absolute().inset_0().track_focus(&self.modal_scope).child(self.render_modal(modal, p, vh, cx));
+            // El velo de detrás entra con un fundido corto en vez de aparecer de golpe.
+            let scope = gpui::AnimationExt::with_animation(
+                scope,
+                ElementId::Name(format!("modal-veil-{}", self.modal_seq).into()),
+                gpui::Animation::new(Duration::from_millis(140)).with_easing(schwarck_ui::ease_out_fluid),
+                |this, delta| this.opacity(delta),
+            );
             root = root.child(deferred(scope).with_priority(45));
         }
         if self.shortcuts_open {
@@ -6544,7 +6564,13 @@ impl Render for SchwarckApp {
                             this.toast = None;
                             cx.notify();
                         }))
-                        .child(toast_banner(seq, msg.clone(), tone, p)),
+                        .map(|d| {
+                            if self.toast_leaving {
+                                d.child(schwarck_ui::toast_banner_leaving(seq, msg.clone(), tone, p).into_any_element())
+                            } else {
+                                d.child(toast_banner(seq, msg.clone(), tone, p).into_any_element())
+                            }
+                        }),
                 )
                 .with_priority(55),
             );
@@ -6808,5 +6834,76 @@ mod island_click_tests {
         assert!(on_gap.propagate, "el hueco tiene que dejar pasar el clic para mover la ventana");
         cx.update(|window, cx| window.dispatch_event(up(120.0), cx));
         assert_eq!(island.read_with(cx, |i, _| i.clicks), 1);
+    }
+}
+
+/// Las animaciones de entrada del kit (gráficas, barras, filas, avisos) se pintan varios
+/// fotogramas seguidos sin fallar, también con valores raros (cero, negativos, NaN).
+#[cfg(test)]
+mod motion_render_tests {
+    use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Render, Styled, TestAppContext, Window, div, px};
+    use schwarck_ui::*;
+
+    struct Showcase {
+        p: Palette,
+        leaving: bool,
+    }
+    impl Render for Showcase {
+        fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let p = self.p;
+            let series = vec![
+                ChartSeries { name: "Ingresos".into(), kind: SeriesKind::Bar, color: p.accent, values: vec![3.0, 0.0, 5.0, 2.0] },
+                ChartSeries { name: "Gastos".into(), kind: SeriesKind::Line, color: p.danger, values: vec![1.0, 2.0, f64::NAN, 1.0] },
+                ChartSeries { name: "Saldo".into(), kind: SeriesKind::Area, color: p.success, values: vec![-1.0, 2.0, 0.5, 4.0] },
+            ];
+            let labels = vec!["E".into(), "F".into(), "M".into(), "A".into()];
+            let parts = vec![
+                DonutPart { label: "A".into(), value: 3.0, color: None },
+                DonutPart { label: "B".into(), value: 0.0, color: None },
+            ];
+            let rows: Vec<AnyElement> = (0..20)
+                .map(|i| data_grid_row_at(i, 20, ElementId::Name(format!("r-{i}").into()), i == 3, vec![div().child(format!("fila {i}")).into_any_element()], p).into_any_element())
+                .collect();
+            let toast = if self.leaving {
+                toast_banner_leaving(1, "Guardado", Tone::Success, p).into_any_element()
+            } else {
+                toast_banner(1, "Guardado", Tone::Success, p).into_any_element()
+            };
+            div()
+                .w(px(900.0))
+                .flex()
+                .flex_col()
+                .child(composed_chart(labels, series, 200.0, false, p))
+                .child(donut_chart(&parts, "Total", "3", 160.0, p))
+                .child(donut_chart(&[DonutPart { label: "Nada".into(), value: 0.0, color: None }], "Total", "0", 120.0, p))
+                .child(progress_circle(42.0, 60.0, Tone::Accent, true, p))
+                .child(progress_circle(f32::NAN, 60.0, Tone::Accent, true, p))
+                .child(composed_chart(vec![], vec![], 120.0, false, p))
+                .child(hero_meter_sm("Meta", "40 %", 0.4, p.accent, p))
+                .child(mini_proportion_bar(f32::NAN, 6.0, p.accent, p))
+                .child(milestone_progress_bar(5, 2, 55.0, Tone::Accent, p))
+                .child(div().flex().flex_col().children(rows))
+                .child(toast)
+        }
+    }
+
+    #[gpui::test]
+    fn entrance_animations_paint_frame_after_frame(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        for theme in [AppTheme::Light, AppTheme::Dark] {
+            let (view, cx) = cx.add_window_view(|_, _| Showcase { p: theme.palette(), leaving: false });
+            for _ in 0..6 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+            view.update(cx, |v, cx| {
+                v.leaving = true;
+                cx.notify();
+            });
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        }
     }
 }

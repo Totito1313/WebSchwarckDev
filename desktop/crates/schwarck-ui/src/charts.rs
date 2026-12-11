@@ -515,7 +515,8 @@ pub fn composed_chart_full(
             let y_of = |v: f64| -> f32 { y0 + pad_t + inner_h - (((v - lo) / span) as f32) * inner_h };
             let y_zero = y_of(0.0);
             let g = grow_paint.get() as f64;
-            let y_val = |v: f64| -> f32 { y_of(v * g) };
+            // Un dato no finito (p. ej. 0/0) se pinta como cero en vez de romper el trazo.
+            let y_val = |v: f64| -> f32 { y_of(if v.is_finite() { v * g } else { 0.0 }) };
             let slot = w / n as f32;
             let cx_of = |i: usize| -> f32 { x0 + (i as f32 + 0.5) * slot };
 
