@@ -275,6 +275,29 @@ pub async fn delete_portal(c: &PortalConn, id: &str) -> Result<()> {
     c.client.rest_delete("portal_clients", &format!("id=eq.{}", rest_value(id))).await.map_err(human)
 }
 
+/* ── MCP de Negocio (F11): Claude y el calendario de las marcas ────────── */
+
+/// Si el estudio tiene dirección para Claude: `{ active, created_at, last_used_at }` o nada.
+pub async fn negocio_mcp_status(c: &PortalConn) -> Result<Option<Value>> {
+    let v = c.client.rest_rpc("negocio_mcp_status", &json!({})).await.map_err(human)?;
+    Ok(v.is_object().then_some(v))
+}
+
+/// «Crear la dirección» (o cambiarla): la anterior deja de valer. Solo se ve ahora.
+pub async fn negocio_mcp_issue(c: &PortalConn) -> Result<String> {
+    let v = c.client.rest_rpc("negocio_mcp_issue", &json!({})).await.map_err(human)?;
+    let token = v.as_str().unwrap_or_default();
+    if token.is_empty() {
+        return Err(CoreError::Other("La base no devolvió la dirección.".into()));
+    }
+    Ok(portal::negocio_mcp_url(token))
+}
+
+pub async fn negocio_mcp_revoke(c: &PortalConn) -> Result<()> {
+    c.client.rest_rpc("negocio_mcp_revoke", &json!({})).await.map_err(human)?;
+    Ok(())
+}
+
 /* ── Conversaciones (el chat de la app: `portal_comments`) ─────────────── */
 
 /// Lo que se carga para Conversaciones: los mensajes (los 1000 más nuevos), hasta dónde leyó el

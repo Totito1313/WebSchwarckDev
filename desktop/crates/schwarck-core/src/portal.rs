@@ -499,6 +499,11 @@ Usa solo los campos que apliquen a cada formato."#
     )
 }
 
+/// La dirección del MCP de Negocio (`negocio-mcp`): el calendario de las marcas del estudio.
+pub fn negocio_mcp_url(token: &str) -> String {
+    format!("{}/functions/v1/negocio-mcp/{token}", crate::DEFAULT_SUPABASE_URL)
+}
+
 /// La línea de «Conectado desde…» con lo que devuelve `mcp_status`.
 pub fn mcp_status_text(status: &Value, now_ms: i64) -> String {
     let used = str_of(status, "last_used_at");
@@ -1832,6 +1837,7 @@ mod tests {
         assert!(t.starts_with("Cuando terminemos de idear el calendario de Café Aroma, entrégamelo"));
         assert!(t.contains("\"titulo\": \"Reel: …\""));
         assert!(t.ends_with("Usa solo los campos que apliquen a cada formato."));
+        assert_eq!(negocio_mcp_url("abc"), "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/abc");
         let st = json!({"created_at": "2026-12-01T00:00:00Z", "last_used_at": null});
         assert!(mcp_status_text(&st, 0).ends_with(" · aún sin usar"));
     }

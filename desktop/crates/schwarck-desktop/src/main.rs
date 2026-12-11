@@ -7299,6 +7299,30 @@ mod create_panel_tests {
             a.refresh_data();
         });
         tour(cx);
+        // Crecer › Marketing › «Conectar Claude» (F11): el diálogo del estudio, sin portal, en cada
+        // estado; sin sesión dice por qué y no se queda cargando.
+        app.update(cx, |a, cx| {
+            a.go_section(Section::Marketing, cx);
+            a.mk_open_claude(cx);
+        });
+        frames(cx);
+        app.update(cx, |a, _| {
+            let e = a.portal.claude.as_ref().expect("diálogo abierto");
+            assert!(e.client_id.is_empty() && a.active_modal == Some(ModalKind::PortalClaude));
+            assert!(!e.error.is_empty() || e.status.is_some(), "sin sesión no se queda cargando");
+        });
+        for st in [None, Some(serde_json::json!({"active": true, "created_at": "2026-12-01T00:00:00Z", "last_used_at": null}))] {
+            app.update(cx, |a, _| {
+                let e = a.portal.claude.as_mut().expect("diálogo");
+                e.error.clear();
+                e.url = st.as_ref().map(|_| schwarck_core::portal::negocio_mcp_url("x".repeat(43).as_str()));
+                e.status = Some(st.clone());
+            });
+            frames(cx);
+        }
+        app.update(cx, |a, cx| a.portal_close_claude(cx));
+        frames(cx);
+        app.update(cx, |a, _| assert!(a.portal.claude.is_none() && a.active_modal.is_none()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

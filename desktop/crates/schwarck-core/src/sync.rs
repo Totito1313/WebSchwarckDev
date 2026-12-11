@@ -412,6 +412,12 @@ impl SupabaseClient {
         Self::rest_result(res).await.map(|_| ())
     }
 
+    /// Llama a una función de la base (`/rest/v1/rpc/<name>`) con la sesión puesta.
+    pub async fn rest_rpc(&self, name: &str, args: &Value) -> Result<Value> {
+        let res = self.http.post(format!("{}/rest/v1/rpc/{name}", self.base_url)).header("apikey", &self.anon_key).bearer_auth(self.bearer()).json(args).send().await?;
+        Self::rest_result(res).await
+    }
+
     /// Llama a una Edge Function (`/functions/v1/<name>`) con la sesión puesta; su error viene en `error`.
     pub async fn function_call(&self, name: &str, body: &Value) -> Result<Value> {
         let res = self

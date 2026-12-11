@@ -1468,6 +1468,30 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// Crecer › Marketing › «Conectar Claude»: la dirección del estudio (F11, `negocio-mcp`) para
+    /// que Claude vea tus marcas y cargue el calendario del mes. Es el mismo diálogo que el de cada
+    /// portal, sin portal (`client_id` vacío).
+    pub fn mk_open_claude(&mut self, cx: &mut Context<Self>) {
+        self.mk.menu = None;
+        self.modal_seq += 1;
+        self.portal.claude = Some(ClaudeEdit { client_id: String::new(), name: "tus marcas".into(), status: None, url: None, error: String::new(), busy: false, seq: self.modal_seq });
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalClaude);
+        self.portal_job(
+            cx,
+            |db, _| block(pio::negocio_mcp_status(&conn_of(&db)?)),
+            |this, r, _| {
+                if let Some(e) = this.portal.claude.as_mut() {
+                    match r {
+                        Ok(st) => e.status = Some(st),
+                        Err(err) => e.error = err,
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
     pub fn portal_close_claude(&mut self, cx: &mut Context<Self>) {
         self.portal.claude = None;
         self.close_modal(cx);
@@ -1486,6 +1510,11 @@ impl SchwarckApp {
             cx,
             move |db, _| {
                 let c = conn_of(&db)?;
+                // Sin portal es la del estudio (el calendario de las marcas).
+                if id.is_empty() {
+                    let url = block(pio::negocio_mcp_issue(&c))?;
+                    return Ok((url, block(pio::negocio_mcp_status(&c)).ok().flatten()));
+                }
                 let url = block(pio::mcp_key(&c, &id))?;
                 Ok((url, block(pio::mcp_status(&c, &id)).ok().flatten()))
             },
@@ -1513,7 +1542,10 @@ impl SchwarckApp {
         cx.notify();
         self.portal_job(
             cx,
-            move |db, _| block(pio::mcp_revoke(&conn_of(&db)?, &id)),
+            move |db, _| {
+                let c = conn_of(&db)?;
+                if id.is_empty() { block(pio::negocio_mcp_revoke(&c)) } else { block(pio::mcp_revoke(&c, &id)) }
+            },
             |this, r, cx| {
                 let Some(e) = this.portal.claude.as_mut() else { return };
                 e.busy = false;
@@ -1553,9 +1585,13 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
     };
     let box_ = |bg| div().flex().flex_col().gap(px(8.0)).rounded(px(16.0)).bg(bg).p(px(12.0));
     let h3 = |t: &str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t.to_string());
-    let mut body = div().flex().flex_col().gap(px(16.0)).child(div().text_sm().text_color(p.muted).child(
-        "Con el conector, Claude ve el calendario de este cliente y carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión.",
-    ));
+    // Sin portal: el conector del estudio (F11), con el calendario de tus marcas.
+    let studio = e.client_id.is_empty();
+    let mut body = div().flex().flex_col().gap(px(16.0)).child(div().text_sm().text_color(p.muted).child(if studio {
+        "Con el conector, Claude ve tus marcas (tono, público, pilares y cadencia), tus campañas y el calendario, y carga de una vez lo que planificaste para el mes: cada publicación en su marca, con su formato, su papel en el embudo, el guion y el copy. Entra como «Idea» o «Guion» y llega aquí y al teléfono al sincronizar; diseño, aprobado, programado y publicado los llevas tú."
+    } else {
+        "Con el conector, Claude ve el calendario de este cliente y carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión."
+    }));
     if !e.error.is_empty() {
         body = body.child(div().text_sm().text_color(p.danger).child(e.error.clone()));
     }
@@ -1617,6 +1653,17 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
         )
     };
     let name = e.name.clone();
+    if studio {
+        body = body.child(
+            box_(p.surface_secondary)
+                .child(h3("Cómo se usa"))
+                .child(step("1.", "En Claude:", "Ajustes › Conectores › Añadir conector personalizado, y pega la dirección.".into()))
+                .child(step("2.", "En tu proyecto de marketing:", "activa el conector en la conversación.".into()))
+                .child(step("3.", "Pídeselo:", "«Mira mis marcas y planifica el calendario de enero: tres publicaciones por semana de cada una, y cárgalo».".into())),
+        );
+        let footer = div().flex().justify_end().child(hero_button("pt-cl-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_claude(cx))));
+        return dialog_shell("pt-cl", "Claude y el calendario de tus marcas".into(), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx);
+    }
     body = body
         .child(
             box_(p.surface_secondary)

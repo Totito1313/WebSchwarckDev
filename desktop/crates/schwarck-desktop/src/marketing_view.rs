@@ -304,9 +304,12 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     }
     let today = today_iso();
     let new_btn = hero_button_md("mk-new", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p)
-        .on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_post(None, None, None, None, cx)))
-        .into_any_element();
-    let header = page_header("CRECER", "Marketing", "El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.", Some(new_btn), p);
+        .on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_post(None, None, None, None, cx)));
+    // F11: Claude ve tus marcas y carga el calendario del mes (`negocio-mcp`).
+    let claude_btn = hero_button_md("mk-claude", Some(IconName::Sparkles), "Conectar Claude", BtnVariant::Secondary, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx)));
+    let actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(claude_btn).child(new_btn).into_any_element();
+    let header = page_header("CRECER", "Marketing", "El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.", Some(actions), p);
 
     // Las vistas (`Segment`) y el selector de marca. «Este mes» vive en el Resumen.
     let icon_of = |v: &str| match v {
