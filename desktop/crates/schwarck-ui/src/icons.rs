@@ -385,6 +385,15 @@ impl IconName {
     }
 }
 
+/// El logo de Schwarck a color (el `/favicon.svg` de la web, con su degradado).
+pub fn brand_logo(size_px: f32) -> gpui::Img {
+    static LOGO: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    let image = LOGO
+        .get_or_init(|| std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, include_bytes!("../assets/brand/schwarck.svg").to_vec())))
+        .clone();
+    gpui::img(image).size(px(size_px)).flex_none()
+}
+
 /// Renderiza un icono SVG vectorial `@gravity-ui/icons` con tinte semántico.
 pub fn icon(name: IconName, size_px: f32, color: Hsla) -> Svg {
     svg()

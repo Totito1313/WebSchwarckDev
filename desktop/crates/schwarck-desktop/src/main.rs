@@ -1797,6 +1797,15 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// Cierra la app guardando antes lo que estaba a medio escribir (una página, un lead).
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        self.page_flush(cx);
+        if self.lead_detail.is_some() {
+            self.flush_lead_save(cx);
+        }
+        cx.quit();
+    }
+
     pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
         let changed = self.active_combobox.is_some()
             || self.home_context_menu.is_some()
@@ -5192,6 +5201,7 @@ impl Render for SchwarckApp {
             .child(
                 deferred(
                     div()
+                        .id("island-drag")
                         .absolute()
                         .top_0()
                         .left_0()
@@ -5200,6 +5210,8 @@ impl Render for SchwarckApp {
                         .pt(px(12.0))
                         .flex()
                         .justify_center()
+                        // Lo que rodea a la isla arrastra la ventana.
+                        .window_control_area(gpui::WindowControlArea::Drag)
                         .child(
                             div()
                                 .w_full()
@@ -5214,25 +5226,20 @@ impl Render for SchwarckApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
+                                // `<a href="#/inicio" className="rounded-full p-1"><img src="/favicon.svg" width="30" /></a>`.
                                 .child(
                                     div()
                                         .id("brand-logo")
-                                        .w(px(32.0))
-                                        .h(px(32.0))
+                                        .flex_none()
                                         .rounded_full()
-                                        .bg(p.brand_gradient())
-                                        .text_color(gpui::rgb(0xffffff))
-                                        .text_sm()
-                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .p(px(4.0))
                                         .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx)))
-                                        .child("S"),
+                                        .child(schwarck_ui::brand_logo(30.0))
+                                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))),
                                 )
                                 .child(zone_tabs)
-                                .child(div().flex_1())
+                                // El hueco de la isla también arrastra la ventana.
+                                .child(div().id("island-gap").flex_1().h(px(36.0)).window_control_area(gpui::WindowControlArea::Drag))
                                 .child(
                                     icon_pill("isl-search", IconName::Magnifier, None, false, p)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5254,6 +5261,12 @@ impl Render for SchwarckApp {
                                     icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
+                                )
+                                // Cerrar la app (la ventana ya no lleva la barra de Windows).
+                                .child(
+                                    icon_pill("isl-close", IconName::Xmark, None, false, p)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(|this, _ev, _w, cx| this.quit_app(cx))),
                                 ),
                         ),
                 )
@@ -5669,6 +5682,10 @@ fn main() {
         let _ = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Sin la barra de título de Windows: la isla de arriba hace de barra (se arrastra
+                // desde sus márgenes y su hueco, doble clic maximiza o restaura) y se sigue
+                // pudiendo redimensionar y encajar con el «snap» de Windows.
+                titlebar: Some(gpui::TitlebarOptions { title: Some("Schwarck".into()), appears_transparent: true, traffic_light_position: None }),
                 ..Default::default()
             },
             |window, cx| {
