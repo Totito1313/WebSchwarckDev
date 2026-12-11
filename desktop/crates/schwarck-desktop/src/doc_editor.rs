@@ -742,13 +742,7 @@ impl SchwarckApp {
     }
 
     /// Un campo plano de la hoja: se monta la primera vez que se pinta, con lo que hay en `ptr`.
-    /// Devuelve el elemento y si tiene el foco.
-    #[allow(dead_code)]
-    pub(crate) fn ed_input(&mut self, ptr: &str, kind: EdKind, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
-        self.ed_input_styled(ptr, kind, placeholder, 0x16181b, false, window, cx)
-    }
-
-    /// `ed_input` con el color del texto (`is-soft`, el acento del título, el azul del enlace) y,
+    /// Devuelve el elemento y si tiene el foco. Va con el color del texto (`is-soft`, el acento del título, el azul del enlace) y,
     /// si `center`, el texto centrado (`.pb-person .sh-in`, `.pb-caption`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ed_input_styled(

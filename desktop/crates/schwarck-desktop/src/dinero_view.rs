@@ -668,14 +668,16 @@ fn secondary_input(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Di
     secondary_frame(input.into_any_element(), app.focused_input == Some(st.entity_id()), p)
 }
 
-/// La `ActionBar` de Gastos: «Cambiar categoría», «Exportar CSV» y «Borrar».
+/// La `ActionBar` de Gastos: «Repetir hoy», «Cambiar categoría», «Exportar CSV» y «Borrar».
 pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<AnyElement> {
     let n = app.snapshot.expenses.iter().filter(|e| app.selected_ids.contains(&e.id)).count();
     if n == 0 {
         return None;
     }
-    let actions: [(&'static str, IconName, &str, bool); 3] =
-        [("category", IconName::Tag, "Cambiar categoría", false), ("csv", IconName::ArrowDownToLine, "Exportar CSV", false), ("delete", IconName::TrashBin, "Borrar", true)];
+    let actions: [(&'static str, IconName, &str, bool); 4] = [
+        ("repeat", IconName::Copy, "Repetir hoy", false),
+        ("category", IconName::Tag, "Cambiar categoría", false), ("csv", IconName::ArrowDownToLine, "Exportar CSV", false), ("delete", IconName::TrashBin, "Borrar", true),
+    ];
     let els: Vec<AnyElement> = actions
         .into_iter()
         .map(|(id, ico, label, danger)| {
@@ -918,6 +920,32 @@ impl SchwarckApp {
             return;
         }
         match action {
+            // Los gastos que se repiten (alquiler, suscripciones): una copia con la fecha de hoy y sin
+            // el recibo, que es del gasto original.
+            "repeat" => {
+                let n = chosen.len();
+                let mut foreign = false;
+                let mut failed = None;
+                for e in chosen {
+                    let mut copy = e.clone();
+                    copy.id.clear();
+                    copy.date = today_iso();
+                    copy.receipt = serde_json::Value::Null;
+                    foreign |= !copy.currency.is_empty() && copy.currency != BASE_CURRENCY;
+                    if let Err(err) = self.db.save_expense(copy) {
+                        failed = Some(err.to_string());
+                    }
+                }
+                self.selected_ids.clear();
+                match failed {
+                    Some(err) => self.reload(format!("No se pudo repetir: {err}"), Tone::Danger, cx),
+                    None => {
+                        let what = if n == 1 { "Repetido con fecha de hoy".to_string() } else { format!("{n} repetidos con fecha de hoy") };
+                        let tail = if foreign { ". Revisa la tasa, es la del original" } else { "" };
+                        self.reload(format!("{what}{tail}"), Tone::Default, cx);
+                    }
+                }
+            }
             "category" => {
                 let first = dinero::sorted_categories(&self.snapshot.categories, false).first().map(|c| c.id.clone()).unwrap_or_default();
                 let v = BTreeMap::from([("category", first), ("__n", chosen.len().to_string())]);

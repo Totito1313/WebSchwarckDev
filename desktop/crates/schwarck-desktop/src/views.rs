@@ -5465,9 +5465,6 @@ pub fn render_desktop_settings(
         ))
 }
 
-#[allow(dead_code)]
-fn _keep_section_ref(_: Section) {}
-
 /// `SearchField` de Ventas sobre `in_ventas_search` (`search-field.css`): ancho de su pantalla
 /// (`sm:w-64` en los `DataGrid`, `sm:w-72` en Leads, `sm:max-w-sm` en Catálogo).
 pub(crate) fn ventas_search_field(app: &SchwarckApp, clear_id: &'static str, width: f32, p: Palette, cx: &mut Context<SchwarckApp>) -> gpui::Div {
