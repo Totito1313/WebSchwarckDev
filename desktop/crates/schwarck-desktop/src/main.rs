@@ -70,7 +70,7 @@ use schwarck_ui::{
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
     currency_segment_content, form_grid, format_date_es, hero_calendar, hero_calendar_cell,
     hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_description, hero_field_frame,
-    hero_field_group, hero_label, hero_chip, hero_list_item, hero_radio, hero_listbox_item, hero_search_field, hero_select_popover, hero_select_trigger,
+    hero_field_group, hero_label, hero_chip, hero_list_item_sel, hero_radio, hero_listbox_item, hero_search_field, hero_select_popover, hero_select_trigger,
     hero_text_field, hero_toggle_segment, search_clear_button, step_month, switch_field,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -242,9 +242,11 @@ impl Section {
             Section::Proyectos => ("Nuevo proyecto", ModalKind::NewProject),
             Section::Tareas => ("Nueva tarea", ModalKind::NewTask),
             Section::Paginas => ("Nueva página", ModalKind::NewPage),
-            Section::Gastos => ("Nuevo gasto", ModalKind::NewExpense),
-            Section::Marketing => ("Nueva publicación", ModalKind::NewPost),
-            Section::Portal => ("Nuevo mensaje", ModalKind::NewChat),
+            Section::Horas => ("Registrar horas", ModalKind::HoursEntry),
+            // `SECTION_PRIMARY` de `App.jsx`: en Cobros, el botón es «Nuevo gasto».
+            Section::Gastos | Section::Cobros => ("Nuevo gasto", ModalKind::NewExpense),
+            // Zona Crecer: «Nueva publicación» (`CREATE.crecer`).
+            Section::Marketing | Section::Portal => ("Nueva publicación", ModalKind::NewPost),
             Section::FormasCobro => ("Forma de cobro", ModalKind::NewPayTemplate),
             _ => ("Nueva factura", ModalKind::NewDoc("invoice")),
         }
@@ -270,6 +272,7 @@ const CREATE_ACTIONS: &[(&str, &str, &str, IconName, ModalKind)] = &[
     ("catalog", "Ventas", "Nuevo servicio", IconName::Box, ModalKind::NewCatalogItem),
     ("task", "Trabajo", "Nueva tarea", IconName::ListCheck, ModalKind::NewTask),
     ("project", "Trabajo", "Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
+    ("hours", "Trabajo", "Registrar horas", IconName::Clock, ModalKind::HoursEntry),
     ("page", "Trabajo", "Nueva página", IconName::SquareArticle, ModalKind::NewPage),
     ("expense", "Dinero", "Nuevo gasto", IconName::Wallet, ModalKind::NewExpense),
     ("post", "Crecer", "Nueva publicación", IconName::Megaphone, ModalKind::NewPost),
@@ -377,6 +380,21 @@ pub enum PaletteTarget {
     Customer(String),
     Lead(String),
     Doc(Section, String),
+    Project(String),
+    Task(String),
+    Page(String),
+    /// Una de «Crear» (`CREATE_ACTIONS`), por su clave.
+    Create(&'static str),
+    /// Acciones de la app que no son crear: sincronizar, el temporizador, el tema.
+    Command(PaletteCommand),
+}
+
+/// Lo que se puede hacer desde el buscador sin ir a una pantalla (como los comandos de Linear).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteCommand {
+    Sync,
+    Timer,
+    Theme,
 }
 
 /// Un `ListBox.Item` del buscador: `Label` + `Description`.
@@ -723,6 +741,8 @@ pub struct SchwarckApp {
     pub ventas_search_for: Option<Section>,
     /// Buscador de la paleta de comandos (Ctrl+K).
     in_1: Entity<InputState>,
+    /// La fila del buscador elegida con las flechas.
+    palette_sel: usize,
     in_pass: Entity<InputState>,
     /// Campos de los formularios (`FormModal`): textos y áreas reutilizados por cada ventana.
     form_inputs: Vec<Entity<InputState>>,
@@ -815,6 +835,7 @@ impl SchwarckApp {
         // Solo repintamos al teclear en `in_1` si está abierto CommandPalette (evita recargar widgets de fondo en otros modales).
         cx.observe(&in_1, |this, _, cx| {
             if this.active_modal == Some(ModalKind::CommandPalette) {
+                this.palette_sel = 0;
                 cx.notify();
             }
         })
@@ -1140,6 +1161,7 @@ impl SchwarckApp {
             in_ventas_search,
             ventas_search_for: None,
             in_1,
+            palette_sel: 0,
             in_pass,
             form_inputs,
             form_areas,
@@ -1216,6 +1238,11 @@ impl SchwarckApp {
     }
 
     pub fn resolve_primary_create(&self) -> (&'static str, ModalKind) {
+        // Como `SECTION_PRIMARY` de la web, manda la sección abierta. Solo donde la sección no crea
+        // nada propio (Inicio y los ajustes de Negocio) se usa lo último o lo más creado.
+        if !matches!(self.active_section, Section::Resumen | Section::Facturas | Section::MiNegocio | Section::Biblioteca | Section::Copia) {
+            return self.active_section.primary_create();
+        }
         if let Some(ref key) = self.last_create_key
             && let Some((lbl, _ico, kind)) = find_create_action(key)
         {
@@ -1536,6 +1563,8 @@ impl SchwarckApp {
     }
 
     pub fn go_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        // `rememberSection` de `nav.js`.
+        let _ = self.db.set_meta(&format!("ui:zona:{}", section.area().label()), section.label());
         // Una página a medio escribir se guarda antes de salir.
         self.page_flush(cx);
         self.page_open = None;
@@ -1657,7 +1686,10 @@ impl SchwarckApp {
     pub fn go_area(&mut self, area: Area, cx: &mut Context<Self>) {
         if let Some(&first) = area.sections().first() {
             if self.active_section.area() != area || self.show_ui_catalog || self.editing_doc_id.is_some() {
-                self.go_section(first, cx);
+                // `lastSection` de `nav.js`: se vuelve a la última sección abierta de la zona.
+                let last = self.db.get_meta(&format!("ui:zona:{}", area.label())).ok().flatten();
+                let target = last.and_then(|l| area.sections().iter().copied().find(|s| s.label() == l)).unwrap_or(first);
+                self.go_section(target, cx);
             } else {
                 self.active_popover = None;
                 cx.notify();
@@ -1764,7 +1796,7 @@ impl SchwarckApp {
             "servicio" => self.open_modal(ModalKind::NewCatalogItem, window, cx),
             "proyecto" => self.open_modal(ModalKind::NewProject, window, cx),
             "tarea" => self.open_modal(ModalKind::NewTask, window, cx),
-            "horas" => self.go_section(Section::Horas, cx),
+            "horas" => self.open_modal(ModalKind::HoursEntry, window, cx),
             "pagina" => self.open_modal(ModalKind::NewPage, window, cx),
             "gasto" => self.open_modal(ModalKind::NewExpense, window, cx),
             "publicacion" => self.open_modal(ModalKind::NewPost, window, cx),
@@ -1892,8 +1924,9 @@ impl SchwarckApp {
         cx.quit();
     }
 
-    pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
-        let changed = self.active_combobox.is_some()
+    /// Hay algún menú flotante abierto (los que cierra `close_floating_menus`).
+    fn floating_menu_open(&self) -> bool {
+        self.active_combobox.is_some()
             || self.home_context_menu.is_some()
             || self.customer_row_menu.is_some()
             || self.lead_row_menu.is_some()
@@ -1910,7 +1943,11 @@ impl SchwarckApp {
             || self.formas.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
-            || self.timer_picker_open;
+            || self.timer_picker_open
+    }
+
+    pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
+        let changed = self.floating_menu_open();
         if changed {
             self.active_combobox = None;
             self.home_context_menu = None;
@@ -2633,7 +2670,7 @@ impl SchwarckApp {
                     .map(|c| if c.name.trim().is_empty() { c.company.clone() } else { c.name.clone() })
                     .filter(|n| !n.trim().is_empty())
                     .unwrap_or_else(|| "Sin cliente".into());
-                if hit(&format!("{} {}", d.number, customer)) {
+                if hit(&format!("{} {} {}", d.number, customer, d.title)) {
                     let (word, sec) = match d.doc_type.as_str() {
                         "quote" => ("Cotización", Section::Cotizaciones),
                         "proposal" => ("Propuesta", Section::Propuestas),
@@ -2644,23 +2681,44 @@ impl SchwarckApp {
                     out.push(PaletteHit { id: format!("d-{}", d.id), label: format!("{word} {number}"), sub: customer, target: PaletteTarget::Doc(sec, d.id.clone()) });
                 }
             }
+            let work = self.work();
             for pr in &snap.projects {
-                if hit(&pr.name) {
+                if hit(&format!("{} {}", pr.name, pr.code)) {
                     let name = if pr.name.trim().is_empty() { "Proyecto" } else { pr.name.as_str() };
-                    out.push(PaletteHit { id: format!("p-{}", pr.id), label: name.into(), sub: "Proyecto".into(), target: PaletteTarget::Section(Section::Proyectos) });
+                    let sub = if pr.code.trim().is_empty() { "Proyecto".to_string() } else { format!("Proyecto · {}", pr.code) };
+                    out.push(PaletteHit { id: format!("p-{}", pr.id), label: name.into(), sub, target: PaletteTarget::Project(pr.id.clone()) });
                 }
             }
             for k in &snap.tasks {
-                if hit(&k.title) {
+                let key = work.task_key(k);
+                if hit(&format!("{} {}", k.title, key)) {
                     let title = if k.title.trim().is_empty() { "Sin título" } else { k.title.as_str() };
-                    out.push(PaletteHit { id: format!("t-{}", k.id), label: title.into(), sub: "Tarea".into(), target: PaletteTarget::Section(Section::Tareas) });
+                    let sub = if key.is_empty() { "Tarea".to_string() } else { format!("Tarea · {key}") };
+                    out.push(PaletteHit { id: format!("t-{}", k.id), label: title.into(), sub, target: PaletteTarget::Task(k.id.clone()) });
                 }
             }
             for g in &snap.pages {
                 if hit(&g.title) {
                     let title = if g.title.trim().is_empty() { "Sin título" } else { g.title.as_str() };
-                    out.push(PaletteHit { id: format!("g-{}", g.id), label: title.into(), sub: "Página".into(), target: PaletteTarget::Section(Section::Paginas) });
+                    out.push(PaletteHit { id: format!("g-{}", g.id), label: title.into(), sub: "Página".into(), target: PaletteTarget::Page(g.id.clone()) });
                 }
+            }
+        }
+        // Acciones: crear cualquier cosa, sincronizar, el temporizador y el tema.
+        for &(key, zone, lbl, _ico, _kind) in CREATE_ACTIONS {
+            if hit(&format!("{lbl} crear {zone}")) {
+                out.push(PaletteHit { id: format!("a-{key}"), label: lbl.into(), sub: format!("Crear · {zone}"), target: PaletteTarget::Create(key) });
+            }
+        }
+        let timer_label = if self.running_entry().is_some() { "Parar el temporizador" } else { "Iniciar el temporizador" };
+        let theme_label = if self.theme.is_dark() { "Cambiar a tema claro" } else { "Cambiar a tema oscuro" };
+        for (cmd, lbl, extra) in [
+            (PaletteCommand::Sync, "Sincronizar ahora", "sync subir bajar F5"),
+            (PaletteCommand::Timer, timer_label, "cronometro horas pausar"),
+            (PaletteCommand::Theme, theme_label, "tema oscuro claro modo"),
+        ] {
+            if hit(&format!("{lbl} {extra}")) {
+                out.push(PaletteHit { id: format!("x-{lbl}"), label: lbl.into(), sub: "Acción".into(), target: PaletteTarget::Command(cmd) });
             }
         }
         out.truncate(40);
@@ -2679,7 +2737,51 @@ impl SchwarckApp {
                 self.open_lead(&id, window, cx);
             }
             PaletteTarget::Doc(_, id) => self.open_doc(&id, cx),
+            PaletteTarget::Project(id) => {
+                self.go_section(Section::Proyectos, cx);
+                self.open_project(&id, cx);
+            }
+            PaletteTarget::Task(id) => {
+                self.go_section(Section::Tareas, cx);
+                self.open_task_page(&id, cx);
+            }
+            PaletteTarget::Page(id) => {
+                self.go_section(Section::Paginas, cx);
+                self.open_page(&id, cx);
+            }
+            PaletteTarget::Create(key) => {
+                if let Some((_, _, kind)) = find_create_action(key) {
+                    self.trigger_create_action(key, kind, window, cx);
+                }
+            }
+            PaletteTarget::Command(PaletteCommand::Sync) => self.trigger_sync(cx),
+            PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
+            PaletteTarget::Command(PaletteCommand::Theme) => {
+                let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
+                self.set_theme(next, window, cx);
+            }
         }
+    }
+
+    /// Flechas e Intro en el buscador: mueven la fila elegida y la abren.
+    fn palette_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let q = self.in_1.read(cx).value().to_string();
+        let hits = self.palette_results(&q);
+        if hits.is_empty() {
+            return false;
+        }
+        let last = hits.len() - 1;
+        match key {
+            "down" => self.palette_sel = if self.palette_sel >= last { 0 } else { self.palette_sel + 1 },
+            "up" => self.palette_sel = if self.palette_sel == 0 { last } else { self.palette_sel - 1 },
+            "enter" => {
+                let target = hits[self.palette_sel.min(last)].target.clone();
+                self.palette_go(target, window, cx);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
     }
 
     pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
@@ -2900,6 +3002,14 @@ impl SchwarckApp {
             self.pay_open(None, window, cx);
             return;
         }
+        // `#/horas/nueva`: «Registrar horas» (`EntryForm`) encima de Horas.
+        if kind == ModalKind::HoursEntry {
+            if self.active_section != Section::Horas {
+                self.go_section(Section::Horas, cx);
+            }
+            self.open_hours_form(None, None, None, window, cx);
+            return;
+        }
         // `createPage()`: la página se crea al momento (en blanco) y se abre.
         if kind == ModalKind::NewPage {
             let scope = schwarck_core::pages::PageScope {
@@ -2945,6 +3055,7 @@ impl SchwarckApp {
         }
         if !Self::is_form_modal(kind) {
             if kind == ModalKind::CommandPalette {
+                self.palette_sel = 0;
                 self.in_1.update(cx, |s, cx| {
                     s.set_value("", window, cx);
                     s.focus(window, cx);
@@ -3070,7 +3181,11 @@ impl SchwarckApp {
                 let email = text("email");
                 let pass = text("password");
                 let db = self.db.clone();
-                let res = std::thread::spawn(move || {
+                self.close_modal(cx);
+                self.syncing = true;
+                self.push_toast("Entrando…", Tone::Default, cx);
+                // En otro hilo, como «Sincronizar»: la ventana no se queda congelada mientras entra.
+                let job = cx.background_executor().spawn(async move {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
                     rt.block_on(async move {
                         let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
@@ -3079,21 +3194,25 @@ impl SchwarckApp {
                         let rep = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
                         Ok::<String, String>(format!("Conectado ({}) · Sync {}↑ / {}↓", session.user_email.unwrap_or(email), rep.pushed, rep.pulled))
                     })
-                })
-                .join();
-                self.close_modal(cx);
-                match res {
-                    Ok(Ok(msg)) => {
-                        self.reload(msg, Tone::Success, cx);
-                        // En Portal de clientes, la entrada se mira de nuevo con la cuenta recién puesta.
-                        if self.active_section == Section::Portal {
-                            self.portal.conn = portal_view::Conn::Checking;
-                            self.portal_refresh(cx);
+                });
+                cx.spawn(async move |weak, cx| {
+                    let res = job.await;
+                    let _ = weak.update(cx, |this, cx| {
+                        this.syncing = false;
+                        match res {
+                            Ok(msg) => {
+                                this.reload(msg, Tone::Success, cx);
+                                // En Portal de clientes, la entrada se mira de nuevo con la cuenta recién puesta.
+                                if this.active_section == Section::Portal {
+                                    this.portal.conn = portal_view::Conn::Checking;
+                                    this.portal_refresh(cx);
+                                }
+                            }
+                            Err(e) => this.reload(format!("Error de acceso: {e}"), Tone::Danger, cx),
                         }
-                    }
-                    Ok(Err(e)) => self.reload(format!("Error de acceso: {e}"), Tone::Danger, cx),
-                    Err(_) => self.reload("Error interno de autenticación", Tone::Danger, cx),
-                }
+                    });
+                })
+                .detach();
             }
             ModalKind::NewCustomer | ModalKind::EditCustomer => {
                 let editing = kind == ModalKind::EditCustomer;
@@ -4478,7 +4597,8 @@ impl SchwarckApp {
         self.syncing = true;
         cx.notify();
         let db = self.db.clone();
-        let res = std::thread::spawn(move || {
+        // En otro hilo: la isla sigue respondiendo y el icono de sincronizar gira mientras tanto.
+        let job = cx.background_executor().spawn(async move {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
             rt.block_on(async move {
                 let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
@@ -4495,27 +4615,50 @@ impl SchwarckApp {
                         Err(e) => return Err(e.to_string()),
                     }
                 }
-                Err("Inicia sesión con tu cuenta de estudio".into())
+                Err::<String, String>("Inicia sesión con tu cuenta de estudio".into())
             })
+        });
+        cx.spawn(async move |weak, cx| {
+            let res = job.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.syncing = false;
+                match res {
+                    Ok(ok) => this.reload(ok, Tone::Success, cx),
+                    Err(e) => this.reload(e, Tone::Warning, cx),
+                }
+            });
         })
-        .join();
-        self.syncing = false;
-        match res {
-            Ok(Ok(ok)) => self.reload(ok, Tone::Success, cx),
-            Ok(Err(e)) => self.reload(e, Tone::Warning, cx),
-            Err(_) => self.reload("Error interno de sync", Tone::Danger, cx),
-        }
+        .detach();
     }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
-        if ev.keystroke.modifiers.control && key.eq_ignore_ascii_case("k") {
+        let ctrl = ev.keystroke.modifiers.control;
+        // Con un formulario abierto, Ctrl+K no lo cambia por el buscador (se perdería lo escrito).
+        let form_open = self.active_modal.is_some_and(|k| k != ModalKind::CommandPalette);
+        if ctrl && key.eq_ignore_ascii_case("k") && !form_open {
             if self.active_modal == Some(ModalKind::CommandPalette) {
                 self.close_modal(cx);
             } else {
                 self.open_modal(ModalKind::CommandPalette, window, cx);
             }
             return;
+        }
+        // Atajos de la app (como Linear), solo sin ventanas encima.
+        if !form_open && self.active_modal.is_none() {
+            if ctrl && key.eq_ignore_ascii_case("n") {
+                let (_, kind) = self.resolve_primary_create();
+                self.open_modal(kind, window, cx);
+                return;
+            }
+            if ctrl && let Some(i) = key.parse::<usize>().ok().filter(|i| (1..=6).contains(i)) {
+                self.go_area(Area::ALL[i - 1], cx);
+                return;
+            }
+            if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
+                self.trigger_sync(cx);
+                return;
+            }
         }
         if key == "escape" {
             if self.doc_edit.ask.is_some() {
@@ -4548,18 +4691,7 @@ impl SchwarckApp {
                 }
             } else if self.active_drawer.is_some() {
                 self.close_drawer(cx);
-            } else if self.home_context_menu.is_some()
-                || self.active_combobox.is_some()
-                || self.customer_row_menu.is_some()
-                || self.lead_row_menu.is_some()
-                || self.doc_row_menu.is_some()
-                || self.doc_actions_open
-                || self.timer_picker_open
-                || self.project_menu.is_some()
-                || self.tasks_menu.is_some()
-                || self.tasks_bar_menu.is_some()
-                || self.pages_ui.menu.is_some()
-            {
+            } else if self.floating_menu_open() {
                 self.close_floating_menus(cx);
             } else if self.rich_link.is_some() {
                 self.rich_link = None;
@@ -4680,8 +4812,11 @@ impl SchwarckApp {
                     }
                 }
                 col = col.child(separator_h(p)).child(
-                    dropdown_item("pop-open-dnd", Some(IconName::Sliders), "Configurar Modo Turno (F3)", None, None, false, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
+                    dropdown_item("pop-open-dnd", Some(IconName::Sliders), "Configurar Modo Turno", None, None, false, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.go_section(Section::MiNegocio, cx);
+                            this.neg_go_tab("escritorio", cx);
+                        })),
                 );
                 (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
             }
@@ -5016,9 +5151,9 @@ impl SchwarckApp {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .children(hits.into_iter().map(|h| {
+                    .children(hits.into_iter().enumerate().map(|(i, h)| {
                         let target = h.target.clone();
-                        hero_list_item(ElementId::Name(format!("pal-{}", h.id).into()), h.label, Some(h.sub.into()), p)
+                        hero_list_item_sel(ElementId::Name(format!("pal-{}", h.id).into()), h.label, Some(h.sub.into()), i == self.palette_sel, p)
                             .on_click(cx.listener(move |this, _ev, window, cx| this.palette_go(target.clone(), window, cx)))
                     }))
                     .into_any_element()
@@ -5031,6 +5166,13 @@ impl SchwarckApp {
                 .shadow(p.overlay_shadow())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // Antes que el campo: ↑/↓ eligen fila e Intro la abre (`ListBox` con teclado).
+                .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    let key = ev.keystroke.key.as_str();
+                    if matches!(key, "up" | "down" | "enter") && this.palette_key(key, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
                 .flex()
                 .flex_col()
                 .gap(px(12.0))

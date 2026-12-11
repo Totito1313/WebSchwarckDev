@@ -15,6 +15,7 @@ use crate::icons::{IconName, icon};
 use crate::motion::animate_popover_enter;
 use crate::pickers::{days_in_month, month_name_es, step_month, weekday_monday_zero};
 use crate::tokens::Palette;
+use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, Anchored, AnchoredPositionMode, AnyElement, Bounds, BoxShadow, Deferred, Div,
     ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -429,6 +430,11 @@ pub fn search_clear_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div
 /// `ListBox.Item` fuera de un `Select` (`list-box-item.css`): `min-h-9 rounded-2xl px-2 py-1.5 gap-3`,
 /// hover `bg-default`, con `Label` (`text-sm font-medium`) y `Description` (`text-xs text-muted`).
 pub fn hero_list_item(id: impl Into<ElementId>, label: impl Into<SharedString>, description: Option<SharedString>, p: Palette) -> Stateful<Div> {
+    hero_list_item_sel(id, label, description, false, p)
+}
+
+/// `ListBox.Item` con el estado `data-focused` (la fila elegida con las flechas del teclado).
+pub fn hero_list_item_sel(id: impl Into<ElementId>, label: impl Into<SharedString>, description: Option<SharedString>, selected: bool, p: Palette) -> Stateful<Div> {
     let hover_bg = p.surface_tertiary;
     let mut text = div()
         .flex_1()
@@ -447,6 +453,7 @@ pub fn hero_list_item(id: impl Into<ElementId>, label: impl Into<SharedString>, 
         .py(px(6.0))
         .rounded(px(16.0))
         .cursor_pointer()
+        .when(selected, |d| d.bg(hover_bg))
         .hover(move |s| s.bg(hover_bg))
         .flex()
         .items_center()
