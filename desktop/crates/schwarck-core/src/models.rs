@@ -836,6 +836,11 @@ impl DocLineItem {
     pub fn label(&self) -> &str {
         if self.name.trim().is_empty() { self.description.as_str() } else { self.name.as_str() }
     }
+
+    /// La imagen de la línea (`image`): un `storage://…` del escritorio o una dirección de antes.
+    pub fn image(&self) -> &str {
+        self.extra.get("image").and_then(Value::as_str).map(str::trim).unwrap_or("")
+    }
 }
 
 /// La copia de los datos del cliente que guarda cada documento (`snapshotCustomer`).

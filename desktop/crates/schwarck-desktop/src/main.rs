@@ -777,6 +777,8 @@ pub struct SchwarckApp {
     pub syncing: bool,
     /// Subiendo la cola de archivos a Supabase Storage (`files.rs`).
     pub files_flushing: bool,
+    /// Archivos de Storage que se están bajando a la carpeta `media` (por id de `crm_files`).
+    pub files_fetching: std::collections::HashSet<String>,
     pub tabs_reg: TabsRegistry,
     pub nav_seq: u64,
     pub switch_seq: u64,
@@ -1240,6 +1242,7 @@ impl SchwarckApp {
             active_modal: None,
             syncing: false,
             files_flushing: false,
+            files_fetching: std::collections::HashSet::new(),
             tabs_reg: TabsRegistry::new(),
             nav_seq: 1,
             switch_seq: 0,
@@ -4900,7 +4903,11 @@ impl SchwarckApp {
             return;
         };
         let cust = self.snapshot.customers.iter().find(|c| c.id == doc.customer_id).cloned();
-        match schwarck_pdf::export_doc_pdf_to_dir_branded(self.pdf_dir(), &doc, cust.as_ref(), &self.pdf_brand()) {
+        // Las imágenes de las líneas salen en miniatura: la copia de este equipo de cada una (las
+        // subidas desde otro se bajan al abrir la hoja en el editor).
+        let image_bytes = |uri: &str| self.local_copy_of(uri).and_then(|p| std::fs::read(p).ok());
+        let made = schwarck_pdf::export_doc_pdf_to_dir_with_images(self.pdf_dir(), &doc, cust.as_ref(), &self.pdf_brand(), &image_bytes);
+        match made {
             Ok(path) => {
                 cx.open_with_system(&path);
                 self.keep_export("doc_pdf", &path, Some(("crm_docs", doc.id.clone())), cx);
@@ -7248,6 +7255,10 @@ mod create_panel_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn set_path_for_test(d: &mut serde_json::Value, ptr: &str, v: serde_json::Value) {
+        crate::doc_editor::set_path(d, ptr, v);
+    }
+
     /// Editor › Compartir › «App del cliente» (`PortalPublish`) sin la web: se mira con la cuenta
     /// del estudio al abrir el panel y se pinta en cada estado. Sin sesión, «Publicar en su portal»
     /// crea su enlace público (y la deja «Enviada») y no deja el botón bloqueado si Supabase falla.
@@ -7323,6 +7334,29 @@ mod create_panel_tests {
                 frames(cx);
             }
         }
+        // Imágenes en la hoja: una guardada en este equipo (sale de verdad) y otra que no está (su
+        // icono; sin sesión no se baja y no pasa nada). Sale también en la lista de la hoja.
+        app.update(cx, |a, cx| {
+            let png = {
+                let mut out = Vec::new();
+                let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 150, 200, 255]));
+                image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).expect("png");
+                out
+            };
+            let spec = files::UploadSpec::new("photo").images().owner("crm_docs", a.doc_edit.id.clone().unwrap_or_default());
+            let file = a.stage_bytes(&spec, "taza.png", png, None, cx).expect("imagen en cola");
+            let (here, far) = (file.uri(), "storage://negocio/photos/2026/12/lejos.png".to_string());
+            assert!(a.local_copy_of(&here).is_some());
+            a.ed_change(cx, move |d, _| {
+                set_path_for_test(d, "/items/0/image", serde_json::json!(here));
+                d["items"].as_array_mut().expect("líneas").push(serde_json::json!({ "name": "Bolsa", "qty": 1, "price": 5, "image": far }));
+            });
+            let uris = crate::doc_editor::image_uris(&a.doc_edit.doc);
+            assert_eq!(uris.len(), 2);
+            a.doc_edit.panel = Some(EdPanel::Style);
+            cx.notify();
+        });
+        frames(cx);
         app.update(cx, |a, cx| {
             let c = a.snapshot.customers.first().map(|c| c.id.clone()).expect("cliente");
             a.create_doc_for_customer("quote", &c, cx);
@@ -7335,6 +7369,23 @@ mod create_panel_tests {
             });
             frames(cx);
         }
+        // Una propuesta con un bloque de imagen y otro de trabajos, con y sin su imagen.
+        app.update(cx, |a, cx| a.create_proposal_from_template("app", cx));
+        frames(cx);
+        app.update(cx, |a, cx| {
+            a.ed_change(cx, |d, _| {
+                let blocks = d["blocks"].as_array_mut().expect("bloques");
+                blocks.push(serde_json::json!({ "id": "b-img", "kind": "image", "image": "storage://negocio/photos/2026/12/portada.png", "caption": "La portada" }));
+                blocks.push(serde_json::json!({ "id": "b-img2", "kind": "image", "image": "", "caption": "" }));
+                blocks.push(serde_json::json!({ "id": "b-work", "kind": "work", "title": "Trabajos", "items": [
+                    { "id": "w1", "title": "CeroFiao", "text": "App de finanzas", "image": "storage://negocio/photos/2026/12/cerofiao.png" },
+                    { "id": "w2", "title": "Lion Fitness", "text": "", "image": "" }
+                ] }));
+            });
+            assert_eq!(crate::doc_editor::image_uris(&a.doc_edit.doc).len(), 2);
+            cx.notify();
+        });
+        frames(cx);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

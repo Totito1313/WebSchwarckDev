@@ -331,11 +331,19 @@ fn has_obj(doc: &Value, key: &str) -> bool {
 }
 
 /// Aviso de las imágenes: aquí todavía no se suben (se ven y se cambian en la web).
-const NO_UPLOAD: &str = "Por ahora las imágenes se suben desde la web.";
 
 /* ── La hoja ───────────────────────────────────────────────────────────── */
 
 impl SchwarckApp {
+    /// La imagen de la hoja (`storage://…`): su copia en este equipo, recortada para llenar su
+    /// hueco; si todavía no está (se baja al abrir la hoja) o no es de Storage, el icono.
+    fn sheet_image(&self, uri: &str, icon_px: f32) -> AnyElement {
+        match self.local_copy_of(uri) {
+            Some(local) => gpui::StyledImage::object_fit(gpui::img(local), gpui::ObjectFit::Cover).size_full().into_any_element(),
+            None => icon(IconName::Picture, icon_px, hx(FAINT)).into_any_element(),
+        }
+    }
+
     /// `<article className="ng-sheet">`: la hoja entera, hasta 860 px, papel blanco con su sombra.
     pub(crate) fn render_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let doc = self.doc_edit.doc.clone();
@@ -595,7 +603,7 @@ impl SchwarckApp {
             let desc = if image.is_empty() {
                 div().flex().flex_col().min_w(px(0.0)).child(fields)
             } else {
-                // La imagen no se descarga aquí: su sitio, con la banda y un icono.
+                // La imagen de la línea: su copia en este equipo (mientras baja, la banda y un icono).
                 let media = div()
                     .relative()
                     .size(px(56.0))
@@ -606,7 +614,7 @@ impl SchwarckApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(IconName::Picture, 20.0, hx(FAINT)))
+                    .child(self.sheet_image(&image, 20.0))
                     .child(
                         div()
                             .id(ElementId::Name(format!("sh-media-x-{ver}-{i}").into()))
@@ -786,9 +794,9 @@ impl SchwarckApp {
         let mut out: Vec<AnyElement> = Vec::new();
         out.push(
             ed_item("sh-lm-image", Some(IconName::Picture), if has_image { "Cambiar la imagen" } else { "Poner una imagen" }, None, false, false, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
+                .on_click(cx.listener(move |this, _ev, window, cx| {
                     this.ed_close_menu(cx);
-                    this.push_toast(NO_UPLOAD, Tone::Default, cx);
+                    this.ed_pick_image(format!("/items/{i}/image"), window, cx);
                 }))
                 .into_any_element(),
         );
@@ -1705,7 +1713,8 @@ impl SchwarckApp {
             "work" => {
                 let mut grid = div().grid().grid_cols(2).gap(px(16.0));
                 for (j, it) in items.iter().enumerate() {
-                    let has = !ed::text_of(it.get("image")).is_empty();
+                    let shot_uri = ed::text_of(it.get("image"));
+                    let has = !shot_uri.is_empty();
                     let t = self.sh_strong(&it_ptr(j, "title"), "Proyecto", window, cx);
                     let x = self.sh_soft(paper, &it_ptr(j, "text"), EdKind::Area, "Qué se hizo y qué se logró", window, cx);
                     let shot = div()
@@ -1714,14 +1723,16 @@ impl SchwarckApp {
                         .mb(px(6.0))
                         .rounded(px(14.0))
                         .bg(hx(BAND))
+                        .overflow_hidden()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(IconName::Picture, 28.0, hx(FAINT)));
+                        .child(self.sheet_image(&shot_uri, 28.0));
+                    let shot_ptr = it_ptr(j, "image");
                     let pick = div().absolute().top(px(10.0)).left(px(10.0)).child(
                         sh_button(ElementId::Name(format!("pb-shot-pick-{ver}-{i}-{j}").into()), true, false, IconName::Picture, if has { "Cambiar imagen" } else { "Poner imagen" }, false)
                             .bg(hx(WHITE))
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast(NO_UPLOAD, Tone::Default, cx))),
+                            .on_click(cx.listener(move |this, _ev, window, cx| this.ed_pick_image(shot_ptr.clone(), window, cx))),
                     );
                     grid = grid.child(
                         div()
@@ -1741,7 +1752,9 @@ impl SchwarckApp {
                 Some(div().flex().flex_col().child(grid).child(div().flex().child(add_item(cx))).into_any_element())
             }
             "image" => {
-                let has = !ed::text_of(b.get("image")).is_empty();
+                let fig_uri = ed::text_of(b.get("image"));
+                let has = !fig_uri.is_empty();
+                let fig_ptr = format!("{base}/image");
                 let (cap, cf) = self.ed_input_styled(&format!("{base}/caption"), EdKind::Text, "Pie de foto (opcional)", SOFT, true, window, cx);
                 let mut fig = div().relative().flex().flex_col().gap(px(6.0));
                 if has {
@@ -1752,17 +1765,19 @@ impl SchwarckApp {
                                 .aspect_ratio(16.0 / 9.0)
                                 .rounded(px(18.0))
                                 .bg(hx(BAND))
+                                .overflow_hidden()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon(IconName::Picture, 28.0, hx(FAINT))),
+                                .child(self.sheet_image(&fig_uri, 28.0)),
                         )
                         .child(
-                            div().absolute().top(px(12.0)).left(px(12.0)).child(
+                            div().absolute().top(px(12.0)).left(px(12.0)).child({
+                                let ptr = fig_ptr.clone();
                                 sh_button(ElementId::Name(format!("pb-fig-pick-{ver}-{i}").into()), true, false, IconName::Picture, "Cambiar imagen", false)
                                     .bg(hx(WHITE))
-                                    .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast(NO_UPLOAD, Tone::Default, cx))),
-                            ),
+                                    .on_click(cx.listener(move |this, _ev, window, cx| this.ed_pick_image(ptr.clone(), window, cx)))
+                            }),
                         );
                 } else {
                     fig = fig.child(
@@ -1787,7 +1802,7 @@ impl SchwarckApp {
                         .hover(|s| s.border_color(hx(SOFT)).text_color(hx(INK)))
                         .child(icon(IconName::Picture, 18.0, hx(SOFT)).group_hover("pb-fig", |s| s.text_color(hx(INK))))
                         .child("Subir una imagen")
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast(NO_UPLOAD, Tone::Default, cx))),
+                        .on_click(cx.listener(move |this, _ev, window, cx| this.ed_pick_image(fig_ptr.clone(), window, cx))),
                     );
                 }
                 Some(fig.child(sh_in(cap, cf).text_size(px(14.0))).into_any_element())

@@ -475,6 +475,28 @@ pub enum PickLead {
 /* ── Botones de la barra (HeroUI `Button size="sm"`) ───────────────────── */
 
 /// `Button size="sm"`: `h-8 px-3 gap-2 rounded-3xl text-sm font-medium`, iconos `size-4`.
+/// Las imágenes de una hoja: las de las líneas y las de los bloques de una propuesta (la imagen
+/// suelta y las de «Trabajos»), sin repetir.
+pub(crate) fn image_uris(doc: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |v: Option<&Value>| {
+        let t = ed::text_of(v);
+        if !t.is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+    for it in doc.get("items").and_then(Value::as_array).into_iter().flatten() {
+        push(it.get("image"));
+    }
+    for b in doc.get("blocks").and_then(Value::as_array).into_iter().flatten() {
+        push(b.get("image"));
+        for it in b.get("items").and_then(Value::as_array).into_iter().flatten() {
+            push(it.get("image"));
+        }
+    }
+    out
+}
+
 pub(crate) fn sm_btn(id: impl Into<ElementId>, variant: BtnVariant, icon_only: bool, p: Palette) -> Stateful<Div> {
     sm_btn_colors(id, resolve_button_colors(variant, p), icon_only, p)
 }
@@ -643,6 +665,7 @@ impl SchwarckApp {
             self.doc_edit.doc = Value::Null;
             if let Some(id) = want {
                 self.ed_load(&id);
+                self.ed_fetch_images(cx);
                 let saved = self.db.get_meta(PANEL_KEY).ok().flatten();
                 // En pantalla ancha el panel se abre como se dejó (de entrada, el diseño); en una
                 // estrecha sería una hoja encima del documento: empieza cerrado.
@@ -665,6 +688,7 @@ impl SchwarckApp {
         match self.snapshot.docs.iter().find(|d| d.id == id).map(|d| d.updated_at.clone()) {
             Some(stamp) if stamp != self.doc_edit.stamp => {
                 self.ed_load(&id);
+                self.ed_fetch_images(cx);
                 self.ed_remount();
             }
             None if !self.doc_edit.doc.is_null() => {
@@ -676,6 +700,28 @@ impl SchwarckApp {
     }
 
     /// Lee los ajustes y el documento (`normalize(doc)`).
+    /// Baja las imágenes de la hoja que no estén en este equipo (subidas desde otro).
+    fn ed_fetch_images(&mut self, cx: &mut Context<Self>) {
+        let uris = image_uris(&self.doc_edit.doc);
+        if !uris.is_empty() {
+            self.fetch_local_copies(uris, cx);
+        }
+    }
+
+    /// «Poner una imagen» o «Cambiar»: se elige del equipo, se sube a Supabase Storage (bucket
+    /// `negocio`, a nombre de la hoja) y su `storage://…` queda en `ptr`. Antes solo se podía desde
+    /// la web; la página pública la enseña con un enlace firmado y el PDF la pinta en su línea.
+    pub(crate) fn ed_pick_image(&mut self, ptr: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.doc_edit.id.clone() else { return };
+        if self.doc_edit.dirty {
+            self.ed_save_now(cx);
+        }
+        self.pick_and_stage(crate::files::UploadSpec::new("photo").images().owner("crm_docs", id), window, cx, move |this, file, _w, cx| {
+            let uri = file.uri();
+            this.ed_change(cx, move |d, _| set_path(d, &ptr, json!(uri)));
+        });
+    }
+
     fn ed_load(&mut self, id: &str) {
         let settings = self.db.load_settings().unwrap_or_else(|_| ed::effective_settings(&Settings::new()));
         match self.db.doc_value(id) {

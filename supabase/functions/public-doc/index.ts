@@ -2,7 +2,10 @@
 // Reemplaza /api/public/doc/* de Cloudflare Worker KV sin romper ningún enlace existente.
 //
 // Contrato POST JSON:
-//   { token, action?: '' | 'accept' | 'decline', password?, own?, name?, mode?, drawn?, reason? }
+//   { token, action?: '' | 'accept' | 'decline', password?, own?, name?, mode?, image?, reason? }
+//   (`image`: la firma dibujada en PNG; `drawn` se sigue aceptando por compatibilidad.)
+// Las imágenes de la hoja guardadas en Storage (`negocio/…` o `storage://negocio/…`) salen como
+// enlaces firmados de una hora.
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -112,7 +115,8 @@ async function rest<T = unknown>(path: string, init: RequestInit = {}): Promise<
 }
 
 async function signNegocioPath(storagePath: string): Promise<string | null> {
-  const clean = storagePath.replace(/^negocio\//, '').trim();
+  // `negocio/…` o `storage://negocio/…` (como guarda el escritorio las imágenes de la hoja).
+  const clean = storagePath.replace(/^storage:\/\//, '').replace(/^negocio\//, '').trim();
   if (!clean || clean.includes('..')) return null;
   const encoded = clean.split('/').map(encodeURIComponent).join('/');
   const res = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/${NEGOCIO_BUCKET}/${encoded}`, {
@@ -169,17 +173,20 @@ function buildPublicDoc(docRow: Record<string, unknown>, payments: Record<string
   return out;
 }
 
+/** Las rutas de Storage de la hoja (`negocio/…`, también con `storage://` delante), que la página
+ *  pública no puede abrir: cada una pasa a su enlace firmado de una hora, de una sola pasada (así un
+ *  enlace ya puesto no se vuelve a tocar y no queda `storage://` delante). */
+const STORAGE_REF = /(?:storage:\/\/)?negocio\/[A-Za-z0-9._/-]{3,200}/g;
+
 async function exposeStorageRefs(payload: unknown): Promise<unknown> {
-  let text = JSON.stringify(payload);
-  const paths = new Set<string>();
-  for (const m of text.matchAll(/negocio\/([A-Za-z0-9._/-]{3,200})/g)) {
-    paths.add(m[0]);
+  const text = JSON.stringify(payload);
+  const signed = new Map<string, string>();
+  for (const m of text.matchAll(STORAGE_REF)) {
+    if (signed.has(m[0])) continue;
+    const url = await signNegocioPath(m[0]);
+    if (url) signed.set(m[0], url);
   }
-  for (const full of paths) {
-    const signed = await signNegocioPath(full);
-    if (signed) text = text.replaceAll(full, signed);
-  }
-  return JSON.parse(text);
+  return JSON.parse(text.replace(STORAGE_REF, (ref) => signed.get(ref) ?? ref));
 }
 
 function summarizeEvents(events: Record<string, unknown>[]) {
@@ -317,7 +324,8 @@ Deno.serve(async (req) => {
       const mode = body.mode === 'drawn' ? 'drawn' : 'typed';
       let signaturePath = '';
       if (mode === 'drawn') {
-        signaturePath = await uploadSignaturePng(docId, String(body.drawn || ''));
+        // La página pública manda la firma dibujada como `image` (antes se buscaba en `drawn`).
+        signaturePath = await uploadSignaturePng(docId, String(body.image || body.drawn || ''));
       }
       await rest('crm_doc_events', {
         method: 'POST',

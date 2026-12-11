@@ -2,7 +2,7 @@
 //! Construido sobre `pdf-writer` (el núcleo PDF de Typst): genera Facturas, Cotizaciones,
 //! Propuestas y Recibos vectoriales en < 5 ms con soporte WinAnsi para acentos en español.
 
-use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref, Str};
+use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 use schwarck_core::finance::{DocInput, DocTotals, doc_totals};
 use schwarck_core::models::{Customer, CustomerStatement, DocRecord, today_iso};
 use std::path::{Path, PathBuf};
@@ -152,6 +152,46 @@ fn wrap_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     lines
 }
 
+/* ── Imágenes de las líneas ───────────────────────────────────────────── */
+
+/// Lado de la miniatura en la tabla (en puntos) y el tamaño máximo con que se guarda (en píxeles:
+/// nítida al imprimir y ligera).
+const THUMB_PT: f32 = 16.0;
+const THUMB_PX: u32 = 160;
+
+/// Una imagen lista para el PDF: píxeles RGB y, si tiene transparencia, su canal alfa.
+struct PdfImage {
+    w: u32,
+    h: u32,
+    rgb: Vec<u8>,
+    alpha: Option<Vec<u8>>,
+}
+
+/// Lee un PNG, JPG, WebP o GIF y lo reduce a la miniatura; `None` si no se puede leer.
+fn decode_thumb(bytes: &[u8]) -> Option<PdfImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > THUMB_PX || img.height() > THUMB_PX { img.thumbnail(THUMB_PX, THUMB_PX) } else { img };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    let mut alpha = Vec::with_capacity((w * h) as usize);
+    for px in rgba.pixels() {
+        rgb.extend_from_slice(&px.0[..3]);
+        alpha.push(px.0[3]);
+    }
+    let opaque = alpha.iter().all(|a| *a == 255);
+    Some(PdfImage { w, h, rgb, alpha: (!opaque).then_some(alpha) })
+}
+
+/// El hueco que ocupa una imagen dentro de un cuadrado de `side` sin deformarla.
+fn fit_box(w: u32, h: u32, side: f32) -> (f32, f32) {
+    let (w, h) = (w as f32, h as f32);
+    if w >= h { (side, side * h / w) } else { (side * w / h, side) }
+}
+
 /// Datos del cliente tal y como salen en la hoja.
 struct BillTo {
     name: String,
@@ -169,6 +209,13 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
 /// Igual que [`render_doc_pdf_bytes`], con la cabecera de `brand`. El cliente sale de la copia
 /// guardada en el documento (`doc.customer`) y, si no la tiene, de la ficha actual.
 pub fn render_doc_pdf_bytes_branded(doc: &DocRecord, customer: Option<&Customer>, brand: &PdfBrand) -> Vec<u8> {
+    render_doc_pdf_bytes_with_images(doc, customer, brand, &|_| None)
+}
+
+/// Igual que [`render_doc_pdf_bytes_branded`], con la imagen de cada línea en miniatura junto a su
+/// concepto: `image_bytes` da los bytes del archivo de cada `image` (la copia en el equipo de su
+/// `storage://…`). Lo que no da o no se puede leer sale sin imagen, como antes.
+pub fn render_doc_pdf_bytes_with_images(doc: &DocRecord, customer: Option<&Customer>, brand: &PdfBrand, image_bytes: &dyn Fn(&str) -> Option<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new();
 
     let catalog_id = Ref::new(1);
@@ -180,6 +227,32 @@ pub fn render_doc_pdf_bytes_branded(doc: &DocRecord, customer: Option<&Customer>
 
     let f_reg = Name(b"F1");
     let f_bold = Name(b"F2");
+
+    // Las miniaturas de las líneas que salen (las 16 primeras), una vez cada imagen distinta: su
+    // objeto (y el de su transparencia) a partir del 7 y su nombre en la página (`Im1`, `Im2`…).
+    let mut thumbs: Vec<(String, PdfImage)> = Vec::new();
+    for item in doc.items.iter().take(16) {
+        let uri = item.image();
+        if uri.is_empty() || thumbs.iter().any(|(u, _)| u == uri) {
+            continue;
+        }
+        if let Some(img) = image_bytes(uri).and_then(|b| decode_thumb(&b)) {
+            thumbs.push((uri.to_string(), img));
+        }
+    }
+    let mut next_ref = 7;
+    let mut image_refs: Vec<(Ref, Option<Ref>)> = Vec::new();
+    for (_, img) in &thumbs {
+        let id = Ref::new(next_ref);
+        next_ref += 1;
+        let mask = img.alpha.is_some().then(|| {
+            let m = Ref::new(next_ref);
+            next_ref += 1;
+            m
+        });
+        image_refs.push((id, mask));
+    }
+    let image_names: Vec<Vec<u8>> = (1..=thumbs.len()).map(|n| format!("Im{n}").into_bytes()).collect();
 
     pdf.catalog(catalog_id).pages(page_tree_id);
     pdf.pages(page_tree_id).kids([page_id]).count(1);
@@ -193,8 +266,39 @@ pub fn render_doc_pdf_bytes_branded(doc: &DocRecord, customer: Option<&Customer>
     fonts.pair(f_reg, font_reg_id);
     fonts.pair(f_bold, font_bold_id);
     fonts.finish();
+    if !thumbs.is_empty() {
+        let mut xo = resources.x_objects();
+        for (name, (id, _)) in image_names.iter().zip(&image_refs) {
+            xo.pair(Name(name), *id);
+        }
+        xo.finish();
+    }
     resources.finish();
     page.finish();
+
+    for ((_, img), (id, mask)) in thumbs.iter().zip(&image_refs) {
+        let data = miniz_oxide::deflate::compress_to_vec_zlib(&img.rgb, 6);
+        let mut x = pdf.image_xobject(*id, &data);
+        x.filter(Filter::FlateDecode);
+        x.width(img.w as i32);
+        x.height(img.h as i32);
+        x.color_space().device_rgb();
+        x.bits_per_component(8);
+        if let Some(m) = mask {
+            x.s_mask(*m);
+        }
+        x.finish();
+        if let (Some(m), Some(alpha)) = (mask, &img.alpha) {
+            let data = miniz_oxide::deflate::compress_to_vec_zlib(alpha, 6);
+            let mut a = pdf.image_xobject(*m, &data);
+            a.filter(Filter::FlateDecode);
+            a.width(img.w as i32);
+            a.height(img.h as i32);
+            a.color_space().device_gray();
+            a.bits_per_component(8);
+            a.finish();
+        }
+    }
 
     pdf.type1_font(font_reg_id)
         .base_font(Name(b"Helvetica"))
@@ -300,12 +404,23 @@ pub fn render_doc_pdf_bytes_branded(doc: &DocRecord, customer: Option<&Customer>
     draw_text(&mut c, f_bold, 9.0, 480.0, y + 1.0, white, "IMPORTE");
     y -= 24.0;
 
+    // Con alguna imagen, el concepto se corre a la derecha de su miniatura.
+    let (label_x, label_chars) = if thumbs.is_empty() { (52.0, 52) } else { (52.0 + THUMB_PT + 6.0, 48) };
     for (idx, item) in doc.items.iter().take(16).enumerate() {
         if idx % 2 == 1 {
             fill_rect(&mut c, 44.0, y - 5.0, 507.0, 20.0, soft_bg);
         }
+        if let Some(k) = thumbs.iter().position(|(u, _)| u == item.image()) {
+            let img = &thumbs[k].1;
+            let (bw, bh) = fit_box(img.w, img.h, THUMB_PT);
+            let (bx, by) = (52.0 + (THUMB_PT - bw) / 2.0, y - 3.0 + (THUMB_PT - bh) / 2.0);
+            c.save_state();
+            c.transform([bw, 0.0, 0.0, bh, bx, by]);
+            c.x_object(Name(&image_names[k]));
+            c.restore_state();
+        }
         let line_total = item.qty * item.price;
-        draw_text(&mut c, f_reg, 9.5, 52.0, y + 1.0, text_dark, &truncate(item.label(), 52));
+        draw_text(&mut c, f_reg, 9.5, label_x, y + 1.0, text_dark, &truncate(item.label(), label_chars));
         draw_text(&mut c, f_reg, 9.5, 345.0, y + 1.0, text_dark, &format!("{:.2}", item.qty));
         draw_text(&mut c, f_reg, 9.5, 405.0, y + 1.0, text_dark, &format!("{:.2}", item.price));
         draw_text(&mut c, f_bold, 9.5, 480.0, y + 1.0, text_dark, &format!("{:.2}", line_total));
@@ -413,6 +528,18 @@ pub fn export_doc_pdf_to_dir_branded(
     customer: Option<&Customer>,
     brand: &PdfBrand,
 ) -> Result<PathBuf> {
+    export_doc_pdf_to_dir_with_images(dir, doc, customer, brand, &|_| None)
+}
+
+/// Igual que [`export_doc_pdf_to_dir_branded`], con las imágenes de las líneas
+/// (ver [`render_doc_pdf_bytes_with_images`]).
+pub fn export_doc_pdf_to_dir_with_images(
+    dir: impl AsRef<Path>,
+    doc: &DocRecord,
+    customer: Option<&Customer>,
+    brand: &PdfBrand,
+    image_bytes: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir.as_ref())?;
     let safe_name: String = if !doc.number.is_empty() {
         doc.number.clone()
@@ -424,7 +551,7 @@ pub fn export_doc_pdf_to_dir_branded(
     .collect();
 
     let path = dir.as_ref().join(format!("{safe_name}.pdf"));
-    let bytes = render_doc_pdf_bytes_branded(doc, customer, brand);
+    let bytes = render_doc_pdf_bytes_with_images(doc, customer, brand, image_bytes);
     std::fs::write(&path, bytes)?;
     Ok(path)
 }
@@ -603,6 +730,65 @@ mod tests {
     use schwarck_core::finance::{DocDiscount, DocTax, DocWithholding};
     use schwarck_core::models::{DocLineItem, DocPaymentRecord};
     use std::time::Instant;
+
+    /// Cuántas veces sale `needle` en el PDF.
+    fn count(hay: &[u8], needle: &[u8]) -> usize {
+        hay.windows(needle.len()).filter(|w| *w == needle).count()
+    }
+
+    #[test]
+    fn line_images_go_into_the_pdf_as_thumbnails() {
+        // Un PNG con transparencia (300 × 150) y un JPG (40 × 80).
+        let mut png = Vec::new();
+        let rgba = image::RgbaImage::from_fn(300, 150, |x, _| image::Rgba([200, 30, 30, if x < 150 { 255 } else { 0 }]));
+        image::DynamicImage::ImageRgba8(rgba).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).expect("png");
+        let mut jpg = Vec::new();
+        let rgb = image::RgbImage::from_pixel(40, 80, image::Rgb([20, 120, 220]));
+        image::DynamicImage::ImageRgb8(rgb).write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).expect("jpg");
+        let line = |name: &str, image: &str| {
+            let mut it = DocLineItem { name: name.into(), qty: 1.0, price: 10.0, ..Default::default() };
+            if !image.is_empty() {
+                it.extra.insert("image".into(), serde_json::json!(image));
+            }
+            it
+        };
+        let doc = DocRecord {
+            id: "m_pdf_img".into(),
+            doc_type: "quote".into(),
+            number: "COT-2026-0001".into(),
+            currency: "USD".into(),
+            items: vec![
+                line("Taza", "storage://negocio/photos/2026/12/a.png"),
+                line("Bolsa", "storage://negocio/photos/2026/12/b.jpg"),
+                line("Otra taza", "storage://negocio/photos/2026/12/a.png"),
+                line("Sin foto", ""),
+                line("No está en el equipo", "storage://negocio/photos/2026/12/lejos.png"),
+            ],
+            ..Default::default()
+        };
+        let loader = |uri: &str| match uri {
+            "storage://negocio/photos/2026/12/a.png" => Some(png.clone()),
+            "storage://negocio/photos/2026/12/b.jpg" => Some(jpg.clone()),
+            _ => None,
+        };
+        let bytes = render_doc_pdf_bytes_with_images(&doc, None, &PdfBrand::default(), &loader);
+        assert!(bytes.starts_with(b"%PDF-"));
+        // Dos imágenes distintas (la repetida se reutiliza) y la máscara del PNG transparente.
+        assert_eq!(count(&bytes, b"/Subtype /Image"), 3);
+        assert_eq!(count(&bytes, b"/SMask"), 1);
+        assert!(count(&bytes, b"/Im1 Do") == 2 && count(&bytes, b"/Im2 Do") == 1);
+        assert!(count(&bytes, b"/FlateDecode") >= 3);
+        // La grande se reduce a 160 px de lado (imagen y máscara: 160 × 80); la pequeña se queda igual.
+        assert_eq!((count(&bytes, b"/Width 160"), count(&bytes, b"/Width 40"), count(&bytes, b"/Height 80")), (2, 1, 3));
+        // Sin imágenes que leer, el PDF es el de siempre.
+        let plain = render_doc_pdf_bytes_with_images(&doc, None, &PdfBrand::default(), &|_| None);
+        assert_eq!(plain, render_doc_pdf_bytes_branded(&doc, None, &PdfBrand::default()));
+        assert_eq!(count(&plain, b"/XObject"), 0);
+        // Algo que no es una imagen tampoco rompe nada.
+        let junk = render_doc_pdf_bytes_with_images(&doc, None, &PdfBrand::default(), &|_| Some(b"no soy una imagen".to_vec()));
+        assert_eq!(count(&junk, b"/Subtype /Image"), 0);
+        assert_eq!((fit_box(300, 150, 16.0), fit_box(40, 80, 16.0)), ((16.0, 8.0), (8.0, 16.0)));
+    }
 
     #[test]
     fn wrap_lines_splits_words_and_marks_the_cut() {

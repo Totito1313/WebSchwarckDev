@@ -5908,6 +5908,8 @@ dependencies = [
 name = "schwarck-pdf"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "miniz_oxide 0.8.9",
  "pdf-writer",
  "schwarck-core",
  "serde",

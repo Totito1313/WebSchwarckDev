@@ -274,6 +274,63 @@ impl SchwarckApp {
         local.exists().then_some(local)
     }
 
+    /// Baja a la carpeta `media` la copia de los `storage://…` que falten (subidos desde otro equipo
+    /// o desde el teléfono), para poder enseñarlos y meterlos en el PDF. Sin sesión no hace nada; lo
+    /// que no se pudo bajar se vuelve a intentar la próxima vez que se pida.
+    pub fn fetch_local_copies(&mut self, uris: Vec<String>, cx: &mut Context<Self>) {
+        let dir = st::media_dir();
+        let mut want: Vec<FileRef> = Vec::new();
+        for uri in uris {
+            let Some((bucket, path)) = st::parse_uri(&uri) else { continue };
+            let Some(file) = st::find_by_location(&self.db, bucket, path) else { continue };
+            if st::local_path(&dir, &file).exists() || self.files_fetching.contains(&file.id) || want.iter().any(|f| f.id == file.id) {
+                continue;
+            }
+            want.push(file);
+        }
+        if want.is_empty() {
+            return;
+        }
+        self.files_fetching.extend(want.iter().map(|f| f.id.clone()));
+        let list = want.clone();
+        self.spawn_supabase(
+            cx,
+            move |client, _db| {
+                let (list, dir) = (list.clone(), dir.clone());
+                async move {
+                    let mut got = 0;
+                    let mut first_err = None;
+                    for f in &list {
+                        match client.download_object(&f.bucket, &f.path).await {
+                            Ok(bytes) => {
+                                let _ = std::fs::create_dir_all(&dir);
+                                if std::fs::write(st::local_path(&dir, f), bytes).is_ok() {
+                                    got += 1;
+                                }
+                            }
+                            Err(e) => {
+                                first_err.get_or_insert(e);
+                            }
+                        }
+                    }
+                    // Si no bajó ninguno, que se vea el error (y, si la sesión caducó, se renueve).
+                    match first_err {
+                        Some(e) if got == 0 => Err(e),
+                        _ => Ok(got),
+                    }
+                }
+            },
+            move |this, r, cx| {
+                for f in &want {
+                    this.files_fetching.remove(&f.id);
+                }
+                if matches!(r, Ok(n) if n > 0) {
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// Cuántos archivos esperan subir (para la isla y la pantalla de copias).
     pub fn files_waiting(&self) -> usize {
         self.db.pending_media().map(|v| v.len()).unwrap_or(0)
