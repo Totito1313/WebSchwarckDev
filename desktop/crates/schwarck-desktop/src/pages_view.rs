@@ -495,12 +495,12 @@ fn inline(key: &str, text: &str, w: &Work, pages: &[Page], p: Palette, cx: &mut 
 /* ── Piezas ────────────────────────────────────────────────────────────── */
 
 /// Una fila de menú (como `dropdown_item`).
-fn menu_row(id: String, ico: Option<IconName>, label: &str, desc: Option<&str>, danger: bool, disabled: bool, p: Palette) -> Stateful<Div> {
+pub(crate) fn menu_row(id: String, ico: Option<IconName>, label: &str, desc: Option<&str>, danger: bool, disabled: bool, p: Palette) -> Stateful<Div> {
     let row = dropdown_item(ElementId::Name(id.into()), ico, label.to_string(), desc.map(|d| SharedString::from(d.to_string())), None, danger, p);
     if disabled { row.opacity(0.5).cursor_default().hover(|s| s.bg(gpui::transparent_black())) } else { row }
 }
 
-fn panel_box(width: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
+pub(crate) fn panel_box(width: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
     div()
         .w(px(width))
         .rounded(px(22.0))
@@ -516,14 +516,14 @@ fn panel_box(width: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
 }
 
 /// Un menú abierto en un punto de la ventana (`PointMenu`, `bottom start`, a 4 px).
-fn at_point(seq: u64, at: Point<Pixels>, body: Div, priority: usize) -> AnyElement {
+pub(crate) fn at_point(seq: u64, at: Point<Pixels>, body: Div, priority: usize) -> AnyElement {
     deferred(anchored().position(point(at.x, at.y + px(4.0))).child(animate_popover_enter(ElementId::Name(format!("pg-pt-{seq}").into()), body)))
         .with_priority(priority)
         .into_any_element()
 }
 
 /// Un menú debajo de su botón, pegado a su borde derecho (`bottom end`; se voltea si no cabe).
-fn below_end(seq: u64, span: f32, body: Div) -> AnyElement {
+pub(crate) fn below_end(seq: u64, span: f32, body: Div) -> AnyElement {
     let target = Bounds::new(point(px(0.0), px(-span)), size(px(0.0), px(span)));
     deferred(
         anchored()
@@ -537,7 +537,7 @@ fn below_end(seq: u64, span: f32, body: Div) -> AnyElement {
 }
 
 /// Un menú debajo de su botón, desde su borde izquierdo (`bottom start`).
-fn below_start(seq: u64, span: f32, body: Div) -> AnyElement {
+pub(crate) fn below_start(seq: u64, span: f32, body: Div) -> AnyElement {
     let target = Bounds::new(point(px(0.0), px(-span)), size(px(0.0), px(span)));
     deferred(
         anchored()

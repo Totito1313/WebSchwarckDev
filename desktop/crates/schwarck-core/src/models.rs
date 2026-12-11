@@ -1277,21 +1277,200 @@ pub fn csv_text(rows: &[Vec<String>]) -> String {
     format!("\u{feff}{}", body.join("\r\n"))
 }
 
+/// Una campaña de Marketing (`newCampaign` de `negocio-contenido.js`): marca, estado, fechas,
+/// objetivo, presupuesto y lo gastado, los leads que se esperan y su color. Lo que no se conoce se
+/// guarda tal cual.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Campaign {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub name: String,
-    #[serde(default)]
-    pub channel: String,
-    #[serde(default)]
-    pub status: String, // "planned" | "active" | "paused" | "done"
-    #[serde(default)]
+    #[serde(rename = "brandId", default, deserialize_with = "de_str")]
+    pub brand_id: String,
+    /// `planned` | `active` | `done`.
+    #[serde(default, deserialize_with = "de_str")]
+    pub status: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub start: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub end: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub goal: String,
+    #[serde(default, deserialize_with = "de_num")]
     pub budget: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_num")]
+    pub spent: f64,
+    #[serde(default, deserialize_with = "de_str")]
     pub currency: String,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(rename = "leadsTarget", default, deserialize_with = "de_num")]
+    pub leads_target: f64,
+    #[serde(default, deserialize_with = "de_str")]
+    pub color: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub notes: String,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una publicación (`newPost`): marca, fecha y hora, formato, categoría, papel en el embudo,
+/// etapa, color de portada, guion visual, los copys de Instagram y Facebook, hashtags, campaña,
+/// pilar, enlace y sus resultados (`metrics`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Post {
+    pub id: String,
+    #[serde(rename = "brandId", default, deserialize_with = "de_str")]
+    pub brand_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub title: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub date: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub time: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub format: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub category: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub role: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub status: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub assignee: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub color: String,
+    #[serde(rename = "assetUrl", default, deserialize_with = "de_str")]
+    pub asset_url: String,
+    #[serde(rename = "visualScript", default, deserialize_with = "de_str")]
+    pub visual_script: String,
+    #[serde(rename = "copyIg", default, deserialize_with = "de_str")]
+    pub copy_ig: String,
+    #[serde(rename = "copyFb", default, deserialize_with = "de_str")]
+    pub copy_fb: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub hashtags: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub notes: String,
+    #[serde(rename = "campaignId", default, deserialize_with = "de_str")]
+    pub campaign_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub pillar: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub url: String,
+    /// `{ reach, likes, comments, saves, shares, clicks, follows }`.
+    #[serde(default)]
+    pub metrics: serde_json::Map<String, Value>,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
+    pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Post {
+    /// `Number(p.metrics?.[k]) || 0`.
+    pub fn metric(&self, key: &str) -> f64 {
+        match self.metrics.get(key) {
+            Some(Value::Number(n)) => n.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// `production.headline` (el titular de la pieza en la vista previa).
+    pub fn headline(&self) -> &str {
+        self.extra.get("production").and_then(|p| p.get("headline")).and_then(Value::as_str).unwrap_or("")
+    }
+}
+
+/// Los colores de una marca.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrandColors {
+    #[serde(default, deserialize_with = "de_str")]
+    pub primary: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub secondary: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub accent: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una imagen o captura de una marca (por dirección o subida).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrandAsset {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub title: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub url: String,
+    #[serde(rename = "darkUrl", default, deserialize_with = "de_str")]
+    pub dark_url: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub note: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Un logo en SVG (su código).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BrandSvg {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub title: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub code: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una marca del estudio: identidad (colores, tono, tipografía, logo), estrategia (público,
+/// pilares, cadencia, llamada a la acción, enlace, hashtags) y sus recursos.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Brand {
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub handle: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub industry: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub tone: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub fonts: String,
+    #[serde(default)]
+    pub colors: BrandColors,
+    #[serde(default, deserialize_with = "de_str")]
+    pub guidelines: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub audience: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub pillars: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub hashtags: String,
+    #[serde(rename = "hashtagSets", default, deserialize_with = "de_str")]
+    pub hashtag_sets: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub cadence: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub followers: f64,
+    #[serde(default, deserialize_with = "de_str")]
+    pub cta: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub link: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub logo: String,
+    #[serde(default)]
+    pub assets: Vec<BrandAsset>,
+    #[serde(default)]
+    pub svgs: Vec<BrandSvg>,
+    #[serde(default, deserialize_with = "de_num")]
+    pub order: f64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1500,6 +1679,8 @@ pub struct DashboardSnapshot {
     pub catalog: Vec<CatalogItem>,
     pub pay_templates: Vec<PayTemplate>,
     pub campaigns: Vec<Campaign>,
+    pub posts: Vec<Post>,
+    pub brands: Vec<Brand>,
     pub pages: Vec<Page>,
     pub monthly_12m: Vec<MonthlyPoint>,
     pub aging: AgingSummary,
@@ -2232,14 +2413,68 @@ impl LocalDb {
             c.id = gen_crm_id("cmp");
         }
         if c.status.is_empty() {
-            c.status = "active".into();
+            c.status = "planned".into();
         }
         if c.currency.is_empty() {
-            c.currency = "USD".into();
+            c.currency = BASE_CURRENCY.into();
         }
         c.updated_at = now_iso();
         self.upsert_crm_local("crm_campaigns", &c.id, &serde_json::to_value(&c)?)?;
         Ok(c)
+    }
+
+    pub fn delete_campaign(&self, id: &str) -> Result<()> {
+        self.delete_crm_local("crm_campaigns", id)?;
+        Ok(())
+    }
+
+    pub fn list_posts(&self) -> Result<Vec<Post>> {
+        parse_rows(self.list_crm_rows("crm_posts")?)
+    }
+
+    pub fn save_post(&self, mut x: Post) -> Result<Post> {
+        if x.id.is_empty() {
+            x.id = gen_crm_id("pst");
+        }
+        x.updated_at = now_iso();
+        self.upsert_crm_local("crm_posts", &x.id, &serde_json::to_value(&x)?)?;
+        Ok(x)
+    }
+
+    pub fn delete_post(&self, id: &str) -> Result<()> {
+        self.delete_crm_local("crm_posts", id)?;
+        Ok(())
+    }
+
+    pub fn list_brands(&self) -> Result<Vec<Brand>> {
+        parse_rows(self.list_crm_rows("crm_brands")?)
+    }
+
+    pub fn save_brand(&self, mut b: Brand) -> Result<Brand> {
+        if b.id.is_empty() {
+            b.id = gen_crm_id("brd");
+        }
+        b.extra.insert("updatedAt".into(), Value::String(now_iso()));
+        self.upsert_crm_local("crm_brands", &b.id, &serde_json::to_value(&b)?)?;
+        Ok(b)
+    }
+
+    pub fn delete_brand(&self, id: &str) -> Result<()> {
+        self.delete_crm_local("crm_brands", id)?;
+        Ok(())
+    }
+
+    /// `ensureBrands`: si no hay ninguna marca, las tres del estudio. Devuelve cuántas creó.
+    pub fn ensure_brands(&self) -> Result<usize> {
+        if !self.list_brands()?.is_empty() {
+            return Ok(0);
+        }
+        let list = crate::marketing::default_brands();
+        let n = list.len();
+        for b in list {
+            self.save_brand(b)?;
+        }
+        Ok(n)
     }
 
     pub fn list_pages(&self) -> Result<Vec<Page>> {
@@ -2387,6 +2622,8 @@ impl LocalDb {
         let catalog = self.list_catalog()?;
         let pay_templates = self.list_pay_templates()?;
         let campaigns = self.list_campaigns()?;
+        let posts = self.list_posts()?;
+        let brands = self.list_brands()?;
         let pages = self.list_pages()?;
         let today = today_iso();
 
@@ -2464,6 +2701,8 @@ impl LocalDb {
             catalog,
             pay_templates,
             campaigns,
+            posts,
+            brands,
             pages,
             monthly_12m,
             aging,
@@ -2668,11 +2907,11 @@ impl LocalDb {
         let cmp = Campaign {
             id: "m_demo_cmp_1".into(),
             name: "Lanzamiento Apps Nativas 2026".into(),
-            channel: "Instagram + WhatsApp".into(),
             status: "active".into(),
             budget: 350.0,
             currency: "USD".into(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_campaigns", &cmp.id, &serde_json::to_value(&cmp)?, &now, None)?;
 

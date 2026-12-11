@@ -20,6 +20,8 @@ pub enum Options {
     ExpenseCategories,
     /// Los proveedores guardados (el `ComboBox` de «Proveedor»).
     Vendors,
+    /// `brands()`: las marcas de Marketing.
+    Brands,
     /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
     PayMethods,
 }
@@ -53,6 +55,9 @@ pub enum FieldKind {
     /// «Recibo» de `ExpenseForm`: «Subir foto o PDF» (o «Cambiar»), «Ver» y «Quitar». El valor es el
     /// recibo en JSON (`{ id, type, name, size }`) o nada.
     Receipt,
+    /// El color de `CampaignForm`: un `radiogroup` de círculos `size-8`; el elegido con
+    /// `ring-2 ring-foreground ring-offset-2`.
+    Swatches(&'static [&'static str]),
 }
 
 #[derive(Clone, Debug)]
@@ -610,16 +615,51 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 vec![FieldSpec::new("category", "Categoría", Select(Options::ExpenseCategories)).full()],
             )
         }
-        // `CampaignForm` (`MarketingMas.jsx:466-549`).
-        ModalKind::NewCampaign => base(
-            "Nueva campaña",
-            "Crear campaña",
+        // `CampaignForm` (`MarketingMas.jsx:466-549`); editando, la papelera del pie.
+        ModalKind::NewCampaign | ModalKind::EditCampaign => {
+            let editing = kind == ModalKind::EditCampaign;
+            FormSpec {
+                delete: editing.then(|| SharedString::from("Eliminar campaña")),
+                ..base(
+                    if editing { "Editar campaña" } else { "Nueva campaña" },
+                    if editing { "Guardar" } else { "Crear campaña" },
+                    640.0,
+                    vec![
+                        FieldSpec::new("name", "Nombre", Text).req("").full().ph("Lanzamiento de la versión 2"),
+                        FieldSpec::new("brand", "Marca", Select(Options::Brands)),
+                        FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
+                        FieldSpec::new("color", "Color", Swatches(&schwarck_core::marketing::CAMPAIGN_COLORS)).full(),
+                        FieldSpec::new("start", "Empieza", Date),
+                        FieldSpec::new("end", "Termina", Date),
+                        FieldSpec::new("goal", "Objetivo", Area(2)).full().ph("Qué quieres conseguir: 50 descargas, 10 clientes nuevos…"),
+                        FieldSpec::new("budget", "Presupuesto", Amount),
+                        FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("En anuncios, diseño…"),
+                        FieldSpec::new("currency", "Moneda", Currency).full(),
+                        FieldSpec::new("target", "Leads que esperas", Amount).desc("Para ver el avance y el coste por lead."),
+                        FieldSpec::new("notes", "Notas", Area(2)).full(),
+                    ],
+                )
+            }
+        }
+        // `AssetForm` de la ficha de una marca.
+        ModalKind::AddBrandAsset => base(
+            "Añadir imagen por dirección",
+            "Añadir",
+            560.0,
+            vec![
+                FieldSpec::new("title", "Nombre", Text).req("").full().ph("Pantalla de inicio"),
+                FieldSpec::new("url", "Dirección de la imagen", Text).req("").full().ph("/img/… o https://…").desc("Una ruta del sitio (/img/…) o una dirección https."),
+                FieldSpec::new("darkUrl", "Versión oscura", Text).full().ph("Opcional").desc("Si la tiene, se usa al ver los recursos en oscuro."),
+            ],
+        ),
+        // `SvgForm`.
+        ModalKind::AddBrandSvg => base(
+            "Añadir SVG",
+            "Añadir",
             640.0,
             vec![
-                FieldSpec::new("name", "Nombre", Text).req("").full().ph("Lanzamiento de la versión 2"),
-                FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
-                FieldSpec::new("budget", "Presupuesto", Amount),
-                FieldSpec::new("currency", "Moneda", Currency).full(),
+                FieldSpec::new("title", "Nombre", Text).req("").full().ph("Logo en blanco"),
+                FieldSpec::new("code", "Código", Area(8)).req("").full().ph("<svg …>…</svg>").desc("Pega el código completo, desde <svg hasta </svg>."),
             ],
         ),
         ModalKind::NewPage => base(
@@ -697,7 +737,8 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         | ModalKind::LostLead
         | ModalKind::LeadOnboarding
         | ModalKind::NewProject
-        | ModalKind::HoursEntry => base("", "", 560.0, vec![]),
+        | ModalKind::HoursEntry
+        | ModalKind::NewPost => base("", "", 560.0, vec![]),
     }
 }
 
@@ -938,6 +979,24 @@ mod tests {
         assert_eq!((recat.title.as_ref(), recat.submit.as_ref()), ("Categoría de 3 gastos", "Cambiar"));
         let one = form_spec(ModalKind::RecatExpenses, false, &BTreeMap::from([("__n", "1".to_string())]));
         assert_eq!(one.title.as_ref(), "Categoría de 1 gasto");
+    }
+
+    #[test]
+    fn campaign_and_brand_forms_follow_marketing_mas() {
+        let spec = form_spec(ModalKind::NewCampaign, false, &BTreeMap::new());
+        let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec!["name", "brand", "status", "color", "start", "end", "goal", "budget", "spent", "currency", "target", "notes"]);
+        assert_eq!((spec.title.as_ref(), spec.submit.as_ref(), spec.width), ("Nueva campaña", "Crear campaña", 640.0));
+        assert!(spec.delete.is_none());
+        assert_eq!(spec.fields[8].description.as_ref(), "En anuncios, diseño…");
+        let edit = form_spec(ModalKind::EditCampaign, true, &BTreeMap::new());
+        assert_eq!((edit.title.as_ref(), edit.submit.as_ref()), ("Editar campaña", "Guardar"));
+        assert!(edit.delete.is_some());
+        let asset = form_spec(ModalKind::AddBrandAsset, false, &BTreeMap::new());
+        assert_eq!(asset.fields.iter().map(|f| f.key).collect::<Vec<_>>(), vec!["title", "url", "darkUrl"]);
+        assert_eq!(asset.title.as_ref(), "Añadir imagen por dirección");
+        let svg = form_spec(ModalKind::AddBrandSvg, false, &BTreeMap::new());
+        assert_eq!((svg.title.as_ref(), svg.width, svg.fields[1].kind), ("Añadir SVG", 640.0, FieldKind::Area(8)));
     }
 
     #[test]

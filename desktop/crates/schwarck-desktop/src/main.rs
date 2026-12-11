@@ -18,6 +18,8 @@ mod forms;
 mod hours;
 mod lead_dialogs;
 mod markdown;
+mod marketing_pages;
+mod marketing_view;
 mod pages_view;
 mod projects;
 mod richtext;
@@ -40,7 +42,7 @@ use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
-    Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord,
+    CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord,
     HomeWidgetSlot, Lead, Page, PayTemplate, TimeEntry, build_whatsapp_reminder,
     default_home_layout, today_iso,
 };
@@ -233,7 +235,7 @@ impl Section {
             Section::Tareas => ("Nueva tarea", ModalKind::NewTask),
             Section::Paginas => ("Nueva página", ModalKind::NewPage),
             Section::Gastos => ("Nuevo gasto", ModalKind::NewExpense),
-            Section::Marketing => ("Nueva campaña", ModalKind::NewCampaign),
+            Section::Marketing => ("Nueva publicación", ModalKind::NewPost),
             Section::Portal => ("Nuevo mensaje", ModalKind::NewChat),
             Section::FormasCobro => ("Forma de cobro", ModalKind::NewPayTemplate),
             _ => ("Nueva factura", ModalKind::NewDoc("invoice")),
@@ -262,13 +264,19 @@ const CREATE_ACTIONS: &[(&str, &str, &str, IconName, ModalKind)] = &[
     ("project", "Trabajo", "Nuevo proyecto", IconName::Folder, ModalKind::NewProject),
     ("page", "Trabajo", "Nueva página", IconName::SquareArticle, ModalKind::NewPage),
     ("expense", "Dinero", "Nuevo gasto", IconName::Wallet, ModalKind::NewExpense),
-    ("campaign", "Crecer", "Nueva campaña", IconName::Megaphone, ModalKind::NewCampaign),
+    ("post", "Crecer", "Nueva publicación", IconName::Megaphone, ModalKind::NewPost),
 ];
 
 /// `gpui-component` toma del tema el marcador, el cursor y la selección de sus campos: se
 /// alinean con `--field-placeholder`, `--foreground` y `--accent` cada vez que cambia el tema.
 /// `placeholder` del `SearchField` de cada pantalla de Ventas (`searchPlaceholder` de su `DataGrid`,
 /// `Leads.jsx:937` y `Catalogo.jsx:102`).
+/// `ring-2 ring-offset-2`: el aro con su hueco del color de fondo.
+fn ring_offset(gap: gpui::Hsla, color: gpui::Hsla) -> Vec<gpui::BoxShadow> {
+    let shadow = |spread: f32, c: gpui::Hsla| gpui::BoxShadow { color: c, offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(spread), inset: false };
+    vec![shadow(4.0, color), shadow(2.0, gap)]
+}
+
 /// `localStorage['negocio-periodo']`: el periodo de Inicio y Gastos.
 const PERIOD_META_KEY: &str = "ui:negocio-periodo";
 
@@ -395,6 +403,13 @@ pub enum ModalKind {
     EditExpense,
     /// «Cambiar categoría» de la barra de acciones de Gastos.
     RecatExpenses,
+    /// `#/marketing/nueva`: la publicación se crea y se abre.
+    NewPost,
+    /// `CampaignForm` con una campaña.
+    EditCampaign,
+    /// `AssetForm` y `SvgForm` de la ficha de una marca.
+    AddBrandAsset,
+    AddBrandSvg,
     NewCampaign,
     NewPage,
     NewChat,
@@ -601,6 +616,10 @@ pub struct SchwarckApp {
     /// Páginas (`Paginas.jsx`): la página abierta (`#/paginas/<id>`) y lo de la pantalla.
     pub page_open: Option<String>,
     pub pages_ui: pages_view::PagesUi,
+    /// Marketing: la vista, la marca elegida, lo abierto y sus campos.
+    pub mk: marketing_view::MkUi,
+    /// La campaña de `CampaignForm`.
+    pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
     pub hours_t_project: String,
     pub hours_t_task: String,
@@ -868,6 +887,15 @@ impl SchwarckApp {
         let task_in = task_page::TaskInputs::new(window, cx);
         let rich_link_url = richtext::link_input(window, cx);
         let pages_ui = pages_view::PagesUi::new(window, cx, pages_view::read_open(db.get_meta(pages_view::OPEN_META).ok().flatten()));
+        let mk_meta = |k: &str| db.get_meta(k).ok().flatten();
+        let mk_view = mk_meta(marketing_view::VIEW_META)
+            .and_then(|v| schwarck_core::marketing::VIEWS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
+            .unwrap_or("calendario");
+        let mk_period = mk_meta(marketing_view::PERIOD_META)
+            .and_then(|v| schwarck_core::dinero::PERIODS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
+            .unwrap_or("month");
+        let mk_brand = mk_meta(marketing_view::BRAND_META).unwrap_or_else(|| "all".into());
+        let mk = marketing_view::MkUi::new(window, cx, mk_view, mk_brand, mk_period);
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
@@ -1010,6 +1038,8 @@ impl SchwarckApp {
             hours_form: None,
             page_open: None,
             pages_ui,
+            mk,
+            editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
             hours_t_task: "_none".into(),
@@ -1494,6 +1524,14 @@ impl SchwarckApp {
         if section == Section::Gastos {
             self.gastos_ensure_categories();
         }
+        // Marketing abre en su vista (sin pieza, campaña ni marca abiertas) y trae sus marcas.
+        self.mk.post = None;
+        self.mk.campaign = None;
+        self.mk.brand_page = None;
+        self.mk.menu = None;
+        if section == Section::Marketing {
+            self.mk_ensure_brands();
+        }
         // Horas: el temporizador sin proyecto ni tarea elegidos.
         self.hours_t_project.clear();
         self.hours_t_task = "_none".into();
@@ -1667,7 +1705,7 @@ impl SchwarckApp {
             "horas" => self.go_section(Section::Horas, cx),
             "pagina" => self.open_modal(ModalKind::NewPage, window, cx),
             "gasto" => self.open_modal(ModalKind::NewExpense, window, cx),
-            "publicacion" => self.open_modal(ModalKind::NewCampaign, window, cx),
+            "publicacion" => self.open_modal(ModalKind::NewPost, window, cx),
             "go:cobros" => self.go_section(Section::Cobros, cx),
             "go:facturas" => self.go_section(Section::Facturas, cx),
             "go:tareas" => self.go_section(Section::Tareas, cx),
@@ -1770,6 +1808,7 @@ impl SchwarckApp {
             || self.tasks_menu.is_some()
             || self.tasks_bar_menu.is_some()
             || self.pages_ui.menu.is_some()
+            || self.mk.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1785,6 +1824,7 @@ impl SchwarckApp {
             self.tasks_sub = None;
             self.tasks_bar_menu = None;
             self.pages_ui.menu = None;
+            self.mk.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2600,6 +2640,9 @@ impl SchwarckApp {
             self.push_toast("AlertDialog verificado (ningún dato real borrado)", Tone::Accent, cx);
             return;
         }
+        if self.mk_confirm(&req, cx) {
+            return;
+        }
         // «Eliminar página»: con sus subpáginas; se vuelve a la madre (o a la lista).
         if req.table == "crm_pages" {
             if let Some(id) = req.ids.first() {
@@ -2755,6 +2798,21 @@ impl SchwarckApp {
             self.create_and_edit_doc(doc_type, cx);
             return;
         }
+        // `#/marketing/nueva`: Marketing con la publicación nueva abierta.
+        if kind == ModalKind::NewPost {
+            if self.active_section != Section::Marketing {
+                self.go_section(Section::Marketing, cx);
+            }
+            self.mk_new_post(None, None, None, None, cx);
+            return;
+        }
+        if kind == ModalKind::NewCampaign {
+            if self.active_section != Section::Marketing {
+                self.go_section(Section::Marketing, cx);
+            }
+            self.mk_open_campaign_form(None, window, cx);
+            return;
+        }
         // `#/gastos/nuevo`: Gastos con `ExpenseForm` abierto encima.
         if kind == ModalKind::NewExpense {
             if self.active_section != Section::Gastos || self.gastos_categories {
@@ -2801,11 +2859,6 @@ impl SchwarckApp {
             ModalKind::AddDocLine => {
                 v.insert("qty", "1".into());
                 v.insert("price", "0".into());
-            }
-            ModalKind::NewCampaign => {
-                v.insert("status", "planned".into());
-                v.insert("budget", "0".into());
-                v.insert("currency", "USD".into());
             }
             ModalKind::SetBcvRate => {
                 v.insert("rate", forms::amount_text_es(self.bcv_rate));
@@ -3097,20 +3150,9 @@ impl SchwarckApp {
                 self.submit_expense(&v, cx);
             }
             ModalKind::RecatExpenses => self.submit_recat(&v, cx),
-            ModalKind::NewCampaign => {
-                let _ = self.db.save_campaign(Campaign {
-                    name: text("name"),
-                    status: Some(text("status")).filter(|s| !s.is_empty()).unwrap_or_else(|| "planned".into()),
-                    budget: amount("budget"),
-                    currency: cur("currency"),
-                    ..Default::default()
-                });
-                self.close_modal(cx);
-                if !from_home && self.active_section != Section::Marketing {
-                    self.go_section(Section::Marketing, cx);
-                }
-                self.reload("Campaña creada", Tone::Success, cx);
-            }
+            ModalKind::NewCampaign | ModalKind::EditCampaign => self.submit_campaign(&v, cx),
+            ModalKind::AddBrandAsset => self.submit_brand_asset(&v, cx),
+            ModalKind::AddBrandSvg => self.submit_brand_svg(&v, cx),
             ModalKind::NewPage => {
                 let scope = self.page_scope_customer.take();
                 let scope_project = self.page_scope_project.take();
@@ -3158,7 +3200,8 @@ impl SchwarckApp {
             | ModalKind::LostLead
             | ModalKind::LeadOnboarding
             | ModalKind::NewProject
-            | ModalKind::HoursEntry => self.close_modal(cx),
+            | ModalKind::HoursEntry
+            | ModalKind::NewPost => self.close_modal(cx),
         }
     }
 
@@ -3175,11 +3218,12 @@ impl SchwarckApp {
                 | ModalKind::LeadOnboarding
                 | ModalKind::NewProject
                 | ModalKind::HoursEntry
+                | ModalKind::NewPost
         )
     }
 
     fn form_editing(kind: ModalKind) -> bool {
-        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject | ModalKind::EditExpense)
+        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject | ModalKind::EditExpense | ModalKind::EditCampaign)
     }
 
     fn current_form_spec(&self) -> Option<forms::FormSpec> {
@@ -3643,6 +3687,33 @@ impl SchwarckApp {
                 }
                 // «Recibo» de `ExpenseForm`: `UploadButton` («Subir foto o PDF» o «Cambiar»), «Ver» y
                 // «Quitar». Subir necesita la sesión del panel web; lo ya subido se ve en el navegador.
+                // El color de `CampaignForm`: círculos `size-8` y el elegido con su aro.
+                (FieldKind::Swatches(colors), _) => {
+                    let key = f.key;
+                    let current = self.form_values.get(key).cloned().unwrap_or_default();
+                    let mut row = div().flex().flex_wrap().gap(px(8.0));
+                    for c in colors.iter().copied() {
+                        let on = current == c;
+                        row = row.child(
+                            div()
+                                .id(ElementId::Name(format!("fsw-{key}-{c}").into()))
+                                .size(px(32.0))
+                                .rounded_full()
+                                .bg(gpui::rgb(schwarck_core::marketing::hex(c)))
+                                .cursor_pointer()
+                                .when(on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
+                                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, c.to_string(), window, cx))),
+                        );
+                    }
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(f.label.clone()))
+                        .child(row)
+                        .into_any_element()
+                }
                 (FieldKind::Receipt, _) => {
                     let key = f.key;
                     let receipt: Option<serde_json::Value> =
@@ -3715,6 +3786,9 @@ impl SchwarckApp {
                             if matches!(kind, ModalKind::EditExpense) {
                                 this.expense_ask_delete(cx);
                             }
+                            if matches!(kind, ModalKind::EditCampaign) {
+                                this.mk_ask_delete_campaign(cx);
+                            }
                         })),
                 )
                 .child(div().flex_1());
@@ -3783,6 +3857,7 @@ impl SchwarckApp {
                 schwarck_core::dinero::sorted_categories(&self.snapshot.categories, false).into_iter().map(|c| (c.id.clone(), c.name.clone())).collect()
             }
             forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
+            forms::Options::Brands => schwarck_core::marketing::sorted_brands(&self.snapshot.brands).into_iter().map(|b| (b.id.clone(), b.name.clone())).collect(),
             forms::Options::PayMethods => self.pay_method_options(),
         };
         let current = options.iter().find(|(k, _)| *k == value).map(|(_, l)| l.clone());
@@ -4383,7 +4458,7 @@ impl SchwarckApp {
             Section::Paginas => pages_view::render_pages(self, p, cx),
             Section::Cobros => dinero_view::render_cobros(self, p, cx),
             Section::Gastos => dinero_view::render_gastos(self, p, cx),
-            Section::Marketing => views::render_marketing(self, p, cx).into_any_element(),
+            Section::Marketing => marketing_view::render_marketing(self, p, cx),
             Section::Portal => views::render_portal(self, p, cx).into_any_element(),
             Section::MiNegocio => views::render_settings(self, p, cx).into_any_element(),
             Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
@@ -4868,6 +4943,7 @@ impl Render for SchwarckApp {
         // La ficha de una tarea: carga sus campos al abrir otra; lo mismo con una página.
         self.task_sync(window, cx);
         self.page_sync(window, cx);
+        self.mk_sync(window, cx);
         // Un temporizador en marcha (de antes de abrir la app o de la web) cuenta los segundos.
         if !self.timer_ticking && self.timer_is_running() {
             self.ensure_timer_ticker(cx);
@@ -4890,6 +4966,7 @@ impl Render for SchwarckApp {
             .chain(self.wiz.inputs())
             .chain(self.task_in.inputs())
             .chain(self.pages_ui.inputs())
+            .chain(self.mk.inputs())
             .chain([&self.rich_link_url, &self.hours_note])
             .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
@@ -4900,7 +4977,8 @@ impl Render for SchwarckApp {
                     .chain(self.lead_form.areas())
                     .chain(self.wiz.areas())
                     .chain(self.task_in.areas())
-                    .chain([&self.pages_ui.block])
+                    .chain([&self.pages_ui.block, &self.mk.script, &self.mk.copy_ig, &self.mk.copy_fb_in, &self.mk.notes])
+                    .chain(self.mk.b_areas.iter().map(|(_, e)| e))
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))
@@ -5515,6 +5593,7 @@ impl Render for SchwarckApp {
                         match req.table {
                             "crm_time_entries" => "Borrar",
                             "crm_expenses" if !req.close_editor => "Borrar",
+                            "__brand_asset__" | "__brand_svg__" => "Quitar",
                             "__timer__" => "Descartar",
                             _ => "Eliminar",
                         },

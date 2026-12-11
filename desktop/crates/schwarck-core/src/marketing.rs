@@ -1,0 +1,795 @@
+//! Marketing: marcas, publicaciones, campañas y plantillas de copy, con las reglas de
+//! `src/negocio-contenido.js` y lo que cuentan `Marketing.jsx`, `Pieza.jsx` y `MarketingMas.jsx`
+//! (el calendario, las copias, los resultados, el feed y las cifras de cada campaña).
+
+use crate::dinero::{Range, change, period_range, within};
+use crate::editor::num_text;
+use crate::finance::round2;
+use crate::models::{BASE_CURRENCY, Brand, BrandAsset, BrandColors, Campaign, Lead, Post, add_days_iso, date_text_es, gen_crm_id};
+use regex::Regex;
+use serde_json::Value;
+
+/* ── Catálogos ─────────────────────────────────────────────────────────── */
+
+/// `POST_STATUS` en su orden (`STATUS_ORDER`).
+pub const POST_STATUS: [(&str, &str); 6] =
+    [("idea", "Idea"), ("guion", "Guion"), ("diseno", "Diseño"), ("aprobado", "Aprobado"), ("programado", "Programado"), ("publicado", "Publicado")];
+
+pub fn status_label(k: &str) -> &'static str {
+    POST_STATUS.iter().find(|(x, _)| *x == k).map(|(_, l)| *l).unwrap_or("Idea")
+}
+
+pub fn status_index(k: &str) -> usize {
+    POST_STATUS.iter().position(|(x, _)| *x == k).unwrap_or(0)
+}
+
+/// `ROLES`: clave, nombre, sigla y para qué sirve.
+pub const ROLES: [(&str, &str, &str, &str); 4] = [
+    ("tof", "Atracción", "TOF", "Llega a gente nueva: problemas comunes, tendencias, curiosidades."),
+    ("mof", "Autoridad", "MOF", "Enseña y genera confianza: tutoriales, comparativas, procesos."),
+    ("bof", "Conversión", "BOF", "Lleva a la acción: lanzamientos, ofertas, testimonios, llamadas a descargar."),
+    ("com", "Comunidad", "COM", "Cuida a quien ya te sigue: preguntas, respuestas, detrás de cámaras."),
+];
+
+pub fn role(k: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    ROLES.iter().find(|r| r.0 == k)
+}
+
+/// `ROLE_HEX` de `Marketing.jsx`.
+pub fn role_hex(k: &str) -> u32 {
+    match k {
+        "tof" => 0x00b8d4,
+        "mof" => 0x8e5bd6,
+        "bof" => 0x34c759,
+        _ => 0xf97316,
+    }
+}
+
+/// `FORMATS`.
+pub const FORMATS: [(&str, &str); 5] = [("reel", "Reel"), ("carrusel", "Carrusel"), ("imagen", "Imagen"), ("historia", "Historia"), ("video", "Video largo")];
+
+/// `FORMATS[k]?.[0] || k`.
+pub fn format_label(k: &str) -> String {
+    FORMATS.iter().find(|(x, _)| *x == k).map(|(_, l)| (*l).to_string()).unwrap_or_else(|| k.to_string())
+}
+
+pub const POST_CATEGORIES: [&str; 8] = ["Lanzamiento", "Producto", "Educativo", "Testimonio", "Detrás de cámaras", "Promoción", "Comunidad", "Tendencia"];
+pub const COVER_COLORS: [&str; 8] = ["#1d2126", "#00b8d4", "#0071bc", "#1f9d46", "#8e5bd6", "#f97316", "#d9a406", "#e0352b"];
+
+/// `METRICS`: los resultados que se apuntan de cada publicación.
+pub const METRICS: [(&str, &str); 7] = [
+    ("reach", "Alcance"),
+    ("likes", "Me gusta"),
+    ("comments", "Comentarios"),
+    ("saves", "Guardados"),
+    ("shares", "Compartidos"),
+    ("clicks", "Clics en el enlace"),
+    ("follows", "Seguidores nuevos"),
+];
+
+/// `CAMPAIGN_STATUS`.
+pub const CAMPAIGN_STATUS: [(&str, &str); 3] = [("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
+
+pub fn campaign_status_label(k: &str) -> &'static str {
+    CAMPAIGN_STATUS.iter().find(|(x, _)| *x == k).map(|(_, l)| *l).unwrap_or("Planificada")
+}
+
+pub const CAMPAIGN_COLORS: [&str; 8] = ["#00b8d4", "#0071bc", "#8e5bd6", "#1f9d46", "#f97316", "#d9a406", "#e0352b", "#1d2126"];
+
+/// `TEMPLATES`: las plantillas de copy.
+pub const TEMPLATES: [(&str, &str, &str); 3] = [("aida", "AIDA", "Atención, interés, deseo y acción"), ("pas", "PAS", "Problema, agitación y solución"), ("launch", "Lanzamiento", "Para anunciar algo nuevo")];
+
+/// Las vistas de Marketing (`TABS`).
+pub const VIEWS: [(&str, &str); 7] =
+    [("calendario", "Calendario"), ("tablero", "Tablero"), ("campanas", "Campañas"), ("resultados", "Resultados"), ("copias", "Copias"), ("feed", "Feed"), ("marcas", "Marcas")];
+
+/// Un color `#rrggbb` como número (o el gris de siempre).
+pub fn hex(c: &str) -> u32 {
+    let t = c.trim().trim_start_matches('#');
+    if t.len() == 6 { u32::from_str_radix(t, 16).unwrap_or(0x8a9096) } else { 0x8a9096 }
+}
+
+/* ── Marcas ────────────────────────────────────────────────────────────── */
+
+fn asset(title: &str, url: &str, dark: &str, note: &str) -> BrandAsset {
+    BrandAsset { id: gen_crm_id("ast"), title: title.into(), url: url.into(), dark_url: dark.into(), note: note.into(), ..Default::default() }
+}
+
+/// `DEFAULT_BRANDS`: las tres marcas del estudio, con sus capturas reales.
+pub fn default_brands() -> Vec<Brand> {
+    let cf = |slug: &str, title: &str| asset(title, &format!("/img/cerofiao/{slug}-540.webp"), &format!("/img/cerofiao/{slug}-dark-540.webp"), "Captura real de la app");
+    let colors = |p: &str, s: &str, a: &str| BrandColors { primary: p.into(), secondary: s.into(), accent: a.into(), ..Default::default() };
+    vec![
+        Brand {
+            name: "CeroFiao".into(),
+            handle: "@cerofiao".into(),
+            industry: "App de finanzas personales para Venezuela".into(),
+            tone: "Claro, práctico y cercano. Habla de tú y sin tecnicismos. Cuenta en bolívares, dólares, euros y USDT con la tasa del día.".into(),
+            fonts: "Inter (titulares 600, texto 400) · Anton para las cifras".into(),
+            colors: colors("#1d2126", "#00b8d4", "#1f9d46"),
+            guidelines: "Capturas reales de la app, en claro y en oscuro. Fondo de cielo (celeste a crema) y tarjetas azul nube. Cifras grandes y pocas palabras. Nada de fotos de banco ni promesas de dinero fácil.".into(),
+            audience: "Venezolanos de 22 a 45 años que cobran o gastan en varias monedas y quieren saber cuánto tienen de verdad. Usan Android, viven pendientes de la tasa y desconfían de las apps que piden sus datos.".into(),
+            pillars: "Tasas del día y conversión\nCuentas y presupuestos en varias monedas\nDeudas y metas de ahorro\nPrivacidad: tus datos se quedan en tu teléfono".into(),
+            hashtags: "#CeroFiao #FinanzasPersonales #Venezuela #DólarBCV #USDT".into(),
+            cta: "Descárgala gratis desde el enlace del perfil".into(),
+            link: "https://schwarckdev.com/cerofiao/".into(),
+            logo: "/img/cerofiao/icon.webp".into(),
+            assets: [("home", "Inicio"), ("conversor", "Conversor"), ("cuentas", "Cuentas"), ("deudas", "Deudas"), ("escaner", "Escáner de precios"), ("ahorros", "Ahorros"), ("analiticas", "Analíticas"), ("historial", "Historial")]
+                .iter()
+                .map(|(s, t)| cf(s, t))
+                .collect(),
+            order: 0.0,
+            ..Default::default()
+        },
+        Brand {
+            name: "Schwarck Developer".into(),
+            handle: "@schwarckdev".into(),
+            industry: "Estudio de apps nativas para Android".into(),
+            tone: "Directo y artesanal: cuenta cómo se hacen las cosas, sin humo ni jerga.".into(),
+            fonts: "DM Sans (texto) · Inter".into(),
+            colors: colors("#09090b", "#0284c7", "#5eead4"),
+            guidelines: "Negro obsidiana y blanco, con el degradado cian del logo como único color. Mucho aire, capturas reales y el proceso de desarrollo.".into(),
+            audience: "Personas y negocios que quieren una app propia bien hecha, y desarrolladores que siguen el proceso de un estudio pequeño.".into(),
+            pillars: "Detrás de cámaras del desarrollo\nLas apps del estudio: CeroFiao y Lion Fitness\nDiseño y privacidad\nConsejos para quien quiere su app".into(),
+            hashtags: "#SchwarckDev #Android #DesarrolloDeApps #Kotlin #IndieDev".into(),
+            cta: "Conoce el estudio en schwarckdev.com".into(),
+            link: "https://schwarckdev.com/".into(),
+            logo: "/favicon.svg".into(),
+            assets: vec![
+                asset("Isotipo S", "/favicon.svg", "", "SVG del logo"),
+                asset("Logotipo SD", "/img/schwarck-sd.svg", "", "SVG del logo"),
+                asset("Imagen para compartir", "/img/og-schwarck.jpg", "", "1200 × 630"),
+            ],
+            order: 1.0,
+            ..Default::default()
+        },
+        Brand {
+            name: "Lion Fitness".into(),
+            handle: "@lionfitness".into(),
+            industry: "App de entrenamiento (en desarrollo)".into(),
+            tone: "Enérgico y motivador, sin exagerar: progreso real, semana a semana.".into(),
+            fonts: "Inter".into(),
+            colors: colors("#111111", "#f59e0b", "#ef4444"),
+            guidelines: "Todavía en desarrollo: enseña los avances de la app y suma gente a la lista de espera. Ajusta los colores cuando la marca esté cerrada.".into(),
+            audience: "Gente que entrena en casa o en el gimnasio y quiere registrar su progreso sin complicarse.".into(),
+            pillars: "Avances de la app\nRutinas y consejos\nConstancia y progreso\nComunidad".into(),
+            hashtags: "#LionFitness #Entrenamiento #Gym #Fitness".into(),
+            cta: "Apúntate para probarla antes que nadie".into(),
+            link: "https://schwarckdev.com/lionfitness/".into(),
+            logo: "/img/lionfitness/logo.webp".into(),
+            assets: vec![asset("Logo", "/img/lionfitness/logo.webp", "", "")],
+            order: 2.0,
+            ..Default::default()
+        },
+    ]
+}
+
+/// «Marca nueva» de `Marcas`.
+pub fn new_brand(count: usize) -> Brand {
+    Brand {
+        name: "Marca nueva".into(),
+        colors: BrandColors { primary: "#1d2126".into(), secondary: "#00b8d4".into(), accent: "#1f9d46".into(), ..Default::default() },
+        cadence: 3.0,
+        order: count as f64,
+        ..Default::default()
+    }
+}
+
+/// `brands()`: por orden y luego por nombre.
+pub fn sorted_brands(list: &[Brand]) -> Vec<&Brand> {
+    let mut v: Vec<&Brand> = list.iter().collect();
+    v.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal).then_with(|| crate::models::locale_cmp_es(&a.name, &b.name)));
+    v
+}
+
+/// `brandColor`: el secundario de la marca, o el gris.
+pub fn brand_color(b: Option<&Brand>) -> String {
+    b.map(|b| b.colors.secondary.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| "#8a9096".into())
+}
+
+/// `pillarsOf`: los pilares, uno por línea.
+pub fn pillars_of(b: Option<&Brand>) -> Vec<String> {
+    b.map(|b| b.pillars.split('\n').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default()
+}
+
+/// `hashtagSets`: «Nombre: #uno #dos», uno por línea.
+pub fn hashtag_sets(b: Option<&Brand>) -> Vec<(String, String)> {
+    let re = Regex::new(r"^\s*([^:#]+?)\s*:\s*(.+)$").expect("regex");
+    b.map(|b| {
+        b.hashtag_sets
+            .split('\n')
+            .filter_map(|line| re.captures(line).map(|m| (m[1].to_string(), m[2].trim().to_string())))
+            .filter(|(_, tags)| tags.contains('#'))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/* ── Publicaciones ─────────────────────────────────────────────────────── */
+
+/// `newPost`: en la marca pedida (o la primera), hoy a las 12:00, como reel de producto.
+pub fn new_post(brands: &[Brand], brand_id: Option<&str>, date: Option<&str>, time: Option<&str>, campaign_id: Option<&str>, today: &str) -> Post {
+    let sorted = sorted_brands(brands);
+    let b = brand_id.and_then(|id| brands.iter().find(|b| b.id == id)).or_else(|| sorted.first().copied());
+    Post {
+        id: gen_crm_id("pst"),
+        brand_id: b.map(|b| b.id.clone()).unwrap_or_default(),
+        date: date.unwrap_or(today).to_string(),
+        time: time.unwrap_or("12:00").to_string(),
+        format: "reel".into(),
+        category: "Producto".into(),
+        role: "tof".into(),
+        status: "idea".into(),
+        color: COVER_COLORS[1].into(),
+        hashtags: b.map(|b| b.hashtags.clone()).unwrap_or_default(),
+        campaign_id: campaign_id.unwrap_or("").to_string(),
+        ..Default::default()
+    }
+}
+
+/// «Duplicar»: una semana después, como idea y sin resultados. Desde la pieza también sin enlace.
+pub fn duplicate_post(p: &Post, clear_url: bool) -> Post {
+    let mut d = p.clone();
+    d.id = gen_crm_id("pst");
+    if !d.date.is_empty() {
+        d.date = add_days_iso(&d.date, 7);
+    }
+    d.status = "idea".into();
+    d.metrics = serde_json::Map::new();
+    if clear_url {
+        d.url.clear();
+    }
+    d
+}
+
+/// `engagement`: me gusta, comentarios, guardados y compartidos sobre el alcance.
+pub fn engagement(p: &Post) -> Option<f64> {
+    let reach = p.metric("reach");
+    let touches: f64 = ["likes", "comments", "saves", "shares"].iter().map(|k| p.metric(k)).sum();
+    (reach != 0.0).then(|| touches / reach)
+}
+
+pub fn has_metrics(p: &Post) -> bool {
+    METRICS.iter().any(|(k, _)| p.metric(k) > 0.0)
+}
+
+/// `pctText`: «12,5 %» o «—».
+pub fn pct_text(v: Option<f64>) -> String {
+    match v {
+        Some(x) => format!("{} %", num_text(round2(x * 100.0))),
+        None => "—".into(),
+    }
+}
+
+/// `bigNum` (`es-VE`, sin decimales): «950», «12.345».
+pub fn big_num(n: f64) -> String {
+    let v = n.round() as i64;
+    let digits = v.abs().to_string();
+    let mut out = String::new();
+    if digits.len() > 4 {
+        for (i, ch) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                out.push('.');
+            }
+            out.push(ch);
+        }
+    } else {
+        out = digits;
+    }
+    if v < 0 { format!("-{out}") } else { out }
+}
+
+/// `leadsOf`: los leads que trajo una publicación.
+pub fn leads_of<'a>(post: &Post, leads: &'a [Lead]) -> Vec<&'a Lead> {
+    leads.iter().filter(|l| l.post_id == post.id).collect()
+}
+
+/// `igText`: el copy y, si no los lleva ya, los hashtags.
+pub fn ig_text(p: &Post) -> String {
+    let copy = p.copy_ig.trim();
+    let tags = p.hashtags.trim();
+    if !tags.is_empty() && !copy.contains(tags) { format!("{copy}\n\n{tags}").trim().to_string() } else { copy.to_string() }
+}
+
+const POINT: &str = "\u{1F449}";
+const CHECK: &str = "\u{2705}";
+
+/// `template(kind, post, brand)`: el esqueleto del copy (lo que va entre corchetes se reescribe).
+pub fn template(kind: &str, post: &Post, brand: Option<&Brand>) -> String {
+    let title = if post.title.is_empty() { "[tema]".to_string() } else { post.title.clone() };
+    let name = brand.map(|b| b.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "la marca".into());
+    let cta = brand.map(|b| b.cta.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| "[llamada a la acción]".into());
+    let lines: Vec<String> = match kind {
+        "pas" => vec![
+            title,
+            String::new(),
+            "[El problema, dicho como lo diría tu cliente.]".into(),
+            String::new(),
+            "[Lo que cuesta no resolverlo: tiempo, dinero, tranquilidad.]".into(),
+            String::new(),
+            format!("La solución: {name}. [Cómo lo resuelve, en una o dos frases.]"),
+            String::new(),
+            format!("{POINT} {cta}"),
+        ],
+        "launch" => {
+            let when = date_text_es(&post.date);
+            vec![
+                format!("Nuevo en {name}: {title}"),
+                String::new(),
+                format!("{CHECK} [Lo primero que puedes hacer]"),
+                format!("{CHECK} [Lo segundo]"),
+                format!("{CHECK} [Lo tercero]"),
+                String::new(),
+                format!("Desde el {}.", if when.is_empty() { "[fecha]".to_string() } else { when }),
+                format!("{POINT} {cta}"),
+            ]
+        }
+        _ => vec![
+            title,
+            String::new(),
+            "¿Te ha pasado que [el problema o la duda de tu público]?".into(),
+            String::new(),
+            format!("Con {name} [cómo lo resuelves, en una frase]."),
+            String::new(),
+            "Imagina [el resultado que quiere].".into(),
+            String::new(),
+            format!("{POINT} {cta}"),
+        ],
+    };
+    lines.join("\n")
+}
+
+/// `toFacebook`: sin el bloque de hashtags, con el enlace en vez de «link en la bio» y, al final,
+/// tres hashtags.
+pub fn to_facebook(ig: &str, brand: Option<&Brand>) -> String {
+    let tag_line = Regex::new(r"^\s*(#[\p{L}\p{N}_]+\s*)+$").expect("regex");
+    let joined: Vec<&str> = ig.split('\n').filter(|l| !tag_line.is_match(l)).collect();
+    let many = Regex::new(r"\n{3,}").expect("regex");
+    let mut text = many.replace_all(&joined.join("\n"), "\n\n").trim().to_string();
+    let link = brand.map(|b| b.link.clone()).unwrap_or_default();
+    let bio = Regex::new(r"(?i)(?:el |en el )?(?:link|enlace) (?:en|de|del) (?:(?:la|mi|nuestra|el|nuestro) )?(?:bio|perfil)").expect("regex");
+    text = bio.replace_all(&text, if link.is_empty() { "el enlace" } else { link.as_str() }).to_string();
+    if !link.is_empty() && !text.contains(&link) {
+        text.push_str(&format!("\n\n{link}"));
+    }
+    let tag = Regex::new(r"#[\p{L}\p{N}_]+").expect("regex");
+    let mut tags: Vec<&str> = Vec::new();
+    for m in tag.find_iter(ig) {
+        if !tags.contains(&m.as_str()) {
+            tags.push(m.as_str());
+        }
+    }
+    let tags = tags.into_iter().take(3).collect::<Vec<_>>().join(" ");
+    if tags.is_empty() { text } else { format!("{text}\n\n{tags}") }
+}
+
+/* ── Calendario y copias ──────────────────────────────────────────────── */
+
+/// Los 42 días de la rejilla del mes (de lunes) y cuántas semanas se ven (5 o 6).
+pub fn month_grid(ym: &str) -> (Vec<String>, usize) {
+    let Ok(first) = chrono::NaiveDate::parse_from_str(&format!("{ym}-01"), "%Y-%m-%d") else { return (Vec::new(), 5) };
+    use chrono::Datelike;
+    let start = first - chrono::Duration::days(i64::from(first.weekday().num_days_from_monday()));
+    let days: Vec<String> = (0..42).map(|i| (start + chrono::Duration::days(i)).format("%Y-%m-%d").to_string()).collect();
+    let weeks = if days[35].get(..7) == Some(ym) { 6 } else { 5 };
+    (days, weeks)
+}
+
+/// El mes `n` meses antes o después de `ym`.
+pub fn shift_month(ym: &str, n: i32) -> String {
+    let y: i32 = ym.get(..4).and_then(|s| s.parse().ok()).unwrap_or(2026);
+    let m: i32 = ym.get(5..7).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let t = y * 12 + (m - 1) + n;
+    format!("{:04}-{:02}", t.div_euclid(12), t.rem_euclid(12) + 1)
+}
+
+/// `Copias`: `upcoming` (de hoy en adelante y sin publicar, por fecha), `missing` (sin copy de
+/// Instagram, por fecha) o `all` (todas, la más reciente primero).
+pub fn copies<'a>(posts: &[&'a Post], scope: &str, today: &str) -> Vec<&'a Post> {
+    let when = |p: &Post| format!("{} {}", p.date, p.time);
+    let mut list: Vec<&Post> = posts
+        .iter()
+        .copied()
+        .filter(|p| match scope {
+            "upcoming" => p.date.as_str() >= today && p.status != "publicado",
+            "missing" => p.copy_ig.trim().is_empty(),
+            _ => true,
+        })
+        .collect();
+    if scope == "all" {
+        list.sort_by_key(|p| std::cmp::Reverse(when(p)));
+    } else {
+        list.sort_by_key(|p| when(p));
+    }
+    list
+}
+
+/// `byDate`.
+pub fn by_date(a: &Post, b: &Post) -> std::cmp::Ordering {
+    format!("{} {}", a.date, a.time).cmp(&format!("{} {}", b.date, b.time))
+}
+
+/// «Este mes» de la cabecera de Marketing.
+pub struct MonthKpis {
+    pub posts: usize,
+    pub published: usize,
+    pub reach: f64,
+    pub to_approve: usize,
+    pub active_campaigns: usize,
+    pub spent: f64,
+}
+
+pub fn month_kpis(posts: &[Post], campaigns: &[Campaign], today: &str) -> MonthKpis {
+    let ym = today.get(..7).unwrap_or("");
+    let month: Vec<&Post> = posts.iter().filter(|p| p.date.get(..7) == Some(ym)).collect();
+    let published: Vec<&&Post> = month.iter().filter(|p| p.status == "publicado").collect();
+    MonthKpis {
+        posts: month.len(),
+        published: published.len(),
+        reach: published.iter().map(|p| p.metric("reach")).sum(),
+        to_approve: posts.iter().filter(|p| matches!(p.status.as_str(), "guion" | "diseno")).count(),
+        active_campaigns: campaigns.iter().filter(|c| c.status == "active").count(),
+        spent: round2(campaigns.iter().map(|c| c.spent).sum()),
+    }
+}
+
+/* ── Campañas ──────────────────────────────────────────────────────────── */
+
+/// `campaigns()`: la que empieza más tarde primero, y por nombre.
+pub fn sorted_campaigns(list: &[Campaign]) -> Vec<&Campaign> {
+    let mut v: Vec<&Campaign> = list.iter().collect();
+    v.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.name.cmp(&b.name)));
+    v
+}
+
+/// `newCampaign`: de la primera marca, planificada, de hoy a 30 días, con el color que toca.
+pub fn new_campaign(brands: &[Brand], count: usize, today: &str) -> Campaign {
+    Campaign {
+        id: gen_crm_id("cmp"),
+        brand_id: sorted_brands(brands).first().map(|b| b.id.clone()).unwrap_or_default(),
+        status: "planned".into(),
+        start: today.into(),
+        end: add_days_iso(today, 30),
+        currency: BASE_CURRENCY.into(),
+        color: CAMPAIGN_COLORS[count % CAMPAIGN_COLORS.len()].into(),
+        ..Default::default()
+    }
+}
+
+/// `campaignStats`: publicaciones, leads, ventas y coste por lead.
+pub struct CampaignStats<'a> {
+    pub posts: Vec<&'a Post>,
+    pub published: Vec<&'a Post>,
+    pub leads: Vec<&'a Lead>,
+    pub won: Vec<&'a Lead>,
+    pub won_value: f64,
+    pub spent: f64,
+    pub cost: f64,
+    pub reach: f64,
+    pub cpl: Option<f64>,
+    pub roi: Option<f64>,
+    pub target: f64,
+}
+
+pub fn campaign_stats<'a>(c: &Campaign, posts: &'a [Post], leads: &'a [Lead]) -> CampaignStats<'a> {
+    let posts: Vec<&Post> = posts.iter().filter(|p| p.campaign_id == c.id).collect();
+    let published: Vec<&Post> = posts.iter().copied().filter(|p| p.status == "publicado").collect();
+    let leads: Vec<&Lead> = leads.iter().filter(|l| l.campaign_id == c.id).collect();
+    let won: Vec<&Lead> = leads.iter().copied().filter(|l| l.stage == "won").collect();
+    let won_value = round2(won.iter().map(|l| if l.currency == c.currency || l.currency.is_empty() { l.value } else { 0.0 }).sum());
+    let spent = c.spent;
+    let cost = if spent != 0.0 { spent } else { c.budget };
+    let reach = published.iter().map(|p| p.metric("reach")).sum();
+    CampaignStats {
+        cpl: (!leads.is_empty() && cost != 0.0).then(|| cost / leads.len() as f64),
+        roi: (spent != 0.0 && (!won.is_empty() || c.status == "done")).then(|| (won_value - spent) / spent),
+        target: c.leads_target,
+        posts,
+        published,
+        leads,
+        won,
+        won_value,
+        spent,
+        cost,
+        reach,
+    }
+}
+
+/// «Retorno»: «+25 %», «-40 %» o «—».
+pub fn roi_text(roi: Option<f64>) -> String {
+    match roi {
+        Some(r) => format!("{}{} %", if r >= 0.0 { "+" } else { "" }, (r * 100.0).round() as i64),
+        None => "—".into(),
+    }
+}
+
+/* ── Resultados ────────────────────────────────────────────────────────── */
+
+/// Un papel o un formato en Resultados: publicaciones, interacción media y leads o alcance.
+pub struct Slice {
+    pub key: &'static str,
+    pub posts: usize,
+    pub eng: Option<f64>,
+    pub leads: usize,
+    pub reach: f64,
+}
+
+pub struct Results<'a> {
+    pub published: Vec<&'a Post>,
+    pub before: usize,
+    pub reach: f64,
+    pub reach_before: f64,
+    pub follows: f64,
+    pub measured: usize,
+    pub avg_eng: Option<f64>,
+    pub leads: usize,
+    pub social: usize,
+    pub won: usize,
+    /// Las publicadas: primero las que trajeron leads, luego por interacción.
+    pub ranked: Vec<(&'a Post, Option<f64>, usize)>,
+    pub missing: usize,
+    pub roles: Vec<Slice>,
+    pub formats: Vec<Slice>,
+    pub top: f64,
+}
+
+impl Results<'_> {
+    pub fn delta_posts(&self) -> Option<f64> {
+        change(self.published.len() as f64, self.before as f64)
+    }
+    pub fn delta_reach(&self) -> Option<f64> {
+        change(self.reach, self.reach_before)
+    }
+}
+
+fn avg_eng(list: &[&Post]) -> Option<f64> {
+    let m: Vec<f64> = list.iter().filter_map(|p| engagement(p)).collect();
+    (!m.is_empty()).then(|| m.iter().sum::<f64>() / m.len() as f64)
+}
+
+pub fn results<'a>(posts: &'a [Post], leads: &'a [Lead], brand: &str, period: &str, today: &str) -> Results<'a> {
+    let r = period_range(period, today);
+    let in_brand = |id: &str| brand == "all" || id == brand;
+    let pick = |range: &Range| posts.iter().filter(|p| in_brand(&p.brand_id) && p.status == "publicado" && within(&p.date, range)).collect::<Vec<&Post>>();
+    let published = pick(&r.range);
+    let before = r.prev.as_ref().map(&pick).unwrap_or_default();
+    let sum = |list: &[&Post], k: &str| list.iter().map(|p| p.metric(k)).sum::<f64>();
+    let in_period: Vec<&Lead> = leads.iter().filter(|l| in_brand(&l.brand_id) && within(&l.created_on, &r.range)).collect();
+    let leads_n = |p: &Post| leads.iter().filter(|l| l.post_id == p.id).count();
+    let roles: Vec<Slice> = ROLES
+        .iter()
+        .map(|(k, ..)| {
+            let list: Vec<&Post> = published.iter().copied().filter(|p| p.role == *k).collect();
+            Slice { key: k, posts: list.len(), eng: avg_eng(&list), leads: list.iter().map(|p| leads_n(p)).sum(), reach: 0.0 }
+        })
+        .collect();
+    let formats: Vec<Slice> = FORMATS
+        .iter()
+        .map(|(k, _)| {
+            let list: Vec<&Post> = published.iter().copied().filter(|p| p.format == *k).collect();
+            Slice { key: k, posts: list.len(), eng: avg_eng(&list), leads: 0, reach: sum(&list, "reach") }
+        })
+        .filter(|x| x.posts > 0)
+        .collect();
+    let mut ranked: Vec<(&Post, Option<f64>, usize)> = published.iter().map(|p| (*p, engagement(p), leads_n(p))).collect();
+    ranked.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.unwrap_or(-1.0).partial_cmp(&a.1.unwrap_or(-1.0)).unwrap_or(std::cmp::Ordering::Equal)));
+    let top = roles.iter().chain(formats.iter()).map(|x| x.eng.unwrap_or(0.0)).fold(0.0001_f64, f64::max);
+    Results {
+        before: before.len(),
+        reach: sum(&published, "reach"),
+        reach_before: sum(&before, "reach"),
+        follows: sum(&published, "follows"),
+        measured: published.iter().filter(|p| engagement(p).is_some()).count(),
+        avg_eng: avg_eng(&published),
+        leads: in_period.len(),
+        social: in_period.iter().filter(|l| !l.post_id.is_empty() || matches!(l.source.as_str(), "instagram" | "facebook" | "tiktok")).count(),
+        won: in_period.iter().filter(|l| l.stage == "won").count(),
+        missing: published.iter().filter(|p| !has_metrics(p)).count(),
+        ranked,
+        roles,
+        formats,
+        top,
+        published,
+    }
+}
+
+/* ── Feed ──────────────────────────────────────────────────────────────── */
+
+/// Una semana del «Ritmo»: desde el lunes, publicadas, programadas y la cadencia.
+pub struct Week {
+    pub from: String,
+    pub done: usize,
+    pub planned: usize,
+}
+
+pub struct Feed<'a> {
+    /// La cuadrícula (sin historias; sin borradores salvo que se pidan), la más nueva primero.
+    pub grid: Vec<&'a Post>,
+    pub this_month: Vec<&'a Post>,
+    pub next: Vec<&'a Post>,
+    pub weeks: Vec<Week>,
+    pub measured: usize,
+    pub reach_avg: f64,
+    pub eng_avg: Option<f64>,
+}
+
+pub fn feed<'a>(posts: &'a [Post], brand_id: &str, drafts: bool, today: &str) -> Feed<'a> {
+    let shown = |p: &Post| drafts || matches!(p.status.as_str(), "aprobado" | "programado" | "publicado");
+    let mine: Vec<&Post> = posts.iter().filter(|p| p.brand_id == brand_id).collect();
+    let mut grid: Vec<&Post> = mine.iter().copied().filter(|p| p.format != "historia" && shown(p)).collect();
+    grid.sort_by(|a, b| by_date(b, a));
+    let ym = today.get(..7).unwrap_or("");
+    let this_month: Vec<&Post> = mine.iter().copied().filter(|p| p.date.starts_with(ym)).collect();
+    let mut next: Vec<&Post> = mine.iter().copied().filter(|p| p.date.as_str() >= today && p.status != "publicado").collect();
+    next.sort_by(|a, b| by_date(a, b));
+    next.truncate(4);
+    let dow = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d").map(|d| { use chrono::Datelike; i64::from(d.weekday().num_days_from_monday()) }).unwrap_or(0);
+    let monday = add_days_iso(today, -dow);
+    let dated: Vec<&Post> = mine.iter().copied().filter(|p| !p.date.is_empty()).collect();
+    let weeks: Vec<Week> = (0..8)
+        .map(|i| {
+            let from = add_days_iso(&monday, (i - 6) * 7);
+            let to = add_days_iso(&from, 6);
+            let in_week: Vec<&&Post> = dated.iter().filter(|p| p.date >= from && p.date <= to).collect();
+            Week {
+                done: in_week.iter().filter(|p| p.status == "publicado").count(),
+                planned: in_week.iter().filter(|p| p.status != "publicado" && matches!(p.status.as_str(), "aprobado" | "programado")).count(),
+                from,
+            }
+        })
+        .collect();
+    let measured: Vec<&Post> = dated.iter().copied().filter(|p| p.status == "publicado" && has_metrics(p)).collect();
+    let n = measured.len();
+    Feed {
+        grid,
+        this_month,
+        next,
+        weeks,
+        measured: n,
+        reach_avg: if n > 0 { measured.iter().map(|p| p.metric("reach")).sum::<f64>() / n as f64 } else { 0.0 },
+        eng_avg: (n > 0).then(|| measured.iter().map(|p| engagement(p).unwrap_or(0.0)).sum::<f64>() / n as f64),
+    }
+}
+
+/// Arrastrar una casilla del feed sobre otra intercambia sus fechas y horas (las publicadas no se
+/// mueven).
+pub fn swap_dates(a: &mut Post, b: &mut Post) -> bool {
+    if a.id == b.id || b.status == "publicado" {
+        return false;
+    }
+    std::mem::swap(&mut a.date, &mut b.date);
+    std::mem::swap(&mut a.time, &mut b.time);
+    true
+}
+
+/* ── Marcas: lo que se valida al añadir ────────────────────────────────── */
+
+/// La dirección de una imagen: una ruta del sitio (`/img/…`) o una dirección https.
+pub fn clean_asset_url(v: &str) -> String {
+    let s = v.trim();
+    let path = Regex::new(r"^/[\w./-]+$").expect("regex");
+    let https = Regex::new(r#"^https://[^\s"'<>]+$"#).expect("regex");
+    if path.is_match(s) || https.is_match(s) { s.to_string() } else { String::new() }
+}
+
+/// El código de un SVG: empieza por `<svg` y termina en `</svg>`.
+pub fn valid_svg(code: &str) -> bool {
+    Regex::new(r"(?is)^<svg[\s>].*</svg>$").expect("regex").is_match(code.trim())
+}
+
+/// El nombre del archivo al descargar un SVG.
+pub fn svg_file_name(title: &str) -> String {
+    let re = Regex::new(r"[^\p{L}\p{N}]+").expect("regex");
+    let s = re.replace_all(title, "-").to_lowercase();
+    if s.is_empty() { "logo".into() } else { s }
+}
+
+/// `Value` vacío de métricas (`{}`).
+pub fn no_metrics() -> serde_json::Map<String, Value> {
+    serde_json::Map::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(id: &str, date: &str, status: &str, role: &str, format: &str, reach: f64, likes: f64) -> Post {
+        let mut p = Post { id: id.into(), brand_id: "b1".into(), title: format!("Pieza {id}"), date: date.into(), time: "12:00".into(), status: status.into(), role: role.into(), format: format.into(), ..Default::default() };
+        if reach > 0.0 {
+            p.metrics.insert("reach".into(), serde_json::json!(reach));
+        }
+        if likes > 0.0 {
+            p.metrics.insert("likes".into(), serde_json::json!(likes));
+        }
+        p
+    }
+
+    #[test]
+    fn copy_templates_and_facebook() {
+        let b = Brand { name: "CeroFiao".into(), cta: "Descárgala".into(), link: "https://x.com/cf".into(), ..Default::default() };
+        let p = Post { title: "Tasas".into(), copy_ig: "Hola".into(), hashtags: "#a #b".into(), date: "2026-12-07".into(), ..Default::default() };
+        assert_eq!(ig_text(&p), "Hola\n\n#a #b");
+        assert_eq!(ig_text(&Post { copy_ig: "Hola #a #b".into(), hashtags: "#a #b".into(), ..Default::default() }), "Hola #a #b");
+        let t = template("launch", &p, Some(&b));
+        assert!(t.starts_with("Nuevo en CeroFiao: Tasas\n\n\u{2705} [Lo primero que puedes hacer]"));
+        assert!(t.ends_with("Desde el 7 dic 2026.\n\u{1F449} Descárgala"));
+        assert!(template("aida", &Post::default(), None).starts_with("[tema]\n\n¿Te ha pasado que"));
+        let fb = to_facebook("Mira el link en la bio\n\n\n\n#uno #dos\n#tres #cuatro", Some(&b));
+        assert_eq!(fb, "Mira https://x.com/cf\n\n#uno #dos #tres");
+        assert_eq!(to_facebook("Escríbenos", None), "Escríbenos");
+    }
+
+    #[test]
+    fn engagement_stats_and_numbers() {
+        let p = post("1", "2026-12-01", "publicado", "tof", "reel", 200.0, 30.0);
+        assert_eq!(engagement(&p), Some(0.15));
+        assert_eq!(pct_text(engagement(&p)), "15 %");
+        assert_eq!(pct_text(None), "—");
+        assert_eq!((big_num(950.4), big_num(1234.0), big_num(12345.0)), ("950".to_string(), "1234".to_string(), "12.345".to_string()));
+        let c = Campaign { id: "c1".into(), spent: 100.0, currency: "USD".into(), status: "active".into(), ..Default::default() };
+        let mut p2 = p.clone();
+        p2.campaign_id = "c1".into();
+        let posts = vec![p2, post("2", "2026-12-02", "idea", "mof", "imagen", 0.0, 0.0)];
+        let leads = vec![
+            Lead { id: "l1".into(), campaign_id: "c1".into(), stage: "won".into(), value: 150.0, currency: "USD".into(), ..Default::default() },
+            Lead { id: "l2".into(), campaign_id: "c1".into(), stage: "new".into(), ..Default::default() },
+        ];
+        let s = campaign_stats(&c, &posts, &leads);
+        assert_eq!((s.posts.len(), s.published.len(), s.leads.len(), s.won.len(), s.won_value, s.reach), (1, 1, 2, 1, 150.0, 200.0));
+        assert_eq!((s.cpl, s.roi), (Some(50.0), Some(0.5)));
+        assert_eq!(roi_text(s.roi), "+50 %");
+        let nc = new_campaign(&[], 9, "2026-12-11");
+        assert_eq!((nc.status.as_str(), nc.end.as_str(), nc.color.as_str()), ("planned", "2027-01-10", CAMPAIGN_COLORS[1]));
+    }
+
+    #[test]
+    fn calendar_copies_feed_and_results() {
+        let (days, weeks) = month_grid("2026-12");
+        assert_eq!((days[0].as_str(), weeks), ("2026-11-30", 5));
+        assert_eq!(month_grid("2026-03").1, 6);
+        assert_eq!((shift_month("2026-01", -1), shift_month("2026-12", 1)), ("2025-12".to_string(), "2027-01".to_string()));
+        let posts = vec![
+            post("a", "2026-12-20", "guion", "tof", "reel", 0.0, 0.0),
+            post("b", "2026-12-15", "publicado", "mof", "imagen", 100.0, 10.0),
+            Post { copy_ig: "listo".into(), ..post("c", "2026-12-12", "aprobado", "bof", "historia", 0.0, 0.0) },
+        ];
+        let refs: Vec<&Post> = posts.iter().collect();
+        assert_eq!(copies(&refs, "upcoming", "2026-12-11").iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["c", "a"]);
+        assert_eq!(copies(&refs, "missing", "2026-12-11").iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        assert_eq!(copies(&refs, "all", "2026-12-11")[0].id, "a");
+        let f = feed(&posts, "b1", false, "2026-12-11");
+        assert_eq!(f.grid.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        assert_eq!(f.next.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["c", "a"]);
+        assert_eq!((f.weeks.len(), f.weeks[6].from.as_str()), (8, "2026-12-07"));
+        assert_eq!(f.weeks[7].done, 1);
+        let r = results(&posts, &[], "all", "month", "2026-12-31");
+        assert_eq!((r.published.len(), r.reach, r.measured), (1, 100.0, 1));
+        assert_eq!(r.formats.iter().map(|x| x.key).collect::<Vec<_>>(), vec!["imagen"]);
+        let k = month_kpis(&posts, &[], "2026-12-11");
+        assert_eq!((k.posts, k.published, k.to_approve), (3, 1, 1));
+        let mut x = posts[0].clone();
+        let mut y = posts[2].clone();
+        assert!(swap_dates(&mut x, &mut y) && x.date == "2026-12-12" && y.date == "2026-12-20");
+        let d = duplicate_post(&posts[1], true);
+        assert_eq!((d.date.as_str(), d.status.as_str(), d.metrics.len()), ("2026-12-22", "idea", 0));
+    }
+
+    #[test]
+    fn brands_and_checks() {
+        let list = default_brands();
+        assert_eq!(list.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), vec!["CeroFiao", "Schwarck Developer", "Lion Fitness"]);
+        assert_eq!(list[0].assets.len(), 8);
+        assert_eq!(brand_color(Some(&list[0])), "#00b8d4");
+        assert_eq!(brand_color(None), "#8a9096");
+        assert_eq!(pillars_of(Some(&list[2])).len(), 4);
+        let b = Brand { hashtag_sets: "Finanzas: #ahorro #presupuesto\nMal\nVen: nada".into(), ..Default::default() };
+        assert_eq!(hashtag_sets(Some(&b)), vec![("Finanzas".to_string(), "#ahorro #presupuesto".to_string())]);
+        assert_eq!(clean_asset_url(" /img/a.webp "), "/img/a.webp");
+        assert_eq!(clean_asset_url("http://x.com/a.png"), "");
+        assert!(valid_svg("<svg viewBox=\"0 0 1 1\"><path/></svg>") && !valid_svg("<div></div>"));
+        assert_eq!(svg_file_name("Logo en blanco"), "logo-en-blanco");
+        let p = new_post(&list, None, Some("2026-12-20"), None, None, "2026-12-11");
+        assert_eq!((p.date.as_str(), p.time.as_str(), p.format.as_str(), p.status.as_str()), ("2026-12-20", "12:00", "reel", "idea"));
+        assert_eq!(p.hashtags, list[0].hashtags);
+    }
+}

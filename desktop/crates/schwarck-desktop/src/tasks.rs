@@ -235,7 +235,7 @@ pub fn prio_dot(priority: &str, p: Palette) -> Hsla {
 }
 
 /// `ring-2`: el aro de una tarjeta marcada o de la columna donde caería la tarjeta.
-fn ring(color: Hsla) -> BoxShadow {
+pub(crate) fn ring(color: Hsla) -> BoxShadow {
     BoxShadow { color, offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(2.0), inset: false }
 }
 

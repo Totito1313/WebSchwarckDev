@@ -499,6 +499,8 @@ pub(crate) enum StepTarget {
     Stages(String),
     /// El estado de una tarea (`Tarea.jsx`).
     Task(String),
+    /// La etapa de una publicación (`Pieza.jsx`).
+    Post(String),
 }
 
 /// `ol flex items-start`: cada paso `flex-1` centrado con su botón `rounded-2xl p-1`, el punto
@@ -576,6 +578,11 @@ pub(crate) fn stepper(
                 StepTarget::Wizard => this.wizard_go(i, window, cx),
                 StepTarget::Stages(pid) => this.toggle_project_stage(pid, i, cx),
                 StepTarget::Task(tid) => this.set_task_status_from_page(tid, i, cx),
+                StepTarget::Post(pid) => {
+                    if let Some((st, _)) = schwarck_core::marketing::POST_STATUS.get(i) {
+                        this.mk_set_status(pid, st, cx);
+                    }
+                }
             }))
             .child(div().flex().flex_col().items_center().gap(px(8.0)).child(dot).child(text));
         div().relative().flex().min_w(px(0.0)).flex_1().justify_center().child(line).child(button)

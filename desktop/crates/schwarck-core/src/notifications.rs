@@ -227,7 +227,10 @@ pub fn build_unified_notifications(
                 urgency: Urgency::Recent,
                 kind: "marketing".into(),
                 title: format!("Campaña activa: {}", cmp.name),
-                body: format!("{} · Presupuesto {} {:.0}", cmp.channel, cmp.currency, cmp.budget),
+                body: {
+                    let budget = format!("Presupuesto {}", crate::models::money(cmp.budget, if cmp.currency.is_empty() { "USD" } else { &cmp.currency }));
+                    if cmp.goal.is_empty() { budget } else { format!("{} · {budget}", cmp.goal) }
+                },
                 target_section: "Marketing".into(),
             });
         }

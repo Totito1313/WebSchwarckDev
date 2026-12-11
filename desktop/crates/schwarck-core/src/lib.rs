@@ -10,6 +10,7 @@ pub mod db;
 pub mod editor;
 pub mod share;
 pub mod finance;
+pub mod marketing;
 pub mod markup;
 pub mod models;
 pub mod notifications;

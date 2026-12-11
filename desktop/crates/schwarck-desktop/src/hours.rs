@@ -224,7 +224,7 @@ fn stat_card(label: &str, value: String, sub: Option<String>, ico: Option<IconNa
 
 /// Un `SelectField` con etiqueta (o sin ella) y su lista; `key` es el menú que lo abre.
 #[allow(clippy::too_many_arguments)]
-fn select_field(
+pub(crate) fn select_field(
     id: &str,
     label: Option<&str>,
     value: &str,
