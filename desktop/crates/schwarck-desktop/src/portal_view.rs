@@ -88,6 +88,8 @@ pub struct PortalUi {
     pub perms: Option<PermsEdit>,
     /* Nuevo portal y «Datos de acceso» */
     pub new_portal: Option<NewPortal>,
+    pub new_user: Option<NewUser>,
+    pub nu_pass: Entity<InputState>,
     pub creds: Option<Creds>,
     pub np_query: Entity<InputState>,
     pub np_name: Entity<InputState>,
@@ -108,6 +110,7 @@ pub enum NpField {
     Person,
     Email,
     Welcome,
+    Pass,
 }
 
 /// `NewPortalDialog`: lo elegido en cada paso (los textos van en sus campos).
@@ -121,6 +124,19 @@ pub struct NewPortal {
     pub invite: bool,
     pub role: &'static str,
     pub error: String,
+    pub busy: bool,
+    pub seq: u64,
+}
+
+/// `NewUserDialog`: «Nueva cuenta» (nombre y correo van en `np_person` y `np_email`).
+pub struct NewUser {
+    /// «client» o «studio».
+    pub kind: &'static str,
+    /// «auto» (generarla) u «own» (elegirla yo).
+    pub pass_mode: &'static str,
+    pub role: &'static str,
+    pub perms: pt::PermDraft,
+    pub portal: String,
     pub busy: bool,
     pub seq: u64,
 }
@@ -148,6 +164,8 @@ pub struct PermsEdit {
     pub group: usize,
     pub seq: u64,
     pub saving: bool,
+    /// Abierto desde «Nueva cuenta»: «Guardar» solo vuelve a ella con lo elegido.
+    pub for_new_user: bool,
 }
 
 impl PortalUi {
@@ -166,6 +184,8 @@ impl PortalUi {
         let np_other = cx.new(|cx| InputState::new(window, cx).placeholder("U otro: panadería artesanal…"));
         let np_person = cx.new(|cx| InputState::new(window, cx).placeholder("Laura Méndez"));
         let np_email = cx.new(|cx| InputState::new(window, cx).placeholder("correo@cliente.com"));
+        let nu_pass = cx.new(|cx| InputState::new(window, cx).placeholder("Mínimo 8 caracteres"));
+        cx.subscribe_in(&nu_pass, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         let np_welcome = cx.new(|cx| TextareaState::new(window, cx).rows(3).placeholder("Sale arriba en el inicio de su app."));
         for st in [&np_query, &np_name, &np_person, &np_email] {
             cx.subscribe_in(st, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
@@ -218,6 +238,8 @@ impl PortalUi {
             id_welcome,
             perms: None,
             new_portal: None,
+            new_user: None,
+            nu_pass,
             creds: None,
             np_query,
             np_name,
@@ -266,6 +288,7 @@ impl SchwarckApp {
             group: 0,
             seq: self.modal_seq,
             saving: false,
+            for_new_user: false,
         });
         self.active_popover = None;
         self.active_modal = Some(ModalKind::PortalPerms);
@@ -273,7 +296,12 @@ impl SchwarckApp {
     }
 
     pub fn portal_close_perms(&mut self, cx: &mut Context<Self>) {
-        self.portal.perms = None;
+        let back = self.portal.perms.take().is_some_and(|e| e.for_new_user);
+        if back && self.portal.new_user.is_some() {
+            self.active_modal = Some(ModalKind::PortalNewUser);
+            cx.notify();
+            return;
+        }
         self.close_modal(cx);
     }
 
@@ -324,6 +352,15 @@ impl SchwarckApp {
     pub fn portal_perm_save(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.portal.perms.as_mut() else { return };
         if e.saving {
+            return;
+        }
+        if e.for_new_user {
+            let (draft, role) = (e.draft.clone(), e.role);
+            if let Some(n) = self.portal.new_user.as_mut() {
+                n.perms = draft;
+                n.role = role;
+            }
+            self.portal_close_perms(cx);
             return;
         }
         e.saving = true;
@@ -1099,6 +1136,252 @@ fn avatar_initials(name: &str, p: Palette) -> Div {
         .child(pt::initials(name))
 }
 
+
+/* ── Nueva cuenta (`NewUserDialog`) ────────────────────────────────────── */
+
+impl SchwarckApp {
+    fn nu_clients(&self) -> Vec<PortalClient> {
+        self.portal.access.as_ref().map(|(c, _, _)| c.iter().filter(|x| !x.archived).cloned().collect()).unwrap_or_default()
+    }
+
+    pub fn portal_open_new_user(&mut self, cx: &mut Context<Self>) {
+        let active = self.nu_clients();
+        let f = self.portal.access_filter.clone();
+        let portal = if active.iter().any(|c| c.id == f) { f } else { active.first().map(|c| c.id.clone()).unwrap_or_default() };
+        self.portal.menu = None;
+        self.modal_seq += 1;
+        self.portal.new_user = Some(NewUser { kind: "client", pass_mode: "auto", role: "owner", perms: pt::PermDraft::new(), portal, busy: false, seq: self.modal_seq });
+        self.portal.np_fill = [NpField::Person, NpField::Email, NpField::Pass].into_iter().map(|f| (f, String::new())).collect();
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalNewUser);
+        cx.notify();
+    }
+
+    pub fn portal_close_new_user(&mut self, cx: &mut Context<Self>) {
+        self.portal.new_user = None;
+        self.portal.menu = None;
+        self.close_modal(cx);
+    }
+
+    pub fn portal_nu_set(&mut self, f: impl FnOnce(&mut NewUser), cx: &mut Context<Self>) {
+        if let Some(n) = self.portal.new_user.as_mut()
+            && !n.busy
+        {
+            f(n);
+            cx.notify();
+        }
+    }
+
+    /// «Permisos» de la cuenta nueva: el mismo diálogo, sin guardar en la base.
+    pub fn portal_nu_perms(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.portal.new_user.as_ref() else { return };
+        let Some(client) = self.nu_clients().into_iter().find(|c| c.id == n.portal) else { return };
+        let who = [self.np_text(&self.portal.np_person, cx), self.np_text(&self.portal.np_email, cx)].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| "Nueva cuenta".into());
+        self.portal.menu = None;
+        self.modal_seq += 1;
+        self.portal.perms = Some(PermsEdit {
+            client_id: client.id.clone(),
+            user_id: Some(String::new()),
+            title: format!("{who} en {}", client.name),
+            portal_row: client.row.clone(),
+            role: n.role,
+            draft: n.perms.clone(),
+            group: 0,
+            seq: self.modal_seq,
+            saving: false,
+            for_new_user: true,
+        });
+        self.active_modal = Some(ModalKind::PortalPerms);
+        cx.notify();
+    }
+
+    /// «Crear cuenta».
+    pub fn portal_nu_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.portal.new_user.as_ref() else { return };
+        if n.busy {
+            return;
+        }
+        let (name, email, pass) = (self.np_text(&self.portal.np_person, cx), self.np_text(&self.portal.np_email, cx), self.portal.nu_pass.read(cx).value().to_string());
+        if !pt::valid_email(&email) {
+            self.push_toast("Escribe un correo válido.", Tone::Warning, cx);
+            return;
+        }
+        if n.pass_mode == "own" && pass.chars().count() < 8 {
+            self.push_toast("La contraseña tiene que tener al menos 8 caracteres.", Tone::Warning, cx);
+            return;
+        }
+        let client = n.kind == "client";
+        if client && n.portal.is_empty() {
+            self.push_toast("Crea primero un portal.", Tone::Warning, cx);
+            return;
+        }
+        let portal_name = client.then(|| self.nu_clients().into_iter().find(|c| c.id == n.portal).map(|c| c.name)).flatten();
+        let mut body = serde_json::json!({
+            "email": email,
+            "name": name,
+            "studio": !client,
+            "portals": if client { serde_json::json!([{"client_id": n.portal, "role": n.role, "perms": pt::draft_json(&n.perms)}]) } else { serde_json::json!([]) },
+        });
+        if n.pass_mode == "own" {
+            body["password"] = Value::String(pass);
+        }
+        if let Some(n) = self.portal.new_user.as_mut() {
+            n.busy = true;
+        }
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                let r = block(pio::create_user(&c, body))?;
+                Ok((r, block(pio::load_access(&c))))
+            },
+            move |this, r, cx| match r {
+                Ok((v, access)) => {
+                    if let Ok(d) = access {
+                        this.portal.access = Some(d);
+                    }
+                    this.portal_close_new_user(cx);
+                    let u = v.get("user").cloned().unwrap_or(Value::Null);
+                    let pass = pt::str_of(&v, "password").to_string();
+                    if pass.is_empty() {
+                        this.push_toast(format!("{} ya tenía cuenta: se añadió con su contraseña de siempre", pt::str_of(&u, "email")), Tone::Default, cx);
+                    } else {
+                        this.portal_show_creds(pt::str_of(&u, "name").to_string(), pt::str_of(&u, "email").to_string(), pass, portal_name, None, cx);
+                    }
+                }
+                Err(e) => {
+                    if let Some(n) = this.portal.new_user.as_mut() {
+                        n.busy = false;
+                    }
+                    this.push_toast(e, Tone::Danger, cx);
+                }
+            },
+        );
+    }
+}
+
+fn seg_row(label: &str, items: Vec<AnyElement>, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string()))
+        .child(div().flex().child(toggle_button_group(items, p)))
+}
+
+/// `NewUserDialog`.
+pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let ui = &app.portal;
+    let Some(n) = ui.new_user.as_ref() else {
+        return div().id("pt-nu-none");
+    };
+    let opts = |id: &str, list: &[(&'static str, &'static str)], value: &str, set: fn(&mut NewUser, &'static str), cx: &mut Context<SchwarckApp>| -> Vec<AnyElement> {
+        list.iter()
+            .map(|&(k, l)| {
+                toggle_group_item(ElementId::Name(format!("pt-nu-{id}-{k}").into()), None, Some(l.into()), k == value, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_nu_set(|n| set(n, k), cx)))
+                    .into_any_element()
+            })
+            .collect()
+    };
+    let kind = opts("kind", &[("client", "Un cliente"), ("studio", "El estudio")], n.kind, |n, k| n.kind = k, cx);
+    let pass_mode = opts("pass", &[("auto", "Generarla"), ("own", "Elegirla yo")], n.pass_mode, |n, k| n.pass_mode = k, cx);
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(16.0))
+        .child(seg_row("Para", kind, p))
+        .child(
+            div()
+                .flex()
+                .gap(px(16.0))
+                .child(div().flex_1().child(text_field(app, "Nombre", None, &ui.np_person, p)))
+                .child(div().flex_1().child(text_field(app, "Correo", None, &ui.np_email, p))),
+        )
+        .child(seg_row("Contraseña", pass_mode, p));
+    body = if n.pass_mode == "own" {
+        body.child(text_field(app, "Contraseña", Some("Se la mandas tú; luego la puede cambiar desde su perfil."), &ui.nu_pass, p))
+    } else {
+        body.child(div().text_sm().text_color(p.muted).child("Se crea una contraseña segura y la ves una sola vez, con el mensaje listo para mandar."))
+    };
+    if n.kind == "client" {
+        let clients = app.nu_clients();
+        let current = clients.iter().find(|c| c.id == n.portal).map(|c| c.name.clone()).unwrap_or_else(|| "Elige un portal".into());
+        let mut select = div().relative().child(
+            hero_button_md("pt-nu-portal", Some(IconName::ChevronDown), current, BtnVariant::Secondary, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("nu-portal".into(), cx))),
+        );
+        if ui.menu.as_deref() == Some("nu-portal") {
+            let rows: Vec<AnyElement> = clients
+                .iter()
+                .map(|c| {
+                    let id = c.id.clone();
+                    menu_row(format!("pt-nu-p-{}", c.id), (c.id == n.portal).then_some(IconName::Check), &c.name, None, false, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            let id = id.clone();
+                            this.portal.menu = None;
+                            this.portal_nu_set(move |n| {
+                                if n.portal != id {
+                                    n.perms.clear();
+                                }
+                                n.portal = id;
+                            }, cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            select = select.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+        }
+        let roles: Vec<AnyElement> = pt::ROLES
+            .iter()
+            .map(|&(k, l, _)| {
+                toggle_group_item(ElementId::Name(format!("pt-nu-r-{k}").into()), None, Some(l.into()), k == n.role, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_nu_set(|n| n.role = k, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let own = n.perms.len();
+        let perms_label = if own > 0 { pt::plural(own, "excepción", "excepciones") } else { "Como su rol".into() };
+        let has_portal = clients.iter().any(|c| c.id == n.portal);
+        body = body
+            .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Portal")).child(select))
+            .child(seg_row("Rol", roles, p))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Permisos"))
+                    .child(
+                        button("pt-nu-perms", perms_label, BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Lock), None, !has_portal, false, p)
+                            .when(has_portal, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_nu_perms(cx)))),
+                    ),
+            );
+    } else {
+        body = body.child(
+            div()
+                .rounded(px(16.0))
+                .bg(p.warning.opacity(0.1))
+                .p(px(12.0))
+                .text_sm()
+                .text_color(p.fg)
+                .child("Una cuenta del estudio entra en todos los portales y lo puede todo (también esta sección). Dásela solo a tu equipo."),
+        );
+    }
+    let footer = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
+        .child(hero_button("pt-nu-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_new_user(cx))))
+        .child(
+            button("pt-nu-create", "Crear cuenta", BtnVariant::Primary, BtnSize::Sm, None, None, n.busy, n.busy, p)
+                .when(!n.busy, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_nu_submit(cx)))),
+        );
+    dialog_shell("pt-nu", "Nueva cuenta".into(), 640.0, vh, n.seq, body, footer, |this, cx| this.portal_close_new_user(cx), p, cx)
+}
+
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
 fn block<T>(f: impl std::future::Future<Output = schwarck_core::Result<T>>) -> Result<T, String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
@@ -1626,6 +1909,7 @@ impl SchwarckApp {
                 NpField::Other => &self.portal.np_other,
                 NpField::Person => &self.portal.np_person,
                 NpField::Email => &self.portal.np_email,
+                NpField::Pass => &self.portal.nu_pass,
                 NpField::Welcome => {
                     self.portal.np_welcome.update(cx, |s, cx| s.set_value(v, window, cx));
                     continue;
@@ -2376,7 +2660,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         .gap(px(8.0))
         .child(
             hero_button_md("pt-acc-new", Some(IconName::Plus), "Nueva cuenta", BtnVariant::Primary, p)
-                .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&format!("{WEB_ADMIN}#/portal/accesos")))),
+                .on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new_user(cx))),
         )
         .child(div().flex_1())
         .child(filter_cell)

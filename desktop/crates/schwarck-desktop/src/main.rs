@@ -441,6 +441,8 @@ pub enum ModalKind {
     PortalNew,
     /// `CredentialsDialog`: «Datos de acceso» de una cuenta recién creada.
     PortalCreds,
+    /// `NewUserDialog`: «Nueva cuenta» en Accesos.
+    PortalNewUser,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -3251,6 +3253,7 @@ impl SchwarckApp {
             | ModalKind::PortalPerms
             | ModalKind::PortalNew
             | ModalKind::PortalCreds
+            | ModalKind::PortalNewUser
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3271,6 +3274,7 @@ impl SchwarckApp {
                 | ModalKind::PortalPerms
                 | ModalKind::PortalNew
                 | ModalKind::PortalCreds
+                | ModalKind::PortalNewUser
                 | ModalKind::NewPost
         )
     }
@@ -4720,6 +4724,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::PortalCreds {
             return portal_view::render_creds(self, p, vh, cx);
+        }
+        if kind == ModalKind::PortalNewUser {
+            return portal_view::render_new_user(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
