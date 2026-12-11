@@ -7,6 +7,7 @@
 //! - Fase P2: Tablero `Inicio` personalizable (`Personalizar` + Galería de 10 widgets en SQLite) y `DocEditor` tipo hoja.
 //! - Fase P3: `Select`, `DatePicker`/`Calendar`, `Drawer` lateral derecho (fichas Clientes/Leads) y `AlertDialog` destructivo.
 
+mod biblioteca_view;
 mod catalog_view;
 mod customers;
 mod dinero_view;
@@ -134,7 +135,7 @@ impl Area {
             ],
             Area::Dinero => &[Section::Cobros, Section::Gastos],
             Area::Crecer => &[Section::Marketing, Section::Portal],
-            Area::Negocio => &[Section::MiNegocio, Section::FormasCobro, Section::Copia],
+            Area::Negocio => &[Section::MiNegocio, Section::FormasCobro, Section::Biblioteca, Section::Copia],
         }
     }
 }
@@ -158,6 +159,7 @@ pub enum Section {
     Portal,
     MiNegocio,
     FormasCobro,
+    Biblioteca,
     Copia,
 }
 
@@ -181,6 +183,7 @@ impl Section {
             Section::Portal => "Portal de clientes",
             Section::MiNegocio => "Mi negocio",
             Section::FormasCobro => "Formas de cobro",
+            Section::Biblioteca => "Biblioteca",
             Section::Copia => "Copia de seguridad",
         }
     }
@@ -204,6 +207,7 @@ impl Section {
             Section::Portal => IconName::Smartphone,
             Section::MiNegocio => IconName::Gear,
             Section::FormasCobro => IconName::CreditCard,
+            Section::Biblioteca => IconName::BookOpen,
             Section::Copia => IconName::ArrowDownToLine,
         }
     }
@@ -222,7 +226,7 @@ impl Section {
             }
             Section::Cobros | Section::Gastos => Area::Dinero,
             Section::Marketing | Section::Portal => Area::Crecer,
-            Section::MiNegocio | Section::FormasCobro | Section::Copia => Area::Negocio,
+            Section::MiNegocio | Section::FormasCobro | Section::Biblioteca | Section::Copia => Area::Negocio,
         }
     }
 
@@ -446,6 +450,8 @@ pub enum ModalKind {
     PortalNewUser,
     /// `ClaudeDialog`: «Conectar Claude» de un portal.
     PortalClaude,
+    /// `SectionForm` o `BlockForm` de la Biblioteca.
+    LibEdit,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -641,6 +647,7 @@ pub struct SchwarckApp {
     pub mk: marketing_view::MkUi,
     pub portal: portal_view::PortalUi,
     pub neg: negocio_view::NegocioUi,
+    pub lib: biblioteca_view::BibliotecaUi,
     /// La campaña de `CampaignForm`.
     pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
@@ -921,6 +928,7 @@ impl SchwarckApp {
         let mk = marketing_view::MkUi::new(window, cx, mk_view, mk_brand, mk_period);
         let portal = portal_view::PortalUi::new(window, cx);
         let neg = negocio_view::NegocioUi::new(window, cx);
+        let lib = biblioteca_view::BibliotecaUi::new(window, cx);
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
@@ -1066,6 +1074,7 @@ impl SchwarckApp {
             mk,
             portal,
             neg,
+            lib,
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -1856,6 +1865,8 @@ impl SchwarckApp {
             || self.pages_ui.menu.is_some()
             || self.mk.menu.is_some()
             || self.portal.menu.is_some()
+            || self.neg.menu.is_some()
+            || self.lib.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1873,6 +1884,8 @@ impl SchwarckApp {
             self.pages_ui.menu = None;
             self.mk.menu = None;
             self.portal.menu = None;
+            self.neg.menu = None;
+            self.lib.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2706,6 +2719,10 @@ impl SchwarckApp {
         if self.neg_confirmed(req.table, &req.ids, cx) {
             return;
         }
+        // Biblioteca: quitar una sección o un bloque guardado.
+        if self.lib_confirmed(req.table, &req.ids, cx) {
+            return;
+        }
         // «Descartar» el temporizador: lo contado no se guarda.
         if req.table == "__timer__" {
             let _ = self.db.discard_timer();
@@ -3269,6 +3286,7 @@ impl SchwarckApp {
             | ModalKind::PortalCreds
             | ModalKind::PortalNewUser
             | ModalKind::PortalClaude
+            | ModalKind::LibEdit
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3291,6 +3309,7 @@ impl SchwarckApp {
                 | ModalKind::PortalCreds
                 | ModalKind::PortalNewUser
                 | ModalKind::PortalClaude
+                | ModalKind::LibEdit
                 | ModalKind::NewPost
         )
     }
@@ -4535,6 +4554,7 @@ impl SchwarckApp {
             Section::Portal => portal_view::render_portal(self, p, cx),
             Section::MiNegocio => negocio_view::render(self, p, cx),
             Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
+            Section::Biblioteca => biblioteca_view::render(self, p, cx),
             Section::Copia => views::render_backup(self, p, cx).into_any_element(),
         }
     }
@@ -4746,6 +4766,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::PortalClaude {
             return portal_view::render_claude(self, p, vh, cx);
+        }
+        if kind == ModalKind::LibEdit {
+            return biblioteca_view::render_edit(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
@@ -5062,6 +5085,7 @@ impl Render for SchwarckApp {
             .chain(self.pages_ui.inputs())
             .chain(self.mk.inputs())
             .chain(self.neg.inputs())
+            .chain(self.lib.inputs())
             .chain([&self.rich_link_url, &self.hours_note])
             .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
@@ -5075,6 +5099,7 @@ impl Render for SchwarckApp {
                     .chain([&self.pages_ui.block, &self.mk.script, &self.mk.copy_ig, &self.mk.copy_fb_in, &self.mk.notes])
                     .chain(self.mk.b_areas.iter().map(|(_, e)| e))
                     .chain(self.neg.text_areas())
+                    .chain(self.lib.text_areas())
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))
@@ -5713,6 +5738,7 @@ impl Render for SchwarckApp {
                             "__portal_mcp_new__" => "Cambiar",
                             "__portal_mcp_off__" => "Desconectar",
                             "__neg_file__" => "Quitar",
+                            "__lib_section__" | "__lib_block__" => "Quitar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

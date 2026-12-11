@@ -802,7 +802,7 @@ impl SchwarckApp {
 }
 
 /// La ventana de una de estas pantallas: fondo, tarjeta con título, cuerpo con scroll y pie.
-fn dialog_shell(
+pub(crate) fn dialog_shell(
     id: &str,
     title: String,
     width: f32,

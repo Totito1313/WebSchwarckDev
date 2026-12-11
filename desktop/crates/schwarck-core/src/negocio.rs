@@ -503,6 +503,247 @@ pub const LOGO_SIDE: u32 = 360;
 /// A partir de aquí el PNG reducido se guarda como WebP.
 pub const PNG_INLINE_MAX: usize = 250_000;
 
+/* ── Biblioteca (`Ajustes.jsx` › Biblioteca) ─────────────────────────── */
+
+/// `CATEGORIES`: los tipos de sección, en el orden de sus botones.
+pub const LIB_CATEGORIES: [&str; 6] = ["Términos", "Pagos", "Entrega", "Garantía", "Legal", "Otros"];
+
+/// `ROW_KEYS`: los campos de un elemento que van en una línea (los demás, en un párrafo).
+pub const ROW_KEYS: [&str; 4] = ["when", "name", "role", "title"];
+
+/// `FIELD_LABEL[k] || k`.
+pub fn field_label(k: &str) -> &str {
+    match k {
+        "title" => "Título",
+        "text" => "Texto",
+        "when" => "Cuándo",
+        "name" => "Nombre",
+        "role" => "Cargo",
+        "quote" => "Cita",
+        "image" => "Imagen (enlace https://)",
+        _ => k,
+    }
+}
+
+/// Los campos de un elemento de cada bloque con lista, en el orden de `BLOCKS[kind].make()`.
+pub fn item_keys(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "goals" | "scope" => &["title", "text"],
+        "timeline" => &["when", "title", "text"],
+        "team" => &["name", "role", "text"],
+        "testimonials" => &["quote", "name", "role"],
+        "work" => &["title", "text", "image"],
+        _ => &["title", "text"],
+    }
+}
+
+/// `emptyLike(template)`: un elemento nuevo con sus campos vacíos.
+pub fn empty_item(kind: &str, id: String) -> Value {
+    let mut m = Map::new();
+    m.insert("id".into(), Value::String(id));
+    for k in item_keys(kind) {
+        m.insert((*k).into(), Value::String(String::new()));
+    }
+    Value::Object(m)
+}
+
+/// Una entrada de la biblioteca: una sección (título, tipo y texto) o un bloque de propuesta guardado.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibItem {
+    pub section: bool,
+    pub id: String,
+    /// Su sitio en su lista (`sections` o `savedBlocks`).
+    pub i: usize,
+    /// El título de la sección o el nombre del bloque en la biblioteca.
+    pub title: String,
+    pub category: String,
+    pub body: String,
+    /// El bloque guardado (sin id); `Null` en una sección.
+    pub block: Value,
+}
+
+impl LibItem {
+    /// `excerpt(x)`: el texto de la tarjeta.
+    pub fn excerpt(&self) -> String {
+        if self.section {
+            return self.body.clone();
+        }
+        let b = &self.block;
+        let body = b.get("body").and_then(Value::as_str).unwrap_or_default();
+        if !body.is_empty() {
+            return body.to_string();
+        }
+        if let Some(items) = b.get("items").and_then(Value::as_array) {
+            let s = |it: &Value, k: &str| it.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            return items
+                .iter()
+                .map(|it| {
+                    let name = if s(it, "title").is_empty() { s(it, "name") } else { s(it, "title") };
+                    let text = if s(it, "text").is_empty() { s(it, "quote") } else { s(it, "text") };
+                    [s(it, "when"), name, text].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                })
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+        }
+        let caption = b.get("caption").and_then(Value::as_str).unwrap_or_default();
+        if caption.is_empty() { b.get("image").and_then(Value::as_str).unwrap_or_default().to_string() } else { caption.to_string() }
+    }
+
+    /// El tipo de bloque guardado (`block.kind`).
+    pub fn block_kind(&self) -> String {
+        self.block.get("kind").and_then(Value::as_str).unwrap_or_default().to_string()
+    }
+
+    /// `Sección · Términos` o `Bloque · Calendario`.
+    pub fn kind_text(&self) -> String {
+        if self.section {
+            format!("Sección · {}", if self.category.is_empty() { "Sección" } else { &self.category })
+        } else {
+            let k = self.block_kind();
+            let label = crate::editor::BLOCK_KINDS.iter().find(|b| b.0 == k).map_or("Bloque", |b| b.1);
+            format!("Bloque · {label}")
+        }
+    }
+
+    /// El pie de la tarjeta: en cuántos documentos está la sección, o cuántos elementos tiene el bloque.
+    pub fn foot(&self, uses: &std::collections::HashMap<String, usize>) -> String {
+        if self.section {
+            return match uses.get(&self.title).copied().unwrap_or(0) {
+                0 => "Aún sin usar".into(),
+                1 => "En 1 documento".into(),
+                n => format!("En {n} documentos"),
+            };
+        }
+        match self.block.get("items").and_then(Value::as_array).map(Vec::len) {
+            Some(1) => "1 elemento".into(),
+            Some(n) => format!("{n} elementos"),
+            None => "Para propuestas".into(),
+        }
+    }
+}
+
+fn lib_list(s: &Settings, key: &str) -> Vec<Value> {
+    s.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// Las secciones y después los bloques guardados.
+pub fn library(s: &Settings) -> Vec<LibItem> {
+    let st = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut out: Vec<LibItem> = lib_list(s, "sections")
+        .iter()
+        .enumerate()
+        .map(|(i, x)| LibItem { section: true, id: st(x, "id"), i, title: st(x, "title"), category: st(x, "category"), body: st(x, "body"), block: Value::Null })
+        .collect();
+    out.extend(lib_list(s, "savedBlocks").iter().enumerate().map(|(i, x)| LibItem {
+        section: false,
+        id: st(x, "id"),
+        i,
+        title: st(x, "label"),
+        category: String::new(),
+        body: String::new(),
+        block: x.get("block").cloned().unwrap_or_else(|| json!({})),
+    }));
+    out
+}
+
+/// Lo que se ve con «Todo», «Secciones» o «Bloques», el tipo de sección y la búsqueda.
+pub fn lib_filter(items: &[LibItem], show: &str, cat: &str, query: &str) -> Vec<LibItem> {
+    let q = query.trim().to_lowercase();
+    items
+        .iter()
+        .filter(|x| {
+            if show == "sections" && !x.section {
+                return false;
+            }
+            if show == "blocks" && x.section {
+                return false;
+            }
+            if !cat.is_empty() && (!x.section || (if x.category.is_empty() { "Otros" } else { &x.category }) != cat) {
+                return false;
+            }
+            q.is_empty() || format!("{} {}", x.title, x.excerpt()).to_lowercase().contains(&q)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Los tipos que tiene alguna sección (para los botones de filtro).
+pub fn lib_used_cats(s: &Settings) -> Vec<&'static str> {
+    let cats: Vec<String> = library(s).into_iter().filter(|x| x.section).map(|x| if x.category.is_empty() { "Otros".into() } else { x.category }).collect();
+    LIB_CATEGORIES.iter().copied().filter(|c| cats.iter().any(|x| x == c)).collect()
+}
+
+/// En cuántos documentos aparece cada sección (por su título).
+pub fn lib_uses<'a>(docs: impl Iterator<Item = &'a Map<String, Value>>) -> std::collections::HashMap<String, usize> {
+    let mut n = std::collections::HashMap::new();
+    for d in docs {
+        for sec in d.get("sections").and_then(Value::as_array).into_iter().flatten() {
+            let t = sec.get("title").and_then(Value::as_str).unwrap_or_default();
+            if !t.is_empty() {
+                *n.entry(t.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    n
+}
+
+/// `moveIn(key, i, step)`: sube o baja una entrada en su lista.
+pub fn lib_move(s: &mut Settings, section: bool, i: usize, step: i64) {
+    let key = if section { "sections" } else { "savedBlocks" };
+    let mut list = lib_list(s, key);
+    let to = i as i64 + step;
+    if i >= list.len() || to < 0 || to as usize >= list.len() {
+        return;
+    }
+    let x = list.remove(i);
+    list.insert(to as usize, x);
+    s.insert(key.into(), Value::Array(list));
+}
+
+/// `saveSection(next)`: la actualiza si ya estaba (por id) o la añade al final.
+pub fn lib_save_section(s: &mut Settings, id: &str, title: &str, body: &str, category: &str) {
+    let mut list = lib_list(s, "sections");
+    let entry = json!({ "id": id, "title": title, "body": body, "category": category });
+    match list.iter().position(|x| x.get("id").and_then(Value::as_str) == Some(id)) {
+        Some(at) => list[at] = entry,
+        None => list.push(entry),
+    }
+    s.insert("sections".into(), Value::Array(list));
+}
+
+/// Guarda un bloque de propuesta en la biblioteca (sin su id), o lo actualiza si ya estaba.
+pub fn lib_save_block(s: &mut Settings, id: &str, label: &str, block: &Value) {
+    let mut rest = block.clone();
+    if let Some(m) = rest.as_object_mut() {
+        m.remove("id");
+    }
+    let mut list = lib_list(s, "savedBlocks");
+    let entry = json!({ "id": id, "label": label, "block": rest });
+    match list.iter().position(|x| x.get("id").and_then(Value::as_str) == Some(id)) {
+        Some(at) => list[at] = entry,
+        None => list.push(entry),
+    }
+    s.insert("savedBlocks".into(), Value::Array(list));
+}
+
+/// «Duplicar»: una copia al final, con «(copia)» en el nombre.
+pub fn lib_duplicate(s: &mut Settings, x: &LibItem, new_id: &str) {
+    let title = format!("{} (copia)", x.title);
+    if x.section {
+        lib_save_section(s, new_id, &title, &x.body, &x.category);
+    } else {
+        lib_save_block(s, new_id, &title, &x.block);
+    }
+}
+
+/// «Quitar de la biblioteca».
+pub fn lib_remove(s: &mut Settings, section: bool, id: &str) {
+    let key = if section { "sections" } else { "savedBlocks" };
+    let list: Vec<Value> = lib_list(s, key).into_iter().filter(|y| y.get("id").and_then(Value::as_str) != Some(id)).collect();
+    s.insert(key.into(), Value::Array(list));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,5 +826,37 @@ mod tests {
         assert_eq!((b.id.as_str(), b.name.as_str(), b.tone.as_str(), b.fonts.as_str()), ("m1", "Taller Rivas", "Cercano", "Poppins"));
         assert_eq!((b.colors.primary.as_str(), b.colors.secondary.as_str(), b.link.as_str()), ("#ff5a36", "#00b8d4", "https://rivas.com"));
         assert_eq!((b.order, b.cadence, b.extra.get("own")), (2.0, 3.0, Some(&Value::Bool(true))));
+    }
+
+    #[test]
+    fn biblioteca_filtros_orden_y_copias() {
+        let mut s = Settings::new();
+        lib_save_section(&mut s, "a", "Garantía", "Seis meses.", "Garantía");
+        lib_save_section(&mut s, "b", "Pagos", "50% al empezar.", "");
+        let mut b = crate::editor::block("timeline", json!({}));
+        b["items"][0]["title"] = json!("Diseño");
+        lib_save_block(&mut s, "c", "Calendario corto", &b);
+        let all = library(&s);
+        assert_eq!(all.len(), 3);
+        assert!(all[2].block.get("id").is_none());
+        assert_eq!(all[2].excerpt(), "Semana 1 · Diseño");
+        assert_eq!(all[2].kind_text(), "Bloque · Calendario");
+        assert_eq!(all[1].kind_text(), "Sección · Sección");
+        assert_eq!(lib_filter(&all, "sections", "", "").len(), 2);
+        assert_eq!(lib_filter(&all, "all", "Otros", "").len(), 1);
+        assert_eq!(lib_filter(&all, "all", "", "seis").len(), 1);
+        assert_eq!(lib_used_cats(&s), vec!["Garantía", "Otros"]);
+        lib_move(&mut s, true, 0, 1);
+        assert_eq!(library(&s)[0].id, "b");
+        lib_move(&mut s, true, 1, 1);
+        assert_eq!(library(&s)[1].id, "a");
+        lib_duplicate(&mut s, &all[2], "d");
+        assert_eq!(library(&s)[3].title, "Calendario corto (copia)");
+        lib_remove(&mut s, false, "c");
+        assert_eq!(library(&s).iter().filter(|x| !x.section).count(), 1);
+        let doc = json!({ "sections": [{ "title": "Garantía" }, { "title": "" }] });
+        let uses = lib_uses([doc.as_object().unwrap()].into_iter());
+        assert_eq!(library(&s).iter().find(|x| x.id == "a").unwrap().foot(&uses), "En 1 documento");
+        assert_eq!(empty_item("team", "x".into())["role"], json!(""));
     }
 }
