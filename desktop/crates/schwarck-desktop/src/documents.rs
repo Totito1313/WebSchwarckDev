@@ -1190,6 +1190,9 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         pro_timeline(items, p).into_any_element()
     };
     side = side.child(panel("Historial", None, None, hist_body, p));
+    if let Some(files) = crate::archivos_view::owner_files_panel(app, "crm_docs", &d.id, p, cx) {
+        side = side.child(files);
+    }
 
     let grid = if wide {
         div().w_full().grid().grid_cols(3).gap(px(16.0)).child(lines_panel.col_span(2)).child(side)

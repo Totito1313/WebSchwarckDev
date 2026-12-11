@@ -170,3 +170,5 @@ Para mirar en Windows: que Tab recorra los campos de un formulario en orden y qu
 - **Temporizador olvidado**: si lleva 8 h o más, o empezó otro día con más de una hora, Horas avisa y ofrece «Parar y corregir», que lo guarda y abre el registro para ajustar el tiempo. `forgotten_timer` y `stop_and_fix_timer` en `hours.rs`.
 - **Horas › Ver 30 días más**: la lista ya no se queda en los 30 días más recientes (`hours_days` en `main.rs`, `hours_data_n`).
 - **Proyecto con la entrega pasada**: en la página del proyecto, un aviso con los días de atraso y las tareas abiertas (no sale si está completado o en pausa). `late_delivery` en `projects.rs`, con prueba.
+- **Archivos de cada factura y cliente**: la página de un documento y la de un cliente tienen un panel «Archivos» con sus PDF y exportables guardados en Supabase (Abrir, Copiar enlace, Mostrar en la carpeta). `owner_items` y `owner_files_panel` en `archivos_view.rs`, con prueba.
+- **Recibo desde la lista de Gastos**: el clip de cada gasto abre su recibo sin entrar al formulario.

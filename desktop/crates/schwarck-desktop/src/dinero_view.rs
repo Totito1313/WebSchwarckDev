@@ -649,8 +649,22 @@ fn expense_row(app: &SchwarckApp, e: &Expense, wide: bool, p: Palette, cx: &mut 
                 .child(div().px(px(2.0)).child(c.name.clone())),
         );
     }
-    if e.receipt_id().is_some() {
-        end = end.child(icon(IconName::Paperclip, 16.0, p.muted));
+    if let Some(rid) = e.receipt_id() {
+        // El clip abre el recibo sin entrar al gasto: la copia de este equipo o un enlace firmado.
+        let stored = schwarck_core::storage::FileRef::from_value(&e.receipt);
+        let url = format!("{}/api/admin/crm/files/{rid}", schwarck_core::pages::WEB_ORIGIN);
+        end = end.child(
+            icon_button(ElementId::Name(format!("gs-rc-{}", e.id).into()), IconName::Paperclip, BtnVariant::Ghost, BtnSize::Sm, p)
+                .tip("Ver el recibo", p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    cx.stop_propagation();
+                    match &stored {
+                        Some(f) => this.open_stored(f.clone(), cx),
+                        None => cx.open_url(&url),
+                    }
+                })),
+        );
     }
     let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
     let mut amount = div().w(px(112.0)).flex().flex_col().items_end().child(div().text_color(p.fg).child(money(-e.amount, cur)));

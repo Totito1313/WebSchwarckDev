@@ -739,10 +739,19 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
     let contact = contact_panel(&c, p, cx);
     let docs_panel = docs_panel(&c.id, &docs, p, cx);
     let pages_panel = crate::pages_view::pages_panel(app, &c.id, "", p, cx);
+    let files_panel = crate::archivos_view::owner_files_panel(app, "crm_customers", &c.id, p, cx);
     let grid = if wide {
-        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(contact).child(docs_panel.col_span(2)).child(pages_panel.col_span(3))
+        div()
+            .w_full()
+            .grid()
+            .grid_cols(3)
+            .gap(px(16.0))
+            .child(contact)
+            .child(docs_panel.col_span(2))
+            .child(pages_panel.col_span(3))
+            .when_some(files_panel, |d, f| d.child(f.col_span(3)))
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(contact).child(docs_panel).child(pages_panel)
+        div().w_full().flex().flex_col().gap(px(16.0)).child(contact).child(docs_panel).child(pages_panel).when_some(files_panel, |d, f| d.child(f))
     };
 
     div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header).child(stats).child(grid).into_any_element()

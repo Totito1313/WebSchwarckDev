@@ -122,6 +122,31 @@ impl SchwarckApp {
     }
 }
 
+/// Los archivos guardados de una ficha (`owner_table` y `owner_id`), del más nuevo al más viejo.
+pub fn owner_items(rows: &[Value], pending: &HashSet<String>, table: &str, owner_id: &str) -> Vec<FileItem> {
+    list_items(rows, pending, "all", "", None).into_iter().filter(|it| it.owner_table == table && it.owner_id == owner_id).collect()
+}
+
+/// El panel «Archivos» de una factura o un cliente: sus PDF y exportables guardados en Supabase,
+/// con Abrir, Copiar enlace y Mostrar en la carpeta. Nada si no tiene ninguno.
+pub fn owner_files_panel(app: &SchwarckApp, table: &str, owner_id: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<gpui::Div> {
+    let rows = app.db.list_files().unwrap_or_default();
+    let pending: HashSet<String> = app.db.pending_media().unwrap_or_default().into_iter().map(|m| m.file_id).collect();
+    let items = owner_items(&rows, &pending, table, owner_id);
+    if items.is_empty() {
+        return None;
+    }
+    let media = st::media_dir();
+    let now = now_ms();
+    let n = items.len();
+    let mut list = div().mx(px(-8.0)).flex().flex_col();
+    for it in items.iter().take(20) {
+        list = list.child(file_row(app, it, &media, now, p, cx));
+    }
+    let desc = if n == 1 { "1 guardado en Supabase".to_string() } else { format!("{n} guardados en Supabase") };
+    Some(crate::customers::panel("Archivos", Some(desc), None, list, p))
+}
+
 pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let rows = app.db.list_files().unwrap_or_default();
     let pending: HashSet<String> = app.db.pending_media().unwrap_or_default().into_iter().map(|m| m.file_id).collect();
@@ -310,5 +335,20 @@ mod tests {
         // Con GTC elegido: lo de GTC y lo que no tiene espacio, no lo de PBR.
         let gtc = vec!["sp_gtc".to_string()];
         assert_eq!(ids(list_items(&rows, &pending, "all", "", Some(&gtc))), ["f1", "f3", "f4"]);
+    }
+
+    #[test]
+    fn owner_items_are_the_files_of_one_record() {
+        let rows = vec![
+            json!({"id":"a","bucket":"negocio-exports","path":"docs/d1/a.pdf","name":"F-1.pdf","kind":"doc_pdf","owner_table":"crm_docs","owner_id":"d1","created_at":"2026-12-10T10:00:00Z"}),
+            json!({"id":"b","bucket":"negocio-exports","path":"docs/d1/b.pdf","name":"F-1 (2).pdf","kind":"doc_pdf","owner_table":"crm_docs","owner_id":"d1","created_at":"2026-12-11T10:00:00Z"}),
+            json!({"id":"c","bucket":"negocio-exports","path":"docs/d2/c.pdf","name":"F-2.pdf","kind":"doc_pdf","owner_table":"crm_docs","owner_id":"d2"}),
+            json!({"id":"e","bucket":"negocio-exports","path":"st/e.pdf","name":"Estado.pdf","kind":"export","owner_table":"crm_customers","owner_id":"d1"}),
+        ];
+        let none = HashSet::new();
+        let ids: Vec<String> = owner_items(&rows, &none, "crm_docs", "d1").into_iter().map(|i| i.file.id).collect();
+        assert_eq!(ids, ["b", "a"]);
+        assert_eq!(owner_items(&rows, &none, "crm_customers", "d1").len(), 1);
+        assert!(owner_items(&rows, &none, "crm_docs", "nadie").is_empty());
     }
 }
