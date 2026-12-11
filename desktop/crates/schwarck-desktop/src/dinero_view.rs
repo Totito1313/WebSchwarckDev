@@ -1067,6 +1067,9 @@ impl SchwarckApp {
         x.vendor_id = vendor_id;
         x.receipt = serde_json::from_str::<Value>(&text("receipt")).ok().filter(Value::is_object).unwrap_or(Value::Null);
         x.extra.remove("concept");
+        if editing.is_none() {
+            self.stamp_space(&mut x);
+        }
         let _ = self.db.save_expense(x);
         self.editing_expense_id = None;
         self.close_modal(cx);

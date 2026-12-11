@@ -275,3 +275,34 @@ impl SchwarckApp {
         animate_row_enter(ElementId::Name(format!("cr-tile-in-{key}").into()), idx, tile).into_any_element()
     }
 }
+
+impl SchwarckApp {
+    /// Lo nuevo creado con un espacio a la vista se queda en ese espacio (si no tiene otro por su
+    /// proyecto o su marca), para que no desaparezca de la vista al guardarse.
+    pub(crate) fn stamp_space<T: schwarck_core::spaces::Spaced>(&self, item: &mut T) {
+        let sid = self.space_filter.new_space();
+        if !sid.is_empty() && item.space_id().is_empty() {
+            item.set_space_id(&sid);
+        }
+    }
+
+    /// Lo mismo para un documento nuevo, que aún es JSON.
+    pub(crate) fn stamp_space_json(&self, doc: &mut serde_json::Value) {
+        let sid = self.space_filter.new_space();
+        if sid.is_empty() {
+            return;
+        }
+        if let Some(obj) = doc.as_object_mut() {
+            let has = obj.get(schwarck_core::spaces::SPACE_FIELD).and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
+            if !has {
+                obj.insert(schwarck_core::spaces::SPACE_FIELD.into(), serde_json::Value::String(sid));
+            }
+        }
+    }
+
+    /// El espacio que ya trae una marca (una publicación o un lead de esa marca va con ella).
+    pub(crate) fn brand_has_space(&self, brand_id: &str) -> bool {
+        use schwarck_core::spaces::Spaced;
+        !brand_id.is_empty() && self.snapshot_all.brands.iter().any(|b| b.id == brand_id && !b.space_id().is_empty())
+    }
+}

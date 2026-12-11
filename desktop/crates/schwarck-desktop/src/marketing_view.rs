@@ -1597,7 +1597,10 @@ impl SchwarckApp {
     pub fn mk_new_post(&mut self, date: Option<&str>, time: Option<&str>, brand: Option<&str>, campaign: Option<&str>, cx: &mut Context<Self>) {
         let chosen = self.mk.brand.clone();
         let brand = brand.or((chosen != "all").then_some(chosen.as_str())).map(str::to_string);
-        let x = mk::new_post(&self.snapshot.brands, brand.as_deref(), date, time, campaign, &today_iso());
+        let mut x = mk::new_post(&self.snapshot.brands, brand.as_deref(), date, time, campaign, &today_iso());
+        if !self.brand_has_space(&x.brand_id) {
+            self.stamp_space(&mut x);
+        }
         if let Ok(saved) = self.db.save_post(x) {
             self.refresh_data();
             self.mk_open_post(&saved.id, cx);

@@ -2149,7 +2149,8 @@ impl SchwarckApp {
             return;
         }
         // `newDoc(type)` + `put('docs', doc, { now: true })` + `go(editorHash(doc.id))`.
-        let doc = self.ed_new_doc(doc_type);
+        let mut doc = self.ed_new_doc(doc_type);
+        self.stamp_space_json(&mut doc);
         let sec = if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas };
         self.go_section(sec, cx);
         self.ed_put_new(doc, cx);
@@ -3617,7 +3618,7 @@ impl SchwarckApp {
             ModalKind::NewLead => {
                 // `newLead` (`negocio-leads.js`): primer contacto hoy, sin probabilidad y la fuente elegida.
                 let today = forms::local_today();
-                let saved = self.db.save_lead(Lead {
+                let mut lead = Lead {
                     name: text("name"),
                     interest: text("interest"),
                     source: Some(text("source")).filter(|s| !s.is_empty()).unwrap_or_else(|| "instagram".into()),
@@ -3629,7 +3630,9 @@ impl SchwarckApp {
                     probability: None,
                     stage_at: schwarck_core::models::now_iso(),
                     ..Default::default()
-                });
+                };
+                self.stamp_space(&mut lead);
+                let saved = self.db.save_lead(lead);
                 self.close_modal(cx);
                 if from_home {
                     self.reload("Lead creado", Tone::Success, cx);
@@ -6941,6 +6944,21 @@ mod create_panel_tests {
                 frames(cx);
             }
         }
+        // Con un espacio a la vista, lo nuevo se queda en él; con «Todos», sin espacio.
+        app.update(cx, |a, _| {
+            use schwarck_core::spaces::Spaced;
+            a.space_filter = SpaceFilter::One("sp_test".into());
+            let mut t = schwarck_core::models::Task::default();
+            a.stamp_space(&mut t);
+            assert_eq!(t.space_id(), "sp_test");
+            let mut doc = serde_json::json!({ "type": "invoice" });
+            a.stamp_space_json(&mut doc);
+            assert_eq!(doc[schwarck_core::spaces::SPACE_FIELD], "sp_test");
+            a.space_filter = SpaceFilter::All;
+            let mut t2 = schwarck_core::models::Task::default();
+            a.stamp_space(&mut t2);
+            assert_eq!(t2.space_id(), "");
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

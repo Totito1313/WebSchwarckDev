@@ -1681,7 +1681,10 @@ impl SchwarckApp {
     /// se abre al momento.
     pub fn add_task(&mut self, status: &str, cx: &mut Context<Self>) {
         let project = if self.tasks_project == "all" || self.tasks_project == "_none" { String::new() } else { self.tasks_project.clone() };
-        let task = self.work().new_task(&project, status, "");
+        let mut task = self.work().new_task(&project, status, "");
+        if project.is_empty() {
+            self.stamp_space(&mut task);
+        }
         if let Ok(saved) = self.db.save_task(task) {
             self.refresh_data();
             self.open_task_page(&saved.id, cx);

@@ -2458,7 +2458,10 @@ impl SchwarckApp {
     /// `createPage`: la guarda y la abre.
     pub fn create_page_now(&mut self, scope: &PageScope, template: &str, cx: &mut Context<Self>) {
         self.pages_ui.menu = None;
-        let page = pages::create_page(&self.snapshot.pages, scope, template, Self::page_now_ms());
+        let mut page = pages::create_page(&self.snapshot.pages, scope, template, Self::page_now_ms());
+        if page.project_id.is_empty() {
+            self.stamp_space(&mut page);
+        }
         if let Ok(saved) = self.db.save_page(page) {
             self.refresh_data();
             self.open_page(&saved.id, cx);
