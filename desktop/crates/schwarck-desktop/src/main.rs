@@ -11,6 +11,7 @@ mod biblioteca_view;
 mod catalog_view;
 mod customers;
 mod dinero_view;
+mod formas_view;
 mod doc_editor;
 mod doc_panels;
 mod doc_sheet;
@@ -452,6 +453,8 @@ pub enum ModalKind {
     PortalClaude,
     /// `SectionForm` o `BlockForm` de la Biblioteca.
     LibEdit,
+    /// `PayForm` de Formas de cobro.
+    PayEdit,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -648,6 +651,7 @@ pub struct SchwarckApp {
     pub portal: portal_view::PortalUi,
     pub neg: negocio_view::NegocioUi,
     pub lib: biblioteca_view::BibliotecaUi,
+    pub formas: formas_view::FormasUi,
     /// La campaña de `CampaignForm`.
     pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
@@ -1075,6 +1079,7 @@ impl SchwarckApp {
             portal,
             neg,
             lib,
+            formas: formas_view::FormasUi::default(),
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -1867,6 +1872,7 @@ impl SchwarckApp {
             || self.portal.menu.is_some()
             || self.neg.menu.is_some()
             || self.lib.menu.is_some()
+            || self.formas.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1886,6 +1892,7 @@ impl SchwarckApp {
             self.portal.menu = None;
             self.neg.menu = None;
             self.lib.menu = None;
+            self.formas.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2851,6 +2858,11 @@ impl SchwarckApp {
             self.open_project_wizard(window, cx);
             return;
         }
+        // `PayForm` (Formas de cobro), también desde el editor de documentos.
+        if kind == ModalKind::NewPayTemplate {
+            self.pay_open(None, window, cx);
+            return;
+        }
         // `createPage()`: la página se crea al momento (en blanco) y se abre.
         if kind == ModalKind::NewPage {
             let scope = schwarck_core::pages::PageScope {
@@ -3287,6 +3299,7 @@ impl SchwarckApp {
             | ModalKind::PortalNewUser
             | ModalKind::PortalClaude
             | ModalKind::LibEdit
+            | ModalKind::PayEdit
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3310,6 +3323,7 @@ impl SchwarckApp {
                 | ModalKind::PortalNewUser
                 | ModalKind::PortalClaude
                 | ModalKind::LibEdit
+                | ModalKind::PayEdit
                 | ModalKind::NewPost
         )
     }
@@ -4553,7 +4567,7 @@ impl SchwarckApp {
             Section::Marketing => marketing_view::render_marketing(self, p, cx),
             Section::Portal => portal_view::render_portal(self, p, cx),
             Section::MiNegocio => negocio_view::render(self, p, cx),
-            Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
+            Section::FormasCobro => formas_view::render(self, p, cx),
             Section::Biblioteca => biblioteca_view::render(self, p, cx),
             Section::Copia => views::render_backup(self, p, cx).into_any_element(),
         }
@@ -4769,6 +4783,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::LibEdit {
             return biblioteca_view::render_edit(self, p, vh, cx);
+        }
+        if kind == ModalKind::PayEdit {
+            return formas_view::render_edit(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
@@ -5086,6 +5103,7 @@ impl Render for SchwarckApp {
             .chain(self.mk.inputs())
             .chain(self.neg.inputs())
             .chain(self.lib.inputs())
+            .chain(self.formas.inputs())
             .chain([&self.rich_link_url, &self.hours_note])
             .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))

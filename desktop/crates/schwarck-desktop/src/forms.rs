@@ -744,6 +744,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         | ModalKind::PortalNewUser
         | ModalKind::PortalClaude
         | ModalKind::LibEdit
+        | ModalKind::PayEdit
         | ModalKind::NewPost => base("", "", 560.0, vec![]),
     }
 }
