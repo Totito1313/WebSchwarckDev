@@ -55,6 +55,9 @@ pub struct Customer {
     /// `leadId` de la web: el lead del que salió (`leadToCustomer`).
     #[serde(rename = "leadId", default)]
     pub lead_id: String,
+    /// `createdAt`: cuándo se creó (lo usa «Lo último que pasó» con «Nuevo cliente»).
+    #[serde(rename = "createdAt", default, skip_serializing_if = "String::is_empty")]
+    pub created_at: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
 }
@@ -1743,6 +1746,10 @@ impl LocalDb {
             c.currency = "USD".into();
         }
         c.updated_at = now_iso();
+        if c.created_at.is_empty() {
+            // El servidor de la web pone `createdAt` al crear; aquí se pone al guardar por primera vez.
+            c.created_at = c.updated_at.clone();
+        }
         self.upsert_crm_local("crm_customers", &c.id, &serde_json::to_value(&c)?)?;
         Ok(c)
     }

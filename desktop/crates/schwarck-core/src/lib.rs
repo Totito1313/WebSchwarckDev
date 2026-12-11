@@ -9,6 +9,7 @@ pub mod backup;
 pub mod chat;
 pub mod db;
 pub mod editor;
+pub mod inicio;
 pub mod share;
 pub mod finance;
 pub mod marketing;

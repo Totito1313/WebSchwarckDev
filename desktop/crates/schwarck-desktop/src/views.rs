@@ -223,42 +223,8 @@ fn time_greeting() -> &'static str {
     }
 }
 
-fn period_start_iso(period: &str) -> Option<String> {
-    let today = Local::now().date_naive();
-    match period {
-        "30d" => Some((today - ChronoDuration::days(30)).format("%Y-%m-%d").to_string()),
-        "month" => NaiveDate::from_ymd_opt(today.year(), today.month(), 1)
-            .map(|d| d.format("%Y-%m-%d").to_string()),
-        "year" => NaiveDate::from_ymd_opt(today.year(), 1, 1)
-            .map(|d| d.format("%Y-%m-%d").to_string()),
-        _ => None,
-    }
-}
 
-fn in_period(date_str: &str, start: Option<&str>) -> bool {
-    match start {
-        Some(s) => date_str >= s,
-        None => true,
-    }
-}
 
-fn expense_donut_parts_period(app: &SchwarckApp, start: Option<&str>) -> (Vec<DonutPart>, f64) {
-    let mut sums: BTreeMap<String, f64> = BTreeMap::new();
-    let mut total = 0.0;
-    for e in &app.snapshot.expenses {
-        let Some(v) = schwarck_core::dinero::expense_base(e).filter(|v| *v > 0.0) else { continue };
-        if in_period(&e.date, start) {
-            let key = app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id).map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".to_string());
-            *sums.entry(key).or_insert(0.0) += v;
-            total += v;
-        }
-    }
-    let parts = sums
-        .into_iter()
-        .map(|(label, value)| DonutPart { label, value, color: None })
-        .collect();
-    (parts, total)
-}
 
 fn slot_units(size: &str) -> u16 {
     match size {
@@ -1023,8 +989,6 @@ fn render_home_widget_slot(
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
     let editing = app.home_editing;
-    let p_start = period_start_iso(app.home_period);
-    let p_start_ref = p_start.as_deref();
     let today = today_iso();
 
     let labels: Vec<String> = app.snapshot.monthly_12m.iter().map(|b| b.label.clone()).collect();
@@ -1304,26 +1268,41 @@ fn render_home_widget_slot(
 
         /* ── 3. En qué se fue (`DonutChart` con grosor fijo, texto truncado sin desborde y métricas) ── */
         "categories" => {
-            let (cat_parts, cat_total) = expense_donut_parts_period(app, p_start_ref);
-            let exp_count = app.snapshot.expenses.iter().filter(|e| in_period(&e.date, p_start_ref)).count();
-            let avg_exp = if exp_count > 0 { cat_total / exp_count as f64 } else { 0.0 };
+            // `Categorias` de `home/widgets.jsx`: los gastos del periodo por categoría en un `DonutChart`
+            // (plegado a 5, «Gastado» en el centro) con su leyenda de importe y parte del total.
+            let base_cur = schwarck_core::models::BASE_CURRENCY;
+            let range = schwarck_core::dinero::period_range(app.home_period, &today).range;
+            let mut sums: BTreeMap<String, f64> = BTreeMap::new();
+            for e in &app.snapshot.expenses {
+                if !schwarck_core::dinero::within(&e.date, &range) {
+                    continue;
+                }
+                let Some(v) = schwarck_core::dinero::expense_base(e).filter(|v| *v > 0.0) else { continue };
+                let key = app
+                    .snapshot
+                    .categories
+                    .iter()
+                    .find(|c| !e.category_id.is_empty() && c.id == e.category_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| "Sin categoría".to_string());
+                *sums.entry(key).or_insert(0.0) += v;
+            }
+            let cat_parts: Vec<DonutPart> = sums.into_iter().map(|(label, value)| DonutPart { label, value, color: None }).collect();
             let folded = fold_parts(&cat_parts, 5, p);
-            let top_cat = folded.first().map(|(l, v, _)| (l.clone(), *v));
+            let cat_total: f64 = folded.iter().map(|(_, v, _)| *v).sum();
 
             let legend_rows: Vec<AnyElement> = folded
                 .iter()
                 .enumerate()
                 .map(|(i, (lbl, val, col))| {
-                    let ratio = if cat_total > 0.0 { (*val / cat_total) as f32 } else { 0.0 };
-                    let pct = (ratio * 100.0).round() as u32;
+                    let pct = if cat_total > 0.0 { (*val / cat_total * 100.0).round() as u32 } else { 0 };
                     let focused = app.home_donut_focus == Some(i);
                     div()
                         .id(ElementId::Name(format!("hd-leg-{i}").into()))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(12.0))
+                        .px(px(6.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
                         .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                        .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                             if this.home_editing {
                                 return;
@@ -1333,26 +1312,14 @@ fn render_home_widget_slot(
                                 cx.notify();
                             }
                         }))
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                            if !this.home_editing {
-                                this.go_section(Section::Gastos, cx);
-                            }
-                        }))
                         .flex()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .text_sm()
-                                .child(div().w(px(10.0)).h(px(10.0)).flex_none().rounded(px(3.0)).bg(*col))
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
-                                .child(div().flex_none().text_color(p.fg).child(format!("${val:.0}")))
-                                .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %"))),
-                        )
-                        .child(mini_proportion_bar(ratio, 4.0, *col, p))
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_sm()
+                        .child(div().w(px(10.0)).h(px(10.0)).flex_none().rounded(px(3.0)).bg(*col))
+                        .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
+                        .child(div().flex_none().text_color(p.fg).child(money(*val, base_cur)))
+                        .child(div().flex_none().w(px(40.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct} %")))
                         .into_any_element()
                 })
                 .collect();
@@ -1371,14 +1338,7 @@ fn render_home_widget_slot(
             );
 
             let body = if cat_parts.is_empty() {
-                empty_state(
-                    IconName::Wallet,
-                    "Sin gastos",
-                    "Cuando anotes gastos, aquí verás en qué se va el dinero.",
-                    None,
-                    p,
-                )
-                .into_any_element()
+                empty_state(IconName::Wallet, "Sin gastos", "Cuando anotes gastos, aquí verás en qué se va el dinero.", None, p).into_any_element()
             } else {
                 div()
                     .id("hd-cat-wrap")
@@ -1390,58 +1350,7 @@ fn render_home_widget_slot(
                             cx.notify();
                         }
                     }))
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(donut_chart_pro(
-                        &cat_parts,
-                        "Gastado",
-                        format!("${cat_total:.0}"),
-                        if slot.size == "s" { 138.0 } else { 150.0 },
-                        layout,
-                        app.home_donut_focus,
-                        legend_rows,
-                        p,
-                    ))
-                    .child(
-                        div()
-                            .pt(px(10.0))
-                            .border_t_1()
-                            .border_color(p.separator)
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .children(top_cat.map(|(name, val)| {
-                                        soft_chip(format!("Mayor: {name} (${val:.0})"), Tone::Warning, p)
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(p.muted)
-                                            .child(format!(
-                                                "{exp_count} {} · prom. ${avg_exp:.0}",
-                                                if exp_count == 1 { "gasto" } else { "gastos" }
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                hero_button_icon("hw-cat-add", IconName::Plus, "Gasto", BtnVariant::Tertiary, p)
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        if !this.home_editing {
-                                            this.open_modal(ModalKind::NewExpense, w, cx);
-                                        }
-                                    })),
-                            ),
-                    )
+                    .child(donut_chart_pro(&cat_parts, "Gastado", money(cat_total, base_cur), 150.0, layout, app.home_donut_focus, legend_rows, p))
                     .into_any_element()
             };
 
@@ -3071,17 +2980,10 @@ fn render_home_widget_slot(
 
         /* ── 8. Para hoy (`widgets.jsx:169-190`) ──────────────────────────── */
         "followups" => {
-            let due_leads: Vec<_> = app
-                .snapshot
-                .leads
-                .iter()
-                .filter(|l| {
-                    l.stage != "won"
-                        && l.stage != "lost"
-                        && l.next_at.as_deref().is_some_and(|d| !d.is_empty() && d <= today.as_str())
-                })
-                .take(6)
-                .collect();
+            // `dueLeads()`: los abiertos con seguimiento hasta hoy, del más antiguo al de hoy.
+            let mut due_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.is_due(&today)).collect();
+            due_leads.sort_by(|a, b| a.next_at.cmp(&b.next_at));
+            due_leads.truncate(6);
 
             let act = widget_header_with_ctx(
                 "followups",
@@ -3123,17 +3025,17 @@ fn render_home_widget_slot(
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(person_avatar(&l.name, p))
+                                .child(person_avatar(&l.display_name(), p))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w(px(0.0))
                                         .flex()
                                         .flex_col()
-                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.name.clone()))
+                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.display_name()))
                                         .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
                                 )
-                                .child(soft_chip(if late { "Atrasado" } else { "Hoy" }, if late { Tone::Danger } else { Tone::Warning }, p))
+                                .child(soft_chip(schwarck_core::models::follow_text(next_iso, &today), if late { Tone::Danger } else { Tone::Warning }, p))
                         })),
                     )
                     .into_any_element()
@@ -4139,177 +4041,52 @@ fn render_home_widget_slot(
             widget_pro("Notas", None, act, false, div().w_full().h_full().child(area), p).into_any_element()
         }
 
-        /* ── 15. Lo último que pasó (todos los eventos + pie fijado sin zonas muertas) ── */
+        /* ── 15. Lo último que pasó (`Actividad`: `activity(8)` en un `Timeline`) ── */
         _ => {
-            #[derive(Clone)]
-            enum FeedLink {
-                Doc(String),
-                Customer(String),
-                Lead(String),
-                Expense,
-                Tasks,
-            }
-            let mut events: Vec<(String, TimelineEvent, FeedLink)> = Vec::new();
-            for d in &app.snapshot.docs {
-                let (tot, _, _) = doc_total_num(d);
-                let sort_k = if d.updated_at.is_empty() { d.issue_date.clone() } else { d.updated_at.clone() };
-                events.push((
-                    sort_k,
-                    TimelineEvent {
-                        icon: IconName::Receipt,
-                        tone: if d.status == "paid" { Tone::Success } else { Tone::Accent },
-                        title: format!("{} {}", if d.number.is_empty() { "Borrador" } else { &d.number }, d.type_label()),
-                        description: Some(format!("${tot:.2}")),
-                        trailing: short_day_es(&d.issue_date, &today),
-                    },
-                    FeedLink::Doc(d.id.clone()),
-                ));
-                for pay in &d.payments {
-                    events.push((
-                        pay.date.clone(),
-                        TimelineEvent {
-                            icon: IconName::CircleDollar,
-                            tone: Tone::Success,
-                            title: format!("Cobro registrado · {}", if d.number.is_empty() { "Factura" } else { &d.number }),
-                            description: Some(format!("+${:.2} · {}", pay.amount, pay.method)),
-                            trailing: short_day_es(&pay.date, &today),
-                        },
-                        FeedLink::Doc(d.id.clone()),
-                    ));
-                }
-            }
-            for e in &app.snapshot.expenses {
-                let sort_k = if e.updated_at.is_empty() { e.date.clone() } else { e.updated_at.clone() };
-                events.push((
-                    sort_k,
-                    TimelineEvent {
-                        icon: IconName::Wallet,
-                        tone: Tone::Warning,
-                        title: {
-                            // `activity()`: «Gasto en <proveedor>: <importe>».
-                            let who = app.snapshot.vendors.iter().find(|v| !e.vendor_id.is_empty() && v.id == e.vendor_id).map(|v| v.name.clone()).filter(|n| !n.is_empty());
-                            let who = who.or_else(|| Some(e.vendor.clone()).filter(|n| !n.is_empty())).or_else(|| Some(e.title.clone()).filter(|n| !n.is_empty()));
-                            let amount = money(e.amount, if e.currency.is_empty() { "USD" } else { &e.currency });
-                            match who {
-                                Some(w) => format!("Gasto en {w}: {amount}"),
-                                None => format!("Gasto de {amount}"),
-                            }
-                        },
-                        description: None,
-                        trailing: short_day_es(&e.date, &today),
-                    },
-                    FeedLink::Expense,
-                ));
-            }
-            for c in &app.snapshot.customers {
-                events.push((
-                    c.updated_at.clone(),
-                    TimelineEvent {
-                        icon: IconName::Person,
-                        tone: Tone::Blue,
-                        title: format!("Cliente: {}", c.name),
-                        description: (!c.company.is_empty()).then(|| c.company.clone()),
-                        trailing: short_day_es(c.updated_at.get(..10).unwrap_or(&today), &today),
-                    },
-                    FeedLink::Customer(c.id.clone()),
-                ));
-            }
-            for l in &app.snapshot.leads {
-                let sort_k = if l.updated_at.is_empty() { l.created_on.clone() } else { l.updated_at.clone() };
-                events.push((
-                    sort_k,
-                    TimelineEvent {
-                        icon: IconName::Funnel,
-                        tone: Tone::Purple,
-                        title: format!("Lead: {}", l.name),
-                        description: Some(format!("${:.0} · {}", l.value, crate::forms::lead_source_label(&l.source))),
-                        trailing: short_day_es(l.created_on.get(..10).unwrap_or(&today), &today),
-                    },
-                    FeedLink::Lead(l.id.clone()),
-                ));
-            }
-            for t in app.snapshot.tasks.iter().filter(|t| t.status == "done") {
-                events.push((
-                    t.updated_at.clone(),
-                    TimelineEvent {
-                        icon: IconName::CircleCheck,
-                        tone: Tone::Success,
-                        title: format!("Completada: {}", t.title),
-                        description: None,
-                        trailing: short_day_es(t.updated_at.get(..10).unwrap_or(&today), &today),
-                    },
-                    FeedLink::Tasks,
-                ));
-            }
-            events.sort_by(|a, b| b.0.cmp(&a.0));
-            let total_activity = events.len();
-            let shown: Vec<_> = events.into_iter().take(7).collect();
-            let last_idx = shown.len().saturating_sub(1);
-
-            let act = widget_header_with_ctx(
-                "activity",
-                editing,
-                (total_activity > 0).then(|| soft_chip(format!("{total_activity} movs."), Tone::Default, p).into_any_element()),
-                p,
-                cx,
-            );
+            use schwarck_core::inicio::{FeedLink, activity, rel_day};
+            let s = &app.snapshot;
+            let feed = activity(&s.docs, &s.expenses, &s.vendors, &s.customers, &s.leads, 8);
+            let last_idx = feed.len().saturating_sub(1);
+            let act = widget_header_with_ctx("activity", editing, None, p, cx);
 
             widget_pro(
                 "Lo último que pasó",
                 None,
                 act,
-                true,
-                if shown.is_empty() {
-                    empty_state(
-                        IconName::FileText,
-                        "Todavía no hay movimiento",
-                        "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.",
-                        None,
-                        p,
-                    )
-                    .into_any_element()
+                false,
+                if feed.is_empty() {
+                    empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
                 } else {
                     div()
                         .w_full()
-                        .h_full()
                         .flex()
                         .flex_col()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .child(div().w_full().flex().flex_col().children(shown.into_iter().enumerate().map(|(i, (_, ev, link))| {
-                            hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, i == last_idx, p)
-                                .on_click(cx.listener(move |this, _ev, window, cx| {
+                        .children(feed.into_iter().enumerate().map(|(i, item)| {
+                            // `KIND_ICON` y `KIND_COLOR` de `home/widgets.jsx`.
+                            let (ico, tone) = match item.kind {
+                                "in" => (IconName::CircleDollar, Tone::Success),
+                                "ok" => (IconName::CircleCheck, Tone::Success),
+                                "out" => (IconName::Wallet, Tone::Warning),
+                                "person" => (IconName::Person, Tone::Default),
+                                "lead" => (IconName::Funnel, Tone::Accent),
+                                _ => (IconName::FileText, Tone::Default),
+                            };
+                            let ev = TimelineEvent { icon: ico, tone, title: item.text.clone(), description: None, trailing: rel_day(&item.date, &today) };
+                            let link = item.link.clone();
+                            hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, i == last_idx, p).on_click(cx.listener(
+                                move |this, _ev, window, cx| {
                                     if this.home_editing {
                                         return;
                                     }
                                     match &link {
                                         FeedLink::Doc(id) => this.open_doc(id, cx),
                                         FeedLink::Customer(id) => this.open_customer(id, cx),
-                                        FeedLink::Lead(id) => this.open_lead(&id, window, cx),
-                                        FeedLink::Expense => this.go_section(Section::Gastos, cx),
-                                        FeedLink::Tasks => this.go_section(Section::Tareas, cx),
+                                        FeedLink::Lead(id) => this.open_lead(id, window, cx),
+                                        FeedLink::Expenses => this.go_section(Section::Gastos, cx),
                                     }
-                                }))
-                        })))
-                        .child(
-                            div()
-                                .px(px(8.0))
-                                .pt(px(8.0))
-                                .border_t_1()
-                                .border_color(p.separator)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(div().text_xs().text_color(p.muted).child(format!("{total_activity} registros recientes")))
-                                .child(
-                                    widget_more_link("ha-more-cob", "Ver cobros", p)
-                                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                                            if !this.home_editing {
-                                                this.go_section(Section::Cobros, cx);
-                                            }
-                                        })),
-                                ),
-                        )
+                                },
+                            ))
+                        }))
                         .into_any_element()
                 },
                 p,
