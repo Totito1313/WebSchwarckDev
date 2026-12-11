@@ -435,6 +435,8 @@ pub enum ModalKind {
     RecordPayment,
     /// `EntryForm` (`Horas.jsx`): «Registrar horas» (varias tareas) o «Editar horas».
     HoursEntry,
+    /// `PermsDialog` de `PortalAdmin.jsx`: los permisos de un portal o de una persona en él.
+    PortalPerms,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -3242,6 +3244,7 @@ impl SchwarckApp {
             | ModalKind::LeadOnboarding
             | ModalKind::NewProject
             | ModalKind::HoursEntry
+            | ModalKind::PortalPerms
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3259,6 +3262,7 @@ impl SchwarckApp {
                 | ModalKind::LeadOnboarding
                 | ModalKind::NewProject
                 | ModalKind::HoursEntry
+                | ModalKind::PortalPerms
                 | ModalKind::NewPost
         )
     }
@@ -4699,6 +4703,9 @@ impl SchwarckApp {
         }
         if kind == ModalKind::HoursEntry {
             return hours::render_hours_form(self, p, vh, cx);
+        }
+        if kind == ModalKind::PortalPerms {
+            return portal_view::render_perms_dialog(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {

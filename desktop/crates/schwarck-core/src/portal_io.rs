@@ -346,3 +346,18 @@ pub async fn save_identity(c: &PortalConn, client_id: &str, id: &portal::Identit
     }
     c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(client_id)), &id.patch()).await.map_err(human)
 }
+
+/* ── Permisos ─────────────────────────────────────────────────────────── */
+
+/// «Guardar» en los permisos de un portal (las secciones ocultas pasan a `perms`).
+pub async fn save_portal_perms(c: &PortalConn, client_id: &str, d: &portal::PermDraft) -> Result<()> {
+    let body = json!({"perms": portal::draft_json(d), "hidden": []});
+    c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(client_id)), &body).await.map_err(human)
+}
+
+/// «Guardar» en los permisos de una persona en un portal: su rol y sus excepciones.
+pub async fn save_member_perms(c: &PortalConn, client_id: &str, user_id: &str, d: &portal::PermDraft, role: &str) -> Result<()> {
+    let q = format!("client_id=eq.{}&user_id=eq.{}", rest_value(client_id), rest_value(user_id));
+    let body = json!({"perms": portal::draft_json(d), "role": role, "hidden": []});
+    c.client.rest_update("portal_members", &q, &body).await.map_err(human)
+}

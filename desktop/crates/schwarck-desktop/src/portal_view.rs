@@ -84,6 +84,22 @@ pub struct PortalUi {
     pub id_name: Entity<InputState>,
     pub id_app: Entity<InputState>,
     pub id_welcome: Entity<TextareaState>,
+    /* Permisos */
+    pub perms: Option<PermsEdit>,
+}
+
+/// `PermsDialog` abierto: de un portal (sin `user_id`) o de una persona en un portal.
+pub struct PermsEdit {
+    pub client_id: String,
+    pub user_id: Option<String>,
+    pub title: String,
+    /// La fila del portal, para saber qué deja a su gente.
+    pub portal_row: Value,
+    pub role: &'static str,
+    pub draft: pt::PermDraft,
+    pub group: usize,
+    pub seq: u64,
+    pub saving: bool,
 }
 
 impl PortalUi {
@@ -131,8 +147,294 @@ impl PortalUi {
             id_name,
             id_app,
             id_welcome,
+            perms: None,
         }
     }
+}
+
+
+/* ── Permisos (`PermsDialog`) ──────────────────────────────────────────── */
+
+impl SchwarckApp {
+    /// Abre «Permisos» de un portal o, con `user_id`, los de esa persona en ese portal.
+    pub fn portal_open_perms(&mut self, client_id: &str, user_id: Option<&str>, cx: &mut Context<Self>) {
+        let ui = &self.portal;
+        let client = ui
+            .portals
+            .as_ref()
+            .and_then(|(c, _)| c.iter().find(|x| x.id == client_id))
+            .or_else(|| ui.access.as_ref().and_then(|(c, _, _)| c.iter().find(|x| x.id == client_id)))
+            .cloned();
+        let Some(client) = client else { return };
+        let (title, role, draft) = match user_id {
+            None => (format!("Permisos de {}", client.name), "member", pt::perms_draft(&client.row)),
+            Some(uid) => {
+                let Some((_, members, users)) = ui.access.as_ref() else { return };
+                let Some(m) = members.iter().find(|m| pt::str_of(m, "client_id") == client_id && pt::str_of(m, "user_id") == uid) else { return };
+                let who = users.iter().find(|u| u.id == uid).map(|u| u.label().to_string()).unwrap_or_else(|| pt::str_of(m, "email").to_string());
+                let role = pt::ROLES.iter().map(|r| r.0).find(|k| *k == pt::str_of(m, "role")).unwrap_or("member");
+                (format!("{who} en {}", client.name), role, pt::perms_draft(m))
+            }
+        };
+        self.portal.menu = None;
+        self.modal_seq += 1;
+        self.portal.perms = Some(PermsEdit {
+            client_id: client.id.clone(),
+            user_id: user_id.map(str::to_string),
+            title,
+            portal_row: client.row.clone(),
+            role,
+            draft,
+            group: 0,
+            seq: self.modal_seq,
+            saving: false,
+        });
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalPerms);
+        cx.notify();
+    }
+
+    pub fn portal_close_perms(&mut self, cx: &mut Context<Self>) {
+        self.portal.perms = None;
+        self.close_modal(cx);
+    }
+
+    fn portal_perms_edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut PermsEdit)) {
+        if let Some(e) = self.portal.perms.as_mut()
+            && !e.saving
+        {
+            f(e);
+            cx.notify();
+        }
+    }
+
+    pub fn portal_perm_set(&mut self, k: &'static str, on: bool, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| {
+            e.draft.insert(k.into(), on);
+        });
+    }
+
+    /// «Todo» / «Nada» del grupo abierto.
+    pub fn portal_perm_group_all(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| {
+            if let Some((_, list)) = pt::PERMS.get(e.group) {
+                for (k, _, _) in list.iter() {
+                    e.draft.insert((*k).into(), on);
+                }
+            }
+        });
+    }
+
+    pub fn portal_perm_group(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| e.group = i);
+    }
+
+    pub fn portal_perm_preset(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| e.draft = pt::preset_draft(id));
+    }
+
+    pub fn portal_perm_role(&mut self, role: &'static str, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| e.role = role);
+    }
+
+    /// «Quitar sus excepciones» / «Volver a lo de siempre».
+    pub fn portal_perm_reset(&mut self, cx: &mut Context<Self>) {
+        self.portal_perms_edit(cx, |e| e.draft.clear());
+    }
+
+    /// «Guardar»: `portal_clients` o `portal_members`, y se vuelve a cargar lo que se ve.
+    pub fn portal_perm_save(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.portal.perms.as_mut() else { return };
+        if e.saving {
+            return;
+        }
+        e.saving = true;
+        let (cid, uid, draft, role) = (e.client_id.clone(), e.user_id.clone(), e.draft.clone(), e.role);
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                match uid {
+                    None => block(pio::save_portal_perms(&c, &cid, &draft)),
+                    Some(uid) => block(pio::save_member_perms(&c, &cid, &uid, &draft, role)),
+                }
+            },
+            |this, r, cx| match r {
+                Ok(()) => {
+                    this.portal_close_perms(cx);
+                    this.push_toast("Permisos guardados", Tone::Success, cx);
+                    this.portal_load_portals(cx);
+                    if this.portal.access.is_some() {
+                        this.portal_load_access(cx);
+                    }
+                }
+                Err(e) => {
+                    if let Some(x) = this.portal.perms.as_mut() {
+                        x.saving = false;
+                    }
+                    this.push_toast(e, Tone::Danger, cx);
+                }
+            },
+        );
+    }
+}
+
+/// `PermsDialog`: atajos (del portal), rol (de una persona), la cuenta de lo permitido, un grupo
+/// cada vez con su `n/total`, «Todo» / «Nada», un interruptor por permiso y «Guardar».
+pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let backdrop = div()
+        .id("pt-perms-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(p.backdrop)
+        .on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx)))
+        .flex()
+        .items_center()
+        .justify_center();
+    let Some(e) = app.portal.perms.as_ref() else { return backdrop };
+    let member = e.user_id.as_ref().map(|_| e.role);
+    let all = pt::all_perm_keys();
+    let on = all.iter().filter(|k| pt::draft_allows(&e.draft, member, &e.portal_row, k)).count();
+
+    let mut body = div().flex().flex_col().gap(px(16.0));
+    if member.is_some() {
+        let seg: Vec<AnyElement> = pt::ROLES
+            .iter()
+            .map(|&(k, l, _)| {
+                toggle_group_item(ElementId::Name(format!("pt-pr-role-{k}").into()), None, Some(l.into()), k == e.role, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_role(k, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Rol"))
+                .child(toggle_button_group(seg, p)),
+        );
+    }
+    body = body.child(div().text_sm().text_color(p.muted).child(if member.is_some() {
+        "Lo marcado como «excepción» es solo para esta persona; lo demás sigue a su rol y a lo que permite su portal."
+    } else {
+        "Lo que su gente puede ver y hacer. A cada persona le puedes poner excepciones en Accesos. La base lo aplica: no es solo esconderlo en la app."
+    }));
+    if member.is_none() {
+        let presets = pt::PERM_PRESETS.iter().map(|&(id, label, text)| {
+            let active = pt::same_draft(&e.draft, &pt::preset_draft(id));
+            div()
+                .id(ElementId::Name(format!("pt-pr-pre-{id}").into()))
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .rounded(px(16.0))
+                .p(px(12.0))
+                .cursor_pointer()
+                .when(active, |d| d.bg(p.accent_soft).border_2().border_color(p.accent))
+                .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label))
+                .child(div().text_xs().text_color(p.muted).child(text))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_preset(id, cx)))
+        });
+        body = body.child(div().flex().gap(px(8.0)).children(presets));
+    }
+    body = body.child(
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(4.0))
+            .text_sm()
+            .child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(on.to_string()))
+            .child(div().text_color(p.muted).child(format!("de {} permitidos", all.len()))),
+    );
+
+    let tabs: Vec<AnyElement> = pt::PERMS
+        .iter()
+        .enumerate()
+        .map(|(i, (title, list))| {
+            let n = list.iter().filter(|x| pt::draft_allows(&e.draft, member, &e.portal_row, x.0)).count();
+            tab_item(ElementId::Name(format!("pt-pr-tab-{i}").into()), None, format!("{title}  {n}/{}", list.len()), i == e.group, TabsVariant::Underline, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_group(i, cx)))
+                .into_any_element()
+        })
+        .collect();
+    body = body.child(sliding_tabs(&app.tabs_reg, "pt-perms-tabs", e.group, TabsVariant::Underline, tabs, p));
+
+    let (_, list) = pt::PERMS[e.group.min(pt::PERMS.len() - 1)];
+    let switches: Vec<AnyElement> = list
+        .iter()
+        .map(|&(k, label, sub)| {
+            let value = pt::draft_allows(&e.draft, member, &e.portal_row, k);
+            let note: String = match member {
+                Some(role) => pt::member_perm_note(&e.draft, role, &e.portal_row, k, sub),
+                None => sub.into(),
+            };
+            div()
+                .w(px(300.0))
+                .child(
+                    switch_field(ElementId::Name(format!("pt-pr-{k}").into()), label, Some(note.into()), value, SwitchSize::Sm, SwitchIcons::default(), e.seq, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_set(k, !value, cx))),
+                )
+                .into_any_element()
+        })
+        .collect();
+    body = body.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(4.0))
+                    .child(button("pt-pr-all", "Todo", BtnVariant::Ghost, BtnSize::Sm, None, None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_group_all(true, cx))))
+                    .child(button("pt-pr-none", "Nada", BtnVariant::Ghost, BtnSize::Sm, None, None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_group_all(false, cx)))),
+            )
+            .child(div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(16.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(16.0)).children(switches)),
+    );
+    if !e.draft.is_empty() {
+        body = body.child(
+            div().child(
+                button("pt-pr-reset", if member.is_some() { "Quitar sus excepciones" } else { "Volver a lo de siempre" }, BtnVariant::Ghost, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, false, false, p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_reset(cx))),
+            ),
+        );
+    }
+
+    let footer = div()
+        .mt(px(20.0))
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
+        .child(hero_button("pt-pr-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx))))
+        .child(
+            button("pt-pr-save", "Guardar", BtnVariant::Primary, BtnSize::Sm, None, None, e.saving, e.saving, p)
+                .when(!e.saving, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_save(cx)))),
+        );
+
+    let card = div()
+        .relative()
+        .w(px(720.0))
+        .max_h(px((vh - 48.0).max(320.0)))
+        .rounded(px(24.0))
+        .bg(p.overlay)
+        .shadow(p.overlay_shadow())
+        .p(px(24.0))
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .flex()
+        .flex_col()
+        .child(div().pr(px(32.0)).text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.title.clone()))
+        .child(div().id("pt-pr-body").mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body))
+        .child(footer)
+        .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("pt-pr-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx)))));
+    backdrop.child(animate_modal_enter(ElementId::Name(format!("pt-pr-anim-{}", e.seq).into()), card))
 }
 
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
@@ -1247,8 +1549,8 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         );
         if ui.menu.as_deref() == Some(x.id.as_str()) {
             let (a, d, o) = (x.id.clone(), x.id.clone(), open_url.clone());
-            let web = |route: &str| format!("{WEB_ADMIN}#/portal/{route}");
-            let (perms_url, claude_url) = (web("clientes"), web("clientes"));
+            let claude_url = format!("{WEB_ADMIN}#/portal/clientes");
+            let pid = x.id.clone();
             let rows = vec![
                 menu_row(format!("pt-m-open-{}", x.id), Some(IconName::ArrowUpRightFromSquare), "Abrir su app", None, false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -1256,11 +1558,8 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                         cx.open_url(&o);
                     }))
                     .into_any_element(),
-                menu_row(format!("pt-m-perms-{}", x.id), Some(IconName::Lock), "Permisos", Some("Qué puede ver y hacer su gente (en la web)"), false, false, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.portal.menu = None;
-                        cx.open_url(&perms_url);
-                    }))
+                menu_row(format!("pt-m-perms-{}", x.id), Some(IconName::Lock), "Permisos", Some("Qué puede ver y hacer su gente"), false, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_perms(&pid, None, cx)))
                     .into_any_element(),
                 menu_row(format!("pt-m-claude-{}", x.id), Some(IconName::Link), "Conectar Claude", Some("Que cargue su calendario (en la web)"), false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -1572,6 +1871,11 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
                         })),
                 )
                 .child(toggle_button_group(seg, p))
+                .child({
+                    let (cid, uid) = (c.id.clone(), u.id.clone());
+                    hero_button_icon(ElementId::Name(format!("pt-perm-{}-{}", c.id, u.id).into()), IconName::Lock, "Sus permisos aquí", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_perms(&cid, Some(&uid), cx)))
+                })
                 .child(
                     hero_button_icon(ElementId::Name(format!("pt-leave-{}-{}", c.id, u.id).into()), IconName::TrashBin, "Quitar de este portal", BtnVariant::Ghost, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_leave(&cid, &uid, cx))),

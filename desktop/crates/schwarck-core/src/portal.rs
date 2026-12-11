@@ -332,6 +332,86 @@ pub fn portal_allows(row: &Value, k: &str) -> bool {
     row.get("perms").and_then(|p| p.get(k)).and_then(Value::as_bool).unwrap_or_else(|| perm_default(k))
 }
 
+/* ── Permisos (PermsDialog) ───────────────────────────────────────────── */
+
+/// Lo que se va cambiando en «Permisos»: clave y si queda permitida.
+pub type PermDraft = std::collections::BTreeMap<String, bool>;
+
+/// `PRESETS`: los atajos del portal (clave, nombre y qué deja).
+pub const PERM_PRESETS: [(&str, &str, &str); 4] = [
+    ("ver", "Solo ver", "Ve todo; no aprueba, no comenta, no envía"),
+    ("base", "Como viene", "Ve, decide sobre el contenido y entrega"),
+    ("colabora", "Colaborar", "Además propone, publica, sube y lleva sus leads"),
+    ("todo", "Todo", "Cada permiso, encendido"),
+];
+
+/// El borrador que deja cada atajo.
+pub fn preset_draft(id: &str) -> PermDraft {
+    let extra = ["content.propose", "posts.create", "resources.upload", "leads.add", "leads.edit"];
+    let keys = all_perm_keys();
+    match id {
+        "ver" => keys.iter().map(|k| (k.to_string(), k.ends_with(".view"))).collect(),
+        "colabora" => keys.iter().map(|k| (k.to_string(), perm_default(k) || extra.contains(k))).collect(),
+        "todo" => keys.iter().map(|k| (k.to_string(), true)).collect(),
+        _ => PermDraft::new(),
+    }
+}
+
+/// `sameDraft`: si dos borradores dejan lo mismo.
+pub fn same_draft(a: &PermDraft, b: &PermDraft) -> bool {
+    all_perm_keys().iter().all(|k| a.get(*k).copied().unwrap_or_else(|| perm_default(k)) == b.get(*k).copied().unwrap_or_else(|| perm_default(k)))
+}
+
+/// `{ ...hiddenAsPerms(row.hidden), ...row.perms }`: de donde parte el borrador (un portal o un miembro).
+pub fn perms_draft(row: &Value) -> PermDraft {
+    let hidden = hidden_list(row);
+    let mut d: PermDraft = SECTION_PERM.iter().filter(|(s, _)| hidden.iter().any(|h| h == s)).map(|(_, k)| (k.to_string(), false)).collect();
+    if let Some(perms) = row.get("perms").and_then(Value::as_object) {
+        for (k, v) in perms {
+            if let Some(on) = v.as_bool() {
+                d.insert(k.clone(), on);
+            }
+        }
+    }
+    d
+}
+
+/// Lo que se guarda en `perms`.
+pub fn draft_json(d: &PermDraft) -> Value {
+    Value::Object(d.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect())
+}
+
+/// `value(k)` del diálogo: con miembro, `memberCan({role, perms: draft}, portal, k)`;
+/// sin él, `portalAllows({perms: draft}, k)`.
+pub fn draft_allows(d: &PermDraft, member_role: Option<&str>, portal: &Value, k: &str) -> bool {
+    match member_role {
+        None => d.get(k).copied().unwrap_or_else(|| perm_default(k)),
+        Some(role) => {
+            let hidden = hidden_list(portal);
+            if SECTION_PERM.iter().any(|(s, p)| *p == k && hidden.iter().any(|h| h == s)) {
+                return false;
+            }
+            if let Some(on) = d.get(k) {
+                return *on;
+            }
+            role_allows(role, k) && portal.get("perms").and_then(|p| p.get(k)).and_then(Value::as_bool).unwrap_or_else(|| perm_default(k))
+        }
+    }
+}
+
+/// Lo que se lee bajo cada permiso de una persona: su excepción, por qué no lo tiene o qué es.
+pub fn member_perm_note(d: &PermDraft, role: &str, portal: &Value, k: &str, sub: &'static str) -> String {
+    if d.contains_key(k) {
+        "Excepción para esta persona".into()
+    } else if !role_allows(role, k) {
+        format!("{}: no lo incluye", role_label(role))
+    } else if !portal_allows(portal, k) {
+        "Su portal no lo permite".into()
+    } else {
+        sub.into()
+    }
+}
+
 /* ── Documentos ────────────────────────────────────────────────────────── */
 
 /// `docState`: el estado de la hoja en los de `portal_documents`.
@@ -1369,4 +1449,33 @@ mod tests {
         assert!(p["brand"].get("cover").is_none());
         assert!(p["brand"].get("accent2").is_none());
     }
+    #[test]
+    fn permisos_atajos_y_lo_que_queda() {
+        let base = preset_draft("base");
+        assert!(base.is_empty());
+        let ver = preset_draft("ver");
+        assert_eq!(ver.len(), all_perm_keys().len());
+        assert!(!same_draft(&ver, &base));
+        // Encender lo que ya viene encendido no cambia nada.
+        let mut d = PermDraft::new();
+        d.insert("send".into(), true);
+        assert!(same_draft(&d, &base));
+        let portal = json!({"hidden": ["leads"], "perms": {"posts.create": true}});
+        let draft = perms_draft(&portal);
+        assert_eq!(draft.get("leads.view"), Some(&false));
+        assert_eq!(draft.get("posts.create"), Some(&true));
+        // Un miembro: su rol dentro de lo que deja el portal.
+        let empty = PermDraft::new();
+        assert!(draft_allows(&empty, Some("member"), &portal, "posts.create"));
+        assert!(!draft_allows(&empty, Some("member"), &portal, "leads.view"));
+        assert!(!draft_allows(&empty, Some("viewer"), &portal, "send"));
+        assert_eq!(member_perm_note(&empty, "viewer", &portal, "send", "x"), "Solo lectura: no lo incluye");
+        assert_eq!(member_perm_note(&empty, "member", &portal, "leads.view", "x"), "Su portal no lo permite");
+        let mut own = PermDraft::new();
+        own.insert("send".into(), true);
+        assert!(draft_allows(&own, Some("viewer"), &portal, "send"));
+        assert_eq!(member_perm_note(&own, "viewer", &portal, "send", "x"), "Excepción para esta persona");
+        assert_eq!(draft_json(&own), json!({"send": true}));
+    }
+
 }
