@@ -915,6 +915,24 @@ fn row_menu_items(r: &DocRow, invoice: bool, p: Palette, cx: &mut Context<Schwar
                 .into_any_element(),
         );
     }
+    let i_dup = id.clone();
+    items.push(
+        item("dup", IconName::Copy, "Duplicar", false)
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                this.doc_row_menu = None;
+                this.duplicate_doc(&i_dup, cx);
+            }))
+            .into_any_element(),
+    );
+    let i_pdf = id.clone();
+    items.push(
+        item("pdf", IconName::Printer, "Ver en PDF", false)
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                this.doc_row_menu = None;
+                this.export_and_open_pdf(&i_pdf, cx);
+            }))
+            .into_any_element(),
+    );
     let number = item("num", IconName::Copy, "Copiar el número", false);
     items.push(if d.number.is_empty() {
         // `isDisabled`: opacidad 50 % y sin respuesta al pasar ni al pulsar.

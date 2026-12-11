@@ -103,8 +103,72 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
 }
 
+/// Lo que sale en la cabecera y el pie: los datos de «Mi negocio» (nombre, frase y contacto).
+#[derive(Debug, Clone)]
+pub struct PdfBrand {
+    pub name: String,
+    pub tagline: String,
+    /// Una línea con web, correo, teléfono o dirección, ya unidos.
+    pub contact: String,
+}
+
+impl Default for PdfBrand {
+    fn default() -> Self {
+        Self {
+            name: "Schwarck Developer".into(),
+            tagline: "Ingeniería de Software · Diseño Digital · Automatización".into(),
+            contact: "schwarckdev.com · Valencia, Venezuela".into(),
+        }
+    }
+}
+
+/// Parte un texto en líneas de hasta `width` caracteres (por palabras, respetando los saltos)
+/// y se queda con `max_lines`; la última lleva «…» si sobraba texto.
+fn wrap_lines(text: &str, width: usize, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for para in text.lines() {
+        let mut cur = String::new();
+        for word in para.split_whitespace() {
+            if !cur.is_empty() && cur.chars().count() + 1 + word.chars().count() > width {
+                lines.push(std::mem::take(&mut cur));
+            }
+            if !cur.is_empty() {
+                cur.push(' ');
+            }
+            cur.push_str(&truncate(word, width));
+        }
+        lines.push(cur);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if let Some(last) = lines.last_mut() {
+            let short: String = last.chars().take(width.saturating_sub(1)).collect();
+            *last = format!("{short}…");
+        }
+    }
+    lines
+}
+
+/// Datos del cliente tal y como salen en la hoja.
+struct BillTo {
+    name: String,
+    company: String,
+    tax_id: String,
+    email: String,
+    phone: String,
+}
+
 /// Genera el PDF vectorial completo (A4: 595 x 842 pt) en memoria para un documento comercial.
 pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec<u8> {
+    render_doc_pdf_bytes_branded(doc, customer, &PdfBrand::default())
+}
+
+/// Igual que [`render_doc_pdf_bytes`], con la cabecera de `brand`. El cliente sale de la copia
+/// guardada en el documento (`doc.customer`) y, si no la tiene, de la ficha actual.
+pub fn render_doc_pdf_bytes_branded(doc: &DocRecord, customer: Option<&Customer>, brand: &PdfBrand) -> Vec<u8> {
     let mut pdf = Pdf::new();
 
     let catalog_id = Ref::new(1);
@@ -165,25 +229,9 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
     fill_rect(&mut c, 0.0, 738.0, 595.0, 104.0, dark);
     fill_rect(&mut c, 0.0, 734.0, 595.0, 4.0, accent);
 
-    draw_text(&mut c, f_bold, 19.0, 44.0, 800.0, white, "SCHWARCK DEVELOPER");
-    draw_text(
-        &mut c,
-        f_reg,
-        9.5,
-        44.0,
-        782.0,
-        (0.68, 0.76, 0.86),
-        "Ingeniería de Software · Diseño Digital · Automatización",
-    );
-    draw_text(
-        &mut c,
-        f_reg,
-        8.5,
-        44.0,
-        766.0,
-        (0.55, 0.64, 0.75),
-        "schwarckdev.com · Valencia, Venezuela",
-    );
+    draw_text(&mut c, f_bold, 19.0, 44.0, 800.0, white, &truncate(&brand.name.to_uppercase(), 30));
+    draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), &truncate(&brand.tagline, 62));
+    draw_text(&mut c, f_reg, 8.5, 44.0, 766.0, (0.55, 0.64, 0.75), &truncate(&brand.contact, 66));
 
     draw_text(
         &mut c,
@@ -208,29 +256,31 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
     // 2. Bloque Cliente y Metadatos
     fill_rect(&mut c, 44.0, 646.0, 507.0, 72.0, soft_bg);
     draw_text(&mut c, f_bold, 8.5, 56.0, 702.0, muted, "CLIENTE / FACTURAR A");
-    if let Some(cust) = customer {
+    let bill = match (doc.customer.as_ref().filter(|dc| !dc.name.trim().is_empty()), customer) {
+        (Some(dc), _) => Some(BillTo { name: dc.name.clone(), company: dc.company.clone(), tax_id: dc.tax_id.clone(), email: dc.email.clone(), phone: dc.phone.clone() }),
+        (None, Some(cu)) => Some(BillTo { name: cu.name.clone(), company: cu.company.clone(), tax_id: cu.tax_id.clone(), email: cu.email.clone(), phone: cu.phone.clone() }),
+        (None, None) => None,
+    };
+    if let Some(cust) = bill {
         draw_text(&mut c, f_bold, 11.5, 56.0, 686.0, text_dark, &truncate(&cust.name, 42));
-        draw_text(
-            &mut c,
-            f_reg,
-            9.5,
-            56.0,
-            671.0,
-            muted,
-            &truncate(&format!("{} · RIF: {}", cust.company, cust.tax_id), 52),
-        );
-        draw_text(
-            &mut c,
-            f_reg,
-            9.0,
-            56.0,
-            657.0,
-            muted,
-            &truncate(&format!("{} · {}", cust.email, cust.phone), 52),
-        );
+        let mut ids: Vec<String> = Vec::new();
+        if !cust.company.trim().is_empty() {
+            ids.push(cust.company.trim().to_string());
+        }
+        if !cust.tax_id.trim().is_empty() {
+            ids.push(cust.tax_id.trim().to_string());
+        }
+        let contact: Vec<&str> = [cust.email.trim(), cust.phone.trim()].into_iter().filter(|x| !x.is_empty()).collect();
+        let mut ly = 671.0;
+        if !ids.is_empty() {
+            draw_text(&mut c, f_reg, 9.5, 56.0, ly, muted, &truncate(&ids.join(" · "), 52));
+            ly -= 14.0;
+        }
+        if !contact.is_empty() {
+            draw_text(&mut c, f_reg, 9.0, 56.0, ly, muted, &truncate(&contact.join(" · "), 52));
+        }
     } else {
-        draw_text(&mut c, f_bold, 11.0, 56.0, 686.0, text_dark, "Cliente general");
-        draw_text(&mut c, f_reg, 9.0, 56.0, 670.0, muted, &format!("ID: {}", doc.customer_id));
+        draw_text(&mut c, f_bold, 11.0, 56.0, 686.0, text_dark, "Sin cliente");
     }
 
     draw_text(&mut c, f_bold, 8.5, 390.0, 702.0, muted, "CONDICIONES");
@@ -262,21 +312,38 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
         stroke_line(&mut c, 44.0, y - 5.0, 551.0, y - 5.0, 0.4, line);
         y -= 20.0;
     }
+    if doc.items.len() > 16 {
+        let rest = doc.items.len() - 16;
+        draw_text(&mut c, f_reg, 8.5, 52.0, y + 1.0, muted, &format!("… y {rest} línea{} más (el total las incluye)", if rest == 1 { "" } else { "s" }));
+        y -= 18.0;
+    }
 
     // 4. Bloque de totales financieros (paridad 0.00 con schwarck-core)
     let mut ty = (y - 16.0).max(210.0);
-    let rows: Vec<(&str, String, bool)> = vec![
-        ("Subtotal", format!("{currency} {:.2}", totals.subtotal), false),
-        ("Descuento", format!("-{currency} {:.2}", totals.discount), false),
-        ("Base imponible", format!("{currency} {:.2}", totals.base), false),
-        ("Impuesto (IVA)", format!("{currency} {:.2}", totals.tax), false),
-        ("Retención", format!("-{currency} {:.2}", totals.withholding), false),
-        ("TOTAL", format!("{currency} {:.2}", totals.total), true),
-        ("Pagado", format!("{currency} {:.2}", totals.paid), false),
-        ("SALDO PENDIENTE", format!("{currency} {:.2}", totals.due), true),
-    ];
+    let tax_label = doc.tax.as_ref().map(|t| t.label().to_string()).unwrap_or_else(|| "IVA".into());
+    let is_invoice = doc.doc_type == "invoice";
+    let mut rows: Vec<(String, String, bool)> = vec![("Subtotal".into(), format!("{currency} {:.2}", totals.subtotal), false)];
+    if totals.discount.abs() >= 0.005 {
+        rows.push(("Descuento".into(), format!("-{currency} {:.2}", totals.discount), false));
+        rows.push(("Base imponible".into(), format!("{currency} {:.2}", totals.base), false));
+    }
+    if totals.tax.abs() >= 0.005 {
+        rows.push((tax_label, format!("{currency} {:.2}", totals.tax), false));
+    }
+    if totals.withholding.abs() >= 0.005 {
+        rows.push(("Retención".into(), format!("-{currency} {:.2}", totals.withholding), false));
+    }
+    if totals.shipping.abs() >= 0.005 {
+        rows.push(("Otros cargos".into(), format!("{currency} {:.2}", totals.shipping), false));
+    }
+    rows.push(("TOTAL".into(), format!("{currency} {:.2}", totals.total), true));
+    if is_invoice || totals.paid.abs() >= 0.005 {
+        rows.push(("Pagado".into(), format!("{currency} {:.2}", totals.paid), false));
+        rows.push(("SALDO PENDIENTE".into(), format!("{currency} {:.2}", totals.due), true));
+    }
 
     for (label, val, bold) in rows {
+        let label = label.as_str();
         if label == "TOTAL" {
             fill_rect(&mut c, 340.0, ty - 5.0, 211.0, 20.0, dark);
             draw_text(&mut c, f_bold, 10.0, 350.0, ty + 1.0, white, label);
@@ -312,14 +379,17 @@ pub fn render_doc_pdf_bytes(doc: &DocRecord, customer: Option<&Customer>) -> Vec
         ny -= 8.0;
         draw_text(&mut c, f_bold, 9.0, 44.0, ny + 1.0, text_dark, "NOTAS");
         ny -= 14.0;
-        draw_text(&mut c, f_reg, 8.5, 44.0, ny + 1.0, muted, &truncate(&doc.notes, 56));
+        for l in wrap_lines(&doc.notes, 58, 8) {
+            draw_text(&mut c, f_reg, 8.5, 44.0, ny + 1.0, muted, &l);
+            ny -= 12.0;
+        }
     }
 
     // 6. Pie de página
     stroke_line(&mut c, 44.0, 56.0, 551.0, 56.0, 0.6, line);
     let share_note = match doc.share_token.as_deref().filter(|s| !s.is_empty()) {
         Some(tok) => format!("Enlace público: https://schwarckdev.com/documento/#{tok}"),
-        None => "Documento generado de forma nativa por Schwarck Desktop (Rust PDF Vectorial)".to_string(),
+        None => format!("{} · {}", brand.name, doc.type_label()),
     };
     draw_text(&mut c, f_reg, 8.0, 44.0, 40.0, muted, &share_note);
 
@@ -333,6 +403,16 @@ pub fn export_doc_pdf_to_dir(
     doc: &DocRecord,
     customer: Option<&Customer>,
 ) -> Result<PathBuf> {
+    export_doc_pdf_to_dir_branded(dir, doc, customer, &PdfBrand::default())
+}
+
+/// Igual que [`export_doc_pdf_to_dir`], con la cabecera de `brand`.
+pub fn export_doc_pdf_to_dir_branded(
+    dir: impl AsRef<Path>,
+    doc: &DocRecord,
+    customer: Option<&Customer>,
+    brand: &PdfBrand,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir.as_ref())?;
     let safe_name: String = if !doc.number.is_empty() {
         doc.number.clone()
@@ -344,13 +424,18 @@ pub fn export_doc_pdf_to_dir(
     .collect();
 
     let path = dir.as_ref().join(format!("{safe_name}.pdf"));
-    let bytes = render_doc_pdf_bytes(doc, customer);
+    let bytes = render_doc_pdf_bytes_branded(doc, customer, brand);
     std::fs::write(&path, bytes)?;
     Ok(path)
 }
 
 /// Genera un Estado de Cuenta vectorial A4 en USD y VES (tasa BCV) para un cliente (Fase 4 — F4).
 pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
+    render_statement_pdf_bytes_branded(st, &PdfBrand::default())
+}
+
+/// Igual que [`render_statement_pdf_bytes`], con el nombre de `brand`.
+pub fn render_statement_pdf_bytes_branded(st: &CustomerStatement, brand: &PdfBrand) -> Vec<u8> {
     let mut pdf = Pdf::new();
     let catalog_id = Ref::new(1);
     let page_tree_id = Ref::new(2);
@@ -394,7 +479,7 @@ pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
     fill_rect(&mut c, 0.0, 742.0, 595.0, 100.0, dark);
     fill_rect(&mut c, 0.0, 738.0, 595.0, 4.0, accent);
     draw_text(&mut c, f_bold, 18.0, 44.0, 800.0, white, "ESTADO DE CUENTA");
-    draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), "Schwarck Developer · Resumen Financiero USD / VES");
+    draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), &truncate(&format!("{} · Resumen en USD y Bs.", brand.name), 60));
     draw_text(
         &mut c,
         f_bold,
@@ -423,7 +508,10 @@ pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
         56.0,
         682.0,
         muted,
-        &truncate(&format!("{} · RIF: {}", st.customer.company, st.customer.tax_id), 52),
+        &truncate(
+            &[st.customer.company.trim(), st.customer.tax_id.trim()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
+            52,
+        ),
     );
     draw_text(
         &mut c,
@@ -432,7 +520,10 @@ pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
         56.0,
         668.0,
         muted,
-        &truncate(&format!("{} · {}", st.customer.email, st.customer.phone), 52),
+        &truncate(
+            &[st.customer.email.trim(), st.customer.phone.trim()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "),
+            52,
+        ),
     );
 
     draw_text(&mut c, f_bold, 11.0, 380.0, 698.0, text_dark, &format!("Saldo USD: ${:.2}", st.total_due_usd));
@@ -481,7 +572,7 @@ pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
         44.0,
         40.0,
         muted,
-        "Estado de cuenta generado nativamente por Schwarck Desktop · Referencia BCV.",
+        &truncate(&format!("{} · Estado de cuenta · Montos en Bs. a la tasa BCV del día", brand.name), 90),
     );
 
     pdf.stream(content_id, &c.finish());
@@ -489,6 +580,11 @@ pub fn render_statement_pdf_bytes(st: &CustomerStatement) -> Vec<u8> {
 }
 
 pub fn export_statement_pdf_to_dir(dir: impl AsRef<Path>, st: &CustomerStatement) -> Result<PathBuf> {
+    export_statement_pdf_to_dir_branded(dir, st, &PdfBrand::default())
+}
+
+/// Igual que [`export_statement_pdf_to_dir`], con el nombre de `brand`.
+pub fn export_statement_pdf_to_dir_branded(dir: impl AsRef<Path>, st: &CustomerStatement, brand: &PdfBrand) -> Result<PathBuf> {
     std::fs::create_dir_all(dir.as_ref())?;
     let safe_id: String = st
         .customer
@@ -497,7 +593,7 @@ pub fn export_statement_pdf_to_dir(dir: impl AsRef<Path>, st: &CustomerStatement
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
         .collect();
     let path = dir.as_ref().join(format!("estado-cuenta-{safe_id}.pdf"));
-    std::fs::write(&path, render_statement_pdf_bytes(st))?;
+    std::fs::write(&path, render_statement_pdf_bytes_branded(st, brand))?;
     Ok(path)
 }
 
@@ -507,6 +603,16 @@ mod tests {
     use schwarck_core::finance::{DocDiscount, DocTax, DocWithholding};
     use schwarck_core::models::{DocLineItem, DocPaymentRecord};
     use std::time::Instant;
+
+    #[test]
+    fn wrap_lines_splits_words_and_marks_the_cut() {
+        let l = wrap_lines("uno dos tres cuatro cinco", 9, 5);
+        assert_eq!(l, vec!["uno dos", "tres", "cuatro", "cinco"]);
+        let l = wrap_lines("a\n\nb\nc\nd", 10, 3);
+        assert_eq!(l.len(), 3);
+        assert!(l[2].ends_with('…'));
+        assert!(wrap_lines("", 10, 3).is_empty());
+    }
 
     #[test]
     fn generates_valid_vectorial_pdf_under_50ms() {

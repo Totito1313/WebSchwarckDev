@@ -1552,10 +1552,27 @@ pub fn encode_uri_component(input: &str) -> String {
 }
 
 /// Construye el mensaje y enlace WhatsApp 1-toque con el saldo en USD y equivalente en VES (tasa BCV).
-pub fn build_whatsapp_reminder(st: &CustomerStatement) -> (String, String) {
+/// `business` es el nombre de «Mi negocio»; vacío, el mensaje no nombra a nadie.
+pub fn build_whatsapp_reminder(st: &CustomerStatement, business: &str) -> (String, String) {
+    let first = st.customer.name.split_whitespace().next().unwrap_or("").to_string();
+    let hello = if first.is_empty() { "Hola".to_string() } else { format!("Hola {first}") };
+    let from = if business.trim().is_empty() { String::new() } else { format!(" con {}", business.trim()) };
+    let pending: Vec<&str> = st
+        .invoices
+        .iter()
+        .filter(|d| d.totals().due > 0.005)
+        .map(|d| d.number.as_str())
+        .filter(|n| !n.is_empty())
+        .collect();
+    let detail = if pending.is_empty() { String::new() } else { format!("\nFacturas pendientes: {}.", pending.join(", ")) };
+    let ves = if st.bcv_rate > 0.0 {
+        format!(" (Bs. {:.2} a la tasa BCV de {:.2})", st.total_due_ves, st.bcv_rate)
+    } else {
+        String::new()
+    };
     let msg = format!(
-        "Hola {}, te compartimos tu estado de cuenta actualizado con Schwarck Developer.\nSaldo pendiente: USD {:.2} (equivalente a Bs. {:.2} a tasa BCV {:.2}).\nQuedamos atentos para cualquier consulta.",
-        st.customer.name, st.total_due_usd, st.total_due_ves, st.bcv_rate
+        "{hello}, te comparto tu estado de cuenta{from}.\nSaldo pendiente: USD {:.2}{ves}.{detail}\nCualquier duda, aquí estoy.",
+        st.total_due_usd
     );
     let digits: String = st
         .customer
@@ -3212,6 +3229,25 @@ mod tests {
         assert_eq!(locale_cmp_es("", "a"), Less);
         assert_eq!(locale_cmp_es("2026-12-01", "2026-11-30"), Greater);
         assert_eq!(locale_cmp_es("maria", "María"), Less);
+    }
+
+    #[test]
+    fn whatsapp_reminder_names_the_business_and_the_phone() {
+        let st = CustomerStatement {
+            customer: Customer { id: "c1".into(), name: "Ana Pérez".into(), phone: "+58 412-555 1234".into(), ..Default::default() },
+            invoices: vec![],
+            total_invoiced_usd: 100.0,
+            total_paid_usd: 40.0,
+            total_due_usd: 60.0,
+            bcv_rate: 50.0,
+            total_due_ves: 3000.0,
+        };
+        let (msg, url) = build_whatsapp_reminder(&st, "Estudio Alan");
+        assert!(msg.starts_with("Hola Ana, te comparto tu estado de cuenta con Estudio Alan."));
+        assert!(msg.contains("USD 60.00 (Bs. 3000.00 a la tasa BCV de 50.00)"));
+        assert!(url.starts_with("https://wa.me/584125551234?text=Hola%20Ana"));
+        let (msg, _) = build_whatsapp_reminder(&st, "  ");
+        assert!(msg.starts_with("Hola Ana, te comparto tu estado de cuenta.\n"));
     }
 
     #[test]

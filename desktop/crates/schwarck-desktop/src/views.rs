@@ -4403,23 +4403,17 @@ pub fn render_leads(
         vec![
             tab_item("ld-tab-k", None, "Embudo", view_idx == 0, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.leads_view = 0;
-                    this.selected_ids.clear();
-                    cx.notify();
+                    this.set_leads_view(0, cx);
                 }))
                 .into_any_element(),
             tab_item("ld-tab-l", None, "Lista", view_idx == 1, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.leads_view = 1;
-                    this.selected_ids.clear();
-                    cx.notify();
+                    this.set_leads_view(1, cx);
                 }))
                 .into_any_element(),
             tab_item("ld-tab-a", None, "Análisis", view_idx == 2, TabsVariant::Track, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.leads_view = 2;
-                    this.selected_ids.clear();
-                    cx.notify();
+                    this.set_leads_view(2, cx);
                 }))
                 .into_any_element(),
         ],

@@ -1584,7 +1584,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
 }
 
 /// `file:///C:/…` con lo que no es letra, cifra o `/:.-_~` en `%XX` (para abrirlo en el navegador).
-fn file_url(path: &std::path::Path) -> String {
+pub(crate) fn file_url(path: &std::path::Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     let mut out = String::from("file:///");
     for byte in raw.trim_start_matches('/').bytes() {

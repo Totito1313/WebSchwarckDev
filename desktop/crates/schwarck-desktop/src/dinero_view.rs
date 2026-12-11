@@ -224,7 +224,7 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
 
 /// «Facturas por cobrar»: Factura, Cliente, Vence, Falta, Estado y «Registrar».
 fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer], today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let (w_num, w_due, w_left, w_state, w_pay) = (150.0, 110.0, 140.0, 140.0, 130.0);
+    let (w_num, w_due, w_left, w_state, w_pay) = (150.0, 110.0, 140.0, 140.0, 150.0);
     let headers = vec![
         th("Factura", Some(w_num), false, p),
         th("Cliente", None, false, p),
@@ -243,6 +243,7 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
             let late = !due.is_empty() && due < today;
             let id_open = d.id.clone();
             let id_pay = d.id.clone();
+            let cus_wa = d.customer_id.clone();
             let cells = vec![
                 td(Some(w_num), false).font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".to_string() } else { d.number.clone() }).into_any_element(),
                 td(None, false).child(div().truncate().child(d.customer_name(customers))).into_any_element(),
@@ -250,6 +251,18 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
                 td(Some(w_left), true).child(money(d.totals().due, &d.currency)).into_any_element(),
                 td(Some(w_state), false).child(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)).into_any_element(),
                 td(Some(w_pay), true)
+                    .gap(px(6.0))
+                    .when(!cus_wa.is_empty(), |c| {
+                        c.child(
+                            icon_button(ElementId::Name(format!("cb-wa-{}", d.id).into()), IconName::Comment, BtnVariant::Ghost, BtnSize::Sm, p)
+                                .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Recordar el pago por WhatsApp").build(w, cx))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    cx.stop_propagation();
+                                    this.send_whatsapp_reminder(&cus_wa, cx);
+                                })),
+                        )
+                    })
                     .child(
                         hero_button(ElementId::Name(format!("cb-pay-{}", d.id).into()), "Registrar", BtnVariant::Secondary, p)
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

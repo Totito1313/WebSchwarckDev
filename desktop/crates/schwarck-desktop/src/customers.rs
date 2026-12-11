@@ -3,6 +3,7 @@
 //! Editar un cliente no cambia lo ya emitido: cada documento guarda su propia copia de sus datos.
 
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms};
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, hsla, px,
@@ -656,6 +657,20 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
                 .flex_wrap()
                 .items_center()
                 .gap(px(8.0))
+                .when(s.due > 0.005, |d| {
+                    let cid_wa = c.id.clone();
+                    d.child(
+                        hero_button_md("cu-pg-wa", Some(IconName::Comment), "Recordar el pago", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.send_whatsapp_reminder(&cid_wa, cx))),
+                    )
+                })
+                .when(s.invoices > 0, |d| {
+                    let cid_st = c.id.clone();
+                    d.child(
+                        hero_button_md("cu-pg-st", Some(IconName::FileText), "Estado de cuenta", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.export_customer_statement_pdf(&cid_st, cx))),
+                    )
+                })
                 .child(
                     hero_button_md("cu-pg-edit", Some(IconName::Pencil), "Editar", BtnVariant::Secondary, p)
                         .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_customer(&cid_edit, w, cx))),
@@ -699,7 +714,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
         ));
 
     let contact = contact_panel(&c, p, cx);
-    let docs_panel = docs_panel(&docs, p, cx);
+    let docs_panel = docs_panel(&c.id, &docs, p, cx);
     let pages_panel = crate::pages_view::pages_panel(app, &c.id, "", p, cx);
     let grid = if wide {
         div().w_full().grid().grid_cols(3).gap(px(16.0)).child(contact).child(docs_panel.col_span(2)).child(pages_panel.col_span(3))
@@ -755,7 +770,7 @@ fn contact_panel(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Div
 }
 
 /// Panel «Documentos»: del más reciente al más antiguo, cada uno abre el editor.
-fn docs_panel(docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn docs_panel(customer_id: &str, docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let body: AnyElement = if docs.is_empty() {
         div().text_sm().text_color(p.muted).child("Todavía no tiene documentos.").into_any_element()
     } else {
@@ -791,7 +806,21 @@ fn docs_panel(docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) ->
             }))
             .into_any_element()
     };
-    panel("Documentos", Some(format!("{} en total", docs.len())), None, body, p)
+    let (cq, ci) = (customer_id.to_string(), customer_id.to_string());
+    let actions = div()
+        .flex()
+        .flex_none()
+        .gap(px(6.0))
+        .child(
+            hero_button_icon("cu-new-quote", IconName::Plus, "Cotización", BtnVariant::Ghost, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.create_doc_for_customer("quote", &cq, cx))),
+        )
+        .child(
+            hero_button_icon("cu-new-inv", IconName::Plus, "Factura", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.create_doc_for_customer("invoice", &ci, cx))),
+        )
+        .into_any_element();
+    panel("Documentos", Some(format!("{} en total", docs.len())), Some(actions), body, p)
 }
 
 /* ── Acciones ──────────────────────────────────────────────────────────── */

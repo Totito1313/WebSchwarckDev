@@ -503,7 +503,7 @@ impl SchwarckApp {
         if same {
             return;
         }
-        let _ = self.db.update_lead(&id, |l| {
+        let res = self.db.update_lead(&id, |l| {
             l.name = name;
             l.company = company;
             l.email = email;
@@ -513,6 +513,9 @@ impl SchwarckApp {
             l.notes = notes;
             l.value = value;
         });
+        if let Err(e) = res {
+            self.push_toast(format!("No se pudo guardar el lead: {e}"), Tone::Danger, cx);
+        }
         self.refresh_data();
         cx.notify();
     }
@@ -521,9 +524,13 @@ impl SchwarckApp {
         let Some(id) = self.lead_detail.as_ref().map(|d| d.id.clone()) else {
             return;
         };
-        if let Ok(Some(_)) = self.db.update_lead(&id, f) {
-            self.refresh_data();
-            cx.notify();
+        match self.db.update_lead(&id, f) {
+            Ok(Some(_)) => {
+                self.refresh_data();
+                cx.notify();
+            }
+            Ok(None) => self.push_toast("Ese lead ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo guardar el lead: {e}"), Tone::Danger, cx),
         }
     }
 

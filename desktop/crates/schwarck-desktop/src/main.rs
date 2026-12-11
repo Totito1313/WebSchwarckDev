@@ -57,7 +57,6 @@ use schwarck_core::notifications::{
 };
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_pdf::{export_doc_pdf_to_dir, export_statement_pdf_to_dir};
 use schwarck_ui::{
     AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
@@ -812,6 +811,7 @@ impl SchwarckApp {
             .and_then(|k| schwarck_core::dinero::PERIODS.iter().find(|(x, _)| *x == k).map(|(x, _)| *x))
             .unwrap_or("year");
         let session_email = db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
+        let leads_view = db.get_meta("ui:leads_view:v1").ok().flatten().and_then(|v| v.parse::<usize>().ok()).filter(|v| *v <= 2).unwrap_or(0);
         let last_create_key = db.get_meta("ui:last_create:v1").ok().flatten().filter(|k| find_create_action(k).is_some());
         let create_usage = db
             .get_meta("ui:create_usage:v1")
@@ -1026,7 +1026,7 @@ impl SchwarckApp {
             kanban_target_x: 0.0,
             kanban_vel_x: 0.0,
             kanban_animating: false,
-            leads_view: 0,
+            leads_view,
             leads_filter_stages: BTreeSet::new(),
             leads_filter_source: None,
             lead_row_menu: None,
@@ -1990,6 +1990,19 @@ impl SchwarckApp {
         self.ed_put_new(doc, cx);
     }
 
+    /// Factura o cotización nueva ya a nombre del cliente (desde su ficha): moneda y datos del cliente
+    /// copiados como en `newDoc(type, customer)`.
+    pub fn create_doc_for_customer(&mut self, doc_type: &'static str, customer_id: &str, cx: &mut Context<Self>) {
+        let Some(cust) = self.snapshot.customers.iter().find(|c| c.id == customer_id).cloned() else {
+            return self.push_toast("Ese cliente ya no existe", Tone::Danger, cx);
+        };
+        let settings = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
+        let doc = schwarck_core::editor::new_doc(doc_type, Some(&cust), &settings, &self.snapshot.pay_templates);
+        let sec = if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas };
+        self.go_section(sec, cx);
+        self.ed_put_new(doc, cx);
+    }
+
     /// `onSubmit` de `NewProposal`: borrador sin cliente con las líneas de la plantilla y directo al
     /// editor, sin aviso. El título y los bloques de la hoja web llegan con la paridad del `DocEditor`.
     pub fn create_proposal_from_template(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -2033,33 +2046,62 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// Embudo, Lista o Análisis; se recuerda para la próxima vez.
+    pub fn set_leads_view(&mut self, view: usize, cx: &mut Context<Self>) {
+        self.leads_view = view;
+        self.selected_ids.clear();
+        let _ = self.db.set_meta("ui:leads_view:v1", &view.to_string());
+        cx.notify();
+    }
+
     pub fn bulk_set_leads_stage(&mut self, ids: Vec<String>, stage: &str, cx: &mut Context<Self>) {
         let mut n = 0usize;
+        let mut err: Option<String> = None;
         for id in ids {
-            if let Ok(Some(_)) = self.db.set_lead_stage(&id, stage) {
-                n += 1;
+            match self.db.set_lead_stage(&id, stage) {
+                Ok(Some(_)) => n += 1,
+                Ok(None) => {}
+                Err(e) => err = Some(e.to_string()),
             }
             self.selected_ids.remove(&id);
         }
         self.lead_row_menu = None;
-        if n > 0 {
-            let lbl = schwarck_core::models::lead_stage_label(stage);
-            self.reload(format!("{n} leads pasados a {lbl}"), Tone::Success, cx);
+        let lbl = schwarck_core::models::lead_stage_label(stage);
+        match (n, err) {
+            (0, Some(e)) => self.push_toast(format!("No se pudo cambiar la etapa: {e}"), Tone::Danger, cx),
+            (n, Some(e)) => self.reload(format!("{n} pasados a {lbl}; alguno falló: {e}"), Tone::Warning, cx),
+            (0, None) => cx.notify(),
+            (n, None) => self.reload(format!("{n} {} a {lbl}", if n == 1 { "lead pasado" } else { "leads pasados" }), Tone::Success, cx),
         }
     }
 
     pub fn bulk_set_leads_followup_today(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let today = today_iso();
         let mut n = 0usize;
+        let mut closed = 0usize;
+        let mut err: Option<String> = None;
         for id in ids {
-            if let Ok(Some(_)) = self.db.set_lead_followup(&id, Some(today.clone()), None) {
-                n += 1;
-            }
             self.selected_ids.remove(&id);
+            // Un lead ganado o perdido ya no tiene seguimiento: se salta.
+            if self.snapshot.leads.iter().any(|l| l.id == id && (l.stage == "won" || l.stage == "lost")) {
+                closed += 1;
+                continue;
+            }
+            match self.db.set_lead_followup(&id, Some(today.clone()), None) {
+                Ok(Some(_)) => n += 1,
+                Ok(None) => {}
+                Err(e) => err = Some(e.to_string()),
+            }
         }
         self.lead_row_menu = None;
-        if n > 0 {
-            self.reload(format!("{n} seguimientos programados para hoy"), Tone::Accent, cx);
+        let skipped = if closed > 0 { format!(" ({closed} cerrados se dejaron igual)") } else { String::new() };
+        match (n, err) {
+            (0, Some(e)) => self.push_toast(format!("No se pudo programar el seguimiento: {e}"), Tone::Danger, cx),
+            (0, None) => self.push_toast(format!("Ninguno abierto para programar{skipped}"), Tone::Warning, cx),
+            (n, e) => {
+                let tail = e.map(|e| format!("; alguno falló: {e}")).unwrap_or_default();
+                self.reload(format!("{n} para hoy{skipped}{tail}"), Tone::Accent, cx);
+            }
         }
     }
 
@@ -2090,14 +2132,18 @@ impl SchwarckApp {
             self.open_lost_dialog(lead_id, window, cx);
             return;
         }
-        if let Ok(Some(_)) = self.db.set_lead_stage(lead_id, stage) {
-            if stage == "won" {
-                self.reload("¡Ganado! Puedes activar cliente, portal y propuesta ahora.", Tone::Default, cx);
-                self.open_lead_onboarding(lead_id, window, cx);
-            } else {
-                let label = schwarck_core::models::lead_stage_label(stage);
-                self.reload(format!("{} → {label}", lead.display_name()), Tone::Default, cx);
+        match self.db.set_lead_stage(lead_id, stage) {
+            Ok(Some(_)) => {
+                if stage == "won" {
+                    self.reload("¡Ganado! Puedes activar cliente, portal y propuesta ahora.", Tone::Default, cx);
+                    self.open_lead_onboarding(lead_id, window, cx);
+                } else {
+                    let label = schwarck_core::models::lead_stage_label(stage);
+                    self.reload(format!("{} → {label}", lead.display_name()), Tone::Default, cx);
+                }
             }
+            Ok(None) => self.reload("Ese lead ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo cambiar la etapa: {e}"), Tone::Danger, cx),
         }
     }
 
@@ -2144,8 +2190,10 @@ impl SchwarckApp {
         let name = self.snapshot.leads.iter().find(|l| l.id == lead_id).map(|l| l.display_name()).unwrap_or_default();
         self.lost_lead = None;
         self.close_modal(cx);
-        if let Ok(Some(_)) = self.db.set_lead_stage_with_reason(&lead_id, "lost", &reason) {
-            self.reload(format!("{name} pasó a «Perdido»"), Tone::Default, cx);
+        match self.db.set_lead_stage_with_reason(&lead_id, "lost", &reason) {
+            Ok(Some(_)) => self.reload(format!("{name} pasó a «Perdido»"), Tone::Default, cx),
+            Ok(None) => self.reload("Ese lead ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo marcar como perdido: {e}"), Tone::Danger, cx),
         }
     }
 
@@ -2275,14 +2323,18 @@ impl SchwarckApp {
     pub fn lead_only_to_customer(&mut self, lead_id: &str, from_board: bool, cx: &mut Context<Self>) {
         self.lead_card_menu = None;
         self.lead_row_menu = None;
-        if let Ok(Some((c, created))) = self.db.lead_to_customer(lead_id) {
-            let msg = match (from_board, created) {
-                (true, true) => format!("{} ya es cliente", c.name),
-                (true, false) => format!("Vinculado a {}", c.name),
-                (false, true) => format!("{} ya está en tus clientes", c.name),
-                (false, false) => format!("{} ya era cliente: quedó enlazado", c.name),
-            };
-            self.reload(msg, if from_board { Tone::Default } else { Tone::Success }, cx);
+        match self.db.lead_to_customer(lead_id) {
+            Ok(Some((c, created))) => {
+                let msg = match (from_board, created) {
+                    (true, true) => format!("{} ya es cliente", c.name),
+                    (true, false) => format!("Vinculado a {}", c.name),
+                    (false, true) => format!("{} ya está en tus clientes", c.name),
+                    (false, false) => format!("{} ya era cliente: quedó enlazado", c.name),
+                };
+                self.reload(msg, if from_board { Tone::Default } else { Tone::Success }, cx);
+            }
+            Ok(None) => self.reload("Ese lead ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo crear el cliente: {e}"), Tone::Danger, cx),
         }
     }
 
@@ -2373,15 +2425,34 @@ impl SchwarckApp {
     pub fn bulk_collect_invoices(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let mut collected_n = 0usize;
         let mut total_paid = 0.0_f64;
+        let mut currencies: std::collections::BTreeSet<String> = Default::default();
+        let mut err: Option<String> = None;
+        // La forma de cobro predeterminada de «Formas de cobro» (la primera si ninguna lo es).
+        let method = {
+            let t = self.snapshot.pay_templates.iter().find(|t| t.is_default).or_else(|| self.snapshot.pay_templates.first());
+            t.map(|t| if t.method.trim().is_empty() { t.name.trim().to_string() } else { t.method.trim().to_string() })
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "Sin indicar".to_string())
+        };
         for id in ids {
             if let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == id).cloned() {
                 let due = doc.totals().due;
-                if due > 0.004 && self.db.record_doc_payment(&id, due, "Transferencia / Zelle").is_ok() {
-                    collected_n += 1;
-                    total_paid += due;
+                if due > 0.004 {
+                    match self.db.record_doc_payment(&id, due, &method) {
+                        Ok(Some(_)) => {
+                            collected_n += 1;
+                            total_paid += due;
+                            currencies.insert(if doc.currency.is_empty() { "USD".into() } else { doc.currency.clone() });
+                        }
+                        Ok(None) => {}
+                        Err(e) => err = Some(e.to_string()),
+                    }
                 }
             }
             self.selected_ids.remove(&id);
+        }
+        if let Some(e) = err {
+            self.push_toast(format!("Algún cobro no se pudo guardar: {e}"), Tone::Danger, cx);
         }
         self.home_bulk_kind = None;
         self.active_combobox = None;
@@ -2389,8 +2460,12 @@ impl SchwarckApp {
         if collected_n > 0 {
             self.reload(
                 format!(
-                    "{collected_n} {} (${total_paid:.2})",
-                    if collected_n == 1 { "factura cobrada" } else { "facturas cobradas" }
+                    "{collected_n} {}{}",
+                    if collected_n == 1 { "factura cobrada" } else { "facturas cobradas" },
+                    match currencies.iter().next() {
+                        Some(cur) if currencies.len() == 1 => format!(" ({})", schwarck_core::models::money(total_paid, cur)),
+                        _ => String::new(),
+                    }
                 ),
                 Tone::Success,
                 cx,
@@ -2599,41 +2674,66 @@ impl SchwarckApp {
         );
     }
 
+    /// «CSV» de la barra de selección (leads o documentos): el archivo en Descargas, como «Exportar»
+    /// de Clientes, y además copiado.
     pub fn export_selected_csv(&mut self, table: &'static str, cx: &mut Context<Self>) {
-        let mut lines = Vec::new();
-        if table == "crm_leads" {
-            lines.push("Nombre,Empresa,Interes,Etapa,Fuente,Valor,SiguientePaso".to_string());
-            for l in &self.snapshot.leads {
-                if self.selected_ids.contains(&l.id) {
-                    lines.push(format!(
-                        "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{:.2},\"{}\"",
-                        l.name,
-                        l.company,
-                        l.interest,
-                        l.stage,
-                        forms::lead_source_label(&l.source),
-                        l.value,
-                        l.next_at.as_deref().unwrap_or("")
-                    ));
-                }
+        use schwarck_core::models::{csv_text, js_number, lead_stage_label};
+        let head = |cols: &[&str]| cols.iter().map(|c| c.to_string()).collect::<Vec<String>>();
+        let (stem, rows): (&str, Vec<Vec<String>>) = if table == "crm_leads" {
+            let mut rows = vec![head(&["Nombre", "Empresa", "Correo", "Teléfono", "Interés", "Etapa", "Fuente", "Valor", "Siguiente paso", "Fecha"])];
+            for l in self.snapshot.leads.iter().filter(|l| self.selected_ids.contains(&l.id)) {
+                rows.push(vec![
+                    l.name.clone(),
+                    l.company.clone(),
+                    l.email.clone(),
+                    l.phone.clone(),
+                    l.interest.clone(),
+                    lead_stage_label(&l.stage).to_string(),
+                    forms::lead_source_label(&l.source).to_string(),
+                    js_number(l.value),
+                    l.next_note.clone(),
+                    l.next_at.clone().unwrap_or_default(),
+                ]);
             }
-        } else if table == "crm_docs" {
-            lines.push("Numero,Tipo,Cliente,Fecha,Moneda,Total,PorCobrar,Estado".to_string());
-            for d in &self.snapshot.docs {
-                if self.selected_ids.contains(&d.id) {
-                    let t = d.totals();
-                    let cust = self.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("");
-                    lines.push(format!("\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{:.2},{:.2},\"{}\"", d.number, d.type_label(), cust, d.issue_date, d.currency, t.total, t.due, d.computed_status()));
-                }
+            ("leads", rows)
+        } else {
+            let mut rows = vec![head(&["Número", "Tipo", "Cliente", "Fecha", "Moneda", "Total", "Por cobrar", "Estado"])];
+            for d in self.snapshot.docs.iter().filter(|d| self.selected_ids.contains(&d.id)) {
+                let t = d.totals();
+                rows.push(vec![
+                    d.number.clone(),
+                    d.type_label().to_string(),
+                    d.customer_name(&self.snapshot.customers),
+                    d.issue_date.clone(),
+                    d.currency.clone(),
+                    js_number(t.total),
+                    js_number(t.due),
+                    forms::doc_status(&d.computed_status()).0.to_string(),
+                ]);
             }
+            ("documentos", rows)
+        };
+        let n = rows.len().saturating_sub(1);
+        if n == 0 {
+            return self.push_toast("No hay nada seleccionado", Tone::Warning, cx);
         }
-        let csv = lines.join("\n");
-        let dir = std::env::temp_dir().join("schwarck_exports");
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("{table}-{}.csv", today_iso()));
-        let _ = std::fs::write(&path, &csv);
-        cx.write_to_clipboard(ClipboardItem::new_string(csv));
-        self.push_toast(format!("CSV exportado y copiado ({} filas)", lines.len().saturating_sub(1)), Tone::Success, cx);
+        let csv = csv_text(&rows);
+        let dir = schwarck_core::downloads_dir();
+        let base = format!("{stem}-{}", forms::local_today());
+        let mut path = dir.join(format!("{base}.csv"));
+        let mut k = 1;
+        while path.exists() {
+            path = dir.join(format!("{base} ({k}).csv"));
+            k += 1;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(csv.clone()));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, csv)) {
+            Ok(()) => {
+                let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
+                self.push_toast(format!("{n} en Descargas ({name}) y copiados"), Tone::Success, cx);
+            }
+            Err(e) => self.push_toast(format!("Copiados, pero no se pudo guardar el archivo: {e}"), Tone::Warning, cx),
+        }
     }
 
     /// Resultados del buscador, en el orden de la web: secciones (con su zona) y, si hay texto,
@@ -2795,9 +2895,13 @@ impl SchwarckApp {
     }
 
     pub fn duplicate_doc(&mut self, doc_id: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(dup)) = self.db.duplicate_doc(doc_id) {
-            self.editing_doc_id = Some(dup.id);
-            self.reload("Documento duplicado como borrador", Tone::Success, cx);
+        match self.db.duplicate_doc(doc_id) {
+            Ok(Some(dup)) => {
+                self.editing_doc_id = Some(dup.id);
+                self.reload("Copia creada como borrador", Tone::Success, cx);
+            }
+            Ok(None) => self.push_toast("Ese documento ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo duplicar: {e}"), Tone::Danger, cx),
         }
     }
 
@@ -3323,6 +3427,11 @@ impl SchwarckApp {
                 it.image = text("image");
                 let name = it.name.clone();
                 let saved = self.db.save_catalog_item(it);
+                if let Err(e) = &saved {
+                    // El formulario sigue abierto con lo escrito para intentarlo otra vez.
+                    self.push_toast(format!("No se pudo guardar el servicio: {e}"), Tone::Danger, cx);
+                    return;
+                }
                 self.editing_catalog_id = None;
                 self.close_modal(cx);
                 if after == Some(doc_editor::AfterForm::CatalogAdd)
@@ -4490,34 +4599,89 @@ impl SchwarckApp {
         }
     }
 
+    /// La cabecera de los PDF con los datos de «Mi negocio» (lo que falte sale como en la web de Schwarck).
+    fn pdf_brand(&self) -> schwarck_pdf::PdfBrand {
+        use schwarck_core::negocio as ng;
+        let mut brand = schwarck_pdf::PdfBrand::default();
+        let name = ng::text(&self.biz, "name");
+        if !name.trim().is_empty() {
+            brand.name = name.trim().to_string();
+            brand.tagline = ng::text(&self.biz, "tagline").trim().to_string();
+            let site = ng::site_text(ng::text(&self.biz, "website").trim());
+            let parts: Vec<String> = [site, ng::text(&self.biz, "email"), ng::text(&self.biz, "phone")]
+                .into_iter()
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect();
+            brand.contact = parts.join(" · ");
+        }
+        brand
+    }
+
+    /// Carpeta `pdfs` junto a la base local que está abierta (también con `SCHWARCK_DB_PATH`).
+    fn pdf_dir(&self) -> std::path::PathBuf {
+        let p = std::path::Path::new(&self.db_path);
+        if self.db_path != ":memory:" && let Some(dir) = p.parent() {
+            return dir.join("pdfs");
+        }
+        std::env::temp_dir().join("schwarck_pdfs")
+    }
+
     pub fn export_and_open_pdf(&mut self, doc_id: &str, cx: &mut Context<Self>) {
-        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else { return; };
+        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else {
+            self.push_toast("Ese documento ya no existe", Tone::Danger, cx);
+            return;
+        };
         let cust = self.snapshot.customers.iter().find(|c| c.id == doc.customer_id).cloned();
-        let pdf_dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("pdfs"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
-        if let Ok(path) = export_doc_pdf_to_dir(&pdf_dir, &doc, cust.as_ref()) {
-            let p_str = path.display().to_string();
-            let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p_str]).spawn();
-            self.push_toast("PDF vectorial generado y abierto", Tone::Success, cx);
+        match schwarck_pdf::export_doc_pdf_to_dir_branded(self.pdf_dir(), &doc, cust.as_ref(), &self.pdf_brand()) {
+            Ok(path) => {
+                cx.open_url(&crate::pages_view::file_url(&path));
+                let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
+                self.push_toast(format!("PDF listo: {name}"), Tone::Success, cx);
+            }
+            Err(e) => self.push_toast(format!("No se pudo crear el PDF: {e}"), Tone::Danger, cx),
         }
     }
 
+    /// «Estado de cuenta»: el PDF con todas sus facturas, lo pagado y el saldo (en USD y Bs.).
     pub fn export_customer_statement_pdf(&mut self, customer_id: &str, cx: &mut Context<Self>) {
-        let Ok(Some(st)) = self.db.customer_statement(customer_id) else { return; };
-        let pdf_dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("pdfs"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_pdfs"));
-        if let Ok(path) = export_statement_pdf_to_dir(&pdf_dir, &st) {
-            let p_str = path.display().to_string();
-            let _ = std::process::Command::new("cmd").args(["/C", "start", "", &p_str]).spawn();
-            self.push_toast(format!("Estado PDF abierto ({})", st.customer.name), Tone::Success, cx);
+        let st = match self.db.customer_statement(customer_id) {
+            Ok(Some(st)) => st,
+            Ok(None) => return self.push_toast("Ese cliente ya no existe", Tone::Danger, cx),
+            Err(e) => return self.push_toast(format!("No se pudo leer su estado de cuenta: {e}"), Tone::Danger, cx),
+        };
+        if st.invoices.is_empty() {
+            return self.push_toast(format!("{} aún no tiene facturas", st.customer.name), Tone::Warning, cx);
+        }
+        match schwarck_pdf::export_statement_pdf_to_dir_branded(self.pdf_dir(), &st, &self.pdf_brand()) {
+            Ok(path) => {
+                cx.open_url(&crate::pages_view::file_url(&path));
+                self.push_toast(format!("Estado de cuenta de {} listo", st.customer.name), Tone::Success, cx);
+            }
+            Err(e) => self.push_toast(format!("No se pudo crear el PDF: {e}"), Tone::Danger, cx),
         }
     }
 
+    /// «Recordar por WhatsApp»: abre WhatsApp con el saldo escrito y deja el enlace copiado.
+    /// Queda anotado en los recordatorios del cliente.
     pub fn send_whatsapp_reminder(&mut self, customer_id: &str, cx: &mut Context<Self>) {
-        let Ok(Some(st)) = self.db.customer_statement(customer_id) else { return; };
-        let (msg, url) = build_whatsapp_reminder(&st);
-        let _ = self.db.log_payment_reminder(&st, "whatsapp", &msg);
+        let st = match self.db.customer_statement(customer_id) {
+            Ok(Some(st)) => st,
+            Ok(None) => return self.push_toast("Ese cliente ya no existe", Tone::Danger, cx),
+            Err(e) => return self.push_toast(format!("No se pudo leer su saldo: {e}"), Tone::Danger, cx),
+        };
+        if st.total_due_usd <= 0.005 {
+            return self.push_toast(format!("{} no debe nada", st.customer.name), Tone::Accent, cx);
+        }
+        let business = schwarck_core::negocio::text(&self.biz, "name");
+        let (msg, url) = build_whatsapp_reminder(&st, &business);
+        if let Err(e) = self.db.log_payment_reminder(&st, "whatsapp", &msg) {
+            self.push_toast(format!("No se pudo anotar el recordatorio: {e}"), Tone::Warning, cx);
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-        let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
-        self.reload(format!("WhatsApp listo (${:.2} / Bs. {:.2})", st.total_due_usd, st.total_due_ves), Tone::Success, cx);
+        cx.open_url(&url);
+        let hint = if st.customer.phone.chars().any(|c| c.is_ascii_digit()) { "" } else { " Elige el contacto en WhatsApp: su ficha no tiene teléfono." };
+        self.reload(format!("WhatsApp abierto con el saldo de USD {:.2}.{hint}", st.total_due_usd), Tone::Success, cx);
     }
 
     pub fn toggle_dnd_schedule(&mut self, cx: &mut Context<Self>) {
