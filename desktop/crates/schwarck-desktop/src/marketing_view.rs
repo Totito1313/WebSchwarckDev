@@ -11,7 +11,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
 use gpui::{
     AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, relative, rgb,
+    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use schwarck_core::marketing::{self as mk};
@@ -1064,7 +1064,7 @@ fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Palette) -> D
         .flex_col()
         .gap(px(4.0))
         .child(div().flex().justify_between().text_xs().child(div().text_color(p.muted).child(label.to_string())).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)))
-        .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(relative(pct.clamp(0.0, 1.0))).rounded_full().bg(color)))
+        .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(schwarck_ui::animate_fill(format!("mk-meter-{label}"), pct, div().h_full().rounded_full().bg(color))))
 }
 
 /* ── Resultados ────────────────────────────────────────────────────────── */
@@ -1165,7 +1165,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                     .gap(px(12.0))
                     .text_sm()
                     .child(div().w(px(144.0)).flex_none().flex().items_center().gap(px(8.0)).child(div().size(px(10.0)).flex_none().rounded_full().bg(color)).child(div().truncate().text_color(p.fg).child(label)))
-                    .child(div().flex_1().h(px(8.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(relative(pct / 100.0)).rounded_full().bg(color)))
+                    .child(div().flex_1().h(px(8.0)).rounded_full().bg(p.surface_tertiary).child(schwarck_ui::animate_fill("mk-bar", pct / 100.0, div().h_full().rounded_full().bg(color))))
                     .child(
                         div()
                             .flex_none()

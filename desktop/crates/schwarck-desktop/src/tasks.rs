@@ -692,7 +692,7 @@ pub(crate) fn progress_track(ratio: f64, p: Palette) -> Div {
         .rounded(px(2.0))
         .bg(p.surface_tertiary)
         .overflow_hidden()
-        .child(div().h_full().w(relative(ratio)).rounded(px(2.0)).bg(p.accent))
+        .child(schwarck_ui::animate_fill("task-bar", ratio, div().h_full().rounded(px(2.0)).bg(p.accent)))
 }
 
 /// `KanbanCard`: `flex-col gap-2.5 p-3`; título `text-sm font-semibold leading-snug` (`pe-6` por el

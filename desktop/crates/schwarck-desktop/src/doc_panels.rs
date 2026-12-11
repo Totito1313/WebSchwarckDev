@@ -562,7 +562,7 @@ impl SchwarckApp {
                     .rounded(px(2.0))
                     .overflow_hidden()
                     .bg(p.surface_tertiary)
-                    .child(div().absolute().left_0().top_0().h_full().w(gpui::relative(ratio as f32)).rounded(px(2.0)).bg(if paid_all { p.success } else { p.accent })),
+                    .child(schwarck_ui::animate_fill("doc-paid-bar", ratio as f32, div().absolute().left_0().top_0().h_full().rounded(px(2.0)).bg(if paid_all { p.success } else { p.accent }))),
             )
             .child(
                 div()

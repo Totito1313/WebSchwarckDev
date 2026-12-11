@@ -6,12 +6,12 @@ use crate::feedback::{Pressable, ripple_color};
 use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
-use crate::motion::animate_toast_enter;
+use crate::motion::{animate_fill, animate_toast_enter};
 use crate::tokens::{FIGURE_FONT, Palette, Tone};
-use gpui::{StatefulInteractiveElement, 
+use gpui::{AnimationExt, StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
-    div, hsla, point, px, quad, relative, size,
+    div, hsla, point, px, quad, size,
 };
 use gpui::prelude::FluentBuilder;
 
@@ -542,6 +542,9 @@ pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) 
     let pct = ratio.clamp(0.0, 1.0);
     let track = p.surface_tertiary;
     let h = height_px.max(4.0);
+    // El relleno crece al aparecer (y al cambiar el valor).
+    let grow = std::rc::Rc::new(std::cell::Cell::new(1.0_f32));
+    let grow_paint = grow.clone();
     div().w_full().h(px(h)).child(
         canvas(
             |_, _, _| (),
@@ -563,7 +566,7 @@ pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) 
                     BorderStyle::Solid,
                 ));
                 if pct > 0.001 {
-                    let fw = (w * pct).clamp(bh.max(7.0).min(w), w);
+                    let fw = (w * pct * grow_paint.get()).clamp(bh.max(7.0).min(w), w);
                     window.paint_quad(quad(
                         Bounds::new(point(px(x0), px(y0)), size(px(fw), px(bh))),
                         Corners::all(px(r)),
@@ -575,7 +578,15 @@ pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) 
                 }
             },
         )
-        .size_full(),
+        .size_full()
+        .with_animation(
+            ElementId::Name(format!("mini-bar-{}", (pct * 1000.0) as u32).into()),
+            gpui::Animation::new(std::time::Duration::from_millis(560)).with_easing(crate::motion::ease_out_fluid),
+            move |c, delta| {
+                grow.set(delta);
+                c
+            },
+        ),
     )
 }
 
@@ -620,6 +631,8 @@ pub fn progress_meter(
 /// `Meter size="sm"` de HeroUI v3 (`meter.css`): `grid gap-1`, etiqueta y salida `text-sm
 /// font-medium`, riel `h-1 rounded-xs bg-default` y relleno del color pedido.
 pub fn hero_meter_sm(label: impl Into<SharedString>, output: impl Into<SharedString>, ratio: f32, color: Hsla, p: Palette) -> Div {
+    let label: SharedString = label.into();
+    let fill_id: SharedString = format!("meter-{label}").into();
     div()
         .w_full()
         .flex()
@@ -634,7 +647,7 @@ pub fn hero_meter_sm(label: impl Into<SharedString>, output: impl Into<SharedStr
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
-                .child(label.into())
+                .child(label)
                 .child(output.into()),
         )
         .child(
@@ -643,7 +656,7 @@ pub fn hero_meter_sm(label: impl Into<SharedString>, output: impl Into<SharedStr
                 .h(px(4.0))
                 .rounded(px(2.0))
                 .bg(p.surface_tertiary)
-                .child(div().h_full().rounded(px(2.0)).bg(color).w(relative(ratio.clamp(0.0, 1.0)))),
+                .child(animate_fill(fill_id, ratio, div().h_full().rounded(px(2.0)).bg(color))),
         )
 }
 
@@ -660,6 +673,7 @@ pub fn funnel_stage_row(
     p: Palette,
 ) -> Stateful<Div> {
     let ratio = if count == 0 { 0.0 } else { ratio.clamp(0.0, 1.0) };
+    let label: SharedString = label.into();
     div()
         .id(id)
         .w_full()
@@ -672,16 +686,13 @@ pub fn funnel_stage_row(
         .items_center()
         .gap(px(8.0))
         .text_sm()
-        .child(div().w(px(104.0)).flex_none().truncate().text_color(p.muted).child(label.into()))
+        .child(div().w(px(104.0)).flex_none().truncate().text_color(p.muted).child(label.clone()))
         .child(
-            div().flex_1().min_w(px(0.0)).h(px(10.0)).rounded_full().bg(p.surface_tertiary).child(
-                div()
-                    .h_full()
-                    .rounded_full()
-                    .bg(color)
-                    .w(relative(ratio))
-                    .when(count > 0, |d| d.min_w(px(8.0))),
-            ),
+            div().flex_1().min_w(px(0.0)).h(px(10.0)).rounded_full().bg(p.surface_tertiary).child(animate_fill(
+                format!("funnel-{label}"),
+                ratio,
+                div().h_full().rounded_full().bg(color).when(count > 0, |d| d.min_w(px(8.0))),
+            )),
         )
         .child(div().w(px(32.0)).flex_none().text_right().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(count.to_string()))
         .ripple(ripple_color(p), 12.0)
@@ -705,6 +716,10 @@ pub fn milestone_progress_bar(
     let track = p.surface_tertiary;
     let border = p.border;
     let surface = p.surface;
+    // Los tramos se rellenan de izquierda a derecha al aparecer.
+    let grow = std::rc::Rc::new(std::cell::Cell::new(1.0_f32));
+    let grow_paint = grow.clone();
+    let anim_key = format!("milestone-{segs}-{done}-{}", (clamped_pct * 10.0) as u32);
 
     div().w_full().h(px(16.0)).child(
         canvas(
@@ -727,7 +742,8 @@ pub fn milestone_progress_bar(
                 let gap = 5.0_f32;
 
                 // 1. Segmentos entre hitos
-                let frac_progress = (clamped_pct / 100.0) * segs as f32;
+                let target = ((clamped_pct / 100.0) * segs as f32).max(done as f32);
+                let frac_progress = target * grow_paint.get();
                 for i in 0..segs {
                     let sx = x0 + pad_x + i as f32 * step + gap * 0.5;
                     let sw = (step - gap).max(4.0);
@@ -740,11 +756,7 @@ pub fn milestone_progress_bar(
                         BorderStyle::Solid,
                     ));
 
-                    let seg_fill_ratio = if i < done {
-                        1.0
-                    } else {
-                        (frac_progress - i as f32).clamp(0.0, 1.0)
-                    };
+                    let seg_fill_ratio = (frac_progress - i as f32).clamp(0.0, 1.0);
                     if seg_fill_ratio > 0.02 {
                         let fw = (sw * seg_fill_ratio).clamp(bar_h.min(sw), sw);
                         window.paint_quad(quad(
@@ -761,7 +773,7 @@ pub fn milestone_progress_bar(
                 // 2. Puntos de hito (`segs + 1` nodos: inicio + cada hito)
                 for i in 0..=segs {
                     let dx = x0 + pad_x + i as f32 * step;
-                    let reached = i <= done || (i as f32) <= frac_progress + 0.05;
+                    let reached = (i as f32) <= frac_progress + 0.05;
                     let is_current = !reached && i == done + 1 && clamped_pct < 99.5;
                     if is_current {
                         let hr = dot_r + 3.0;
@@ -802,7 +814,15 @@ pub fn milestone_progress_bar(
                 }
             },
         )
-        .size_full(),
+        .size_full()
+        .with_animation(
+            ElementId::Name(anim_key.into()),
+            gpui::Animation::new(std::time::Duration::from_millis(700)).with_easing(crate::motion::ease_out_fluid),
+            move |c, delta| {
+                grow.set(delta);
+                c
+            },
+        ),
     )
 }
 

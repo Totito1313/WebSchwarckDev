@@ -11,7 +11,7 @@ use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms, markdown};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px, relative,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use schwarck_core::models::{DocRecord, Project, ProjectStage, Task, TimeEntry, add_days_iso, date_text_es, money, short_date_es};
@@ -520,7 +520,7 @@ pub(crate) fn progress_sm(label: String, output: String, ratio: f64, fill: Hsla,
                 .rounded(px(2.0))
                 .bg(p.surface_tertiary)
                 .overflow_hidden()
-                .child(div().h_full().w(relative(ratio)).rounded(px(2.0)).bg(fill)),
+                .child(schwarck_ui::animate_fill("proj-bar", ratio, div().h_full().rounded(px(2.0)).bg(fill))),
         )
 }
 

@@ -8,16 +8,17 @@
 //!   tramos, enfoque interactivo por categoría (engrosa +4px y muestra detalle centrado) y leyenda lateral.
 //! - `progress_circle`: anillo de progreso vectorial HeroUI v3 (`ProgressCircle`).
 
-use crate::motion::animate_tooltip_fade;
+use crate::motion::{animate_tooltip_fade, ease_out_fluid};
 use crate::tokens::{Palette, Tone};
 use gpui::{
-    AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
+    Animation, AnimationExt, AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     ParentElement, PathBuilder, Pixels, SharedString, Styled, canvas, div, hsla,
     linear_color_stop, linear_gradient, point, px, quad, size,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 #[derive(Debug, Default, Clone)]
 struct ChartHoverTrack {
@@ -456,6 +457,22 @@ pub fn composed_chart_full(
     let lo = scale.lo;
     let hi = scale.hi;
     let series_paint = series.clone();
+    // Al aparecer (o al cambiar los datos) las barras crecen desde cero y las líneas suben desde la
+    // base; pasar el ratón no la repite porque el id solo depende de los datos.
+    let grow = Rc::new(Cell::new(1.0_f32));
+    let grow_paint = grow.clone();
+    let grow_id = {
+        use std::hash::{Hash, Hasher};
+        let mut hsh = std::collections::hash_map::DefaultHasher::new();
+        labels.hash(&mut hsh);
+        for sr in &series {
+            sr.name.hash(&mut hsh);
+            for v in &sr.values {
+                v.to_bits().hash(&mut hsh);
+            }
+        }
+        hsh.finish()
+    };
     let sep_color = p.separator;
     let border_color = p.border;
     let surface = p.surface;
@@ -497,6 +514,8 @@ pub fn composed_chart_full(
             let span = (hi - lo).max(1e-6);
             let y_of = |v: f64| -> f32 { y0 + pad_t + inner_h - (((v - lo) / span) as f32) * inner_h };
             let y_zero = y_of(0.0);
+            let g = grow_paint.get() as f64;
+            let y_val = |v: f64| -> f32 { y_of(v * g) };
             let slot = w / n as f32;
             let cx_of = |i: usize| -> f32 { x0 + (i as f32 + 0.5) * slot };
 
@@ -541,7 +560,7 @@ pub fn composed_chart_full(
             // 2. Series `Area` (sin sobreimpulso artificial)
             for s in series_paint.iter().filter(|s| s.kind == SeriesKind::Area) {
                 let coords: Vec<(f32, f32)> = (0..n)
-                    .map(|i| (cx_of(i), y_of(s.values.get(i).copied().unwrap_or(0.0))))
+                    .map(|i| (cx_of(i), y_val(s.values.get(i).copied().unwrap_or(0.0))))
                     .collect();
                 if coords.len() >= 2 {
                     let mut area = PathBuilder::fill();
@@ -579,7 +598,7 @@ pub fn composed_chart_full(
                     let dim = active_idx.is_some_and(|a| a != i);
                     for (bi, s) in bars.iter().enumerate() {
                         let val = s.values.get(i).copied().unwrap_or(0.0);
-                        let yv = y_of(val);
+                        let yv = y_val(val);
                         let top = yv.min(y_zero);
                         let bh = (y_zero - yv).abs();
                         if bh < 1.0 {
@@ -621,7 +640,7 @@ pub fn composed_chart_full(
                 .filter(|s| matches!(s.kind, SeriesKind::Line | SeriesKind::Area))
             {
                 let coords: Vec<(f32, f32)> = (0..n)
-                    .map(|i| (cx_of(i), y_of(s.values.get(i).copied().unwrap_or(0.0))))
+                    .map(|i| (cx_of(i), y_val(s.values.get(i).copied().unwrap_or(0.0))))
                     .collect();
                 if coords.len() >= 2 {
                     let mut stroke = PathBuilder::stroke(px(2.0));
@@ -711,7 +730,14 @@ pub fn composed_chart_full(
         .relative()
         .flex_1()
         .h(px(height_px))
-        .child(plot);
+        .child(plot.with_animation(
+            ElementId::Name(format!("chart-grow-{grow_id:x}").into()),
+            Animation::new(Duration::from_millis(560)).with_easing(ease_out_fluid),
+            move |c, delta| {
+                grow.set(delta);
+                c
+            },
+        ));
 
     if !hover_columns.is_empty() {
         plot_stage = plot_stage.child(
@@ -957,6 +983,18 @@ pub fn donut_chart_fmt_max(
     });
     let total_formatted: SharedString = total_formatted.unwrap_or_else(|| fmt(total).into());
     let inner_hole = (size_px * 0.56).max(56.0);
+    // El anillo se dibuja girando desde arriba al aparecer o al cambiar las partes.
+    let sweep = Rc::new(Cell::new(1.0_f32));
+    let sweep_paint = sweep.clone();
+    let sweep_id = {
+        use std::hash::{Hash, Hasher};
+        let mut hsh = std::collections::hash_map::DefaultHasher::new();
+        for (lbl, val, _) in &folded {
+            lbl.hash(&mut hsh);
+            val.to_bits().hash(&mut hsh);
+        }
+        hsh.finish()
+    };
 
     let ring = canvas(
         |_, _, _| (),
@@ -979,7 +1017,7 @@ pub fn donut_chart_fmt_max(
             };
             let mut cursor = 0.0_f32;
             for (i, (_, val, col)) in arcs_paint.iter().enumerate() {
-                let span = (*val / total) as f32 * std::f32::consts::TAU;
+                let span = (*val / total) as f32 * std::f32::consts::TAU * sweep_paint.get();
                 let from = cursor + pad_a * 0.5;
                 let to = (cursor + span - pad_a * 0.5).max(from + 0.01);
                 let is_active = active_slice == Some(i);
@@ -1020,7 +1058,14 @@ pub fn donut_chart_fmt_max(
         .flex_none()
         .w(px(size_px))
         .h(px(size_px))
-        .child(ring)
+        .child(ring.with_animation(
+            ElementId::Name(format!("donut-sweep-{sweep_id:x}").into()),
+            Animation::new(Duration::from_millis(640)).with_easing(ease_out_fluid),
+            move |c, delta| {
+                sweep.set(delta);
+                c
+            },
+        ))
         .child(
             div()
                 .absolute()
@@ -1125,6 +1170,8 @@ pub fn progress_circle(pct: f32, size_px: f32, tone: Tone, show_label: bool, p: 
     let clamped = pct.clamp(0.0, 100.0);
     let fill = p.tone_solid(tone);
     let track = p.surface_tertiary;
+    let grow = Rc::new(Cell::new(1.0_f32));
+    let grow_paint = grow.clone();
 
     let ring = canvas(
         |_, _, _| (),
@@ -1136,7 +1183,7 @@ pub fn progress_circle(pct: f32, size_px: f32, tone: Tone, show_label: bool, p: 
             let r = (side * 0.5 - stroke * 0.5 - 1.0).max(4.0);
             paint_ring_arc(window, cx, cy, r, stroke, 0.0, std::f32::consts::TAU, track);
             if clamped > 0.5 {
-                let sweep = (clamped / 100.0) * std::f32::consts::TAU;
+                let sweep = (clamped / 100.0) * std::f32::consts::TAU * grow_paint.get();
                 paint_ring_arc(window, cx, cy, r, stroke, 0.0, sweep, fill);
             }
         },
@@ -1149,7 +1196,14 @@ pub fn progress_circle(pct: f32, size_px: f32, tone: Tone, show_label: bool, p: 
         .flex_none()
         .w(px(size_px))
         .h(px(size_px))
-        .child(ring);
+        .child(ring.with_animation(
+            ElementId::Name(format!("pc-grow-{}", (clamped * 10.0) as u32).into()),
+            Animation::new(Duration::from_millis(560)).with_easing(ease_out_fluid),
+            move |c, delta| {
+                grow.set(delta);
+                c
+            },
+        ));
 
     if show_label {
         box_el = box_el.child(

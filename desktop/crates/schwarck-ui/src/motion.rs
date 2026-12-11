@@ -5,8 +5,8 @@
 //! apertura de `Popover`/`Dropdown`/`Modal`, toasts y animación de gráficos.
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt, Div, ElementId, Styled, ease_in_out, ease_out_quint,
-    pulsating_between, px,
+    Animation, AnimationElement, AnimationExt, Div, ElementId, SharedString, Styled, ease_in_out, ease_out_quint,
+    pulsating_between, px, relative,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -210,6 +210,18 @@ pub fn animate_meter_width(
         id,
         Animation::new(Duration::from_millis(320)).with_easing(ease_in_out),
         move |this, delta| this.w(px(clamped * delta)),
+    )
+}
+
+/// Relleno de una barra de progreso que crece de 0 a `ratio` (fracción del riel, `560 ms`,
+/// `ease_out_fluid`). El `id` lleva el valor, así un cambio vuelve a crecer desde el anterior cero.
+pub fn animate_fill(id: impl Into<SharedString>, ratio: f32, el: Div) -> AnimationElement<Div> {
+    let r = if ratio.is_finite() { ratio.clamp(0.0, 1.0) } else { 0.0 };
+    let key: SharedString = id.into();
+    el.with_animation(
+        ElementId::Name(format!("{key}-fill-{}", (r * 1000.0) as u32).into()),
+        Animation::new(Duration::from_millis(560)).with_easing(ease_out_fluid),
+        move |this, delta| this.w(relative(r * delta)),
     )
 }
 
