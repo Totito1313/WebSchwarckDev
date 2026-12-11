@@ -412,6 +412,63 @@ pub fn member_perm_note(d: &PermDraft, role: &str, portal: &Value, k: &str, sub:
     }
 }
 
+/* ── Nuevo portal y cuentas (NewPortalDialog, NewUserDialog, CredentialsDialog) ── */
+
+/// `SECTORS`: a qué se dedica, en un toque.
+pub const SECTORS: [&str; 8] = ["Restaurante", "Tienda", "Salud", "Belleza", "Servicios", "Educación", "Inmobiliaria", "Tecnología"];
+
+/// `NEW_STEPS`: los pasos de «Nuevo portal».
+pub const NEW_STEPS: [&str; 5] = ["Cliente", "Su marca", "Qué podrá hacer", "Su gente", "Bienvenida"];
+
+/// `WELCOMES`: los atajos de la bienvenida.
+pub const WELCOMES: [&str; 3] = ["Proyecto", "Contenido", "Cercano"];
+
+/// El texto de cada atajo de `WELCOMES` con el nombre del portal.
+pub fn welcome_text(kind: &str, n: &str) -> String {
+    match kind {
+        "Contenido" => format!("Bienvenidos, equipo de {n}. Aquí está el calendario de contenido: revisa, aprueba o pide cambios con un toque."),
+        "Cercano" => format!("¡Qué bueno tenerte aquí, {n}! Escríbenos por «Enviar» cuando quieras; te respondemos el mismo día."),
+        _ => format!("Hola, {n}: aquí verás cada avance de tu proyecto, lo que necesitamos de ti y lo que viene."),
+    }
+}
+
+/// `/^[^\s@]+@[^\s@]+\.[^\s@]+$/`.
+pub fn valid_email(s: &str) -> bool {
+    let s = s.trim();
+    if s.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((user, host)) = s.split_once('@') else { return false };
+    if user.is_empty() || host.contains('@') {
+        return false;
+    }
+    // Hace falta un punto con algo a cada lado en lo que va tras la arroba.
+    host.char_indices().any(|(i, c)| c == '.' && i > 0 && i + 1 < host.len())
+}
+
+/// Lo que se manda a `portal_clients` al crear un portal.
+pub fn new_portal_row(name: &str, crm: &str, accent: &str, welcome: &str, industry: &str, preset: &str) -> Value {
+    let opt = |v: &str| if v.trim().is_empty() { Value::Null } else { Value::String(v.trim().to_string()) };
+    json!({
+        "name": name.trim(),
+        "crm_customer_id": opt(crm),
+        "accent": accent,
+        "welcome": opt(welcome),
+        "industry": opt(industry),
+        "perms": draft_json(&preset_draft(preset)),
+    })
+}
+
+/// El mensaje de `CredentialsDialog`, listo para mandar.
+pub fn credentials_text(name: &str, email: &str, password: &str, portal_name: Option<&str>) -> String {
+    let first = name.split_whitespace().next().map(|n| format!(" {n}")).unwrap_or_default();
+    let portal = portal_name.filter(|n| !n.is_empty()).map(|n| format!(" al proyecto {n}")).unwrap_or_default();
+    format!(
+        "Hola{first}: ya tienes tu acceso{portal} con Schwarck.\n\n{}/cliente-nuevo/\nCorreo: {email}\nContraseña: {password}\n\nÁbrelo en el teléfono, toca «Instalar» y activa las notificaciones.",
+        crate::share::SHARE_ORIGIN
+    )
+}
+
 /* ── Documentos ────────────────────────────────────────────────────────── */
 
 /// `docState`: el estado de la hoja en los de `portal_documents`.
@@ -1476,6 +1533,25 @@ mod tests {
         assert!(draft_allows(&own, Some("viewer"), &portal, "send"));
         assert_eq!(member_perm_note(&own, "viewer", &portal, "send", "x"), "Excepción para esta persona");
         assert_eq!(draft_json(&own), json!({"send": true}));
+    }
+
+    #[test]
+    fn nuevo_portal_correo_fila_y_mensaje() {
+        assert!(valid_email(" laura@cafe.com "));
+        assert!(!valid_email("laura@cafe"));
+        assert!(!valid_email("laura cafe@x.com"));
+        assert!(!valid_email("@x.com"));
+        assert!(!valid_email("a@.com"));
+        let row = new_portal_row(" Café Aroma ", "", "#3b82f6", "", "Restaurante", "ver");
+        assert_eq!(row["name"], "Café Aroma");
+        assert!(row["crm_customer_id"].is_null() && row["welcome"].is_null());
+        assert_eq!(row["perms"]["send"], false);
+        assert_eq!(new_portal_row("x", "c1", "#000", "Hola", "", "base")["perms"], json!({}));
+        let t = credentials_text("Laura Méndez", "l@x.com", "abc12345", Some("Café"));
+        assert!(t.starts_with("Hola Laura: ya tienes tu acceso al proyecto Café con Schwarck."));
+        assert!(t.contains("Contraseña: abc12345"));
+        assert!(credentials_text("", "l@x.com", "p", None).starts_with("Hola: ya tienes tu acceso con Schwarck."));
+        assert!(welcome_text("Cercano", "Ana").contains("Ana!"));
     }
 
 }

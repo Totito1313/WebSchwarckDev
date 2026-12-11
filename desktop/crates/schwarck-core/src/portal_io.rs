@@ -361,3 +361,17 @@ pub async fn save_member_perms(c: &PortalConn, client_id: &str, user_id: &str, d
     let body = json!({"perms": portal::draft_json(d), "role": role, "hidden": []});
     c.client.rest_update("portal_members", &q, &body).await.map_err(human)
 }
+
+/* ── Nuevo portal y cuentas ───────────────────────────────────────────── */
+
+/// Crea la fila de `portal_clients` y devuelve la que guardó la base.
+pub async fn create_portal(c: &PortalConn, row: &Value) -> Result<Value> {
+    let rows = c.client.rest_insert("portal_clients", row, None).await.map_err(human)?;
+    rows.into_iter().next().ok_or_else(|| CoreError::Other("La base no devolvió el portal creado.".into()))
+}
+
+/// `create_user` de la función `portal`: la cuenta (o la que ya había con ese correo) y sus portales.
+/// Devuelve `{ user, members, password }`; `password` solo viene si se creó o se cambió.
+pub async fn create_user(c: &PortalConn, body: Value) -> Result<Value> {
+    portal_fn(c, "create_user", body).await
+}

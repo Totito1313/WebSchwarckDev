@@ -86,6 +86,54 @@ pub struct PortalUi {
     pub id_welcome: Entity<TextareaState>,
     /* Permisos */
     pub perms: Option<PermsEdit>,
+    /* Nuevo portal y «Datos de acceso» */
+    pub new_portal: Option<NewPortal>,
+    pub creds: Option<Creds>,
+    pub np_query: Entity<InputState>,
+    pub np_name: Entity<InputState>,
+    pub np_other: Entity<InputState>,
+    pub np_person: Entity<InputState>,
+    pub np_email: Entity<InputState>,
+    pub np_welcome: Entity<TextareaState>,
+    /// Textos que hay que poner en los campos de «Nuevo portal» en el próximo dibujo.
+    pub np_fill: Vec<(NpField, String)>,
+}
+
+/// Los campos de «Nuevo portal» que se rellenan solos.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NpField {
+    Query,
+    Name,
+    Other,
+    Person,
+    Email,
+    Welcome,
+}
+
+/// `NewPortalDialog`: lo elegido en cada paso (los textos van en sus campos).
+pub struct NewPortal {
+    pub step: usize,
+    pub crm: String,
+    /// El sector elegido de `SECTORS` (si no, vale lo escrito en «U otro»).
+    pub sector: String,
+    pub accent: &'static str,
+    pub preset: &'static str,
+    pub invite: bool,
+    pub role: &'static str,
+    pub error: String,
+    pub busy: bool,
+    pub seq: u64,
+}
+
+/// `CredentialsDialog`: la contraseña, que solo se ve ahora, y el mensaje listo.
+pub struct Creds {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+    pub portal_name: Option<String>,
+    /// Al cerrar, abrir la identidad de este portal (al venir de «Nuevo portal»).
+    pub then_ident: Option<String>,
+    pub seq: u64,
 }
 
 /// `PermsDialog` abierto: de un portal (sin `user_id`) o de una persona en un portal.
@@ -113,6 +161,27 @@ impl PortalUi {
             cx.subscribe_in(st, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         }
         cx.subscribe_in(&id_welcome, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
+        let np_query = cx.new(|cx| InputState::new(window, cx).placeholder("Buscar…"));
+        let np_name = cx.new(|cx| InputState::new(window, cx).placeholder("Café Aroma"));
+        let np_other = cx.new(|cx| InputState::new(window, cx).placeholder("U otro: panadería artesanal…"));
+        let np_person = cx.new(|cx| InputState::new(window, cx).placeholder("Laura Méndez"));
+        let np_email = cx.new(|cx| InputState::new(window, cx).placeholder("correo@cliente.com"));
+        let np_welcome = cx.new(|cx| TextareaState::new(window, cx).rows(3).placeholder("Sale arriba en el inicio de su app."));
+        for st in [&np_query, &np_name, &np_person, &np_email] {
+            cx.subscribe_in(st, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
+        }
+        // Escribir otro sector quita el elegido de la lista.
+        cx.subscribe_in(&np_other, window, |this, st, ev: &InputEvent, _w, cx| {
+            if matches!(ev, InputEvent::Change)
+                && !st.read(cx).value().trim().is_empty()
+                && let Some(n) = this.portal.new_portal.as_mut()
+            {
+                n.sector.clear();
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&np_welcome, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         Self {
             tab: "resumen",
             conn: Conn::default(),
@@ -148,6 +217,15 @@ impl PortalUi {
             id_app,
             id_welcome,
             perms: None,
+            new_portal: None,
+            creds: None,
+            np_query,
+            np_name,
+            np_other,
+            np_person,
+            np_email,
+            np_welcome,
+            np_fill: Vec::new(),
         }
     }
 }
@@ -435,6 +513,590 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
         .child(footer)
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("pt-pr-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx)))));
     backdrop.child(animate_modal_enter(ElementId::Name(format!("pt-pr-anim-{}", e.seq).into()), card))
+}
+
+
+/* ── Nuevo portal (`NewPortalDialog`) y «Datos de acceso» (`CredentialsDialog`) ── */
+
+impl SchwarckApp {
+    fn np_text(&self, st: &Entity<InputState>, cx: &gpui::App) -> String {
+        st.read(cx).value().trim().to_string()
+    }
+
+    pub fn portal_open_new(&mut self, cx: &mut Context<Self>) {
+        self.portal.menu = None;
+        self.modal_seq += 1;
+        self.portal.new_portal = Some(NewPortal {
+            step: 0,
+            crm: String::new(),
+            sector: String::new(),
+            accent: pt::COLORS[0],
+            preset: "base",
+            invite: true,
+            role: "owner",
+            error: String::new(),
+            busy: false,
+            seq: self.modal_seq,
+        });
+        self.portal.np_fill = [NpField::Query, NpField::Name, NpField::Other, NpField::Person, NpField::Email, NpField::Welcome].into_iter().map(|f| (f, String::new())).collect();
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalNew);
+        cx.notify();
+    }
+
+    pub fn portal_close_new(&mut self, cx: &mut Context<Self>) {
+        self.portal.new_portal = None;
+        self.close_modal(cx);
+    }
+
+    fn np_edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NewPortal)) {
+        if let Some(n) = self.portal.new_portal.as_mut()
+            && !n.busy
+        {
+            f(n);
+            cx.notify();
+        }
+    }
+
+    /// `pick`: enlazar con un cliente de Negocio (o con ninguno) y tomar su nombre y su correo.
+    pub fn portal_np_pick(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let c = id.as_ref().and_then(|id| self.snapshot.customers.iter().find(|c| &c.id == id)).cloned();
+        if let Some(c) = &c {
+            let name = if c.company.trim().is_empty() { c.name.clone() } else { c.company.clone() };
+            self.portal.np_fill.push((NpField::Name, name));
+            if self.np_text(&self.portal.np_email, cx).is_empty() && !c.email.is_empty() {
+                self.portal.np_fill.push((NpField::Email, c.email.clone()));
+            }
+            if self.np_text(&self.portal.np_person, cx).is_empty() && !c.name.is_empty() {
+                self.portal.np_fill.push((NpField::Person, c.name.clone()));
+            }
+        }
+        self.np_edit(cx, |n| n.crm = id.unwrap_or_default());
+    }
+
+    pub fn portal_np_sector(&mut self, x: &'static str, cx: &mut Context<Self>) {
+        let mut cleared = false;
+        self.np_edit(cx, |n| {
+            n.sector = if n.sector == x { String::new() } else { x.to_string() };
+            cleared = true;
+        });
+        if cleared {
+            self.portal.np_fill.push((NpField::Other, String::new()));
+        }
+    }
+
+    pub fn portal_np_set(&mut self, f: impl FnOnce(&mut NewPortal), cx: &mut Context<Self>) {
+        self.np_edit(cx, f);
+    }
+
+    pub fn portal_np_welcome(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        let name = self.np_text(&self.portal.np_name, cx);
+        let n = if name.is_empty() { "equipo".to_string() } else { name };
+        self.portal.np_fill.push((NpField::Welcome, pt::welcome_text(kind, &n)));
+        cx.notify();
+    }
+
+    /// El sector que vale: el elegido o lo escrito en «U otro».
+    fn np_industry(&self, cx: &gpui::App) -> String {
+        match self.portal.new_portal.as_ref() {
+            Some(n) if !n.sector.is_empty() => n.sector.clone(),
+            _ => self.np_text(&self.portal.np_other, cx),
+        }
+    }
+
+    /// `check(i)`: lo que falta en un paso.
+    fn np_check(&self, i: usize, cx: &gpui::App) -> String {
+        let Some(n) = self.portal.new_portal.as_ref() else { return String::new() };
+        if i == 0 && self.np_text(&self.portal.np_name, cx).is_empty() {
+            return "Ponle el nombre que verá el cliente.".into();
+        }
+        let email = self.np_text(&self.portal.np_email, cx);
+        if i == 3 && n.invite && !email.is_empty() && !pt::valid_email(&email) {
+            return "Ese correo no parece válido.".into();
+        }
+        String::new()
+    }
+
+    /// `goTo`: avanzar se para en el primer paso con algo que falta.
+    pub fn portal_np_go(&mut self, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.portal.new_portal.as_ref().map(|n| n.step) else { return };
+        for i in from..to {
+            let msg = self.np_check(i, cx);
+            if !msg.is_empty() {
+                self.np_edit(cx, |n| {
+                    n.step = i;
+                    n.error = msg;
+                });
+                return;
+            }
+        }
+        self.np_edit(cx, |n| {
+            n.error.clear();
+            n.step = to.min(pt::NEW_STEPS.len() - 1);
+        });
+    }
+
+    /// «Siguiente» o, en el último paso, «Crear portal».
+    pub fn portal_np_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(step) = self.portal.new_portal.as_ref().map(|n| n.step) else { return };
+        if step + 1 < pt::NEW_STEPS.len() {
+            self.portal_np_go(step + 1, cx);
+            return;
+        }
+        for i in 0..pt::NEW_STEPS.len() {
+            let msg = self.np_check(i, cx);
+            if !msg.is_empty() {
+                self.np_edit(cx, |n| {
+                    n.step = i;
+                    n.error = msg;
+                });
+                return;
+            }
+        }
+        let Some(n) = self.portal.new_portal.as_mut() else { return };
+        if n.busy {
+            return;
+        }
+        n.busy = true;
+        n.error.clear();
+        let (accent, preset, invite, role, crm) = (n.accent, n.preset, n.invite, n.role, n.crm.clone());
+        let name = self.np_text(&self.portal.np_name, cx);
+        let welcome = self.portal.np_welcome.read(cx).value().trim().to_string();
+        let industry = self.np_industry(cx);
+        let (person, email) = (self.np_text(&self.portal.np_person, cx), self.np_text(&self.portal.np_email, cx));
+        let row = pt::new_portal_row(&name, &crm, accent, &welcome, &industry, preset);
+        cx.notify();
+        type Made = (Value, Option<Result<Value, String>>, Result<(Vec<PortalClient>, Vec<Value>), String>);
+        self.portal_job(
+            cx,
+            move |db, _| -> Result<Made, String> {
+                let c = conn_of(&db)?;
+                let made = block(pio::create_portal(&c, &row))?;
+                let id = pt::str_of(&made, "id").to_string();
+                let invited = (invite && !email.is_empty()).then(|| {
+                    let body = serde_json::json!({"email": email, "name": person, "portals": [{"client_id": id, "role": role, "perms": {}}]});
+                    block(pio::create_user(&c, body))
+                });
+                let portals = block(pio::load_portals(&c));
+                Ok((made, invited, portals))
+            },
+            |this, r, cx| match r {
+                Ok((made, invited, portals)) => {
+                    let (id, name) = (pt::str_of(&made, "id").to_string(), pt::str_of(&made, "name").to_string());
+                    this.portal.new_portal = None;
+                    this.close_modal(cx);
+                    this.push_toast(format!("Portal de {name} creado"), Tone::Success, cx);
+                    this.portal_set_portals(portals);
+                    let mut creds = None;
+                    match invited {
+                        Some(Err(e)) => this.push_toast(format!("El portal se creó, pero no la cuenta: {e}"), Tone::Warning, cx),
+                        Some(Ok(v)) => {
+                            let pass = pt::str_of(&v, "password").to_string();
+                            let u = v.get("user").cloned().unwrap_or(Value::Null);
+                            if pass.is_empty() {
+                                this.push_toast(format!("{} ya tenía cuenta: entra con su contraseña de siempre", pt::str_of(&u, "email")), Tone::Default, cx);
+                            } else {
+                                creds = Some((pt::str_of(&u, "name").to_string(), pt::str_of(&u, "email").to_string(), pass));
+                            }
+                        }
+                        None => {}
+                    }
+                    match creds {
+                        Some((uname, uemail, pass)) => this.portal_show_creds(uname, uemail, pass, Some(name), Some(id), cx),
+                        None => this.portal_to_identity(&id, cx),
+                    }
+                }
+                Err(e) => {
+                    if let Some(n) = this.portal.new_portal.as_mut() {
+                        n.busy = false;
+                        n.error = e;
+                    }
+                }
+            },
+        );
+    }
+
+    /// `go('#/portal/identidad/<id>')`.
+    fn portal_to_identity(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.portal.tab = "identidad";
+        self.portal.menu = None;
+        self.portal_ident_go(id, cx);
+    }
+
+    pub fn portal_show_creds(&mut self, name: String, email: String, password: String, portal_name: Option<String>, then_ident: Option<String>, cx: &mut Context<Self>) {
+        self.modal_seq += 1;
+        self.portal.creds = Some(Creds { name, email, password, portal_name, then_ident, seq: self.modal_seq });
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalCreds);
+        cx.notify();
+    }
+
+    pub fn portal_close_creds(&mut self, cx: &mut Context<Self>) {
+        let then = self.portal.creds.take().and_then(|c| c.then_ident);
+        self.close_modal(cx);
+        if let Some(id) = then {
+            self.portal_to_identity(&id, cx);
+        }
+    }
+
+    pub fn portal_copy_creds(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.portal.creds.as_ref() {
+            let text = pt::credentials_text(&c.name, &c.email, &c.password, c.portal_name.as_deref());
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.push_toast("Mensaje copiado", Tone::Success, cx);
+        }
+        self.portal_close_creds(cx);
+    }
+}
+
+/// La ventana de una de estas pantallas: fondo, tarjeta con título, cuerpo con scroll y pie.
+fn dialog_shell(
+    id: &str,
+    title: String,
+    width: f32,
+    vh: f32,
+    seq: u64,
+    body: Div,
+    footer: Div,
+    on_close: fn(&mut SchwarckApp, &mut Context<SchwarckApp>),
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> gpui::Stateful<Div> {
+    let card = div()
+        .relative()
+        .w(px(width))
+        .max_h(px((vh - 48.0).max(320.0)))
+        .rounded(px(24.0))
+        .bg(p.overlay)
+        .shadow(p.overlay_shadow())
+        .p(px(24.0))
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .flex()
+        .flex_col()
+        .child(div().pr(px(32.0)).text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
+        .child(div().id(ElementId::Name(format!("{id}-body").into())).mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body))
+        .child(footer.mt(px(20.0)))
+        .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button(ElementId::Name(format!("{id}-x").into()), p).on_click(cx.listener(move |this, _ev, _w, cx| on_close(this, cx)))));
+    div()
+        .id(ElementId::Name(format!("{id}-backdrop").into()))
+        .absolute()
+        .inset_0()
+        .bg(p.backdrop)
+        .on_click(cx.listener(move |this, _ev, _w, cx| on_close(this, cx)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(animate_modal_enter(ElementId::Name(format!("{id}-anim-{seq}").into()), card))
+}
+
+/// Una opción en tarjeta (`aria-pressed`): resaltada con el anillo del acento si está elegida.
+fn pick_card(id: String, active: bool, p: Palette) -> gpui::Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .rounded(px(16.0))
+        .p(px(12.0))
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.accent_soft).border_2().border_color(p.accent))
+        .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
+}
+
+/// `NewPortalDialog`: cinco pasos con su `Stepper`, «Atrás», «Siguiente» y «Crear portal».
+pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let ui = &app.portal;
+    let Some(n) = ui.new_portal.as_ref() else {
+        return div().id("pt-np-none");
+    };
+    let steps: Vec<(&str, &str)> = pt::NEW_STEPS.iter().map(|s| (*s, "")).collect();
+    let stepper = div()
+        .id("pt-np-steps")
+        .child(hero_stepper_horizontal(&steps, n.step, p))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let name = ui.np_name.read(cx).value().trim().to_string();
+    let mut body = div().flex().flex_col().gap(px(20.0)).min_h(px(320.0)).child(stepper);
+    let label = |t: &str| div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.to_string());
+    match n.step {
+        0 => {
+            let q = ui.np_query.read(cx).value().trim().to_lowercase();
+            let mut customers: Vec<_> = app.snapshot.customers.iter().collect();
+            customers.sort_by_key(|c| c.name.to_lowercase());
+            let shown = customers.into_iter().filter(|c| q.is_empty() || format!("{} {}", c.name, c.company).to_lowercase().contains(&q)).take(30);
+            let search = div().w(px(240.0)).child(hero_search_field(
+                Input::new(&ui.np_query).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element(),
+                None,
+                app.focused_input == Some(ui.np_query.entity_id()),
+                p,
+            ));
+            let mut grid = div().flex().flex_wrap().gap(px(8.0)).child(
+                pick_card("pt-np-none".into(), n.crm.is_empty(), p)
+                    .w(px(212.0))
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Sin enlazar"))
+                    .child(div().text_xs().text_color(p.muted).child("Un portal suelto"))
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.portal_np_pick(None, cx))),
+            );
+            for c in shown {
+                let id = c.id.clone();
+                grid = grid.child(
+                    pick_card(format!("pt-np-c-{}", c.id), n.crm == c.id, p)
+                        .w(px(212.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(avatar_initials(&c.name, p))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w(px(0.0))
+                                .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone()))
+                                .child(div().truncate().text_xs().text_color(p.muted).child(if c.company.is_empty() { "Cliente".to_string() } else { c.company.clone() })),
+                        )
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_pick(Some(id.clone()), cx))),
+                );
+            }
+            body = body
+                .child(div().flex().flex_wrap().items_center().justify_between().gap(px(8.0)).child(label("¿De qué cliente de Negocio es?")).child(search))
+                .child(grid)
+                .child(div().text_xs().text_color(p.muted).child("Enlazado, desde Negocio le llegan solos sus proyectos, sus documentos y el trabajo de cada día."))
+                .child(text_field(app, "Nombre que ve el cliente", None, &ui.np_name, p));
+        }
+        1 => {
+            let industry = if n.sector.is_empty() { ui.np_other.read(cx).value().trim().to_string() } else { n.sector.clone() };
+            let mut chips = div().flex().flex_wrap().gap(px(6.0));
+            for x in pt::SECTORS {
+                let on = n.sector == x;
+                chips = chips.child(
+                    div()
+                        .id(ElementId::Name(format!("pt-np-s-{x}").into()))
+                        .rounded_full()
+                        .px(px(12.0))
+                        .py(px(4.0))
+                        .text_xs()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(p.fg).text_color(p.bg))
+                        .when(!on, |d| d.bg(p.surface_secondary).text_color(p.muted).hover(move |s| s.text_color(p.fg)))
+                        .child(x)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_sector(x, cx))),
+                );
+            }
+            let other = hero_field_group(
+                Input::new(&ui.np_other).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(),
+                app.focused_input == Some(ui.np_other.entity_id()),
+                false,
+                p,
+            );
+            let mut sw = div().flex().flex_wrap().items_center().gap(px(8.0));
+            for c in pt::COLORS {
+                let on = c.eq_ignore_ascii_case(n.accent);
+                sw = sw.child(
+                    div()
+                        .id(ElementId::Name(format!("pt-np-sw-{c}").into()))
+                        .size(px(32.0))
+                        .rounded_full()
+                        .bg(hexc(c))
+                        .cursor_pointer()
+                        .when(on, |d| d.border_2().border_color(p.fg))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.accent = c, cx))),
+                );
+            }
+            let accent = hexc(n.accent);
+            let preview = div()
+                .w(px(220.0))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(28.0))
+                .bg(p.surface_secondary)
+                .border_1()
+                .border_color(p.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(8.0))
+                        .p(px(16.0))
+                        .bg(accent)
+                        .text_color(gpui::white())
+                        .child(div().size(px(40.0)).rounded(px(12.0)).bg(gpui::hsla(0.0, 0.0, 1.0, 0.2)).flex().items_center().justify_center().text_sm().font_weight(FontWeight::BOLD).child(pt::initials(&name)))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if name.is_empty() { "Su negocio".to_string() } else { name.clone() }))
+                        .child(div().text_xs().opacity(0.8).child(if industry.is_empty() { "Su sector".to_string() } else { industry })),
+                )
+                .child(div().flex().flex_col().gap(px(8.0)).p(px(12.0)).children(["Cronología", "Calendario", "Peticiones"].map(|x| div().rounded(px(12.0)).bg(p.surface).px(px(12.0)).py(px(8.0)).text_xs().text_color(p.fg).child(x))));
+            body = body.child(
+                div()
+                    .flex()
+                    .gap(px(20.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.0))
+                            .child(div().flex().flex_col().gap(px(6.0)).child(label("¿A qué se dedica?")).child(chips).child(other))
+                            .child(div().flex().flex_col().gap(px(6.0)).child(label("Su color")).child(sw)),
+                    )
+                    .child(preview),
+            );
+        }
+        2 => {
+            let mut grid = div().flex().flex_wrap().gap(px(8.0));
+            for (id, l, t) in pt::PERM_PRESETS {
+                grid = grid.child(
+                    pick_card(format!("pt-np-p-{id}"), n.preset == id, p)
+                        .w(px(320.0))
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l))
+                        .child(div().text_xs().text_color(p.muted).child(t))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.preset = id, cx))),
+                );
+            }
+            body = body
+                .child(label("¿Qué podrá hacer su gente?"))
+                .child(grid)
+                .child(div().text_xs().text_color(p.muted).child("Luego lo afinas en Permisos, y a cada persona le pones excepciones en Accesos."));
+        }
+        3 => {
+            let invite = n.invite;
+            body = body.child(
+                switch_field("pt-np-invite", "Darle acceso a alguien ya", Some("Se crea su cuenta con una contraseña segura y te damos el mensaje listo para mandar.".into()), invite, SwitchSize::Md, SwitchIcons::default(), n.seq, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.invite = !invite, cx))),
+            );
+            if invite {
+                let roles: Vec<AnyElement> = pt::ROLES
+                    .iter()
+                    .map(|&(k, l, _)| {
+                        toggle_group_item(ElementId::Name(format!("pt-np-r-{k}").into()), None, Some(l.into()), k == n.role, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.role = k, cx)))
+                            .into_any_element()
+                    })
+                    .collect();
+                let desc = pt::ROLES.iter().find(|r| r.0 == n.role).map_or("", |r| r.2);
+                body = body
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(16.0))
+                            .child(div().flex_1().child(text_field(app, "Nombre", None, &ui.np_person, p)))
+                            .child(div().flex_1().child(text_field(app, "Correo", None, &ui.np_email, p))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(label("Rol"))
+                            .child(div().flex().child(toggle_button_group(roles, p)))
+                            .child(div().text_xs().text_color(p.muted).child(desc)),
+                    );
+            }
+        }
+        _ => {
+            let mut chips = div().flex().flex_wrap().gap(px(6.0));
+            for w in pt::WELCOMES {
+                chips = chips.child(button(ElementId::Name(format!("pt-np-w-{w}").into()), w, BtnVariant::Tertiary, BtnSize::Sm, None, None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_welcome(w, cx))));
+            }
+            let email = ui.np_email.read(cx).value().trim().to_string();
+            let person = ui.np_person.read(cx).value().trim().to_string();
+            let customer = (!n.crm.is_empty()).then(|| app.snapshot.customers.iter().find(|c| c.id == n.crm).map(|c| c.name.clone())).flatten().unwrap_or_else(|| "Sin enlazar".into());
+            let industry = if n.sector.is_empty() { ui.np_other.read(cx).value().trim().to_string() } else { n.sector.clone() };
+            let can = pt::PERM_PRESETS.iter().find(|x| x.0 == n.preset).map_or("", |x| x.1).to_string();
+            let who = if n.invite && !email.is_empty() {
+                format!("{} ({})", if person.is_empty() { email.clone() } else { person }, pt::role_label(n.role))
+            } else {
+                "Nadie todavía".into()
+            };
+            let dash = |v: String| if v.is_empty() { "—".to_string() } else { v };
+            let facts = [("Portal", dash(name.clone())), ("Cliente de Negocio", customer), ("Sector", dash(industry)), ("Puede", can), ("Entra", who)];
+            let mut dl = div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(8.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(16.0));
+            for (k, v) in facts {
+                dl = dl.child(div().w(px(300.0)).flex().flex_col().child(div().text_xs().text_color(p.muted).child(k)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(v)));
+            }
+            body = body.child(chips).child(hero_text_field(
+                Some("Bienvenida".into()),
+                false,
+                None,
+                None,
+                hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(&ui.np_welcome).appearance(false)).into_any_element(), app.focused_input == Some(ui.np_welcome.entity_id()), false, None, p),
+                p,
+            ))
+            .child(dl);
+        }
+    }
+    if !n.error.is_empty() {
+        body = body.child(div().text_sm().text_color(p.danger).child(n.error.clone()));
+    }
+    if n.busy {
+        body = body.child(div().text_sm().text_color(p.muted).child("Creando…"));
+    }
+    let last = n.step + 1 == pt::NEW_STEPS.len();
+    let step = n.step;
+    let mut footer = div().flex().items_center().gap(px(8.0));
+    if step > 0 {
+        footer = footer.child(hero_button("pt-np-back", "Atrás", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_go(step - 1, cx))));
+    }
+    footer = footer
+        .child(div().flex_1())
+        .child(hero_button("pt-np-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_new(cx))))
+        .child(
+            button("pt-np-next", if last { "Crear portal" } else { "Siguiente" }, BtnVariant::Primary, BtnSize::Sm, None, None, n.busy, n.busy, p)
+                .when(!n.busy, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_np_submit(cx)))),
+        );
+    dialog_shell("pt-np", "Nuevo portal".into(), 720.0, vh, n.seq, body, footer, |this, cx| this.portal_close_new(cx), p, cx)
+}
+
+/// `CredentialsDialog`.
+pub fn render_creds(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let Some(c) = app.portal.creds.as_ref() else {
+        return div().id("pt-cr-none");
+    };
+    let text = pt::credentials_text(&c.name, &c.email, &c.password, c.portal_name.as_deref());
+    let row = |k: &str, v: AnyElement| div().flex().gap(px(16.0)).child(div().w(px(90.0)).text_sm().text_color(p.muted).child(k.to_string())).child(v);
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(div().text_sm().text_color(p.muted).child("La contraseña solo se ve ahora. Mándala por WhatsApp o como prefieras; luego se puede cambiar desde el perfil de la app."))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .rounded(px(16.0))
+                .bg(p.surface_secondary)
+                .p(px(12.0))
+                .child(row("Correo", div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.email.clone()).into_any_element()))
+                .child(row("Contraseña", div().rounded(px(6.0)).bg(p.surface).px(px(6.0)).text_sm().font_family("Consolas").text_color(p.fg).child(c.password.clone()).into_any_element())),
+        )
+        .child(div().rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_xs().text_color(p.fg).whitespace_normal().children(text.split('\n').map(|l| div().min_h(px(14.0)).child(l.to_string())).collect::<Vec<_>>()));
+    let footer = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(8.0))
+        .child(hero_button("pt-cr-close", "Cerrar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_creds(cx))))
+        .child(hero_button("pt-cr-copy", "Copiar mensaje", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_copy_creds(cx))));
+    dialog_shell("pt-cr", "Datos de acceso".into(), 520.0, vh, c.seq, body, footer, |this, cx| this.portal_close_creds(cx), p, cx)
+}
+
+/// `Person`: las iniciales en un círculo.
+fn avatar_initials(name: &str, p: Palette) -> Div {
+    div()
+        .size(px(32.0))
+        .flex_none()
+        .rounded_full()
+        .bg(p.surface_tertiary)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.fg)
+        .child(pt::initials(name))
 }
 
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
@@ -957,6 +1619,20 @@ impl SchwarckApp {
 
     /// Pone los textos del portal elegido en sus campos (se llama al dibujar, con la ventana).
     pub fn portal_fill_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (f, v) in std::mem::take(&mut self.portal.np_fill) {
+            let st = match f {
+                NpField::Query => &self.portal.np_query,
+                NpField::Name => &self.portal.np_name,
+                NpField::Other => &self.portal.np_other,
+                NpField::Person => &self.portal.np_person,
+                NpField::Email => &self.portal.np_email,
+                NpField::Welcome => {
+                    self.portal.np_welcome.update(cx, |s, cx| s.set_value(v, window, cx));
+                    continue;
+                }
+            };
+            st.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
         let Some(ident) = self.portal.ident_fill.take() else { return };
         self.portal.id_name.update(cx, |s, cx| s.set_value(ident.name.clone(), window, cx));
         self.portal.id_app.update(cx, |s, cx| {
@@ -1510,10 +2186,11 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
     };
     let top = div().flex().flex_wrap().justify_end().gap(px(8.0)).child(
         hero_button_md("pt-to-access", Some(IconName::Persons), "Accesos y permisos", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
-    );
+    )
+    .child(hero_button_md("pt-new", Some(IconName::Plus), "Nuevo portal", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new(cx))));
     if clients.is_empty() {
-        let btn = hero_button_md("pt-new-web", Some(IconName::Plus), "Nuevo portal", BtnVariant::Primary, p)
-            .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&format!("{WEB_ADMIN}#/portal/clientes"))))
+        let btn = hero_button_md("pt-new-empty", Some(IconName::Plus), "Nuevo portal", BtnVariant::Primary, p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new(cx)))
             .into_any_element();
         return div()
             .flex()

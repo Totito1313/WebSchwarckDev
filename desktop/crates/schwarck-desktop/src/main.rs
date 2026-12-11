@@ -437,6 +437,10 @@ pub enum ModalKind {
     HoursEntry,
     /// `PermsDialog` de `PortalAdmin.jsx`: los permisos de un portal o de una persona en él.
     PortalPerms,
+    /// `NewPortalDialog`: «Nuevo portal», paso a paso.
+    PortalNew,
+    /// `CredentialsDialog`: «Datos de acceso» de una cuenta recién creada.
+    PortalCreds,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -3245,6 +3249,8 @@ impl SchwarckApp {
             | ModalKind::NewProject
             | ModalKind::HoursEntry
             | ModalKind::PortalPerms
+            | ModalKind::PortalNew
+            | ModalKind::PortalCreds
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3263,6 +3269,8 @@ impl SchwarckApp {
                 | ModalKind::NewProject
                 | ModalKind::HoursEntry
                 | ModalKind::PortalPerms
+                | ModalKind::PortalNew
+                | ModalKind::PortalCreds
                 | ModalKind::NewPost
         )
     }
@@ -4706,6 +4714,12 @@ impl SchwarckApp {
         }
         if kind == ModalKind::PortalPerms {
             return portal_view::render_perms_dialog(self, p, vh, cx);
+        }
+        if kind == ModalKind::PortalNew {
+            return portal_view::render_new_portal(self, p, vh, cx);
+        }
+        if kind == ModalKind::PortalCreds {
+            return portal_view::render_creds(self, p, vh, cx);
         }
 
         if kind == ModalKind::WidgetGallery {
