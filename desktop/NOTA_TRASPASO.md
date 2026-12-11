@@ -17,6 +17,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 - `99871f0` — **Portal de clientes › Permisos.** `PermsDialog` como ventana propia (`ModalKind::PortalPerms`, dibujada por `render_perms_dialog`), para un portal (menú de su tarjeta) o para una persona en un portal (candado en su ficha de Accesos). La lógica de lo permitido está en `portal.rs` (`perms_draft`, `draft_allows`, `member_perm_note`, `preset_draft`, `same_draft`).
 
+- `7e978c2`, `80144b4`, `432330d` — **Portal de clientes › Nuevo portal, Nueva cuenta, Datos de acceso y Conectar Claude.** Cada uno es su propia ventana (`ModalKind::PortalNew`, `PortalNewUser`, `PortalCreds`, `PortalClaude`) dibujada en `portal_view.rs` con `dialog_shell`. Los textos que se rellenan solos (al elegir cliente, un atajo de bienvenida o al abrir) van por `np_fill` y se ponen en `portal_fill_inputs`. Los permisos de una cuenta nueva usan `PermsDialog` con `for_new_user`, que al guardar vuelve a «Nueva cuenta» sin tocar la base. Los avisos de Claude son `__portal_mcp_new__` y `__portal_mcp_off__` en `portal_confirmed`.
+
 ## Sin verificar
 
 - Compilación en Windows y el `.exe`.
@@ -26,7 +28,10 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 ## Pendiente o simplificado respecto a la web
 
-- «Nuevo portal», «Nueva cuenta» y «Conectar Claude» abren el panel web; falta portarlos (`PortalAdmin.jsx`).
+- Nuevo portal: los pasos del `Stepper` no se pueden pulsar para saltar (se va con «Siguiente» y «Atrás»).
+- El desplegable «Portal» de «Nueva cuenta» es un menú dentro de la ventana: comprobar en Windows que se abre encima y que el clic no lo cierra antes de elegir.
+- «Contraseña nueva» de Accesos sigue enseñando la contraseña en la ficha, no en «Datos de acceso» como la web.
+- Los avisos «¿Cambiar la dirección?» de Claude salen en rojo (en la web es de advertencia).
 - Permisos: las pestañas de grupo llevan la cuenta `n/total` en el texto, sin la pastilla aparte de la web.
 - Identidad: sin subir ni quitar logo e imagen del inicio, sin selector de color libre (solo los 12 de la marca) y con una muestra en lugar de la app real. Las fuentes de la muestra (Poppins, Fraunces…) solo se ven si están instaladas en Windows.
 - El aviso de «¿Contraseña nueva…?» sale en rojo (el `AlertDialog` del escritorio es siempre de borrar); en la web es de advertencia.
@@ -37,4 +42,4 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 ## Siguiente
 
-Portar el resto de `PortalAdmin.jsx` (Nuevo portal, Nueva cuenta y Conectar Claude) y seguir con el resto del plan de paridad.
+El Portal de clientes de `PortalAdmin.jsx` está completo salvo lo de arriba. Seguir con el resto del plan de paridad (`PLAN_IMPLANTACION.md`).
