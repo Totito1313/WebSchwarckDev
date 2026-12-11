@@ -300,12 +300,37 @@ pub struct BrandFile {
     pub mime: String,
     pub size: f64,
     pub added_at: String,
+    /// Dónde vive en Supabase Storage (los del panel viejo no lo traen: viven en la web).
+    pub storage: Option<crate::storage::FileRef>,
 }
 
 impl BrandFile {
     fn of(v: &Value) -> Self {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        BrandFile { id: s("id"), file_id: s("fileId"), name: s("name"), mime: s("type"), size: v.get("size").and_then(Value::as_f64).unwrap_or(0.0), added_at: s("addedAt") }
+        let size = v.get("size").and_then(Value::as_f64).unwrap_or(0.0);
+        let storage = (!s("bucket").is_empty() && !s("path").is_empty()).then(|| crate::storage::FileRef {
+            id: s("fileId"),
+            bucket: s("bucket"),
+            path: s("path"),
+            mime: s("type"),
+            name: s("name"),
+            size: size as u64,
+        });
+        BrandFile { id: s("id"), file_id: s("fileId"), name: s("name"), mime: s("type"), size, added_at: s("addedAt"), storage }
+    }
+
+    /// La entrada de `brand.files[]` o `brand.logos[slot]` de un archivo de Supabase Storage.
+    pub fn entry(file: &crate::storage::FileRef, added_at: &str) -> Value {
+        serde_json::json!({
+            "id": crate::models::gen_crm_id("bf"),
+            "fileId": file.id,
+            "bucket": file.bucket,
+            "path": file.path,
+            "name": file.name,
+            "type": file.mime,
+            "size": file.size,
+            "addedAt": added_at,
+        })
     }
 
     pub fn is_pdf(&self) -> bool {
@@ -326,6 +351,24 @@ impl BrandFile {
 /// `brandOf(s).files || []`.
 pub fn brand_files(s: &Settings) -> Vec<BrandFile> {
     brand_of(s).get("files").and_then(Value::as_array).map(|l| l.iter().map(BrandFile::of).collect()).unwrap_or_default()
+}
+
+/// Añade un archivo a «Documentos de marca» (`brand.files`, el más nuevo primero).
+pub fn add_brand_file(s: &mut Settings, entry: Value) {
+    let mut list: Vec<Value> = brand_of(s).get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+    list.insert(0, entry);
+    let mut patch = Map::new();
+    patch.insert("files".into(), Value::Array(list));
+    set_brand(s, patch);
+}
+
+/// Pone un logo extra (`brand.logos[slot]`).
+pub fn set_brand_logo(s: &mut Settings, slot: &str, entry: Value) {
+    let mut logos = brand_of(s).get("logos").and_then(Value::as_object).cloned().unwrap_or_default();
+    logos.insert(slot.into(), entry);
+    let mut patch = Map::new();
+    patch.insert("logos".into(), Value::Object(logos));
+    set_brand(s, patch);
 }
 
 /// Quita un archivo de `brand.files` (el archivo en sí lo borra la web).

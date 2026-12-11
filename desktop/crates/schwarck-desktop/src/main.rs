@@ -12,6 +12,7 @@ mod catalog_view;
 mod customers;
 mod copia_view;
 mod dinero_view;
+mod files;
 mod formas_view;
 mod doc_editor;
 mod doc_panels;
@@ -721,6 +722,8 @@ pub struct SchwarckApp {
     pub timer_picker_open: bool,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
+    /// Subiendo la cola de archivos a Supabase Storage (`files.rs`).
+    pub files_flushing: bool,
     pub tabs_reg: TabsRegistry,
     pub nav_seq: u64,
     pub switch_seq: u64,
@@ -1172,6 +1175,7 @@ impl SchwarckApp {
             timer_picker_open: false,
             active_modal: None,
             syncing: false,
+            files_flushing: false,
             tabs_reg: TabsRegistry::new(),
             nav_seq: 1,
             switch_seq: 0,
@@ -4139,9 +4143,11 @@ impl SchwarckApp {
                     let has = self.form_values.get(key).is_some_and(|v| !v.is_empty());
                     let mut buttons = div().flex().gap(px(8.0)).child(
                         hero_button_icon("fph-up", IconName::ArrowUpFromLine, if has { "Cambiar foto" } else { "Subir foto" }, BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                // `uploadFile` guarda la foto en el almacén del panel web; el escritorio aún no sube archivos.
-                                this.push_toast("Las fotos se suben desde el panel web por ahora", Tone::Accent, cx);
+                            .on_click(cx.listener(move |this, _ev, window, cx| {
+                                // La foto va a Supabase Storage y el servicio guarda `storage://negocio/photos/…`.
+                                this.pick_and_stage(files::UploadSpec::new("photo").images(), window, cx, move |this, file, window, cx| {
+                                    this.set_form_value(key, file.uri(), window, cx);
+                                });
                             })),
                     );
                     if has {
@@ -4165,7 +4171,10 @@ impl SchwarckApp {
                                 .overflow_hidden()
                                 .rounded(px(16.0))
                                 .bg(p.surface_secondary)
-                                .child(icon(IconName::Box, 24.0, p.muted)),
+                                .child(match self.form_values.get(key).and_then(|v| self.local_copy_of(v)) {
+                                    Some(path) => gpui::img(path).size(px(64.0)).into_any_element(),
+                                    None => icon(IconName::Box, 24.0, p.muted).into_any_element(),
+                                }),
                         )
                         .child(
                             div()
@@ -4178,7 +4187,7 @@ impl SchwarckApp {
                         .into_any_element()
                 }
                 // «Recibo» de `ExpenseForm`: `UploadButton` («Subir foto o PDF» o «Cambiar»), «Ver» y
-                // «Quitar». Subir necesita la sesión del panel web; lo ya subido se ve en el navegador.
+                // «Quitar». Sube a Supabase Storage (`files.rs`); lo del panel viejo se ve en la web.
                 // El color de `CampaignForm`: círculos `size-8` y el elegido con su aro.
                 (FieldKind::Swatches(colors), _) => {
                     let key = f.key;
@@ -4212,11 +4221,17 @@ impl SchwarckApp {
                         self.form_values.get(key).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok()).filter(|v| v.is_object());
                     let mut row = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
                         hero_button_icon("frc-up", IconName::ArrowUpFromLine, if receipt.is_some() { "Cambiar" } else { "Subir foto o PDF" }, BtnVariant::Secondary, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.push_toast("Los recibos se suben desde el panel web por ahora", Tone::Accent, cx);
+                            .on_click(cx.listener(move |this, _ev, window, cx| {
+                                // Se guarda en Supabase Storage (`negocio/receipts/…`) y el gasto lleva su referencia.
+                                let owner = this.editing_expense_id.clone().unwrap_or_default();
+                                this.pick_and_stage(files::UploadSpec::new("receipt").owner("crm_expenses", owner), window, cx, move |this, file, window, cx| {
+                                    this.set_form_value(key, file.to_value().to_string(), window, cx);
+                                });
                             })),
                     );
                     if let Some(id) = receipt.as_ref().and_then(|r| r.get("id")).and_then(|v| v.as_str()).map(str::to_string) {
+                        // De Supabase: la copia local o un enlace firmado. Los del panel viejo, en la web.
+                        let stored = receipt.as_ref().and_then(schwarck_core::storage::FileRef::from_value);
                         let url = format!("{}/api/admin/crm/files/{id}", schwarck_core::pages::WEB_ORIGIN);
                         row = row
                             .child(
@@ -4227,7 +4242,10 @@ impl SchwarckApp {
                                     .underline()
                                     .cursor_pointer()
                                     .child("Ver")
-                                    .on_click(move |_ev, _w, cx| cx.open_url(&url)),
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| match &stored {
+                                        Some(f) => this.open_stored(f.clone(), cx),
+                                        None => cx.open_url(&url),
+                                    })),
                             )
                             .child(
                                 hero_button("frc-rm", "Quitar", BtnVariant::Ghost, p)

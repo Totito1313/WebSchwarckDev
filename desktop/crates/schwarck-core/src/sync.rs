@@ -28,9 +28,9 @@ impl LocalDb {
 
 #[derive(Debug, Clone)]
 pub struct SupabaseClient {
-    http: Client,
-    base_url: String,
-    anon_key: String,
+    pub(crate) http: Client,
+    pub(crate) base_url: String,
+    pub(crate) anon_key: String,
     access_token: Option<String>,
 }
 
@@ -47,6 +47,10 @@ pub struct SyncReport {
     pub pushed: usize,
     pub pulled: usize,
     pub remaining_outbox: usize,
+    /// Archivos subidos o borrados en Storage en esta vuelta.
+    pub files_sent: usize,
+    /// Archivos que siguen en cola (sin conexión o con error).
+    pub files_waiting: usize,
 }
 
 impl SupabaseClient {
@@ -67,7 +71,7 @@ impl SupabaseClient {
         self.access_token = token;
     }
 
-    fn bearer(&self) -> &str {
+    pub(crate) fn bearer(&self) -> &str {
         self.access_token.as_deref().unwrap_or(&self.anon_key)
     }
 
@@ -258,10 +262,16 @@ impl SupabaseClient {
         let pushed = self.push_crm_outbox(db).await?;
         let pulled = self.pull_crm_delta(db).await?;
         let remaining_outbox = pushable_outbox(db)?.len();
+        // Los archivos no frenan los datos: lo que no sube se queda en cola para la próxima vuelta.
+        let files_sent = self.flush_media(db).await.unwrap_or(0);
+        let _ = self.pull_files(db).await;
+        let files_waiting = db.pending_media().map(|v| v.len()).unwrap_or(0);
         Ok(SyncReport {
             pushed,
             pulled,
             remaining_outbox,
+            files_sent,
+            files_waiting,
         })
     }
 
@@ -295,7 +305,7 @@ impl SupabaseClient {
         if query.is_empty() { format!("{}/rest/v1/{table}", self.base_url) } else { format!("{}/rest/v1/{table}?{query}", self.base_url) }
     }
 
-    async fn rest_result(res: reqwest::Response) -> Result<Value> {
+    pub(crate) async fn rest_result(res: reqwest::Response) -> Result<Value> {
         let status = res.status().as_u16();
         let text = res.text().await?;
         let val: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };

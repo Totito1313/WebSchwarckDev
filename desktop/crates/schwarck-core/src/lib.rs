@@ -4,6 +4,7 @@
 //! - `finance`: cálculos canónicos de documentos, tasas y estados (paridad 0.00 con TypeScript).
 //! - `db`: persistencia SQLite en modo WAL (`sync_meta`, `crm_rows`, `portal_cache`, `outbox`, `media_outbox`).
 //! - `sync`: cliente Supabase Auth + RPCs delta (`crm_sync_pull`, `crm_sync_push`, `crm_issue_doc_number`).
+//! - `storage`: archivos en Supabase Storage (buckets privados + `crm_files`), con cola sin conexión.
 
 pub mod backup;
 pub mod chat;
@@ -12,6 +13,7 @@ pub mod editor;
 pub mod inicio;
 pub mod share;
 pub mod spaces;
+pub mod storage;
 pub mod finance;
 pub mod marketing;
 pub mod markup;

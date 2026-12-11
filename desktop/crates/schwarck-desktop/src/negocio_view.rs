@@ -502,6 +502,31 @@ impl SchwarckApp {
 
     /* ── Logos y documentos ── */
 
+    /// Una versión extra del logo: a Supabase Storage (`negocio/logos/…`) y su entrada en `brand.logos`.
+    fn neg_upload_logo(&mut self, slot: &'static str, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.pick_and_stage(crate::files::UploadSpec::new("logo").images().owner("crm_settings", "default"), window, cx, move |this, file, _w, cx| {
+            let entry = BrandFile::entry(&file, &schwarck_core::models::now_iso());
+            this.neg_put(|s| ng::set_brand_logo(s, slot, entry), cx);
+        });
+    }
+
+    /// «Subir» en Documentos de marca: a Supabase Storage (`negocio/brand/…`) y a `brand.files`.
+    fn neg_upload_brand_file(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.pick_and_stage(crate::files::UploadSpec::new("brand_asset").owner("crm_settings", "default"), window, cx, |this, file, _w, cx| {
+            let entry = BrandFile::entry(&file, &schwarck_core::models::now_iso());
+            this.neg_put(|s| ng::add_brand_file(s, entry), cx);
+        });
+    }
+
+    /// Abre un archivo de marca: el de Supabase (copia local o enlace firmado) o, si es del panel
+    /// viejo, su dirección en la web.
+    fn neg_open_file(&mut self, f: &BrandFile, cx: &mut Context<Self>) {
+        match &f.storage {
+            Some(file) => self.open_stored(file.clone(), cx),
+            None => cx.open_url(&format!("{WEB_ORIGIN}/api/admin/crm/files/{}", f.file_id)),
+        }
+    }
+
     fn neg_clear_logo(&mut self, slot: &'static str, cx: &mut Context<Self>) {
         self.neg_put(|s| ng::clear_logo(s, slot), cx);
     }
@@ -1186,8 +1211,10 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         let bg = if dark { gpui::rgb(0x16181b).into() } else if has { gpui::white() } else { p.surface_secondary };
         let content: AnyElement = if slot == "main" && has {
             logo_view(app, &main_url, 96.0).unwrap_or_else(|| div().into_any_element())
+        } else if let Some(local) = extra.as_ref().and_then(|f| f.storage.as_ref()).map(|r| schwarck_core::storage::local_path(&schwarck_core::storage::media_dir(), r)).filter(|l| l.exists()) {
+            gpui::img(local).size(px(96.0)).into_any_element()
         } else if let Some(f) = &extra {
-            // Las versiones extra viven en el almacén del panel web: aquí, su nombre.
+            // Las versiones extra: la imagen si está en este equipo; si no, su nombre.
             div().flex().flex_col().items_center().gap(px(4.0)).px(px(8.0)).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(div().max_w_full().truncate().child(f.name.clone())).into_any_element()
         } else {
             div().flex().flex_col().items_center().gap(px(4.0)).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(if slot == "main" && app.neg.logo_busy { "Subiendo…" } else { "Subir" }).into_any_element()
@@ -1207,19 +1234,18 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             .cursor_pointer()
             .child(content);
         tile = if has { tile.border_1().border_color(gpui::black().opacity(0.05)) } else { tile.border_1().border_dashed().border_color(p.border) };
-        tile = tile.on_click(cx.listener(move |this, _ev, _w, cx| {
+        tile = tile.on_click(cx.listener(move |this, _ev, window, cx| {
             if slot == "main" {
                 this.neg_pick_logo(cx);
             } else {
-                this.push_toast("Las otras versiones del logo se suben desde el panel web por ahora", Tone::Accent, cx);
-                cx.open_url(&format!("{}#/ajustes/marca", crate::tasks::WEB_ADMIN));
+                this.neg_upload_logo(slot, window, cx);
             }
         }));
         let mut corner = div().absolute().top(px(6.0)).right(px(6.0)).flex().rounded_full().bg(p.surface.opacity(0.9)).shadow(p.surface_shadow());
         if has {
             if let Some(f) = &extra {
-                let url = format!("{WEB_ORIGIN}/api/admin/crm/files/{}", f.file_id);
-                corner = corner.child(icon_button(ElementId::Name(format!("neg-logo-dl-{slot}").into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p).on_click(move |_ev, _w, cx| cx.open_url(&url)));
+                let fc = f.clone();
+                corner = corner.child(icon_button(ElementId::Name(format!("neg-logo-dl-{slot}").into()), IconName::ArrowDownToLine, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&fc, cx))));
             }
             corner = corner.child(
                 icon_button(ElementId::Name(format!("neg-logo-rm-{slot}").into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
@@ -1245,10 +1271,7 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
 fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let files = ng::brand_files(&app.biz);
     let up = hero_button_icon("neg-doc-up", IconName::Plus, "Subir", BtnVariant::Secondary, p)
-        .on_click(cx.listener(|this, _ev, _w, cx| {
-            this.push_toast("Los documentos de marca se suben desde el panel web por ahora", Tone::Accent, cx);
-            cx.open_url(&format!("{}#/ajustes/marca", crate::tasks::WEB_ADMIN));
-        }))
+        .on_click(cx.listener(|this, _ev, window, cx| this.neg_upload_brand_file(window, cx)))
         .into_any_element();
     let content: AnyElement = if files.is_empty() {
         div()
@@ -1264,13 +1287,12 @@ fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
             .py(px(32.0))
             .child(icon(IconName::FileText, 28.0, p.muted))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Tu manual de marca, aquí"))
-            .child(div().max_w(px(320.0)).text_center().text_sm().text_color(p.muted).child("O cualquier archivo de tu identidad: guías, plantillas, tarjetas. Hasta 3 MB cada uno."))
+            .child(div().max_w(px(320.0)).text_center().text_sm().text_color(p.muted).child("O cualquier archivo de tu identidad: guías, plantillas, tarjetas. Hasta 50 MB cada uno, guardados en Supabase."))
             .into_any_element()
     } else {
         let mut list = div().flex().flex_col().gap(px(6.0));
         for f in files {
-            let url = format!("{WEB_ORIGIN}/api/admin/crm/files/{}", f.file_id);
-            let (u1, u2) = (url.clone(), url);
+            let (f1, f2) = (f.clone(), f.clone());
             let fc = f.clone();
             list = list.child(
                 div()
@@ -1291,9 +1313,9 @@ fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                             .cursor_pointer()
                             .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(f.name.clone()))
                             .child(div().text_xs().text_color(p.muted).child(f.meta()))
-                            .on_click(move |_ev, _w, cx| cx.open_url(&u1)),
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&f1, cx))),
                     )
-                    .child(icon_button(ElementId::Name(format!("neg-doc-open-{}", f.id).into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).on_click(move |_ev, _w, cx| cx.open_url(&u2)))
+                    .child(icon_button(ElementId::Name(format!("neg-doc-open-{}", f.id).into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_open_file(&f2, cx))))
                     .child(
                         icon_button(ElementId::Name(format!("neg-doc-rm-{}", f.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_ask_remove_file(&fc, cx))),

@@ -794,7 +794,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let bid_logo = b.id.clone();
     let mut logo_btns = div().flex().gap(px(8.0)).child(
         hero_button_icon("mk-brd-logo", IconName::Picture, if has_logo { "Cambiar logo" } else { "Subir logo" }, BtnVariant::Secondary, p)
-            .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Los logos se suben desde el panel web por ahora", Tone::Accent, cx))),
+            .on_click(cx.listener(|this, _ev, window, cx| this.mk_upload_logo(window, cx))),
     );
     if has_logo {
         logo_btns = logo_btns.child(hero_button("mk-brd-logo-x", "Quitar", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_brand_logo_clear(&bid_logo, cx))));
@@ -887,7 +887,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                 .into_any_element(),
             button_group_separator(false, p).into_any_element(),
             group_segment_button_edge("mk-ast-up", Some(IconName::Picture), Some("Subir".into()), BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Right, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Las imágenes se suben desde el panel web por ahora", Tone::Accent, cx)))
+                .on_click(cx.listener(|this, _ev, window, cx| this.mk_upload_asset(window, cx)))
                 .into_any_element(),
         ],
         BtnVariant::Secondary,
@@ -921,8 +921,12 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .child(icon(IconName::Picture, 24.0, p.muted))
-                            .on_click(move |_ev, _w, cx| cx.open_url(&open)),
+                            .overflow_hidden()
+                            .child(match app.local_copy_of(&src) {
+                                Some(local) => gpui::img(local).size_full().into_any_element(),
+                                None => icon(IconName::Picture, 24.0, p.muted).into_any_element(),
+                            })
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored_uri(&open, cx))),
                     )
                     .child(
                         div()
@@ -1146,6 +1150,33 @@ impl SchwarckApp {
         let date = if !c.start.is_empty() && c.start > today { c.start.clone() } else { today };
         let brand = if c.brand_id.is_empty() { mk::sorted_brands(&self.snapshot.brands).first().map(|b| b.id.clone()).unwrap_or_default() } else { c.brand_id.clone() };
         self.mk_new_post(Some(&date), None, Some(&brand), Some(&c.id), cx);
+    }
+
+    /// «Subir logo» de una marca: a Supabase Storage y la marca guarda `storage://negocio/logos/…`.
+    pub fn mk_upload_logo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.mk.brand_page.clone() else { return };
+        self.pick_and_stage(crate::files::UploadSpec::new("logo").images().owner("crm_brands", id.clone()), window, cx, move |this, file, _w, cx| {
+            if let Some(mut b) = this.snapshot.brands.iter().find(|b| b.id == id).cloned() {
+                b.logo = file.uri();
+                let _ = this.db.save_brand(b);
+                this.refresh_data();
+            }
+            cx.notify();
+        });
+    }
+
+    /// «Subir» en Imágenes y capturas: a Supabase Storage y una imagen nueva de la marca.
+    pub fn mk_upload_asset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.mk.brand_page.clone() else { return };
+        self.pick_and_stage(crate::files::UploadSpec::new("brand_asset").images().owner("crm_brands", id.clone()), window, cx, move |this, file, _w, cx| {
+            if let Some(mut b) = this.snapshot.brands.iter().find(|b| b.id == id).cloned() {
+                let title = file.name.rsplit_once('.').map(|(t, _)| t.to_string()).unwrap_or_else(|| file.name.clone());
+                b.assets.push(schwarck_core::models::BrandAsset { id: schwarck_core::models::gen_crm_id("ast"), title, url: file.uri(), ..Default::default() });
+                let _ = this.db.save_brand(b);
+                this.refresh_data();
+            }
+            cx.notify();
+        });
     }
 
     pub fn mk_brand_logo_clear(&mut self, id: &str, cx: &mut Context<Self>) {

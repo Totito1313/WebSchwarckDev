@@ -669,7 +669,9 @@ pub fn clean_asset_url(v: &str) -> String {
     let s = v.trim();
     let path = Regex::new(r"^/[\w./-]+$").expect("regex");
     let https = Regex::new(r#"^https://[^\s"'<>]+$"#).expect("regex");
-    if path.is_match(s) || https.is_match(s) { s.to_string() } else { String::new() }
+    // `storage://negocio/…`: lo subido a Supabase Storage desde el escritorio.
+    let stored = crate::storage::parse_uri(s).is_some_and(|(_, p)| !p.contains("..") && !p.contains(char::is_whitespace));
+    if path.is_match(s) || https.is_match(s) || stored { s.to_string() } else { String::new() }
 }
 
 /// El código de un SVG: empieza por `<svg` y termina en `</svg>`.

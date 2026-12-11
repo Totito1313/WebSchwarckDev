@@ -18,3 +18,5 @@ tracing.workspace = true
 getrandom = "0.2"
 # Ya en Cargo.lock (1.x): las expresiones de `negocio-contenido.js` (`toFacebook`, hashtags).
 regex = "1"
+# Ya en Cargo.lock (0.10.9): la huella de cada archivo que se sube a Supabase Storage.
+sha2 = "0.10"
