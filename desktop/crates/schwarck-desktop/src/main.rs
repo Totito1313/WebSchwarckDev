@@ -21,6 +21,7 @@ mod markdown;
 mod marketing_pages;
 mod marketing_view;
 mod pages_view;
+mod portal_view;
 mod projects;
 mod richtext;
 mod task_page;
@@ -627,6 +628,7 @@ pub struct SchwarckApp {
     pub pages_ui: pages_view::PagesUi,
     /// Marketing: la vista, la marca elegida, lo abierto y sus campos.
     pub mk: marketing_view::MkUi,
+    pub portal: portal_view::PortalUi,
     /// La campaña de `CampaignForm`.
     pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
@@ -1048,6 +1050,7 @@ impl SchwarckApp {
             page_open: None,
             pages_ui,
             mk,
+            portal: portal_view::PortalUi::default(),
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -1541,6 +1544,12 @@ impl SchwarckApp {
         if section == Section::Marketing {
             self.mk_ensure_brands();
         }
+        // Portal de clientes: la cuenta del estudio, el resumen y lo que piden.
+        self.portal.menu = None;
+        self.portal.sending = None;
+        if section == Section::Portal {
+            self.portal_open(cx);
+        }
         // Horas: el temporizador sin proyecto ni tarea elegidos.
         self.hours_t_project.clear();
         self.hours_t_task = "_none".into();
@@ -1827,6 +1836,7 @@ impl SchwarckApp {
             || self.tasks_bar_menu.is_some()
             || self.pages_ui.menu.is_some()
             || self.mk.menu.is_some()
+            || self.portal.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open;
@@ -1843,6 +1853,7 @@ impl SchwarckApp {
             self.tasks_bar_menu = None;
             self.pages_ui.menu = None;
             self.mk.menu = None;
+            self.portal.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
@@ -2668,6 +2679,13 @@ impl SchwarckApp {
             }
             return;
         }
+        // «Borrar todo»: el portal con lo publicado, lo recibido y sus accesos.
+        if req.table == "__portal__" {
+            if let Some(id) = req.ids.first() {
+                self.portal_delete_now(id, cx);
+            }
+            return;
+        }
         // «Descartar» el temporizador: lo contado no se guarda.
         if req.table == "__timer__" {
             let _ = self.db.discard_timer();
@@ -2979,7 +2997,14 @@ impl SchwarckApp {
                 .join();
                 self.close_modal(cx);
                 match res {
-                    Ok(Ok(msg)) => self.reload(msg, Tone::Success, cx),
+                    Ok(Ok(msg)) => {
+                        self.reload(msg, Tone::Success, cx);
+                        // En Portal de clientes, la entrada se mira de nuevo con la cuenta recién puesta.
+                        if self.active_section == Section::Portal {
+                            self.portal.conn = portal_view::Conn::Checking;
+                            self.portal_refresh(cx);
+                        }
+                    }
                     Ok(Err(e)) => self.reload(format!("Error de acceso: {e}"), Tone::Danger, cx),
                     Err(_) => self.reload("Error interno de autenticación", Tone::Danger, cx),
                 }
@@ -4477,7 +4502,7 @@ impl SchwarckApp {
             Section::Cobros => dinero_view::render_cobros(self, p, cx),
             Section::Gastos => dinero_view::render_gastos(self, p, cx),
             Section::Marketing => marketing_view::render_marketing(self, p, cx),
-            Section::Portal => views::render_portal(self, p, cx).into_any_element(),
+            Section::Portal => portal_view::render_portal(self, p, cx),
             Section::MiNegocio => views::render_settings(self, p, cx).into_any_element(),
             Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
             Section::Copia => views::render_backup(self, p, cx).into_any_element(),
@@ -5627,6 +5652,7 @@ impl Render for SchwarckApp {
                             "crm_expenses" if !req.close_editor => "Borrar",
                             "__brand_asset__" | "__brand_svg__" => "Quitar",
                             "__timer__" => "Descartar",
+                            "__portal__" => "Borrar todo",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

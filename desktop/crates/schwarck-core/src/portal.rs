@@ -1,0 +1,1138 @@
+//! Portal de clientes: lo que Negocio lleva a la app de cada cliente y lo que trae de ella, con
+//! las reglas de `src/negocio-puente.js` y lo que cuenta `Portal.jsx` (el resumen, lo que piden,
+//! el trabajo de hoy) y `src/portal/brand.js` (los permisos).
+//!
+//! Aquí sólo están las cuentas, sin red: las filas que se suben a `portal_*`, qué cambió, qué hay
+//! que pedir y cómo se ve cada cosa. `portal_io.rs` hace las llamadas a Supabase.
+
+use crate::models::{Customer, DocRecord, Project, Task, TimeEntry, short_date_es};
+use crate::share::{SHARE_ORIGIN, share_url};
+use crate::work::Work;
+use chrono::{DateTime, TimeZone};
+use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+
+/* ── Direcciones ───────────────────────────────────────────────────────── */
+
+/// La app de los clientes (`/cliente-nuevo/`).
+pub fn portal_home_url() -> String {
+    format!("{SHARE_ORIGIN}/cliente-nuevo/")
+}
+
+/// `/cliente-nuevo/?p=<portal><ruta>`: la app de un cliente, en la pantalla de lo que pidió.
+pub fn portal_url(client_id: &str, route: &str) -> String {
+    format!("{SHARE_ORIGIN}/cliente-nuevo/?p={client_id}{route}")
+}
+
+/// Las dos demos del menú de «Abrir el portal»: (dirección, nombre, para qué).
+pub fn demo_links() -> [(String, &'static str, &'static str); 2] {
+    [
+        (format!("{SHARE_ORIGIN}/cliente-nuevo/?demo=estudio"), "Demo del estudio", "Con datos de ejemplo, en modo estudio"),
+        (format!("{SHARE_ORIGIN}/cliente-nuevo/?demo"), "Demo del cliente", "Tal como la ve un cliente, con ejemplos"),
+    ]
+}
+
+/* ── Textos ────────────────────────────────────────────────────────────── */
+
+/// `plural(n, one, many)`.
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// `minutesText`: «45 min», «2 h», «1 h 30 min».
+pub fn minutes_text(m: f64) -> String {
+    let m = m.round() as i64;
+    if m <= 0 {
+        return String::new();
+    }
+    if m < 60 {
+        return format!("{m} min");
+    }
+    let rest = m % 60;
+    if rest == 0 { format!("{} h", m / 60) } else { format!("{} h {rest} min", m / 60) }
+}
+
+/// `ago`: «hace 5 min», «hace 3 h», «ayer», «hace 4 días» o la fecha corta.
+pub fn ago(iso: &str, now_ms: i64) -> String {
+    let Some(t) = parse_ms(iso) else { return "nunca".into() };
+    let s = (now_ms - t) as f64 / 1000.0;
+    if s < 3600.0 {
+        return format!("hace {} min", ((s / 60.0).floor() as i64).max(1));
+    }
+    if s < 86_400.0 {
+        return format!("hace {} h", (s / 3600.0).floor() as i64);
+    }
+    if s < 2_592_000.0 {
+        let d = (s / 86_400.0).floor() as i64;
+        return if d == 1 { "ayer".into() } else { format!("hace {d} días") };
+    }
+    short_date_es(iso.get(..10).unwrap_or(iso))
+}
+
+/// `friendly`: los errores de Supabase dichos para personas.
+pub fn friendly(message: &str) -> String {
+    let m = message.to_lowercase();
+    if m.contains("invalid login credentials") {
+        return "Correo o contraseña incorrectos.".into();
+    }
+    if m.contains("failed to fetch") || m.contains("network") || m.contains("error sending request") || m.contains("dns") {
+        return "Sin conexión con Supabase.".into();
+    }
+    if m.contains("row-level security") || m.contains("permission denied") {
+        return "Esta cuenta no tiene permiso: ¿es del estudio?".into();
+    }
+    if (m.contains("relation") && m.contains("does not exist")) || m.contains("could not find the table") || m.contains("schema cache") {
+        return "Falta aplicar la migración v5 del portal en Supabase.".into();
+    }
+    if message.trim().is_empty() { "Algo salió mal.".into() } else { message.to_string() }
+}
+
+/// Milisegundos de una fecha ISO (con hora o sólo el día, que cuenta como medianoche UTC).
+pub fn parse_ms(iso: &str) -> Option<i64> {
+    if iso.is_empty() {
+        return None;
+    }
+    if let Ok(d) = DateTime::parse_from_rfc3339(iso) {
+        return Some(d.timestamp_millis());
+    }
+    // Postgres a veces devuelve «2026-12-11 10:00:00+00» o «…T10:00:00.123+00».
+    let fixed = iso.replacen(' ', "T", 1);
+    let fixed = if fixed.len() > 3 && (fixed.ends_with("+00") || fixed.ends_with("-00")) { format!("{fixed}:00") } else { fixed };
+    if let Ok(d) = DateTime::parse_from_rfc3339(&fixed) {
+        return Some(d.timestamp_millis());
+    }
+    chrono::NaiveDate::parse_from_str(iso.get(..10)?, "%Y-%m-%d").ok().map(|d| d.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc().timestamp_millis())
+}
+
+/// `new Date(iso).toLocaleDateString('en-CA')` en la zona `tz`: el día local de una hora.
+pub fn local_day_tz<Tz: TimeZone>(iso: &str, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    match DateTime::parse_from_rfc3339(iso) {
+        Ok(d) => d.with_timezone(tz).format("%Y-%m-%d").to_string(),
+        Err(_) => iso.get(..10).unwrap_or("").to_string(),
+    }
+}
+
+pub fn local_day(iso: &str) -> String {
+    local_day_tz(iso, &chrono::Local)
+}
+
+fn cut(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// Un número como lo guarda Postgres: entero si no tiene decimales (así `30` y `30.0` son iguales).
+fn num(n: f64) -> Value {
+    if n.fract() == 0.0 && n.abs() < 9.0e15 { json!(n as i64) } else { json!(n) }
+}
+
+fn opt(s: &str) -> Value {
+    if s.is_empty() { Value::Null } else { Value::String(s.to_string()) }
+}
+
+pub fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/* ── Portales ──────────────────────────────────────────────────────────── */
+
+/// Una fila de `portal_clients` (lo que usa el escritorio; el resto queda en `row`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PortalClient {
+    pub id: String,
+    pub name: String,
+    pub crm_customer_id: String,
+    pub archived: bool,
+    pub email: String,
+    pub phone: String,
+    pub address: String,
+    pub website: String,
+    pub accent: String,
+    pub industry: String,
+    pub logo_url: String,
+    pub row: Value,
+}
+
+impl PortalClient {
+    pub fn from_row(row: &Value) -> Self {
+        Self {
+            id: str_of(row, "id").into(),
+            name: str_of(row, "name").into(),
+            crm_customer_id: str_of(row, "crm_customer_id").into(),
+            archived: row.get("archived").and_then(Value::as_bool).unwrap_or(false),
+            email: str_of(row, "email").into(),
+            phone: str_of(row, "phone").into(),
+            address: str_of(row, "address").into(),
+            website: str_of(row, "website").into(),
+            accent: str_of(row, "accent").into(),
+            industry: str_of(row, "industry").into(),
+            logo_url: str_of(row, "logo_url").into(),
+            row: row.clone(),
+        }
+    }
+
+    pub fn field(&self, k: &str) -> &str {
+        match k {
+            "email" => &self.email,
+            "phone" => &self.phone,
+            "address" => &self.address,
+            "website" => &self.website,
+            _ => "",
+        }
+    }
+
+    pub fn set_field(&mut self, k: &str, v: &str) {
+        match k {
+            "email" => self.email = v.into(),
+            "phone" => self.phone = v.into(),
+            "address" => self.address = v.into(),
+            "website" => self.website = v.into(),
+            _ => {}
+        }
+    }
+}
+
+/// `portalOfCustomer`.
+pub fn portal_of_customer<'a>(portals: &'a [PortalClient], customer_id: &str) -> Option<&'a PortalClient> {
+    if customer_id.is_empty() {
+        return None;
+    }
+    portals.iter().find(|p| p.crm_customer_id == customer_id)
+}
+
+/// `initials`: dos iniciales para el logo de un portal sin imagen.
+pub fn initials(name: &str) -> String {
+    let s: String = name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
+    if s.is_empty() { "?".into() } else { s }
+}
+
+/* ── Permisos (`src/portal/brand.js`) ──────────────────────────────────── */
+
+pub type Perm = (&'static str, &'static str, &'static str);
+
+/// `PERMS`: grupos de (clave, nombre, para qué).
+pub const PERMS: [(&str, &[Perm]); 4] = [
+    (
+        "Ve",
+        &[
+            ("timeline.view", "Cronología", "La pestaña con todo lo que pasa, día a día"),
+            ("report.view", "Reporte diario", "Lo que el estudio hace cada día"),
+            ("content.view", "Calendario de contenido", "Las publicaciones y su estado"),
+            ("metrics.view", "Rendimiento", "Alcance, seguidores, ventas…"),
+            ("leads.view", "Leads", "Clientes potenciales y su embudo"),
+            ("resources.view", "Recursos", "Guías, archivos y enlaces"),
+            ("tasks.view", "Peticiones", "Lo que el estudio le pide"),
+            ("project.view", "Proyecto", "Etapas, avance y próximas entregas"),
+            ("docs.view", "Facturas y documentos", "Lo que tiene por pagar o por firmar"),
+        ],
+    ),
+    (
+        "Decide sobre el contenido",
+        &[
+            ("content.approve", "Aprobar o pedir cambios", "En lo que está para revisar"),
+            ("content.reject", "Rechazar publicaciones", "Hasta que se programan"),
+            ("content.propose", "Proponer publicaciones", "Entran como «Idea del cliente»"),
+        ],
+    ),
+    (
+        "Crea y envía",
+        &[
+            ("posts.create", "Publicar anuncios", "En el tablón, para su equipo y para ti"),
+            ("tasks.submit", "Entregar peticiones", "Marcarlas como enviadas y adjuntar"),
+            ("resources.upload", "Subir recursos", "Archivos y enlaces a Recursos"),
+            ("leads.add", "Añadir leads", "Registrar clientes potenciales"),
+            ("leads.edit", "Mover leads", "Cambiar su etapa y sus datos"),
+            ("send", "Enviar mensajes y archivos", "El botón «Enviar»"),
+            ("comment", "Comentar", "En publicaciones, peticiones y anuncios"),
+            ("meetings.request", "Pedir reuniones", "Proponer día y hora"),
+            ("rating.send", "Valorar el mes", "Una nota del 1 al 5 cada mes"),
+        ],
+    ),
+    ("Su negocio", &[("business.edit", "Editar los datos del negocio", "Sector, web, redes, horario…")]),
+];
+
+/// `SECTION_PERM`: las secciones ocultas de antes y el permiso que las sustituye.
+pub const SECTION_PERM: [(&str, &str); 8] = [
+    ("cronologia", "timeline.view"),
+    ("reporte", "report.view"),
+    ("calendario", "content.view"),
+    ("rendimiento", "metrics.view"),
+    ("leads", "leads.view"),
+    ("recursos", "resources.view"),
+    ("peticiones", "tasks.view"),
+    ("enviar", "send"),
+];
+
+/// `ROLES`: clave, nombre y qué trae.
+pub const ROLES: [(&str, &str, &str); 3] = [
+    ("owner", "Dueño", "Ve y hace todo, y edita los datos de su negocio"),
+    ("member", "Equipo", "Ve, aprueba, comenta y envía"),
+    ("viewer", "Solo lectura", "Solo mira: no aprueba, no comenta ni envía"),
+];
+
+pub fn role_label(k: &str) -> &'static str {
+    ROLES.iter().find(|r| r.0 == k).map_or("Equipo", |r| r.1)
+}
+
+pub fn all_perm_keys() -> Vec<&'static str> {
+    PERMS.iter().flat_map(|(_, list)| list.iter().map(|p| p.0)).collect()
+}
+
+pub fn perm_label(k: &str) -> &'static str {
+    PERMS.iter().flat_map(|(_, list)| list.iter()).find(|p| p.0 == k).map_or("", |p| p.1)
+}
+
+/// `permDefault`: ver, decidir y entregar, sí; crear, no.
+pub fn perm_default(k: &str) -> bool {
+    k.ends_with(".view") || ["content.approve", "content.reject", "comment", "tasks.submit", "send", "business.edit", "meetings.request", "rating.send"].contains(&k)
+}
+
+/// `roleAllows`.
+pub fn role_allows(role: &str, k: &str) -> bool {
+    match role {
+        "owner" => true,
+        "member" => k != "business.edit",
+        _ => k.ends_with(".view"),
+    }
+}
+
+fn hidden_list(row: &Value) -> Vec<String> {
+    row.get("hidden").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+}
+
+/// `changedPerms`: cuántos permisos de un portal no están como vienen.
+pub fn changed_perms(row: &Value) -> usize {
+    let mut all: Vec<(String, bool)> = Vec::new();
+    let hidden = hidden_list(row);
+    for (s, k) in SECTION_PERM {
+        if hidden.iter().any(|h| h == s) {
+            all.push((k.into(), false));
+        }
+    }
+    if let Some(perms) = row.get("perms").and_then(Value::as_object) {
+        for (k, v) in perms {
+            let on = v.as_bool().unwrap_or(false);
+            match all.iter_mut().find(|(x, _)| x == k) {
+                Some(slot) => slot.1 = on,
+                None => all.push((k.clone(), on)),
+            }
+        }
+    }
+    all.iter().filter(|(k, v)| *v != perm_default(k)).count()
+}
+
+/// `portalAllows`: si el portal lo permite, sin mirar a nadie en concreto.
+pub fn portal_allows(row: &Value, k: &str) -> bool {
+    let hidden = hidden_list(row);
+    if SECTION_PERM.iter().any(|(s, p)| *p == k && hidden.iter().any(|h| h == s)) {
+        return false;
+    }
+    row.get("perms").and_then(|p| p.get(k)).and_then(Value::as_bool).unwrap_or_else(|| perm_default(k))
+}
+
+/* ── Documentos ────────────────────────────────────────────────────────── */
+
+/// `docState`: el estado de la hoja en los de `portal_documents`.
+pub fn doc_state(status: &str) -> &'static str {
+    match status {
+        "partial" => "partial",
+        "paid" | "issued" => "paid",
+        "void" => "void",
+        "viewed" => "viewed",
+        "accepted" => "accepted",
+        "declined" => "declined",
+        "expired" => "expired",
+        _ => "open",
+    }
+}
+
+/// `doc.share?.token` y `doc.share?.hasPassword`.
+pub fn doc_share(doc: &DocRecord) -> (Option<String>, bool) {
+    let share = doc.extra.get("share").filter(|v| v.is_object());
+    let token = share
+        .and_then(|s| s.get("token"))
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .or_else(|| doc.share_token.clone().filter(|t| !t.is_empty()));
+    let locked = share.and_then(|s| s.get("hasPassword")).and_then(Value::as_bool).unwrap_or(false);
+    (token, locked)
+}
+
+/// `docRow`: la fila de `portal_documents` de un documento.
+pub fn doc_row(doc: &DocRecord, client_id: &str) -> Value {
+    let t = doc.totals();
+    let title = if doc.title.is_empty() { doc.items.iter().map(|i| i.name.as_str()).find(|n| !n.is_empty()).unwrap_or("") } else { doc.title.as_str() };
+    let due = if doc.doc_type == "invoice" {
+        doc.due_date.clone().unwrap_or_default()
+    } else if doc.signable() {
+        doc.valid_until.clone().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let (token, locked) = doc_share(doc);
+    json!({
+        "client_id": client_id,
+        "crm_doc_id": doc.id,
+        "type": doc.doc_type,
+        "number": opt(&doc.number),
+        "title": opt(&cut(title, 200)),
+        "issue_date": opt(&doc.issue_date),
+        "due_date": opt(&due),
+        "currency": if doc.currency.is_empty() { "USD" } else { doc.currency.as_str() },
+        "total": num(t.total),
+        "paid": num(if doc.doc_type == "receipt" { t.total } else { t.paid }),
+        "status": doc_state(&doc.computed_status()),
+        "url": token.map_or(Value::Null, |t| Value::String(share_url(&t))),
+        "locked": locked,
+    })
+}
+
+/// `SAME_DOC`: lo que se pone al día de un documento ya publicado.
+pub const SAME_DOC: [&str; 10] = ["number", "title", "issue_date", "due_date", "currency", "total", "paid", "status", "url", "locked"];
+
+fn loose_text(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// Lo que hay que cambiar en la fila publicada (`None` si está al día), como `syncDocs`.
+pub fn doc_patch(next: &Value, row: &Value) -> Option<Value> {
+    let same = |k: &str| {
+        if k == "total" || k == "paid" {
+            let a = next.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            let b = row.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0.0);
+            (a - b).abs() < 1e-9
+        } else {
+            loose_text(next.get(k)) == loose_text(row.get(k))
+        }
+    };
+    if SAME_DOC.iter().all(|k| same(k)) {
+        return None;
+    }
+    Some(Value::Object(SAME_DOC.iter().map(|k| ((*k).to_string(), next.get(*k).cloned().unwrap_or(Value::Null))).collect()))
+}
+
+/* ── Proyectos ─────────────────────────────────────────────────────────── */
+
+fn minutes_of<'a>(entries: impl Iterator<Item = &'a TimeEntry>) -> f64 {
+    entries.map(|e| e.minutes).sum()
+}
+
+/// `projectRow`: la fila de `portal_projects` de un proyecto (con `today` en ISO local).
+pub fn project_row(p: &Project, tasks: &[Task], time: &[TimeEntry], client_id: &str, today: &str) -> Value {
+    let mine: Vec<&Task> = tasks.iter().filter(|t| t.project_id == p.id).collect();
+    let hours: Vec<&TimeEntry> = time.iter().filter(|e| e.project_id == p.id && !e.running).collect();
+    let month = today.get(..7).unwrap_or("");
+    let mut upcoming: Vec<&Task> = mine.iter().copied().filter(|t| t.status != "done" && !t.due_date.is_empty()).collect();
+    upcoming.sort_by(|a, b| a.due_date.cmp(&b.due_date));
+    let upcoming: Vec<Value> = upcoming.iter().take(5).map(|t| json!({ "title": cut(&t.title, 200), "due": t.due_date, "status": t.status })).collect();
+    let status = if ["pending", "active", "paused", "completed"].contains(&p.status.as_str()) { p.status.as_str() } else { "active" };
+    let name = if p.name.is_empty() { "Proyecto".to_string() } else { cut(&p.name, 200) };
+    json!({
+        "client_id": client_id,
+        "crm_project_id": p.id,
+        "name": name,
+        "code": opt(&p.code),
+        "status": status,
+        "stages": p.stages.iter().map(|s| json!({ "name": s.name, "done": s.done, "done_at": opt(&s.done_at) })).collect::<Vec<_>>(),
+        "tasks_done": mine.iter().filter(|t| t.status == "done").count(),
+        "tasks_total": mine.len(),
+        "minutes_month": num(minutes_of(hours.iter().copied().filter(|e| e.date.get(..7) == Some(month)))),
+        "minutes_total": num(minutes_of(hours.iter().copied())),
+        "start_date": opt(&p.start_date),
+        "due_date": opt(&p.due_date),
+        "upcoming": upcoming,
+        "description": opt(&cut(&p.description, 2000)),
+    })
+}
+
+/// `PROJECT_KEYS`: lo que se compara para saber si un proyecto cambió.
+pub const PROJECT_KEYS: [&str; 12] = ["name", "code", "status", "stages", "tasks_done", "tasks_total", "minutes_month", "minutes_total", "start_date", "due_date", "upcoming", "description"];
+
+/// Iguala números (`30` y `30.0`) y deja el resto como está, para comparar con lo que devuelve Postgres.
+fn normalized(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => n.as_f64().map_or_else(|| v.clone(), num),
+        Value::Array(a) => Value::Array(a.iter().map(normalized).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), normalized(x))).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Si el proyecto publicado ya está como `next` (`PROJECT_KEYS.every(sameJson)`).
+pub fn same_project(next: &Value, before: &Value) -> bool {
+    PROJECT_KEYS.iter().all(|k| normalized(next.get(*k).unwrap_or(&Value::Null)) == normalized(before.get(*k).unwrap_or(&Value::Null)))
+}
+
+/// Las publicaciones de `portal_posts` de las etapas completadas que aún no llegaron (`seen`
+/// guarda `cliente|negocio:stage:<id>`). Sólo avisa al teléfono la más reciente, y si es de los
+/// últimos dos días: completar la última completa también las anteriores (un aviso, no cuatro).
+pub fn stage_posts(p: &Project, client_id: &str, seen: &HashSet<String>, now_iso: &str, now_ms: i64) -> Vec<Value> {
+    let fresh: Vec<&crate::models::ProjectStage> =
+        p.stages.iter().filter(|s| s.done && !s.id.is_empty() && !seen.contains(&format!("{client_id}|negocio:stage:{}", s.id))).collect();
+    let newest = fresh.iter().copied().fold(None::<&crate::models::ProjectStage>, |top, x| match top {
+        Some(t) if x.done_at < t.done_at => Some(t),
+        _ => Some(x),
+    });
+    let two_days = now_ms - 2 * 86_400_000;
+    let last_id = p.stages.last().map(|s| s.id.as_str());
+    fresh
+        .iter()
+        .map(|s| {
+            let at = if s.done_at.is_empty() { now_iso.to_string() } else { s.done_at.clone() };
+            let last = Some(s.id.as_str()) == last_id;
+            let is_newest = newest.is_some_and(|n| std::ptr::eq(n, *s));
+            json!({
+                "client_id": client_id,
+                "kind": if last { "delivery" } else { "milestone" },
+                "title": cut(&if last { format!("Proyecto entregado: {}", p.name) } else { format!("Etapa completada: {}", s.name) }, 200),
+                "body": if last { Value::Null } else { Value::String(p.name.clone()) },
+                "occurred_at": at,
+                "source": format!("negocio:stage:{}", s.id),
+                "notify": is_newest && parse_ms(&at).is_some_and(|t| t > two_days),
+            })
+        })
+        .collect()
+}
+
+/* ── Datos del cliente ─────────────────────────────────────────────────── */
+
+/// `FIELDS`: (campo, nombre, largo máximo en el portal).
+pub const FIELDS: [(&str, &str, usize); 4] = [("email", "Correo", 200), ("phone", "Teléfono", 40), ("address", "Dirección", 300), ("website", "Web", 300)];
+
+pub fn field_label(k: &str) -> &'static str {
+    FIELDS.iter().find(|f| f.0 == k).map_or("", |f| f.1)
+}
+
+pub fn customer_field<'a>(c: &'a Customer, k: &str) -> &'a str {
+    match k {
+        "email" => &c.email,
+        "phone" => &c.phone,
+        "address" => &c.address,
+        "website" => &c.website,
+        _ => "",
+    }
+}
+
+pub fn set_customer_field(c: &mut Customer, k: &str, v: &str) {
+    match k {
+        "email" => c.email = v.into(),
+        "phone" => c.phone = v.into(),
+        "address" => c.address = v.into(),
+        "website" => c.website = v.into(),
+        _ => {}
+    }
+}
+
+/// Un dato que está en los dos lados y no coincide: lo decide la persona.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Differ {
+    pub portal_id: String,
+    pub customer_id: String,
+    pub customer_name: String,
+    pub field: &'static str,
+    pub negocio: String,
+    pub app: String,
+}
+
+/// Lo que hay que hacer con los datos de un cliente y su portal (`syncCustomers`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CustomerSync {
+    /// Lo que se sube al portal (lo que le falta).
+    pub to_portal: Map<String, Value>,
+    /// Lo que entra en la ficha de Negocio (lo que le falta).
+    pub to_negocio: Vec<(&'static str, String)>,
+    pub differ: Vec<Differ>,
+}
+
+pub fn customer_sync(c: &Customer, portal: &PortalClient) -> CustomerSync {
+    let mut out = CustomerSync::default();
+    for (k, _, max) in FIELDS {
+        let a = customer_field(c, k).trim();
+        let b = portal.field(k).trim();
+        if !a.is_empty() && b.is_empty() {
+            out.to_portal.insert(k.into(), Value::String(cut(a, max)));
+        } else if !b.is_empty() && a.is_empty() {
+            out.to_negocio.push((k, b.to_string()));
+        } else if !a.is_empty() && a != b {
+            out.differ.push(Differ {
+                portal_id: portal.id.clone(),
+                customer_id: c.id.clone(),
+                customer_name: c.name.clone(),
+                field: k,
+                negocio: a.to_string(),
+                app: b.to_string(),
+            });
+        }
+    }
+    out
+}
+
+/* ── El trabajo de hoy ─────────────────────────────────────────────────── */
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkItem {
+    pub title: String,
+    pub minutes: Option<f64>,
+    /// `negocio:task:<id>` o `negocio:time:<id>`: lo que evita repetirlo en el reporte.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkGroup {
+    pub customer_id: String,
+    pub customer_name: String,
+    pub items: Vec<WorkItem>,
+}
+
+/// `todayWork`: lo terminado hoy (tareas hechas y horas apuntadas), por cliente.
+pub fn today_work_tz<Tz: TimeZone>(customers: &[Customer], projects: &[Project], tasks: &[Task], time: &[TimeEntry], today: &str, tz: &Tz) -> Vec<WorkGroup>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let mut groups: Vec<WorkGroup> = Vec::new();
+    let customer_of = |pid: &str| projects.iter().find(|p| p.id == pid).map(|p| p.customer_id.as_str()).unwrap_or("");
+    let mut add = |cid: &str, item: WorkItem| {
+        let Some(c) = customers.iter().find(|c| !cid.is_empty() && c.id == cid) else { return };
+        match groups.iter_mut().find(|g| g.customer_id == cid) {
+            Some(g) => g.items.push(item),
+            None => groups.push(WorkGroup { customer_id: c.id.clone(), customer_name: c.name.clone(), items: vec![item] }),
+        }
+    };
+    let done_today = |t: &Task| t.status == "done" && !t.done_at.is_empty() && local_day_tz(&t.done_at, tz) == today;
+    let minutes_of_task = |id: &str| time.iter().filter(|e| e.task_id == id && e.date == today).map(|e| e.minutes).sum::<f64>();
+    for t in tasks {
+        if !done_today(t) || t.title.is_empty() {
+            continue;
+        }
+        let m = minutes_of_task(&t.id);
+        add(customer_of(&t.project_id), WorkItem { title: t.title.clone(), minutes: (m > 0.0).then_some(m), source: format!("negocio:task:{}", t.id) });
+    }
+    for e in time {
+        if e.date != today || e.running {
+            continue;
+        }
+        let task = tasks.iter().find(|t| !e.task_id.is_empty() && t.id == e.task_id);
+        if task.is_some_and(done_today) {
+            continue;
+        }
+        let title = if e.note.trim().is_empty() { task.map(|t| t.title.trim()).unwrap_or("") } else { e.note.trim() };
+        if !title.is_empty() {
+            add(customer_of(&e.project_id), WorkItem { title: title.to_string(), minutes: (e.minutes > 0.0).then_some(e.minutes), source: format!("negocio:time:{}", e.id) });
+        }
+    }
+    groups
+}
+
+pub fn today_work(customers: &[Customer], projects: &[Project], tasks: &[Task], time: &[TimeEntry], today: &str) -> Vec<WorkGroup> {
+    today_work_tz(customers, projects, tasks, time, today, &chrono::Local)
+}
+
+/// Las filas de `portal_work` de lo que aún no está en su reporte (`have`: las `source` que ya hay).
+pub fn work_rows(client_id: &str, items: &[WorkItem], have: &[String], day: &str, now_iso: &str) -> Vec<Value> {
+    items
+        .iter()
+        .filter(|it| !have.contains(&it.source))
+        .map(|it| {
+            json!({
+                "client_id": client_id,
+                "title": cut(&it.title, 200),
+                "status": "done",
+                "day": day,
+                "minutes": it.minutes.map_or(Value::Null, |m| json!((m.round() as i64).min(1440))),
+                "category": Value::Null,
+                "source": it.source,
+                "done_at": now_iso,
+            })
+        })
+        .collect()
+}
+
+/* ── Lo que piden los clientes ─────────────────────────────────────────── */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskKind {
+    Submission,
+    Task,
+    Idea,
+    Changes,
+    Meeting,
+}
+
+/// Algo que espera al estudio en un portal (`clientAsks`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask {
+    pub r#ref: String,
+    pub client_id: String,
+    pub client: String,
+    pub customer_id: String,
+    pub at: String,
+    pub kind: AskKind,
+    pub what: String,
+    pub title: String,
+    pub detail: String,
+    pub route: String,
+    /// La tarea que ya salió de esto (`state.tasks.find(t => t.portal?.ref === ref)`).
+    pub task_id: Option<String>,
+}
+
+fn first_line(s: &str, n: usize) -> String {
+    cut(s.split('\n').next().unwrap_or(""), n)
+}
+
+/// La tarea que salió de lo que pidió un cliente.
+pub fn task_of_ref<'a>(tasks: &'a [Task], r: &str) -> Option<&'a Task> {
+    tasks.iter().find(|t| t.extra.get("portal").and_then(|p| p.get("ref")).and_then(Value::as_str) == Some(r))
+}
+
+/// `clientAsks`: une los envíos sin ver, las peticiones entregadas, los cambios e ideas y las
+/// reuniones pedidas, del más nuevo al más viejo.
+pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], content: &[Value], meetings: &[Value], negocio_tasks: &[Task]) -> Vec<Ask> {
+    let name = |id: &str| portals.iter().find(|p| p.id == id).map_or_else(|| "Cliente".to_string(), |p| p.name.clone());
+    let customer = |id: &str| portals.iter().find(|p| p.id == id).map(|p| p.crm_customer_id.clone()).unwrap_or_default();
+    let who = |row: &Value, key: &str| {
+        let a = str_of(row, key);
+        if a.is_empty() { name(str_of(row, "client_id")) } else { a.to_string() }
+    };
+    let mut out: Vec<Ask> = Vec::new();
+    let mut push = |r: String, row: &Value, at: &str, kind: AskKind, what: String, title: String, detail: String, route: String| {
+        let client_id = str_of(row, "client_id").to_string();
+        out.push(Ask { r#ref: r, client: name(&client_id), customer_id: customer(&client_id), client_id, at: at.into(), kind, what, title, detail, route, task_id: None });
+    };
+    for s in subs {
+        let kind = match str_of(s, "kind") {
+            "message" => "un mensaje",
+            "link" => "un enlace",
+            "file" => "un archivo",
+            "video" => "un vídeo",
+            _ => "algo",
+        };
+        let (body, url, file) = (str_of(s, "body"), str_of(s, "url"), str_of(s, "file_name"));
+        let lead = [body, file, url].into_iter().find(|x| !x.is_empty()).unwrap_or("Envío");
+        let file_line = if file.is_empty() { String::new() } else { format!("Archivo: {file}") };
+        let detail = [body, url, file_line.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
+        push(format!("submission:{}", str_of(s, "id")), s, str_of(s, "created_at"), AskKind::Submission, format!("{} envió {kind}", who(s, "author")), first_line(lead, 120), detail, "#/".into());
+    }
+    for t in tasks {
+        push(
+            format!("task:{}", str_of(t, "id")),
+            t,
+            str_of(t, "submitted_at"),
+            AskKind::Task,
+            "Petición entregada".into(),
+            format!("Revisar: {}", str_of(t, "title")),
+            str_of(t, "client_note").into(),
+            "#/peticiones/enviadas".into(),
+        );
+    }
+    for x in content {
+        let (verdict, status) = (str_of(x, "client_verdict"), str_of(x, "status"));
+        if verdict == "rejected" && (status == "scheduled" || status == "published") {
+            continue;
+        }
+        let idea = str_of(x, "origin") == "client" && status == "idea" && verdict.is_empty();
+        let kind = if idea { "idea" } else { verdict };
+        let by = who(x, "client_verdict_name");
+        let (what, verb, k) = match kind {
+            "idea" => ("Propone una publicación".to_string(), "Idea del cliente", AskKind::Idea),
+            "rejected" => (format!("{by} la rechazó"), "Rehacer", AskKind::Changes),
+            _ => (format!("{by} pide cambios"), "Cambios", AskKind::Changes),
+        };
+        let at = [str_of(x, "client_verdict_at"), str_of(x, "created_at")].into_iter().find(|s| !s.is_empty()).unwrap_or("");
+        push(
+            format!("content:{}:{kind}", str_of(x, "id")),
+            x,
+            at,
+            k,
+            what,
+            format!("{verb}: {}", str_of(x, "title")),
+            str_of(x, "client_note").into(),
+            format!("#/marketing/pieza/{}", str_of(x, "id")),
+        );
+    }
+    for m in meetings {
+        push(
+            format!("meeting:{}", str_of(m, "id")),
+            m,
+            str_of(m, "created_at"),
+            AskKind::Meeting,
+            format!("{} pide una reunión", who(m, "author")),
+            format!("Reunión: {}", str_of(m, "topic")),
+            str_of(m, "notes").into(),
+            "#/reuniones".into(),
+        );
+    }
+    for a in out.iter_mut() {
+        a.task_id = task_of_ref(negocio_tasks, &a.r#ref).map(|t| t.id.clone());
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(parse_ms(&a.at).unwrap_or(i64::MIN)));
+    out
+}
+
+/// `askToTask`: lo que pidió el cliente, como una tarea «Solicitud» de su proyecto activo.
+/// Devuelve la tarea y el nombre del proyecto donde entra.
+pub fn ask_to_task(item: &Ask, work: &Work, now_iso: &str) -> (Task, Option<String>) {
+    let project = work.projects.iter().find(|p| !item.customer_id.is_empty() && p.customer_id == item.customer_id && p.status != "completed");
+    let mut task = work.new_task(project.map_or("", |p| p.id.as_str()), "request", "");
+    task.title = cut(&item.title, 200);
+    let from = format!("Desde el portal de {}: {}", item.client, portal_url(&item.client_id, &item.route));
+    task.description = [item.detail.as_str(), from.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    task.priority = "medium".into();
+    task.extra.insert(
+        "portal".into(),
+        json!({ "clientId": item.client_id, "ref": item.r#ref, "kind": item.r#ref.split(':').next().unwrap_or(""), "at": now_iso }),
+    );
+    (task, project.map(|p| p.name.clone()))
+}
+
+/* ── Valoraciones y resumen ────────────────────────────────────────────── */
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rating {
+    pub client_id: String,
+    pub month: String,
+    pub avg: f64,
+    pub count: usize,
+}
+
+/// `ratingsByPortal`: la media del último mes valorado de cada portal.
+pub fn ratings_by_portal(rows: &[Value]) -> Vec<Rating> {
+    let mut by: Vec<(String, Vec<(String, Vec<f64>)>)> = Vec::new();
+    for r in rows {
+        let (cid, month) = (str_of(r, "client_id").to_string(), str_of(r, "month").to_string());
+        let score = r.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let months = match by.iter_mut().find(|(c, _)| *c == cid) {
+            Some((_, m)) => m,
+            None => {
+                by.push((cid, Vec::new()));
+                &mut by.last_mut().expect("recién añadido").1
+            }
+        };
+        match months.iter_mut().find(|(m, _)| *m == month) {
+            Some((_, s)) => s.push(score),
+            None => months.push((month, vec![score])),
+        }
+    }
+    by.into_iter()
+        .filter_map(|(client_id, mut months)| {
+            months.sort_by(|a, b| b.0.cmp(&a.0));
+            let (month, scores) = months.into_iter().next()?;
+            Some(Rating { client_id, month, avg: scores.iter().sum::<f64>() / scores.len() as f64, count: scores.len() })
+        })
+        .collect()
+}
+
+/// Una semana de la gráfica «Actividad».
+#[derive(Debug, Clone, PartialEq)]
+pub struct Week {
+    pub label: String,
+    pub subs: usize,
+    pub tasks: usize,
+}
+
+/// Las 8 semanas de «Actividad»: lo que te mandaron (`subs`) y las peticiones (`tasks`), por
+/// `created_at`, terminando ahora.
+pub fn activity_weeks(subs: &[Value], tasks: &[Value], now_ms: i64) -> Vec<Week> {
+    const WEEK: i64 = 7 * 86_400_000;
+    (0..8)
+        .map(|i| {
+            let from = now_ms - (8 - i) * WEEK;
+            let to = from + WEEK;
+            let in_week = |row: &&Value| parse_ms(str_of(row, "created_at")).is_some_and(|t| t >= from && t < to);
+            let label_day = chrono::DateTime::from_timestamp_millis(to - 86_400_000).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default();
+            Week { label: short_date_es(&label_day), subs: subs.iter().filter(in_week).count(), tasks: tasks.iter().filter(in_week).count() }
+        })
+        .collect()
+}
+
+/// «4,3 ★»: la media con coma.
+pub fn rating_text(avg: Option<f64>) -> String {
+    avg.map_or_else(|| "—".into(), |a| format!("{} ★", format!("{a:.1}").replace('.', ",")))
+}
+
+/// Personas distintas con acceso en un portal (`portal_members`).
+pub fn people_in(members: &[Value], client_id: &str) -> usize {
+    members.iter().filter(|m| str_of(m, "client_id") == client_id).map(|m| str_of(m, "user_id")).collect::<HashSet<_>>().len()
+}
+
+/// Lo que dice «Al día con los portales» al terminar (`Sync`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SyncReport {
+    pub projects: usize,
+    pub milestones: usize,
+    pub docs: usize,
+    pub to_portal: usize,
+    pub to_negocio: usize,
+    pub differ: Vec<Differ>,
+}
+
+impl SyncReport {
+    pub fn text(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.projects > 0 {
+            parts.push(plural(self.projects, "proyecto al día", "proyectos al día"));
+        }
+        if self.milestones > 0 {
+            parts.push(plural(self.milestones, "hito nuevo", "hitos nuevos"));
+        }
+        if self.docs > 0 {
+            parts.push(plural(self.docs, "documento al día", "documentos al día"));
+        }
+        if self.to_portal > 0 {
+            parts.push(format!("datos a {}", plural(self.to_portal, "portal", "portales")));
+        }
+        if self.to_negocio > 0 {
+            parts.push(format!("datos de {} a Negocio", plural(self.to_negocio, "portal", "portales")));
+        }
+        if parts.is_empty() { "Todo estaba al día.".into() } else { format!("Hecho: {}.", parts.join(" · ")) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ProjectStage;
+    use chrono::FixedOffset;
+
+    fn task(id: &str, project: &str, status: &str, done_at: &str, title: &str) -> Task {
+        Task { id: id.into(), project_id: project.into(), status: status.into(), done_at: done_at.into(), title: title.into(), ..Default::default() }
+    }
+
+    fn entry(id: &str, project: &str, task: &str, date: &str, minutes: f64, note: &str) -> TimeEntry {
+        let mut e: TimeEntry = serde_json::from_value(json!({ "id": id, "projectId": project, "date": date })).expect("entrada");
+        e.task_id = task.into();
+        e.minutes = minutes;
+        e.note = note.into();
+        e
+    }
+
+    fn customer(id: &str, name: &str) -> Customer {
+        Customer { id: id.into(), name: name.into(), ..Default::default() }
+    }
+
+    fn project(id: &str, customer: &str) -> Project {
+        Project { id: id.into(), name: "Web".into(), customer_id: customer.into(), status: "active".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn texts_like_the_web() {
+        assert_eq!(minutes_text(0.0), "");
+        assert_eq!(minutes_text(45.0), "45 min");
+        assert_eq!(minutes_text(120.0), "2 h");
+        assert_eq!(minutes_text(95.0), "1 h 35 min");
+        let now = parse_ms("2026-12-11T12:00:00Z").unwrap();
+        assert_eq!(ago("", now), "nunca");
+        assert_eq!(ago("2026-12-11T11:59:50Z", now), "hace 1 min");
+        assert_eq!(ago("2026-12-11T09:00:00Z", now), "hace 3 h");
+        assert_eq!(ago("2026-12-10T10:00:00Z", now), "ayer");
+        assert_eq!(ago("2026-12-06T10:00:00Z", now), "hace 5 días");
+        assert_eq!(ago("2026-10-02T10:00:00Z", now), "2 oct");
+        assert_eq!(ago("2026-12-11 11:00:00+00", now), "hace 1 h");
+        assert_eq!(plural(1, "persona", "personas"), "1 persona");
+        assert_eq!(rating_text(Some(4.25)), "4,2 ★");
+        assert_eq!(rating_text(None), "—");
+        assert_eq!(initials("Café del Mar"), "CD");
+        assert_eq!(friendly("new row violates row-level security policy"), "Esta cuenta no tiene permiso: ¿es del estudio?");
+    }
+
+    #[test]
+    fn perms_count_what_changed() {
+        assert!(perm_default("docs.view") && perm_default("send") && !perm_default("posts.create"));
+        assert_eq!(changed_perms(&json!({})), 0);
+        assert_eq!(changed_perms(&json!({ "perms": { "send": true, "posts.create": true } })), 1);
+        // Una sección oculta de antes cuenta como su permiso apagado.
+        assert_eq!(changed_perms(&json!({ "hidden": ["leads"], "perms": { "leads.view": false } })), 1);
+        assert!(!portal_allows(&json!({ "hidden": ["enviar"] }), "send"));
+        assert!(role_allows("member", "send") && !role_allows("member", "business.edit") && !role_allows("viewer", "send"));
+        assert_eq!(all_perm_keys().len(), 22);
+    }
+
+    #[test]
+    fn project_rows_compare_like_postgres() {
+        let mut p = project("p1", "c1");
+        p.stages = vec![
+            ProjectStage { id: "s1".into(), name: "Diseño".into(), done: true, done_at: "2026-12-10T10:00:00Z".into(), ..Default::default() },
+            ProjectStage { id: "s2".into(), name: "Entrega".into(), ..Default::default() },
+        ];
+        let mut t2 = task("t2", "p1", "todo", "", "Logo");
+        t2.due_date = "2026-12-20".into();
+        let tasks = vec![task("t1", "p1", "done", "2026-12-10T10:00:00Z", "Boceto"), t2, task("t3", "otro", "done", "", "x")];
+        let time = vec![entry("e1", "p1", "", "2026-12-02", 30.0, ""), entry("e2", "p1", "", "2026-11-28", 60.0, "")];
+        let row = project_row(&p, &tasks, &time, "cl1", "2026-12-11");
+        assert_eq!(row["tasks_done"], 1);
+        assert_eq!(row["tasks_total"], 2);
+        assert_eq!(row["minutes_month"], 30);
+        assert_eq!(row["minutes_total"], 90);
+        assert_eq!(row["upcoming"][0]["title"], "Logo");
+        assert_eq!(row["code"], Value::Null);
+        // Lo que vuelve de Postgres: claves en otro orden y números con decimales.
+        let mut back = row.clone();
+        back["minutes_total"] = json!(90.0);
+        back["stages"] = json!([{ "done": true, "done_at": "2026-12-10T10:00:00Z", "name": "Diseño" }, { "done_at": null, "name": "Entrega", "done": false }]);
+        assert!(same_project(&row, &back));
+        back["name"] = json!("Otra");
+        assert!(!same_project(&row, &back));
+    }
+
+    #[test]
+    fn stage_milestones_notify_only_the_newest_and_fresh() {
+        let mut p = project("p1", "c1");
+        p.name = "Tienda".into();
+        p.stages = vec![
+            ProjectStage { id: "s1".into(), name: "Diseño".into(), done: true, done_at: "2026-12-01T10:00:00Z".into(), ..Default::default() },
+            ProjectStage { id: "s2".into(), name: "Código".into(), done: true, done_at: "2026-12-10T10:00:00Z".into(), ..Default::default() },
+            ProjectStage { id: "s3".into(), name: "Entrega".into(), done: false, ..Default::default() },
+        ];
+        let now = "2026-12-11T10:00:00Z";
+        let ms = parse_ms(now).unwrap();
+        let posts = stage_posts(&p, "cl1", &HashSet::new(), now, ms);
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0]["notify"], false);
+        assert_eq!(posts[1]["notify"], true);
+        assert_eq!(posts[1]["title"], "Etapa completada: Código");
+        assert_eq!(posts[1]["source"], "negocio:stage:s2");
+        let seen: HashSet<String> = ["cl1|negocio:stage:s1".to_string(), "cl1|negocio:stage:s2".to_string()].into();
+        assert!(stage_posts(&p, "cl1", &seen, now, ms).is_empty());
+        // La última etapa es la entrega del proyecto.
+        p.stages[2].done = true;
+        p.stages[2].done_at = "2026-12-11T09:00:00Z".into();
+        let last = stage_posts(&p, "cl1", &seen, now, ms);
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0]["kind"], "delivery");
+        assert_eq!(last[0]["title"], "Proyecto entregado: Tienda");
+        assert_eq!(last[0]["body"], Value::Null);
+    }
+
+    #[test]
+    fn docs_publish_their_link_and_settle_like_sync_docs() {
+        let mut doc: DocRecord = serde_json::from_value(json!({
+            "id": "d1", "type": "invoice", "status": "sent", "number": "F-0001", "currency": "USD", "issueDate": "2026-12-01", "dueDate": "2099-01-01",
+            "items": [{ "name": "Web", "qty": 1, "price": 100 }], "payments": [{ "amount": 40 }],
+            "share": { "token": "abc", "hasPassword": true }
+        }))
+        .expect("documento");
+        let row = doc_row(&doc, "cl1");
+        assert_eq!(row["title"], "Web");
+        assert_eq!(row["total"], 100);
+        assert_eq!(row["paid"], 40);
+        assert_eq!(row["status"], "partial");
+        assert_eq!(row["url"], "https://schwarckdev.com/documento/#abc");
+        assert_eq!(row["locked"], true);
+        let mut published = row.clone();
+        published["total"] = json!("100.00");
+        assert_eq!(doc_patch(&row, &published), None);
+        doc.payments[0].amount = 100.0;
+        let patch = doc_patch(&doc_row(&doc, "cl1"), &published).expect("cambió");
+        assert_eq!(patch["status"], "paid");
+        assert_eq!(patch.as_object().unwrap().len(), SAME_DOC.len());
+        assert_eq!(doc_state("overdue"), "open");
+        assert_eq!(doc_state("issued"), "paid");
+    }
+
+    #[test]
+    fn customer_data_fills_each_side_and_flags_differences() {
+        let mut c = customer("c1", "Ana");
+        c.email = "ana@a.com".into();
+        c.website = "a.com".into();
+        let portal = PortalClient::from_row(&json!({ "id": "cl1", "name": "Ana", "phone": "+58 1", "website": "b.com" }));
+        let s = customer_sync(&c, &portal);
+        assert_eq!(s.to_portal.get("email"), Some(&json!("ana@a.com")));
+        assert_eq!(s.to_negocio, vec![("phone", "+58 1".to_string())]);
+        assert_eq!(s.differ.len(), 1);
+        assert_eq!((s.differ[0].field, s.differ[0].negocio.as_str(), s.differ[0].app.as_str()), ("website", "a.com", "b.com"));
+    }
+
+    #[test]
+    fn today_work_groups_by_customer_without_repeating_hours() {
+        let tz = FixedOffset::west_opt(4 * 3600).unwrap();
+        let customers = vec![customer("c1", "Ana"), customer("c2", "Beto")];
+        let projects = vec![project("p1", "c1"), project("p2", "c2")];
+        // Terminada a las 2:00 UTC del 12 = el 11 en Caracas.
+        let tasks = vec![task("t1", "p1", "done", "2026-12-12T02:00:00Z", "Logo"), task("t2", "p2", "todo", "", "Menú")];
+        let time = vec![
+            entry("e1", "p1", "t1", "2026-12-11", 50.0, ""),
+            entry("e2", "p2", "t2", "2026-12-11", 30.0, ""),
+            entry("e3", "p2", "", "2026-12-11", 15.0, "Llamada"),
+            entry("e4", "p2", "", "2026-12-10", 15.0, "Ayer"),
+        ];
+        let g = today_work_tz(&customers, &projects, &tasks, &time, "2026-12-11", &tz);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].customer_name, "Ana");
+        assert_eq!(g[0].items, vec![WorkItem { title: "Logo".into(), minutes: Some(50.0), source: "negocio:task:t1".into() }]);
+        assert_eq!(g[1].items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), vec!["Menú", "Llamada"]);
+        let rows = work_rows("cl2", &g[1].items, &["negocio:time:e2".to_string()], "2026-12-11", "2026-12-11T20:00:00Z");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["minutes"], 15);
+        assert_eq!(rows[0]["status"], "done");
+    }
+
+    #[test]
+    fn asks_merge_sort_and_become_request_tasks() {
+        let portals = vec![PortalClient::from_row(&json!({ "id": "cl1", "name": "Ana", "crm_customer_id": "c1" }))];
+        let subs = vec![json!({ "id": "s1", "client_id": "cl1", "kind": "file", "file_name": "logo.png", "author": "", "created_at": "2026-12-10T10:00:00Z" })];
+        let tasks = vec![json!({ "id": "t1", "client_id": "cl1", "title": "Fotos", "client_note": "Van 3", "submitted_at": "2026-12-11T10:00:00Z" })];
+        let content = vec![
+            json!({ "id": "x1", "client_id": "cl1", "title": "Reel", "client_verdict": "changes", "client_verdict_name": "Ana P", "client_verdict_at": "2026-12-09T10:00:00Z", "status": "review" }),
+            json!({ "id": "x2", "client_id": "cl1", "title": "Viejo", "client_verdict": "rejected", "status": "published", "created_at": "2026-12-01T10:00:00Z" }),
+            json!({ "id": "x3", "client_id": "cl1", "title": "Promo", "origin": "client", "status": "idea", "created_at": "2026-12-08T10:00:00Z" }),
+        ];
+        let meetings = vec![json!({ "id": "m1", "client_id": "cl1", "topic": "Plan", "author": "Ana", "created_at": "2026-12-07T10:00:00Z" })];
+        let mut existing = task("old", "", "request", "", "Ya");
+        existing.extra.insert("portal".into(), json!({ "ref": "meeting:m1" }));
+        let asks = client_asks(&portals, &subs, &tasks, &content, &meetings, &[existing]);
+        assert_eq!(asks.iter().map(|a| a.r#ref.as_str()).collect::<Vec<_>>(), vec!["task:t1", "submission:s1", "content:x1:changes", "content:x3:idea", "meeting:m1"]);
+        assert_eq!(asks[1].what, "Ana envió un archivo");
+        assert_eq!(asks[1].title, "logo.png");
+        assert_eq!(asks[1].detail, "Archivo: logo.png");
+        assert_eq!(asks[2].what, "Ana P pide cambios");
+        assert_eq!(asks[2].title, "Cambios: Reel");
+        assert_eq!(asks[3].title, "Idea del cliente: Promo");
+        assert_eq!(asks[4].task_id.as_deref(), Some("old"));
+
+        let projects = vec![project("p1", "c1")];
+        let settings = crate::editor::Settings::default();
+        let work = Work::new(&projects, &[], &[], &[], &[], &settings);
+        let (t, project_name) = ask_to_task(&asks[0], &work, "2026-12-11T12:00:00Z");
+        assert_eq!(t.status, "request");
+        assert_eq!(t.priority, "medium");
+        assert_eq!(t.project_id, "p1");
+        assert_eq!(project_name.as_deref(), Some("Web"));
+        assert_eq!(t.description, "Van 3\n\nDesde el portal de Ana: https://schwarckdev.com/cliente-nuevo/?p=cl1#/peticiones/enviadas");
+        assert_eq!(t.extra["portal"]["kind"], "task");
+    }
+
+    #[test]
+    fn ratings_take_the_last_month_and_weeks_count_eight() {
+        let rows = vec![
+            json!({ "client_id": "a", "month": "2026-11", "score": 5 }),
+            json!({ "client_id": "a", "month": "2026-12", "score": 4 }),
+            json!({ "client_id": "a", "month": "2026-12", "score": 3 }),
+            json!({ "client_id": "b", "month": "2026-10", "score": 5 }),
+        ];
+        let r = ratings_by_portal(&rows);
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].month.as_str(), r[0].avg, r[0].count), ("2026-12", 3.5, 2));
+        let now = parse_ms("2026-12-11T12:00:00Z").unwrap();
+        let subs = vec![json!({ "created_at": "2026-12-10T12:00:00Z" }), json!({ "created_at": "2026-10-01T12:00:00Z" })];
+        let w = activity_weeks(&subs, &[json!({ "created_at": "2026-12-01T12:00:00Z" })], now);
+        assert_eq!(w.len(), 8);
+        assert_eq!(w[7].subs, 1);
+        assert_eq!(w[6].tasks, 1);
+        assert_eq!(w.iter().map(|x| x.subs).sum::<usize>(), 1);
+        let members = vec![json!({ "client_id": "a", "user_id": "u1" }), json!({ "client_id": "a", "user_id": "u1" }), json!({ "client_id": "a", "user_id": "u2" })];
+        assert_eq!(people_in(&members, "a"), 2);
+    }
+
+    #[test]
+    fn sync_report_reads_like_the_panel() {
+        assert_eq!(SyncReport::default().text(), "Todo estaba al día.");
+        let r = SyncReport { projects: 2, milestones: 1, docs: 1, to_portal: 1, ..Default::default() };
+        assert_eq!(r.text(), "Hecho: 2 proyectos al día · 1 hito nuevo · 1 documento al día · datos a 1 portal.");
+    }
+}

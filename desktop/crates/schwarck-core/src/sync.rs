@@ -284,4 +284,149 @@ impl SupabaseClient {
         }
         Ok(val.as_str().unwrap_or_default().to_string())
     }
+
+    /* ── PostgREST (`supabase.from(tabla)`) ─────────────────────────────── */
+
+    fn rest_url(&self, table: &str, query: &str) -> String {
+        if query.is_empty() { format!("{}/rest/v1/{table}", self.base_url) } else { format!("{}/rest/v1/{table}?{query}", self.base_url) }
+    }
+
+    async fn rest_result(res: reqwest::Response) -> Result<Value> {
+        let status = res.status().as_u16();
+        let text = res.text().await?;
+        let val: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::String(text)) };
+        if status >= 400 {
+            let message = val
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| val.get("msg").and_then(Value::as_str))
+                .or_else(|| val.get("error_description").and_then(Value::as_str))
+                .map_or_else(|| val.to_string(), str::to_string);
+            return Err(CoreError::Api { status, message });
+        }
+        Ok(val)
+    }
+
+    /// `select` con los filtros de PostgREST en `query` (`select=id,name&archived=eq.false&order=name`).
+    pub async fn rest_select(&self, table: &str, query: &str) -> Result<Vec<Value>> {
+        let res = self.http.get(self.rest_url(table, query)).header("apikey", &self.anon_key).bearer_auth(self.bearer()).send().await?;
+        Ok(match Self::rest_result(res).await? {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        })
+    }
+
+    /// `select('id', { count: 'exact', head: true })`: cuántas filas cumplen `query`.
+    pub async fn rest_count(&self, table: &str, query: &str) -> Result<usize> {
+        let q = if query.is_empty() { "select=id".to_string() } else { format!("select=id&{query}") };
+        let res = self
+            .http
+            .head(self.rest_url(table, &q))
+            .header("apikey", &self.anon_key)
+            .header("Prefer", "count=exact")
+            .bearer_auth(self.bearer())
+            .send()
+            .await?;
+        let status = res.status().as_u16();
+        if status >= 400 {
+            return Err(CoreError::Api { status, message: format!("No se pudo contar {table}") });
+        }
+        // «0-9/42» o «*/0».
+        let total = res
+            .headers()
+            .get("content-range")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        Ok(total)
+    }
+
+    /// `insert` (o `upsert` con `on_conflict`): devuelve las filas como quedaron.
+    pub async fn rest_insert(&self, table: &str, rows: &Value, on_conflict: Option<&str>) -> Result<Vec<Value>> {
+        let (query, prefer) = match on_conflict {
+            Some(cols) => (format!("on_conflict={cols}"), "return=representation,resolution=merge-duplicates"),
+            None => (String::new(), "return=representation"),
+        };
+        let res = self
+            .http
+            .post(self.rest_url(table, &query))
+            .header("apikey", &self.anon_key)
+            .header("Prefer", prefer)
+            .bearer_auth(self.bearer())
+            .json(rows)
+            .send()
+            .await?;
+        Ok(match Self::rest_result(res).await? {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        })
+    }
+
+    /// `update(patch)` de las filas que cumplen `query` (que nunca va vacía: sin filtro no toca nada).
+    pub async fn rest_update(&self, table: &str, query: &str, patch: &Value) -> Result<()> {
+        if query.is_empty() {
+            return Err(CoreError::Other("Falta el filtro de la actualización.".into()));
+        }
+        let res = self
+            .http
+            .patch(self.rest_url(table, query))
+            .header("apikey", &self.anon_key)
+            .header("Prefer", "return=minimal")
+            .bearer_auth(self.bearer())
+            .json(patch)
+            .send()
+            .await?;
+        Self::rest_result(res).await.map(|_| ())
+    }
+
+    /// `delete()` de las filas que cumplen `query` (nunca vacía).
+    pub async fn rest_delete(&self, table: &str, query: &str) -> Result<()> {
+        if query.is_empty() {
+            return Err(CoreError::Other("Falta el filtro del borrado.".into()));
+        }
+        let res = self.http.delete(self.rest_url(table, query)).header("apikey", &self.anon_key).bearer_auth(self.bearer()).send().await?;
+        Self::rest_result(res).await.map(|_| ())
+    }
+
+    /// `auth.getUser()`: la cuenta de la sesión (con `app_metadata.role`).
+    pub async fn auth_user(&self) -> Result<Value> {
+        let res = self.http.get(format!("{}/auth/v1/user", self.base_url)).header("apikey", &self.anon_key).bearer_auth(self.bearer()).send().await?;
+        Self::rest_result(res).await
+    }
+}
+
+/// Un valor dentro de un filtro de PostgREST (`eq.<v>`, `in.(<a>,<b>)`): entre comillas y con
+/// lo que rompería la dirección escapado.
+pub fn rest_value(v: &str) -> String {
+    let quoted = format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""));
+    url_escape(&quoted)
+}
+
+/// `in.(a,b,c)` ya escapado.
+pub fn rest_in(values: &[&str]) -> String {
+    format!("in.({})", values.iter().map(|v| rest_value(v)).collect::<Vec<_>>().join(","))
+}
+
+fn url_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::*;
+
+    #[test]
+    fn filter_values_are_quoted_and_escaped() {
+        assert_eq!(rest_value("abc-1"), "%22abc-1%22");
+        assert_eq!(rest_value("a,b&c"), "%22a%2Cb%26c%22");
+        assert_eq!(rest_in(&["x", "y"]), "in.(%22x%22,%22y%22)");
+    }
 }

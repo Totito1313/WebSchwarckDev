@@ -1,0 +1,276 @@
+//! Las llamadas del Portal de clientes a Supabase, con la sesión del estudio que ya usa la
+//! sincronización (la misma cuenta que `portal:auth` en la web). Las cuentas están en `portal.rs`;
+//! aquí sólo se lee, se escribe y se guarda lo que cambió en la base local.
+
+use crate::db::LocalDb;
+use crate::models::{DashboardSnapshot, now_iso};
+use crate::portal::{
+    self, Ask, Differ, PortalClient, Rating, SyncReport, Week, WorkItem, client_asks, customer_sync, doc_patch, doc_row, friendly, project_row, same_project,
+    set_customer_field, stage_posts, str_of, work_rows,
+};
+use crate::sync::{SupabaseClient, rest_in, rest_value};
+use crate::{CoreError, Result};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+/// La conexión del estudio con los portales.
+pub struct PortalConn {
+    pub client: SupabaseClient,
+    pub email: String,
+    /// `app_metadata.role === 'admin'`: sólo así deja tocar los portales.
+    pub admin: bool,
+}
+
+fn human(e: CoreError) -> CoreError {
+    match e {
+        CoreError::Api { status, message } => CoreError::Api { status, message: friendly(&message) },
+        CoreError::Http(err) => CoreError::Other(friendly(&err.to_string())),
+        other => other,
+    }
+}
+
+/// Entra con la sesión guardada; si caducó, la renueva y la guarda.
+pub async fn connect(db: &LocalDb, anon_key: &str) -> Result<PortalConn> {
+    let Some(sess) = db.load_auth_session()? else {
+        return Err(CoreError::Other("Inicia sesión con tu cuenta del estudio.".into()));
+    };
+    let mut client = SupabaseClient::for_schwarck(anon_key);
+    client.set_access_token(Some(sess.access_token.clone()));
+    let user = match client.auth_user().await {
+        Ok(u) => u,
+        Err(_) if !sess.refresh_token.is_empty() => {
+            let renewed = client.refresh_session(&sess.refresh_token).await.map_err(human)?;
+            db.save_auth_session(&renewed)?;
+            client.auth_user().await.map_err(human)?
+        }
+        Err(e) => return Err(human(e)),
+    };
+    let admin = user.get("app_metadata").and_then(|m| m.get("role")).and_then(Value::as_str) == Some("admin");
+    Ok(PortalConn { email: str_of(&user, "email").to_string(), admin, client })
+}
+
+/// `linkedPortals`: los portales activos (con los datos que se cruzan con la ficha del cliente).
+pub async fn linked_portals(c: &PortalConn) -> Result<Vec<PortalClient>> {
+    let rows = c
+        .client
+        .rest_select("portal_clients", "select=id,name,crm_customer_id,archived,email,phone,address,website,accent&archived=eq.false")
+        .await
+        .map_err(human)?;
+    Ok(rows.iter().map(PortalClient::from_row).collect())
+}
+
+/// `loadPortals`: todos los portales (archivados al final) y quién entra en cada uno.
+pub async fn load_portals(c: &PortalConn) -> Result<(Vec<PortalClient>, Vec<Value>)> {
+    let clients = c.client.rest_select("portal_clients", "select=*&order=archived.asc,name.asc").await.map_err(human)?;
+    let members = c.client.rest_select("portal_members", "select=*&order=created_at.asc").await.map_err(human)?;
+    Ok((clients.iter().map(PortalClient::from_row).collect(), members))
+}
+
+/// Lo que cuenta el Resumen.
+#[derive(Debug, Clone, Default)]
+pub struct Summary {
+    pub clients: Vec<PortalClient>,
+    pub members: Vec<Value>,
+    pub people: usize,
+    pub unseen: usize,
+    pub sent: usize,
+    /// `None` si la tabla de reuniones no existe todavía.
+    pub meetings: Option<usize>,
+    pub ratings: Vec<Rating>,
+    pub weeks: Vec<Week>,
+}
+
+impl Summary {
+    pub fn active(&self) -> usize {
+        self.clients.iter().filter(|x| !x.archived).count()
+    }
+    pub fn archived(&self) -> usize {
+        self.clients.len() - self.active()
+    }
+    pub fn avg(&self) -> Option<f64> {
+        (!self.ratings.is_empty()).then(|| self.ratings.iter().map(|r| r.avg).sum::<f64>() / self.ratings.len() as f64)
+    }
+    /// «Personas por portal»: (nombre, personas) de los activos.
+    pub fn by_portal(&self) -> Vec<(String, usize)> {
+        self.clients.iter().filter(|x| !x.archived).map(|x| (x.name.clone(), portal::people_in(&self.members, &x.id))).collect()
+    }
+}
+
+pub async fn load_summary(c: &PortalConn, now_ms: i64) -> Result<Summary> {
+    let cl = &c.client;
+    let since = chrono::DateTime::from_timestamp_millis(now_ms - 56 * 86_400_000).map(|d| d.to_rfc3339()).unwrap_or_default();
+    let since = rest_value(&since);
+    let clients = cl.rest_select("portal_clients", "select=id,name,archived,accent").await.map_err(human)?;
+    let members = cl.rest_select("portal_members", "select=user_id,client_id").await.map_err(human)?;
+    let unseen = cl.rest_count("portal_submissions", "seen_at=is.null").await.unwrap_or(0);
+    let sent = cl.rest_count("portal_tasks", "status=eq.submitted").await.unwrap_or(0);
+    let meetings = cl.rest_count("portal_meetings", "status=eq.requested").await.ok();
+    let ratings = cl.rest_select("portal_ratings", "select=client_id,month,score").await.unwrap_or_default();
+    let subs = cl.rest_select("portal_submissions", &format!("select=created_at&created_at=gte.{since}")).await.unwrap_or_default();
+    let tasks = cl.rest_select("portal_tasks", &format!("select=created_at,status&created_at=gte.{since}")).await.unwrap_or_default();
+    Ok(Summary {
+        people: members.iter().map(|m| str_of(m, "user_id")).collect::<HashSet<_>>().len(),
+        clients: clients.iter().map(PortalClient::from_row).collect(),
+        members,
+        unseen,
+        sent,
+        meetings,
+        ratings: portal::ratings_by_portal(&ratings),
+        weeks: portal::activity_weeks(&subs, &tasks, now_ms),
+    })
+}
+
+/// `clientAsks`, con las tareas de Negocio para saber qué ya tiene tarea.
+pub async fn load_asks(c: &PortalConn, snap: &DashboardSnapshot) -> Result<Vec<Ask>> {
+    let cl = &c.client;
+    let portals = linked_portals(c).await?;
+    let subs = cl
+        .rest_select("portal_submissions", "select=id,client_id,kind,body,url,file_name,author,created_at&seen_at=is.null&order=created_at.desc&limit=40")
+        .await
+        .map_err(human)?;
+    let tasks = cl.rest_select("portal_tasks", "select=id,client_id,title,client_note,submitted_at&status=eq.submitted&limit=40").await.map_err(human)?;
+    let content = cl
+        .rest_select(
+            "portal_content",
+            "select=id,client_id,title,client_verdict,client_note,client_verdict_name,client_verdict_at,origin,status,created_at&or=(client_verdict.in.(changes,rejected),and(origin.eq.client,status.eq.idea))&limit=40",
+        )
+        .await
+        .map_err(human)?;
+    let meetings = cl.rest_select("portal_meetings", "select=id,client_id,topic,notes,author,options,created_at&status=eq.requested&limit=40").await.unwrap_or_default();
+    Ok(client_asks(&portals, &subs, &tasks, &content, &meetings, &snap.tasks))
+}
+
+/// `syncProjects`: los proyectos de cada cliente enlazado, y sus etapas completadas como hitos.
+async fn sync_projects(c: &PortalConn, portals: &[PortalClient], snap: &DashboardSnapshot, today: &str) -> Result<(usize, usize)> {
+    let linked: Vec<&PortalClient> = portals.iter().filter(|p| !p.crm_customer_id.is_empty()).collect();
+    if linked.is_empty() {
+        return Ok((0, 0));
+    }
+    let ids: Vec<&str> = linked.iter().map(|p| p.id.as_str()).collect();
+    let rows = c.client.rest_select("portal_projects", &format!("select=*&client_id={}", rest_in(&ids))).await.map_err(human)?;
+    let posts = c.client.rest_select("portal_posts", &format!("select=client_id,source&client_id={}&source=like.negocio:stage:*", rest_in(&ids))).await.map_err(human)?;
+    let mut seen: HashSet<String> = posts.iter().map(|x| format!("{}|{}", str_of(x, "client_id"), str_of(x, "source"))).collect();
+    let (mut projects, mut milestones) = (0, 0);
+    let now = now_iso();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    for portal in linked {
+        for p in snap.projects.iter().filter(|x| x.customer_id == portal.crm_customer_id) {
+            let next = project_row(p, &snap.tasks, &snap.time_entries, &portal.id, today);
+            let before = rows.iter().find(|r| str_of(r, "client_id") == portal.id && str_of(r, "crm_project_id") == p.id);
+            if !before.is_some_and(|b| same_project(&next, b)) {
+                c.client.rest_insert("portal_projects", &next, Some("client_id,crm_project_id")).await.map_err(human)?;
+                projects += 1;
+            }
+            for post in stage_posts(p, &portal.id, &seen, &now, now_ms) {
+                let source = str_of(&post, "source").to_string();
+                if c.client.rest_insert("portal_posts", &post, None).await.is_ok() {
+                    milestones += 1;
+                }
+                seen.insert(format!("{}|{source}", portal.id));
+            }
+        }
+    }
+    Ok((projects, milestones))
+}
+
+/// `syncDocs`: pagos, aperturas, firmas e importes de lo ya publicado.
+async fn sync_docs(c: &PortalConn, snap: &DashboardSnapshot) -> Result<usize> {
+    let rows = c.client.rest_select("portal_documents", "select=*").await.map_err(human)?;
+    let mut changed = 0;
+    for row in &rows {
+        let Some(doc) = snap.docs.iter().find(|d| d.id == str_of(row, "crm_doc_id")) else { continue };
+        let next = doc_row(doc, str_of(row, "client_id"));
+        if let Some(patch) = doc_patch(&next, row) {
+            c.client.rest_update("portal_documents", &format!("id=eq.{}", rest_value(str_of(row, "id"))), &patch).await.map_err(human)?;
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+
+/// `syncCustomers`: rellena lo que falte a cada lado; lo que difiere lo decide la persona.
+async fn sync_customers(c: &PortalConn, db: &LocalDb, portals: &[PortalClient], snap: &DashboardSnapshot) -> Result<(usize, usize, Vec<Differ>)> {
+    let (mut to_portal, mut to_negocio, mut differ) = (0, 0, Vec::new());
+    for portal in portals.iter().filter(|p| !p.crm_customer_id.is_empty()) {
+        let Some(customer) = snap.customers.iter().find(|x| x.id == portal.crm_customer_id) else { continue };
+        let s = customer_sync(customer, portal);
+        if !s.to_portal.is_empty() {
+            c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(&portal.id)), &Value::Object(s.to_portal.clone())).await.map_err(human)?;
+            to_portal += 1;
+        }
+        if !s.to_negocio.is_empty() {
+            let mut next = customer.clone();
+            for (k, v) in &s.to_negocio {
+                set_customer_field(&mut next, k, v);
+            }
+            db.save_customer(next)?;
+            to_negocio += 1;
+        }
+        differ.extend(s.differ);
+    }
+    Ok((to_portal, to_negocio, differ))
+}
+
+/// `syncNow({ customers: true })`: proyectos, documentos y datos del cliente.
+pub async fn sync_now(c: &PortalConn, db: &LocalDb, snap: &DashboardSnapshot, today: &str) -> Result<SyncReport> {
+    if !c.admin {
+        return Err(CoreError::Other("Conecta la cuenta del estudio.".into()));
+    }
+    let portals = linked_portals(c).await?;
+    let (projects, milestones) = sync_projects(c, &portals, snap, today).await?;
+    let docs = sync_docs(c, snap).await?;
+    let (to_portal, to_negocio, differ) = sync_customers(c, db, &portals, snap).await?;
+    Ok(SyncReport { projects, milestones, docs, to_portal, to_negocio, differ })
+}
+
+/// `settleField`: deja el dato igual en los dos lados (el de Negocio o el de la app).
+pub async fn settle_field(c: &PortalConn, db: &LocalDb, snap: &DashboardSnapshot, d: &Differ, from_negocio: bool) -> Result<()> {
+    if from_negocio {
+        let patch = json!({ d.field: d.negocio });
+        c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(&d.portal_id)), &patch).await.map_err(human)?;
+    } else {
+        let Some(customer) = snap.customers.iter().find(|x| x.id == d.customer_id) else {
+            return Err(CoreError::Other("Ese cliente ya no está en Negocio.".into()));
+        };
+        let mut next = customer.clone();
+        set_customer_field(&mut next, d.field, &d.app);
+        db.save_customer(next)?;
+    }
+    Ok(())
+}
+
+/// `sendWork`: lo elegido entra en el reporte de hoy del portal, sin repetir. Devuelve cuántas líneas.
+pub async fn send_work(c: &PortalConn, customer_id: &str, items: &[WorkItem], day: &str) -> Result<usize> {
+    let portals = linked_portals(c).await?;
+    let Some(portal) = portal::portal_of_customer(&portals, customer_id) else {
+        return Err(CoreError::Other("Este cliente no tiene portal enlazado.".into()));
+    };
+    let sources: Vec<&str> = items.iter().map(|it| it.source.as_str()).filter(|s| !s.is_empty()).collect();
+    let have: Vec<String> = if sources.is_empty() {
+        Vec::new()
+    } else {
+        c.client
+            .rest_select("portal_work", &format!("select=source&client_id=eq.{}&source={}", rest_value(&portal.id), rest_in(&sources)))
+            .await
+            .map_err(human)?
+            .iter()
+            .map(|r| str_of(r, "source").to_string())
+            .collect()
+    };
+    let rows = work_rows(&portal.id, items, &have, day, &now_iso());
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    c.client.rest_insert("portal_work", &Value::Array(rows.clone()), None).await.map_err(human)?;
+    Ok(rows.len())
+}
+
+/// Archivar o reactivar un portal.
+pub async fn set_archived(c: &PortalConn, id: &str, archived: bool) -> Result<()> {
+    c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(id)), &json!({ "archived": archived })).await.map_err(human)
+}
+
+/// Borra un portal con todo lo suyo (la base borra en cascada).
+pub async fn delete_portal(c: &PortalConn, id: &str) -> Result<()> {
+    c.client.rest_delete("portal_clients", &format!("id=eq.{}", rest_value(id))).await.map_err(human)
+}
