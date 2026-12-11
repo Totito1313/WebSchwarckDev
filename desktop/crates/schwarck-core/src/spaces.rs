@@ -573,6 +573,46 @@ pub fn statement_in_space(st: &crate::models::CustomerStatement, spaces: &[Space
     out
 }
 
+/// Las cifras de un espacio de primer nivel para «Por espacio» (Dinero › Cobros con «Todos»).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpaceFigures {
+    pub space_id: String,
+    /// Horas del mes (en minutos), sin el temporizador en marcha.
+    pub minutes_month: f64,
+    /// Cobrado este mes y por cobrar, en la moneda base.
+    pub collected_month: f64,
+    pub receivable: f64,
+    /// Facturas abiertas que ya pasaron su vencimiento.
+    pub late: usize,
+    /// Gastado este mes y su presupuesto (0 = sin presupuesto).
+    pub spent_month: f64,
+    pub budget: f64,
+}
+
+/// Una fila por espacio de primer nivel (con lo de sus subdivisiones), en su orden.
+pub fn figures_by_space(snap: &DashboardSnapshot, spaces: &[Space], settings: &crate::editor::Settings, today: &str) -> Vec<SpaceFigures> {
+    use crate::dinero;
+    let month = dinero::period_range("month", today).range;
+    let mut tops: Vec<&Space> = spaces.iter().filter(|s| s.parent_id.is_empty() && !s.archived).collect();
+    tops.sort_by(|a, b| a.order.total_cmp(&b.order));
+    tops.into_iter()
+        .map(|s| {
+            let one = filter_snapshot_in(snap, &SpaceFilter::One(s.id.clone()), spaces, settings);
+            let rec = dinero::receivable(&one.docs);
+            let late = dinero::aging(&rec.open, today).iter().filter(|b| b.key != "ok").map(|b| b.n).sum();
+            SpaceFigures {
+                space_id: s.id.clone(),
+                minutes_month: one.time_entries.iter().filter(|e| !e.running && dinero::within(&e.date, &month)).map(|e| e.minutes).sum(),
+                collected_month: dinero::collected(&one.docs, &month).sum,
+                receivable: rec.sum,
+                late,
+                spent_month: dinero::spent(&one.expenses, &month).sum,
+                budget: s.monthly_budget,
+            }
+        })
+        .collect()
+}
+
 /// El snapshot de un solo espacio: proyectos, tareas, horas, documentos, gastos, leads, campañas,
 /// publicaciones y páginas de ese espacio, con sus cifras vueltas a calcular. Clientes, catálogo,
 /// formas de cobro, proveedores, categorías y marcas se quedan todos (son del negocio entero).
@@ -996,6 +1036,27 @@ mod tests {
         let pbr = statement_in_space(&st, &spaces, SPACE_PBR, &[]);
         assert_eq!(pbr.total_due_usd, 100.0);
         assert_eq!(pbr.customer.company, "Personal", "sin datos para PBR, los del cliente");
+    }
+
+    #[test]
+    fn figures_by_space_add_up_each_front() {
+        use crate::models::DocLineItem;
+        let today = "2026-12-11";
+        let projects = vec![project("p1", SPACE_GTC)];
+        let mut late = DocRecord { id: "a".into(), doc_type: "invoice".into(), status: "sent".into(), currency: "USD".into(), issue_date: "2026-11-01".into(), due_date: Some("2026-11-15".into()), items: vec![DocLineItem { name: "x".into(), qty: 1.0, price: 100.0, ..Default::default() }], ..Default::default() };
+        late.set_space_id(SPACE_FFH);
+        let time = vec![
+            TimeEntry { id: "t1".into(), project_id: "p1".into(), date: "2026-12-02".into(), minutes: 90.0, ..Default::default() },
+            TimeEntry { id: "t2".into(), project_id: "p1".into(), date: "2026-11-30".into(), minutes: 30.0, ..Default::default() },
+        ];
+        let snap = DashboardSnapshot { projects, time_entries: time, docs: vec![late], ..Default::default() };
+        let spaces = default_spaces();
+        let rows = figures_by_space(&snap, &spaces, &Default::default(), today);
+        let of = |id: &str| rows.iter().find(|r| r.space_id == id).cloned().unwrap_or_default();
+        assert_eq!(rows.len(), spaces.iter().filter(|s| s.parent_id.is_empty() && !s.archived).count());
+        assert_eq!(of(SPACE_GTC).minutes_month, 90.0, "solo las horas de diciembre");
+        assert_eq!((of(SPACE_FFH).receivable, of(SPACE_FFH).late), (100.0, 1));
+        assert_eq!(of(SPACE_PBR), SpaceFigures { space_id: SPACE_PBR.into(), ..Default::default() });
     }
 
     #[test]

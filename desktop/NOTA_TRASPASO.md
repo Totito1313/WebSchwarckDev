@@ -144,3 +144,10 @@ Para mirar en Windows:
 - Que el aviso se vea bien en tema claro y oscuro y no tape el botón.
 - Que Ctrl+/ llegue como «/» con el teclado en español (si no, F1 sirve igual).
 - Que al abrir vuelva a la sección y al tamaño de la última vez, y que maximizada abra maximizada.
+
+## Archivos y «Por espacio» (11 de diciembre, tarde)
+
+- **Negocio › Archivos** (`archivos_view.rs`, nueva sección entre Biblioteca y Copia): todo lo de `crm_files` (recibos, logos, fotos, PDF de documentos, exportables, imágenes de Páginas y copias), con vistas Todos, Imágenes, PDF, Exportables, Copias y Por subir, búsqueda (Ctrl+F) y filtro por espacio. Cada fila dice de qué ficha sale y si está en este equipo («En Supabase»), solo en el servidor («Solo en Supabase») o en cola («Por subir»). Tocar abre (copia local o enlace firmado); botones «Copiar enlace» (firmado, una hora) y «Mostrar en la carpeta». Arriba, «Subir pendientes».
+- Los archivos nuevos guardan el espacio elegido al subirlos (`space_id` de `crm_files`, columna que ya existía).
+- **Dinero › Cobros › Por espacio** (solo con «Todos»): una fila por espacio de primer nivel con horas, cobrado y gasto del mes (con su presupuesto si tiene) y lo que falta por cobrar con cuántas facturas van tarde. En espacios sin facturación (GTC) el dinero sale «—». Tocar una fila elige ese espacio. Lógica en `spaces::figures_by_space` (con prueba).
+- Por probar en Windows: «Mostrar en la carpeta» (`cx.reveal_path`) y que el enlace firmado se abra en el navegador.

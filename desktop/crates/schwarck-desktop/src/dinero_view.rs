@@ -218,8 +218,83 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         .gap(px(24.0))
         .child(header)
         .child(charts_row(app, chart_card, donut_card))
+        .when_some(by_space(app, &today, p, cx), |d, panel| d.child(panel))
         .child(div().flex().flex_col().gap(px(16.0)).child(tabs).child(body))
         .into_any_element()
+}
+
+/// «Por espacio» (solo con «Todos»): horas, cobrado y gasto del mes, y lo que falta por cobrar, de
+/// cada frente. Tocar una fila elige ese espacio.
+fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<AnyElement> {
+    use schwarck_core::spaces;
+    if !app.space_filter.is_all() || app.spaces.len() < 2 {
+        return None;
+    }
+    let rows = spaces::figures_by_space(&app.snapshot_all, &app.spaces, &app.biz, today);
+    if rows.is_empty() {
+        return None;
+    }
+    let wide = app.view_w >= 760.0;
+    let col = |w: f32, text: String, color: gpui::Hsla| div().w(px(w)).flex_none().flex().justify_end().text_color(color).child(text);
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(12.0))
+        .pb(px(6.0))
+        .text_xs()
+        .text_color(p.muted)
+        .child(div().flex_1().child("Espacio"))
+        .child(col(80.0, "Horas".into(), p.muted))
+        .child(col(110.0, "Cobrado".into(), p.muted))
+        .child(col(130.0, "Por cobrar".into(), p.muted))
+        .when(wide, |d| d.child(col(150.0, "Gasto del mes".into(), p.muted)));
+    let mut list = div().mx(px(-8.0)).flex().flex_col().child(head);
+    for f in &rows {
+        let Some(sp) = app.spaces.iter().find(|s| s.id == f.space_id) else { continue };
+        let name = if sp.key.is_empty() { sp.name.clone() } else { format!("{} · {}", sp.key, sp.name) };
+        let money_or = |v: f64| if sp.invoicing { fmt(v) } else { "—".to_string() };
+        let due = if !sp.invoicing {
+            "—".to_string()
+        } else if f.late > 0 {
+            format!("{} · {} tarde", fmt(f.receivable), f.late)
+        } else {
+            fmt(f.receivable)
+        };
+        let spent = if f.budget > 0.0 { format!("{} de {}", fmt(f.spent_month), fmt(f.budget)) } else { fmt(f.spent_month) };
+        let over = f.budget > 0.0 && f.spent_month > f.budget;
+        let id = sp.id.clone();
+        let hover = p.surface_secondary;
+        list = list.child(
+            div()
+                .id(ElementId::Name(format!("cb-sp-{}", sp.id).into()))
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .rounded(px(17.6))
+                .px(px(12.0))
+                .py(px(10.0))
+                .text_sm()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.set_space_filter(spaces::SpaceFilter::One(id.clone()), cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().size(px(10.0)).flex_none().rounded_full().bg(rgb(schwarck_core::marketing::hex(spaces::color_hex(&sp.color)))))
+                        .child(div().truncate().text_color(p.fg).child(name)),
+                )
+                .child(col(80.0, schwarck_core::work::duration_text(f.minutes_month), p.fg))
+                .child(col(110.0, money_or(f.collected_month), p.fg))
+                .child(col(130.0, due, if f.late > 0 && sp.invoicing { p.tone_fg(Tone::Danger) } else { p.fg }))
+                .when(wide, |d| d.child(col(150.0, spent, if over { p.tone_fg(Tone::Warning) } else { p.fg }))),
+        );
+    }
+    Some(panel("Por espacio", Some(format!("Este mes, en {BASE_CURRENCY}. Toca un espacio para ver solo lo suyo.")), None, list, p).into_any_element())
 }
 
 /// «Facturas por cobrar»: Factura, Cliente, Vence, Falta, Estado y «Registrar».
