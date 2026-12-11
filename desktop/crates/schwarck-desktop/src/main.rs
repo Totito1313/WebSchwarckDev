@@ -437,6 +437,8 @@ pub enum PaletteCommand {
     MonthHours(i32),
     Timer,
     Theme,
+    /// La hoja de atajos de teclado (Ctrl+/ o F1).
+    Shortcuts,
 }
 
 /// Un `ListBox.Item` del buscador: `Label` + `Description`.
@@ -2964,6 +2966,7 @@ impl SchwarckApp {
             (PaletteCommand::Sync, "Sincronizar ahora", "sync subir bajar F5"),
             (PaletteCommand::Timer, timer_label, "cronometro horas pausar"),
             (PaletteCommand::Theme, theme_label, "tema oscuro claro modo"),
+            (PaletteCommand::Shortcuts, "Ver atajos de teclado", "teclas combinaciones ayuda ctrl F1"),
             (PaletteCommand::WeekHours(0), "Copiar horas de esta semana", "resumen informe semanal reporte"),
             (PaletteCommand::WeekHours(-7), "Copiar horas de la semana pasada", "resumen informe semanal reporte anterior"),
             (PaletteCommand::MonthHours(0), "Copiar horas de este mes", "resumen informe mensual reporte cobrar"),
@@ -3011,6 +3014,7 @@ impl SchwarckApp {
             PaletteTarget::Command(PaletteCommand::WeekHours(offset)) => self.copy_week_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::MonthHours(offset)) => self.copy_month_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
+            PaletteTarget::Command(PaletteCommand::Shortcuts) => self.set_shortcuts_open(true, cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {
                 let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
                 self.set_theme(next, window, cx);

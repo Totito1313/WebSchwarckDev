@@ -132,3 +132,15 @@ Alan pidió que todo pase por Supabase y tenga copia allí, con los archivos en 
 - **Estado de cuenta y recordatorio por espacio**: con un espacio elegido, el PDF de estado de cuenta y el recordatorio de WhatsApp de un cliente cuentan solo las facturas de ese espacio y usan sus datos de facturación (las tres empresas de Patricio). `spaces::statement_in_space` en `schwarck-core` (con prueba) y `statement_in_view` en `main.rs`. Con «Todos» sale como antes.
 - **Sincronizar (F5) también sube archivos pendientes**: si quedaron archivos sin subir (sin conexión o sin sesión), suben tras un sync correcto.
 - Por probar en Windows: que Ctrl+F no choque con el buscador de Ctrl+K ni con campos con foco, y el portapapeles con acentos.
+
+## Segundo repaso de interfaz: avisos al pasar el ratón, atajos y memoria de la ventana (11 de diciembre)
+
+- **Avisos al pasar el ratón** (`schwarck-ui/src/tooltip.rs`): `HeroTooltip` y el rasgo `Tip` (`.tip(texto, p)` y `.tip_kbd(texto, tecla, p)`). Unos 45 botones de solo icono los tienen; los cinco `Tooltip` de gpui-component pasaron al del kit. Ojo: GPUI admite un solo `.tooltip()` por elemento (falla en debug si se ponen dos).
+- **Hoja de atajos** (`shortcuts_view.rs`): Ctrl+/ o F1, desde el menú de la cuenta («Atajos de teclado») y desde el buscador («Ver atajos de teclado»). Esc la cierra.
+- **Se abre donde se dejó:** la última sección (`ui:ultima_seccion`) y el tamaño de la ventana, maximizada o no (`ui:ventana`, se guarda al salir). La posición no se guarda: se centra siempre.
+- **La isla:** un nombre largo se corta con «…» y no ensancha la isla.
+
+Para mirar en Windows:
+- Que el aviso se vea bien en tema claro y oscuro y no tape el botón.
+- Que Ctrl+/ llegue como «/» con el teclado en español (si no, F1 sirve igual).
+- Que al abrir vuelva a la sección y al tamaño de la última vez, y que maximizada abra maximizada.
