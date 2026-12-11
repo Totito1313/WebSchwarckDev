@@ -1303,6 +1303,9 @@ impl SchwarckApp {
         self.page_save_pending();
         self.snapshot = self.db.dashboard_snapshot().unwrap_or_default();
         self.biz = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
+        // La disposición de Inicio viaja en los ajustes: si llegó otra desde la web, se ve aquí.
+        self.home_layout = self.db.load_home_layout();
+        self.home_shortcuts = self.db.load_home_shortcuts();
         self.stats = self.db.stats().unwrap_or_default();
         self.dnd_prefs = self.db.load_dnd_prefs().unwrap_or_default();
         self.dnd_status = evaluate_dnd(&self.dnd_prefs, chrono::Local::now());
@@ -1707,7 +1710,7 @@ impl SchwarckApp {
         if from < self.home_layout.len() && to < self.home_layout.len() && from != to {
             let w = self.home_layout.remove(from);
             self.home_layout.insert(to, w);
-            let _ = self.db.save_home_layout(&self.home_layout);
+            self.save_home_layout_now();
             cx.notify();
         }
     }
@@ -1721,7 +1724,7 @@ impl SchwarckApp {
         if let (Some(f), Some(t)) = (from, to) {
             let w = self.home_layout.remove(f);
             self.home_layout.insert(t, w);
-            let _ = self.db.save_home_layout(&self.home_layout);
+            self.save_home_layout_now();
             cx.notify();
         }
     }
@@ -1730,7 +1733,7 @@ impl SchwarckApp {
         if let Some(f) = self.home_layout.iter().position(|w| w.id == dragged_id) {
             let w = self.home_layout.remove(f);
             self.home_layout.push(w);
-            let _ = self.db.save_home_layout(&self.home_layout);
+            self.save_home_layout_now();
             cx.notify();
         }
     }
@@ -1747,6 +1750,7 @@ impl SchwarckApp {
             self.home_shortcuts.push(shortcut_id.to_string());
         }
         let _ = self.db.save_home_shortcuts(&self.home_shortcuts);
+        self.sync_biz_home();
         cx.notify();
     }
 
@@ -1785,10 +1789,34 @@ impl SchwarckApp {
                 if this.notes_save_seq == seq {
                     let text = this.in_home_notes.read(cx).value().to_string();
                     let _ = this.db.save_home_notes(&text);
+                    this.sync_biz_home();
                 }
             });
         })
         .detach();
+    }
+
+    /// Guarda la disposición de Inicio en los ajustes y deja `biz` al día.
+    fn save_home_layout_now(&mut self) {
+        let _ = self.db.save_home_layout(&self.home_layout);
+        self.sync_biz_home();
+    }
+
+    /// `settings.home` cambió en SQLite: lo copia a `biz` para que otro guardado de ajustes no lo pise.
+    fn sync_biz_home(&mut self) {
+        if let Ok(stored) = self.db.stored_settings() {
+            match stored.get("home") {
+                Some(h) => {
+                    self.biz.insert("home".into(), h.clone());
+                }
+                None => {
+                    self.biz.remove("home");
+                }
+            }
+            if let Some(u) = stored.get("updatedAt") {
+                self.biz.insert("updatedAt".into(), u.clone());
+            }
+        }
     }
 
     pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
@@ -1811,7 +1839,7 @@ impl SchwarckApp {
             let to_w = (from_w * (new_u / old_u)).clamp(240.0, 1640.0);
 
             w.size = size.to_string();
-            let _ = self.db.save_home_layout(&self.home_layout);
+            self.save_home_layout_now();
 
             self.home_resize_seq = self.home_resize_seq.wrapping_add(1);
             let seq = self.home_resize_seq;
@@ -2436,27 +2464,25 @@ impl SchwarckApp {
 
     pub fn remove_home_widget(&mut self, id: &str, cx: &mut Context<Self>) {
         self.home_layout.retain(|w| w.id != id);
-        let _ = self.db.save_home_layout(&self.home_layout);
-        self.push_toast("Widget quitado de Inicio", Tone::Default, cx);
+        self.save_home_layout_now();
+        cx.notify();
     }
 
-    /// Añade o quita un widget desde la galería SIN cerrar el pop-up hasta que el usuario pulse «Listo».
-    pub fn toggle_home_widget_in_gallery(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
-        if let Some(pos) = self.home_layout.iter().position(|w| w.id == id) {
-            self.home_layout.remove(pos);
-            let _ = self.db.save_home_layout(&self.home_layout);
-            self.push_toast("Widget quitado de Inicio", Tone::Default, cx);
-        } else {
-            self.home_layout.push(HomeWidgetSlot { id: id.into(), size: size.into() });
-            let _ = self.db.save_home_layout(&self.home_layout);
-            self.push_toast("Widget añadido a Inicio", Tone::Success, cx);
+    /// `add(id)` de `Inicio.jsx`: lo pone al final con su tamaño de siempre y cierra la galería.
+    pub fn add_home_widget_from_gallery(&mut self, id: &str, size: &str, title: &str, cx: &mut Context<Self>) {
+        if self.home_layout.iter().any(|w| w.id == id) {
+            return;
         }
+        self.home_layout.push(HomeWidgetSlot { id: id.into(), size: size.into() });
+        self.save_home_layout_now();
+        self.close_modal(cx);
+        self.push_toast(format!("«{title}» añadido al final"), Tone::Success, cx);
     }
 
     pub fn reset_home_layout(&mut self, cx: &mut Context<Self>) {
         self.home_layout = default_home_layout();
-        let _ = self.db.save_home_layout(&self.home_layout);
-        self.push_toast("Tablero Inicio restablecido", Tone::Accent, cx);
+        self.save_home_layout_now();
+        self.push_toast("Inicio como venía", Tone::Default, cx);
     }
 
     pub fn open_edit_customer(&mut self, customer_id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -4790,12 +4816,13 @@ impl SchwarckApp {
 
         if kind == ModalKind::WidgetGallery {
             // `Gallery` de `Inicio.jsx`: `Modal.Dialog sm:max-w-[760px]`, cabecera con texto de ayuda y
-            // `Modal.Body px-1` > `ScrollShadow max-h-[62vh]` > `ul grid gap-2 p-1 sm:grid-cols-2`. En el
-            // escritorio la galería sigue abierta para añadir o quitar varios y se cierra con «Listo».
+            // `Modal.Body px-1` > `ScrollShadow max-h-[62vh]` > `ul grid gap-2 p-1 sm:grid-cols-2`. Tocar uno
+            // libre lo añade al final y cierra; los que ya están salen apagados y no responden.
             let items = views::HOME_WIDGETS_CATALOG.iter().map(|w| {
                 let used = self.home_layout.iter().any(|s| s.id == w.id);
                 let wid = w.id;
                 let def_sz = w.default_size;
+                let wtitle = w.title;
                 let hover_bg = p.surface_tertiary;
                 let title = div()
                     .flex()
@@ -4826,10 +4853,12 @@ impl SchwarckApp {
                     .bg(p.surface_secondary)
                     .p(px(12.0))
                     .text_color(p.muted)
-                    .cursor_pointer()
                     .when(used, |el| el.opacity(0.6))
-                    .hover(move |s| s.bg(hover_bg).opacity(1.0))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_home_widget_in_gallery(wid, def_sz, cx)))
+                    .when(!used, |el| {
+                        el.cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.add_home_widget_from_gallery(wid, def_sz, wtitle, cx)))
+                    })
                     .child(div().flex_none().size(px(40.0)).rounded(px(12.0)).bg(p.surface).flex().items_center().justify_center().child(icon(w.icon, 20.0, p.muted)))
                     .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(2.0)).child(title).child(div().text_xs().child(w.desc)).child(sizes))
                     .children((!used).then(|| div().flex_none().child(icon(IconName::Plus, 16.0, p.muted))))
@@ -4863,22 +4892,6 @@ impl SchwarckApp {
                         .max_h(px((vh * 0.62).max(240.0)))
                         .overflow_y_scroll()
                         .child(div().w_full().p(px(4.0)).grid().grid_cols(2).gap(px(8.0)).children(items)),
-                )
-                .child(
-                    div()
-                        .mt(px(20.0))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .child(div().flex_1().text_sm().text_color(p.muted).child(format!(
-                            "{} de {} widgets en Inicio",
-                            self.home_layout.len(),
-                            views::HOME_WIDGETS_CATALOG.len()
-                        )))
-                        .child(hero_button_icon("wg-reset", IconName::ArrowRotateLeft, "Restablecer", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.reset_home_layout(cx))))
-                        .child(hero_button_icon("wg-done", IconName::Check, "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))),
                 )
                 .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))));
 

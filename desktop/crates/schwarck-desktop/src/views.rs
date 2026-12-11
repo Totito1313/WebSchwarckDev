@@ -51,7 +51,7 @@ pub struct WidgetMeta {
 /// Catálogo completo de los **15 widgets oficiales** de `src/ui/negocio/home/widgets.jsx`.
 pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
     WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
-    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartLine, sizes: &["m", "l", "xl"], default_size: "l" },
+    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartColumn, sizes: &["m", "l", "xl"], default_size: "l" },
     WidgetMeta { id: "categories", title: "En qué se fue", desc: "Los gastos del periodo por categoría.", icon: IconName::Wallet, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear o ir a lo que más usas, con un toque.", icon: IconName::Thunderbolt, sizes: &["s", "m", "l", "xl"], default_size: "s" },
     WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: &["s", "m"], default_size: "s" },
@@ -392,7 +392,7 @@ pub fn render_home(
                         .items_center()
                         .gap(px(8.0))
                         .child(icon(IconName::Grip, 14.0, p.accent_soft_fg))
-                        .child(div().text_xs().text_color(p.muted).child("Arrastra los widgets para ordenarlos; cambia su tamaño (S/M/L/XL) o quítalos desde su esquina.")),
+                        .child(div().text_xs().text_color(p.muted).child("Arrastra los widgets para ordenarlos; cambia su tamaño o quítalos desde su esquina.")),
                 )
                 .child(
                     div()
@@ -769,20 +769,29 @@ pub fn render_home(
     }
 
     if app.home_layout.is_empty() && !app.home_editing {
-        page = page.child(empty_state(
-            IconName::LayoutHeaderCellsLarge,
-            "Tu tablero Inicio está vacío",
-            "Añade widgets desde la galería para armar tu vista diaria.",
-            Some(
-                hero_button_icon("home-emp-add", IconName::Plus, "Personalizar Inicio", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.home_editing = true;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ),
-            p,
-        ));
+        // `Inicio.jsx`: un botón con borde de rayas que entra en «Personalizar».
+        let hover_fg = p.fg;
+        page = page.child(
+            div()
+                .id("home-empty")
+                .w_full()
+                .rounded(px(24.0))
+                .border_1()
+                .border_dashed()
+                .border_color(p.border)
+                .p(px(40.0))
+                .flex()
+                .justify_center()
+                .text_sm()
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(hover_fg))
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.home_editing = true;
+                    cx.notify();
+                }))
+                .child("Inicio está vacío. Toca para añadir widgets."),
+        );
     }
 
     page

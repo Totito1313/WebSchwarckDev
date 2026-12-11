@@ -1665,6 +1665,41 @@ pub fn default_home_shortcuts() -> Vec<String> {
     ]
 }
 
+/// Tamaños que admite cada widget y el de siempre (`widgets.jsx:WIDGETS`).
+pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
+    ("kpis", &["l", "xl"], "xl"),
+    ("cashflow", &["m", "l", "xl"], "l"),
+    ("categories", &["s", "m"], "s"),
+    ("shortcuts", &["s", "m", "l", "xl"], "s"),
+    ("tasks", &["s", "m"], "s"),
+    ("timer", &["s", "m"], "s"),
+    ("week", &["m", "l"], "m"),
+    ("followups", &["s", "m"], "s"),
+    ("receivable", &["s", "m"], "s"),
+    ("pipeline", &["s", "m", "l"], "m"),
+    ("projects", &["s", "m", "l"], "m"),
+    ("upcoming", &["s", "m", "l"], "m"),
+    ("docs", &["s", "m", "l"], "m"),
+    ("notes", &["s", "m", "l"], "s"),
+    ("activity", &["s", "m", "l"], "s"),
+];
+
+/// `readLayout`: quita widgets que no existen y corrige tamaños que no admiten; vacía, la de siempre.
+pub fn read_home_layout(saved: &[serde_json::Value]) -> Vec<HomeWidgetSlot> {
+    if saved.is_empty() {
+        return default_home_layout();
+    }
+    saved
+        .iter()
+        .filter_map(|w| {
+            let id = w.get("id")?.as_str()?;
+            let (_, sizes, default) = HOME_WIDGET_SIZES.iter().find(|(wid, _, _)| *wid == id)?;
+            let size = w.get("size").and_then(|v| v.as_str()).filter(|s| sizes.contains(s)).unwrap_or(default);
+            Some(HomeWidgetSlot { id: id.into(), size: size.into() })
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub customers: Vec<Customer>,
@@ -2359,49 +2394,78 @@ impl LocalDb {
         Ok(Some(saved))
     }
 
-    /// Carga la disposición personalizable de widgets de `Inicio` (`ui:home_layout:v1`).
+    /// `settings.home` tal como lo guarda la web (la misma disposición en todos los equipos).
+    fn home_settings(&self) -> serde_json::Map<String, serde_json::Value> {
+        match self.stored_settings().ok().and_then(|mut s| s.remove("home")) {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        }
+    }
+
+    /// `saveHome(patch)`: mezcla el cambio en `settings.home` y guarda los ajustes (se sincronizan).
+    fn save_home(&self, key: &str, value: serde_json::Value) -> Result<()> {
+        let mut settings = self.load_settings()?;
+        let mut home = match settings.remove("home") {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        };
+        home.insert(key.into(), value);
+        settings.insert("home".into(), serde_json::Value::Object(home));
+        self.save_settings(settings)
+    }
+
+    /// Carga la disposición de `Inicio` (`readLayout`): de `settings.home.layout`, sin widgets que
+    /// ya no existan ni tamaños que no admitan. La primera vez toma la que se guardaba en este equipo.
     pub fn load_home_layout(&self) -> Vec<HomeWidgetSlot> {
-        self.get_meta("ui:home_layout:v1")
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str::<Vec<HomeWidgetSlot>>(&raw).ok())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(default_home_layout)
+        let saved = match self.home_settings().get("layout") {
+            Some(v) => serde_json::from_value::<Vec<serde_json::Value>>(v.clone()).unwrap_or_default(),
+            None => self
+                .get_meta("ui:home_layout:v1")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(&raw).ok())
+                .unwrap_or_default(),
+        };
+        read_home_layout(&saved)
     }
 
-    /// Guarda la disposición personalizable de widgets de `Inicio` en SQLite.
+    /// Guarda la disposición de `Inicio` en `settings.home.layout`.
     pub fn save_home_layout(&self, layout: &[HomeWidgetSlot]) -> Result<()> {
-        let json = serde_json::to_string(layout)?;
-        self.set_meta("ui:home_layout:v1", &json)
+        self.save_home("layout", serde_json::to_value(layout)?)
     }
 
-    /// Carga la lista personalizada de accesos directos de `Inicio` (`ui:home_shortcuts:v1`).
+    /// Los accesos directos de `Inicio` (`settings.home.shortcuts`, o los de siempre si no hay).
     pub fn load_home_shortcuts(&self) -> Vec<String> {
-        self.get_meta("ui:home_shortcuts:v1")
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(default_home_shortcuts)
+        let saved = match self.home_settings().get("shortcuts") {
+            Some(v) => serde_json::from_value::<Vec<String>>(v.clone()).unwrap_or_default(),
+            None => self
+                .get_meta("ui:home_shortcuts:v1")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+                .unwrap_or_default(),
+        };
+        if saved.is_empty() { default_home_shortcuts() } else { saved }
     }
 
-    /// Guarda los accesos directos elegidos en el `ShortcutPicker` de `Inicio`.
+    /// Guarda los accesos elegidos en el `ShortcutPicker` (`settings.home.shortcuts`).
     pub fn save_home_shortcuts(&self, shortcuts: &[String]) -> Result<()> {
-        let json = serde_json::to_string(shortcuts)?;
-        self.set_meta("ui:home_shortcuts:v1", &json)
+        self.save_home("shortcuts", serde_json::to_value(shortcuts)?)
     }
 
-    /// Carga las notas rápidas del widget `Notas` (`ui:home_notes:v1`).
+    /// Las notas del widget `Notas` (`settings.home.notes`).
     pub fn load_home_notes(&self) -> String {
-        self.get_meta("ui:home_notes:v1")
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        match self.home_settings().get("notes") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(_) => String::new(),
+            None => self.get_meta("ui:home_notes:v1").ok().flatten().unwrap_or_default(),
+        }
     }
 
-    /// Guarda las notas rápidas del widget `Notas` en SQLite.
+    /// Guarda las notas del widget `Notas` (como la web, hasta 4000 caracteres).
     pub fn save_home_notes(&self, notes: &str) -> Result<()> {
-        self.set_meta("ui:home_notes:v1", notes)
+        let notes: String = notes.chars().take(4000).collect();
+        self.save_home("notes", serde_json::Value::String(notes))
     }
 
     pub fn list_campaigns(&self) -> Result<Vec<Campaign>> {
@@ -3298,5 +3362,39 @@ mod tests {
         // Sin foto: `image: ''`, como lo crea la web.
         let bare: CatalogItem = serde_json::from_value(serde_json::json!({ "id": "cat_2", "name": "Hora" })).unwrap();
         assert_eq!(serde_json::to_value(&bare).unwrap()["image"], "");
+    }
+
+    #[test]
+    fn inicio_se_guarda_en_los_ajustes_como_la_web() {
+        let db = crate::db::LocalDb::open_in_memory().expect("db");
+        // Lo que se guardaba en este equipo sirve la primera vez.
+        db.set_meta("ui:home_layout:v1", r#"[{"id":"notes","size":"l"}]"#).unwrap();
+        db.set_meta("ui:home_notes:v1", "vieja").unwrap();
+        assert_eq!(db.load_home_layout(), vec![HomeWidgetSlot { id: "notes".into(), size: "l".into() }]);
+        assert_eq!(db.load_home_notes(), "vieja");
+        assert_eq!(db.load_home_shortcuts(), default_home_shortcuts());
+
+        // Al guardar va a `settings.home` y eso manda.
+        db.save_home_layout(&[HomeWidgetSlot { id: "kpis".into(), size: "xl".into() }]).unwrap();
+        db.save_home_notes("nueva").unwrap();
+        db.save_home_shortcuts(&["lead".into()]).unwrap();
+        let home = db.stored_settings().unwrap()["home"].clone();
+        assert_eq!(home["layout"], serde_json::json!([{ "id": "kpis", "size": "xl" }]));
+        assert_eq!(home["notes"], "nueva");
+        assert_eq!(home["shortcuts"], serde_json::json!(["lead"]));
+        assert_eq!(db.load_home_notes(), "nueva");
+        assert_eq!(db.load_home_shortcuts(), vec!["lead".to_string()]);
+
+        // `readLayout`: fuera lo que no existe y los tamaños que no caben.
+        let raro = vec![
+            serde_json::json!({ "id": "kpis", "size": "s" }),
+            serde_json::json!({ "id": "nada", "size": "m" }),
+            serde_json::json!({ "id": "week", "size": "l" }),
+        ];
+        assert_eq!(
+            read_home_layout(&raro),
+            vec![HomeWidgetSlot { id: "kpis".into(), size: "xl".into() }, HomeWidgetSlot { id: "week".into(), size: "l".into() }]
+        );
+        assert_eq!(read_home_layout(&[]), default_home_layout());
     }
 }
