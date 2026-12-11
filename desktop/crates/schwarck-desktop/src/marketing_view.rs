@@ -1,6 +1,8 @@
-//! Crecer › Marketing 1:1 con `src/ui/negocio/screens/Marketing.jsx` y `MarketingMas.jsx`: la
-//! cabecera con «Este mes», las siete vistas (Calendario, Tablero, Campañas, Resultados, Copias,
-//! Feed y Marcas) y el selector de marca. La pieza, la campaña y la marca abiertas están en
+//! Crecer › Marketing: la cabecera, las vistas (el Resumen con los widgets, en
+//! `marketing_hub.rs`, y Calendario, Tablero, Campañas, Resultados, Copias, Feed y Marcas) y el
+//! selector de marca. Nació 1:1 con `Marketing.jsx` y `MarketingMas.jsx` de la web; desde que la
+//! web dejó de mantenerse, el escritorio y el teléfono comparten los datos por Supabase y el
+//! diseño ya no tiene que seguirla. La pieza, la campaña y la marca abiertas están en
 //! `marketing_pages.rs`. Las reglas son las de `schwarck_core::marketing`.
 
 use crate::customers::panel;
@@ -20,7 +22,9 @@ use schwarck_ui::*;
 
 /// `MARCA_KEY`, `negocio-marketing-vista` y `negocio-marketing-periodo`.
 pub const BRAND_META: &str = "ui:negocio-marketing-marca";
-pub const VIEW_META: &str = "ui:negocio-marketing-vista";
+/// La vista que se recuerda. Clave nueva desde que existe el Resumen: con la de antes se abría en
+/// Calendario y el hub no se llegaba a ver.
+pub const VIEW_META: &str = "ui:crecer-marketing-vista";
 pub const PERIOD_META: &str = "ui:negocio-marketing-periodo";
 
 /// El menú abierto en Marketing.
@@ -56,6 +60,10 @@ pub struct MkUi {
     pub drop: Option<&'static str>,
     /// El feed: la casilla sobre la que se suelta.
     pub feed_over: Option<String>,
+    /// La marca del feed (el del Resumen y la vista Feed) cuando arriba están «Todas las marcas».
+    pub feed_brand: String,
+    /// La campaña cuyas piezas se resaltan en el visor del feed del Resumen.
+    pub feed_campaign: Option<String>,
     // La pieza.
     pub title: Entity<InputState>,
     pub time: Entity<InputState>,
@@ -171,6 +179,8 @@ impl MkUi {
             drag: None,
             drop: None,
             feed_over: None,
+            feed_brand: String::new(),
+            feed_campaign: None,
             title,
             time,
             hashtags,
@@ -210,6 +220,12 @@ pub(crate) fn hexc(c: &str) -> Hsla {
 
 pub(crate) fn brand_of<'a>(app: &'a SchwarckApp, id: &str) -> Option<&'a Brand> {
     app.snapshot.brands.iter().find(|b| !id.is_empty() && b.id == id)
+}
+
+/// La marca del feed: la elegida arriba; con «Todas las marcas», la última vista en el feed o la
+/// primera.
+pub(crate) fn feed_brand<'a>(app: &'a SchwarckApp, chosen: &str) -> Option<&'a Brand> {
+    brand_of(app, chosen).or_else(|| brand_of(app, &app.mk.feed_brand)).or_else(|| mk::sorted_brands(&app.snapshot.brands).first().copied())
 }
 
 /// `STATUS_COLOR` de una etapa.
@@ -263,7 +279,7 @@ fn brand_dot(app: &SchwarckApp, post: &Post) -> Div {
 }
 
 /// «lun, 7 dic»: `toLocaleDateString('es', { weekday: 'short', day: 'numeric', month: 'short' })`.
-fn weekday_date(iso: &str) -> String {
+pub(crate) fn weekday_date(iso: &str) -> String {
     const WD: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
     match chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d") {
         Ok(d) => {
@@ -292,30 +308,9 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         .into_any_element();
     let header = page_header("CRECER", "Marketing", "El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.", Some(new_btn), p);
 
-    // «Este mes».
-    let k = mk::month_kpis(&app.snapshot.posts, &app.snapshot.campaigns, &today);
-    let cell = |id: &str, label: &'static str, value: String, sub: String, href: Option<&'static str>, cx: &mut Context<SchwarckApp>| {
-        let spec = KpiSpec { label, value, sub, tone: None, delta: None, spark: Vec::new(), spark_color: None };
-        let c = kpi_cell(ElementId::Name(format!("mk-kpi-{id}").into()), spec, href.is_some(), p);
-        match href {
-            Some(view) => c.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_go_view(view, cx))).into_any_element(),
-            None => c.into_any_element(),
-        }
-    };
-    let kpis = kpi_group_interactive(
-        "Este mes",
-        None,
-        vec![
-            cell("posts", "Publicaciones", k.posts.to_string(), format!("{} publicadas", k.published), None, cx),
-            cell("reach", "Alcance", schwarck_core::editor::num_text(k.reach), "De lo publicado".into(), None, cx),
-            cell("approve", "Por aprobar", k.to_approve.to_string(), "En guion o diseño".into(), Some("tablero"), cx),
-            cell("camp", "Campañas en marcha", k.active_campaigns.to_string(), format!("{} gastado", money(k.spent, BASE_CURRENCY)), Some("campanas"), cx),
-        ],
-        p,
-    );
-
-    // Las vistas (`Segment`) y el selector de marca.
+    // Las vistas (`Segment`) y el selector de marca. «Este mes» vive en el Resumen.
     let icon_of = |v: &str| match v {
+        "resumen" => IconName::LayoutHeaderCellsLarge,
         "calendario" => IconName::Calendar,
         "tablero" => IconName::LayoutColumns,
         "campanas" => IconName::Flag,
@@ -343,15 +338,16 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     let chosen = app.mk.brand.clone();
     let posts: Vec<&Post> = app.snapshot.posts.iter().filter(|x| chosen == "all" || x.brand_id == chosen).collect();
     let body: AnyElement = match app.mk.view {
+        "calendario" => calendario(app, &posts, &today, p, cx),
         "tablero" => tablero(app, &posts, p, cx),
         "copias" => copias(app, &posts, &today, p, cx),
         "campanas" => campanas(app, &chosen, p, cx),
         "resultados" => resultados(app, &chosen, &today, p, cx),
         "feed" => feed(app, &chosen, &today, p, cx),
         "marcas" => marcas(app, &today, p, cx),
-        _ => calendario(app, &posts, &today, p, cx),
+        _ => crate::marketing_hub::render_hub(app, &chosen, &today, p, cx),
     };
-    div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(kpis).child(bar).child(body).into_any_element()
+    div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(bar).child(body).into_any_element()
 }
 
 /// `BrandSwitcher`: anterior, la elegida (con su menú) y siguiente. En el feed no hay «Todas».
@@ -366,7 +362,7 @@ fn brand_switcher(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
     if opts.is_empty() {
         return div().into_any_element();
     }
-    let value = if !allow_all && app.mk.brand == "all" { brands.first().map(|b| b.id.clone()).unwrap_or_default() } else { app.mk.brand.clone() };
+    let value = if !allow_all && app.mk.brand == "all" { feed_brand(app, "all").map(|b| b.id.clone()).unwrap_or_default() } else { app.mk.brand.clone() };
     let i = opts.iter().position(|(id, _)| *id == value).unwrap_or(0);
     let n = opts.len();
     let mark = |id: &str| -> AnyElement {
@@ -526,6 +522,7 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
                 .items_center()
                 .justify_between()
                 .child(div().text_xs().when(is_today, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.accent)).when(!is_today, |d| d.text_color(p.muted)).child(day.to_string()));
+            let day_group: SharedString = format!("mk-day-{iso}").into();
             if !out_month {
                 let d = iso.clone();
                 let hover = p.surface_tertiary;
@@ -539,11 +536,14 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
+                        .when(!is_today, |d| d.opacity(0.0).group_hover(day_group.clone(), |s| s.opacity(1.0)))
                         .child(icon(IconName::Plus, 12.0, p.fg))
+                        .tip(format!("Nueva publicación el {}", short_date_es(iso)), p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_new_post(Some(&d), None, None, None, cx))),
                 );
             }
             let mut cell = div()
+                .group(day_group)
                 .flex_1()
                 .min_w(px(0.0))
                 .min_h(px(96.0))
@@ -623,7 +623,7 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
     let mut cols: Vec<AnyElement> = Vec::new();
     for (st, label) in mk::POST_STATUS {
         let col: Vec<&Post> = sorted.iter().copied().filter(|x| x.status == st).collect();
-        let mut cards: Vec<AnyElement> = col.iter().filter(|x| drag_id.as_deref() != Some(x.id.as_str())).map(|x| board_card(app, x, p, cx)).collect();
+        let mut cards: Vec<AnyElement> = col.iter().filter(|x| drag_id.as_deref() != Some(x.id.as_str())).enumerate().map(|(ix, x)| board_card(app, x, ix, p, cx)).collect();
         let over = dragging && app.mk.drop == Some(st);
         if over {
             cards.push(div().w_full().h(px(slot_h)).flex_none().rounded(px(20.0)).border_2().border_dashed().border_color(p.accent.opacity(0.6)).bg(p.accent.opacity(0.08)).into_any_element());
@@ -680,7 +680,7 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
         .into_any_element()
 }
 
-fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn board_card(app: &SchwarckApp, x: &Post, ix: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let group: SharedString = format!("mkc-{}", x.id).into();
     let open_menu = matches!(&app.mk.menu, Some(MkMenu::Card(id, None)) if *id == x.id);
     let id_dots = x.id.clone();
@@ -695,6 +695,7 @@ fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<Schwarck
         .cursor_pointer()
         .child(icon(IconName::EllipsisVertical, 14.0, p.fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .tip("Más", p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Card(id_dots.clone(), None), cx))).pressable(None, 999.0, p);
     let mut dots = div().absolute().top(px(8.0)).right(px(8.0)).child(dots_btn);
     if open_menu {
@@ -756,7 +757,7 @@ fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<Schwarck
     let id_open = x.id.clone();
     let id_menu = x.id.clone();
     let id_move = x.id.clone();
-    div()
+    let card = div()
         .id(ElementId::Name(format!("mkc-{}", x.id).into()))
         .group(group)
         .relative()
@@ -784,8 +785,9 @@ fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<Schwarck
         }))
         .child(body)
         .child(dots)
-        .children(point_menu).pressable(None, 20.0, p)
-        .into_any_element()
+        .children(point_menu)
+        .pressable(None, 20.0, p);
+    animate_row_enter(ElementId::Name(format!("mkc-in-{}", x.id).into()), ix, card).into_any_element()
 }
 
 /// El menú de una tarjeta: Abrir, «Duplicar a la semana siguiente» y «Mover a …».
@@ -848,7 +850,7 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
         return out.child(empty_state(IconName::Copy, title, text, None, p)).into_any_element();
     }
     let wide = app.view_w >= 768.0;
-    for x in list {
+    for (ix, x) in list.into_iter().enumerate() {
         let ig = mk::ig_text(x);
         let b = brand_of(app, &x.brand_id);
         let sub: Vec<String> = [b.map(|b| b.name.clone()), Some(x.date.clone()), Some(x.time.clone()), Some(mk::format_label(&x.format)).filter(|f| !x.format.is_empty() && !f.is_empty())]
@@ -944,7 +946,7 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
                     .child(div().line_clamp(6).text_sm().text_color(if has { p.fg } else { p.muted }).child(if has { text.clone() } else { none.to_string() })),
             );
         }
-        out = out.child(hero_card(CardVariant::Default, p).p(px(16.0)).gap(px(12.0)).child(head).child(grid));
+        out = out.child(animate_row_enter(ElementId::Name(format!("mk-cp-in-{}", x.id).into()), ix, hero_card(CardVariant::Default, p).p(px(16.0)).gap(px(12.0)).child(head).child(grid)));
     }
     out.into_any_element()
 }
@@ -979,17 +981,28 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
             .into_any_element();
     }
     let wide = app.view_w >= 1024.0;
+    let today = today_iso();
+    let mut ix = 0;
     for (key, label) in [("active", "En marcha"), ("planned", "Planificadas"), ("done", "Terminadas")] {
         let items: Vec<&&Campaign> = all.iter().filter(|c| (if c.status.is_empty() { "planned" } else { c.status.as_str() }) == key).collect();
         if items.is_empty() {
             continue;
         }
+        let n = items.len();
         let mut grid = div().w_full().gap(px(12.0));
         grid = if wide { grid.grid().grid_cols(2) } else { grid.flex().flex_col() };
         for c in items {
-            grid = grid.child(campaign_card(app, c, p, cx));
+            grid = grid.child(campaign_card(app, c, ix, &today, p, cx));
+            ix += 1;
         }
-        out = out.child(div().flex().flex_col().gap(px(12.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label)).child(grid));
+        out = out.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(div().flex().items_center().gap(px(8.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label)).child(hero_chip_sized(n.to_string(), Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p)))
+                .child(grid),
+        );
     }
     out.into_any_element()
 }
@@ -1000,12 +1013,13 @@ pub(crate) fn campaign_chip(status: &str, p: Palette) -> Div {
     hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)
 }
 
-fn campaign_card(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
     let b = brand_of(app, &c.brand_id);
     let share = if s.posts.is_empty() { 0.0 } else { s.published.len() as f32 / s.posts.len() as f32 };
     let when = (!c.start.is_empty()).then(|| format!("{} → {}", short_date_es(&c.start), if c.end.is_empty() { "sin final".to_string() } else { date_text_es(&c.end) }));
-    let sub: Vec<String> = [when, b.map(|b| b.name.clone())].into_iter().flatten().collect();
+    let left = (c.status != "done").then(|| crate::marketing_hub::campaign_when(c, today)).filter(|t| !t.is_empty());
+    let sub: Vec<String> = [when, left, b.map(|b| b.name.clone())].into_iter().flatten().collect();
     let leads_value = if s.target > 0.0 { format!("{}/{}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() };
     let leads_pct = if s.target > 0.0 { (s.leads.len() as f32 / s.target as f32).min(1.0) } else if s.leads.is_empty() { 0.0 } else { 1.0 };
     let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
@@ -1015,7 +1029,7 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<S
         ("Retorno", mk::roi_text(s.roi), s.roi.is_some_and(|r| r < 0.0)),
     ];
     let id = c.id.clone();
-    hero_card(CardVariant::Default, p)
+    let card = hero_card(CardVariant::Default, p)
         .id(ElementId::Name(format!("mk-cmp-{}", c.id).into()))
         .relative()
         .h_full()
@@ -1054,11 +1068,12 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<S
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
         })))
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_campaign(&id, cx)))
-        .into_any_element()
+        .pressable(None, 24.0, p);
+    animate_row_enter(ElementId::Name(format!("mk-cmp-in-{}", c.id).into()), ix, card).into_any_element()
 }
 
 /// `Meter size="sm"` con la etiqueta a la izquierda y la cifra en negrita a la derecha.
-fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Palette) -> Div {
+pub(crate) fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Palette) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1110,7 +1125,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
         div().text_sm().text_color(p.muted).child("Ninguna publicada en este periodo.").into_any_element()
     } else {
         let mut list = div().flex().flex_col();
-        for (x, e, n) in d.ranked.iter().take(8) {
+        for (ix, (x, e, n)) in d.ranked.iter().take(8).enumerate() {
             let b = brand_of(app, &x.brand_id);
             let sub: Vec<String> = [b.map(|b| b.name.clone()), Some(date_text_es(&x.date)), Some(mk::format_label(&x.format)).filter(|_| !x.format.is_empty())].into_iter().flatten().filter(|s| !s.is_empty()).collect();
             let thumb = if x.color.is_empty() { mk::brand_color(b) } else { x.color.clone() };
@@ -1151,7 +1166,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                     );
                 }
             }
-            list = list.child(row.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))));
+            list = list.child(animate_row_enter(ElementId::Name(format!("mk-best-in-{}", x.id).into()), ix, row.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)))));
         }
         list.into_any_element()
     };
@@ -1241,8 +1256,7 @@ impl Render for TilePreview {
 }
 
 fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let sorted = mk::sorted_brands(&app.snapshot.brands);
-    let Some(b) = brand_of(app, brand).or_else(|| sorted.first().copied()) else {
+    let Some(b) = feed_brand(app, brand) else {
         let action = hero_button_md("mk-feed-brands", None, "Ir a Marcas", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))).into_any_element();
         return empty_state(IconName::Picture, "Crea una marca primero", "", Some(action), p).into_any_element();
     };
@@ -1295,6 +1309,9 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         let mut g = div().grid().grid_cols(3).gap(px(2.0));
         for x in f.grid.iter().take(18) {
             let tile_color = hexc(if x.color.is_empty() { &color } else { &x.color });
+            // La imagen de la pieza si está guardada en este equipo; si no, su color.
+            let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+            let has_image = local.is_some();
             let movable = x.status != "publicado";
             let over = app.mk.feed_over.as_deref() == Some(x.id.as_str());
             let id_open = x.id.clone();
@@ -1308,10 +1325,19 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
                 .overflow_hidden()
                 .bg(tile_color)
                 .cursor_pointer()
-                .flex()
-                .items_end()
-                .p(px(8.0))
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).line_height(px(13.0)).text_color(gpui::white()).child(x.title.clone()))
+                .children(local.map(|l| div().absolute().inset_0().child(gpui::StyledImage::object_fit(gpui::img(l), gpui::ObjectFit::Cover).size_full())))
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .px(px(8.0))
+                        .pt(px(18.0))
+                        .pb(px(8.0))
+                        .when(has_image, |d| d.bg(linear_gradient(180.0, linear_color_stop(gpui::black().opacity(0.0), 0.0), linear_color_stop(gpui::black().opacity(0.55), 1.0))))
+                        .child(div().line_clamp(3).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).line_height(px(13.0)).text_color(gpui::white()).child(x.title.clone())),
+                )
                 .when(over, |d| d.border_4().border_color(p.accent))
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id_open, cx))).pressable(None, 0.0, p);
             if x.format != "imagen" {
@@ -1458,7 +1484,6 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
 /* ── Marcas ────────────────────────────────────────────────────────────── */
 
 fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let month = today.get(..7).unwrap_or("").to_string();
     let cols = if app.view_w >= 1280.0 {
         3
     } else if app.view_w >= 640.0 {
@@ -1467,64 +1492,79 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
         1
     };
     let mut grid = div().w_full().grid().grid_cols(cols).gap(px(12.0));
-    for b in mk::sorted_brands(&app.snapshot.brands) {
-        let posts: Vec<&Post> = app.snapshot.posts.iter().filter(|x| x.brand_id == b.id).collect();
-        let upcoming = posts.iter().filter(|x| x.date.as_str() >= today && x.status != "publicado").count();
-        let leads_month = app.snapshot.leads.iter().filter(|l| l.brand_id == b.id && l.created_on.starts_with(&month)).count();
-        let this_month = posts.iter().filter(|x| x.date.starts_with(&month)).count();
+    for (ix, b) in mk::sorted_brands(&app.snapshot.brands).into_iter().enumerate() {
+        // Las mismas cuentas que el widget de Marcas del Resumen.
+        let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, today);
+        let color = hexc(&mk::brand_color(Some(b)));
+        let week_value = if b.cadence > 0.0 { format!("{} de {}", pulse.week, schwarck_core::models::js_number(b.cadence)) } else { pulse.week.to_string() };
+        let ratio = pulse.week_ratio(b.cadence).unwrap_or(if pulse.week > 0 { 1.0 } else { 0.0 });
+        let rhythm = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .child(div().text_color(p.muted).child(if b.cadence > 0.0 { "Esta semana, frente a su cadencia" } else { "Esta semana (sin cadencia)" }))
+                    .child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(week_value)),
+            )
+            .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(animate_fill(format!("mk-brand-wk-{}", b.id), ratio, div().h_full().rounded_full().bg(color))));
         let sub: Vec<String> = [b.handle.clone(), b.industry.clone()].into_iter().filter(|s| !s.is_empty()).collect();
         let dots = div().flex().children([&b.colors.primary, &b.colors.secondary, &b.colors.accent].into_iter().enumerate().map(|(i, c)| {
             div().size(px(20.0)).rounded_full().border_2().border_color(p.surface).when(i > 0, |d| d.ml(px(-6.0))).bg(if c.is_empty() { rgb(0xcccccc).into() } else { hexc(c) })
         }));
         let id = b.id.clone();
-        grid = grid.child(
-            hero_card(CardVariant::Default, p)
-                .id(ElementId::Name(format!("mk-brand-{}", b.id).into()))
-                .relative()
-                .h_full()
-                .p(px(20.0))
-                .gap(px(12.0))
-                .overflow_hidden()
-                .cursor_pointer()
-                .child(div().absolute().top_0().left_0().right_0().h(px(4.0)).bg(hexc(&mk::brand_color(Some(b)))))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(brand_mark(Some(b), 48.0, 12.0))
-                        .child(
-                            div()
-                                .flex()
-                                .min_w(px(0.0))
-                                .flex_1()
-                                .flex_col()
-                                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(b.name.clone()))
-                                .child(div().truncate().text_xs().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos".to_string() } else { sub.join(" · ") })),
-                        )
-                        .child(dots),
-                )
-                .child(div().grid().grid_cols(3).gap(px(8.0)).children(
-                    [
-                        (this_month, if b.cadence > 0.0 { format!("este mes · {}/sem", b.cadence) } else { "este mes".into() }),
-                        (upcoming, "por publicar".to_string()),
-                        (leads_month, "leads este mes".to_string()),
-                    ]
-                    .into_iter()
-                    .map(|(n, label)| {
+        let card = hero_card(CardVariant::Default, p)
+            .id(ElementId::Name(format!("mk-brand-{}", b.id).into()))
+            .relative()
+            .h_full()
+            .p(px(20.0))
+            .gap(px(12.0))
+            .overflow_hidden()
+            .cursor_pointer()
+            .child(div().absolute().top_0().left_0().right_0().h(px(4.0)).bg(color))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(brand_mark(Some(b), 48.0, 12.0))
+                    .child(
                         div()
                             .flex()
+                            .min_w(px(0.0))
+                            .flex_1()
                             .flex_col()
-                            .items_center()
-                            .rounded(px(16.0))
-                            .bg(p.surface_secondary)
-                            .p(px(8.0))
-                            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child(n.to_string()))
-                            .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
-                    }),
-                ))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_brand(&id, cx))),
-        );
+                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(b.name.clone()))
+                            .child(div().truncate().text_xs().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos".to_string() } else { sub.join(" · ") })),
+                    )
+                    .child(dots),
+            )
+            .child(rhythm)
+            .child(div().grid().grid_cols(3).gap(px(8.0)).children(
+                [
+                    (pulse.month, "este mes".to_string()),
+                    (pulse.upcoming, "por publicar".to_string()),
+                    (pulse.leads_month, "leads este mes".to_string()),
+                ]
+                .into_iter()
+                .map(|(n, label)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .rounded(px(16.0))
+                        .bg(p.surface_secondary)
+                        .p(px(8.0))
+                        .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child(n.to_string()))
+                        .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
+                }),
+            ))
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_brand(&id, cx)))
+            .pressable(None, 24.0, p);
+        grid = grid.child(animate_row_enter(ElementId::Name(format!("mk-brand-in-{}", b.id).into()), ix, card));
     }
     let hover = p.surface_secondary;
     grid = grid.child(

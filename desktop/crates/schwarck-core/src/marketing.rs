@@ -79,9 +79,17 @@ pub const CAMPAIGN_COLORS: [&str; 8] = ["#00b8d4", "#0071bc", "#8e5bd6", "#1f9d4
 /// `TEMPLATES`: las plantillas de copy.
 pub const TEMPLATES: [(&str, &str, &str); 3] = [("aida", "AIDA", "Atención, interés, deseo y acción"), ("pas", "PAS", "Problema, agitación y solución"), ("launch", "Lanzamiento", "Para anunciar algo nuevo")];
 
-/// Las vistas de Marketing (`TABS`).
-pub const VIEWS: [(&str, &str); 7] =
-    [("calendario", "Calendario"), ("tablero", "Tablero"), ("campanas", "Campañas"), ("resultados", "Resultados"), ("copias", "Copias"), ("feed", "Feed"), ("marcas", "Marcas")];
+/// Las vistas de Marketing: el resumen (el hub con los widgets) y las siete de trabajo.
+pub const VIEWS: [(&str, &str); 8] = [
+    ("resumen", "Resumen"),
+    ("calendario", "Calendario"),
+    ("tablero", "Tablero"),
+    ("campanas", "Campañas"),
+    ("resultados", "Resultados"),
+    ("copias", "Copias"),
+    ("feed", "Feed"),
+    ("marcas", "Marcas"),
+];
 
 /// Un color `#rrggbb` como número (o el gris de siempre).
 pub fn hex(c: &str) -> u32 {
@@ -409,30 +417,6 @@ pub fn by_date(a: &Post, b: &Post) -> std::cmp::Ordering {
     format!("{} {}", a.date, a.time).cmp(&format!("{} {}", b.date, b.time))
 }
 
-/// «Este mes» de la cabecera de Marketing.
-pub struct MonthKpis {
-    pub posts: usize,
-    pub published: usize,
-    pub reach: f64,
-    pub to_approve: usize,
-    pub active_campaigns: usize,
-    pub spent: f64,
-}
-
-pub fn month_kpis(posts: &[Post], campaigns: &[Campaign], today: &str) -> MonthKpis {
-    let ym = today.get(..7).unwrap_or("");
-    let month: Vec<&Post> = posts.iter().filter(|p| p.date.get(..7) == Some(ym)).collect();
-    let published: Vec<&&Post> = month.iter().filter(|p| p.status == "publicado").collect();
-    MonthKpis {
-        posts: month.len(),
-        published: published.len(),
-        reach: published.iter().map(|p| p.metric("reach")).sum(),
-        to_approve: posts.iter().filter(|p| matches!(p.status.as_str(), "guion" | "diseno")).count(),
-        active_campaigns: campaigns.iter().filter(|c| c.status == "active").count(),
-        spent: round2(campaigns.iter().map(|c| c.spent).sum()),
-    }
-}
-
 /* ── Campañas ──────────────────────────────────────────────────────────── */
 
 /// `campaigns()`: la que empieza más tarde primero, y por nombre.
@@ -662,6 +646,128 @@ pub fn swap_dates(a: &mut Post, b: &mut Post) -> bool {
     true
 }
 
+/* ── Resumen ───────────────────────────────────────────────────────────── */
+
+/// Las piezas que de verdad salen: aprobadas, programadas o publicadas.
+fn goes_out(p: &Post) -> bool {
+    matches!(p.status.as_str(), "aprobado" | "programado" | "publicado")
+}
+
+/// El lunes de la semana de `day`.
+fn monday_of(day: &str) -> String {
+    let dow = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map(|d| {
+            use chrono::Datelike;
+            i64::from(d.weekday().num_days_from_monday())
+        })
+        .unwrap_or(0);
+    add_days_iso(day, -dow)
+}
+
+/// El resumen de Marketing (la vista con los widgets), de todas las marcas (`all`) o de una.
+pub struct Hub<'a> {
+    /// Las del mes, con cualquier estado, y cuántas ya publicadas.
+    pub posts: usize,
+    pub published: usize,
+    /// El alcance de las publicadas del mes.
+    pub reach: f64,
+    /// En guion o en diseño, de cualquier fecha.
+    pub to_approve: usize,
+    pub active_campaigns: usize,
+    /// Lo gastado en las campañas en marcha (solo las de la moneda principal).
+    pub spent: f64,
+    /// Las últimas 8 semanas (de lunes a domingo, la última es la de hoy): publicadas y su alcance.
+    pub week_posts: Vec<f64>,
+    pub week_reach: Vec<f64>,
+    /// De hoy en adelante y sin publicar, por fecha: las 6 primeras.
+    pub next: Vec<&'a Post>,
+    /// Aprobadas o programadas con la fecha ya pasada y sin marcar como publicadas.
+    pub late: Vec<&'a Post>,
+    /// Las que siguen vivas: en marcha primero y luego las planificadas, la que empieza antes primero.
+    pub campaigns: Vec<&'a Campaign>,
+}
+
+pub fn hub<'a>(posts: &'a [Post], campaigns: &'a [Campaign], brand: &str, today: &str) -> Hub<'a> {
+    let in_brand = |id: &str| brand == "all" || id == brand;
+    let mine: Vec<&Post> = posts.iter().filter(|p| in_brand(&p.brand_id)).collect();
+    let ym = today.get(..7).unwrap_or("");
+    let month: Vec<&Post> = mine.iter().copied().filter(|p| p.date.get(..7) == Some(ym)).collect();
+    let published: Vec<&Post> = month.iter().copied().filter(|p| p.status == "publicado").collect();
+    let monday = monday_of(today);
+    let (mut week_posts, mut week_reach) = (Vec::with_capacity(8), Vec::with_capacity(8));
+    for i in 0..8 {
+        let from = add_days_iso(&monday, (i - 7) * 7);
+        let to = add_days_iso(&from, 6);
+        let done: Vec<&&Post> = mine.iter().filter(|p| p.status == "publicado" && !p.date.is_empty() && p.date >= from && p.date <= to).collect();
+        week_posts.push(done.len() as f64);
+        week_reach.push(done.iter().map(|p| p.metric("reach")).sum());
+    }
+    let mut next: Vec<&Post> = mine.iter().copied().filter(|p| !p.date.is_empty() && p.date.as_str() >= today && p.status != "publicado").collect();
+    next.sort_by(|a, b| by_date(a, b));
+    next.truncate(6);
+    let mut late: Vec<&Post> = mine.iter().copied().filter(|p| !p.date.is_empty() && p.date.as_str() < today && matches!(p.status.as_str(), "aprobado" | "programado")).collect();
+    late.sort_by(|a, b| by_date(a, b));
+    let theirs: Vec<&Campaign> = campaigns.iter().filter(|c| in_brand(&c.brand_id)).collect();
+    let active: Vec<&Campaign> = theirs.iter().copied().filter(|c| c.status == "active").collect();
+    let mut alive: Vec<&Campaign> = theirs.iter().copied().filter(|c| c.status != "done").collect();
+    alive.sort_by(|a, b| (a.status != "active").cmp(&(b.status != "active")).then_with(|| a.start.cmp(&b.start)).then_with(|| a.name.cmp(&b.name)));
+    Hub {
+        posts: month.len(),
+        published: published.len(),
+        reach: published.iter().map(|p| p.metric("reach")).sum(),
+        to_approve: mine.iter().filter(|p| matches!(p.status.as_str(), "guion" | "diseno")).count(),
+        active_campaigns: active.len(),
+        spent: round2(active.iter().filter(|c| c.currency.is_empty() || c.currency == BASE_CURRENCY).map(|c| c.spent).sum()),
+        week_posts,
+        week_reach,
+        next,
+        late,
+        campaigns: alive,
+    }
+}
+
+/// Cómo va una marca: su semana frente a la cadencia, el mes y lo que viene.
+pub struct BrandPulse {
+    /// Aprobadas, programadas o publicadas con fecha en esta semana.
+    pub week: usize,
+    pub month: usize,
+    /// De hoy en adelante y sin publicar.
+    pub upcoming: usize,
+    pub leads_month: usize,
+    pub reach_month: f64,
+    /// La fecha de la última publicada.
+    pub last_published: Option<String>,
+}
+
+impl BrandPulse {
+    /// La semana frente a la cadencia, de 0 a 1 (sin cadencia, `None`).
+    pub fn week_ratio(&self, cadence: f64) -> Option<f32> {
+        (cadence > 0.0).then(|| (self.week as f64 / cadence).min(1.0) as f32)
+    }
+}
+
+pub fn brand_pulse(b: &Brand, posts: &[Post], leads: &[Lead], today: &str) -> BrandPulse {
+    let mine: Vec<&Post> = posts.iter().filter(|p| p.brand_id == b.id).collect();
+    let ym = today.get(..7).unwrap_or("");
+    let from = monday_of(today);
+    let to = add_days_iso(&from, 6);
+    let month_done: Vec<&&Post> = mine.iter().filter(|p| p.date.get(..7) == Some(ym) && p.status == "publicado").collect();
+    BrandPulse {
+        week: mine.iter().filter(|p| goes_out(p) && !p.date.is_empty() && p.date >= from && p.date <= to).count(),
+        month: mine.iter().filter(|p| p.date.get(..7) == Some(ym)).count(),
+        upcoming: mine.iter().filter(|p| !p.date.is_empty() && p.date.as_str() >= today && p.status != "publicado").count(),
+        leads_month: leads.iter().filter(|l| l.brand_id == b.id && l.created_on.get(..7) == Some(ym)).count(),
+        reach_month: month_done.iter().map(|p| p.metric("reach")).sum(),
+        last_published: mine.iter().filter(|p| p.status == "publicado" && !p.date.is_empty() && p.date.as_str() <= today).map(|p| p.date.clone()).max(),
+    }
+}
+
+/// Las campañas con piezas en el feed de una marca, o de esa marca, sin repetir (la que empieza
+/// más tarde primero): las que se pueden resaltar en el visor del feed.
+pub fn feed_campaigns<'a>(campaigns: &'a [Campaign], grid: &[&Post], brand_id: &str) -> Vec<&'a Campaign> {
+    sorted_campaigns(campaigns).into_iter().filter(|c| c.brand_id == brand_id || grid.iter().any(|p| p.campaign_id == c.id)).collect()
+}
+
 /* ── Marcas: lo que se valida al añadir ────────────────────────────────── */
 
 /// La dirección de una imagen: una ruta del sitio (`/img/…`) o una dirección https.
@@ -767,13 +873,69 @@ mod tests {
         let r = results(&posts, &[], "all", "month", "2026-12-31");
         assert_eq!((r.published.len(), r.reach, r.measured), (1, 100.0, 1));
         assert_eq!(r.formats.iter().map(|x| x.key).collect::<Vec<_>>(), vec!["imagen"]);
-        let k = month_kpis(&posts, &[], "2026-12-11");
+        let k = hub(&posts, &[], "all", "2026-12-11");
         assert_eq!((k.posts, k.published, k.to_approve), (3, 1, 1));
         let mut x = posts[0].clone();
         let mut y = posts[2].clone();
         assert!(swap_dates(&mut x, &mut y) && x.date == "2026-12-12" && y.date == "2026-12-20");
         let d = duplicate_post(&posts[1], true);
         assert_eq!((d.date.as_str(), d.status.as_str(), d.metrics.len()), ("2026-12-22", "idea", 0));
+    }
+
+    #[test]
+    fn hub_brand_pulse_and_feed_campaigns() {
+        let today = "2026-12-11";
+        let other = |p: Post| Post { brand_id: "b2".into(), ..p };
+        let mut posts = vec![
+            post("a", "2026-12-20", "guion", "tof", "reel", 0.0, 0.0),
+            post("b", "2026-12-08", "publicado", "mof", "imagen", 100.0, 10.0),
+            post("c", "2026-12-09", "programado", "bof", "reel", 0.0, 0.0),
+            post("d", "2026-12-01", "publicado", "tof", "carrusel", 50.0, 0.0),
+            other(post("e", "2026-12-12", "idea", "com", "reel", 0.0, 0.0)),
+            post("f", "2026-11-25", "publicado", "tof", "reel", 10.0, 0.0),
+        ];
+        posts[2].campaign_id = "c4".into();
+        let camp = |id: &str, brand: &str, status: &str, start: &str, spent: f64, currency: &str| Campaign {
+            id: id.into(),
+            name: id.to_uppercase(),
+            brand_id: brand.into(),
+            status: status.into(),
+            start: start.into(),
+            spent,
+            currency: currency.into(),
+            ..Default::default()
+        };
+        let campaigns = vec![
+            camp("c1", "b1", "active", "2026-12-01", 40.0, BASE_CURRENCY),
+            camp("c2", "b1", "planned", "2026-11-01", 0.0, BASE_CURRENCY),
+            camp("c3", "b1", "done", "2026-10-01", 80.0, BASE_CURRENCY),
+            camp("c4", "b2", "active", "2026-12-05", 99.0, "XYZ"),
+        ];
+        let h = hub(&posts, &campaigns, "b1", today);
+        assert_eq!((h.posts, h.published, h.reach, h.to_approve), (4, 2, 150.0, 1));
+        assert_eq!(h.week_posts, vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(h.week_reach[5..], [10.0, 50.0, 100.0]);
+        assert_eq!(h.next.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
+        assert_eq!(h.late.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["c"]);
+        assert_eq!(h.campaigns.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["c1", "c2"]);
+        assert_eq!((h.active_campaigns, h.spent), (1, 40.0));
+        let all = hub(&posts, &campaigns, "all", today);
+        assert_eq!(all.next.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["e", "a"]);
+        // La campaña en otra moneda no se suma a lo gastado.
+        assert_eq!((all.active_campaigns, all.spent), (2, 40.0));
+        let b1 = Brand { id: "b1".into(), cadence: 3.0, ..Default::default() };
+        let leads = vec![
+            Lead { id: "l1".into(), brand_id: "b1".into(), created_on: "2026-12-03".into(), ..Default::default() },
+            Lead { id: "l2".into(), brand_id: "b1".into(), created_on: "2026-11-30".into(), ..Default::default() },
+        ];
+        let pulse = brand_pulse(&b1, &posts, &leads, today);
+        assert_eq!((pulse.week, pulse.month, pulse.upcoming, pulse.leads_month, pulse.reach_month), (2, 4, 1, 1, 150.0));
+        assert_eq!(pulse.last_published.as_deref(), Some("2026-12-08"));
+        assert!((pulse.week_ratio(3.0).unwrap_or(0.0) - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!(pulse.week_ratio(0.0), None);
+        let f = feed(&posts, "b1", false, today);
+        let ids: Vec<&str> = feed_campaigns(&campaigns, &f.grid, "b1").iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["c4", "c1", "c2", "c3"]);
     }
 
     #[test]

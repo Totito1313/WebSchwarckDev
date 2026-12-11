@@ -24,6 +24,7 @@ mod forms;
 mod hours;
 mod lead_dialogs;
 mod markdown;
+mod marketing_hub;
 mod marketing_pages;
 mod marketing_view;
 mod negocio_view;
@@ -1049,7 +1050,7 @@ impl SchwarckApp {
         let mk_meta = |k: &str| db.get_meta(k).ok().flatten();
         let mk_view = mk_meta(marketing_view::VIEW_META)
             .and_then(|v| schwarck_core::marketing::VIEWS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
-            .unwrap_or("calendario");
+            .unwrap_or("resumen");
         let mk_period = mk_meta(marketing_view::PERIOD_META)
             .and_then(|v| schwarck_core::dinero::PERIODS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
             .unwrap_or("month");
@@ -3282,7 +3283,10 @@ impl SchwarckApp {
             }
             "task-high" => self.open_task_page(rest, cx),
             "hours-unbilled" => self.go_section(Section::Horas, cx),
-            "cmp-active" => self.go_section(Section::Marketing, cx),
+            "cmp-active" => {
+                self.go_section(Section::Marketing, cx);
+                self.mk_go_view("campanas", cx);
+            }
             _ => {}
         }
         cx.notify();
@@ -6915,8 +6919,12 @@ mod create_panel_tests {
     use super::*;
     use gpui::TestAppContext;
 
+    /// Las pruebas que abren la app entera eligen su base con `SCHWARCK_DB_PATH`: van de una en una.
+    static APP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[gpui::test]
     fn create_panel_and_its_forms_render(cx: &mut TestAppContext) {
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("schwarck-create-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         // SAFETY: las pruebas de este módulo son las únicas que leen la variable.
@@ -6959,6 +6967,110 @@ mod create_panel_tests {
             a.stamp_space(&mut t2);
             assert_eq!(t2.space_id(), "");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Crecer › Marketing: el Resumen (el hub) y cada vista se pintan con datos, a lo ancho y en
+    /// estrecho, en claro y en oscuro; también con una marca elegida y una campaña resaltada en
+    /// el visor del feed, y las fichas de la pieza, la campaña y la marca.
+    #[gpui::test]
+    fn marketing_hub_and_views_render(cx: &mut TestAppContext) {
+        use schwarck_core::marketing as mk;
+        use schwarck_core::models::{Brand, Campaign, Post, add_days_iso, today_iso};
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("schwarck-mk-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas que leen la variable van de una en una (`APP_LOCK`).
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        // Sin nada guardado, Marketing abre en el Resumen.
+        assert_eq!(app.read_with(cx, |a, _| a.mk.view), "resumen");
+        let today = today_iso();
+        let ids = app.update(cx, |a, _| {
+            let b1 = a.db.save_brand(Brand { name: "Uno".into(), handle: "@uno".into(), cadence: 3.0, followers: 12_345.0, ..mk::new_brand(0) }).expect("marca");
+            let b2 = a.db.save_brand(Brand { name: "Dos".into(), ..mk::new_brand(1) }).expect("marca");
+            let c1 = a.db.save_campaign(Campaign { name: "Lanzamiento".into(), brand_id: b1.id.clone(), status: "active".into(), start: add_days_iso(&today, -5), end: add_days_iso(&today, 20), spent: 50.0, budget: 100.0, leads_target: 10.0, ..Default::default() }).expect("campaña");
+            let _c2 = a.db.save_campaign(Campaign { name: "Más adelante".into(), brand_id: b2.id.clone(), start: add_days_iso(&today, 9), ..Default::default() }).expect("campaña");
+            let mut first = String::new();
+            for (i, (offset, status, format)) in [(-9, "publicado", "reel"), (-2, "programado", "carrusel"), (0, "aprobado", "imagen"), (1, "diseno", "historia"), (4, "guion", "reel"), (12, "idea", "video")].into_iter().enumerate() {
+                let mut x = Post { title: format!("Pieza {i}"), brand_id: if i % 2 == 0 { b1.id.clone() } else { b2.id.clone() }, date: add_days_iso(&today, offset), time: "12:00".into(), status: status.into(), format: format.into(), role: "tof".into(), ..Default::default() };
+                if i < 3 {
+                    x.campaign_id = c1.id.clone();
+                }
+                if status == "publicado" {
+                    x.metrics.insert("reach".into(), serde_json::json!(1500));
+                    x.metrics.insert("likes".into(), serde_json::json!(90));
+                }
+                let saved = a.db.save_post(x).expect("pieza");
+                if first.is_empty() {
+                    first = saved.id;
+                }
+            }
+            a.refresh_data();
+            (b1.id, c1.id, first)
+        });
+        app.update(cx, |a, cx| a.go_section(Section::Marketing, cx));
+        // El hub a lo ancho: el feed a la izquierda con el alto de la fila; a la derecha las
+        // campañas con su alto y los resultados hasta abajo; debajo, marcas y lo próximo.
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        frames(cx);
+        let bounds = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("sin pintar: {s}"));
+        let (month, feed, camps, res, brands, next) = (
+            bounds(cx, "mk-hub-month"),
+            bounds(cx, "mk-hub-feed"),
+            bounds(cx, "mk-hub-campaigns"),
+            bounds(cx, "mk-hub-results"),
+            bounds(cx, "mk-hub-brands"),
+            bounds(cx, "mk-hub-next"),
+        );
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() <= 7.0;
+        assert!(feed.top() > month.bottom() && near(feed.top(), camps.top()), "{feed:?} {camps:?}");
+        assert!(near(feed.size.width, gpui::px(392.0)) && camps.left() > feed.right());
+        assert!(camps.size.height < feed.size.height && res.top() > camps.bottom(), "{camps:?} {res:?}");
+        assert!(near(res.bottom(), feed.bottom()), "{res:?} {feed:?}");
+        assert!(brands.top() > feed.bottom() && near(brands.top(), next.top()) && next.left() > brands.right());
+        assert!(near(month.size.width, brands.size.width + next.size.width + gpui::px(16.0)));
+        // Los pies de Marcas y de Lo próximo, al fondo de su widget aunque tengan menos filas.
+        let (bf, nf) = (bounds(cx, "mk-hub-brands-foot"), bounds(cx, "mk-hub-next-foot"));
+        assert!(near(bf.bottom(), nf.bottom()) && brands.bottom() - bf.bottom() < gpui::px(30.0), "{bf:?} {nf:?} {brands:?}");
+        for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+            for dark in [false, true] {
+                app.update_in(cx, |a, win, cx| a.set_theme(if dark { AppTheme::Dark } else { AppTheme::Light }, win, cx));
+                for (key, _) in mk::VIEWS {
+                    app.update(cx, |a, cx| a.mk_go_view(key, cx));
+                    frames(cx);
+                }
+            }
+        }
+        // Una marca elegida arriba, y una campaña resaltada en el visor del feed.
+        let (brand, campaign, post) = ids;
+        app.update(cx, |a, cx| {
+            a.mk_go_view("resumen", cx);
+            a.mk.feed_campaign = Some(campaign.clone());
+        });
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_set_brand(&brand, cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_open_post(&post, cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_open_campaign(&campaign, cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_open_brand(&brand, cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_close_page(cx));
+        frames(cx);
+        assert_eq!(app.read_with(cx, |a, _| a.mk.view), "resumen");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
