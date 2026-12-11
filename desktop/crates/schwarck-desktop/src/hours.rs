@@ -80,18 +80,34 @@ pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
 /// «Copiar resumen de la semana»: las horas de la semana que empieza el lunes `monday`, por
 /// proyecto y tarea (con sus notas) y por día, en texto para pegar en un informe o un correo.
 /// `scope` es el espacio que se ve («GTC»), o vacío con todos.
+const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
 pub fn week_report(w: &Work, monday: &str, scope: &str) -> String {
-    const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-    const DAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
     let Ok(start) = chrono::NaiveDate::parse_from_str(monday, "%Y-%m-%d") else { return String::new() };
     let end = start + chrono::Duration::days(6);
-    let (from, to) = (start.format("%Y-%m-%d").to_string(), end.format("%Y-%m-%d").to_string());
-    let list: Vec<&TimeEntry> = w.time.iter().filter(|e| !e.running && e.date.as_str() >= from.as_str() && e.date.as_str() <= to.as_str()).collect();
     let range = if start.month() == end.month() {
         format!("del {} al {} de {} de {}", start.day(), end.day(), MONTHS[end.month0() as usize], end.year())
     } else {
         format!("del {} de {} al {} de {} de {}", start.day(), MONTHS[start.month0() as usize], end.day(), MONTHS[end.month0() as usize], end.year())
     };
+    period_report(w, start, end, &range, scope)
+}
+
+/// Las horas de un mes entero (el de `day`), para cobrar por horas o cerrar el mes con un cliente.
+/// En lugar de «Por día» lleva «Por semana» (semanas de lunes a domingo, recortadas al mes).
+pub fn month_report(w: &Work, day: &str, scope: &str) -> String {
+    let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else { return String::new() };
+    let Some(start) = d.with_day(1) else { return String::new() };
+    let next = if start.month() == 12 { chrono::NaiveDate::from_ymd_opt(start.year() + 1, 1, 1) } else { chrono::NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1) };
+    let Some(end) = next.map(|n| n - chrono::Duration::days(1)) else { return String::new() };
+    let range = format!("de {} de {}", MONTHS[start.month0() as usize], start.year());
+    period_report(w, start, end, &range, scope)
+}
+
+fn period_report(w: &Work, start: chrono::NaiveDate, end: chrono::NaiveDate, range: &str, scope: &str) -> String {
+    const DAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+    let (from, to) = (start.format("%Y-%m-%d").to_string(), end.format("%Y-%m-%d").to_string());
+    let list: Vec<&TimeEntry> = w.time.iter().filter(|e| !e.running && e.date.as_str() >= from.as_str() && e.date.as_str() <= to.as_str()).collect();
     let total: f64 = list.iter().map(|e| e.minutes).sum();
     let scope = if scope.trim().is_empty() { String::new() } else { format!(" · {}", scope.trim()) };
     let mut out = vec![format!("Horas {range}{scope}: {}", duration_text(total))];
@@ -134,15 +150,34 @@ pub fn week_report(w: &Work, monday: &str, scope: &str) -> String {
             out.push(format!("- {title}: {}{notes}", duration_text(mins(es))));
         }
     }
-    let per_day: Vec<String> = (0..7)
-        .filter_map(|i| {
-            let d = (start + chrono::Duration::days(i)).format("%Y-%m-%d").to_string();
-            let m: f64 = list.iter().filter(|e| e.date == d).map(|e| e.minutes).sum();
-            (m > 0.0).then(|| format!("{} {}", DAYS[i as usize], duration_text(m)))
-        })
-        .collect();
+    let days = (end - start).num_days();
     out.push(String::new());
-    out.push(format!("Por día: {}", per_day.join(" · ")));
+    if days <= 6 {
+        let per_day: Vec<String> = (0..=days)
+            .filter_map(|i| {
+                let day = start + chrono::Duration::days(i);
+                let d = day.format("%Y-%m-%d").to_string();
+                let m: f64 = list.iter().filter(|e| e.date == d).map(|e| e.minutes).sum();
+                (m > 0.0).then(|| format!("{} {}", DAYS[day.weekday().num_days_from_monday() as usize], duration_text(m)))
+            })
+            .collect();
+        out.push(format!("Por día: {}", per_day.join(" · ")));
+    } else {
+        // Semanas de lunes a domingo, recortadas al periodo: «1–7 dic 4 h».
+        let mut weeks: Vec<String> = Vec::new();
+        let mut a = start;
+        while a <= end {
+            let b = (a + chrono::Duration::days(6 - a.weekday().num_days_from_monday() as i64)).min(end);
+            let (fa, fb) = (a.format("%Y-%m-%d").to_string(), b.format("%Y-%m-%d").to_string());
+            let m: f64 = list.iter().filter(|e| e.date.as_str() >= fa.as_str() && e.date.as_str() <= fb.as_str()).map(|e| e.minutes).sum();
+            if m > 0.0 {
+                let label = if a == b { a.day().to_string() } else { format!("{}–{}", a.day(), b.day()) };
+                weeks.push(format!("{label} {} {}", &MONTHS[a.month0() as usize][..3], duration_text(m)));
+            }
+            a = b + chrono::Duration::days(1);
+        }
+        out.push(format!("Por semana: {}", weeks.join(" · ")));
+    }
     out.join("\n")
 }
 
@@ -526,8 +561,12 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                         .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(-7, cx))),
                 )
                 .child(
-                    hero_button_md("hr-week", Some(IconName::Copy), "Copiar esta semana", BtnVariant::Ghost, p)
+                    hero_button_md("hr-week", Some(IconName::Copy), "Esta semana", BtnVariant::Ghost, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(0, cx))),
+                )
+                .child(
+                    hero_button_md("hr-month", Some(IconName::Copy), "Este mes", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_report(0, cx))),
                 )
                 .child(
                     hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Secondary, p)
@@ -1006,6 +1045,17 @@ impl SchwarckApp {
         self.copy_with_toast(text, msg.into(), cx);
     }
 
+    /// «Copiar horas del mes»: `offset_months` 0 = este mes, -1 = el anterior.
+    pub fn copy_month_report(&mut self, offset_months: i32, cx: &mut Context<Self>) {
+        let today = chrono::NaiveDate::parse_from_str(&today_iso(), "%Y-%m-%d").unwrap_or_default();
+        let total = today.year() * 12 + today.month0() as i32 + offset_months;
+        let day = chrono::NaiveDate::from_ymd_opt(total.div_euclid(12), total.rem_euclid(12) as u32 + 1, 1).unwrap_or(today);
+        let scope = self.current_space().map(|s| if s.key.is_empty() { s.name.clone() } else { s.key.clone() }).unwrap_or_default();
+        let text = month_report(&self.work(), &day.format("%Y-%m-%d").to_string(), &scope);
+        let msg = if offset_months == 0 { "Resumen de este mes copiado" } else { "Resumen del mes pasado copiado" };
+        self.copy_with_toast(text, msg.into(), cx);
+    }
+
     pub fn hours_start_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let note: String = self.hours_note.read(cx).value().trim().chars().take(200).collect();
         let task = (self.hours_t_task != "_none").then(|| self.hours_t_task.clone()).unwrap_or_default();
@@ -1404,6 +1454,11 @@ mod tests {
         assert_eq!(lines.last().copied(), Some("Por día: lun 1 h · mar 30 min · mié 2 h"));
         assert!(week_report(&w, "2026-11-30", "").starts_with("Horas del 30 de noviembre al 6 de diciembre de 2026: 45 min"));
         assert!(week_report(&w, "2026-11-23", "").ends_with("Sin horas registradas."));
+        // El mes: todo diciembre (sin la entrada de noviembre), con semanas recortadas al mes.
+        let m = month_report(&w, "2026-12-15", "GTC");
+        assert!(m.starts_with("Horas de diciembre de 2026 · GTC: 4 h 15 min"), "{m}");
+        assert_eq!(m.lines().last(), Some("Por semana: 1–6 dic 45 min · 7–13 dic 3 h 30 min"));
+        assert!(month_report(&w, "2026-11-02", "").ends_with("Sin horas registradas."));
     }
 
     #[test]

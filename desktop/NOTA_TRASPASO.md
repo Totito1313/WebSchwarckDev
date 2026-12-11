@@ -124,3 +124,11 @@ Alan pidió que todo pase por Supabase y tenga copia allí, con los archivos en 
 - Sin probar: ninguna subida, bajada ni firma real contra Supabase (no hay sesión en la nube), nada en Windows. Al probar: subir un recibo sin conexión y ver que sube al sincronizar; abrir uno desde otro equipo (debe firmarse); que la isla o el aviso de sincronía no se quejen si el bucket rechaza un tipo de archivo.
 - Falta en la web: el panel y los documentos públicos aún no entienden `storage://`. La web, el renderizador de documentos públicos y la app del teléfono tienen que firmar esas rutas (con la sesión del estudio, o con una función de servidor para lo público) antes de mostrarlas. Hasta entonces, una imagen subida desde el escritorio no se ve en la web.
 - Portal de clientes: sus imágenes siguen en el bucket `portal` y se suben desde la web.
+
+## Añadidos útiles: búsqueda, resúmenes de horas y cuentas por espacio (11 de diciembre)
+
+- **Ctrl+F** lleva al buscador de la lista abierta (Leads, Clientes, Propuestas, Cotizaciones, Facturas, Catálogo, Tareas, Gastos). Solo sin ventanas encima (`section_has_search` y `on_key_down` en `main.rs`).
+- **Resumen de horas para pegar**: en Horas, «Semana pasada», «Esta semana» y «Este mes» copian un texto con el total, cada proyecto y sus tareas (con notas) y el reparto por día (semana) o por semana (mes). Respeta el espacio elegido y lo pone en la cabecera (p. ej. «· GTC»). También en Ctrl+K: «Copiar horas de esta semana / la semana pasada / este mes / el mes pasado». Código: `week_report`, `month_report` y `period_report` en `hours.rs`, con prueba.
+- **Estado de cuenta y recordatorio por espacio**: con un espacio elegido, el PDF de estado de cuenta y el recordatorio de WhatsApp de un cliente cuentan solo las facturas de ese espacio y usan sus datos de facturación (las tres empresas de Patricio). `spaces::statement_in_space` en `schwarck-core` (con prueba) y `statement_in_view` en `main.rs`. Con «Todos» sale como antes.
+- **Sincronizar (F5) también sube archivos pendientes**: si quedaron archivos sin subir (sin conexión o sin sesión), suben tras un sync correcto.
+- Por probar en Windows: que Ctrl+F no choque con el buscador de Ctrl+K ni con campos con foco, y el portapapeles con acentos.

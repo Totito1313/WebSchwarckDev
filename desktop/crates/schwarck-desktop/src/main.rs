@@ -404,6 +404,7 @@ pub enum PaletteCommand {
     Sync,
     /// Copiar el resumen de horas de la semana (0) o de la pasada (-7).
     WeekHours(i64),
+    MonthHours(i32),
     Timer,
     Theme,
 }
@@ -2917,6 +2918,8 @@ impl SchwarckApp {
             (PaletteCommand::Theme, theme_label, "tema oscuro claro modo"),
             (PaletteCommand::WeekHours(0), "Copiar horas de esta semana", "resumen informe semanal reporte"),
             (PaletteCommand::WeekHours(-7), "Copiar horas de la semana pasada", "resumen informe semanal reporte anterior"),
+            (PaletteCommand::MonthHours(0), "Copiar horas de este mes", "resumen informe mensual reporte cobrar"),
+            (PaletteCommand::MonthHours(-1), "Copiar horas del mes pasado", "resumen informe mensual reporte anterior cobrar"),
         ] {
             if hit(&format!("{lbl} {extra}")) {
                 out.push(PaletteHit { id: format!("x-{lbl}"), label: lbl.into(), sub: "Acción".into(), target: PaletteTarget::Command(cmd) });
@@ -2958,6 +2961,7 @@ impl SchwarckApp {
             PaletteTarget::Space(f) => self.set_space_filter(f, cx),
             PaletteTarget::Command(PaletteCommand::Sync) => self.trigger_sync(cx),
             PaletteTarget::Command(PaletteCommand::WeekHours(offset)) => self.copy_week_report(offset, cx),
+            PaletteTarget::Command(PaletteCommand::MonthHours(offset)) => self.copy_month_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {
                 let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
@@ -4961,7 +4965,13 @@ impl SchwarckApp {
             let _ = weak.update(cx, |this, cx| {
                 this.syncing = false;
                 match res {
-                    Ok(ok) => this.reload(ok, Tone::Success, cx),
+                    Ok(ok) => {
+                        this.reload(ok, Tone::Success, cx);
+                        // Los archivos que se quedaron sin subir (sin conexión o sin sesión) suben con el sync.
+                        if this.files_waiting() > 0 {
+                            this.flush_files(false, cx);
+                        }
+                    }
                     Err(e) => this.reload(e, Tone::Warning, cx),
                 }
             });
