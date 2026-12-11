@@ -332,7 +332,7 @@ mod tests {
 /// Entrada escalonada de filas de lista o tabla: cada fila aparece con un fundido y sube 6 px,
 /// un poco después de la anterior (28 ms por fila, hasta la fila 14). Usa `top` relativo, así no
 /// mueve el resto de la tabla mientras entra.
-pub fn animate_row_enter(id: impl Into<ElementId>, index: usize, el: Div) -> AnimationElement<Div> {
+pub fn animate_row_enter<E: gpui::IntoElement + Styled + 'static>(id: impl Into<ElementId>, index: usize, el: E) -> AnimationElement<E> {
     const BASE_MS: f32 = 260.0;
     const STEP_MS: f32 = 28.0;
     let lag = index.min(14) as f32 * STEP_MS;

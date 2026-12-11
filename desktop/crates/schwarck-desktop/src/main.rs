@@ -12,6 +12,7 @@ mod biblioteca_view;
 mod catalog_view;
 mod customers;
 mod copia_view;
+mod create_view;
 mod dinero_view;
 mod files;
 mod formas_view;
@@ -4427,7 +4428,26 @@ impl SchwarckApp {
             )
             .flex()
             .flex_col()
-            .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(spec.title.clone()))
+            .child(match create_view::create_meta(kind) {
+                // Lo que se crea desde «Crear»: el icono de su zona y para qué sirve, como en el panel.
+                Some((ico, tone, hint)) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .pr(px(32.0))
+                    .child(div().size(px(38.0)).flex_none().rounded(px(12.0)).bg(p.tone_soft_bg(tone)).flex().items_center().justify_center().child(icon(ico, 18.0, p.tone_fg(tone))))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(spec.title.clone()))
+                            .child(div().text_xs().text_color(p.muted).child(hint)),
+                    )
+                    .into_any_element(),
+                None => div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(spec.title.clone()).into_any_element(),
+            })
             .child(body)
             .child(footer);
         if spec.close_trigger {
@@ -5384,31 +5404,7 @@ impl SchwarckApp {
                 );
                 (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
             }
-            IslandPopover::Create => {
-                let zones = ["Ventas", "Trabajo", "Dinero", "Crecer"];
-                let active_key = self.last_create_key.as_deref();
-                let top_key = self.most_used_create_key();
-                let mut col = div().w(px(252.0)).flex().flex_col().gap(px(2.0));
-                for (gi, zone) in zones.into_iter().enumerate() {
-                    if gi > 0 { col = col.child(div().my(px(3.0)).child(separator_h(p))); }
-                    col = col.child(dropdown_section_header(zone, p));
-                    for (ii, &(key, z, lbl, ico, modal)) in CREATE_ACTIONS.iter().enumerate() {
-                        if z != zone { continue; }
-                        let badge = if active_key == Some(key) {
-                            Some("Botón".into())
-                        } else if top_key.as_deref() == Some(key) {
-                            Some("Frec.".into())
-                        } else {
-                            None
-                        };
-                        col = col.child(
-                            dropdown_item(ElementId::Name(format!("cr-drop-{gi}-{ii}").into()), Some(ico), lbl, None, badge, false, p)
-                                .on_click(cx.listener(move |this, _ev, w, cx| this.trigger_create_action(key, modal, w, cx))),
-                        );
-                    }
-                }
-                (70.0, popover_surface(anim_id, 264.0, col.into_any_element(), p).into_any_element())
-            }
+            IslandPopover::Create => (70.0, self.render_create_panel(anim_id, p, cx)),
             IslandPopover::Account => {
                 let theme_grp = toggle_button_group(
                     vec![
@@ -5936,6 +5932,7 @@ impl Render for SchwarckApp {
                 .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
                 .into_any_element(),
             group_segment_right("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
+                .tip("Todo lo que puedes crear", p)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
                 .into_any_element(),
@@ -6905,5 +6902,45 @@ mod motion_render_tests {
                 cx.run_until_parked();
             }
         }
+    }
+}
+
+/// La app entera en una ventana de prueba: el panel «Crear» y los formularios que abre se pintan
+/// sin fallar, en claro y en oscuro.
+#[cfg(test)]
+mod create_panel_tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn create_panel_and_its_forms_render(cx: &mut TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("schwarck-create-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas de este módulo son las únicas que leen la variable.
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        for dark in [false, true] {
+            app.update_in(cx, |a, w, cx| a.set_theme(if dark { AppTheme::Dark } else { AppTheme::Light }, w, cx));
+            app.update(cx, |a, cx| a.toggle_popover(IslandPopover::Create, cx));
+            frames(cx);
+            assert_eq!(app.read_with(cx, |a, _| a.active_popover), Some(IslandPopover::Create));
+            for kind in [ModalKind::NewCustomer, ModalKind::NewLead, ModalKind::NewCatalogItem, ModalKind::NewExpense, ModalKind::NewCampaign] {
+                app.update_in(cx, |a, w, cx| a.open_modal(kind, w, cx));
+                frames(cx);
+                app.update(cx, |a, cx| a.close_modal(cx));
+                frames(cx);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
