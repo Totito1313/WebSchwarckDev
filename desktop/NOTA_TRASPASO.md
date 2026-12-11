@@ -26,6 +26,25 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 - **Inicio en los ajustes.** `load_home_layout`, `load_home_shortcuts` y `load_home_notes` (en `schwarck-core/src/models.rs`) leen `settings.home` y, si no hay, lo que había en `sync_meta` (`ui:home_*:v1`); los `save_home_*` escriben en los ajustes con `save_settings`. En `main.rs`, cada guardado de Inicio llama a `sync_biz_home` para copiar `home` a `self.biz`; si no, el siguiente `neg_put` o guardado del editor de documentos pisaría la disposición con la vieja. `refresh_data` vuelve a leer la disposición y los accesos. La galería usa `add_home_widget_from_gallery` (antes `toggle_home_widget_in_gallery`).
 - **Negocio › Biblioteca.** Sección nueva `Section::Biblioteca`. Reglas en `negocio.rs` (`library`, `lib_filter`, `lib_move`, `lib_save_section`, `lib_save_block`, `lib_duplicate`, `lib_remove`, `lib_uses`), pantalla y ventanas en `biblioteca_view.rs` (`BibliotecaUi` en `app.lib`, `ModalKind::LibEdit` dibujada con `portal_view::dialog_shell`). Los campos de la ventana se crean al abrirla y se leen al pulsar «Guardar». Quitar pasa por `lib_confirmed` (`__lib_section__`, `__lib_block__`).
 
+## Revisión de funciones y mejoras (11 de diciembre, tarde)
+
+Alan pidió revisar cada pantalla, completar lo que faltaba y mejorar lo que valga la pena, con el diseño del kit Hero UI (no hace falta 1:1 con la web). Hecho desde la nube; nada probado en Windows.
+
+- `3a63fd6` — **Barra, buscador y atajos.** La sincronización y la entrada ya no bloquean la ventana (hilo aparte). «Crear» de la barra crea lo de la sección en la que estás. El buscador (Ctrl+K) encuentra proyectos, tareas y páginas, tiene acciones («Crear…», comandos) y se maneja con flechas y Enter (`palette_sel`, `hero_list_item_sel` en `schwarck-ui`). Atajos: Ctrl+N crea, Ctrl+1..6 cambia de zona, F5 o Ctrl+R sincroniza. Cada zona recuerda su última sección (`ui:zona:<area>` en `sync_meta`).
+- `348e713` — **Ventas.** PDF con los datos de Mi negocio (`PdfBrand` en `schwarck-pdf`: nombre, lema y contacto; antes iba fijo «Schwarck Developer»), cliente tal como quedó en el documento, notas con salto de línea, «… y N líneas más», sin filas a cero y con la etiqueta de impuesto del documento. Cliente: «Estado de cuenta» en PDF, «Recordar el pago» por WhatsApp (con el nombre del negocio y el saldo en Bs. si hay tasa) y «Cotización» / «Factura» nuevas para ese cliente. Cobros: botón de WhatsApp en cada factura abierta. Documentos: «Duplicar» y «Ver en PDF» en el menú. Leads: la vista (lista o tablero) se recuerda. CSV de leads y documentos con más columnas, a Descargas y copiado. Los PDF se guardan en `<carpeta de datos>/pdfs` y se abren con `cx.open_url(file://…)` en lugar de `cmd /C start`. Los errores al guardar ahora avisan en vez de perderse.
+- `8fd858e` — **Trabajo.** Al cerrar la ventana o salir se guarda lo pendiente (página abierta, lead, notas de Inicio y el documento en edición: `flush_before_quit`, enganchado con `on_window_should_close`). Renombrar una página pone al día los enlaces de sus tareas también al cerrarla o cambiar de página (`page_apply_rename`). Horas: aviso «Ya está en la factura …» al editar una entrada facturada. Tarea: «Duplicar la tarea» en «Más». Proyecto: la actividad muestra también las notas del registro (tarea borrada, cambios de estado).
+- `590604c` — **Marketing.** Los grupos de hashtags de la marca salen como chips bajo «Hashtags» y se suman con un clic sin repetir. Los resultados suben y bajan de 10 en 10 con Mayús. Escribir en la pieza o en la marca guarda solo esa fila, sin releer toda la base en cada tecla.
+- `1379710` — **Gastos.** «Repetir hoy» en la barra de los gastos marcados (copia con fecha de hoy, sin el recibo). Fuera dos funciones sin uso.
+
+Comprobar en Windows, además de lo de abajo:
+
+- Que cerrar la ventana con la X guarda la página o el documento abiertos (el gancho de cierre no se probó en una ventana real).
+- Que «Ver en PDF», «Estado de cuenta» y «Recordar el pago» abren el PDF y WhatsApp con la app del sistema.
+- Que el elemento elegido en el buscador se ve al bajar con las flechas (la lista no se desplaza sola hasta él).
+- Que la barra de Gastos con cuatro botones cabe en pantallas estrechas.
+
+Queda por hacer en esta revisión, cuando el hilo de Espacios termine con `main.rs` y `projects.rs`: quitar el envío viejo de `NewPayTemplate` (`main.rs`) y su formulario (`forms.rs`), y que el filtro de marca de Marketing no se quede apuntando a una marca borrada. El estado de cuenta suma en dólares (no hay un modelo de moneda por cliente). `catalog_view.rs` es el muestrario del kit para desarrollo, con avisos de ejemplo a propósito.
+
 ## Sin verificar
 
 - Compilación en Windows y el `.exe`.
