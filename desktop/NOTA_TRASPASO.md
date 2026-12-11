@@ -181,3 +181,15 @@ Para mirar en Windows: que Tab recorra los campos de un formulario en orden y qu
 - **Proyectos › lista**: cada tarjeta con la entrega pasada dice «La entrega era hace N días» y la cabecera cuenta cuántos hay. `late_days` en `projects.rs` (con prueba).
 - **Clientes › «Sin facturar»**: en la página del cliente, sus proyectos con horas o tareas de precio fijo terminadas fuera de factura, con el importe y «Facturar» (que abre Facturar horas). En espacios sin facturación (GTC) solo se informa.
 - Por mirar en Windows: que el widget nuevo se pueda añadir y guardar en Inicio, y que «Repetir el mes que viene» abra el editor con el borrador.
+
+## Cuarta ronda de interfaz y nuevo «Crear» (11 de diciembre, madrugada)
+
+Solo visual, sin atajos nuevos. Probado en Linux (cargo test: 105 + 74 + 22); en Windows falta mirarlo a ojo:
+
+- **Gráficas**: las barras y líneas crecen desde la base al aparecer o al cambiar el dato; la dona se dibuja en barrido; los anillos, medidores y barras de progreso (proyectos, tareas, marketing, cobro de documentos, hitos) se rellenan. Revisar que no parpadean al pasar el ratón (la animación solo se repite si cambian los datos).
+- **Filas**: las de las tablas (tareas, documentos, clientes, catálogo) y las tarjetas del tablero entran escalonadas al abrir la pantalla. Las tarjetas del tablero se elevan con sombra al pasar el ratón.
+- **Tooltip** del kit con fundido corto. **Aviso flotante** con una línea fina que marca el tiempo y salida animada. **Velo** de las ventanas emergentes con fundido.
+- **Panel «Crear»** (flecha del botón Crear): espacio a la vista arriba (tocarlo abre el selector), tarjeta grande con lo de esta pantalla y otra con lo que más se crea, resto por zonas con icono de color y una línea de ayuda; facturar sale apagado en un espacio sin facturación. Mirar que cabe en la ventana a 1280 px de ancho.
+- **Formularios de creación** con el icono y el color de su zona en la cabecera.
+- **Espacio de lo nuevo**: tareas sin proyecto, documentos, gastos, leads, publicaciones y páginas creados con un espacio a la vista se quedan en él. Con «Todos» no cambia.
+- Arreglo: un dato no finito (0/0) en una gráfica ya no rompe el trazo.
