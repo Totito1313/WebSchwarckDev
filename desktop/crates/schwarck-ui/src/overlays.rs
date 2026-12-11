@@ -94,8 +94,23 @@ pub fn dropdown_item(
     danger: bool,
     p: Palette,
 ) -> Stateful<Div> {
-    let fg = if danger { p.danger } else { p.fg };
     let ico_c = if danger { p.danger } else { p.muted };
+    let lead = ico.map(|i| icon(i, 16.0, ico_c).into_any_element());
+    dropdown_item_lead(id, lead, label, description, shortcut, danger, p)
+}
+
+/// [`dropdown_item`] con cualquier cosa delante en lugar del icono (la marca de un espacio, un
+/// logo, un punto de color…).
+pub fn dropdown_item_lead(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    description: Option<SharedString>,
+    shortcut: Option<SharedString>,
+    danger: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let fg = if danger { p.danger } else { p.fg };
     let hover_bg = p.surface_tertiary;
 
     let mut row = div()
@@ -113,8 +128,8 @@ pub fn dropdown_item(
         .active(move |s| s.bg(hover_bg).opacity(0.9))
         .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, 16.0);
 
-    if let Some(i) = ico {
-        row = row.child(div().flex_none().child(icon(i, 16.0, ico_c)));
+    if let Some(l) = lead {
+        row = row.child(div().flex_none().flex().items_center().child(l));
     }
 
     let mut text_col = div()

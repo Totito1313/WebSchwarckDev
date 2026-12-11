@@ -7,7 +7,7 @@
 
 use crate::SchwarckApp;
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, px};
 use schwarck_core::backup::{ago, size_text};
 use schwarck_core::storage::{self as st, FileRef};
 use schwarck_core::work::now_ms;
@@ -168,30 +168,85 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         ),
         p,
     );
-    let stat = |label: &str, value: String, tone: Option<Tone>| stat_card(label.to_string(), value, "", tone, p);
+    let media = st::media_dir();
+    let here = all.iter().filter(|i| st::local_path(&media, &i.file).exists()).count();
+    let tile = |label: &str, value: String, ico: IconName, tone: Option<Tone>| {
+        let (bg, fg) = match tone {
+            Some(t) => (p.tone_soft_bg(t), p.tone_fg(t)),
+            None => (p.surface_secondary, p.muted),
+        };
+        div()
+            .flex_1()
+            .min_w(px(160.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .rounded(px(20.0))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .p(px(14.0))
+            .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(bg).child(icon(ico, 16.0, fg)))
+            .child(div().flex().flex_col().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string())))
+    };
     let stats = div()
         .w_full()
-        .grid()
-        .grid_cols(3)
+        .flex()
+        .flex_wrap()
         .gap(px(12.0))
-        .child(stat("Archivos", all.len().to_string(), None))
-        .child(stat("Ocupan", size_text(total), None))
-        .child(stat("Por subir", waiting.to_string(), (waiting > 0).then_some(Tone::Warning)));
+        .child(tile("Archivos", all.len().to_string(), IconName::Folder, None))
+        .child(tile("Ocupan en Supabase", size_text(total), IconName::CloudCheck, None))
+        .child(tile("En este equipo", here.to_string(), IconName::Display, None))
+        .child(tile("Por subir", waiting.to_string(), IconName::ArrowUpFromLine, (waiting > 0).then_some(Tone::Warning)));
 
-    let tabs = toggle_button_group(
-        VIEWS
-            .into_iter()
-            .map(|(k, label)| {
-                toggle_group_item(ElementId::Name(format!("fl-view-{k}").into()), None, Some(label.into()), app.files_view == k, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.files_view = k;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect(),
-        p,
-    );
+    // Cuánto ocupa cada tipo: una barra repartida y su leyenda.
+    let groups: [(&str, gpui::Hsla, u64); 5] = [
+        ("Imágenes", p.accent, all.iter().filter(|i| i.file.is_image()).map(|i| i.file.size).sum()),
+        ("PDF", p.danger, all.iter().filter(|i| i.file.is_pdf()).map(|i| i.file.size).sum()),
+        ("Exportables", p.success, all.iter().filter(|i| !i.file.is_image() && !i.file.is_pdf() && i.kind == "export").map(|i| i.file.size).sum()),
+        ("Copias", p.warning, all.iter().filter(|i| i.kind == "backup").map(|i| i.file.size).sum()),
+        ("Otros", p.muted, all.iter().filter(|i| !i.file.is_image() && !i.file.is_pdf() && i.kind != "export" && i.kind != "backup").map(|i| i.file.size).sum()),
+    ];
+    let used: u64 = groups.iter().map(|g| g.2).sum();
+    let usage = (used > 0).then(|| {
+        let mut bar = div().w_full().h(px(10.0)).flex().rounded_full().overflow_hidden().bg(p.surface_secondary);
+        let mut legend = div().flex().flex_wrap().gap(px(16.0));
+        for (label, color, bytes) in groups {
+            if bytes == 0 {
+                continue;
+            }
+            bar = bar.child(div().h_full().w(gpui::relative(bytes as f32 / used as f32)).border_r_2().border_color(p.surface).bg(color));
+            legend = legend.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(div().size(px(8.0)).rounded_full().bg(color))
+                    .child(label)
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(size_text(bytes))),
+            );
+        }
+        surface_card(p).w_full().flex().flex_col().gap(px(10.0)).p(px(16.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Qué ocupa más")).child(bar).child(legend)
+    });
+
+    // Las vistas: pestañas con su indicador que se desliza y cuántos hay en cada una.
+    let view_idx = VIEWS.iter().position(|(k, _)| *k == app.files_view).unwrap_or(0);
+    let tab_items: Vec<gpui::AnyElement> = VIEWS
+        .into_iter()
+        .enumerate()
+        .map(|(i, (k, label))| {
+            let n = list_items(&rows, &pending, k, "", allowed.as_deref()).len();
+            tab_item(ElementId::Name(format!("fl-view-{k}").into()), None, if n > 0 { format!("{label} {n}") } else { label.to_string() }, i == view_idx, TabsVariant::Track, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.files_view = k;
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let tabs = sliding_tabs(&app.tabs_reg, "fl-views", view_idx, TabsVariant::Track, tab_items, p);
     let bar = div()
         .flex()
         .flex_wrap()
@@ -200,7 +255,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .gap(px(12.0))
         .child(crate::views::ventas_search_field(app, "fl-q-clr", 256.0, p, cx))
         .child(tabs);
-    let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(stats).child(bar);
+    let mut page = div().w_full().flex().flex_col().gap(px(20.0)).child(header).child(stats).children(usage).child(bar);
 
     if items.is_empty() {
         let (title, text) = if all.is_empty() {
@@ -214,7 +269,6 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     }
 
     let now = now_ms();
-    let media = st::media_dir();
     let shown = items.len().min(300);
     let mut list = div().mx(px(-8.0)).flex().flex_col();
     for it in items.iter().take(shown) {
@@ -273,7 +327,12 @@ fn file_row(app: &SchwarckApp, it: &FileItem, media: &std::path::Path, now: i64,
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored(f_open.clone(), cx)))
-        .child(crate::copia_view::round_icon(ico, 36.0, 12.0, p.surface_tertiary, p.muted))
+        // Una imagen que está en este equipo se ve en miniatura; lo demás, con su icono.
+        .child(if here && it.file.is_image() {
+            div().size(px(40.0)).flex_none().rounded(px(12.0)).overflow_hidden().bg(p.surface_tertiary).child(gpui::img(local.clone()).size(px(40.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover)).into_any_element()
+        } else {
+            crate::copia_view::round_icon(ico, 40.0, 12.0, p.surface_tertiary, p.muted).into_any_element()
+        })
         .child(
             div()
                 .flex_1()

@@ -387,18 +387,23 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         false,
         p,
     ));
+    // Qué mostrar: pestañas con su indicador que se desliza.
     let shows: [(&'static str, String, Option<IconName>); 3] =
-        [("all", format!("Todo · {}", all.len()), None), ("sections", format!("Secciones · {n_sections}"), Some(IconName::SquareArticle)), ("blocks", format!("Bloques · {n_blocks}"), Some(IconName::LayoutHeaderCellsLarge))];
-    let seg = div().flex().children(shows.into_iter().enumerate().map(|(i, (k, label, ico))| {
-        let mut content = div().flex().items_center().gap(px(6.0)).text_sm();
-        if let Some(ico) = ico {
-            content = content.child(icon(ico, 16.0, if ui.show == k { p.fg } else { p.muted }));
-        }
-        hero_toggle_segment(ElementId::Name(format!("lib-show-{k}").into()), i, 3, ui.show == k, p).child(content.child(label)).on_click(cx.listener(move |this, _ev, _w, cx| {
-            this.lib.show = k;
-            cx.notify();
-        }))
-    }));
+        [("all", format!("Todo {}", all.len()), None), ("sections", format!("Secciones {n_sections}"), Some(IconName::SquareArticle)), ("blocks", format!("Bloques {n_blocks}"), Some(IconName::LayoutHeaderCellsLarge))];
+    let show_idx = shows.iter().position(|(k, _, _)| *k == ui.show).unwrap_or(0);
+    let show_items: Vec<AnyElement> = shows
+        .into_iter()
+        .enumerate()
+        .map(|(i, (k, label, ico))| {
+            tab_item(ElementId::Name(format!("lib-show-{k}").into()), ico, label, i == show_idx, TabsVariant::Track, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.lib.show = k;
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let seg = sliding_tabs(&app.tabs_reg, "lib-show", show_idx, TabsVariant::Track, show_items, p);
     let mut add_block = div().relative().child(
         hero_button_icon("lib-add-block", IconName::Plus, "Bloque de propuesta", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.lib_toggle_menu("add".into(), cx))),
     );
@@ -427,29 +432,24 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
 
     let mut col = div().w_full().flex().flex_col().gap(px(16.0)).child(page_header("Negocio", "Biblioteca", "Los textos y bloques que reutilizas en tus facturas, cotizaciones y propuestas.", None, p)).child(bar);
 
-    // Los tipos de sección, cuando hay más de uno.
+    // Los tipos de sección, cuando hay más de uno: también con su indicador deslizante.
     if used.len() > 1 && ui.show != "blocks" {
-        let mut chips = div().flex().flex_wrap().gap(px(6.0));
-        for c in std::iter::once("").chain(used.iter().copied()) {
-            let on = ui.cat == c;
-            chips = chips.child(
-                div()
-                    .id(ElementId::Name(format!("lib-cat-{c}").into()))
-                    .rounded_full()
-                    .px(px(12.0))
-                    .py(px(4.0))
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(p.fg).text_color(p.bg))
-                    .when(!on, |d| d.bg(p.surface_secondary).text_color(p.muted).hover(move |s| s.text_color(p.fg)))
-                    .child(if c.is_empty() { "Todos los tipos" } else { c })
+        let cats: Vec<&'static str> = std::iter::once("").chain(used.iter().copied()).collect();
+        let cat_idx = cats.iter().position(|c| *c == ui.cat).unwrap_or(0);
+        let cat_items: Vec<AnyElement> = cats
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, c)| {
+                tab_item(ElementId::Name(format!("lib-cat-{c}").into()), None, if c.is_empty() { "Todos los tipos" } else { c }, i == cat_idx, TabsVariant::Bare, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.lib.cat = c;
                         cx.notify();
-                    })).pressable(None, 999.0, p),
-            );
-        }
-        col = col.child(chips);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        col = col.child(sliding_tabs(&app.tabs_reg, "lib-cats", cat_idx, TabsVariant::Bare, cat_items, p));
     }
 
     if all.is_empty() {

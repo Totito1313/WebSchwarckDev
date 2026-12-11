@@ -15,7 +15,7 @@ use crate::{ConfirmDelete, Section, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, Image, ImageFormat, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, img, linear_color_stop, linear_gradient, px,
+    StyledImage, Window, div, img, linear_color_stop, linear_gradient, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use schwarck_core::editor::Settings;
@@ -28,7 +28,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 /// Las pestañas (la última solo existe en el escritorio).
-pub const TABS: [(&str, &str); 4] = [("perfil", "Perfil"), ("marca", "Identidad de marca"), ("facturacion", "Facturación"), ("escritorio", "Escritorio")];
+pub const TABS: [(&str, &str); 5] = [("perfil", "Perfil"), ("marca", "Identidad de marca"), ("facturacion", "Facturación"), ("conexiones", "Conexiones"), ("escritorio", "Escritorio")];
 
 /// Los campos de una línea: clave en los ajustes, etiqueta, lo que se propone y la nota.
 const FIELDS: [(&str, &str, &str, &str); 10] = [
@@ -72,6 +72,9 @@ pub struct NegocioUi {
     pub logo_busy: bool,
     /// El logo ya leído (la `data:` URL y su imagen), para no descodificarlo en cada dibujo.
     logo_cache: RefCell<Option<(String, Option<Arc<Image>>)>>,
+    /// Conexiones: lo último que se comprobó (nada: aún sin mirar).
+    pub health: Option<schwarck_core::health::Report>,
+    pub health_busy: bool,
 }
 
 impl NegocioUi {
@@ -146,6 +149,8 @@ impl NegocioUi {
             seq: 0,
             logo_busy: false,
             logo_cache: RefCell::new(None),
+            health: None,
+            health_busy: false,
         }
     }
 
@@ -340,7 +345,36 @@ impl SchwarckApp {
     pub fn neg_go_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         self.neg.tab = tab;
         self.neg.menu = None;
+        // Conexiones se mira al entrar (y luego con «Comprobar ahora»).
+        if tab == "conexiones" && self.neg.health.is_none() {
+            self.neg_check_health(cx);
+        }
         cx.notify();
+    }
+
+    /// Mi negocio › Conexiones › «Comprobar ahora»: Supabase, la web, las funciones y el MCP.
+    pub fn neg_check_health(&mut self, cx: &mut Context<Self>) {
+        if self.neg.health_busy {
+            return;
+        }
+        self.neg.health_busy = true;
+        cx.notify();
+        let db = self.db.clone();
+        let job = cx.background_executor().spawn(async move {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+            Some(rt.block_on(schwarck_core::health::check_all(&db, schwarck_core::DEFAULT_SUPABASE_KEY)))
+        });
+        cx.spawn(async move |weak, cx| {
+            let report = job.await;
+            let _ = weak.update(cx, |this, cx| {
+                this.neg.health_busy = false;
+                if let Some(r) = report {
+                    this.neg.health = Some(r);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `goTo(check)`: a su pestaña y a su campo, o a Formas de cobro.
@@ -641,7 +675,8 @@ fn logo_view(app: &SchwarckApp, url: &str, side: f32) -> Option<AnyElement> {
     if url.ends_with("/favicon.svg") {
         return Some(brand_logo(side).into_any_element());
     }
-    app.neg.logo_image(url).map(|image| img(image).size(px(side)).into_any_element())
+    // Entero dentro de su caja (sin estirarse ni salirse), sea cuadrado, ancho o alto.
+    app.neg.logo_image(url).map(|image| img(image).size(px(side)).object_fit(gpui::ObjectFit::Contain).into_any_element())
 }
 
 /* ── La pantalla ─────────────────────────────────────────────────────── */
@@ -651,6 +686,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         "marca" => marca(app, p, cx),
         "facturacion" => facturacion(app, p, cx),
         "escritorio" => crate::views::render_desktop_settings(app, p, cx).into_any_element(),
+        "conexiones" => crate::conexiones_view::render(app, p, cx),
         _ => perfil(app, p),
     };
     div().w_full().flex().flex_col().gap(px(16.0)).child(identity_card(app, p, cx)).child(body).into_any_element()
@@ -677,9 +713,12 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
     // El logo (pulsarlo lo cambia).
     let logo_url = ng::text(s, "logo");
     let ink = ng::ink_on(&h1);
-    let inner = match logo_view(app, &logo_url, 88.0) {
-        Some(el) => div().size_full().bg(gpui::white()).flex().items_center().justify_center().p(px(12.0)).child(el),
-        None => div().size_full().bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
+    // El recuadro es de 112 px con 4 px de borde: dentro quedan 104 px con esquinas de 24 px, y el
+    // logo va a 76 px para que ninguna esquina lo corte. GPUI no recorta a los hijos por las esquinas
+    // redondeadas, así que el fondo de dentro lleva su propio redondeo.
+    let inner = match logo_view(app, &logo_url, 76.0) {
+        Some(el) => div().size_full().rounded(px(24.0)).overflow_hidden().bg(gpui::white()).flex().items_center().justify_center().child(el),
+        None => div().size_full().rounded(px(24.0)).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
     };
     let tile = div()
         .id("neg-logo")
@@ -703,6 +742,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .items_center()
                 .justify_center()
                 .gap(px(4.0))
+                .rounded(px(24.0))
                 .bg(gpui::black().opacity(0.55))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
@@ -836,6 +876,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 "marca" => IconName::Palette,
                 "facturacion" => IconName::Receipt,
                 "escritorio" => IconName::Display,
+                "conexiones" => IconName::CloudCheck,
                 _ => IconName::Briefcase,
             };
             tab_item(ElementId::Name(format!("neg-tab-{k}").into()), Some(ico), l, i == idx, TabsVariant::Underline, p)
@@ -1213,7 +1254,7 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         let content: AnyElement = if slot == "main" && has {
             logo_view(app, &main_url, 96.0).unwrap_or_else(|| div().into_any_element())
         } else if let Some(local) = extra.as_ref().and_then(|f| f.storage.as_ref()).map(|r| schwarck_core::storage::local_path(&schwarck_core::storage::media_dir(), r)).filter(|l| l.exists()) {
-            gpui::img(local).size(px(96.0)).into_any_element()
+            gpui::img(local).size(px(96.0)).object_fit(gpui::ObjectFit::Contain).into_any_element()
         } else if let Some(f) = &extra {
             // Las versiones extra: la imagen si está en este equipo; si no, su nombre.
             div().flex().flex_col().items_center().gap(px(4.0)).px(px(8.0)).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(div().max_w_full().truncate().child(f.name.clone())).into_any_element()

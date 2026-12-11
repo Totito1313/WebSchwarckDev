@@ -34,7 +34,7 @@ use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow,
     kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     hero_search_field, search_clear_button, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
-    toggle_button_group, toggle_group_item_compact, widget, widget_more_link, widget_pro,
+    toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -5354,200 +5354,220 @@ pub fn render_desktop_settings(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
+    let seq = |k: &'static str| if app.last_toggled_switch == Some(k) { app.switch_seq } else { 0 };
+    let section = |ico: IconName, title: &str, desc: &str, action: Option<AnyElement>, body: gpui::Div| {
+        hero_card(CardVariant::Default, p)
+            .flex_1()
+            .min_w(px(380.0))
+            .gap(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(12.0))
+                    .child(crate::copia_view::round_icon(ico, 40.0, 14.0, p.surface_secondary, p.fg))
+                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.to_string())).child(div().text_xs().text_color(p.muted).child(desc.to_string())))
+                    .children(action),
+            )
+            .child(body)
+    };
+
+    // Cuenta y sincronización.
+    let account = section(
+        IconName::CloudCheck,
+        "Cuenta y sincronización",
+        "Tu sesión del estudio en Supabase: lo que haces aquí llega al teléfono y al revés.",
+        Some(
+            hero_button("set-conn", "Ver conexiones", BtnVariant::Ghost, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.neg_go_tab("conexiones", cx)))
+                .into_any_element(),
+        ),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(hero_alert(
+                if app.session_email.is_some() { Tone::Success } else { Tone::Default },
+                match &app.session_email {
+                    Some(mail) => format!("Conectado como {mail}"),
+                    None => "Sin sesión: trabajas solo en este equipo".into(),
+                },
+                Some(
+                    match (app.stats.pending_outbox, app.stats.pending_media) {
+                        (0, 0) => "Todo subido.".to_string(),
+                        (c, 0) => format!("{c} cambios esperan para subir."),
+                        (0, f) => format!("{f} archivos esperan para subir."),
+                        (c, f) => format!("{c} cambios y {f} archivos esperan para subir."),
+                    }
+                    .into(),
+                ),
+                None,
+                p,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        hero_button_icon("set-login", if app.session_email.is_some() { IconName::ArrowsRotateRight } else { IconName::PersonPlus }, if app.session_email.is_some() { "Sincronizar ahora" } else { "Iniciar sesión" }, BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| {
+                            if this.session_email.is_some() {
+                                this.trigger_sync(cx);
+                            } else {
+                                this.open_modal(ModalKind::Login, w, cx);
+                            }
+                        })),
+                    )
+                    .children(app.session_email.is_some().then(|| hero_button_icon("set-out", IconName::ArrowRightFromSquare, "Cerrar sesión", BtnVariant::DangerSoft, p).on_click(cx.listener(|this, _ev, _w, cx| this.logout(cx))))),
+            ),
+    );
+
+    // Moneda y tasa del día.
+    let money = section(
+        IconName::CircleDollar,
+        "Tasa del día",
+        "La que usan los estados de cuenta, los documentos y los recordatorios por WhatsApp.",
+        None,
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(div().flex().flex_col().child(sw_figure(format!("1 USD = Bs. {:.2}", app.bcv_rate).replace('.', ","), 24.0, p.fg)).child(div().text_xs().text_color(p.muted).child("Tasa BCV")))
+            .child(hero_button_icon("set-bcv", IconName::Sliders, "Cambiar la tasa", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::SetBcvRate, w, cx)))),
+    );
+
+    // Avisos y no molestar.
+    let quiet = section(
+        if app.dnd_status.active { IconName::BellSlash } else { IconName::Bell },
+        "Avisos y no molestar",
+        "Cuándo te avisa la app y cuándo se calla.",
+        Some(
+            hero_button(
+                "dnd-1h",
+                if app.dnd_status.active { "Reanudar avisos" } else { "Pausar 1 hora" },
+                BtnVariant::Secondary,
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                if this.dnd_status.active {
+                    this.resume_dnd(cx);
+                } else {
+                    this.pause_dnd_1h(cx);
+                }
+            }))
+            .into_any_element(),
+        ),
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                switch_field("sw-dnd-sched", "Silencio por la noche (19:00 a 09:00)", Some("Fuera de tu horario solo llega lo importante.".into()), app.dnd_prefs.enabled, SwitchSize::Md, SwitchIcons::pair(IconName::BellSlash, IconName::Bell), seq("sw-dnd-sched"), p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.last_toggled_switch = Some("sw-dnd-sched");
+                    this.switch_seq += 1;
+                    this.toggle_dnd_schedule(cx);
+                })),
+            )
+            .child(
+                switch_field("sw-dnd-wk", "Silencio los fines de semana", Some("Sin avisos automáticos el sábado ni el domingo.".into()), app.dnd_prefs.weekends, SwitchSize::Md, SwitchIcons::check_xmark(), seq("sw-dnd-wk"), p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.last_toggled_switch = Some("sw-dnd-wk");
+                    this.switch_seq += 1;
+                    this.toggle_dnd_weekends(cx);
+                })),
+            )
+            .child(
+                switch_field("sw-dnd-urg", "Dejar pasar lo urgente", Some("Facturas vencidas y firmas de clientes llegan siempre.".into()), app.dnd_prefs.allow_urgent, SwitchSize::Md, SwitchIcons::check_xmark(), seq("sw-dnd-urg"), p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.last_toggled_switch = Some("sw-dnd-urg");
+                    this.switch_seq += 1;
+                    this.toggle_dnd_urgent(cx);
+                })),
+            ),
+    );
+
+    // Apariencia.
+    let look = section(
+        IconName::Palette,
+        "Apariencia",
+        "Cómo se ve la app en este equipo.",
+        None,
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(
+                switch_field("set-theme-sw", "Tema oscuro", Some("Negro puro en las pantallas OLED; el claro es el de siempre.".into()), app.theme.is_dark(), SwitchSize::Md, SwitchIcons::pair(IconName::Moon, IconName::Sun), seq("set-theme-sw"), p).on_click(cx.listener(|this, _ev, w, cx| {
+                    this.last_toggled_switch = Some("set-theme-sw");
+                    this.switch_seq += 1;
+                    this.toggle_theme(w, cx);
+                })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Catálogo de componentes")).child(div().text_xs().text_color(p.muted).child("Botones, campos y piezas de la app, para revisar el diseño.")))
+                    .child(hero_button("set-open-catalog", "Abrir", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.show_ui_catalog = true;
+                        cx.notify();
+                    }))),
+            ),
+    );
+
+    // Este equipo: dónde están tus datos, la versión y los atajos.
+    let db_path = schwarck_core::default_db_path().ok();
+    let db_size = db_path.as_ref().and_then(|p| std::fs::metadata(p).ok()).map(|m| schwarck_core::backup::size_text(m.len())).unwrap_or_else(|| "—".into());
+    let media = schwarck_core::storage::media_dir();
+    let backups = schwarck_core::backup::backups_dir();
+    let folder_row = |id: &'static str, label: &str, path: Option<std::path::PathBuf>, extra: String| {
+        let shown = path.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "—".into());
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .py(px(6.0))
+            .child(icon(IconName::Folder, 16.0, p.muted))
+            .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("{label}{extra}"))).child(div().truncate().text_xs().text_color(p.muted).child(shown)))
+            .children(path.map(|dir| {
+                icon_button(id, IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Mostrar en la carpeta", p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.reveal_path(&dir)))
+            }))
+    };
+    let device = section(
+        IconName::Display,
+        "Este equipo",
+        "Dónde guarda la app tus datos aquí, su versión y sus atajos.",
+        None,
+        div()
+            .flex()
+            .flex_col()
+            .child(folder_row("set-dir-db", "Tus datos", db_path.clone(), format!(" · {db_size}")))
+            .child(folder_row("set-dir-media", "Archivos de este equipo", Some(media), String::new()))
+            .child(folder_row("set-dir-bk", "Copias de seguridad", Some(backups), String::new()))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .pt(px(8.0))
+                    .child(div().text_xs().text_color(p.muted).child(format!("Schwarck Desktop {}", env!("CARGO_PKG_VERSION"))))
+                    .child(hero_button_icon("set-keys", IconName::Sliders, "Ver atajos de teclado", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.set_shortcuts_open(true, cx)))),
+            ),
+    );
+
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(18.0))
-        .child(
-            div()
-                .flex()
-                .gap(px(16.0))
-                .child(
-                    div().flex_1().child(widget(
-                        "Cuenta Supabase y Sincronización",
-                        Some("Base de datos limpia en producción (zblcnysojrogwbflived)".into()),
-                        None,
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .child(hero_alert(
-                                if app.session_email.is_some() { Tone::Success } else { Tone::Accent },
-                                if let Some(mail) = &app.session_email {
-                                    format!("Conectado como {mail}")
-                                } else {
-                                    "Trabajando en modo local Offline-First".into()
-                                },
-                                Some(format!("SQLite WAL · {} pendientes en outbox", app.stats.pending_outbox).into()),
-                                None,
-                                p,
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(8.0))
-                                    .child(
-                                        hero_button_icon(
-                                            "set-login",
-                                            IconName::CloudCheck,
-                                            if app.session_email.is_some() { "Sincronizar ahora" } else { "Iniciar sesión Supabase" },
-                                            BtnVariant::Primary,
-                                            p,
-                                        )
-                                        .on_click(cx.listener(|this, _ev, w, cx| {
-                                            if this.session_email.is_some() {
-                                                this.trigger_sync(cx);
-                                            } else {
-                                                this.open_modal(ModalKind::Login, w, cx);
-                                            }
-                                        })),
-                                    )
-                                    .children(app.session_email.is_some().then(|| {
-                                        hero_button_icon("set-out", IconName::ArrowRightFromSquare, "Cerrar sesión", BtnVariant::DangerSoft, p)
-                                            .on_click(cx.listener(|this, _ev, _w, cx| this.logout(cx)))
-                                    })),
-                            ),
-                        p,
-                    )),
-                )
-                .child(
-                    div().w(px(370.0)).child(widget(
-                        "Moneda y tasa del día",
-                        Some("Usada en Estados de Cuenta PDF, DocEditor y WhatsApp".into()),
-                        None,
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .child(sw_figure(format!("1 USD = Bs. {:.2}", app.bcv_rate), 24.0, p.fg))
-                            .child(
-                                hero_button_icon("set-bcv", IconName::Sliders, "Cambiar tasa BCV", BtnVariant::Secondary, p)
-                                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::SetBcvRate, w, cx))),
-                            ),
-                        p,
-                    )),
-                ),
-        )
-        .child(widget(
-            "Modo Turno y No Molestar (F3)",
-            Some("Interruptores HeroUI v3 con deslizamiento 120 FPS e iconos interactivos".into()),
-            Some(
-                hero_button_icon(
-                    "dnd-1h",
-                    if app.dnd_status.active { IconName::Bell } else { IconName::BellSlash },
-                    if app.dnd_status.active { "Reanudar avisos" } else { "Pausar 1 hora" },
-                    BtnVariant::Secondary,
-                    p,
-                )
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    if this.dnd_status.active {
-                        this.resume_dnd(cx);
-                    } else {
-                        this.pause_dnd_1h(cx);
-                    }
-                }))
-                .into_any_element(),
-            ),
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(
-                    switch_field(
-                        "sw-dnd-sched",
-                        "Horario silencioso nocturno (19:00 – 09:00)",
-                        Some("Silencia notificaciones no críticas fuera del turno laboral.".into()),
-                        app.dnd_prefs.enabled,
-                        SwitchSize::Md,
-                        SwitchIcons::pair(IconName::BellSlash, IconName::Bell),
-                        if app.last_toggled_switch == Some("sw-dnd-sched") { app.switch_seq } else { 0 },
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.last_toggled_switch = Some("sw-dnd-sched");
-                        this.switch_seq += 1;
-                        this.toggle_dnd_schedule(cx);
-                    })),
-                )
-                .child(
-                    switch_field(
-                        "sw-dnd-wk",
-                        "Silenciar fines de semana",
-                        Some("Evita avisos automáticos sábados y domingos.".into()),
-                        app.dnd_prefs.weekends,
-                        SwitchSize::Md,
-                        SwitchIcons::check_xmark(),
-                        if app.last_toggled_switch == Some("sw-dnd-wk") { app.switch_seq } else { 0 },
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.last_toggled_switch = Some("sw-dnd-wk");
-                        this.switch_seq += 1;
-                        this.toggle_dnd_weekends(cx);
-                    })),
-                )
-                .child(
-                    switch_field(
-                        "sw-dnd-urg",
-                        "Dejar pasar alertas urgentes",
-                        Some("Facturas vencidas y firmas de clientes siempre se muestran.".into()),
-                        app.dnd_prefs.allow_urgent,
-                        SwitchSize::Md,
-                        SwitchIcons::check_xmark(),
-                        if app.last_toggled_switch == Some("sw-dnd-urg") { app.switch_seq } else { 0 },
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.last_toggled_switch = Some("sw-dnd-urg");
-                        this.switch_seq += 1;
-                        this.toggle_dnd_urgent(cx);
-                    })),
-                ),
-            p,
-        ))
-        .child(widget(
-            "Apariencia y Sistema de Diseño (Desarrollador)",
-            Some("El Catálogo de componentes vive aquí dentro de Configuración, sin ocupar pestañas de Negocio".into()),
-            None,
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(14.0))
-                .child(
-                    switch_field(
-                        "set-theme-sw",
-                        "Tema Oscuro AMOLED (#000000)",
-                        Some("Cambia al instante entre Claro (#f1f2f3) y Oscuro AMOLED con iconos Luna / Sol.".into()),
-                        app.theme.is_dark(),
-                        SwitchSize::Lg,
-                        SwitchIcons::pair(IconName::Moon, IconName::Sun),
-                        if app.last_toggled_switch == Some("set-theme-sw") { app.switch_seq } else { 0 },
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, w, cx| {
-                        this.last_toggled_switch = Some("set-theme-sw");
-                        this.switch_seq += 1;
-                        this.toggle_theme(w, cx);
-                    })),
-                )
-                .child(
-                    hero_button_icon(
-                        "set-open-catalog",
-                        IconName::Palette,
-                        "Abrir Catálogo de componentes HeroUI",
-                        BtnVariant::Secondary,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.show_ui_catalog = true;
-                        cx.notify();
-                    })),
-                ),
-            p,
-        ))
+        .gap(px(16.0))
+        .child(div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(account).child(money))
+        .child(div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(quiet).child(look))
+        .child(device)
 }
 
 /// `SearchField` de Ventas sobre `in_ventas_search` (`search-field.css`): ancho de su pantalla

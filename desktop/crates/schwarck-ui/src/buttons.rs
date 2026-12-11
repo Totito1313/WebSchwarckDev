@@ -609,6 +609,18 @@ pub fn icon_pill(
     p: Palette,
 ) -> Stateful<Div> {
     let fg = if active { p.accent_soft_fg } else { p.fg };
+    icon_pill_lead(id, icon(ico, 15.0, fg).into_any_element(), label, active, p)
+}
+
+/// [`icon_pill`] con cualquier cosa delante (la marca del espacio que se ve).
+pub fn icon_pill_lead(
+    id: impl Into<ElementId>,
+    lead: gpui::AnyElement,
+    label: Option<SharedString>,
+    active: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let fg = if active { p.accent_soft_fg } else { p.fg };
     let mut el = div()
         .id(id)
         .h(px(32.0))
@@ -627,7 +639,7 @@ pub fn icon_pill(
         .justify_center()
         .gap(px(6.0))
         .hover(move |s| s.bg(p.surface_tertiary))
-        .child(icon(ico, 15.0, fg));
+        .child(lead);
 
     if let Some(t) = label {
         // Un nombre largo no ensancha la isla: se corta con «…».

@@ -12,6 +12,7 @@ mod biblioteca_view;
 mod catalog_view;
 mod customers;
 mod copia_view;
+mod conexiones_view;
 mod create_view;
 mod dinero_view;
 mod files;
@@ -24,6 +25,7 @@ mod forms;
 mod hours;
 mod lead_dialogs;
 mod markdown;
+mod marks;
 mod marketing_hub;
 mod marketing_pages;
 mod marketing_view;
@@ -68,9 +70,9 @@ use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow,
     AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
-    button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item,
+    button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item, dropdown_item_lead,
     dropdown_section_header, floating_action_bar, group_segment_left, group_segment_right,
-    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill,
+    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill, icon_pill_lead,
     popover_surface, separator_h, sliding_tabs, spinner_icon,
     split_button_shell, tab_item, toast_banner, toggle_button_group,
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
@@ -172,6 +174,11 @@ pub enum Section {
     Archivos,
     Copia,
 }
+
+/// La última sincronización: cuándo fue (ms), qué dijo y si salió bien (`"1"`).
+pub const SYNC_LAST_META: &str = "ui:sync_last";
+pub const SYNC_RESULT_META: &str = "ui:sync_result";
+pub const SYNC_OK_META: &str = "ui:sync_ok";
 
 /// La sección abierta al cerrar, para volver a ella en el próximo arranque.
 const LAST_SECTION_META: &str = "ui:ultima_seccion";
@@ -4327,6 +4334,87 @@ impl SchwarckApp {
                         .child(row)
                         .into_any_element()
                 }
+                // La marca de un espacio o una campaña: vista previa con su color, la rejilla de
+                // iconos y «Subir imagen» (se recorta al cuadrado y se guarda a 96 px).
+                (FieldKind::Mark, _) => {
+                    let key = f.key;
+                    let current = self.form_values.get(key).cloned().unwrap_or_default();
+                    let color_hex = self.form_values.get("color").cloned().unwrap_or_default();
+                    let color: gpui::Hsla = gpui::rgb(schwarck_core::marketing::hex(if color_hex.starts_with('#') { &color_hex } else { schwarck_core::spaces::color_hex(&color_hex) })).into();
+                    let text = marks::letters(self.form_values.get("key").map(String::as_str).unwrap_or(""), self.form_values.get("name").map(String::as_str).unwrap_or(""));
+                    let mut grid = div().flex().flex_wrap().gap(px(6.0));
+                    let none_on = marks::parse(&current) == marks::Mark::Letters;
+                    grid = grid.child(
+                        div()
+                            .id(ElementId::Name(format!("fmk-{key}-none").into()))
+                            .size(px(36.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(10.0))
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.fg)
+                            .bg(p.surface_secondary)
+                            .cursor_pointer()
+                            .when(none_on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
+                            .hover(|s| s.bg(p.surface_tertiary))
+                            .child(if text.is_empty() { "Aa".to_string() } else { text.chars().take(2).collect() })
+                            .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, String::new(), window, cx)))
+                            .pressable(None, 10.0, p),
+                    );
+                    for (k, ico, _) in marks::MARK_ICONS {
+                        let on = current == marks::icon_mark(k);
+                        grid = grid.child(
+                            div()
+                                .id(ElementId::Name(format!("fmk-{key}-{k}").into()))
+                                .size(px(36.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(10.0))
+                                .bg(if on { color } else { p.surface_secondary })
+                                .cursor_pointer()
+                                .when(on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
+                                .when(!on, |d| d.hover(|s| s.bg(p.surface_tertiary)))
+                                .child(icon(ico, 18.0, if on { marks::ink_on(color) } else { p.muted }))
+                                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, marks::icon_mark(k), window, cx)))
+                                .pressable(None, 10.0, p),
+                        );
+                    }
+                    let is_image = matches!(marks::parse(&current), marks::Mark::Image(_));
+                    let mut buttons = div().flex().flex_wrap().gap(px(8.0)).child(
+                        hero_button_icon(ElementId::Name(format!("fmk-{key}-up").into()), IconName::Picture, if is_image { "Cambiar imagen" } else { "Subir imagen" }, BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, window, cx| {
+                            let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+                            cx.spawn_in(window, async move |weak, cx| {
+                                let Ok(Ok(Some(paths))) = rx.await else { return };
+                                let Some(path) = paths.into_iter().next() else { return };
+                                let read = cx.background_executor().spawn(async move { marks::read_favicon(&path) }).await;
+                                let _ = weak.update_in(cx, move |this, window, cx| match read {
+                                    Ok(mark) => this.set_form_value(key, mark, window, cx),
+                                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                                });
+                            })
+                            .detach();
+                        })),
+                    );
+                    if !current.is_empty() {
+                        buttons = buttons.child(hero_button(ElementId::Name(format!("fmk-{key}-rm").into()), "Quitar", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, String::new(), window, cx))));
+                    }
+                    let preview = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(marks::mark_view(&current, &text, color, 56.0))
+                        .child(marks::mark_view(&current, &text, color, 28.0))
+                        .child(marks::mark_view(&current, &text, color, 18.0))
+                        .child(div().flex().flex_col().gap(px(6.0)).child(buttons).child(div().text_xs().text_color(p.muted).child("Una imagen cuadrada se ve mejor; se recorta al centro.")));
+                    let mut col = div().w_full().flex().flex_col().gap(px(8.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(f.label.clone())).child(preview).child(grid);
+                    if !f.description.is_empty() {
+                        col = col.child(div().text_xs().text_color(p.muted).child(f.description.clone()));
+                    }
+                    col.into_any_element()
+                }
                 (FieldKind::Receipt, _) => {
                     let key = f.key;
                     let receipt: Option<serde_json::Value> =
@@ -5085,6 +5173,14 @@ impl SchwarckApp {
             let res = job.await;
             let _ = weak.update(cx, |this, cx| {
                 this.syncing = false;
+                // Mi negocio › Conexiones enseña cuándo fue la última y cómo salió.
+                let now = chrono::Utc::now().timestamp_millis().to_string();
+                let _ = this.db.set_meta(SYNC_LAST_META, &now);
+                let _ = this.db.set_meta(SYNC_RESULT_META, match &res {
+                    Ok(ok) => ok.as_str(),
+                    Err(e) => e.as_str(),
+                });
+                let _ = this.db.set_meta(SYNC_OK_META, if res.is_ok() { "1" } else { "" });
                 match res {
                     Ok(ok) => {
                         this.reload(ok, Tone::Success, cx);
@@ -5313,9 +5409,9 @@ impl SchwarckApp {
                         None
                     };
                     col = col.child(div().pl(px(depth as f32 * 14.0)).child(
-                        dropdown_item(
+                        dropdown_item_lead(
                             ElementId::Name(format!("sp-{id}").into()),
-                            Some(if on { IconName::CircleCheck } else { IconName::Circle }),
+                            Some(div().relative().child(marks::space_mark(s, 24.0)).when(on, |d| d.child(div().absolute().right(px(-3.0)).bottom(px(-3.0)).size(px(12.0)).rounded_full().bg(p.overlay).flex().items_center().justify_center().child(icon(IconName::CircleCheck, 12.0, p.accent)))).into_any_element()),
                             format!("{} · {}", s.key, s.name),
                             desc,
                             (i < 9).then(|| format!("Alt+{}", i + 1).into()),
@@ -5872,6 +5968,11 @@ impl Render for SchwarckApp {
         let (create_label, create_kind) = self.resolve_primary_create();
         let alerts_count = self.notifications.len();
         let space_label = self.current_space().map(|s| s.key.clone()).unwrap_or_else(|| "Todos".into());
+        // La marca del espacio que se ve (o la carpeta de «Todos»).
+        let space_lead = match self.current_space() {
+            Some(s) => marks::space_mark(s, 18.0),
+            None => icon(IconName::Folder, 15.0, if self.active_popover == Some(IslandPopover::Spaces) { p.accent_soft_fg } else { p.fg }).into_any_element(),
+        };
         let timer_active = self.timer_is_active();
         let timer_running = self.timer_is_running();
 
@@ -6138,7 +6239,7 @@ impl Render for SchwarckApp {
                                     claim_island_clicks(div().id("island-right").flex().items_center().gap(px(8.0)))
                                     // El espacio que se ve: Todos, GTC, PBR, FFH, TSM o Estudio (Alt+0..5).
                                     .child(
-                                        icon_pill("isl-space", IconName::Folder, Some(space_label.into()), self.active_popover == Some(IslandPopover::Spaces), p)
+                                        icon_pill_lead("isl-space", space_lead, Some(space_label.into()), self.active_popover == Some(IslandPopover::Spaces), p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Spaces, cx))),
                                     )
@@ -7299,6 +7400,38 @@ mod create_panel_tests {
             a.refresh_data();
         });
         tour(cx);
+        // Mi negocio: cada pestaña, Conexiones con un informe sin red (bien, lenta y caída).
+        app.update(cx, |a, cx| {
+            use schwarck_core::health::{Probe, Report};
+            let ok = Probe { ok: true, status: 200, ms: 120, detail: String::new() };
+            let slow = Probe { ok: true, status: 200, ms: 2400, detail: String::new() };
+            let down = Probe { ok: false, status: 0, ms: 8000, detail: "No contesta (más de 8 s)".into() };
+            a.neg.health = Some(Report {
+                server: Some(ok.clone()),
+                database: Some(slow),
+                web: Some(down.clone()),
+                functions: vec![("negocio-mcp", ok.clone()), ("portal-mcp", ok.clone()), ("public-doc", down), ("portal", ok)],
+                negocio_mcp: Some(serde_json::json!({"active": true, "created_at": "2026-12-11T10:00:00Z", "last_used_at": null})),
+                email: Some("estudio@schwarck.dev".into()),
+                checked_at: chrono::Utc::now().timestamp_millis(),
+                ..Default::default()
+            });
+            a.go_section(Section::MiNegocio, cx);
+        });
+        for (tab, _) in crate::negocio_view::TABS {
+            app.update(cx, |a, cx| a.neg_go_tab(tab, cx));
+            frames(cx);
+        }
+        app.update(cx, |a, _| assert_eq!(a.neg.health.as_ref().map(|r| r.score()), Some((5, 7))));
+        // Espacios: el formulario con su icono (de la lista y sin icono) y la marca en la lista.
+        app.update(cx, |a, cx| a.go_section(Section::Espacios, cx));
+        app.update_in(cx, |a, w, cx| a.space_open_new(None, w, cx));
+        frames(cx);
+        app.update_in(cx, |a, w, cx| a.set_form_value("icon", crate::marks::icon_mark("rocket"), w, cx));
+        frames(cx);
+        app.update(cx, |a, _| assert_eq!(a.form_values.get("icon").map(String::as_str), Some("i:rocket")));
+        app.update(cx, |a, cx| a.close_modal(cx));
+        frames(cx);
         // Crecer › Marketing › «Conectar Claude» (F11): el diálogo del estudio, sin portal, en cada
         // estado; sin sesión dice por qué y no se queda cargando.
         app.update(cx, |a, cx| {

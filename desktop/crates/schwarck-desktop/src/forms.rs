@@ -63,6 +63,9 @@ pub enum FieldKind {
     /// El color de `CampaignForm`: un `radiogroup` de círculos `size-8`; el elegido con
     /// `ring-2 ring-foreground ring-offset-2`.
     Swatches(&'static [&'static str]),
+    /// La marca de un espacio o una campaña (`marks.rs`): su vista previa sobre el color del campo
+    /// `color`, la rejilla de iconos y «Subir imagen» (se recorta a un cuadrado de 96 px).
+    Mark,
 }
 
 #[derive(Clone, Debug)]
@@ -525,6 +528,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("parent", "Dentro de", Select(Options::Spaces)).ph("Ninguno (primer nivel)").desc("Para subdivisiones: lo de aquí también se ve al elegir el de arriba."),
                         FieldSpec::new("group", "Grupo", Text).ph("Patricio Fernández").desc("Para juntar varios en la barra."),
                         FieldSpec::new("color", "Color", Swatches(&schwarck_core::spaces::SPACE_SWATCHES)).full(),
+                        FieldSpec::new("icon", "Icono", Mark).full().desc("Para reconocerlo de un vistazo en la barra, los menús y las listas."),
                         FieldSpec::new("invoicing", "Se factura desde la app", Switch).desc("Apágalo para solo tareas y horas, como en GTC."),
                         FieldSpec::new("internal", "Trabajo interno", Switch).desc("Productos propios del estudio."),
                         FieldSpec::new("currency", "Moneda", Currency).full(),

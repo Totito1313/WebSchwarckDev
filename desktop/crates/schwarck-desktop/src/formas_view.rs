@@ -297,6 +297,51 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             *uses.entry(id.to_string()).or_insert(0) += 1;
         }
     }
+    // El resumen: la que sale sola en las facturas nuevas y cómo se usan las demás.
+    let total_uses: usize = uses.values().sum();
+    let with_link = list.iter().filter(|t| !t.link.is_empty()).count();
+    let default = list.iter().find(|t| t.is_default);
+    let lead = match default {
+        Some(t) => div()
+            .flex()
+            .min_w(px(260.0))
+            .flex_1()
+            .items_center()
+            .gap(px(14.0))
+            .child(method_badge(&t.method, false))
+            .child(
+                div()
+                    .flex()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(icon(IconName::Star, 12.0, p.accent)).child("POR DEFECTO EN LAS FACTURAS NUEVAS"))
+                    .child(div().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(shown_name(t)))
+                    .child(div().text_xs().text_color(p.muted).child(format!("{} · {}", method_label(&t.method), if t.link.is_empty() { "sin enlace de pago" } else { "con enlace y QR" }))),
+            ),
+        None => div()
+            .flex()
+            .min_w(px(260.0))
+            .flex_1()
+            .items_center()
+            .gap(px(14.0))
+            .child(div().size(px(44.0)).flex_none().flex().items_center().justify_center().rounded(px(16.0)).bg(p.tone_soft_bg(Tone::Warning)).child(icon(IconName::Star, 20.0, p.tone_fg(Tone::Warning))))
+            .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Ninguna por defecto")).child(div().text_xs().text_color(p.muted).child("Marca una con «Usar por defecto» para que salga sola en cada factura."))),
+    };
+    let figure = |value: String, label: &str| div().flex().flex_col().items_start().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+    let summary = hero_card(CardVariant::Default, p)
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(28.0))
+        .child(lead)
+        .child(figure(list.len().to_string(), if list.len() == 1 { "forma de cobro" } else { "formas de cobro" }))
+        .child(figure(total_uses.to_string(), if total_uses == 1 { "documento la usa" } else { "documentos las usan" }))
+        .child(figure(with_link.to_string(), "con enlace y QR"));
+    col = col.child(summary);
+
     let mut grid = div().w_full().flex().flex_wrap().gap(px(16.0));
     for t in &list {
         grid = grid.child(pay_card(app, t, uses.get(&t.id).copied().unwrap_or(0), p, cx));

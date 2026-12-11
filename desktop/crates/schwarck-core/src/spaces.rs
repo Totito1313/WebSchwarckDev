@@ -101,6 +101,10 @@ pub struct Space {
     pub billing_profile_id: String,
     #[serde(default)]
     pub archived: bool,
+    /// Su marca para reconocerlo de un vistazo: `""` (la clave sobre su color), `i:<icono>` (uno de
+    /// los iconos de la app) o `img:data:image/png;base64,…` (una imagen pequeña, como un favicon).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     #[serde(rename = "createdAt", default, skip_serializing_if = "String::is_empty")]
     pub created_at: String,
     #[serde(rename = "updatedAt", default)]
@@ -131,6 +135,7 @@ impl Default for Space {
             customer_id: String::new(),
             billing_profile_id: String::new(),
             archived: false,
+            icon: String::new(),
             created_at: String::new(),
             updated_at: String::new(),
             extra: serde_json::Map::new(),

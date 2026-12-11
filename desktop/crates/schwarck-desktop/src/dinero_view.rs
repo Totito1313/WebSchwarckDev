@@ -300,7 +300,7 @@ fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<Schwarc
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().size(px(10.0)).flex_none().rounded_full().bg(rgb(schwarck_core::marketing::hex(spaces::color_hex(&sp.color)))))
+                        .child(crate::marks::space_mark(sp, 20.0))
                         .child(div().truncate().text_color(p.fg).child(name)),
                 )
                 .child(col(80.0, schwarck_core::work::duration_text(f.minutes_month), p.fg))

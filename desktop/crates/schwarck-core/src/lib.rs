@@ -15,6 +15,7 @@ pub mod share;
 pub mod spaces;
 pub mod storage;
 pub mod finance;
+pub mod health;
 pub mod marketing;
 pub mod markup;
 pub mod models;
