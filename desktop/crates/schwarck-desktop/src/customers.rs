@@ -540,11 +540,11 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
         .collect();
 
     // `minWidth={640}`: por debajo, la tabla se desliza de lado.
-    div()
+    scroll_shadow("cu-list-ss", div()
         .id("cu-list-x")
         .w_full()
         .overflow_x_scroll()
-        .child(div().min_w(px(640.0)).child(data_grid_shell(None, headers, row_els, p)))
+        .child(div().min_w(px(640.0)).child(data_grid_shell(None, headers, row_els, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0)
         .into_any_element()
 }
 

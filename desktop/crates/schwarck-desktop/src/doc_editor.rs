@@ -1434,7 +1434,7 @@ impl SchwarckApp {
             .w(px(380.0))
             .flex_none()
             .child(
-                div()
+                scroll_shadow("ed-aside-ss", div()
                     .id("ed-aside")
                     .absolute()
                     .top(px(top))
@@ -1464,7 +1464,7 @@ impl SchwarckApp {
                                     .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx))),
                             ),
                     )
-                    .child(body),
+                    .child(body), ScrollAxis::Vertical, p.surface).rounded(28.0),
             )
             .into_any_element()
     }
@@ -1715,7 +1715,7 @@ impl SchwarckApp {
             .flex_col()
             .gap(px(6.0))
             .child(hero_search_field(input, clear, focused, p))
-            .child(div().id("ed-pick-list").max_h(px(288.0)).overflow_y_scroll().flex().flex_col().gap(px(2.0)).children(list))
+            .child(scroll_shadow("ed-pick-ss", div().id("ed-pick-list").max_h(px(288.0)).overflow_y_scroll().flex().flex_col().gap(px(2.0)).children(list), ScrollAxis::Vertical, p.overlay))
             .children(extra.map(|(label, ico)| {
                 div()
                     .id("ed-pick-extra")
@@ -2037,7 +2037,7 @@ impl SchwarckApp {
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
                         .child(close_button("ed-sheet-x", p).on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx)))),
                 )
-                .child(div().id("ed-sheet-body").flex_1().min_h(px(0.0)).overflow_y_scroll().pb(px(20.0)).flex().flex_col().gap(px(16.0)).child(body));
+                .child(scroll_shadow("ed-sheet-ss", div().id("ed-sheet-body").flex_1().min_h(px(0.0)).overflow_y_scroll().pb(px(20.0)).flex().flex_col().gap(px(16.0)).child(body), ScrollAxis::Vertical, p.overlay));
             root = root.child(
                 deferred(
                     div()

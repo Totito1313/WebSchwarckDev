@@ -305,12 +305,12 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
         .flex_col()
         .child(header)
         .child(
-            div()
+            scroll_shadow("onb-body-ss", div()
                 .id(("onb-body", app.modal_seq))
                 .mt(px(8.0))
                 .max_h(px((vh * 0.68).max(240.0)))
                 .overflow_y_scroll()
-                .child(div().px(px(4.0)).py(px(4.0)).child(body)),
+                .child(div().px(px(4.0)).py(px(4.0)).child(body)), ScrollAxis::Vertical, p.overlay),
         )
         .child(div().mt(px(20.0)).child(footer))
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("onb-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_onboarding(cx)))));
@@ -1036,13 +1036,13 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .flex_col()
         .child(header)
         .child(
-            div()
+            scroll_shadow("ld-body-ss", div()
                 .id(("ld-body", d.seq as usize))
                 .mt(px(8.0))
                 .flex_1()
                 .min_h(px(0.0))
                 .overflow_y_scroll()
-                .child(div().p(px(3.0)).child(body)),
+                .child(div().p(px(3.0)).child(body)), ScrollAxis::Vertical, p.overlay),
         )
         .child(div().mt(px(20.0)).child(footer))
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("ld-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_detail(cx)))));

@@ -561,7 +561,7 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
         .flex()
         .flex_col()
         .child(div().pr(px(32.0)).text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.title.clone()))
-        .child(div().id("pt-pr-body").mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body))
+        .child(scroll_shadow("pt-pr-ss", div().id("pt-pr-body").mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body), ScrollAxis::Vertical, p.overlay))
         .child(footer)
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("pt-pr-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx)))));
     backdrop.child(animate_modal_enter(ElementId::Name(format!("pt-pr-anim-{}", e.seq).into()), card))
@@ -827,7 +827,7 @@ pub(crate) fn dialog_shell(
         .flex()
         .flex_col()
         .child(div().pr(px(32.0)).text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
-        .child(div().id(ElementId::Name(format!("{id}-body").into())).mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body))
+        .child(scroll_shadow("pt-body-ss", div().id(ElementId::Name(format!("{id}-body").into())).mt(px(16.0)).flex_1().min_h(px(0.0)).overflow_y_scroll().child(body), ScrollAxis::Vertical, p.overlay))
         .child(footer.mt(px(20.0)))
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button(ElementId::Name(format!("{id}-x").into()), p).on_click(cx.listener(move |this, _ev, _w, cx| on_close(this, cx)))));
     div()

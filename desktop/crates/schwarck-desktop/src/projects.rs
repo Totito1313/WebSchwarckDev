@@ -701,14 +701,14 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
             .map(|st| (st.name.clone(), (st.done && !st.done_at.is_empty()).then(|| short_date_es(st.done_at.get(..10).unwrap_or(&st.done_at)))))
             .collect();
         let current = pr.stages.iter().filter(|st| st.done).count();
-        let scroll = div()
+        let scroll = scroll_shadow("pr-stages-ss", div()
             .id("pr-stages-scroll")
             .w_full()
             .overflow_x_scroll()
             .mx(px(-4.0))
             .px(px(4.0))
             .pb(px(4.0))
-            .child(stepper("pr-stage", steps, current, StepTarget::Stages(pr.id.clone()), true, p, cx).min_w(px(480.0)));
+            .child(stepper("pr-stage", steps, current, StepTarget::Stages(pr.id.clone()), true, p, cx).min_w(px(480.0))), ScrollAxis::Horizontal, p.surface);
         page = page.child(panel(
             "Etapas",
             Some("Toca una etapa para marcarla hecha (y las de antes); toca una hecha para volver a ella.".into()),
@@ -1065,7 +1065,7 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
         form = form.child(div().text_sm().text_color(p.danger).child(err));
     }
     let body = div().mt(px(8.0)).mx(px(-3.0)).px(px(4.0)).py(px(3.0)).child(
-        div().id(ElementId::Name(format!("wiz-body-{}", wz.seq).into())).max_h(px(vh * 0.56)).overflow_y_scroll().px(px(4.0)).child(form),
+        scroll_shadow("wiz-body-ss", div().id(ElementId::Name(format!("wiz-body-{}", wz.seq).into())).max_h(px(vh * 0.56)).overflow_y_scroll().px(px(4.0)).child(form), ScrollAxis::Vertical, p.overlay),
     );
 
     let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0));

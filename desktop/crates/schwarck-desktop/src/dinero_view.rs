@@ -122,8 +122,8 @@ fn td(width: Option<f32>, end: bool) -> Div {
 }
 
 /// `Table.ScrollContainer` con su `min-w-[…]`.
-fn table_scroll(id: &'static str, min_w: f32, table: Div) -> AnyElement {
-    div().id(id).w_full().overflow_x_scroll().child(div().w_full().min_w(px(min_w)).child(table)).into_any_element()
+fn table_scroll(id: &'static str, min_w: f32, table: Div, p: Palette) -> AnyElement {
+    scroll_shadow(ElementId::Name(format!("{id}-ss").into()), div().id(id).w_full().overflow_x_scroll().child(div().w_full().min_w(px(min_w)).child(table)), ScrollAxis::Horizontal, p.surface).rounded(16.0).into_any_element()
 }
 
 /* ── Cobros ─────────────────────────────────────────────────────────────── */
@@ -279,7 +279,7 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
                 .into_any_element()
         })
         .collect();
-    table_scroll("cb-open-scroll", 720.0, data_grid_shell(None, headers, rows, p))
+    table_scroll("cb-open-scroll", 720.0, data_grid_shell(None, headers, rows, p), p)
 }
 
 /// «Historial de cobros»: Fecha, Cliente, Factura, Forma, Importe y «En USD».
@@ -324,7 +324,7 @@ fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Custo
                 .into_any_element()
         })
         .collect();
-    table_scroll("cb-hist-scroll", 760.0, data_grid_shell(None, headers, rows, p))
+    table_scroll("cb-hist-scroll", 760.0, data_grid_shell(None, headers, rows, p), p)
 }
 
 /* ── Gastos ─────────────────────────────────────────────────────────────── */

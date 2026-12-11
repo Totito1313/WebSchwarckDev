@@ -671,12 +671,12 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
         }
         cols.push(column.into_any_element());
     }
-    div()
+    scroll_shadow("mk-board-ss", div()
         .id("mk-board-scroll")
         .w_full()
         .overflow_x_scroll()
         .pb(px(12.0))
-        .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols))
+        .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg)
         .into_any_element()
 }
 

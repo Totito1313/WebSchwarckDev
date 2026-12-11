@@ -2066,7 +2066,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
         .flex_col()
         .gap(px(6.0))
         .child(hero_search_field(input, None, focused, p))
-        .child(div().id("pg-pk-list").max_h(px(288.0)).overflow_y_scroll().flex().flex_col().gap(px(2.0)).children(list))
+        .child(scroll_shadow("pg-pk-ss", div().id("pg-pk-list").max_h(px(288.0)).overflow_y_scroll().flex().flex_col().gap(px(2.0)).children(list), ScrollAxis::Vertical, p.overlay))
         .children(extra);
     let seq = app.pages_ui.seq;
     if local {

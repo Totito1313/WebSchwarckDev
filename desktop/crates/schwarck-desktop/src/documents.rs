@@ -859,11 +859,11 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
         .collect();
 
     // `minWidth = 720` del `DataGrid`: por debajo, la tabla se desliza de lado.
-    div()
+    scroll_shadow("dc-list-ss", div()
         .id("dc-list-x")
         .w_full()
         .overflow_x_scroll()
-        .child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, row_els, p)))
+        .child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, row_els, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0)
         .into_any_element()
 }
 
@@ -1287,11 +1287,11 @@ fn lines_body(d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) 
                 .child(cell(Some(W_AMT), true).child(money(it.qty * it.price, cur)))
         });
         body = body.child(
-            div()
+            scroll_shadow("dc-lines-ss", div()
                 .id("dc-lines-x")
                 .w_full()
                 .overflow_x_scroll()
-                .child(div().min_w(px(480.0)).flex().flex_col().child(header).children(rows)),
+                .child(div().min_w(px(480.0)).flex().flex_col().child(header).children(rows)), ScrollAxis::Horizontal, p.surface),
         );
     }
 

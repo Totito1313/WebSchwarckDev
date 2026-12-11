@@ -59,7 +59,7 @@ use schwarck_core::notifications::{
 use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_ui::{
+use schwarck_ui::{ScrollAxis, scroll_shadow, 
     AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
@@ -4259,13 +4259,13 @@ impl SchwarckApp {
         }
         // `Modal.Body` `-mx-[3px] p-[3px]` (el anillo de foco no se recorta) y, en `FormModal`,
         // `px-0` + la rejilla `px-1 py-1`.
-        let body = div()
+        let body = scroll_shadow("form-body-ss", div()
             .id(ElementId::Name(format!("form-body-{}", self.modal_seq).into()))
             .mt(px(spec.header_gap))
             .mx(px(-3.0))
             .max_h(px((vh * 0.68).max(240.0)))
             .overflow_y_scroll()
-            .child(body.px(px(spec.body_pad_x)).py(px(spec.body_pad_y)));
+            .child(body.px(px(spec.body_pad_x)).py(px(spec.body_pad_y))), ScrollAxis::Vertical, p.overlay);
 
         let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0));
         // `extra`: la papelera (`ConfirmButton variant="danger-soft" size="sm" isIconOnly`) y, entre
@@ -5402,7 +5402,7 @@ impl SchwarckApp {
                         .child(div().text_sm().text_color(p.muted).child("Elige qué quieres ver en Inicio. Luego lo cambias de tamaño o de sitio.")),
                 )
                 .child(
-                    div()
+                    scroll_shadow("wg-gallery-ss", div()
                         .id(("wg-gallery-scroll", self.modal_seq))
                         .mt(px(8.0))
                         .mx(px(-3.0))
@@ -5410,7 +5410,7 @@ impl SchwarckApp {
                         .py(px(3.0))
                         .max_h(px((vh * 0.62).max(240.0)))
                         .overflow_y_scroll()
-                        .child(div().w_full().p(px(4.0)).grid().grid_cols(2).gap(px(8.0)).children(items)),
+                        .child(div().w_full().p(px(4.0)).grid().grid_cols(2).gap(px(8.0)).children(items)), ScrollAxis::Vertical, p.overlay),
                 )
                 .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))));
 
@@ -5473,13 +5473,13 @@ impl SchwarckApp {
                 .flex_col()
                 .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nueva propuesta"))
                 .child(
-                    div()
+                    scroll_shadow("pt-body-ss", div()
                         .id(("pt-body", self.modal_seq))
                         .mt(px(8.0))
                         .mx(px(-3.0))
                         .max_h(px((vh * 0.68).max(240.0)))
                         .overflow_y_scroll()
-                        .child(body.px(px(4.0)).py(px(7.0))),
+                        .child(body.px(px(4.0)).py(px(7.0))), ScrollAxis::Vertical, p.overlay),
                 )
                 .child(
                     div()
@@ -5529,7 +5529,7 @@ impl SchwarckApp {
             let list: AnyElement = if hits.is_empty() {
                 div().p(px(16.0)).text_center().text_sm().text_color(p.muted).child(format!("Nada coincide con «{q}».")).into_any_element()
             } else {
-                div()
+                scroll_shadow("pal-results-ss", div()
                     .id(("pal-results", self.modal_seq))
                     .track_scroll(&self.palette_scroll)
                     .max_h(px(vh * 0.55))
@@ -5543,7 +5543,7 @@ impl SchwarckApp {
                         let target = h.target.clone();
                         hero_list_item_sel(ElementId::Name(format!("pal-{}", h.id).into()), h.label, Some(h.sub.into()), i == self.palette_sel, p)
                             .on_click(cx.listener(move |this, _ev, window, cx| this.palette_go(target.clone(), window, cx)))
-                    }))
+                    })), ScrollAxis::Vertical, p.overlay).handle(&self.palette_scroll)
                     .into_any_element()
             };
             let card = div()
@@ -5824,7 +5824,7 @@ impl Render for SchwarckApp {
             .bg(p.bg)
             .text_color(p.fg)
             .child(
-                div()
+                scroll_shadow("main-scroll-ss", div()
                     .id("main-scroll")
                     .track_scroll(&self.main_scroll)
                     .size_full()
@@ -5868,7 +5868,7 @@ impl Render for SchwarckApp {
                                     }))
                                     .child(stage),
                             ),
-                    ),
+                    ), ScrollAxis::Vertical, p.bg).handle(&self.main_scroll),
             )
             // Isla flotante superior superpuesta en absoluto (`sw-glass` translúcida sobre el contenido,
             // capa diferida prioridad 26 para estar siempre por encima de menús de widgets y debajo de popovers de isla)

@@ -21,7 +21,7 @@ use gpui::prelude::FluentBuilder;
 use gpui_component::input::{Input, Textarea};
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
-use schwarck_ui::{
+use schwarck_ui::{ScrollAxis, scroll_shadow, 
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
@@ -4508,14 +4508,14 @@ pub fn render_leads(
                 })
                 .collect();
             // `ScrollShadow orientation="horizontal" className="-mx-1 pb-3"` > `flex w-max gap-3 px-1`.
-            div()
+            scroll_shadow("leads-kanban-ss", div()
                 .id("leads-kanban-scroll")
                 .track_scroll(&app.kanban_scroll)
                 .w_full()
                 .overflow_x_scroll()
                 .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
                 .pb(px(12.0))
-                .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols))
+                .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
                 .into_any_element()
         }
 
@@ -4916,7 +4916,7 @@ pub fn render_leads(
                 .flex_col()
                 .gap(px(12.0))
                 .child(list_bar)
-                .child(div().id("ld-list-x").w_full().overflow_x_scroll().child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, rows, p))))
+                .child(scroll_shadow("ld-list-ss", div().id("ld-list-x").w_full().overflow_x_scroll().child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, rows, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0))
                 .into_any_element()
         }
 

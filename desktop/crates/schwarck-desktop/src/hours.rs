@@ -853,13 +853,13 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
     if let Some(err) = form.error.clone() {
         body = body.child(div().text_sm().text_color(p.danger).child(err));
     }
-    let body = div()
+    let body = scroll_shadow("hf-body-ss", div()
         .id(ElementId::Name(format!("hf-body-{}", form.seq).into()))
         .mt(px(8.0))
         .mx(px(-3.0))
         .max_h(px((vh * 0.68).max(240.0)))
         .overflow_y_scroll()
-        .child(body.px(px(7.0)).py(px(7.0)));
+        .child(body.px(px(7.0)).py(px(7.0))), ScrollAxis::Vertical, p.overlay);
 
     let total: f64 = form.lines.iter().filter_map(|l| parse_duration(&l.dur.read(cx).value())).sum();
     let submit = if editing {
