@@ -11,6 +11,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
   - `schwarck-core/src/sync.rs`: `rest_select`, `rest_count`, `rest_insert`, `rest_update`, `rest_delete` y `auth_user`.
   - `schwarck-desktop/src/portal_view.rs`: la pantalla; se conecta en `go_section`, `close_floating_menus`, `confirm_delete_now` (`"__portal__"`) y tras «Entrar».
 
+- `c81e31a` — **Portal de clientes › Accesos.** Lista de cuentas (función `portal`, acción `users`) con filtro y búsqueda; la ficha de la cuenta se despliega bajo su fila con estudio, roles, quitar/añadir a portales, contraseña nueva, enlace de acceso y borrar. Los avisos de confirmación pasan por `portal_confirmed` en `confirm_delete_now` (`__portal_leave__`, `__portal_pass__`, `__portal_user__`).
+
 ## Sin verificar
 
 - Compilación en Windows y el `.exe`.
@@ -20,11 +22,13 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 ## Pendiente o simplificado respecto a la web
 
-- Accesos, Identidad, «Nuevo portal», Permisos y «Conectar Claude» abren el panel web; falta portarlos (`PortalAdmin.jsx`).
+- Identidad, «Nuevo portal», «Nueva cuenta», Permisos (del portal y de cada persona) y «Conectar Claude» abren el panel web; falta portarlos (`PortalAdmin.jsx`).
+- El aviso de «¿Contraseña nueva…?» sale en rojo (el `AlertDialog` del escritorio es siempre de borrar); en la web es de advertencia.
+- Se reconoce «eres tú» comparando el correo, no el id de la cuenta.
 - «Mandar al portal» es una lista para marcar dentro de la tarjeta, no un diálogo.
 - Sin el QR «En el teléfono», sin logos de portal (salen las iniciales), sin «Desconectar» y sin el flujo «Crear cuenta» de la tarjeta de conexión.
 - El botón «Crear» de la sección sigue siendo «Nuevo mensaje» (Chat v3).
 
 ## Siguiente
 
-Portar `PortalAdmin.jsx` (Accesos, Identidad y los diálogos) y seguir con el resto del plan de paridad.
+Portar el resto de `PortalAdmin.jsx` (Identidad, Nuevo portal, Nueva cuenta, Permisos y Conectar Claude) y seguir con el resto del plan de paridad.
