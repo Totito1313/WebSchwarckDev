@@ -15,6 +15,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 - `1f7fc14` — **Portal de clientes › Identidad.** Editor de marca y diseño con muestra del inicio al lado. Los textos (nombre, nombre en su app, bienvenida) se ponen en sus campos al dibujar (`portal_fill_inputs`, llamado desde `render` porque `set_value` necesita la ventana); «hay cambios» se calcula comparando con lo cargado, no con un indicador.
 
+- `99871f0` — **Portal de clientes › Permisos.** `PermsDialog` como ventana propia (`ModalKind::PortalPerms`, dibujada por `render_perms_dialog`), para un portal (menú de su tarjeta) o para una persona en un portal (candado en su ficha de Accesos). La lógica de lo permitido está en `portal.rs` (`perms_draft`, `draft_allows`, `member_perm_note`, `preset_draft`, `same_draft`).
+
 ## Sin verificar
 
 - Compilación en Windows y el `.exe`.
@@ -24,7 +26,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 ## Pendiente o simplificado respecto a la web
 
-- «Nuevo portal», «Nueva cuenta», Permisos (del portal y de cada persona) y «Conectar Claude» abren el panel web; falta portarlos (`PortalAdmin.jsx`).
+- «Nuevo portal», «Nueva cuenta» y «Conectar Claude» abren el panel web; falta portarlos (`PortalAdmin.jsx`).
+- Permisos: las pestañas de grupo llevan la cuenta `n/total` en el texto, sin la pastilla aparte de la web.
 - Identidad: sin subir ni quitar logo e imagen del inicio, sin selector de color libre (solo los 12 de la marca) y con una muestra en lugar de la app real. Las fuentes de la muestra (Poppins, Fraunces…) solo se ven si están instaladas en Windows.
 - El aviso de «¿Contraseña nueva…?» sale en rojo (el `AlertDialog` del escritorio es siempre de borrar); en la web es de advertencia.
 - Se reconoce «eres tú» comparando el correo, no el id de la cuenta.
@@ -34,4 +37,4 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 ## Siguiente
 
-Portar el resto de `PortalAdmin.jsx` (Nuevo portal, Nueva cuenta, Permisos y Conectar Claude) y seguir con el resto del plan de paridad.
+Portar el resto de `PortalAdmin.jsx` (Nuevo portal, Nueva cuenta y Conectar Claude) y seguir con el resto del plan de paridad.
