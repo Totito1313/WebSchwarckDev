@@ -2410,6 +2410,7 @@ impl SchwarckApp {
 
     /// `go('#/paginas/<id>')`: abre la página (y sus ramas en el árbol).
     pub fn open_page(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.page_apply_rename();
         self.page_flush(cx);
         if self.active_section != crate::Section::Paginas {
             self.go_section(crate::Section::Paginas, cx);
@@ -2429,6 +2430,7 @@ impl SchwarckApp {
     }
 
     pub fn close_page(&mut self, cx: &mut Context<Self>) {
+        self.page_apply_rename();
         self.page_flush(cx);
         self.page_open = None;
         self.pages_ui.menu = None;
@@ -2521,6 +2523,12 @@ impl SchwarckApp {
         .detach();
     }
 
+    /// Antes de salir: los enlaces al título nuevo y lo pendiente de la página abierta.
+    pub fn page_close_flush(&mut self) {
+        self.page_apply_rename();
+        self.page_save_pending();
+    }
+
     /// `flush`: guarda la página abierta (si cambió algo desde el último guardado).
     pub fn page_flush(&mut self, _cx: &mut Context<Self>) {
         self.page_save_pending();
@@ -2560,22 +2568,34 @@ impl SchwarckApp {
 
     /// Al salir del título, los `[[enlaces]]` al título viejo pasan al nuevo.
     fn page_title_blur(&mut self, cx: &mut Context<Self>) {
-        let Some(page) = self.page_open.as_deref().and_then(|id| pages::find_page(&self.snapshot.pages, id)).cloned() else { return };
-        let before = std::mem::replace(&mut self.pages_ui.title_before, page.title.clone());
-        if !before.is_empty() && before != page.title {
-            let (changed_pages, changed_tasks) = pages::rename_page_refs(&self.snapshot.pages, &self.snapshot.tasks, &before, &page.title);
-            for pg in changed_pages {
-                if let Some(slot) = self.snapshot.pages.iter_mut().find(|x| x.id == pg.id) {
-                    slot.blocks = pg.blocks.clone();
-                }
-                let _ = self.db.save_page(pg);
-            }
-            for t in changed_tasks {
-                let _ = self.db.save_task(t);
-            }
-        }
+        self.page_apply_rename();
         self.page_flush(cx);
         cx.notify();
+    }
+
+    /// Si el título de la página abierta cambió desde que se cargó, los `[[enlaces]]` de otras
+    /// páginas y de las tareas pasan al título nuevo (en la base y en lo cargado, para que la
+    /// próxima edición de una tarea no vuelva a dejar el enlace viejo).
+    fn page_apply_rename(&mut self) {
+        let Some(page) = self.page_open.as_deref().and_then(|id| pages::find_page(&self.snapshot.pages, id)).cloned() else { return };
+        let before = std::mem::replace(&mut self.pages_ui.title_before, page.title.clone());
+        if before.is_empty() || before == page.title {
+            return;
+        }
+        let (changed_pages, changed_tasks) = pages::rename_page_refs(&self.snapshot.pages, &self.snapshot.tasks, &before, &page.title);
+        for pg in changed_pages {
+            if let Some(slot) = self.snapshot.pages.iter_mut().find(|x| x.id == pg.id) {
+                slot.blocks = pg.blocks.clone();
+            }
+            let _ = self.db.save_page(pg);
+        }
+        for t in changed_tasks {
+            if let Ok(saved) = self.db.save_task(t)
+                && let Some(slot) = self.snapshot.tasks.iter_mut().find(|x| x.id == saved.id)
+            {
+                *slot = saved;
+            }
+        }
     }
 
     /// Empezar a escribir en un bloque: su texto al campo y el cursor donde toca.

@@ -141,6 +141,8 @@ pub enum ActivityKind {
     Task { id: String, label: String },
     Doc { id: String, label: String },
     Payment(String),
+    /// Lo anotado en `log` (cambios de estado, tareas borradas).
+    Note { kind: String, text: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,8 +151,8 @@ pub struct Activity {
     pub kind: ActivityKind,
 }
 
-/// `ProjectActivity`: etapas cumplidas, tareas hechas, documentos emitidos y cobros; lo último
-/// primero y como mucho ocho.
+/// `ProjectActivity`: etapas cumplidas, tareas hechas, documentos emitidos, cobros y lo anotado
+/// en el registro del proyecto (cambios de estado, tareas borradas); lo último primero y como mucho ocho.
 pub fn project_activity(p: &Project, tasks: &[&Task], docs: &[&DocRecord], w: &Work) -> Vec<Activity> {
     let mut items: Vec<Activity> = Vec::new();
     for st in &p.stages {
@@ -173,6 +175,14 @@ pub fn project_activity(p: &Project, tasks: &[&Task], docs: &[&DocRecord], w: &W
         }
         for pay in &d.payments {
             items.push(Activity { at: pay.date.clone(), kind: ActivityKind::Payment(format!("Cobrado {}", money(pay.amount, &d.currency))) });
+        }
+    }
+    for entry in &p.log {
+        let at = entry.get("at").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let text = entry.get("text").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let kind = entry.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !text.is_empty() {
+            items.push(Activity { at, kind: ActivityKind::Note { kind, text } });
         }
     }
     items.retain(|x| !x.at.is_empty());
@@ -922,6 +932,10 @@ fn activity_panel(w: &Work, pr: &Project, tasks: &[&Task], docs: &[&DocRecord], 
                 let (marker, title) = match a.kind {
                     ActivityKind::Stage(t) => (TimelineMarker::Check(p.success), div().child(t).into_any_element()),
                     ActivityKind::Payment(t) => (TimelineMarker::Icon(IconName::CircleCheck, Some(p.success)), div().child(t).into_any_element()),
+                    ActivityKind::Note { kind, text } => (
+                        TimelineMarker::Icon(if kind == "task-deleted" { IconName::TrashBin } else { IconName::ArrowRightArrowLeft }, None),
+                        div().child(text).into_any_element(),
+                    ),
                     ActivityKind::Task { id, label } => (
                         TimelineMarker::Icon(IconName::CircleCheck, Some(p.success)),
                         link(format!("pr-act-{i}"), label).on_click(cx.listener(move |this, _ev, _w, cx| this.open_task(&id, cx))).into_any_element(),
@@ -1848,6 +1862,10 @@ mod tests {
         assert_eq!(list[1].kind, ActivityKind::Task { id: "t1".into(), label: "WEB-3 · Sin título".into() });
         assert_eq!(list[2].kind, ActivityKind::Doc { id: "d1".into(), label: "Factura F-1".into() });
         assert_eq!(list[3].kind, ActivityKind::Stage("Etapa «Diseño» hecha".into()));
+        let mut logged = pr.clone();
+        logged.log = vec![serde_json::json!({ "at": "2026-12-07T08:00:00.000Z", "kind": "status", "text": "Pasó a «En pausa»" })];
+        let list = project_activity(&logged, &[&task], &[&doc], &w);
+        assert_eq!(list[0].kind, ActivityKind::Note { kind: "status".into(), text: "Pasó a «En pausa»".into() });
         assert_eq!(when_text("2026-12-07"), "7 dic");
         assert_eq!(when_text("nada"), "");
     }

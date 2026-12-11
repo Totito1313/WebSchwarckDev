@@ -696,6 +696,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     // «Más»: copiar la clave o el enlace y eliminar (con confirmación).
     let (key_copy, key_toast) = (key.clone(), format!("{key} copiada"));
     let link = format!("{WEB_ADMIN}#/tareas/{}", t.id);
+    let dup_id = t.id.clone();
     let (del_id, del_heading) = (t.id.clone(), format!("¿Eliminar {key}?"));
     let del_text = if subs.is_empty() { "Sus horas se quedan, sin tarea." } else { "Se borran también sus subtareas. Sus horas se quedan, sin tarea." };
     let more = div()
@@ -713,6 +714,12 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 .w_full()
                 .justify_start()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(link.clone(), "Enlace copiado".into(), cx))),
+        )
+        .child(
+            button("tk-dup", "Duplicar la tarea", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.duplicate_task_and_open(&dup_id, cx))),
         )
         .child(
             button("tk-delete", "Eliminar la tarea", BtnVariant::DangerSoft, BtnSize::Sm, Some(IconName::TrashBin), None, false, false, p)
@@ -743,6 +750,28 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
 }
 
 /* ── Lo que se guarda ──────────────────────────────────────────────────── */
+
+impl SchwarckApp {
+    /// «Duplicar la tarea» desde su ficha: la copia (como «Duplicar» del tablero) y se abre.
+    pub fn duplicate_task_and_open(&mut self, id: &str, cx: &mut Context<Self>) {
+        let copy = {
+            let w = self.work();
+            w.task(id).map(|t| crate::tasks::duplicate_of(t, &w, uid))
+        };
+        let Some(copy) = copy else {
+            return self.push_toast("Esa tarea ya no existe", Tone::Warning, cx);
+        };
+        match self.db.save_task(copy) {
+            Ok(saved) => {
+                self.refresh_data();
+                self.open_task_page(&saved.id, cx);
+                self.push_toast("Tarea duplicada", Tone::Success, cx);
+            }
+            Err(e) => self.push_toast(format!("No se pudo duplicar: {e}"), Tone::Danger, cx),
+        }
+    }
+}
+
 
 impl SchwarckApp {
     /// Al abrir otra tarea, sus campos se cargan con lo guardado (y el título vacío toma el foco).

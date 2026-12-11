@@ -465,7 +465,7 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             .mb(px(-12.0))
             .text_xs()
             .text_color(p.muted)
-            .child("Toca un registro para editarlo; marca su casilla (o pulsa Espacio) para elegir varios y actuar sobre todos."),
+            .child("Toca un registro para editarlo; marca su casilla para elegir varios y actuar sobre todos."),
     );
     let wide = app.view_w >= 640.0;
     for (day, list) in &data.days {
@@ -791,11 +791,27 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
         p,
     )));
 
+    // Una hora que ya está en una factura se puede corregir, pero la factura no cambia sola.
+    let billed_in = form
+        .entry_id
+        .as_deref()
+        .and_then(|id| w.time.iter().find(|e| e.id == id))
+        .and_then(|e| w.billed_doc_of(&e.invoice_id))
+        .map(|d| if d.number.is_empty() { "un borrador".to_string() } else { d.number.clone() });
     let mut body = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(16.0))
+        .when_some(billed_in, |d, num| {
+            d.child(hero_alert(
+                Tone::Warning,
+                format!("Ya está en la factura {num}"),
+                Some("Si cambias el tiempo o la tarifa, la factura sigue igual: corrígela aparte si hace falta.".into()),
+                None,
+                p,
+            ))
+        })
         .child(div().w_full().grid().grid_cols(2).gap(px(16.0)).child(day).child(project))
         .child(lines)
         .child(extras);
@@ -1082,7 +1098,11 @@ impl SchwarckApp {
             e.billable = billable;
             e.rate = (rate > 0.0).then_some(rate);
             saved.push(e.minutes);
-            let _ = self.db.save_time_entry(e);
+            if let Err(err) = self.db.save_time_entry(e) {
+                self.push_toast(format!("No se pudo guardar: {err}"), Tone::Danger, cx);
+                self.refresh_data();
+                return;
+            }
         }
         self.refresh_data();
         self.close_modal(cx);

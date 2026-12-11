@@ -939,6 +939,12 @@ impl SchwarckApp {
             InputEvent::PressEnter { .. } => {}
         })
         .detach();
+        // Cerrar la ventana con la X guarda lo pendiente como «Salir».
+        let weak_self = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_w, cx| {
+            let _ = weak_self.update(cx, |this, cx| this.flush_before_quit(cx));
+            true
+        });
         let doc_edit = doc_editor::DocEdit::new(window, cx);
         let wiz = projects::WizardInputs::new(window, cx);
         let task_in = task_page::TaskInputs::new(window, cx);
@@ -1917,11 +1923,25 @@ impl SchwarckApp {
 
     /// Cierra la app guardando antes lo que estaba a medio escribir (una página, un lead).
     pub fn quit_app(&mut self, cx: &mut Context<Self>) {
-        self.page_flush(cx);
+        self.flush_before_quit(cx);
+        cx.quit();
+    }
+
+    /// Lo escrito y aún sin guardar (página, lead, notas de Inicio y documento abierto) va a la base
+    /// antes de salir, también al cerrar la ventana con la X.
+    pub fn flush_before_quit(&mut self, cx: &mut Context<Self>) {
+        self.page_close_flush();
         if self.lead_detail.is_some() {
             self.flush_lead_save(cx);
         }
-        cx.quit();
+        let notes = self.in_home_notes.read(cx).value().to_string();
+        if notes.chars().take(4000).collect::<String>() != self.db.load_home_notes() {
+            self.notes_save_seq = self.notes_save_seq.wrapping_add(1);
+            let _ = self.db.save_home_notes(&notes);
+        }
+        if self.doc_edit.dirty {
+            self.ed_save_now(cx);
+        }
     }
 
     /// Hay algún menú flotante abierto (los que cierra `close_floating_menus`).
