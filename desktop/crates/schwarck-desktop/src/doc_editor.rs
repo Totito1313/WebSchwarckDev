@@ -15,7 +15,7 @@ use crate::{ModalKind, SchwarckApp, Section, documents, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::AppContext;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Edges, ElementId, Entity, Focusable, FontWeight,
+    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Edges, ElementId, Entity, Focusable, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, TextAlign, Window, anchored, canvas, deferred, div, point, px, relative,
     rgb, rgba, size,
@@ -149,6 +149,14 @@ pub enum EdAsk {
     DeletePayment(String),
 }
 
+/// «App del cliente» en Compartir (`PortalPublish`): mirándolo, lo que se vio o el error.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EdPortal {
+    Loading,
+    Ready(schwarck_core::portal_io::DocPortal),
+    Error(String),
+}
+
 /// Qué hacer cuando se guarda el formulario que se abrió desde el editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterForm {
@@ -206,6 +214,10 @@ pub struct DocEdit {
     pub logo_drag: bool,
     /// El enlace en línea (`Link` dentro de un párrafo) con el ratón encima.
     pub link_hover: Option<&'static str>,
+    /// «App del cliente»: de qué hoja y cliente es lo mirado (`id|cliente`) y cómo está; y si se
+    /// está publicando o quitando.
+    pub portal: Option<(String, EdPortal)>,
+    pub portal_busy: bool,
 }
 
 impl DocEdit {
@@ -258,6 +270,8 @@ impl DocEdit {
             sheet_w: Rc::new(Cell::new(860.0)),
             logo_bounds: Rc::new(Cell::new(None)),
             logo_drag: false,
+            portal: None,
+            portal_busy: false,
             link_hover: None,
         }
     }
@@ -462,7 +476,12 @@ pub enum PickLead {
 
 /// `Button size="sm"`: `h-8 px-3 gap-2 rounded-3xl text-sm font-medium`, iconos `size-4`.
 pub(crate) fn sm_btn(id: impl Into<ElementId>, variant: BtnVariant, icon_only: bool, p: Palette) -> Stateful<Div> {
-    let (bg, hover, fg, border) = resolve_button_colors(variant, p);
+    sm_btn_colors(id, resolve_button_colors(variant, p), icon_only, p)
+}
+
+/// `sm_btn` con sus colores ya elegidos (fondo, hover, texto y borde): el hover se pone una sola vez.
+pub(crate) fn sm_btn_colors(id: impl Into<ElementId>, colors: (Hsla, Hsla, Hsla, Option<Hsla>), icon_only: bool, p: Palette) -> Stateful<Div> {
+    let (bg, hover, fg, border) = colors;
     let mut b = div()
         .id(id)
         .h(px(32.0))
@@ -1822,13 +1841,14 @@ impl SchwarckApp {
                 let active = open == Some(panel);
                 let label = self.ed_panel_label(panel);
                 let with_label = panel == EdPanel::Share;
-                let mut b = sm_btn(ElementId::Name(format!("ed-panel-{}", panel.key()).into()), if active { BtnVariant::Secondary } else { BtnVariant::Ghost }, !with_label, p);
                 let fg = if active { p.fg } else { ghost_fg };
-                if active {
-                    let soft = p.accent.opacity(0.15);
-                    let soft_hover = p.accent.opacity(0.2);
-                    b = b.bg(soft).text_color(p.fg).hover(move |s| s.bg(soft_hover));
-                }
+                let id = ElementId::Name(format!("ed-panel-{}", panel.key()).into());
+                // El abierto, con el tinte de acento (y su hover) desde el principio.
+                let mut b = if active {
+                    sm_btn_colors(id, (p.accent.opacity(0.15), p.accent.opacity(0.2), p.fg, None), !with_label, p)
+                } else {
+                    sm_btn(id, BtnVariant::Ghost, !with_label, p)
+                };
                 b = b.child(icon(panel.icon(), 16.0, fg));
                 if with_label {
                     b = b.child(label);

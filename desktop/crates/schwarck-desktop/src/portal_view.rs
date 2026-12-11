@@ -2249,6 +2249,116 @@ impl SchwarckApp {
     }
 }
 
+/* ── Documentos en la app del cliente (`PortalPublish` del editor) ─────── */
+
+impl SchwarckApp {
+    /// Mira cómo está la hoja abierta en la app de su cliente (`key` es `id|cliente`).
+    pub(crate) fn ed_portal_load(&mut self, key: String, customer: String, doc_id: String, cx: &mut Context<Self>) {
+        use crate::doc_editor::EdPortal;
+        self.doc_edit.portal = Some((key.clone(), EdPortal::Loading));
+        self.portal_job(
+            cx,
+            move |db, _| {
+                // Sin sesión guardada no hay cuenta del estudio; con ella, un fallo es de la red.
+                if !matches!(db.load_auth_session(), Ok(Some(ref s)) if !s.access_token.is_empty()) {
+                    return Ok(pio::DocPortal::NoStudio);
+                }
+                let c = conn_of(&db)?;
+                block(pio::doc_portal(&c, &customer, &doc_id))
+            },
+            move |this, r, _cx| {
+                if this.doc_edit.portal.as_ref().map(|(k, _)| k.as_str()) != Some(key.as_str()) {
+                    return;
+                }
+                this.doc_edit.portal = Some((key, r.map_or_else(EdPortal::Error, EdPortal::Ready)));
+            },
+        );
+    }
+
+    /// «Publicar en su portal»: le llega el aviso y la ve (y la paga o la firma) en su app. Si la
+    /// hoja aún no tiene enlace público, se crea uno sin contraseña ni caducidad, como en la web.
+    pub(crate) fn ed_portal_publish(&mut self, cx: &mut Context<Self>) {
+        use crate::doc_editor::EdPortal;
+        let Some((key, EdPortal::Ready(pio::DocPortal::Ready { portal_id, portal_name, .. }))) = self.doc_edit.portal.clone() else { return };
+        let Some(id) = self.doc_edit.id.clone() else { return };
+        if self.doc_edit.portal_busy {
+            return;
+        }
+        if self.doc_edit.dirty {
+            self.ed_save_now(cx);
+        }
+        let token = schwarck_core::editor::text_of(self.doc_edit.doc.pointer("/share/token"));
+        if token.is_empty() {
+            match self.db.create_doc_share(&id, "", 0) {
+                Ok(Ok(share)) => self.ed_change(cx, move |d, _| {
+                    d["share"] = share;
+                    if schwarck_core::editor::text_of(d.get("status")) == "draft" {
+                        d["status"] = serde_json::json!("sent");
+                    }
+                }),
+                Ok(Err(msg)) => return self.push_toast(msg, Tone::Danger, cx),
+                Err(e) => return self.push_toast(format!("No se pudo crear su enlace: {e}"), Tone::Danger, cx),
+            }
+        }
+        let Some(rec) = self.snapshot.docs.iter().find(|d| d.id == id).cloned() else { return };
+        if rec.number.trim().is_empty() {
+            return self.push_toast("Guárdalo primero: necesita número.", Tone::Warning, cx);
+        }
+        self.doc_edit.portal_busy = true;
+        cx.notify();
+        // El enlace nuevo (y la hoja) suben ya, para que se abra desde su app.
+        self.trigger_sync(cx);
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::publish_doc(&conn_of(&db)?, &rec, &portal_id)),
+            move |this, r, cx| {
+                this.doc_edit.portal_busy = false;
+                match r {
+                    Ok(()) => {
+                        if let Some((k, EdPortal::Ready(pio::DocPortal::Ready { published, .. }))) = this.doc_edit.portal.as_mut()
+                            && *k == key
+                        {
+                            *published = true;
+                        }
+                        this.push_toast(format!("Publicada en el portal de {portal_name}"), Tone::Success, cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+
+    /// «Quitar de su portal»: deja de verla en su app (el enlace público sigue como esté).
+    pub(crate) fn ed_portal_unpublish(&mut self, cx: &mut Context<Self>) {
+        use crate::doc_editor::EdPortal;
+        let Some((key, EdPortal::Ready(pio::DocPortal::Ready { .. }))) = self.doc_edit.portal.clone() else { return };
+        let Some(id) = self.doc_edit.id.clone() else { return };
+        if self.doc_edit.portal_busy {
+            return;
+        }
+        self.doc_edit.portal_busy = true;
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::unpublish_doc(&conn_of(&db)?, &id)),
+            move |this, r, cx| {
+                this.doc_edit.portal_busy = false;
+                match r {
+                    Ok(()) => {
+                        if let Some((k, EdPortal::Ready(pio::DocPortal::Ready { published, .. }))) = this.doc_edit.portal.as_mut()
+                            && *k == key
+                        {
+                            *published = false;
+                        }
+                        this.push_toast("Quitada de su portal", Tone::Default, cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+}
+
 /* ── Imágenes de la marca: el logo y la imagen del inicio ──────────────── */
 
 /// Una imagen bajada o recién subida, lista para pintarse (PNG, JPG, WebP, GIF o SVG).

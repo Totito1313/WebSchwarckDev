@@ -1417,6 +1417,8 @@ impl SchwarckApp {
         let doc_type = self.snapshot.docs.iter().find(|d| d.id == id).map(|d| d.doc_type.clone()).unwrap_or_default();
         self.go_section(list_section(&doc_type), cx);
         self.doc_page = Some(id.to_string());
+        // «App del cliente» se vuelve a mirar al abrir (pudo crearse su portal mientras tanto).
+        self.doc_edit.portal = None;
         cx.notify();
     }
 

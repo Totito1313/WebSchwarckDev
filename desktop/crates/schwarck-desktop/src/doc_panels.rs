@@ -1,7 +1,7 @@
 //! Los paneles del editor (`src/ui/negocio/editor/Paneles.jsx`): Personalizar (`Diseno`),
 //! Compartir (`Compartir`, con `PortalPublish`) y Pagos (`Pagos`).
 
-use crate::doc_editor::{EdAsk, EdPanel, btn_fg, set_path, sm_btn, title_of};
+use crate::doc_editor::{EdAsk, EdPanel, EdPortal, btn_fg, set_path, sm_btn, title_of};
 use crate::doc_sheet::stamp_text;
 use crate::{SchwarckApp, Section};
 use crate::customers::{eyebrow, hover_underline};
@@ -412,35 +412,7 @@ impl SchwarckApp {
                     col = col.child(muted("Esperando respuesta del cliente.".into()));
                 }
             }
-            // `PortalPublish`: en el escritorio no hay sesión del estudio (lo de la web, fase «nostudio»).
-            col = col.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
-                    .bg(p.surface_secondary)
-                    .p(px(12.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.fg)
-                            .child(icon(IconName::Smartphone, 16.0, p.fg))
-                            .child("App del cliente"),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(self.ed_inline_link(
-                        "ed-link-portal",
-                        "Para publicarla en la app del cliente, conecta la cuenta del estudio en ",
-                        "Portal de clientes",
-                        ".",
-                        Section::Portal,
-                        cx,
-                    ))),
-            );
+            col = col.child(self.ed_portal_block(signable, true, cx));
             col = col.child(
                 div().flex().child(hero_button_md("ed-unshare", Some(IconName::Ban), "Desactivar enlace", BtnVariant::DangerSoft, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     this.alert_seq += 1;
@@ -456,6 +428,7 @@ impl SchwarckApp {
         let control = hero_field_group(Input::new(&self.doc_edit.share_pass).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, false, p);
         let days = self.doc_edit.share_days.to_string();
         let _ = window;
+        let portal = self.ed_portal_block(signable, false, cx);
         div()
             .flex()
             .flex_col()
@@ -477,7 +450,98 @@ impl SchwarckApp {
                 cx,
             ))
             .child(div().flex().child(hero_button_md("ed-share-create", Some(IconName::Link), "Crear enlace", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.ed_create_share(cx)))))
+            .child(portal)
             .into_any_element()
+    }
+
+    /// `PortalPublish`: la hoja en la app de su cliente. Se mira al abrir Compartir (con la cuenta
+    /// del estudio y Supabase, sin la web); se publica con aviso o se quita. `linked`: si la hoja ya
+    /// tiene enlace público (si no, publicarla lo crea).
+    fn ed_portal_block(&mut self, signable: bool, linked: bool, cx: &mut Context<Self>) -> Div {
+        let p = self.theme.palette();
+        let doc_id = self.doc_edit.id.clone().unwrap_or_default();
+        let customer = ed::text_of(self.doc_edit.doc.get("customerId"));
+        let key = format!("{doc_id}|{customer}");
+        if !doc_id.is_empty() && self.doc_edit.portal.as_ref().map(|(k, _)| k.as_str()) != Some(key.as_str()) {
+            self.ed_portal_load(key, customer.clone(), doc_id, cx);
+        }
+        let state = self.doc_edit.portal.as_ref().map_or(EdPortal::Loading, |(_, s)| s.clone());
+        let busy = self.doc_edit.portal_busy;
+        let word = if signable { "firma" } else { "paga" };
+        let note = |t: String| div().text_xs().text_color(p.muted).child(t);
+        let again = |cx: &mut Context<Self>| {
+            hero_button("ed-portal-again", "Volver a mirar", BtnVariant::Tertiary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                this.doc_edit.portal = None;
+                cx.notify();
+            }))
+        };
+        let mut body = div().flex().flex_col().gap(px(8.0));
+        body = match state {
+            EdPortal::Loading => body.child(note("Mirando su portal…".into())),
+            EdPortal::Error(e) => body.child(div().text_xs().text_color(p.danger).child(e)).child(div().flex().child(again(cx))),
+            EdPortal::Ready(schwarck_core::portal_io::DocPortal::NoStudio) => body
+                .child(div().text_xs().text_color(p.muted).child(self.ed_inline_link(
+                    "ed-link-portal",
+                    "Para publicarla en la app del cliente, entra con la cuenta del estudio en ",
+                    "Portal de clientes",
+                    ".",
+                    Section::Portal,
+                    cx,
+                )))
+                .child(div().flex().child(again(cx))),
+            EdPortal::Ready(schwarck_core::portal_io::DocPortal::NoPortal) if customer.is_empty() => body.child(note("Elige su cliente en la hoja para poder publicarla en su app.".into())),
+            EdPortal::Ready(schwarck_core::portal_io::DocPortal::NoPortal) => body
+                .child(div().text_xs().text_color(p.muted).child(self.ed_inline_link(
+                    "ed-link-portal-new",
+                    "Este cliente no tiene portal. Créalo en ",
+                    "Portal de clientes",
+                    " y podrás publicarla en su app.",
+                    Section::Portal,
+                    cx,
+                )))
+                .child(div().flex().child(again(cx))),
+            EdPortal::Ready(schwarck_core::portal_io::DocPortal::Ready { portal_name, published: true, .. }) => body
+                .child(note(format!("En el portal de {portal_name}: la ve en su app, con su estado al día (pagos, aperturas y firmas).")))
+                .child(
+                    div().flex().child(
+                        hero_button_icon("ed-portal-off", IconName::Ban, if busy { "Quitando…" } else { "Quitar de su portal" }, BtnVariant::Tertiary, p)
+                            .when(!busy, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.ed_portal_unpublish(cx))))
+                            .when(busy, |b| b.opacity(0.6)),
+                    ),
+                ),
+            EdPortal::Ready(schwarck_core::portal_io::DocPortal::Ready { portal_name, published: false, .. }) => body
+                .child(note(if linked {
+                    format!("Publícala en la app de {portal_name}: le llega el aviso y la {word} desde ahí.")
+                } else {
+                    format!("Publícala en la app de {portal_name}: se crea su enlace, le llega el aviso y la {word} desde ahí.")
+                }))
+                .child(
+                    div().flex().child(
+                        hero_button_icon("ed-portal-on", IconName::Smartphone, if busy { "Publicando…" } else { "Publicar en su portal" }, BtnVariant::Primary, p)
+                            .when(!busy, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.ed_portal_publish(cx))))
+                            .when(busy, |b| b.opacity(0.6)),
+                    ),
+                ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .rounded(px(16.0))
+            .bg(p.surface_secondary)
+            .p(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.fg)
+                    .child(icon(IconName::Smartphone, 16.0, p.fg))
+                    .child("App del cliente"),
+            )
+            .child(body)
     }
 
     /// `onSubmit` de Compartir: crea el enlace, deja la hoja «Enviada» y lo copia.

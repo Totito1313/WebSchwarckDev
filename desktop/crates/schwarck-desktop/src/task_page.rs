@@ -7,7 +7,7 @@
 use crate::customers::{eyebrow, hover_underline, panel};
 use crate::projects::{StepTarget, stepper};
 use crate::richtext::rich_text;
-use crate::tasks::{WEB_ADMIN, progress_track, title_of};
+use crate::tasks::{progress_track, title_of};
 use crate::{ConfirmDelete, SchwarckApp, Section, forms, markdown};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -693,9 +693,9 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     let time_action = timing.then(|| hero_chip_sized("En marcha", Tone::Accent, ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element());
     let time = widget_pro("Tiempo", None, time_action, false, time_body, p);
 
-    // «Más»: copiar la clave o el enlace y eliminar (con confirmación).
+    // «Más»: copiar la clave o la tarea como texto y eliminar (con confirmación).
     let (key_copy, key_toast) = (key.clone(), format!("{key} copiada"));
-    let link = format!("{WEB_ADMIN}#/tareas/{}", t.id);
+    let line = w.task_line(t);
     let dup_id = t.id.clone();
     let (del_id, del_heading) = (t.id.clone(), format!("¿Eliminar {key}?"));
     let del_text = if subs.is_empty() { "Sus horas se quedan, sin tarea." } else { "Se borran también sus subtareas. Sus horas se quedan, sin tarea." };
@@ -710,10 +710,11 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(key_copy.clone(), key_toast.clone(), cx))),
         )
         .child(
-            button("tk-copy-link", "Copiar el enlace", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::ArrowUpRightFromSquare), None, false, false, p)
+            button("tk-copy-text", "Copiar como texto", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
                 .w_full()
                 .justify_start()
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(link.clone(), "Enlace copiado".into(), cx))),
+                .tip(line.clone(), p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(line.clone(), "Tarea copiada como texto".into(), cx))),
         )
         .child(
             button("tk-dup", "Duplicar la tarea", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)

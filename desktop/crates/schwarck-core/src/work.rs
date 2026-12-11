@@ -566,6 +566,13 @@ impl<'a> Work<'a> {
     }
 
     /// `taskKey`: «WEB-12» (vacío si la tarea aún no tiene número).
+    /// La tarea en una línea, para pegarla en un chat o un correo: «WEB-12 · Diseñar el logo».
+    pub fn task_line(&self, task: &Task) -> String {
+        let title = if task.title.trim().is_empty() { "Sin título" } else { task.title.trim() };
+        let key = self.task_key(task);
+        if key.is_empty() { title.to_string() } else { format!("{key} · {title}") }
+    }
+
     pub fn task_key(&self, task: &Task) -> String {
         if task.num == 0 {
             return String::new();
@@ -1329,6 +1336,11 @@ mod tests {
         let w = Work::new(&projects, &tasks, &[], &[], &[], &s);
         assert_eq!(w.task_key(&tasks[0]), "WEB-3");
         assert_eq!(w.task_key(&tasks[2]), "TAR-1");
+        // Como texto, para pegarla en un chat: la clave y el título (o «Sin título»).
+        let titled = Task { title: "  Diseñar el logo ".into(), ..tasks[0].clone() };
+        assert_eq!(w.task_line(&titled), "WEB-3 · Diseñar el logo");
+        assert_eq!(w.task_line(&tasks[2]), "TAR-1 · Sin título");
+        assert_eq!(w.task_line(&Task { title: "Suelta".into(), ..Default::default() }), "Suelta");
         // El 9 de una tarea que se fue de WEB no se reutiliza.
         assert_eq!(w.next_num("p1"), 10);
         assert_eq!(w.next_num(""), 2);

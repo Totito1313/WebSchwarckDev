@@ -3,7 +3,7 @@
 //! aquí sólo se lee, se escribe y se guarda lo que cambió en la base local.
 
 use crate::db::LocalDb;
-use crate::models::{DashboardSnapshot, now_iso};
+use crate::models::{DashboardSnapshot, DocRecord, now_iso};
 use crate::portal::{
     self, Ask, Differ, PortalClient, PortalUser, Rating, SyncReport, Week, WorkItem, client_asks, customer_sync, doc_patch, doc_row, friendly, project_row, same_project,
     set_customer_field, stage_posts, str_of, work_rows,
@@ -273,6 +273,49 @@ pub async fn set_archived(c: &PortalConn, id: &str, archived: bool) -> Result<()
 /// Borra un portal con todo lo suyo (la base borra en cascada).
 pub async fn delete_portal(c: &PortalConn, id: &str) -> Result<()> {
     c.client.rest_delete("portal_clients", &format!("id=eq.{}", rest_value(id))).await.map_err(human)
+}
+
+/* ── Documentos en la app del cliente (`PortalPublish`) ──────────────────── */
+
+/// Cómo está un documento en la app de su cliente.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DocPortal {
+    /// La sesión no es la del estudio: no se puede publicar.
+    NoStudio,
+    /// Su cliente no tiene portal.
+    NoPortal,
+    /// El portal de su cliente y si el documento ya está publicado allí.
+    Ready { portal_id: String, portal_name: String, published: bool },
+}
+
+/// `load` de `PortalPublish`: la cuenta, el portal del cliente y si ya está en él.
+pub async fn doc_portal(c: &PortalConn, customer_id: &str, doc_id: &str) -> Result<DocPortal> {
+    if !c.admin {
+        return Ok(DocPortal::NoStudio);
+    }
+    let portals = linked_portals(c).await?;
+    let Some(portal) = portals.iter().find(|p| !customer_id.is_empty() && p.crm_customer_id == customer_id) else {
+        return Ok(DocPortal::NoPortal);
+    };
+    let rows = c.client.rest_select("portal_documents", &format!("select=id&crm_doc_id=eq.{}", rest_value(doc_id))).await.map_err(human)?;
+    Ok(DocPortal::Ready { portal_id: portal.id.clone(), portal_name: portal.name.clone(), published: !rows.is_empty() })
+}
+
+/// `publishDoc`: publica (o pone al día) el documento en el portal de su cliente, con aviso.
+/// El enlace público lo pone quien llama (la hoja tiene que llevarlo ya).
+pub async fn publish_doc(c: &PortalConn, doc: &DocRecord, client_id: &str) -> Result<()> {
+    if doc.number.trim().is_empty() {
+        return Err(CoreError::Other("Guárdalo primero: necesita número.".into()));
+    }
+    let mut row = doc_row(doc, client_id);
+    row["notify"] = json!(true);
+    c.client.rest_insert("portal_documents", &row, Some("client_id,crm_doc_id")).await.map_err(human)?;
+    Ok(())
+}
+
+/// `unpublishDoc`: el cliente deja de verlo en su app.
+pub async fn unpublish_doc(c: &PortalConn, doc_id: &str) -> Result<()> {
+    c.client.rest_delete("portal_documents", &format!("crm_doc_id=eq.{}", rest_value(doc_id))).await.map_err(human)
 }
 
 /* ── Accesos ──────────────────────────────────────────────────────────── */

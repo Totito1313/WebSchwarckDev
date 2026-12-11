@@ -7192,4 +7192,149 @@ mod create_panel_tests {
         assert!(app.read_with(cx, |a, _| a.portal.ident_uploading.is_none() && a.portal.ident_draft.cover == COVER));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Todas las secciones de las seis zonas se pintan sin tropezar (también las comprobaciones de
+    /// GPUI que solo existen en desarrollo, como poner dos veces el estilo de «pasar el ratón»):
+    /// vacías, como el día del lanzamiento, y con algo de trabajo; a lo ancho y en estrecho, en claro
+    /// y en oscuro.
+    #[gpui::test]
+    fn every_section_renders_empty_and_with_data(cx: &mut TestAppContext) {
+        use schwarck_core::models::{Customer, Expense, Lead, Project, Task, TimeEntry, add_days_iso, today_iso};
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("schwarck-sections-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas que leen la variable van de una en una (`APP_LOCK`).
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        let tour = |cx: &mut gpui::VisualTestContext| {
+            for (w, h) in [(1440.0, 960.0), (900.0, 760.0)] {
+                cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+                for dark in [false, true] {
+                    app.update_in(cx, |a, win, cx| a.set_theme(if dark { AppTheme::Dark } else { AppTheme::Light }, win, cx));
+                    for area in Area::ALL {
+                        for &section in area.sections() {
+                            app.update(cx, |a, cx| a.go_section(section, cx));
+                            frames(cx);
+                        }
+                    }
+                }
+            }
+        };
+        tour(cx);
+        let today = today_iso();
+        app.update(cx, |a, _| {
+            let c = a.db.save_customer(Customer { name: "Café Aroma".into(), email: "hola@cafe.com".into(), ..Default::default() }).expect("cliente");
+            let _ = a.db.save_lead(Lead { name: "Lion Gym".into(), ..Default::default() }).expect("lead");
+            let pr = a.db.save_project(Project { name: "App de pedidos".into(), customer_id: c.id.clone(), rate: 40.0, currency: "USD".into(), ..Default::default() }).expect("proyecto");
+            let t = a.db.save_task(Task { title: "Diseñar el inicio".into(), project_id: pr.id.clone(), status: "doing".into(), due_date: add_days_iso(&today, 2), ..Default::default() }).expect("tarea");
+            let _ = a
+                .db
+                .save_time_entry(TimeEntry { project_id: pr.id.clone(), task_id: t.id.clone(), date: today.clone(), minutes: 90.0, note: "Bocetos".into(), ..Default::default() })
+                .expect("horas");
+            let _ = a.db.save_expense(Expense { title: "Dominio".into(), amount: 12.0, currency: "USD".into(), date: today.clone(), ..Default::default() }).expect("gasto");
+            a.refresh_data();
+        });
+        tour(cx);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Editor › Compartir › «App del cliente» (`PortalPublish`) sin la web: se mira con la cuenta
+    /// del estudio al abrir el panel y se pinta en cada estado. Sin sesión, «Publicar en su portal»
+    /// crea su enlace público (y la deja «Enviada») y no deja el botón bloqueado si Supabase falla.
+    #[gpui::test]
+    fn document_share_panel_publishes_to_the_client_app(cx: &mut TestAppContext) {
+        use crate::doc_editor::{EdPanel, EdPortal};
+        use schwarck_core::portal_io::DocPortal;
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("schwarck-docportal-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas que leen la variable van de una en una (`APP_LOCK`).
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        app.update(cx, |a, cx| {
+            let c = a.db.save_customer(schwarck_core::models::Customer { name: "Café Aroma".into(), ..Default::default() }).expect("cliente");
+            a.refresh_data();
+            a.create_doc_for_customer("invoice", &c.id, cx);
+        });
+        frames(cx);
+        let (doc_id, customer) = app.read_with(cx, |a, _| (a.doc_edit.id.clone().expect("hoja abierta"), schwarck_core::editor::text_of(a.doc_edit.doc.get("customerId"))));
+        assert!(!customer.is_empty());
+        app.update(cx, |a, cx| {
+            if schwarck_core::editor::text_of(a.doc_edit.doc.get("number")).is_empty() {
+                a.ed_change(cx, |d, _| d["number"] = serde_json::json!("FAC-2026-0001"));
+            }
+            a.doc_edit.panel = Some(EdPanel::Share);
+            cx.notify();
+        });
+        frames(cx);
+        // Al abrir Compartir se mira su portal: sin sesión, no hay cuenta del estudio.
+        let key = format!("{doc_id}|{customer}");
+        assert_eq!(app.read_with(cx, |a, _| a.doc_edit.portal.clone()), Some((key.clone(), EdPortal::Ready(DocPortal::NoStudio))));
+        let ready = |published: bool| EdPortal::Ready(DocPortal::Ready { portal_id: "c1".into(), portal_name: "Café Aroma".into(), published });
+        for state in [EdPortal::Loading, EdPortal::Error("Sin conexión".into()), EdPortal::Ready(DocPortal::NoPortal), ready(true), ready(false)] {
+            app.update(cx, |a, cx| {
+                a.doc_edit.portal = Some((key.clone(), state.clone()));
+                cx.notify();
+            });
+            frames(cx);
+            assert_eq!(app.read_with(cx, |a, _| a.doc_edit.portal.clone().map(|(_, s)| s)), Some(state));
+        }
+        // Publicar: crea el enlace, la deja «Enviada» y, sin sesión, avisa y suelta el botón.
+        assert!(app.read_with(cx, |a, _| schwarck_core::editor::text_of(a.doc_edit.doc.pointer("/share/token")).is_empty()));
+        app.update(cx, |a, cx| a.ed_portal_publish(cx));
+        assert!(app.read_with(cx, |a, _| a.doc_edit.portal_busy));
+        frames(cx);
+        app.read_with(cx, |a, _| {
+            assert!(!a.doc_edit.portal_busy);
+            assert!(!schwarck_core::editor::text_of(a.doc_edit.doc.pointer("/share/token")).is_empty());
+            assert_eq!(schwarck_core::editor::text_of(a.doc_edit.doc.get("status")), "sent");
+            assert_eq!(a.doc_edit.portal.clone().map(|(_, s)| s), Some(ready(false)));
+        });
+        // El resto del editor también se pinta: Personalizar y Pagos, en claro y en oscuro, y una
+        // cotización con sus paneles.
+        for dark in [false, true] {
+            app.update_in(cx, |a, win, cx| a.set_theme(if dark { AppTheme::Dark } else { AppTheme::Light }, win, cx));
+            for panel in [EdPanel::Style, EdPanel::Pay, EdPanel::Share] {
+                app.update(cx, |a, cx| {
+                    a.doc_edit.panel = Some(panel);
+                    cx.notify();
+                });
+                frames(cx);
+            }
+        }
+        app.update(cx, |a, cx| {
+            let c = a.snapshot.customers.first().map(|c| c.id.clone()).expect("cliente");
+            a.create_doc_for_customer("quote", &c, cx);
+        });
+        frames(cx);
+        for panel in [EdPanel::Style, EdPanel::Share, EdPanel::Pay] {
+            app.update(cx, |a, cx| {
+                a.doc_edit.panel = Some(panel);
+                cx.notify();
+            });
+            frames(cx);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

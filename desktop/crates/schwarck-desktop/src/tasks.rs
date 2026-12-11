@@ -15,9 +15,6 @@ use schwarck_core::models::{Project, Task, TaskCheck, add_days_iso, locale_cmp_e
 use schwarck_core::work::{self, PRIORITY, TASK_ORDER, Work, duration_text, plain, priority_label, task_status_label};
 use schwarck_ui::*;
 
-/// `location.origin + location.pathname` del panel web: «Copiar enlace» lleva a la tarea allí.
-pub const WEB_ADMIN: &str = "https://schwarckdev.com/admin/negocio/";
-
 /// `localStorage['negocio-tareas-vista']`: tablero o lista.
 pub const VIEW_META: &str = "negocio-tareas-vista";
 
@@ -358,7 +355,8 @@ pub fn task_menu(t: &Task, projects: &[Project], timing: bool, board: bool, p: P
     out.push(Node::Sub { id: "due", label: "Vence", icon: IconName::Calendar, items: due_items(!t.due_date.is_empty()) });
     out.push(Node::Sep);
     out.push(Item::new("dup", "Duplicar").icon(IconName::Copy).into());
-    out.push(Item::new("link", "Copiar enlace").icon(IconName::Link).into());
+    // Antes «Copiar enlace» (al panel web, que ya no se mantiene): ahora la tarea como texto.
+    out.push(Item::new("text", "Copiar como texto").icon(IconName::Copy).into());
     out.push(Node::Sep);
     out.push(Item::new("delete", "Eliminar").icon(IconName::TrashBin).danger().into());
     out
@@ -1898,9 +1896,14 @@ impl SchwarckApp {
                 }
                 self.push_toast(toast.unwrap_or_default(), Tone::Success, cx);
             }
-            "link" => {
-                cx.write_to_clipboard(ClipboardItem::new_string(format!("{WEB_ADMIN}#/tareas/{first_id}")));
-                self.push_toast("Enlace copiado", Tone::Success, cx);
+            "text" => {
+                // «WEB-12 · Diseñar el logo», una por línea, para pegarlas en un chat o un correo.
+                let text = {
+                    let w = self.work();
+                    ids.iter().filter_map(|id| w.task(id)).map(|t| w.task_line(t)).collect::<Vec<_>>().join("\n")
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.push_toast(if n == 1 { "Tarea copiada como texto".to_string() } else { format!("{n} tareas copiadas como texto") }, Tone::Success, cx);
             }
             "delete" => self.request_delete(
                 ConfirmDelete {
@@ -1914,7 +1917,7 @@ impl SchwarckApp {
             ),
             _ => {}
         }
-        if from_bar && n > 0 && !matches!(kind, "open" | "timer" | "link" | "delete") {
+        if from_bar && n > 0 && !matches!(kind, "open" | "timer" | "text" | "delete") {
             self.selected_ids.clear();
         }
         cx.notify();
@@ -2077,11 +2080,11 @@ mod tests {
         let t = task("a", 1, "p1", "todo", 1.0);
         assert_eq!(
             menu_ids(&task_menu(&t, &projects, false, false, p)),
-            ["open", "timer:start", "-", "status>", "prio>", "project>", "due>", "-", "dup", "link", "-", "delete"]
+            ["open", "timer:start", "-", "status>", "prio>", "project>", "due>", "-", "dup", "text", "-", "delete"]
         );
         assert_eq!(
             menu_ids(&board_menu(&t, &projects, true, false, p)),
-            ["open", "select", "move>", "-", "timer:stop", "-", "prio>", "project>", "due>", "-", "dup", "link", "-", "delete"]
+            ["open", "select", "move>", "-", "timer:stop", "-", "prio>", "project>", "due>", "-", "dup", "text", "-", "delete"]
         );
         // «Mover a ›» del tablero: las otras columnas, con su icono.
         let Node::Sub { items, .. } = &board_menu(&t, &projects, false, true, p)[2] else { panic!() };
