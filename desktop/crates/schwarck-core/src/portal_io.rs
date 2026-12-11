@@ -11,7 +11,7 @@ use crate::portal::{
 use crate::sync::{SupabaseClient, rest_in, rest_value};
 use crate::{CoreError, Result};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// La conexión del estudio con los portales.
 pub struct PortalConn {
@@ -273,6 +273,84 @@ pub async fn set_archived(c: &PortalConn, id: &str, archived: bool) -> Result<()
 /// Borra un portal con todo lo suyo (la base borra en cascada).
 pub async fn delete_portal(c: &PortalConn, id: &str) -> Result<()> {
     c.client.rest_delete("portal_clients", &format!("id=eq.{}", rest_value(id))).await.map_err(human)
+}
+
+/* ── Conversaciones (el chat de la app: `portal_comments`) ─────────────── */
+
+/// Lo que se carga para Conversaciones: los mensajes (los 1000 más nuevos), hasta dónde leyó el
+/// estudio cada hilo, el título de cada cosa comentada y el nombre de cada portal.
+#[derive(Debug, Clone, Default)]
+pub struct ChatData {
+    pub msgs: Vec<portal::ChatMsg>,
+    pub reads: HashMap<(String, String), String>,
+    pub titles: HashMap<String, String>,
+    pub portal_names: HashMap<String, String>,
+}
+
+impl ChatData {
+    pub fn threads(&self) -> Vec<portal::ChatThread> {
+        portal::group_threads(&self.msgs, &self.reads, &self.titles, &self.portal_names)
+    }
+}
+
+pub async fn load_chat(c: &PortalConn) -> Result<ChatData> {
+    let rows = c
+        .client
+        .rest_select("portal_comments", "select=id,client_id,target,target_id,author,from_studio,body,created_at,attachments&order=created_at.desc&limit=1000")
+        .await
+        .map_err(human)?;
+    let msgs: Vec<portal::ChatMsg> = rows.iter().map(portal::ChatMsg::from_row).collect();
+    let mut reads = HashMap::new();
+    for r in c.client.rest_select("portal_chat_reads", "select=client_id,thread,read_at&from_studio=eq.true").await.map_err(human)? {
+        let key = (str_of(&r, "client_id").to_string(), str_of(&r, "thread").to_string());
+        let at = str_of(&r, "read_at").to_string();
+        if reads.get(&key).is_none_or(|prev: &String| at > *prev) {
+            reads.insert(key, at);
+        }
+    }
+    // El título de lo comentado, una consulta por tabla.
+    let mut titles = HashMap::new();
+    for (target, table, col) in [("content", "portal_content", "title"), ("task", "portal_tasks", "title"), ("post", "portal_posts", "title"), ("work", "portal_work", "title"), ("meeting", "portal_meetings", "topic")] {
+        let mut ids: Vec<&str> = msgs.iter().filter(|m| m.target == target).map(|m| m.target_id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            continue;
+        }
+        for chunk in ids.chunks(100) {
+            let found = c.client.rest_select(table, &format!("select=id,{col}&id={}", rest_in(chunk))).await.map_err(human)?;
+            for f in found {
+                titles.insert(str_of(&f, "id").to_string(), str_of(&f, col).to_string());
+            }
+        }
+    }
+    let portal_names = c.client.rest_select("portal_clients", "select=id,name").await.map_err(human)?.iter().map(|r| (str_of(r, "id").to_string(), str_of(r, "name").to_string())).collect();
+    Ok(ChatData { msgs, reads, titles, portal_names })
+}
+
+/// Contestar como estudio en una conversación (al cliente le llega el aviso, como desde la app).
+pub async fn send_comment(c: &PortalConn, client_id: &str, target: &str, target_id: &str, body: &str, author: &str) -> Result<portal::ChatMsg> {
+    let text = body.trim();
+    if text.is_empty() {
+        return Err(CoreError::Other("Escribe el mensaje.".into()));
+    }
+    let row = json!({
+        "client_id": client_id,
+        "target": target,
+        "target_id": target_id,
+        "body": text.chars().take(4000).collect::<String>(),
+        "from_studio": true,
+        "author": author.chars().take(120).collect::<String>(),
+    });
+    let saved = c.client.rest_insert("portal_comments", &row, None).await.map_err(human)?;
+    saved.first().map(portal::ChatMsg::from_row).ok_or_else(|| CoreError::Other("La base no devolvió el mensaje.".into()))
+}
+
+/// «Visto»: hasta dónde leyó el estudio un hilo (el cliente lo ve en su app).
+pub async fn mark_chat_read(c: &PortalConn, client_id: &str, thread: &str, at: &str) -> Result<()> {
+    let row = json!({ "client_id": client_id, "thread": thread, "from_studio": true, "read_at": at });
+    c.client.rest_insert("portal_chat_reads", &row, Some("user_id,client_id,thread")).await.map_err(human)?;
+    Ok(())
 }
 
 /* ── Documentos en la app del cliente (`PortalPublish`) ──────────────────── */

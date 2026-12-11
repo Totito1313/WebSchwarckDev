@@ -138,47 +138,55 @@ impl SupabaseClient {
         Ok(session)
     }
 
-    /// Envía las mutaciones en `outbox` mediante la RPC `crm_sync_push`.
+    /// Envía las mutaciones en `outbox`. Las tablas que acepta la RPC `crm_sync_push` van por ella,
+    /// en lotes de 100 (su máximo); las que tienen su propia tabla con RLS del estudio (anotaciones y
+    /// recordatorios) se escriben directo con PostgREST. Una tabla que no se puede subir se queda en
+    /// la cola con su error y no frena al resto (antes una anotación tumbaba el lote entero).
     pub async fn push_crm_outbox(&self, db: &LocalDb) -> Result<usize> {
         let pending = pushable_outbox(db)?;
         if pending.is_empty() {
             return Ok(0);
         }
-        let ops: Vec<Value> = pending
-            .iter()
-            .map(|item| {
-                json!({
-                    "table": item.tbl,
-                    "op": item.op,
-                    "id": item.row_id,
-                    "row": item.payload,
-                })
-            })
-            .collect();
-
+        let (rpc, direct, unknown) = split_outbox(pending);
+        for item in &unknown {
+            let _ = db.fail_outbox(&item.id, &format!("La tabla {} no se sube a Supabase.", item.tbl));
+        }
+        let mut sent = 0;
         let url = format!("{}/rest/v1/rpc/crm_sync_push", self.base_url);
-        let res = self
-            .http
-            .post(&url)
-            .header("apikey", &self.anon_key)
-            .bearer_auth(self.bearer())
-            .json(&json!({ "p_ops": ops }))
-            .send()
-            .await?;
-
-        let status = res.status().as_u16();
-        if status >= 400 {
-            let text = res.text().await.unwrap_or_default();
-            for item in &pending {
-                let _ = db.fail_outbox(&item.id, &text);
+        for chunk in rpc.chunks(PUSH_BATCH) {
+            let ops: Vec<Value> = chunk.iter().map(|item| json!({ "table": item.tbl, "op": item.op, "id": item.row_id, "row": item.payload })).collect();
+            let res = self.http.post(&url).header("apikey", &self.anon_key).bearer_auth(self.bearer()).json(&json!({ "p_ops": ops })).send().await?;
+            let status = res.status().as_u16();
+            if status >= 400 {
+                let text = res.text().await.unwrap_or_default();
+                for item in chunk {
+                    let _ = db.fail_outbox(&item.id, &text);
+                }
+                return Err(CoreError::Api { status, message: text });
             }
-            return Err(CoreError::Api { status, message: text });
+            for item in chunk {
+                db.ack_outbox(&item.id)?;
+            }
+            sent += chunk.len();
         }
-
-        for item in &pending {
-            db.ack_outbox(&item.id)?;
+        // Después de lo del CRM (los recordatorios apuntan a clientes y documentos que ya subieron).
+        for item in &direct {
+            let done = if item.op == "delete" {
+                self.rest_update(&item.tbl, &format!("id=eq.{}", rest_value(&item.row_id)), &json!({ "deleted_at": chrono::Utc::now().to_rfc3339() })).await
+            } else {
+                self.rest_insert(&item.tbl, &direct_row(&item.tbl, &item.payload), Some("id")).await.map(|_| ())
+            };
+            match done {
+                Ok(()) => {
+                    db.ack_outbox(&item.id)?;
+                    sent += 1;
+                }
+                Err(e) => {
+                    let _ = db.fail_outbox(&item.id, &e.to_string());
+                }
+            }
         }
-        Ok(pending.len())
+        Ok(sent)
     }
 
     /// Descarga deltas incrementales (`WHERE server_updated_at > cursor`) mediante `crm_sync_pull`.
@@ -450,6 +458,69 @@ fn url_escape(s: &str) -> String {
 /// Lo que se puede enviar ya. Los cambios de espacios esperan a que el servidor tenga la
 /// tabla `crm_spaces` (la migración de espacios): si no, el servidor rechazaría el lote entero
 /// y no se sincronizaría nada más.
+/// Lo más que acepta `crm_sync_push` en una llamada.
+const PUSH_BATCH: usize = 100;
+
+/// Las tablas que acepta la RPC `crm_sync_push` (`private.crm_sync_push_tables` y `crm_spaces`).
+pub const RPC_PUSH_TABLES: [&str; 20] = [
+    "crm_settings",
+    "crm_spaces",
+    "crm_customers",
+    "crm_catalog",
+    "crm_paytemplates",
+    "crm_docs",
+    "crm_doc_payments",
+    "crm_doc_shares",
+    "crm_doc_events",
+    "crm_projects",
+    "crm_tasks",
+    "crm_time_entries",
+    "crm_expenses",
+    "crm_vendors",
+    "crm_categories",
+    "crm_pages",
+    "crm_leads",
+    "crm_brands",
+    "crm_campaigns",
+    "crm_posts",
+];
+
+/// Las que no pasan por la RPC: se escriben directo (su RLS deja al estudio) y solo con sus columnas.
+const DIRECT_PUSH: [(&str, &[&str]); 2] = [
+    ("portal_content_annotations", &["id", "content_id", "client_id", "asset_idx", "x", "y", "timestamp_ms", "author", "note", "resolved", "created_at"]),
+    ("crm_payment_reminders", &["id", "doc_id", "customer_id", "channel", "amount_usd", "bcv_rate", "amount_ves", "message", "sent_at"]),
+];
+
+/// Reparte la cola: lo de la RPC, lo directo y lo que no se sabe subir.
+pub(crate) fn split_outbox(items: Vec<crate::db::OutboxItem>) -> (Vec<crate::db::OutboxItem>, Vec<crate::db::OutboxItem>, Vec<crate::db::OutboxItem>) {
+    let (mut rpc, mut direct, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    for it in items {
+        if RPC_PUSH_TABLES.contains(&it.tbl.as_str()) {
+            rpc.push(it);
+        } else if DIRECT_PUSH.iter().any(|(t, _)| *t == it.tbl) {
+            direct.push(it);
+        } else {
+            unknown.push(it);
+        }
+    }
+    (rpc, direct, unknown)
+}
+
+/// La fila de una tabla directa con solo sus columnas (lo demás, como el título de la pieza en una
+/// anotación, se queda en este equipo).
+pub(crate) fn direct_row(table: &str, payload: &Value) -> Value {
+    let cols = DIRECT_PUSH.iter().find(|(t, _)| *t == table).map_or(&[][..], |(_, c)| *c);
+    let mut out = Map::new();
+    if let Some(obj) = payload.as_object() {
+        for c in cols {
+            if let Some(v) = obj.get(*c).filter(|v| !v.is_null()) {
+                out.insert((*c).to_string(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
 pub(crate) fn pushable_outbox(db: &LocalDb) -> Result<Vec<crate::db::OutboxItem>> {
     let ready = db.get_meta(crate::spaces::SPACES_READY_META_KEY)?.is_some();
     Ok(db.list_outbox("crm")?.into_iter().filter(|i| ready || i.tbl != crate::spaces::SPACES_TABLE).collect())
@@ -458,6 +529,34 @@ pub(crate) fn pushable_outbox(db: &LocalDb) -> Result<Vec<crate::db::OutboxItem>
 #[cfg(test)]
 mod rest_tests {
     use super::*;
+
+    fn item(tbl: &str, id: &str) -> crate::db::OutboxItem {
+        crate::db::OutboxItem {
+            id: format!("crm:{tbl}:{id}"),
+            scope: "crm".into(),
+            tbl: tbl.into(),
+            row_id: id.into(),
+            op: "upsert".into(),
+            payload: json!({ "id": id }),
+            created_at: String::new(),
+            retries: 0,
+            last_error: None,
+        }
+    }
+
+    #[test]
+    fn the_outbox_is_split_so_one_table_never_blocks_the_rest() {
+        let items = vec![item("crm_customers", "c1"), item("portal_content_annotations", "a1"), item("crm_payment_reminders", "r1"), item("crm_spaces", "s1"), item("tabla_rara", "x1")];
+        let (rpc, direct, unknown) = split_outbox(items);
+        assert_eq!(rpc.iter().map(|i| i.tbl.as_str()).collect::<Vec<_>>(), vec!["crm_customers", "crm_spaces"]);
+        assert_eq!(direct.iter().map(|i| i.tbl.as_str()).collect::<Vec<_>>(), vec!["portal_content_annotations", "crm_payment_reminders"]);
+        assert_eq!(unknown.iter().map(|i| i.tbl.as_str()).collect::<Vec<_>>(), vec!["tabla_rara"]);
+        // Solo las columnas de la tabla: el título de la pieza no viaja, los nulos tampoco.
+        let ann = json!({ "id": "a1", "content_id": "p1", "content_title": "Reel", "x": 0.5, "y": 0.25, "timestamp_ms": null, "note": "Más grande", "resolved": false });
+        assert_eq!(direct_row("portal_content_annotations", &ann), json!({ "id": "a1", "content_id": "p1", "x": 0.5, "y": 0.25, "note": "Más grande", "resolved": false }));
+        assert_eq!(direct_row("otra", &ann), json!({}));
+        assert_eq!(PUSH_BATCH, 100);
+    }
 
     #[test]
     fn filter_values_are_quoted_and_escaped() {

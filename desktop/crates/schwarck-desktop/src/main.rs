@@ -3544,8 +3544,10 @@ impl SchwarckApp {
                         let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
                         let session = client.sign_in_password(&email, &pass).await.map_err(|e| e.to_string())?;
                         db.save_auth_session(&session).map_err(|e| e.to_string())?;
-                        let rep = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
-                        Ok::<String, String>(format!("Conectado ({}) · Sync {}↑ / {}↓", session.user_email.unwrap_or(email), rep.pushed, rep.pulled))
+                        let who = session.user_email.clone().unwrap_or(email);
+                        // La contraseña ya valió: un fallo al sincronizar no deshace la entrada.
+                        let synced = client.sync_crm(&db).await.map(|rep| (rep.pushed, rep.pulled)).map_err(|e| e.to_string());
+                        Ok::<(String, Result<(usize, usize), String>), String>((who, synced))
                     })
                 });
                 cx.spawn(async move |weak, cx| {
@@ -3553,8 +3555,11 @@ impl SchwarckApp {
                     let _ = weak.update(cx, |this, cx| {
                         this.syncing = false;
                         match res {
-                            Ok(msg) => {
-                                this.reload(msg, Tone::Success, cx);
+                            Ok((who, synced)) => {
+                                match synced {
+                                    Ok((up, down)) => this.reload(format!("Conectado ({who}) · Sync {up}↑ / {down}↓"), Tone::Success, cx),
+                                    Err(e) => this.reload(format!("Has entrado como {who}, pero la sincronización falló: {e}"), Tone::Warning, cx),
+                                }
                                 // En Portal de clientes, la entrada se mira de nuevo con la cuenta recién puesta.
                                 if this.active_section == Section::Portal {
                                     this.portal.conn = portal_view::Conn::Checking;
@@ -7161,6 +7166,32 @@ mod create_panel_tests {
             a.portal.images.insert(LOGO.into(), portal_view::image_of(PNG.to_vec()));
             a.portal.images.insert(COVER.into(), portal_view::image_of(PNG.to_vec()));
             a.portal_ident_pick("c1", cx);
+            // Conversaciones: un comentario sin leer en una pieza y un chat directo ya contestado.
+            let msg = |id: &str, target: &str, tid: &str, studio: bool, at: &str, body: &str| schwarck_core::portal::ChatMsg {
+                id: id.into(),
+                client_id: "c1".into(),
+                target: target.into(),
+                target_id: tid.into(),
+                author: if studio { "Estudio".into() } else { "Laura".into() },
+                from_studio: studio,
+                body: body.into(),
+                created_at: at.into(),
+                photos: 0,
+            };
+            a.portal.chat = Some(schwarck_core::portal_io::ChatData {
+                msgs: vec![
+                    msg("m3", "content", "k1", false, "2026-12-11T10:00:00Z", "¿Podemos poner el precio más grande?"),
+                    msg("m2", "portal", "c1", true, "2026-12-10T10:00:00Z", "Listo, ya está subido."),
+                    msg("m1", "portal", "c1", false, "2026-12-10T09:00:00Z", "Hola, ¿cómo va?"),
+                ],
+                reads: [(("c1".to_string(), "portal:c1".to_string()), "2026-12-10T10:00:00Z".to_string())].into_iter().collect(),
+                titles: [("k1".to_string(), "Reel del lanzamiento".to_string())].into_iter().collect(),
+                portal_names: [("c1".to_string(), "Café Aroma".to_string())].into_iter().collect(),
+            });
+        });
+        app.read_with(cx, |a, _| {
+            let t = a.portal.chat.as_ref().expect("chat").threads();
+            assert_eq!((t.len(), t[0].title.as_str(), t[0].unread, t[1].unread), (2, "Reel del lanzamiento", 1, 0));
         });
         assert!(app.read_with(cx, |a, _| a.portal_image(LOGO).is_some() && a.portal.ident_draft.cover == COVER));
         // A lo ancho: Actividad y Personas por portal con el mismo alto; las tarjetas de Portales en
@@ -7184,6 +7215,22 @@ mod create_panel_tests {
                     frames(cx);
                 }
             }
+        }
+        // Abrir la conversación sin leer la marca como leída; contestar sin sesión avisa y suelta el botón.
+        app.update(cx, |a, cx| {
+            a.portal_go_tab("chat", cx);
+            a.portal_chat_open("c1", "content", "k1", cx);
+        });
+        frames(cx);
+        app.read_with(cx, |a, _| assert_eq!(a.portal.chat.as_ref().expect("chat").threads().iter().map(|t| t.unread).sum::<usize>(), 0));
+        app.update_in(cx, |a, w, cx| a.portal.chat_input.update(cx, |s, cx| s.set_value("Sí, ahora lo cambio", w, cx)));
+        app.update(cx, |a, cx| a.portal_chat_send(cx));
+        assert!(app.read_with(cx, |a, _| a.portal.chat_sending));
+        frames(cx);
+        assert!(app.read_with(cx, |a, _| !a.portal.chat_sending && a.portal.chat.as_ref().is_some_and(|d| d.msgs.len() == 3)));
+        for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+            frames(cx);
         }
         // «Quitar» el logo deja cambios por guardar.
         app.update(cx, |a, cx| a.portal_clear_image("logo", cx));

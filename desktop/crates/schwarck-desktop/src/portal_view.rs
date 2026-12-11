@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// `PORTAL_TABS`.
-pub const TABS: [(&str, &str); 4] = [("resumen", "Resumen"), ("clientes", "Portales"), ("accesos", "Accesos"), ("identidad", "Identidad")];
+pub const TABS: [(&str, &str); 5] = [("resumen", "Resumen"), ("chat", "Conversaciones"), ("clientes", "Portales"), ("accesos", "Accesos"), ("identidad", "Identidad")];
 
 /// Cómo está la entrada con la cuenta del estudio.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -88,6 +88,17 @@ pub struct PortalUi {
     /// pudo pintar. Las que se están bajando, en `images_pending`.
     pub images: HashMap<String, Option<Arc<gpui::Image>>>,
     pub images_pending: HashSet<String>,
+    /* Conversaciones (el chat de la app) */
+    pub chat: Option<pio::ChatData>,
+    pub chat_error: String,
+    /// La conversación abierta: (portal, objetivo, id de lo comentado).
+    pub chat_open: Option<(String, String, String)>,
+    pub chat_unread_only: bool,
+    pub chat_input: Entity<InputState>,
+    pub chat_sending: bool,
+    /// Vaciar el campo del mensaje en el próximo dibujo (hace falta la ventana).
+    pub chat_clear: bool,
+    pub chat_scroll: gpui::ScrollHandle,
     pub id_name: Entity<InputState>,
     pub id_app: Entity<InputState>,
     pub id_welcome: Entity<TextareaState>,
@@ -192,6 +203,13 @@ pub struct PermsEdit {
 impl PortalUi {
     pub fn new(window: &mut Window, cx: &mut Context<SchwarckApp>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre o correo"));
+        let chat_input = cx.new(|cx| InputState::new(window, cx).placeholder("Escribe un mensaje…"));
+        // Intro envía; escribir solo repinta.
+        cx.subscribe_in(&chat_input, window, |this, _st, ev: &InputEvent, _w, cx| match ev {
+            InputEvent::PressEnter { .. } => this.portal_chat_send(cx),
+            _ => cx.notify(),
+        })
+        .detach();
         cx.subscribe_in(&search, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
         let id_name = cx.new(|cx| InputState::new(window, cx));
         let id_app = cx.new(|cx| InputState::new(window, cx));
@@ -257,6 +275,14 @@ impl PortalUi {
             ident_uploading: None,
             images: HashMap::new(),
             images_pending: HashSet::new(),
+            chat: None,
+            chat_error: String::new(),
+            chat_open: None,
+            chat_unread_only: false,
+            chat_input,
+            chat_sending: false,
+            chat_clear: false,
+            chat_scroll: gpui::ScrollHandle::new(),
             id_name,
             id_app,
             id_welcome,
@@ -1662,6 +1688,9 @@ impl SchwarckApp {
         if self.portal.tab == "identidad" {
             self.portal_load_portals(cx);
         }
+        if self.portal.tab == "chat" {
+            self.portal_load_chat(cx);
+        }
     }
 
     /// Vuelve a mirar la cuenta y a traer lo de la pestaña abierta.
@@ -1733,6 +1762,9 @@ impl SchwarckApp {
     pub fn portal_go_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         self.portal.tab = tab;
         self.portal.menu = None;
+        if tab == "chat" {
+            self.portal_load_chat(cx);
+        }
         if tab == "clientes" {
             self.portal_load_portals(cx);
         }
@@ -1750,6 +1782,9 @@ impl SchwarckApp {
         self.portal_refresh(cx);
         if self.portal.tab == "accesos" {
             self.portal_load_access(cx);
+        }
+        if self.portal.tab == "chat" {
+            self.portal_load_chat(cx);
         }
         cx.notify();
     }
@@ -2145,6 +2180,9 @@ impl SchwarckApp {
 
     /// Pone los textos del portal elegido en sus campos (se llama al dibujar, con la ventana).
     pub fn portal_fill_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.portal.chat_clear) {
+            self.portal.chat_input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         for (f, v) in std::mem::take(&mut self.portal.np_fill) {
             let st = match f {
                 NpField::Query => &self.portal.np_query,
@@ -2351,6 +2389,81 @@ impl SchwarckApp {
                             *published = false;
                         }
                         this.push_toast("Quitada de su portal", Tone::Default, cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+}
+
+/* ── Conversaciones: el chat, los hilos y los comentarios de la app ─────── */
+
+impl SchwarckApp {
+    /// Trae las conversaciones de todos los portales (lo que el estudio ve en la app).
+    pub fn portal_load_chat(&mut self, cx: &mut Context<Self>) {
+        self.portal_job(
+            cx,
+            |db, _| block(pio::load_chat(&conn_of(&db)?)),
+            |this, r, cx| match r {
+                Ok(d) => {
+                    this.portal.chat = Some(d);
+                    this.portal.chat_error.clear();
+                    this.portal_chat_mark_read(cx);
+                }
+                Err(e) => this.portal.chat_error = e,
+            },
+        );
+    }
+
+    /// Abre una conversación (y la marca como leída, como al entrar en ella en la app).
+    pub fn portal_chat_open(&mut self, client_id: &str, target: &str, target_id: &str, cx: &mut Context<Self>) {
+        self.portal.menu = None;
+        self.portal.chat_open = Some((client_id.to_string(), target.to_string(), target_id.to_string()));
+        self.portal_chat_mark_read(cx);
+        self.portal.chat_scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// «Visto»: hasta el último mensaje de la conversación abierta.
+    fn portal_chat_mark_read(&mut self, cx: &mut Context<Self>) {
+        let Some((client, target, tid)) = self.portal.chat_open.clone() else { return };
+        let Some(data) = self.portal.chat.as_mut() else { return };
+        let key = pt::thread_key(&target, &tid);
+        let Some(last) = data.msgs.iter().filter(|m| m.client_id == client && m.thread_key() == key).map(|m| m.created_at.clone()).max() else { return };
+        if data.reads.get(&(client.clone(), key.clone())).is_some_and(|r| *r >= last) {
+            return;
+        }
+        data.reads.insert((client.clone(), key.clone()), last.clone());
+        self.portal_job(cx, move |db, _| block(pio::mark_chat_read(&conn_of(&db)?, &client, &key, &last)), |_, _, _| {});
+    }
+
+    /// Contestar como estudio en la conversación abierta.
+    pub fn portal_chat_send(&mut self, cx: &mut Context<Self>) {
+        let text = self.portal.chat_input.read(cx).value().trim().to_string();
+        let Some((client, target, tid)) = self.portal.chat_open.clone() else { return };
+        if text.is_empty() || self.portal.chat_sending {
+            return;
+        }
+        let author = {
+            let name = self.pdf_brand().name;
+            if name.trim().is_empty() { "Estudio".to_string() } else { name }
+        };
+        self.portal.chat_sending = true;
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::send_comment(&conn_of(&db)?, &client, &target, &tid, &text, &author)),
+            |this, r, cx| {
+                this.portal.chat_sending = false;
+                match r {
+                    Ok(msg) => {
+                        this.portal.chat_clear = true;
+                        if let Some(data) = this.portal.chat.as_mut() {
+                            data.reads.insert((msg.client_id.clone(), msg.thread_key()), msg.created_at.clone());
+                            data.msgs.insert(0, msg);
+                        }
+                        this.portal.chat_scroll.scroll_to_bottom();
                     }
                     Err(e) => this.push_toast(e, Tone::Danger, cx),
                 }
@@ -2576,6 +2689,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         Conn::Ready(email) => {
             let idx = TABS.iter().position(|(k, _)| *k == ui.tab).unwrap_or(0);
             let icon_of = |k: &str| match k {
+                "chat" => IconName::Comment,
                 "clientes" => IconName::Smartphone,
                 "accesos" => IconName::Persons,
                 "identidad" => IconName::Palette,
@@ -2615,6 +2729,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                         ),
                 );
             let view = match ui.tab {
+                "chat" => conversaciones(app, p, cx),
                 "clientes" => portales(app, p, cx),
                 "accesos" => accesos(app, email, p, cx),
                 "identidad" => identidad(app, p, cx),
@@ -2662,6 +2777,237 @@ fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElem
                 .child(hero_button_md("pt-retry", Some(IconName::ArrowRotateRight), "Volver a probar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_refresh(cx)))),
         );
     surface_card(p).p(px(24.0)).flex().flex_wrap().gap(px(24.0)).child(left).child(right).into_any_element()
+}
+
+/* ── Conversaciones ────────────────────────────────────────────────────── */
+
+/// El portal de una conversación: su nombre, su color y su logo (si ya están cargados).
+fn chat_portal(app: &SchwarckApp, client_id: &str, p: Palette) -> (String, gpui::Hsla, String) {
+    let ui = &app.portal;
+    let found = ui
+        .portals
+        .as_ref()
+        .and_then(|(l, _)| l.iter().find(|c| c.id == client_id))
+        .or_else(|| ui.access.as_ref().and_then(|(l, _, _)| l.iter().find(|c| c.id == client_id)))
+        .or_else(|| ui.summary.as_ref().and_then(|s| s.clients.iter().find(|c| c.id == client_id)));
+    let name = found
+        .map(|c| c.name.clone())
+        .or_else(|| ui.chat.as_ref().and_then(|d| d.portal_names.get(client_id).cloned()))
+        .unwrap_or_else(|| "Portal".into());
+    let accent = found.map(|c| c.accent.as_str()).filter(|a| !a.is_empty()).map_or(p.accent, hexc);
+    (name, accent, found.map(|c| c.logo_url.clone()).unwrap_or_default())
+}
+
+/// El chat de la app desde el escritorio: todas las conversaciones de todos los portales (el chat
+/// directo y los comentarios de piezas, peticiones, anuncios, trabajos y reuniones), para leerlas
+/// y contestar como estudio.
+fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let ui = &app.portal;
+    if !ui.chat_error.is_empty() && ui.chat.is_none() {
+        return div().text_sm().text_color(p.danger).child(ui.chat_error.clone()).into_any_element();
+    }
+    let Some(data) = &ui.chat else {
+        return skeleton_box("pt-sk-chat", 1100.0, 420.0, 24.0, p).into_any_element();
+    };
+    let now = now_ms();
+    let all = data.threads();
+    let unread_total: usize = all.iter().map(|t| t.unread).sum();
+    let shown: Vec<&pt::ChatThread> = all.iter().filter(|t| !ui.chat_unread_only || t.unread > 0).collect();
+    let wide = app.view_w >= 1024.0;
+
+    // Arriba: «Todas» / «Sin leer» y «Escribir a un portal».
+    let filter_idx = usize::from(ui.chat_unread_only);
+    let filter_items: Vec<AnyElement> = [("all", "Todas".to_string()), ("unread", if unread_total > 0 { format!("Sin leer · {unread_total}") } else { "Sin leer".into() })]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (k, label))| {
+            tab_item(ElementId::Name(format!("pt-chat-f-{k}").into()), None, label, i == filter_idx, TabsVariant::Track, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.portal.chat_unread_only = i == 1;
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let mut new_cell = div().relative().child(
+        hero_button_md("pt-chat-new", Some(IconName::Plus), "Escribir a un portal", BtnVariant::Secondary, p)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("chat-new".into(), cx))),
+    );
+    if ui.menu.as_deref() == Some("chat-new") {
+        let mut names: Vec<(&String, &String)> = data.portal_names.iter().collect();
+        names.sort_by(|a, b| a.1.cmp(b.1));
+        let rows: Vec<AnyElement> = if names.is_empty() {
+            vec![div().p(px(10.0)).text_sm().text_color(p.muted).child("Todavía no hay portales.").into_any_element()]
+        } else {
+            names
+                .into_iter()
+                .map(|(id, name)| {
+                    let id = id.clone();
+                    menu_row(format!("pt-chat-n-{id}"), Some(IconName::Comment), name, Some("Chat directo"), false, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open(&id, "portal", &id, cx)))
+                        .into_any_element()
+                })
+                .collect()
+        };
+        new_cell = new_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+    }
+    let top = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .child(sliding_tabs(&app.tabs_reg, "pt-chat-filter", filter_idx, TabsVariant::Track, filter_items, p))
+        .child(new_cell);
+
+    // La lista de conversaciones.
+    let open_key = ui.chat_open.as_ref().map(|(c, t, id)| (c.clone(), pt::thread_key(t, id)));
+    let list_body: AnyElement = if shown.is_empty() {
+        let (title, text) = if ui.chat_unread_only {
+            ("Nada sin leer", "Lo que te escriban tus clientes aparece aquí hasta que lo leas.")
+        } else {
+            ("Todavía no hay conversaciones", "Cuando un cliente comente una pieza, una petición o un anuncio, o te escriba al chat, aparece aquí para contestarle.")
+        };
+        empty_state(IconName::Comment, title, text, None, p).into_any_element()
+    } else {
+        let mut col = div().flex().flex_col().gap(px(2.0));
+        for (i, t) in shown.iter().enumerate() {
+            let (portal, accent, logo) = chat_portal(app, &t.client_id, p);
+            let selected = open_key.as_ref().is_some_and(|(c, k)| *c == t.client_id && *k == t.key);
+            let preview = if t.last.from_studio { format!("Tú: {}", t.last.text()) } else { t.last.text() };
+            let (cid, target, tid) = (t.client_id.clone(), t.target.clone(), t.target_id.clone());
+            let hover = p.surface_secondary;
+            let row = div()
+                .id(ElementId::Name(format!("pt-th-{i}").into()))
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .rounded(px(16.0))
+                .px(px(8.0))
+                .py(px(8.0))
+                .when(selected, |d| d.bg(p.surface_secondary))
+                .hover(move |s| s.bg(hover))
+                .child(portal_mark(app.portal_image(&logo), &portal, accent, 36.0, 10.0))
+                .child(
+                    div()
+                        .flex()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(div().min_w(px(0.0)).flex_1().truncate().text_sm().font_weight(if t.unread > 0 { FontWeight::BOLD } else { FontWeight::SEMIBOLD }).text_color(p.fg).child(t.title.clone()))
+                                .child(div().flex_none().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&t.last.created_at, now))),
+                        )
+                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{portal} · {}", pt::target_label(&t.target))))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(if t.unread > 0 { p.fg } else { p.muted }).child(preview))
+                                .when(t.unread > 0, |d| {
+                                    d.child(div().flex_none().min_w(px(18.0)).h(px(18.0)).px(px(5.0)).rounded_full().bg(p.accent).flex().items_center().justify_center().text_size(px(10.0)).font_weight(FontWeight::BOLD).text_color(p.accent_fg).child(t.unread.to_string()))
+                                }),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open(&cid, &target, &tid, cx)))
+                .pressable(None, 16.0, p);
+            col = col.child(animate_row_enter(ElementId::Name(format!("pt-th-in-{}-{}", t.client_id, t.key).into()), i, row));
+        }
+        col.into_any_element()
+    };
+    let list = widget_pro(
+        "Conversaciones",
+        Some(format!("{} · {} sin leer", pt::plural(all.len(), "conversación", "conversaciones"), unread_total).into()),
+        None,
+        true,
+        list_body,
+        p,
+    );
+
+    // La conversación abierta.
+    let convo: Option<Div> = ui.chat_open.as_ref().map(|(client, target, tid)| {
+        let key = pt::thread_key(target, tid);
+        let mut msgs: Vec<&pt::ChatMsg> = data.msgs.iter().filter(|m| m.client_id == *client && m.thread_key() == key).collect();
+        msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        let (portal, _, _) = chat_portal(app, client, p);
+        let title = all.iter().find(|t| t.client_id == *client && t.key == key).map(|t| t.title.clone()).unwrap_or_else(|| if target == "portal" { portal.clone() } else { pt::target_label(target).to_string() });
+        let url = pt::portal_url(client, "");
+        let action = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .when(!wide, |d| {
+                d.child(
+                    icon_button("pt-chat-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Volver a la lista", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.portal.chat_open = None;
+                        cx.notify();
+                    })),
+                )
+            })
+            .child(icon_button("pt-chat-app", IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Abrir en su app", p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))));
+        let mut lines = div().flex().flex_col().gap(px(10.0)).p(px(4.0));
+        if msgs.is_empty() {
+            lines = lines.child(div().py(px(24.0)).text_center().text_sm().text_color(p.muted).child("Todavía no hay mensajes. Escribe el primero: le llega el aviso en su app."));
+        }
+        for m in &msgs {
+            let mine = m.from_studio;
+            let bubble = div()
+                .max_w(gpui::relative(0.78))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .rounded(px(18.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .bg(if mine { p.accent.opacity(0.14) } else { p.surface_secondary })
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(if m.author.is_empty() { if mine { "Estudio".to_string() } else { "Cliente".to_string() } } else { m.author.clone() }))
+                .child(div().text_sm().text_color(p.fg).child(m.text()))
+                .child(div().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&m.created_at, now)));
+            lines = lines.child(div().w_full().flex().when(mine, |d| d.justify_end()).child(bubble));
+        }
+        let scroll = div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(420.0)).child(lines);
+        let focused = app.focused_input == Some(ui.chat_input.entity_id());
+        let input = Input::new(&ui.chat_input).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element();
+        let typed = !ui.chat_input.read(cx).value().trim().is_empty();
+        let sending = ui.chat_sending;
+        let composer = div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(div().flex_1().min_w(px(0.0)).child(hero_field_group(input, focused, false, p)))
+            .child(
+                hero_button_md("pt-chat-send", Some(IconName::PaperPlane), if sending { "Enviando…" } else { "Enviar" }, BtnVariant::Primary, p)
+                    .when(typed && !sending, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_chat_send(cx))))
+                    .when(!typed || sending, |b| b.opacity(0.5)),
+            );
+        widget_pro(
+            title,
+            Some(format!("{portal} · {}", pt::target_label(target)).into()),
+            Some(action.into_any_element()),
+            false,
+            div().flex().flex_col().gap(px(12.0)).child(scroll).child(composer),
+            p,
+        )
+    });
+    let body = if wide {
+        let right = convo.unwrap_or_else(|| {
+            widget_pro("Conversación", None, None, false, empty_state(IconName::Comment, "Elige una conversación", "A la izquierda, lo que te escriben tus clientes en su app.", None, p), p)
+        });
+        div().w_full().flex().items_start().gap(px(16.0)).child(div().w(px(380.0)).flex_none().child(list)).child(div().flex_1().min_w(px(0.0)).child(right))
+    } else {
+        match convo {
+            Some(c) => div().w_full().child(c),
+            None => div().w_full().child(list),
+        }
+    };
+    div().flex().flex_col().gap(px(16.0)).child(top).child(body).into_any_element()
 }
 
 /* ── Resumen ───────────────────────────────────────────────────────────── */

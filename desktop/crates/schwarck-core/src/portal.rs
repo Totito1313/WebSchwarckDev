@@ -10,7 +10,7 @@ use crate::share::{SHARE_ORIGIN, share_url};
 use crate::work::Work;
 use chrono::{DateTime, TimeZone};
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /* ── Direcciones ───────────────────────────────────────────────────────── */
 
@@ -1260,6 +1260,116 @@ impl SyncReport {
     }
 }
 
+/* ── Conversaciones (`portal_comments`, como el chat de la app) ─────────── */
+
+/// Un mensaje de una conversación del portal: el chat directo o los comentarios de una pieza, una
+/// petición, un anuncio, un trabajo o una reunión.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatMsg {
+    pub id: String,
+    pub client_id: String,
+    pub target: String,
+    pub target_id: String,
+    pub author: String,
+    pub from_studio: bool,
+    pub body: String,
+    pub created_at: String,
+    /// Cuántas fotos lleva (se ven en la app).
+    pub photos: usize,
+}
+
+impl ChatMsg {
+    pub fn from_row(v: &Value) -> Self {
+        Self {
+            id: str_of(v, "id").into(),
+            client_id: str_of(v, "client_id").into(),
+            target: str_of(v, "target").into(),
+            target_id: str_of(v, "target_id").into(),
+            author: str_of(v, "author").into(),
+            from_studio: v.get("from_studio").and_then(Value::as_bool).unwrap_or(false),
+            body: str_of(v, "body").into(),
+            created_at: str_of(v, "created_at").into(),
+            photos: v.get("attachments").and_then(Value::as_array).map_or(0, Vec::len),
+        }
+    }
+
+    /// `threadKeyOf` de la app: `objetivo:id`.
+    pub fn thread_key(&self) -> String {
+        thread_key(&self.target, &self.target_id)
+    }
+
+    /// Lo que se lee del mensaje: el texto o, si solo lleva fotos, «Foto adjunta».
+    pub fn text(&self) -> String {
+        if !self.body.trim().is_empty() {
+            self.body.trim().to_string()
+        } else if self.photos > 1 {
+            format!("{} fotos adjuntas", self.photos)
+        } else {
+            "Foto adjunta".into()
+        }
+    }
+}
+
+pub fn thread_key(target: &str, target_id: &str) -> String {
+    format!("{target}:{target_id}")
+}
+
+/// De qué es una conversación.
+pub fn target_label(target: &str) -> &'static str {
+    match target {
+        "content" => "Publicación",
+        "task" => "Petición",
+        "post" => "Anuncio",
+        "work" => "Trabajo",
+        "meeting" => "Reunión",
+        _ => "Chat directo",
+    }
+}
+
+/// Una conversación: de qué portal y sobre qué, su último mensaje, cuántos hay y cuántos del
+/// cliente quedan sin leer por el estudio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatThread {
+    pub key: String,
+    pub client_id: String,
+    pub target: String,
+    pub target_id: String,
+    pub title: String,
+    pub last: ChatMsg,
+    pub count: usize,
+    pub unread: usize,
+}
+
+/// Agrupa los mensajes por conversación (la más reciente primero). `reads`: hasta dónde leyó el
+/// estudio cada hilo, por `(portal, hilo)`; `titles`: el título de cada cosa comentada, por su id
+/// (el chat directo se llama como su portal, en `portal_names`).
+pub fn group_threads(msgs: &[ChatMsg], reads: &HashMap<(String, String), String>, titles: &HashMap<String, String>, portal_names: &HashMap<String, String>) -> Vec<ChatThread> {
+    let mut by: Vec<ChatThread> = Vec::new();
+    let mut sorted: Vec<&ChatMsg> = msgs.iter().collect();
+    sorted.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    for m in sorted {
+        let key = m.thread_key();
+        let read = reads.get(&(m.client_id.clone(), key.clone())).map(String::as_str).unwrap_or("");
+        let unread = usize::from(!m.from_studio && m.created_at.as_str() > read);
+        match by.iter_mut().find(|t| t.key == key && t.client_id == m.client_id) {
+            Some(t) => {
+                t.last = m.clone();
+                t.count += 1;
+                t.unread += unread;
+            }
+            None => {
+                let title = match m.target.as_str() {
+                    "portal" => portal_names.get(&m.client_id).cloned().unwrap_or_else(|| "Chat directo".into()),
+                    _ => titles.get(&m.target_id).cloned().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| target_label(&m.target).to_string()),
+                };
+                by.push(ChatThread { key, client_id: m.client_id.clone(), target: m.target.clone(), target_id: m.target_id.clone(), title, last: m.clone(), count: 1, unread });
+            }
+        }
+    }
+    by.sort_by(|a, b| b.last.created_at.cmp(&a.last.created_at));
+    by
+}
+
 /* ── Imágenes de la marca (logo e imagen del inicio) ───────────────────── */
 
 /// El bucket de Storage de los portales (`BUCKET` de `src/portal/config.js`).
@@ -1338,6 +1448,41 @@ mod tests {
     use super::*;
     use crate::models::ProjectStage;
     use chrono::FixedOffset;
+
+    #[test]
+    fn chat_threads_group_like_the_app_and_count_what_the_studio_has_not_read() {
+        let msg = |id: &str, target: &str, tid: &str, studio: bool, at: &str, body: &str| ChatMsg {
+            id: id.into(),
+            client_id: "p1".into(),
+            target: target.into(),
+            target_id: tid.into(),
+            author: if studio { "Estudio".into() } else { "Laura".into() },
+            from_studio: studio,
+            body: body.into(),
+            created_at: at.into(),
+            photos: 0,
+        };
+        let msgs = vec![
+            msg("1", "content", "c1", false, "2026-12-10T10:00:00Z", "¿Le cambiamos el color?"),
+            msg("2", "content", "c1", true, "2026-12-10T11:00:00Z", "Sí, ahora va"),
+            msg("3", "content", "c1", false, "2026-12-10T12:00:00Z", "Perfecto"),
+            msg("4", "portal", "p1", false, "2026-12-11T09:00:00Z", ""),
+            msg("5", "task", "t9", false, "2026-12-09T09:00:00Z", "Listo el logo"),
+        ];
+        let mut reads = HashMap::new();
+        reads.insert(("p1".to_string(), "content:c1".to_string()), "2026-12-10T11:30:00Z".to_string());
+        let titles: HashMap<String, String> = [("c1".to_string(), "Reel del lanzamiento".to_string())].into_iter().collect();
+        let names: HashMap<String, String> = [("p1".to_string(), "Café Aroma".to_string())].into_iter().collect();
+        let t = group_threads(&msgs, &reads, &titles, &names);
+        assert_eq!(t.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), vec!["portal:p1", "content:c1", "task:t9"]);
+        assert_eq!((t[0].title.as_str(), t[0].unread, t[0].last.text()), ("Café Aroma", 1, "Foto adjunta".to_string()));
+        assert_eq!((t[1].title.as_str(), t[1].count, t[1].unread, t[1].last.id.as_str()), ("Reel del lanzamiento", 3, 1, "3"));
+        assert_eq!((t[2].title.as_str(), t[2].unread), ("Petición", 1));
+        assert_eq!(target_label("meeting"), "Reunión");
+        let row = serde_json::json!({ "id": "m", "client_id": "p1", "target": "post", "target_id": "x", "from_studio": true, "body": "", "attachments": ["a", "b"] });
+        let m = ChatMsg::from_row(&row);
+        assert_eq!((m.thread_key(), m.text(), m.from_studio), ("post:x".to_string(), "2 fotos adjuntas".to_string(), true));
+    }
 
     #[test]
     fn brand_images_are_checked_and_placed_like_the_web() {
