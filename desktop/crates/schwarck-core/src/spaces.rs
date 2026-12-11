@@ -1203,6 +1203,9 @@ mod tests {
         assert_eq!(db.move_space_contents(&lan.id, SPACE_FFH).unwrap(), 2);
         let t = db.list_tasks().unwrap().remove(0);
         assert_eq!(t.space_id(), SPACE_FFH, "las tareas siguen a su proyecto");
+        let other = db.save_project(project("", SPACE_TSM)).unwrap();
+        db.move_task(&t.id, &other.id).unwrap();
+        assert_eq!(db.list_tasks().unwrap().remove(0).space_id(), SPACE_TSM, "mover la tarea de proyecto la cambia de espacio");
         assert!(db.space_usage(&lan.id).unwrap().is_empty());
         db.delete_space(&lan.id).unwrap();
         assert!(db.list_spaces().unwrap().iter().all(|s| s.id != lan.id));

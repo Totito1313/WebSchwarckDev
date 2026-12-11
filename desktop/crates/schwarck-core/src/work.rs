@@ -1088,7 +1088,10 @@ impl LocalDb {
 
     /// `moveTask`: cambia de proyecto la tarea y sus subtareas. Su clave nueva sigue a las viejas.
     pub fn move_task(&self, id: &str, project_id: &str) -> Result<()> {
+        use crate::spaces::Spaced;
         let mut d = self.work_data()?;
+        // El espacio del proyecto nuevo va con la tarea y sus horas (las reglas del servidor lo miran).
+        let space = self.list_projects()?.iter().find(|p| p.id == project_id).map(Spaced::space_id).unwrap_or_default();
         let family: Vec<String> = {
             let w = d.view();
             let Some(task) = w.task(id) else { return Ok(()) };
@@ -1119,8 +1122,14 @@ impl LocalDb {
                 keys.drain(..extra);
                 t.old_keys = keys;
             }
+            if !space.is_empty() {
+                t.set_space_id(&space);
+            }
             for mut e in entries {
                 e.project_id = project_id.into();
+                if !space.is_empty() {
+                    e.set_space_id(&space);
+                }
                 self.save_time_entry(e)?;
             }
             let saved = self.save_task(d.tasks[i].clone())?;
