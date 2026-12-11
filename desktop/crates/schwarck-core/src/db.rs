@@ -228,6 +228,13 @@ impl LocalDb {
         Ok(())
     }
 
+    /// Si la tabla tiene alguna fila, también borrada (para no volver a crear lo que se quitó).
+    pub fn has_any_crm_row(&self, tbl: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM crm_rows WHERE tbl = ?1", params![tbl], |r| r.get(0))?;
+        Ok(n > 0)
+    }
+
     /// Lee una fila CRM activa por id (`None` si no existe o está borrada).
     pub fn get_crm_row(&self, tbl: &str, row_id: &str) -> Result<Option<Value>> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");

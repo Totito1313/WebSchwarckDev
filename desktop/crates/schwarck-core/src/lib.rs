@@ -11,6 +11,7 @@ pub mod db;
 pub mod editor;
 pub mod inicio;
 pub mod share;
+pub mod spaces;
 pub mod finance;
 pub mod marketing;
 pub mod markup;

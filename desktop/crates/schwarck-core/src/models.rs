@@ -60,6 +60,9 @@ pub struct Customer {
     pub created_at: String,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+    /// Sus datos de facturación, cuando factura con varias empresas (uno por espacio).
+    #[serde(rename = "billingProfiles", default, skip_serializing_if = "Vec::is_empty")]
+    pub billing_profiles: Vec<crate::spaces::BillingProfile>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -120,6 +123,9 @@ pub struct Lead {
     pub activities: Vec<LeadActivity>,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
+    /// Su espacio (`spaceId`); vacío = el de su marca (ver `spaces::brand_space`).
+    #[serde(rename = "spaceId", default, skip_serializing_if = "String::is_empty")]
+    pub space_id: String,
 }
 
 /// Una entrada de «Lo hablado» (`logActivity` de `domain.js`).
@@ -2713,97 +2719,28 @@ impl LocalDb {
         let posts = self.list_posts()?;
         let brands = self.list_brands()?;
         let pages = self.list_pages()?;
-        let today = today_iso();
-
-        let mut collected_total = 0.0;
-        let mut invoiced_total = 0.0;
-        let mut receivable_total = 0.0;
-        let mut overdue_count = 0usize;
-        let mut aging = AgingSummary::default();
-
-        // Serie de los últimos 12 meses (para ComposedChart de Inicio y Cobros)
-        let mut monthly_12m = last_12_month_buckets();
-
-        for doc in &docs {
-            let input = doc.to_doc_input();
-            if input.doc_type == "invoice" && input.status != "void" && input.status != "draft" {
-                let t = doc_totals(&input);
-                invoiced_total += t.total;
-                collected_total += t.paid;
-                receivable_total += t.due;
-                if doc.issue_date.len() >= 7
-                    && doc_issued(doc)
-                    && let Some(m) = monthly_12m.iter_mut().find(|m| m.key == doc.issue_date[..7])
-                {
-                    m.billed = round2(m.billed + in_base(doc, t.total).unwrap_or(0.0));
-                }
-                for pay in &doc.payments {
-                    let ym = if pay.date.len() >= 7 { &pay.date[..7] } else { "" };
-                    if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == ym) {
-                        m.collected = round2(m.collected + payment_base(doc, pay).unwrap_or(0.0));
-                    }
-                }
-                if doc_status(&input, &today, None) == "overdue" {
-                    overdue_count += 1;
-                    aging.days_31_60 = round2(aging.days_31_60 + t.due);
-                } else if t.due > 0.0 {
-                    aging.current = round2(aging.current + t.due);
-                }
-            }
-        }
-        for exp in &expenses {
-            if exp.date.len() >= 7 {
-                if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &exp.date[..7]) {
-                    m.spent = round2(m.spent + crate::dinero::expense_base(exp).unwrap_or(0.0));
-                }
-            }
-        }
-
-        let pipeline_value: f64 = leads
-            .iter()
-            .filter(|l| !matches!(l.stage.as_str(), "won" | "lost"))
-            .map(|l| l.value)
-            .sum();
-
-        // `isUnbilled` / `entryMinutes` / `entryValue` de `negocio-work.js`.
         let settings = self.load_settings()?;
-        let work = crate::work::Work::new(&projects, &tasks, &time_entries, &docs, &customers, &settings);
-        let (unbilled_mins, unbilled_amount) = time_entries
-            .iter()
-            .filter(|e| work.is_unbilled(e))
-            .fold((0.0f64, 0.0f64), |(mins, amt), e| (mins + work.entry_minutes(e), amt + work.entry_value(e)));
-
-        let total_expenses: f64 = expenses.iter().filter_map(crate::dinero::expense_base).sum();
-
-        let docs_count = docs.len();
-        Ok(DashboardSnapshot {
-            customers,
-            leads,
-            projects,
-            tasks,
-            time_entries,
-            expenses,
-            vendors,
-            categories,
-            docs,
-            catalog,
-            pay_templates,
-            campaigns,
-            posts,
-            brands,
-            pages,
-            monthly_12m,
-            aging,
-            docs_count,
-            collected_total: round2(collected_total),
-            invoiced_total: round2(invoiced_total),
-            receivable_total: round2(receivable_total),
-            overdue_count,
-            pipeline_value,
-            unbilled_hours: unbilled_mins / 60.0,
-            unbilled_amount: round2(unbilled_amount),
-            total_expenses,
-        })
+        Ok(snapshot_totals(
+            DashboardSnapshot {
+                customers,
+                leads,
+                projects,
+                tasks,
+                time_entries,
+                expenses,
+                vendors,
+                categories,
+                docs,
+                catalog,
+                pay_templates,
+                campaigns,
+                posts,
+                brands,
+                pages,
+                ..Default::default()
+            },
+            &settings,
+        ))
     }
 
     /// Carga datos de demostración locales (sin ensuciar `outbox`) solo si la BD está vacía.
@@ -3040,6 +2977,105 @@ fn last_12_month_buckets() -> Vec<MonthlyPoint> {
         });
     }
     out
+}
+
+/// Las cifras del snapshot (cobrado, por cobrar, serie de 12 meses, horas sin facturar…) a partir de
+/// sus listas. Sirve igual para todo el negocio que para un solo espacio (`spaces::filter_snapshot`).
+pub fn snapshot_totals(s: DashboardSnapshot, settings: &crate::editor::Settings) -> DashboardSnapshot {
+    let DashboardSnapshot {
+        customers, leads, projects, tasks, time_entries, expenses, vendors, categories, docs, catalog,
+        pay_templates, campaigns, posts, brands, pages, ..
+    } = s;
+    let today = today_iso();
+
+    let mut collected_total = 0.0;
+    let mut invoiced_total = 0.0;
+    let mut receivable_total = 0.0;
+    let mut overdue_count = 0usize;
+    let mut aging = AgingSummary::default();
+
+    // Serie de los últimos 12 meses (para ComposedChart de Inicio y Cobros)
+    let mut monthly_12m = last_12_month_buckets();
+
+    for doc in &docs {
+        let input = doc.to_doc_input();
+        if input.doc_type == "invoice" && input.status != "void" && input.status != "draft" {
+            let t = doc_totals(&input);
+            invoiced_total += t.total;
+            collected_total += t.paid;
+            receivable_total += t.due;
+            if doc.issue_date.len() >= 7
+                && doc_issued(doc)
+                && let Some(m) = monthly_12m.iter_mut().find(|m| m.key == doc.issue_date[..7])
+            {
+                m.billed = round2(m.billed + in_base(doc, t.total).unwrap_or(0.0));
+            }
+            for pay in &doc.payments {
+                let ym = if pay.date.len() >= 7 { &pay.date[..7] } else { "" };
+                if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == ym) {
+                    m.collected = round2(m.collected + payment_base(doc, pay).unwrap_or(0.0));
+                }
+            }
+            if doc_status(&input, &today, None) == "overdue" {
+                overdue_count += 1;
+                aging.days_31_60 = round2(aging.days_31_60 + t.due);
+            } else if t.due > 0.0 {
+                aging.current = round2(aging.current + t.due);
+            }
+        }
+    }
+    for exp in &expenses {
+        if exp.date.len() >= 7 {
+            if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &exp.date[..7]) {
+                m.spent = round2(m.spent + crate::dinero::expense_base(exp).unwrap_or(0.0));
+            }
+        }
+    }
+
+    let pipeline_value: f64 = leads
+        .iter()
+        .filter(|l| !matches!(l.stage.as_str(), "won" | "lost"))
+        .map(|l| l.value)
+        .sum();
+
+    // `isUnbilled` / `entryMinutes` / `entryValue` de `negocio-work.js`.
+    let work = crate::work::Work::new(&projects, &tasks, &time_entries, &docs, &customers, settings);
+    let (unbilled_mins, unbilled_amount) = time_entries
+        .iter()
+        .filter(|e| work.is_unbilled(e))
+        .fold((0.0f64, 0.0f64), |(mins, amt), e| (mins + work.entry_minutes(e), amt + work.entry_value(e)));
+
+    let total_expenses: f64 = expenses.iter().filter_map(crate::dinero::expense_base).sum();
+
+    let docs_count = docs.len();
+    DashboardSnapshot {
+        customers,
+        leads,
+        projects,
+        tasks,
+        time_entries,
+        expenses,
+        vendors,
+        categories,
+        docs,
+        catalog,
+        pay_templates,
+        campaigns,
+        posts,
+        brands,
+        pages,
+        monthly_12m,
+        aging,
+        docs_count,
+        collected_total: round2(collected_total),
+        invoiced_total: round2(invoiced_total),
+        receivable_total: round2(receivable_total),
+        overdue_count,
+        pipeline_value,
+        unbilled_hours: unbilled_mins / 60.0,
+        unbilled_amount: round2(unbilled_amount),
+        total_expenses,
+    }
 }
 
 fn parse_rows<T: for<'de> Deserialize<'de>>(rows: Vec<Value>) -> Result<Vec<T>> {
