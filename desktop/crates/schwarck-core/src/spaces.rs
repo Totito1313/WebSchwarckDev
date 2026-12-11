@@ -55,6 +55,9 @@ pub struct Space {
     /// Grupo para ver varios juntos («Patricio Fernández»); vacío = sin grupo.
     #[serde(default)]
     pub group: String,
+    /// Espacio padre para una subdivisión («Lanzamiento 2027» dentro de PBR); vacío = de primer nivel.
+    #[serde(rename = "parentId", default, skip_serializing_if = "String::is_empty")]
+    pub parent_id: String,
     #[serde(default)]
     pub order: f64,
     /// Si se le emiten facturas y presupuestos desde la app (GTC no).
@@ -99,6 +102,7 @@ impl Default for Space {
             name: String::new(),
             color: "gray".into(),
             group: String::new(),
+            parent_id: String::new(),
             order: 0.0,
             invoicing: true,
             internal: false,
@@ -119,6 +123,24 @@ impl Space {
     /// «GTC · Global Talent Connections».
     pub fn label(&self) -> String {
         if self.key.is_empty() { self.name.clone() } else { format!("{} · {}", self.key, self.name) }
+    }
+
+    /// Un espacio nuevo dentro de `parent`: hereda grupo, color, facturación, moneda, tarifa,
+    /// cliente y datos de facturación (todo se puede cambiar después).
+    pub fn child_of(parent: &Space) -> Space {
+        Space {
+            parent_id: parent.id.clone(),
+            color: parent.color.clone(),
+            group: parent.group.clone(),
+            invoicing: parent.invoicing,
+            internal: parent.internal,
+            currency: parent.currency.clone(),
+            rate: parent.rate,
+            customer_id: parent.customer_id.clone(),
+            billing_profile_id: parent.billing_profile_id.clone(),
+            order: parent.order,
+            ..Default::default()
+        }
     }
 }
 
@@ -323,10 +345,19 @@ impl SpaceFilter {
     }
 
     /// Si una fila de ese espacio se ve. Con un espacio elegido, lo que no tiene espacio no sale.
+    /// No mira las subdivisiones: para eso, [`SpaceFilter::allows_in`].
     pub fn allows(&self, space_id: &str) -> bool {
         match self {
             Self::All => true,
             Self::One(id) => id == space_id,
+        }
+    }
+
+    /// Como [`SpaceFilter::allows`], pero un espacio elegido incluye sus subdivisiones.
+    pub fn allows_in(&self, spaces: &[Space], space_id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::One(id) => id == space_id || (!space_id.is_empty() && with_descendants(spaces, id).iter().any(|s| s == space_id)),
         }
     }
 
@@ -342,11 +373,116 @@ pub const FILTER_META_KEY: &str = "ui:space_filter:v1";
 /// Se marca cuando un pull trae la tabla `crm_spaces` (el servidor ya tiene la migración).
 pub const SPACES_READY_META_KEY: &str = "sync:spaces_ready:v1";
 
-/// Los espacios ordenados para la barra: sin los archivados, por `order` y nombre.
+/// Los espacios para la barra y los menús: sin los archivados (ni lo que cuelga de ellos), cada
+/// padre seguido de sus subdivisiones, y por `order` y nombre dentro de cada nivel.
 pub fn ordered(spaces: &[Space]) -> Vec<&Space> {
-    let mut list: Vec<&Space> = spaces.iter().filter(|s| !s.archived).collect();
-    list.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name)));
-    list
+    tree(spaces, false).into_iter().map(|(s, _)| s).collect()
+}
+
+/// El árbol de espacios en orden, con la profundidad de cada uno (0 = primer nivel). Con
+/// `with_archived` salen también los archivados (para la pantalla de espacios). Un espacio cuyo
+/// padre no existe sale como de primer nivel; los ciclos no se repiten.
+pub fn tree(spaces: &[Space], with_archived: bool) -> Vec<(&Space, usize)> {
+    let sort = |v: &mut Vec<&Space>| {
+        v.sort_by(|a, b| a.order.partial_cmp(&b.order).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.name.cmp(&b.name)))
+    };
+    let exists = |id: &str| !id.is_empty() && spaces.iter().any(|s| s.id == id);
+    let mut roots: Vec<&Space> = spaces.iter().filter(|s| !exists(&s.parent_id) || s.parent_id == s.id).collect();
+    sort(&mut roots);
+    let mut out: Vec<(&Space, usize)> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
+    fn walk<'a>(
+        s: &'a Space,
+        depth: usize,
+        spaces: &'a [Space],
+        with_archived: bool,
+        seen: &mut Vec<&'a str>,
+        out: &mut Vec<(&'a Space, usize)>,
+        sort: &dyn Fn(&mut Vec<&'a Space>),
+    ) {
+        if seen.contains(&s.id.as_str()) || (s.archived && !with_archived) {
+            return;
+        }
+        seen.push(&s.id);
+        out.push((s, depth));
+        let mut kids: Vec<&Space> = spaces.iter().filter(|c| c.parent_id == s.id && c.id != s.id).collect();
+        sort(&mut kids);
+        for k in kids {
+            walk(k, depth + 1, spaces, with_archived, seen, out, sort);
+        }
+    }
+    for r in roots {
+        walk(r, 0, spaces, with_archived, &mut seen, &mut out, &sort);
+    }
+    // Lo que quedó fuera por un ciclo (A dentro de B y B dentro de A) sale al final, sin sangría.
+    if with_archived {
+        for s in spaces {
+            if !seen.contains(&s.id.as_str()) {
+                seen.push(&s.id);
+                out.push((s, 0));
+            }
+        }
+    }
+    out
+}
+
+/// El espacio y todas sus subdivisiones, a cualquier profundidad (sus ids).
+pub fn with_descendants(spaces: &[Space], id: &str) -> Vec<String> {
+    let mut out = vec![id.to_string()];
+    let mut i = 0;
+    while i < out.len() {
+        let cur = out[i].clone();
+        for s in spaces {
+            if s.parent_id == cur && !out.contains(&s.id) {
+                out.push(s.id.clone());
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// La ruta de un espacio desde arriba («PBR › Lanzamiento»).
+pub fn path_label(spaces: &[Space], id: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = spaces.iter().find(|s| s.id == id);
+    while let Some(s) = cur {
+        if parts.len() > 8 {
+            break;
+        }
+        parts.push(if s.key.is_empty() { s.name.clone() } else { s.key.clone() });
+        cur = spaces.iter().find(|p| !s.parent_id.is_empty() && p.id == s.parent_id && p.id != s.id);
+    }
+    parts.reverse();
+    parts.join(" › ")
+}
+
+/// Revisa un espacio antes de guardarlo. Devuelve el problema en palabras, si lo hay: nombre
+/// vacío, clave no válida o repetida, color desconocido, o un padre que no existe o que está dentro
+/// del propio espacio.
+pub fn validate(space: &Space, spaces: &[Space]) -> std::result::Result<(), String> {
+    if space.name.trim().is_empty() {
+        return Err("Ponle un nombre al espacio.".into());
+    }
+    let key = space.key.trim().to_ascii_uppercase();
+    if !valid_key(&key) {
+        return Err("La clave va de 2 a 4 letras o números y empieza por letra (por ejemplo GTC).".into());
+    }
+    if spaces.iter().any(|s| s.id != space.id && s.key.eq_ignore_ascii_case(&key)) {
+        return Err(format!("Ya hay un espacio con la clave {key}."));
+    }
+    if !space.parent_id.is_empty() {
+        if space.parent_id == space.id {
+            return Err("Un espacio no puede ir dentro de sí mismo.".into());
+        }
+        if !spaces.iter().any(|s| s.id == space.parent_id) {
+            return Err("El espacio padre ya no existe.".into());
+        }
+        if !space.id.is_empty() && with_descendants(spaces, &space.id).contains(&space.parent_id) {
+            return Err("No puede ir dentro de una de sus propias subdivisiones.".into());
+        }
+    }
+    Ok(())
 }
 
 /// El espacio del atajo `n` (1 = el primero de la barra).
@@ -392,10 +528,24 @@ pub fn doc_customer_with(c: &Customer, b: &BillingProfile) -> crate::models::Doc
 /// formas de cobro, proveedores, categorías y marcas se quedan todos (son del negocio entero).
 /// Con «Todos» devuelve el snapshot tal cual.
 pub fn filter_snapshot(snap: &DashboardSnapshot, filter: &SpaceFilter, settings: &crate::editor::Settings) -> DashboardSnapshot {
+    filter_snapshot_in(snap, filter, &[], settings)
+}
+
+/// Como [`filter_snapshot`], y un espacio elegido incluye lo de sus subdivisiones.
+pub fn filter_snapshot_in(
+    snap: &DashboardSnapshot,
+    filter: &SpaceFilter,
+    spaces: &[Space],
+    settings: &crate::editor::Settings,
+) -> DashboardSnapshot {
     if filter.is_all() {
         return snap.clone();
     }
-    let ok = |space: String| filter.allows(&space);
+    let allowed: Vec<String> = match filter {
+        SpaceFilter::One(id) => with_descendants(spaces, id),
+        SpaceFilter::All => Vec::new(),
+    };
+    let ok = |space: String| !space.is_empty() && allowed.contains(&space);
     let projects: Vec<Project> = snap.projects.iter().filter(|p| ok(p.space_id())).cloned().collect();
     let tasks: Vec<Task> = snap.tasks.iter().filter(|t| ok(task_space(t, &snap.projects))).cloned().collect();
     let time_entries: Vec<TimeEntry> =
@@ -433,6 +583,52 @@ pub fn filter_snapshot(snap: &DashboardSnapshot, filter: &SpaceFilter, settings:
 /// El espacio de una página: el de su proyecto; si no, el suyo.
 pub fn page_space(page: &Page, projects: &[Project]) -> String {
     project_space(&page.project_id, projects).unwrap_or_else(|| page.space_id())
+}
+
+/// Lo que hay en un espacio, para decir si se puede quitar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpaceUsage {
+    pub subspaces: usize,
+    pub projects: usize,
+    pub tasks: usize,
+    pub time_entries: usize,
+    pub docs: usize,
+    pub expenses: usize,
+    pub leads: usize,
+    pub campaigns: usize,
+    pub posts: usize,
+    pub pages: usize,
+    pub brands: usize,
+}
+
+impl SpaceUsage {
+    pub fn is_empty(&self) -> bool {
+        self.summary().is_empty()
+    }
+
+    /// «2 proyectos, 14 tareas y 1 subdivisión»; vacío si no hay nada.
+    pub fn summary(&self) -> String {
+        let items = [
+            (self.subspaces, "subdivisión", "subdivisiones"),
+            (self.projects, "proyecto", "proyectos"),
+            (self.tasks, "tarea", "tareas"),
+            (self.time_entries, "registro de horas", "registros de horas"),
+            (self.docs, "documento", "documentos"),
+            (self.expenses, "gasto", "gastos"),
+            (self.leads, "lead", "leads"),
+            (self.campaigns, "campaña", "campañas"),
+            (self.posts, "publicación", "publicaciones"),
+            (self.pages, "página", "páginas"),
+            (self.brands, "marca", "marcas"),
+        ];
+        let parts: Vec<String> =
+            items.iter().filter(|(n, _, _)| *n > 0).map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many })).collect();
+        match parts.len() {
+            0 => String::new(),
+            1 => parts[0].clone(),
+            _ => format!("{} y {}", parts[..parts.len() - 1].join(", "), parts[parts.len() - 1]),
+        }
+    }
 }
 
 /* ── Guardar ─────────────────────────────────────────────────────────── */
@@ -551,6 +747,117 @@ impl LocalDb {
             }
         }
         Ok(changed)
+    }
+
+    /// Crea o cambia un espacio después de revisarlo con [`validate`].
+    pub fn save_space_checked(&self, mut s: Space) -> std::result::Result<Space, String> {
+        s.name = s.name.trim().to_string();
+        s.key = s.key.trim().to_ascii_uppercase();
+        if !s.color.is_empty() && !SPACE_COLORS.contains(&s.color.as_str()) {
+            s.color = "gray".into();
+        }
+        let spaces = self.list_spaces().map_err(|e| e.to_string())?;
+        validate(&s, &spaces)?;
+        self.save_space(s).map_err(|e| e.to_string())
+    }
+
+    /// Archiva o recupera un espacio. Archivado deja de salir en la barra, en los menús y en los
+    /// atajos (con sus subdivisiones), pero lo suyo se sigue viendo con «Todos».
+    pub fn set_space_archived(&self, id: &str, archived: bool) -> Result<Option<Space>> {
+        let Some(mut s) = self.list_spaces()?.into_iter().find(|s| s.id == id) else { return Ok(None) };
+        if s.archived == archived {
+            return Ok(Some(s));
+        }
+        s.archived = archived;
+        Ok(Some(self.save_space(s)?))
+    }
+
+    /// Qué hay guardado en un espacio (sin contar sus subdivisiones).
+    pub fn space_usage(&self, id: &str) -> Result<SpaceUsage> {
+        let own = |sid: String| sid == id;
+        let projects = self.list_projects()?;
+        Ok(SpaceUsage {
+            subspaces: self.list_spaces()?.iter().filter(|s| s.parent_id == id && s.id != id).count(),
+            projects: projects.iter().filter(|p| own(p.space_id())).count(),
+            tasks: self.list_tasks()?.iter().filter(|t| own(task_space(t, &projects))).count(),
+            time_entries: self.list_time_entries()?.iter().filter(|e| own(e.space_id())).count(),
+            docs: self.list_docs()?.iter().filter(|d| own(doc_space(d, &projects))).count(),
+            expenses: self.list_expenses()?.iter().filter(|x| own(x.space_id())).count(),
+            leads: self.list_leads()?.iter().filter(|l| own(l.space_id())).count(),
+            campaigns: self.list_campaigns()?.iter().filter(|c| own(c.space_id())).count(),
+            posts: self.list_posts()?.iter().filter(|x| own(x.space_id())).count(),
+            pages: self.list_pages()?.iter().filter(|pg| own(page_space(pg, &projects))).count(),
+            brands: self.list_brands()?.iter().filter(|b| own(b.space_id())).count(),
+        })
+    }
+
+    /// Pasa todo lo de un espacio a otro: proyectos (con sus tareas, horas y documentos), lo suelto,
+    /// gastos, leads, campañas, publicaciones, páginas, marcas y subdivisiones. Devuelve cuántas
+    /// filas cambió. `to` no puede ser el mismo espacio ni una de sus subdivisiones.
+    pub fn move_space_contents(&self, from: &str, to: &str) -> std::result::Result<usize, String> {
+        let spaces = self.list_spaces().map_err(|e| e.to_string())?;
+        if from.is_empty() || from == to || with_descendants(&spaces, from).iter().any(|s| s == to) {
+            return Err("Elige otro espacio que no esté dentro de este.".into());
+        }
+        if !to.is_empty() && !spaces.iter().any(|s| s.id == to) {
+            return Err("Ese espacio ya no existe.".into());
+        }
+        self.move_space_rows(from, to, &spaces).map_err(|e| e.to_string())
+    }
+
+    fn move_space_rows(&self, from: &str, to: &str, spaces: &[Space]) -> Result<usize> {
+        let mut n = 0;
+        for p in self.list_projects()?.into_iter().filter(|p| p.space_id() == from) {
+            self.set_project_space(&p.id, to)?;
+            n += 1;
+        }
+        macro_rules! move_own {
+            ($list:ident, $save:ident) => {
+                for mut x in self.$list()?.into_iter().filter(|x| x.space_id() == from) {
+                    x.set_space_id(to);
+                    self.$save(x)?;
+                    n += 1;
+                }
+            };
+        }
+        move_own!(list_tasks, save_task);
+        move_own!(list_time_entries, save_time_entry);
+        move_own!(list_docs, save_doc);
+        move_own!(list_expenses, save_expense);
+        move_own!(list_leads, save_lead);
+        move_own!(list_campaigns, save_campaign);
+        move_own!(list_posts, save_post);
+        move_own!(list_pages, save_page);
+        move_own!(list_brands, save_brand);
+        for mut s in spaces.iter().filter(|s| s.parent_id == from && s.id != from).cloned() {
+            s.parent_id = to.to_string();
+            self.save_space(s)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Quita un espacio. Solo si está vacío (ver [`LocalDb::space_usage`]); si no, primero hay que
+    /// pasar lo suyo a otro con [`LocalDb::move_space_contents`]. Los datos de facturación de un
+    /// cliente atados a él se quedan en el cliente, sin espacio.
+    pub fn delete_space(&self, id: &str) -> std::result::Result<(), String> {
+        let usage = self.space_usage(id).map_err(|e| e.to_string())?;
+        if !usage.is_empty() {
+            return Err(format!("Antes de quitarlo, pasa a otro espacio lo que tiene: {}.", usage.summary()));
+        }
+        for mut c in self.list_customers().map_err(|e| e.to_string())? {
+            if c.billing_profiles.iter().any(|b| b.space_id == id) {
+                for b in c.billing_profiles.iter_mut().filter(|b| b.space_id == id) {
+                    b.space_id.clear();
+                }
+                self.save_customer(c).map_err(|e| e.to_string())?;
+            }
+        }
+        if self.load_space_filter() == SpaceFilter::One(id.into()) {
+            let _ = self.save_space_filter(&SpaceFilter::All);
+        }
+        self.delete_crm_local(SPACES_TABLE, id).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn load_space_filter(&self) -> SpaceFilter {
@@ -793,4 +1100,93 @@ mod tests {
         let plain = db.save_doc(DocRecord { doc_type: "invoice".into(), customer_id: c.id.clone(), customer: Some(crate::models::DocCustomer::of(&c)), ..Default::default() }).unwrap();
         assert_eq!(plain.customer.unwrap().tax_id, "V-1");
     }
+    fn sub(id: &str, key: &str, parent: &str) -> Space {
+        Space { id: id.into(), key: key.into(), name: key.into(), parent_id: parent.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn subspaces_tree_and_filter() {
+        let mut spaces = default_spaces();
+        spaces.push(sub("space_lan", "LAN", SPACE_PBR));
+        spaces.push(sub("space_lan2", "LAN2", "space_lan"));
+        let mut old = sub("space_old", "OLD", SPACE_PBR);
+        old.archived = true;
+        spaces.push(old);
+        let keys: Vec<(&str, usize)> = tree(&spaces, false).iter().map(|(s, d)| (s.key.as_str(), *d)).collect();
+        assert_eq!(keys, [("GTC", 0), ("PBR", 0), ("LAN", 1), ("LAN2", 2), ("FFH", 0), ("TSM", 0), ("SCH", 0)]);
+        assert_eq!(tree(&spaces, true).len(), 8, "la pantalla de espacios ve también los archivados");
+        assert_eq!(by_shortcut(&spaces, 3).map(|s| s.key.as_str()), Some("LAN"));
+        assert_eq!(path_label(&spaces, "space_lan2"), "PBR › LAN › LAN2");
+
+        let pbr = SpaceFilter::One(SPACE_PBR.into());
+        assert!(pbr.allows_in(&spaces, "space_lan2") && !pbr.allows_in(&spaces, SPACE_FFH) && !pbr.allows_in(&spaces, ""));
+        let lan = SpaceFilter::One("space_lan".into());
+        assert!(!lan.allows_in(&spaces, SPACE_PBR), "un hijo no ve lo del padre");
+
+        let snap = DashboardSnapshot {
+            projects: vec![project("p1", SPACE_PBR), project("p2", "space_lan2"), project("p3", SPACE_FFH)],
+            ..Default::default()
+        };
+        let settings = crate::editor::Settings::default();
+        assert_eq!(filter_snapshot_in(&snap, &pbr, &spaces, &settings).projects.len(), 2);
+        assert_eq!(filter_snapshot_in(&snap, &lan, &spaces, &settings).projects.len(), 1);
+    }
+
+    #[test]
+    fn validate_and_child_defaults() {
+        let mut spaces = default_spaces();
+        spaces.push(sub("space_lan", "LAN", SPACE_PBR));
+        let gtc = spaces[0].clone();
+        let child = Space::child_of(&gtc);
+        assert_eq!((child.parent_id.as_str(), child.invoicing), (SPACE_GTC, false), "hereda «sin facturar»");
+        assert!(validate(&Space { name: "Nuevo".into(), key: "GTC".into(), ..Default::default() }, &spaces).unwrap_err().contains("GTC"));
+        assert!(validate(&Space { name: " ".into(), key: "NUE".into(), ..Default::default() }, &spaces).is_err());
+        assert!(validate(&Space { name: "Nuevo".into(), key: "x".into(), ..Default::default() }, &spaces).is_err());
+        assert!(validate(&Space { name: "Nuevo".into(), key: "NUE".into(), parent_id: "nada".into(), ..Default::default() }, &spaces).is_err());
+        let mut pbr = spaces[1].clone();
+        pbr.parent_id = "space_lan".into();
+        assert!(validate(&pbr, &spaces).unwrap_err().contains("subdivisiones"), "sin ciclos");
+        let mut renamed = spaces[1].clone();
+        renamed.name = "Patryk BioHacker Pro".into();
+        assert!(validate(&renamed, &spaces).is_ok(), "editar sin cambiar la clave no choca consigo mismo");
+    }
+
+    #[test]
+    fn create_archive_move_and_delete() {
+        let db = LocalDb::open_in_memory().unwrap();
+        db.ensure_spaces().unwrap();
+        let pbr = db.list_spaces().unwrap().into_iter().find(|s| s.id == SPACE_PBR).unwrap();
+        let mut lan = Space::child_of(&pbr);
+        lan.name = "Lanzamiento".into();
+        lan.key = "lan".into();
+        let lan = db.save_space_checked(lan).unwrap();
+        assert_eq!(lan.key, "LAN");
+        assert!(db.save_space_checked(Space { name: "Otro".into(), key: "LAN".into(), ..Default::default() }).is_err());
+
+        let p = db.save_project(project("", &lan.id)).unwrap();
+        db.save_task(Task { id: String::new(), project_id: p.id.clone(), title: "t".into(), ..Default::default() }).unwrap();
+        let mut gasto = Expense { id: String::new(), ..Default::default() };
+        gasto.set_space_id(&lan.id);
+        db.save_expense(gasto).unwrap();
+        let usage = db.space_usage(&lan.id).unwrap();
+        assert_eq!((usage.projects, usage.tasks, usage.expenses), (1, 1, 1));
+        assert_eq!(usage.summary(), "1 proyecto, 1 tarea y 1 gasto");
+        assert!(db.delete_space(&lan.id).unwrap_err().contains("1 proyecto"));
+        assert!(db.space_usage(SPACE_PBR).unwrap().subspaces == 1);
+
+        db.set_space_archived(&lan.id, true).unwrap();
+        assert!(ordered(&db.list_spaces().unwrap()).iter().all(|s| s.id != lan.id));
+        db.set_space_archived(&lan.id, false).unwrap();
+
+        assert!(db.move_space_contents(SPACE_PBR, &lan.id).is_err(), "no dentro de su propia subdivisión");
+        db.save_space_filter(&SpaceFilter::One(lan.id.clone())).unwrap();
+        assert_eq!(db.move_space_contents(&lan.id, SPACE_FFH).unwrap(), 2);
+        let t = db.list_tasks().unwrap().remove(0);
+        assert_eq!(t.space_id(), SPACE_FFH, "las tareas siguen a su proyecto");
+        assert!(db.space_usage(&lan.id).unwrap().is_empty());
+        db.delete_space(&lan.id).unwrap();
+        assert!(db.list_spaces().unwrap().iter().all(|s| s.id != lan.id));
+        assert_eq!(db.load_space_filter(), SpaceFilter::All, "el filtro vuelve a «Todos»");
+    }
 }
+

@@ -30,6 +30,11 @@ create table if not exists public.crm_spaces (
   deleted_at timestamptz
 );
 
+-- Subdivisiones: un espacio puede ir dentro de otro (`parentId` en `data`).
+alter table public.crm_spaces
+  add column if not exists parent_id text generated always as (coalesce(data ->> 'parentId', '')) stored;
+create index if not exists crm_spaces_parent_idx on public.crm_spaces (parent_id) where parent_id <> '';
+
 create unique index if not exists crm_spaces_key_uniq
   on public.crm_spaces (key) where deleted_at is null and key <> '';
 create index if not exists crm_spaces_sync_idx on public.crm_spaces (server_updated_at, id);
@@ -74,6 +79,22 @@ create policy "Miembro: ve lo suyo" on public.crm_space_members for select to au
 
 -- ── 3. Quién puede ver o escribir en un espacio ──
 
+-- El espacio y los de encima (padre, abuelo…): ser miembro de un espacio da acceso a sus
+-- subdivisiones. Se corta a 10 niveles para que un ciclo no deje la consulta dando vueltas.
+create or replace function private.space_and_ancestors(p_space text) returns setof text
+language sql stable security definer set search_path = ''
+as $$
+  with recursive up(id, depth) as (
+    select p_space, 0
+    union
+    select s.parent_id, up.depth + 1
+      from public.crm_spaces s
+      join up on s.id = up.id
+     where s.parent_id <> '' and s.deleted_at is null and up.depth < 10
+  )
+  select id from up where coalesce(id, '') <> '';
+$$;
+
 create or replace function private.can_see_space(p_space text) returns boolean
 language sql stable security definer set search_path = ''
 as $$
@@ -82,7 +103,8 @@ as $$
       coalesce(p_space, '') <> ''
       and exists (
         select 1 from public.crm_space_members m
-        where m.space_id = p_space and m.user_id = (select auth.uid())
+        where m.user_id = (select auth.uid())
+          and m.space_id in (select private.space_and_ancestors(p_space))
       )
     );
 $$;
@@ -95,11 +117,14 @@ as $$
       coalesce(p_space, '') <> ''
       and exists (
         select 1 from public.crm_space_members m
-        where m.space_id = p_space and m.user_id = (select auth.uid()) and m.role = 'editor'
+        where m.user_id = (select auth.uid()) and m.role = 'editor'
+          and m.space_id in (select private.space_and_ancestors(p_space))
       )
     );
 $$;
 
+revoke all on function private.space_and_ancestors(text) from public;
+grant execute on function private.space_and_ancestors(text) to authenticated;
 revoke all on function private.can_see_space(text) from public;
 revoke all on function private.can_edit_space(text) from public;
 grant execute on function private.can_see_space(text) to authenticated;
