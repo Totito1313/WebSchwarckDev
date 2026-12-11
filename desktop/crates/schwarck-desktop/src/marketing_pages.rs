@@ -10,7 +10,7 @@ use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
-use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, img, px, rgb};
+use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, img, px, rgb};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
@@ -57,6 +57,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         return empty_state(IconName::Picture, "Esa publicación ya no existe", "", Some(action), p).into_any_element();
     };
     let b = brand_of(app, &x.brand_id);
+    let sets = mk::hashtag_sets(app.snapshot.brands.iter().find(|bb| bb.id == x.brand_id));
     let leads: Vec<&Lead> = mk::leads_of(x, &app.snapshot.leads);
     let eng = mk::engagement(x);
     let at = mk::status_index(&x.status);
@@ -227,6 +228,22 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             .child(field_area(app, &app.mk.copy_ig, p))
             .child(div().mt(px(-4.0)).flex().justify_end().text_xs().text_color(p.muted).child(format!("{} / 2.200", x.copy_ig.chars().count())))
             .child(labeled("Hashtags", None, field_input(app, &app.mk.hashtags, p), p))
+            .when(!sets.is_empty(), |d| {
+                // Los grupos de hashtags de la marca: un clic los suma a los de la pieza.
+                let mut row = div().mt(px(-4.0)).flex().flex_wrap().gap(px(6.0));
+                for (i, (name, tags)) in sets.into_iter().enumerate() {
+                    let tip: SharedString = tags.clone().into();
+                    row = row.child(
+                        div()
+                            .id(ElementId::Name(format!("mk-hset-{i}").into()))
+                            .cursor_pointer()
+                            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                            .on_click(cx.listener(move |this, _ev, window, cx| this.mk_add_hashtags(&tags, window, cx)))
+                            .child(hero_chip_sized(name, Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(IconName::Plus), false, p)),
+                    );
+                }
+                d.child(row)
+            })
     } else {
         let fb = x.copy_fb.clone();
         let group = button_group(
@@ -250,8 +267,14 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     let mut steppers = div().w_full().grid().grid_cols(if big { 4 } else { 2 }).gap_x(px(16.0)).gap_y(px(20.0));
     for (k, label) in mk::METRICS {
         let v = x.metric(k);
-        let dec = stepper_btn(ElementId::Name(format!("mk-m-dec-{k}").into()), IconName::Minus, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_metric(k, -1.0, cx)));
-        let inc = stepper_btn(ElementId::Name(format!("mk-m-inc-{k}").into()), IconName::Plus, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_metric(k, 1.0, cx)));
+        // Con Mayús va de 10 en 10, para pasar el alcance de una publicación sin cien clics.
+        let step = |ev: &ClickEvent| if ev.modifiers().shift { 10.0 } else { 1.0 };
+        let dec = stepper_btn(ElementId::Name(format!("mk-m-dec-{k}").into()), IconName::Minus, p)
+            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Restar (Mayús: de 10 en 10)").build(w, cx))
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, -step(ev), cx)));
+        let inc = stepper_btn(ElementId::Name(format!("mk-m-inc-{k}").into()), IconName::Plus, p)
+            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Sumar (Mayús: de 10 en 10)").build(w, cx))
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, step(ev), cx)));
         steppers = steppers.child(number_stepper(label, js_number(v), dec.into_any_element(), inc.into_any_element(), p));
     }
     let leads_box: AnyElement = if leads.is_empty() {
@@ -1025,7 +1048,9 @@ impl SchwarckApp {
             "mk-pillar" => x.pillar = none(v),
             _ => return,
         }
-        let _ = self.db.save_post(x);
+        if let Err(e) = self.db.save_post(x) {
+            self.push_toast(format!("No se pudo guardar la pieza: {e}"), Tone::Danger, cx);
+        }
         self.refresh_data();
         cx.notify();
     }
@@ -1035,9 +1060,29 @@ impl SchwarckApp {
         let Some(mut x) = self.mk.post.as_ref().and_then(|id| self.snapshot.posts.iter().find(|x| &x.id == id)).cloned() else { return };
         let v = (x.metric(key) + step).max(0.0).round();
         x.metrics.insert(key.to_string(), serde_json::json!(v as i64));
-        let _ = self.db.save_post(x);
-        self.refresh_data();
+        // Solo cambia esta pieza: se pone al día en lo cargado sin releer toda la base.
+        match self.db.save_post(x) {
+            Ok(saved) => {
+                if let Some(slot) = self.snapshot.posts.iter_mut().find(|p| p.id == saved.id) {
+                    *slot = saved;
+                }
+            }
+            Err(e) => self.push_toast(format!("No se pudo guardar el resultado: {e}"), Tone::Danger, cx),
+        }
         cx.notify();
+    }
+
+    /// Suma un grupo de hashtags de la marca a los de la pieza, sin repetir ninguno.
+    pub fn mk_add_hashtags(&mut self, tags: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.mk.hashtags.read(cx).value().to_string();
+        let text = mk_merge_hashtags(&current, tags);
+        if text == current {
+            self.push_toast("Esos hashtags ya están en la pieza", Tone::Default, cx);
+            return;
+        }
+        let st = self.mk.hashtags.clone();
+        st.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
+        self.mk_post_field("hashtags", text, cx);
     }
 
     /// «Plantilla»: reescribe el copy de Instagram con el esqueleto.
@@ -1292,5 +1337,27 @@ impl SchwarckApp {
             _ => return false,
         }
         true
+    }
+}
+
+/// Junta los hashtags que ya hay con los de un grupo, en orden y sin repetir (sin distinguir mayúsculas).
+pub(crate) fn mk_merge_hashtags(current: &str, add: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for t in current.split_whitespace().chain(add.split_whitespace()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(t)) {
+            out.push(t.to_string());
+        }
+    }
+    out.join(" ")
+}
+
+#[cfg(test)]
+mod hashtag_tests {
+    use super::mk_merge_hashtags;
+
+    #[test]
+    fn merging_hashtags_keeps_order_and_skips_repeats() {
+        assert_eq!(mk_merge_hashtags("#ahorro #Caracas", "#caracas #venezuela"), "#ahorro #Caracas #venezuela");
+        assert_eq!(mk_merge_hashtags("", "#uno  #dos"), "#uno #dos");
     }
 }

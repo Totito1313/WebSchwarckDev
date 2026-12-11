@@ -1748,8 +1748,16 @@ impl SchwarckApp {
         if serde_json::to_value(&x).ok() == before {
             return;
         }
-        let _ = self.db.save_post(x);
-        self.refresh_data();
+        // Al escribir solo cambia esta pieza: se guarda y se pone al día en lo cargado, sin releer
+        // toda la base en cada tecla.
+        match self.db.save_post(x) {
+            Ok(saved) => {
+                if let Some(slot) = self.snapshot.posts.iter_mut().find(|p| p.id == saved.id) {
+                    *slot = saved;
+                }
+            }
+            Err(e) => self.push_toast(format!("No se pudo guardar la pieza: {e}"), Tone::Danger, cx),
+        }
         cx.notify();
     }
 
@@ -1795,8 +1803,14 @@ impl SchwarckApp {
         if serde_json::to_value(&b).ok() == before {
             return;
         }
-        let _ = self.db.save_brand(b);
-        self.refresh_data();
+        match self.db.save_brand(b) {
+            Ok(saved) => {
+                if let Some(slot) = self.snapshot.brands.iter_mut().find(|x| x.id == saved.id) {
+                    *slot = saved;
+                }
+            }
+            Err(e) => self.push_toast(format!("No se pudo guardar la marca: {e}"), Tone::Danger, cx),
+        }
         cx.notify();
     }
 
