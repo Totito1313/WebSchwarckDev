@@ -77,6 +77,75 @@ pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
     }
 }
 
+/// «Copiar resumen de la semana»: las horas de la semana que empieza el lunes `monday`, por
+/// proyecto y tarea (con sus notas) y por día, en texto para pegar en un informe o un correo.
+/// `scope` es el espacio que se ve («GTC»), o vacío con todos.
+pub fn week_report(w: &Work, monday: &str, scope: &str) -> String {
+    const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    const DAYS: [&str; 7] = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+    let Ok(start) = chrono::NaiveDate::parse_from_str(monday, "%Y-%m-%d") else { return String::new() };
+    let end = start + chrono::Duration::days(6);
+    let (from, to) = (start.format("%Y-%m-%d").to_string(), end.format("%Y-%m-%d").to_string());
+    let list: Vec<&TimeEntry> = w.time.iter().filter(|e| !e.running && e.date.as_str() >= from.as_str() && e.date.as_str() <= to.as_str()).collect();
+    let range = if start.month() == end.month() {
+        format!("del {} al {} de {} de {}", start.day(), end.day(), MONTHS[end.month0() as usize], end.year())
+    } else {
+        format!("del {} de {} al {} de {} de {}", start.day(), MONTHS[start.month0() as usize], end.day(), MONTHS[end.month0() as usize], end.year())
+    };
+    let total: f64 = list.iter().map(|e| e.minutes).sum();
+    let scope = if scope.trim().is_empty() { String::new() } else { format!(" · {}", scope.trim()) };
+    let mut out = vec![format!("Horas {range}{scope}: {}", duration_text(total))];
+    if list.is_empty() {
+        out.push("Sin horas registradas.".into());
+        return out.join("\n");
+    }
+    // Proyectos (y dentro, tareas) de más a menos tiempo.
+    let mut projects: Vec<(String, Vec<&TimeEntry>)> = Vec::new();
+    for e in &list {
+        match projects.iter_mut().find(|(id, _)| *id == e.project_id) {
+            Some((_, v)) => v.push(e),
+            None => projects.push((e.project_id.clone(), vec![e])),
+        }
+    }
+    let mins = |v: &[&TimeEntry]| v.iter().map(|e| e.minutes).sum::<f64>();
+    projects.sort_by(|a, b| mins(&b.1).total_cmp(&mins(&a.1)));
+    for (pid, entries) in &projects {
+        let name = w.project_name(pid);
+        out.push(String::new());
+        out.push(format!("{} — {}", if name.is_empty() { "Sin proyecto" } else { name.as_str() }, duration_text(mins(entries))));
+        let mut tasks: Vec<(String, Vec<&TimeEntry>)> = Vec::new();
+        for e in entries {
+            match tasks.iter_mut().find(|(id, _)| *id == e.task_id) {
+                Some((_, v)) => v.push(e),
+                None => tasks.push((e.task_id.clone(), vec![e])),
+            }
+        }
+        tasks.sort_by(|a, b| mins(&b.1).total_cmp(&mins(&a.1)));
+        for (tid, es) in &tasks {
+            let title = w.task(tid).map(|t| format!("{} {}", w.task_key(t), t.title).trim().to_string()).unwrap_or_else(|| "Sin tarea".into());
+            let mut notes: Vec<&str> = Vec::new();
+            for e in es {
+                let n = e.note.trim();
+                if !n.is_empty() && !notes.contains(&n) {
+                    notes.push(n);
+                }
+            }
+            let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
+            out.push(format!("- {title}: {}{notes}", duration_text(mins(es))));
+        }
+    }
+    let per_day: Vec<String> = (0..7)
+        .filter_map(|i| {
+            let d = (start + chrono::Duration::days(i)).format("%Y-%m-%d").to_string();
+            let m: f64 = list.iter().filter(|e| e.date == d).map(|e| e.minutes).sum();
+            (m > 0.0).then(|| format!("{} {}", DAYS[i as usize], duration_text(m)))
+        })
+        .collect();
+    out.push(String::new());
+    out.push(format!("Por día: {}", per_day.join(" · ")));
+    out.join("\n")
+}
+
 /// `taskOptions`: «Sin tarea» y las que no están hechas (del proyecto, si hay uno).
 pub fn task_options(w: &Work, project_id: &str) -> Vec<(String, String)> {
     let mut out = vec![("_none".to_string(), "Sin tarea".to_string())];
@@ -448,8 +517,22 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         "Horas",
         "El temporizador y lo registrado a mano. «Facturar horas» está en cada proyecto.",
         Some(
-            hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Secondary, p)
-                .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx)))
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(
+                    hero_button_md("hr-week-prev", Some(IconName::Copy), "Semana pasada", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(-7, cx))),
+                )
+                .child(
+                    hero_button_md("hr-week", Some(IconName::Copy), "Copiar esta semana", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(0, cx))),
+                )
+                .child(
+                    hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Secondary, p)
+                        .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx))),
+                )
                 .into_any_element(),
         ),
         p,
@@ -914,6 +997,15 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
 
 impl SchwarckApp {
     /// «Iniciar» del temporizador: con la tarea elegida (y su proyecto) o el proyecto, y la nota.
+    /// Copia el resumen de la semana (0: esta, -7: la pasada) del espacio que se ve.
+    pub fn copy_week_report(&mut self, offset_days: i64, cx: &mut Context<Self>) {
+        let monday = add_days_iso(&week_start(&today_iso()), offset_days);
+        let scope = self.current_space().map(|s| if s.key.is_empty() { s.name.clone() } else { s.key.clone() }).unwrap_or_default();
+        let text = week_report(&self.work(), &monday, &scope);
+        let msg = if offset_days == 0 { "Resumen de esta semana copiado" } else { "Resumen de la semana pasada copiado" };
+        self.copy_with_toast(text, msg.into(), cx);
+    }
+
     pub fn hours_start_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let note: String = self.hours_note.read(cx).value().trim().chars().take(200).collect();
         let task = (self.hours_t_task != "_none").then(|| self.hours_t_task.clone()).unwrap_or_default();
@@ -1283,6 +1375,35 @@ mod tests {
         assert!(hours_data(&w, "2026-12-09", "billed").days.is_empty());
         assert_eq!(day_title("2026-12-09", "2026-12-09"), "Hoy");
         assert_eq!(day_title("2026-12-08", "2026-12-09"), "Ayer");
+    }
+
+    #[test]
+    fn week_report_groups_by_project_task_and_day() {
+        let projects = vec![Project { id: "p1".into(), name: "Web".into(), code: "WEB".into(), ..Default::default() }, Project { id: "p2".into(), name: "Ads".into(), code: "ADS".into(), ..Default::default() }];
+        let tasks = vec![Task { id: "t1".into(), project_id: "p1".into(), title: "Portada".into(), num: 3, ..Default::default() }];
+        let mut a = entry("a", "2026-12-07", 60.0);
+        a.task_id = "t1".into();
+        a.note = "Hero".into();
+        let mut b = entry("b", "2026-12-08", 30.0);
+        b.task_id = "t1".into();
+        b.note = "Hero".into();
+        let mut c = entry("c", "2026-12-09", 120.0);
+        c.project_id = "p2".into();
+        let old = entry("d", "2026-12-06", 45.0);
+        let time = vec![a, b, c, old];
+        let docs: Vec<DocRecord> = Vec::new();
+        let customers: Vec<Customer> = Vec::new();
+        let w = Work::new(&projects, &tasks, &time, &docs, &customers, &Default::default());
+        let r = week_report(&w, "2026-12-07", "GTC");
+        let lines: Vec<&str> = r.lines().collect();
+        assert_eq!(lines[0], "Horas del 7 al 13 de diciembre de 2026 · GTC: 3 h 30 min");
+        assert_eq!(lines[2], "Ads — 2 h");
+        assert_eq!(lines[3], "- Sin tarea: 2 h");
+        assert_eq!(lines[5], "Web — 1 h 30 min");
+        assert!(lines[6].ends_with("Portada: 1 h 30 min (Hero)"), "{}", lines[6]);
+        assert_eq!(lines.last().copied(), Some("Por día: lun 1 h · mar 30 min · mié 2 h"));
+        assert!(week_report(&w, "2026-11-30", "").starts_with("Horas del 30 de noviembre al 6 de diciembre de 2026: 45 min"));
+        assert!(week_report(&w, "2026-11-23", "").ends_with("Sin horas registradas."));
     }
 
     #[test]

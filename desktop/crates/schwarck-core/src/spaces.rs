@@ -542,6 +542,37 @@ pub fn doc_customer_with(c: &Customer, b: &BillingProfile) -> crate::models::Doc
     dc
 }
 
+/// El estado de cuenta de un cliente visto desde un espacio: solo las facturas de ese espacio (y
+/// sus subdivisiones), con las cifras vueltas a sumar y, si el cliente tiene datos fiscales para
+/// ese espacio, con esos datos en la cabecera (las tres empresas de un mismo cliente).
+pub fn statement_in_space(st: &crate::models::CustomerStatement, spaces: &[Space], space_id: &str, projects: &[Project]) -> crate::models::CustomerStatement {
+    use crate::finance::{convert, round2};
+    let ids = with_descendants(spaces, space_id);
+    let mut out = st.clone();
+    out.invoices.retain(|d| ids.contains(&doc_space(d, projects)));
+    let (mut total, mut paid, mut due) = (0.0, 0.0, 0.0);
+    for inv in &out.invoices {
+        let t = inv.totals();
+        total += t.total;
+        paid += t.paid;
+        due += t.due;
+    }
+    out.total_invoiced_usd = round2(total);
+    out.total_paid_usd = round2(paid);
+    out.total_due_usd = round2(due);
+    out.total_due_ves = round2(convert(out.total_due_usd, "USD", "VES", out.bcv_rate).unwrap_or(0.0));
+    if let Some(space) = spaces.iter().find(|s| s.id == space_id)
+        && let Some(b) = billing_profile_for(space, &st.customer)
+    {
+        let dc = doc_customer_with(&st.customer, b);
+        out.customer.company = dc.company;
+        out.customer.tax_id = dc.tax_id;
+        out.customer.address = dc.address;
+        out.customer.email = dc.email;
+    }
+    out
+}
+
 /// El snapshot de un solo espacio: proyectos, tareas, horas, documentos, gastos, leads, campañas,
 /// publicaciones y páginas de ese espacio, con sus cifras vueltas a calcular. Clientes, catálogo,
 /// formas de cobro, proveedores, categorías y marcas se quedan todos (son del negocio entero).
@@ -943,6 +974,28 @@ mod tests {
         assert_eq!(list.iter().filter(|s| s.group == PATRICIO_GROUP).count(), 3);
         assert!(list[4].internal);
         assert!(list.iter().all(|s| valid_key(&s.key)));
+    }
+
+    #[test]
+    fn statements_split_by_space_with_its_billing_data() {
+        use crate::models::{CustomerStatement, DocLineItem};
+        let inv = |id: &str, space: &str, price: f64| {
+            let mut d = DocRecord { id: id.into(), doc_type: "invoice".into(), status: "sent".into(), customer_id: "pat".into(), currency: "USD".into(), items: vec![DocLineItem { name: "x".into(), qty: 1.0, price, ..Default::default() }], ..Default::default() };
+            d.set_space_id(space);
+            d
+        };
+        let mut customer = Customer { id: "pat".into(), name: "Patricio".into(), company: "Personal".into(), ..Default::default() };
+        customer.billing_profiles.push(BillingProfile { id: "bp1".into(), legal_name: "FisioForHealth C.A.".into(), tax_id: "J-1".into(), space_id: SPACE_FFH.into(), ..Default::default() });
+        let invoices = vec![inv("a", SPACE_PBR, 100.0), inv("b", SPACE_FFH, 40.0), inv("c", SPACE_FFH, 60.0)];
+        let st = CustomerStatement { customer, invoices, total_invoiced_usd: 200.0, total_paid_usd: 0.0, total_due_usd: 200.0, bcv_rate: 0.0, total_due_ves: 0.0 };
+        let spaces = default_spaces();
+        let ffh = statement_in_space(&st, &spaces, SPACE_FFH, &[]);
+        assert_eq!(ffh.invoices.len(), 2);
+        assert_eq!((ffh.total_invoiced_usd, ffh.total_due_usd), (100.0, 100.0));
+        assert_eq!((ffh.customer.company.as_str(), ffh.customer.tax_id.as_str()), ("FisioForHealth C.A.", "J-1"));
+        let pbr = statement_in_space(&st, &spaces, SPACE_PBR, &[]);
+        assert_eq!(pbr.total_due_usd, 100.0);
+        assert_eq!(pbr.customer.company, "Personal", "sin datos para PBR, los del cliente");
     }
 
     #[test]

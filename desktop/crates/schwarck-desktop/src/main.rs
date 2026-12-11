@@ -401,6 +401,8 @@ pub enum PaletteTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteCommand {
     Sync,
+    /// Copiar el resumen de horas de la semana (0) o de la pasada (-7).
+    WeekHours(i64),
     Timer,
     Theme,
 }
@@ -2909,6 +2911,8 @@ impl SchwarckApp {
             (PaletteCommand::Sync, "Sincronizar ahora", "sync subir bajar F5"),
             (PaletteCommand::Timer, timer_label, "cronometro horas pausar"),
             (PaletteCommand::Theme, theme_label, "tema oscuro claro modo"),
+            (PaletteCommand::WeekHours(0), "Copiar horas de esta semana", "resumen informe semanal reporte"),
+            (PaletteCommand::WeekHours(-7), "Copiar horas de la semana pasada", "resumen informe semanal reporte anterior"),
         ] {
             if hit(&format!("{lbl} {extra}")) {
                 out.push(PaletteHit { id: format!("x-{lbl}"), label: lbl.into(), sub: "Acción".into(), target: PaletteTarget::Command(cmd) });
@@ -2949,6 +2953,7 @@ impl SchwarckApp {
             }
             PaletteTarget::Space(f) => self.set_space_filter(f, cx),
             PaletteTarget::Command(PaletteCommand::Sync) => self.trigger_sync(cx),
+            PaletteTarget::Command(PaletteCommand::WeekHours(offset)) => self.copy_week_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {
                 let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
@@ -4792,12 +4797,13 @@ impl SchwarckApp {
     /// «Estado de cuenta»: el PDF con todas sus facturas, lo pagado y el saldo (en USD y Bs.).
     pub fn export_customer_statement_pdf(&mut self, customer_id: &str, cx: &mut Context<Self>) {
         let st = match self.db.customer_statement(customer_id) {
-            Ok(Some(st)) => st,
+            Ok(Some(st)) => self.statement_in_view(st),
             Ok(None) => return self.push_toast("Ese cliente ya no existe", Tone::Danger, cx),
             Err(e) => return self.push_toast(format!("No se pudo leer su estado de cuenta: {e}"), Tone::Danger, cx),
         };
         if st.invoices.is_empty() {
-            return self.push_toast(format!("{} aún no tiene facturas", st.customer.name), Tone::Warning, cx);
+            let place = self.current_space().map(|s| format!(" en {}", s.name)).unwrap_or_default();
+            return self.push_toast(format!("{} aún no tiene facturas{place}", st.customer.name), Tone::Warning, cx);
         }
         match schwarck_pdf::export_statement_pdf_to_dir_branded(self.pdf_dir(), &st, &self.pdf_brand()) {
             Ok(path) => {
@@ -4809,11 +4815,20 @@ impl SchwarckApp {
         }
     }
 
+    /// Con un espacio a la vista, el estado de cuenta solo cuenta sus facturas y usa los datos
+    /// fiscales del cliente para ese espacio (las tres empresas de Patricio, cada una por su lado).
+    fn statement_in_view(&self, st: schwarck_core::models::CustomerStatement) -> schwarck_core::models::CustomerStatement {
+        match self.current_space() {
+            Some(space) => spaces::statement_in_space(&st, &self.spaces, &space.id, &self.snapshot_all.projects),
+            None => st,
+        }
+    }
+
     /// «Recordar por WhatsApp»: abre WhatsApp con el saldo escrito y deja el enlace copiado.
     /// Queda anotado en los recordatorios del cliente.
     pub fn send_whatsapp_reminder(&mut self, customer_id: &str, cx: &mut Context<Self>) {
         let st = match self.db.customer_statement(customer_id) {
-            Ok(Some(st)) => st,
+            Ok(Some(st)) => self.statement_in_view(st),
             Ok(None) => return self.push_toast("Ese cliente ya no existe", Tone::Danger, cx),
             Err(e) => return self.push_toast(format!("No se pudo leer su saldo: {e}"), Tone::Danger, cx),
         };
@@ -4942,6 +4957,14 @@ impl SchwarckApp {
         .detach();
     }
 
+    /// Las pantallas con el buscador `in_ventas_search` (Ctrl+F).
+    fn section_has_search(&self) -> bool {
+        matches!(
+            self.active_section,
+            Section::Leads | Section::Clientes | Section::Propuestas | Section::Cotizaciones | Section::Facturas | Section::Catalogo | Section::Tareas | Section::Gastos
+        )
+    }
+
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let ctrl = ev.keystroke.modifiers.control;
@@ -4976,6 +4999,12 @@ impl SchwarckApp {
                 if let Some(f) = next {
                     self.set_space_filter(f, cx);
                 }
+                return;
+            }
+            // Ctrl+F: al buscador de la lista abierta (Leads, Clientes, documentos, Catálogo, Tareas, Gastos).
+            if ctrl && key.eq_ignore_ascii_case("f") && self.section_has_search() {
+                self.in_ventas_search.update(cx, |s, cx| s.focus(window, cx));
+                cx.notify();
                 return;
             }
             if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
