@@ -562,6 +562,8 @@ pub struct SchwarckApp {
     pub shortcuts_open: bool,
     /// Tamaño y estado de la ventana, para abrirla igual la próxima vez (se guarda al salir).
     pub win_bounds: Option<WindowBounds>,
+    /// Envuelve la ventana abierta encima: Tab no sale de ella hacia la pantalla de detrás.
+    pub modal_scope: FocusHandle,
     pub space_filter: SpaceFilter,
     /// `state.settings`: los ajustes efectivos del negocio (tarifa general, moneda…).
     pub biz: schwarck_core::editor::Settings,
@@ -1069,6 +1071,7 @@ impl SchwarckApp {
             spaces,
             shortcuts_open: false,
             win_bounds: None,
+            modal_scope: cx.focus_handle(),
             space_filter,
             biz,
             stats,
@@ -5049,6 +5052,25 @@ impl SchwarckApp {
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let ctrl = ev.keystroke.modifiers.control;
+        // Tab y Mayús+Tab pasan de un campo al siguiente (o al anterior), en los formularios y en
+        // cualquier pantalla con campos. Nadie más usa Tab.
+        if key == "tab" && !ctrl && !ev.keystroke.modifiers.alt && !ev.keystroke.modifiers.platform {
+            let back = ev.keystroke.modifiers.shift;
+            let step = |window: &mut Window, cx: &mut Context<Self>| if back { window.focus_prev(cx) } else { window.focus_next(cx) };
+            step(window, cx);
+            // Con una ventana encima, el foco da la vuelta dentro de ella y no se va a la pantalla de detrás.
+            if self.active_modal.is_some() {
+                let mut hops = 0;
+                while !self.modal_scope.contains_focused(window, cx) && hops < 64 {
+                    step(window, cx);
+                    hops += 1;
+                }
+                if !self.modal_scope.contains_focused(window, cx) {
+                    self.modal_scope.focus(window, cx);
+                }
+            }
+            return;
+        }
         // Con un formulario abierto, Ctrl+K no lo cambia por el buscador (se perdería lo escrito).
         let form_open = self.active_modal.is_some_and(|k| k != ModalKind::CommandPalette);
         if ctrl && key.eq_ignore_ascii_case("k") && !form_open {
@@ -6416,7 +6438,8 @@ impl Render for SchwarckApp {
         }
 
         if let Some(modal) = self.active_modal {
-            root = root.child(deferred(self.render_modal(modal, p, vh, cx)).with_priority(45));
+            let scope = div().absolute().inset_0().track_focus(&self.modal_scope).child(self.render_modal(modal, p, vh, cx));
+            root = root.child(deferred(scope).with_priority(45));
         }
         if self.shortcuts_open {
             root = root.child(deferred(shortcuts_view::render(self, p, vh, cx)).with_priority(46));
@@ -6601,6 +6624,108 @@ mod window_memory_tests {
         assert_eq!(decode_window(&encode_window(WindowBounds::Maximized(b))), Some((1280.0, 800.0, true)));
         assert_eq!(decode_window("200x100"), None);
         assert_eq!(decode_window("basura"), None);
+    }
+}
+
+#[cfg(test)]
+mod tab_focus_tests {
+    use gpui::{AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, Styled, TestAppContext, Window, div};
+    use gpui_component::input::{Input, InputState};
+
+    /// Como `on_key_down` de la app: Tab y Mayús+Tab llaman a `focus_next` / `focus_prev`.
+    struct Form {
+        a: Entity<InputState>,
+        b: Entity<InputState>,
+    }
+    impl Render for Form {
+        fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .on_key_down(cx.listener(|_, ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.key == "tab" {
+                        if ev.keystroke.modifiers.shift { window.focus_prev(cx) } else { window.focus_next(cx) }
+                    }
+                }))
+                .child(Input::new(&self.a))
+                .child(Input::new(&self.b))
+        }
+    }
+
+    /// Los campos de gpui-component son paradas de Tab, pero nada en la librería mueve el foco con
+    /// Tab: lo hace la app. Si una versión nueva cambia eso, esta prueba avisa.
+    #[gpui::test]
+    fn tab_and_shift_tab_move_between_fields(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (form, cx) = cx.add_window_view(|window, cx| Form {
+            a: cx.new(|cx| InputState::new(window, cx)),
+            b: cx.new(|cx| InputState::new(window, cx)),
+        });
+        cx.run_until_parked();
+        let (a, b) = form.read_with(cx, |f, _| (f.a.clone(), f.b.clone()));
+        cx.update(|window, cx| a.update(cx, |s, cx| s.focus(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| b.read(cx).presentation().focus_handle().is_focused(window)), "Tab no pasó al segundo campo");
+        cx.simulate_keystrokes("shift-tab");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| a.read(cx).presentation().focus_handle().is_focused(window)), "Mayús+Tab no volvió al primero");
+    }
+    /// Como la ventana encima (`modal_scope` dentro de `deferred`): Tab da la vuelta dentro de ella
+    /// y las teclas siguen llegando al `on_key_down` de la raíz.
+    struct WithModal {
+        behind: Entity<InputState>,
+        x: Entity<InputState>,
+        y: Entity<InputState>,
+        scope: gpui::FocusHandle,
+        keys: usize,
+    }
+    impl Render for WithModal {
+        fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                    this.keys += 1;
+                    if ev.keystroke.key == "tab" {
+                        window.focus_next(cx);
+                        let mut hops = 0;
+                        while !this.scope.contains_focused(window, cx) && hops < 64 {
+                            window.focus_next(cx);
+                            hops += 1;
+                        }
+                    }
+                }))
+                .child(Input::new(&self.behind))
+                .child(gpui::deferred(
+                    div().absolute().inset_0().track_focus(&self.scope).child(Input::new(&self.x)).child(Input::new(&self.y)),
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn tab_stays_inside_the_open_modal(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (view, cx) = cx.add_window_view(|window, cx| WithModal {
+            behind: cx.new(|cx| InputState::new(window, cx)),
+            x: cx.new(|cx| InputState::new(window, cx)),
+            y: cx.new(|cx| InputState::new(window, cx)),
+            scope: cx.focus_handle(),
+            keys: 0,
+        });
+        cx.run_until_parked();
+        let (behind, x, y) = view.read_with(cx, |v, _| (v.behind.clone(), v.x.clone(), v.y.clone()));
+        cx.update(|window, cx| x.update(cx, |s, cx| s.focus(window, cx)));
+        cx.run_until_parked();
+        let focused = |cx: &mut gpui::VisualTestContext, e: &Entity<InputState>| cx.update(|window, cx| e.read(cx).presentation().focus_handle().is_focused(window));
+        for want_y in [true, false, true] {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            assert_eq!(focused(cx, &y), want_y);
+            assert_eq!(focused(cx, &x), !want_y);
+            assert!(!focused(cx, &behind), "Tab se fue a la pantalla de detrás");
+        }
+        assert_eq!(view.read_with(cx, |v, _| v.keys), 3, "las teclas de la ventana encima no llegan a la raíz");
     }
 }
 
