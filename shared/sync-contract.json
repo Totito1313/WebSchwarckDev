@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "updatedAt": "2026-12-11",
   "database": "supabase-postgres",
   "localEngine": "sqlite-wal",
@@ -7,7 +7,21 @@
   "tombstoneColumn": "deleted_at",
   "buckets": {
     "portal": { "public": false, "maxBytes": 52428800 },
-    "negocio": { "public": false, "maxBytes": 10485760 }
+    "negocio": { "public": false, "maxBytes": 52428800, "use": "recibos, fotos, logos, piezas de marca, páginas" },
+    "negocio-exports": { "public": false, "maxBytes": 52428800, "use": "PDF de documentos, CSV y hojas" },
+    "negocio-backups": { "public": false, "maxBytes": 52428800, "use": "copias de seguridad completas" }
+  },
+  "files": {
+    "table": "crm_files",
+    "sync": "rest",
+    "ref": ["id", "bucket", "path", "type", "name", "size"],
+    "paths": {
+      "negocio": "{kind}/{yyyy}/{mm}/{id}.{ext}",
+      "negocio-exports": "docs/{docId}/{id}.pdf | exports/{yyyy}/{mm}/{id}-{name}",
+      "negocio-backups": "backups/{yyyy}/{mm}/{stamp}-{device}.json"
+    },
+    "kinds": ["receipt", "photo", "logo", "brand_asset", "page_asset", "portal_asset", "attachment", "doc_pdf", "export", "backup", "other"],
+    "links": "Se firman al leer: POST /storage/v1/object/sign/{bucket}/{path}. Ninguna fila guarda un enlace firmado."
   },
   "docSeries": {
     "invoice": "FAC",
