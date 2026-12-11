@@ -375,3 +375,22 @@ pub async fn create_portal(c: &PortalConn, row: &Value) -> Result<Value> {
 pub async fn create_user(c: &PortalConn, body: Value) -> Result<Value> {
     portal_fn(c, "create_user", body).await
 }
+
+/* ── Claude y el calendario ───────────────────────────────────────────── */
+
+/// `mcp_status`: si el portal tiene la dirección del conector (y desde cuándo, y su último uso).
+pub async fn mcp_status(c: &PortalConn, client_id: &str) -> Result<Option<Value>> {
+    let r = portal_fn(c, "mcp_status", json!({"client_id": client_id})).await?;
+    Ok(r.get("status").filter(|v| v.is_object()).cloned())
+}
+
+/// `mcp_key`: una dirección nueva (la anterior deja de valer). Solo se ve ahora.
+pub async fn mcp_key(c: &PortalConn, client_id: &str) -> Result<String> {
+    let r = portal_fn(c, "mcp_key", json!({"client_id": client_id})).await?;
+    Ok(str_of(&r, "url").to_string())
+}
+
+/// `mcp_revoke`: «Desconectar».
+pub async fn mcp_revoke(c: &PortalConn, client_id: &str) -> Result<()> {
+    portal_fn(c, "mcp_revoke", json!({"client_id": client_id})).await.map(|_| ())
+}

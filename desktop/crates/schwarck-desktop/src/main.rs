@@ -443,6 +443,8 @@ pub enum ModalKind {
     PortalCreds,
     /// `NewUserDialog`: «Nueva cuenta» en Accesos.
     PortalNewUser,
+    /// `ClaudeDialog`: «Conectar Claude» de un portal.
+    PortalClaude,
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -3254,6 +3256,7 @@ impl SchwarckApp {
             | ModalKind::PortalNew
             | ModalKind::PortalCreds
             | ModalKind::PortalNewUser
+            | ModalKind::PortalClaude
             | ModalKind::NewPost => self.close_modal(cx),
         }
     }
@@ -3275,6 +3278,7 @@ impl SchwarckApp {
                 | ModalKind::PortalNew
                 | ModalKind::PortalCreds
                 | ModalKind::PortalNewUser
+                | ModalKind::PortalClaude
                 | ModalKind::NewPost
         )
     }
@@ -4728,6 +4732,9 @@ impl SchwarckApp {
         if kind == ModalKind::PortalNewUser {
             return portal_view::render_new_user(self, p, vh, cx);
         }
+        if kind == ModalKind::PortalClaude {
+            return portal_view::render_claude(self, p, vh, cx);
+        }
 
         if kind == ModalKind::WidgetGallery {
             // `Gallery` de `Inicio.jsx`: `Modal.Dialog sm:max-w-[760px]`, cabecera con texto de ayuda y
@@ -5685,6 +5692,8 @@ impl Render for SchwarckApp {
                             "__portal_pass__" => "Crear",
                             "__portal_user__" => "Borrar",
                             "__portal_ident__" => "Cambiar",
+                            "__portal_mcp_new__" => "Cambiar",
+                            "__portal_mcp_off__" => "Desconectar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

@@ -469,6 +469,43 @@ pub fn credentials_text(name: &str, email: &str, password: &str, portal_name: Op
     )
 }
 
+/* ── Claude y el calendario (ClaudeDialog) ────────────────────────────── */
+
+/// `claudeInstructions` de `portal/importers.js`: lo que se le pega a Claude para que entregue
+/// el calendario en el formato de la app.
+pub fn claude_instructions(name: &str) -> String {
+    format!(
+        r#"Cuando terminemos de idear el calendario de {name}, entrégamelo como UN solo bloque JSON (una lista), sin texto antes ni después, para pegarlo en la app del portal. Cada publicación:
+
+{{
+  "titulo": "Reel: …",              // obligatorio, máx. 200
+  "fecha": "AAAA-MM-DD",            // obligatorio
+  "hora": "HH:MM",
+  "redes": ["instagram", "tiktok"], // obligatorio: instagram, facebook, tiktok, youtube, linkedin, web, email, otro
+  "formato": "reel",                // obligatorio: post (estático), carrusel, reel, historia, video, articulo, otro
+  "estado": "idea",                 // idea o production
+  "embudo": "atraccion",            // atraccion, autoridad, conversion, comunidad
+  "pilar": "", "objetivo": "", "cta": "", "campana": "",
+  "copy": "", "hashtags": "",
+  "texto_en_pieza": "", "indicaciones_diseno": "",   // post, carrusel, historia
+  "diapositivas": ["…", "…"],                        // carrusel
+  "historias": ["…", "…"],                           // historia
+  "guion": "0–3 s: …", "duracion": "30 s", "notas": "", // reel, video
+  "esquema": "", "palabra_clave": "",                // articulo
+  "referencias": ["https://…"]
+}}
+
+Usa solo los campos que apliquen a cada formato."#
+    )
+}
+
+/// La línea de «Conectado desde…» con lo que devuelve `mcp_status`.
+pub fn mcp_status_text(status: &Value, now_ms: i64) -> String {
+    let used = str_of(status, "last_used_at");
+    let tail = if used.is_empty() { " · aún sin usar".to_string() } else { format!(" · Claude la usó {}", ago(used, now_ms)) };
+    format!("Conectado desde {}{tail}", ago(str_of(status, "created_at"), now_ms))
+}
+
 /* ── Documentos ────────────────────────────────────────────────────────── */
 
 /// `docState`: el estado de la hoja en los de `portal_documents`.
@@ -1552,6 +1589,16 @@ mod tests {
         assert!(t.contains("Contraseña: abc12345"));
         assert!(credentials_text("", "l@x.com", "p", None).starts_with("Hola: ya tienes tu acceso con Schwarck."));
         assert!(welcome_text("Cercano", "Ana").contains("Ana!"));
+    }
+
+    #[test]
+    fn claude_instrucciones_y_estado() {
+        let t = claude_instructions("Café Aroma");
+        assert!(t.starts_with("Cuando terminemos de idear el calendario de Café Aroma, entrégamelo"));
+        assert!(t.contains("\"titulo\": \"Reel: …\""));
+        assert!(t.ends_with("Usa solo los campos que apliquen a cada formato."));
+        let st = json!({"created_at": "2026-12-01T00:00:00Z", "last_used_at": null});
+        assert!(mcp_status_text(&st, 0).ends_with(" · aún sin usar"));
     }
 
 }

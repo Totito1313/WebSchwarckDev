@@ -89,6 +89,7 @@ pub struct PortalUi {
     /* Nuevo portal y «Datos de acceso» */
     pub new_portal: Option<NewPortal>,
     pub new_user: Option<NewUser>,
+    pub claude: Option<ClaudeEdit>,
     pub nu_pass: Entity<InputState>,
     pub creds: Option<Creds>,
     pub np_query: Entity<InputState>,
@@ -137,6 +138,19 @@ pub struct NewUser {
     pub role: &'static str,
     pub perms: pt::PermDraft,
     pub portal: String,
+    pub busy: bool,
+    pub seq: u64,
+}
+
+/// `ClaudeDialog`: la dirección del conector de Claude de un portal.
+pub struct ClaudeEdit {
+    pub client_id: String,
+    pub name: String,
+    /// `None` mientras se mira; luego, el estado (o `None` dentro si no hay dirección).
+    pub status: Option<Option<Value>>,
+    /// La dirección recién creada: solo se ve ahora.
+    pub url: Option<String>,
+    pub error: String,
     pub busy: bool,
     pub seq: u64,
 }
@@ -239,6 +253,7 @@ impl PortalUi {
             perms: None,
             new_portal: None,
             new_user: None,
+            claude: None,
             nu_pass,
             creds: None,
             np_query,
@@ -1382,6 +1397,203 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
     dialog_shell("pt-nu", "Nueva cuenta".into(), 640.0, vh, n.seq, body, footer, |this, cx| this.portal_close_new_user(cx), p, cx)
 }
 
+
+/* ── Claude y el calendario (`ClaudeDialog`) ───────────────────────────── */
+
+impl SchwarckApp {
+    pub fn portal_open_claude(&mut self, client_id: &str, cx: &mut Context<Self>) {
+        let Some(name) = self.portal.portals.as_ref().and_then(|(c, _)| c.iter().find(|x| x.id == client_id)).map(|x| x.name.clone()) else { return };
+        self.portal.menu = None;
+        self.modal_seq += 1;
+        self.portal.claude = Some(ClaudeEdit { client_id: client_id.into(), name, status: None, url: None, error: String::new(), busy: false, seq: self.modal_seq });
+        self.active_popover = None;
+        self.active_modal = Some(ModalKind::PortalClaude);
+        let id = client_id.to_string();
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::mcp_status(&conn_of(&db)?, &id)),
+            |this, r, _| {
+                if let Some(e) = this.portal.claude.as_mut() {
+                    match r {
+                        Ok(st) => e.status = Some(st),
+                        Err(err) => e.error = err,
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn portal_close_claude(&mut self, cx: &mut Context<Self>) {
+        self.portal.claude = None;
+        self.close_modal(cx);
+    }
+
+    /// «Crear la dirección» o, tras confirmarlo, «Cambiar la dirección».
+    fn portal_claude_issue(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.portal.claude.as_mut() else { return };
+        if e.busy {
+            return;
+        }
+        e.busy = true;
+        let id = e.client_id.clone();
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                let url = block(pio::mcp_key(&c, &id))?;
+                Ok((url, block(pio::mcp_status(&c, &id)).ok().flatten()))
+            },
+            |this, r, cx| {
+                let Some(e) = this.portal.claude.as_mut() else { return };
+                e.busy = false;
+                match r {
+                    Ok((url, st)) => {
+                        e.url = Some(url);
+                        e.status = Some(st);
+                    }
+                    Err(err) => this.push_toast(err, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+
+    fn portal_claude_revoke(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.portal.claude.as_mut() else { return };
+        if e.busy {
+            return;
+        }
+        e.busy = true;
+        let id = e.client_id.clone();
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::mcp_revoke(&conn_of(&db)?, &id)),
+            |this, r, cx| {
+                let Some(e) = this.portal.claude.as_mut() else { return };
+                e.busy = false;
+                match r {
+                    Ok(()) => {
+                        e.status = Some(None);
+                        e.url = None;
+                        this.push_toast("Desconectado", Tone::Default, cx);
+                    }
+                    Err(err) => this.push_toast(err, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+
+    pub fn portal_claude_ask(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        let Some(e) = self.portal.claude.as_ref() else { return };
+        let (heading, message) = if what == "__portal_mcp_new__" {
+            ("¿Cambiar la dirección?".to_string(), "La anterior deja de valer al momento y tendrás que poner la nueva en Claude.".to_string())
+        } else {
+            (format!("¿Desconectar a Claude del calendario de {}?", e.name), "La dirección deja de valer.".to_string())
+        };
+        let id = e.client_id.clone();
+        self.portal_confirm(what, vec![id], heading, message, cx);
+    }
+
+    fn portal_copy(&mut self, text: String, msg: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.push_toast(msg.to_string(), Tone::Success, cx);
+    }
+}
+
+/// `ClaudeDialog`.
+pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
+    let Some(e) = app.portal.claude.as_ref() else {
+        return div().id("pt-cl-none");
+    };
+    let box_ = |bg| div().flex().flex_col().gap(px(8.0)).rounded(px(16.0)).bg(bg).p(px(12.0));
+    let h3 = |t: &str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t.to_string());
+    let mut body = div().flex().flex_col().gap(px(16.0)).child(div().text_sm().text_color(p.muted).child(
+        "Con el conector, Claude ve el calendario de este cliente y carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión.",
+    ));
+    if !e.error.is_empty() {
+        body = body.child(div().text_sm().text_color(p.danger).child(e.error.clone()));
+    }
+    if e.status.is_none() && e.error.is_empty() {
+        body = body.child(skeleton_box("pt-cl-sk", 590.0, 64.0, 16.0, p));
+    }
+    if let Some(url) = e.url.clone() {
+        let u = url.clone();
+        body = body.child(
+            box_(p.accent.opacity(0.1))
+                .child(h3("Tu dirección"))
+                .child(div().rounded(px(12.0)).bg(p.surface).p(px(8.0)).text_xs().font_family("Consolas").text_color(p.fg).whitespace_normal().child(url))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(button("pt-cl-copy", "Copiar", BtnVariant::Primary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(u.clone(), "Dirección copiada", cx))))
+                        .child(div().text_xs().text_color(p.muted).child("Solo se ve ahora: guárdala en Claude. Si la pierdes, crea otra.")),
+                ),
+        );
+    }
+    match &e.status {
+        Some(Some(st)) => {
+            body = body.child(
+                box_(p.surface_secondary)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_sm()
+                            .text_color(p.fg)
+                            .child(div().size(px(8.0)).rounded_full().bg(p.success))
+                            .child(pt::mcp_status_text(st, now_ms())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(button("pt-cl-new", "Cambiar la dirección", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, e.busy, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_claude_ask("__portal_mcp_new__", cx))))
+                            .child(button("pt-cl-off", "Desconectar", BtnVariant::Soft(Tone::Danger), BtnSize::Sm, Some(IconName::Xmark), None, e.busy, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_claude_ask("__portal_mcp_off__", cx)))),
+                    ),
+            );
+        }
+        Some(None) if e.url.is_none() => {
+            body = body.child(div().child(
+                button("pt-cl-issue", "Crear la dirección", BtnVariant::Primary, BtnSize::Sm, Some(IconName::Link), None, e.busy, e.busy, p)
+                    .when(!e.busy, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_claude_issue(cx)))),
+            ));
+        }
+        _ => {}
+    }
+    let step = |n: &str, bold: &str, rest: String| {
+        div().flex().gap(px(6.0)).text_sm().text_color(p.fg).child(div().flex_none().text_color(p.muted).child(n.to_string())).child(
+            div().flex_1().min_w(px(0.0)).whitespace_normal().child(gpui::StyledText::new(format!("{bold} {rest}")).with_highlights([(0..bold.len(), gpui::HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() })])),
+        )
+    };
+    let name = e.name.clone();
+    body = body
+        .child(
+            box_(p.surface_secondary)
+                .child(h3("Cómo se usa"))
+                .child(step("1.", "En Claude:", "Ajustes › Conectores › Añadir conector personalizado, y pega la dirección.".into()))
+                .child(step("2.", "En el proyecto del cliente:", "activa el conector en la conversación.".into()))
+                .child(step("3.", "Pídeselo:", format!("«Carga en el calendario de {name} lo que planificamos para noviembre en Instagram y TikTok»."))),
+        )
+        .child(
+            box_(p.surface_secondary)
+                .child(h3("Sin conector"))
+                .child(div().text_sm().text_color(p.muted).child("Pega estas instrucciones en Claude: te dará un bloque que pegas en la app (Crear › Importar calendario de Claude)."))
+                .child(div().child(
+                    button("pt-cl-instr", "Copiar instrucciones", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(pt::claude_instructions(&name), "Instrucciones copiadas", cx))),
+                )),
+        );
+    let footer = div().flex().justify_end().child(hero_button("pt-cl-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_claude(cx))));
+    dialog_shell("pt-cl", format!("Claude y el calendario de {}", e.name), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx)
+}
+
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
 fn block<T>(f: impl std::future::Future<Output = schwarck_core::Result<T>>) -> Result<T, String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
@@ -1861,6 +2073,8 @@ impl SchwarckApp {
                     },
                 );
             }
+            ("__portal_mcp_new__", _) => self.portal_claude_issue(cx),
+            ("__portal_mcp_off__", _) => self.portal_claude_revoke(cx),
             ("__portal_user__", [uid, ..]) => {
                 let uid = uid.clone();
                 self.portal.open_user = None;
@@ -2510,8 +2724,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         );
         if ui.menu.as_deref() == Some(x.id.as_str()) {
             let (a, d, o) = (x.id.clone(), x.id.clone(), open_url.clone());
-            let claude_url = format!("{WEB_ADMIN}#/portal/clientes");
-            let pid = x.id.clone();
+            let (pid, cid) = (x.id.clone(), x.id.clone());
             let rows = vec![
                 menu_row(format!("pt-m-open-{}", x.id), Some(IconName::ArrowUpRightFromSquare), "Abrir su app", None, false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -2522,11 +2735,8 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                 menu_row(format!("pt-m-perms-{}", x.id), Some(IconName::Lock), "Permisos", Some("Qué puede ver y hacer su gente"), false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_perms(&pid, None, cx)))
                     .into_any_element(),
-                menu_row(format!("pt-m-claude-{}", x.id), Some(IconName::Link), "Conectar Claude", Some("Que cargue su calendario (en la web)"), false, false, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.portal.menu = None;
-                        cx.open_url(&claude_url);
-                    }))
+                menu_row(format!("pt-m-claude-{}", x.id), Some(IconName::Link), "Conectar Claude", Some("Que cargue su calendario"), false, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_claude(&cid, cx)))
                     .into_any_element(),
                 menu_row(format!("pt-m-arch-{}", x.id), Some(IconName::Archive), if x.archived { "Reactivar" } else { "Archivar" }, None, false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_archive(&a, cx)))
