@@ -895,7 +895,6 @@ pub fn kanban_column_header(
 /// Columna `Kanban` HeroUI Pro interactiva (`Kanban.jsx:238-243`): `rounded-[1.75rem] bg-surface-secondary p-2`
 /// sin borde, con la lista de tarjetas en `flex-col gap-2 min-h-16`. Admite arrastrar y soltar.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 pub fn kanban_column_pro(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,

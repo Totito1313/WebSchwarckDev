@@ -404,7 +404,6 @@ impl SupabaseClient {
         Self::rest_result(res).await.map(|_| ())
     }
 
-    /// `auth.getUser()`: la cuenta de la sesión (con `app_metadata.role`).
     /// Llama a una Edge Function (`/functions/v1/<name>`) con la sesión puesta; su error viene en `error`.
     pub async fn function_call(&self, name: &str, body: &Value) -> Result<Value> {
         let res = self
@@ -418,6 +417,7 @@ impl SupabaseClient {
         Self::rest_result(res).await
     }
 
+    /// `auth.getUser()`: la cuenta de la sesión (con `app_metadata.role`).
     pub async fn auth_user(&self) -> Result<Value> {
         let res = self.http.get(format!("{}/auth/v1/user", self.base_url)).header("apikey", &self.anon_key).bearer_auth(self.bearer()).send().await?;
         Self::rest_result(res).await
