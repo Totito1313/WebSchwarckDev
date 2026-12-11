@@ -277,6 +277,15 @@ fn ring_offset(gap: gpui::Hsla, color: gpui::Hsla) -> Vec<gpui::BoxShadow> {
     vec![shadow(4.0, color), shadow(2.0, gap)]
 }
 
+/// Lo pulsable que vive dentro de una zona `WindowControlArea::Drag` (la isla hace de barra de título)
+/// tiene que quedarse con el clic izquierdo. Windows responde `HTCAPTION` a todo lo que cae en esa zona y
+/// GPUI pasa el clic como `MouseDown`: si nadie lo detiene, `DefWindowProc` empieza a mover la ventana,
+/// el `MouseUp` no llega y `on_click` no salta (el hover sí funciona). El hueco de la isla no lo lleva,
+/// así que sigue arrastrando la ventana y el doble clic la maximiza.
+fn claim_island_clicks<E: InteractiveElement>(el: E) -> E {
+    el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
 /// `localStorage['negocio-periodo']`: el periodo de Inicio y Gastos.
 const PERIOD_META_KEY: &str = "ui:negocio-periodo";
 
@@ -5226,47 +5235,57 @@ impl Render for SchwarckApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                // `<a href="#/inicio" className="rounded-full p-1"><img src="/favicon.svg" width="30" /></a>`.
+                                // Logo + slider de zonas. Están dentro de la zona que arrastra la ventana, así que
+                                // tienen que quedarse con el clic (ver `claim_island_clicks`): si no, Windows lo toma
+                                // como el inicio de un arrastre y el slider no cambia de zona.
                                 .child(
-                                    div()
-                                        .id("brand-logo")
-                                        .flex_none()
-                                        .rounded_full()
-                                        .p(px(4.0))
-                                        .cursor_pointer()
-                                        .child(schwarck_ui::brand_logo(30.0))
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))),
+                                    claim_island_clicks(div().id("island-left").flex().items_center().gap(px(8.0)))
+                                    // `<a href="#/inicio" className="rounded-full p-1"><img src="/favicon.svg" width="30" /></a>`.
+                                    .child(
+                                        div()
+                                            .id("brand-logo")
+                                            .flex_none()
+                                            .rounded_full()
+                                            .p(px(4.0))
+                                            .cursor_pointer()
+                                            .child(schwarck_ui::brand_logo(30.0))
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))),
+                                    )
+                                    .child(zone_tabs),
                                 )
-                                .child(zone_tabs)
                                 // El hueco de la isla también arrastra la ventana.
                                 .child(div().id("island-gap").flex_1().h(px(36.0)).window_control_area(gpui::WindowControlArea::Drag))
+                                // Controles de la derecha: igual que el slider, se quedan con el clic.
                                 .child(
-                                    icon_pill("isl-search", IconName::Magnifier, None, false, p)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
-                                )
-                                .child(badge_anchor(
-                                    icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
-                                        .into_any_element(),
-                                    (alerts_count > 0).then(|| alerts_count.to_string().into()),
-                                    if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
-                                    p,
-                                ))
-                                .child(timer_el)
-                                .child(sync_btn)
-                                .child(create_split)
-                                .child(
-                                    icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
-                                )
-                                // Cerrar la app (la ventana ya no lleva la barra de Windows).
-                                .child(
-                                    icon_pill("isl-close", IconName::Xmark, None, false, p)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(|this, _ev, _w, cx| this.quit_app(cx))),
+                                    claim_island_clicks(div().id("island-right").flex().items_center().gap(px(8.0)))
+                                    .child(
+                                        icon_pill("isl-search", IconName::Magnifier, None, false, p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
+                                    )
+                                    .child(badge_anchor(
+                                        icon_pill("isl-alerts", if self.dnd_status.active { IconName::BellSlash } else { IconName::Bell }, None, self.active_popover == Some(IslandPopover::Alerts), p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Alerts, cx)))
+                                            .into_any_element(),
+                                        (alerts_count > 0).then(|| alerts_count.to_string().into()),
+                                        if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
+                                        p,
+                                    ))
+                                    .child(timer_el)
+                                    .child(sync_btn)
+                                    .child(create_split)
+                                    .child(
+                                        icon_pill("isl-account", IconName::Display, None, self.active_popover == Some(IslandPopover::Account), p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
+                                    )
+                                    // Cerrar la app (la ventana ya no lleva la barra de Windows).
+                                    .child(
+                                        icon_pill("isl-close", IconName::Xmark, None, false, p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.quit_app(cx))),
+                                    ),
                                 ),
                         ),
                 )
@@ -5731,5 +5750,67 @@ mod font_tests {
         let (_, anton) = measure("Anton", FontWeight::NORMAL);
         eprintln!("Anton 400 {anton:.2} px");
         assert!(anton > 0.0 && anton < w4, "Anton es más estrecha que Inter: {anton} frente a {w4}");
+    }
+}
+
+#[cfg(test)]
+mod island_click_tests {
+    use super::claim_island_clicks;
+    use gpui::{
+        Context, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, PlatformInput, Render,
+        StatefulInteractiveElement, Styled, TestAppContext, Window, WindowControlArea, div, point, px,
+    };
+
+    /// Una isla mínima como la de verdad: todo dentro de una zona que arrastra la ventana, una pestaña
+    /// del slider (x 0–80) dentro de un grupo que se queda con el clic y el hueco (x 80–160), que no.
+    struct Island {
+        clicks: usize,
+    }
+
+    impl Render for Island {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("island-drag")
+                .size_full()
+                .flex()
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    claim_island_clicks(div().id("island-left")).child(
+                        div()
+                            .id("zone-tab")
+                            .w(px(80.0))
+                            .h(px(36.0))
+                            .on_click(cx.listener(|this, _ev, _w, _cx| this.clicks += 1)),
+                    ),
+                )
+                .child(div().id("island-gap").w(px(80.0)).h(px(36.0)).window_control_area(WindowControlArea::Drag))
+        }
+    }
+
+    fn down(x: f32) -> PlatformInput {
+        PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: point(px(x), px(18.0)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false })
+    }
+
+    fn up(x: f32) -> PlatformInput {
+        PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: point(px(x), px(18.0)), modifiers: Modifiers::default(), click_count: 1 })
+    }
+
+    /// En Windows, un `MouseDown` que nadie detiene dentro de la zona de arrastre se convierte en un
+    /// arrastre de la ventana y el clic se pierde: la pestaña tiene que detenerlo (y recibir su clic),
+    /// y el hueco tiene que dejarlo pasar para que la ventana se siga moviendo.
+    #[gpui::test]
+    fn the_slider_keeps_its_click_and_the_gap_still_drags(cx: &mut TestAppContext) {
+        let (island, cx) = cx.add_window_view(|_, _| Island { clicks: 0 });
+        cx.run_until_parked();
+
+        let on_tab = cx.update(|window, cx| window.dispatch_event(down(40.0), cx));
+        assert!(!on_tab.propagate, "el clic en la pestaña sigue de largo y Windows lo tomaría como arrastre");
+        cx.update(|window, cx| window.dispatch_event(up(40.0), cx));
+        assert_eq!(island.read_with(cx, |i, _| i.clicks), 1, "la pestaña no recibió su clic");
+
+        let on_gap = cx.update(|window, cx| window.dispatch_event(down(120.0), cx));
+        assert!(on_gap.propagate, "el hueco tiene que dejar pasar el clic para mover la ventana");
+        cx.update(|window, cx| window.dispatch_event(up(120.0), cx));
+        assert_eq!(island.read_with(cx, |i, _| i.clicks), 1);
     }
 }
