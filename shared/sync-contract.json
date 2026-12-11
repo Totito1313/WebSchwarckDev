@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "updatedAt": "2026-12-04",
+  "version": "2.1.0",
+  "updatedAt": "2026-12-11",
   "database": "supabase-postgres",
   "localEngine": "sqlite-wal",
   "cursorColumn": "server_updated_at",
@@ -18,6 +18,7 @@
   "tables": {
     "crm": [
       { "name": "crm_settings", "kvCol": "settings", "pk": "text", "mode": "singleton", "rls": "admin_only" },
+      { "name": "crm_spaces", "kvCol": null, "pk": "text", "mode": "lww", "rls": "admin_or_space_member" },
       { "name": "crm_customers", "kvCol": "customers", "pk": "text", "mode": "lww", "rls": "admin_only" },
       { "name": "crm_catalog", "kvCol": "catalog", "pk": "text", "mode": "lww", "rls": "admin_only" },
       { "name": "crm_paytemplates", "kvCol": "paytemplates", "pk": "text", "mode": "lww", "rls": "admin_only" },
@@ -59,6 +60,14 @@
       { "name": "portal_templates", "pk": "uuid", "mode": "lww", "rls": "admin_only" },
       { "name": "portal_content_annotations", "pk": "text", "mode": "lww", "rls": "admin_only" }
     ]
+  },
+  "spaces": {
+    "table": "crm_spaces",
+    "membersTable": "crm_space_members",
+    "rowField": "spaceId",
+    "column": "space_id",
+    "spacedTables": ["crm_projects", "crm_tasks", "crm_time_entries", "crm_docs", "crm_expenses", "crm_leads", "crm_pages", "crm_campaigns", "crm_posts"],
+    "defaults": ["space_gtc", "space_pbr", "space_ffh", "space_tsm", "space_sch"]
   },
   "rpcs": {
     "pull": "crm_sync_pull",
