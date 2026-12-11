@@ -224,7 +224,9 @@ fn file_row(app: &SchwarckApp, it: &FileItem, media: &std::path::Path, now: i64,
     if !when.is_empty() {
         desc.push(when);
     }
-    let (chip, tone) = if it.pending {
+    let (chip, tone) = if it.pending && app.files_flushing {
+        ("Subiendo…", Tone::Accent)
+    } else if it.pending {
         ("Por subir", Tone::Warning)
     } else if here {
         ("En Supabase", Tone::Success)

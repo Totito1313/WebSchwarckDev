@@ -98,7 +98,7 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
                 .on_click(cx.listener(move |this, _ev, w, cx| this.space_open_edit(&i3, w, cx))),
         )
         .child(
-            icon_button(ElementId::Name(format!("sp-arch-{id}").into()), IconName::Archive, BtnVariant::Ghost, BtnSize::Sm, p).tip("Archivar espacio", p)
+            icon_button(ElementId::Name(format!("sp-arch-{id}").into()), IconName::Archive, BtnVariant::Ghost, BtnSize::Sm, p).tip(if archived { "Sacar del archivo" } else { "Archivar espacio" }, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.space_set_archived(&i4, !archived, cx))),
         )
         .child(
@@ -118,6 +118,7 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
         .rounded(px(16.0))
         .when(archived, |d| d.opacity(0.6))
         .when(viewing, |d| d.bg(p.surface_secondary))
+        .when(!viewing, |d| d.hover(move |st| st.bg(p.surface_hover)))
         .child(div().size(px(12.0)).flex_none().rounded_full().bg(rgb(schwarck_core::marketing::hex(spaces::color_hex(&s.color)))))
         .child(
             div()
@@ -128,12 +129,14 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
                 .gap(px(4.0))
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().font_family("monospace").font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(s.key.clone()))
-                        .child(div().text_color(p.fg).truncate().child(s.name.clone()))
-                        .child(div().text_xs().text_color(p.muted).child(detail)),
+                        .child(div().flex_none().font_family("monospace").font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(s.key.clone()))
+                        // Un nombre largo se corta con «…»; la clave y los conteos se quedan enteros.
+                        .child(div().min_w_0().text_color(p.fg).truncate().child(s.name.clone()))
+                        .child(div().flex_none().whitespace_nowrap().text_xs().text_color(p.muted).child(detail)),
                 )
                 .child(tags),
         )

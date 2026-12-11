@@ -145,6 +145,13 @@ Para mirar en Windows:
 - Que Ctrl+/ llegue como «/» con el teclado en español (si no, F1 sirve igual).
 - Que al abrir vuelva a la sección y al tamaño de la última vez, y que maximizada abra maximizada.
 
+Tercer repaso (mismo día):
+- **Tab y Mayús+Tab** pasan de un campo al siguiente en toda la app (antes Tab no hacía nada). Con una ventana encima (formularios, buscador, diálogos) el foco da la vuelta dentro de ella: la ventana va envuelta en `modal_scope`. Dos pruebas lo cubren (`tab_focus_tests`).
+- **Subidas:** el botón de sincronizar de la isla gira también mientras se suben archivos y dice qué hace al pasar el ratón; en Negocio › Archivos lo que está en cola pasa a «Subiendo…».
+- **Espacios:** la fila se ilumina al pasar el ratón, un nombre largo se corta con «…» sin mover los conteos, y el botón de archivar dice «Sacar del archivo» en uno archivado.
+
+Para mirar en Windows: que Tab recorra los campos de un formulario en orden y que el último vuelva al primero; que clicar dentro de un formulario y luego pulsar Esc lo siga cerrando.
+
 ## Archivos y «Por espacio» (11 de diciembre, tarde)
 
 - **Negocio › Archivos** (`archivos_view.rs`, nueva sección entre Biblioteca y Copia): todo lo de `crm_files` (recibos, logos, fotos, PDF de documentos, exportables, imágenes de Páginas y copias), con vistas Todos, Imágenes, PDF, Exportables, Copias y Por subir, búsqueda (Ctrl+F) y filtro por espacio. Cada fila dice de qué ficha sale y si está en este equipo («En Supabase»), solo en el servidor («Solo en Supabase») o en cola («Por subir»). Tocar abre (copia local o enlace firmado); botones «Copiar enlace» (firmado, una hora) y «Mostrar en la carpeta». Arriba, «Subir pendientes».

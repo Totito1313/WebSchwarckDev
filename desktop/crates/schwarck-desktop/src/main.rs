@@ -5937,7 +5937,20 @@ impl Render for SchwarckApp {
             .on_click(cx.listener(|this, _ev, w, cx| {
                 if this.session_email.is_some() { this.trigger_sync(cx); } else { this.open_modal(ModalKind::Login, w, cx); }
             }))
-            .child(if self.syncing {
+            .tip_kbd(
+                if self.session_email.is_none() {
+                    "Iniciar sesión para sincronizar"
+                } else if self.syncing {
+                    "Sincronizando…"
+                } else if self.files_flushing {
+                    "Subiendo archivos…"
+                } else {
+                    "Sincronizar ahora"
+                },
+                "F5",
+                p,
+            )
+            .child(if self.syncing || self.files_flushing {
                 spinner_icon(15.0, p.accent).into_any_element()
             } else {
                 icon(IconName::CloudCheck, 16.0, if self.session_email.is_some() { p.success } else { p.muted }).into_any_element()
