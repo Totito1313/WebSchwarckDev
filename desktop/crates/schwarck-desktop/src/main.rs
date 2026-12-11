@@ -907,6 +907,7 @@ impl SchwarckApp {
             .unwrap_or("month");
         let mk_brand = mk_meta(marketing_view::BRAND_META).unwrap_or_else(|| "all".into());
         let mk = marketing_view::MkUi::new(window, cx, mk_view, mk_brand, mk_period);
+        let portal = portal_view::PortalUi::new(window, cx);
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
@@ -1050,7 +1051,7 @@ impl SchwarckApp {
             page_open: None,
             pages_ui,
             mk,
-            portal: portal_view::PortalUi::default(),
+            portal,
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -2679,11 +2680,8 @@ impl SchwarckApp {
             }
             return;
         }
-        // «Borrar todo»: el portal con lo publicado, lo recibido y sus accesos.
-        if req.table == "__portal__" {
-            if let Some(id) = req.ids.first() {
-                self.portal_delete_now(id, cx);
-            }
+        // Portal de clientes: borrar un portal, quitar a alguien, contraseña nueva o borrar una cuenta.
+        if self.portal_confirmed(req.table, &req.ids, cx) {
             return;
         }
         // «Descartar» el temporizador: lo contado no se guarda.
@@ -5653,6 +5651,9 @@ impl Render for SchwarckApp {
                             "__brand_asset__" | "__brand_svg__" => "Quitar",
                             "__timer__" => "Descartar",
                             "__portal__" => "Borrar todo",
+                            "__portal_leave__" => "Quitar",
+                            "__portal_pass__" => "Crear",
+                            "__portal_user__" => "Borrar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

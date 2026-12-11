@@ -5,7 +5,7 @@
 use crate::db::LocalDb;
 use crate::models::{DashboardSnapshot, now_iso};
 use crate::portal::{
-    self, Ask, Differ, PortalClient, Rating, SyncReport, Week, WorkItem, client_asks, customer_sync, doc_patch, doc_row, friendly, project_row, same_project,
+    self, Ask, Differ, PortalClient, PortalUser, Rating, SyncReport, Week, WorkItem, client_asks, customer_sync, doc_patch, doc_row, friendly, project_row, same_project,
     set_customer_field, stage_posts, str_of, work_rows,
 };
 use crate::sync::{SupabaseClient, rest_in, rest_value};
@@ -273,4 +273,66 @@ pub async fn set_archived(c: &PortalConn, id: &str, archived: bool) -> Result<()
 /// Borra un portal con todo lo suyo (la base borra en cascada).
 pub async fn delete_portal(c: &PortalConn, id: &str) -> Result<()> {
     c.client.rest_delete("portal_clients", &format!("id=eq.{}", rest_value(id))).await.map_err(human)
+}
+
+/* ── Accesos ──────────────────────────────────────────────────────────── */
+
+/// `fn(action, body)`: la función `portal` con la sesión del estudio.
+async fn portal_fn(c: &PortalConn, action: &str, mut body: Value) -> Result<Value> {
+    if !c.admin {
+        return Err(CoreError::Other("Conecta la cuenta del estudio.".into()));
+    }
+    if let Some(o) = body.as_object_mut() {
+        o.insert("action".into(), json!(action));
+    }
+    c.client.function_call("portal", &body).await.map_err(human)
+}
+
+/// `Accesos`: los portales, sus membresías y todas las cuentas.
+pub async fn load_access(c: &PortalConn) -> Result<(Vec<PortalClient>, Vec<Value>, Vec<PortalUser>)> {
+    let (clients, members) = load_portals(c).await?;
+    let users = portal_fn(c, "users", json!({})).await?;
+    let users = users.get("users").and_then(Value::as_array).map(|l| l.iter().map(PortalUser::from_row).collect()).unwrap_or_default();
+    Ok((clients, members, users))
+}
+
+/// «Cuenta del estudio (entra en todo)».
+pub async fn set_studio(c: &PortalConn, user_id: &str, on: bool) -> Result<()> {
+    portal_fn(c, "set_studio", json!({"user_id": user_id, "studio": on})).await.map(|_| ())
+}
+
+/// El rol de una cuenta en un portal.
+pub async fn set_member_role(c: &PortalConn, client_id: &str, user_id: &str, role: &str) -> Result<()> {
+    let q = format!("client_id=eq.{}&user_id=eq.{}", rest_value(client_id), rest_value(user_id));
+    c.client.rest_update("portal_members", &q, &json!({"role": role})).await.map_err(human)
+}
+
+/// «Añadir» una cuenta a un portal con su rol.
+pub async fn add_member(c: &PortalConn, client_id: &str, u: &PortalUser, role: &str) -> Result<()> {
+    let row = json!({"client_id": client_id, "user_id": u.id, "email": u.email, "name": u.name, "role": role});
+    c.client.rest_insert("portal_members", &row, None).await.map(|_| ()).map_err(human)
+}
+
+/// «Quitar de este portal».
+pub async fn remove_member(c: &PortalConn, client_id: &str, user_id: &str) -> Result<()> {
+    let q = format!("client_id=eq.{}&user_id=eq.{}", rest_value(client_id), rest_value(user_id));
+    c.client.rest_delete("portal_members", &q).await.map_err(human)
+}
+
+/// «Nueva contraseña»: la anterior deja de valer; devuelve la nueva para enseñarla una vez.
+pub async fn new_password(c: &PortalConn, user_id: &str) -> Result<String> {
+    let r = portal_fn(c, "password", json!({"user_id": user_id})).await?;
+    Ok(str_of(&r, "password").to_string())
+}
+
+/// «Copiar enlace de acceso»: entra sin contraseña una vez y caduca en una hora.
+pub async fn access_link(c: &PortalConn, email: &str) -> Result<String> {
+    let redirect = format!("{}/cliente-nuevo/", crate::share::SHARE_ORIGIN);
+    let r = portal_fn(c, "link", json!({"email": email, "redirect_to": redirect})).await?;
+    Ok(str_of(&r, "link").to_string())
+}
+
+/// «Borrar cuenta»: pierde el acceso a todos los portales.
+pub async fn delete_user(c: &PortalConn, user_id: &str) -> Result<()> {
+    portal_fn(c, "delete_user", json!({"user_id": user_id})).await.map(|_| ())
 }

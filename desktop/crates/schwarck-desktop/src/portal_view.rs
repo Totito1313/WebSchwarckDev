@@ -10,11 +10,12 @@ use crate::marketing_view::hexc;
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::tasks::WEB_ADMIN;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{AnyElement, AppContext, ClipboardItem, Context, ElementId, Entity, Window, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use schwarck_core::db::LocalDb;
 use schwarck_core::models::{DashboardSnapshot, now_iso, today_iso};
-use schwarck_core::portal::{self as pt, Ask, AskKind, Differ, PortalClient, WorkGroup};
+use schwarck_core::portal::{self as pt, Ask, AskKind, Differ, PortalClient, PortalUser, WorkGroup};
 use schwarck_core::portal_io::{self as pio, Summary};
 use schwarck_ui::*;
 use serde_json::Value;
@@ -35,7 +36,9 @@ pub enum Conn {
     Ready(String),
 }
 
-#[derive(Default)]
+/// Lo que carga Accesos: los portales, sus membresías y todas las cuentas.
+pub type AccessData = (Vec<PortalClient>, Vec<Value>, Vec<PortalUser>);
+
 pub struct PortalUi {
     pub tab: &'static str,
     pub conn: Conn,
@@ -54,9 +57,56 @@ pub struct PortalUi {
     /// «Mandar al portal»: el cliente y lo marcado.
     pub sending: Option<(String, HashSet<String>)>,
     pub send_busy: bool,
-    /// El menú abierto: «open» (las demos) o el id de un portal.
+    /// El menú abierto: «open» (las demos), «filter», «add» o el id de un portal.
     pub menu: Option<String>,
     pub seq: u64,
+    /* Accesos */
+    pub access: Option<AccessData>,
+    pub access_error: String,
+    /// «todos», «estudio», «sin» o el id de un portal.
+    pub access_filter: String,
+    pub search: Entity<InputState>,
+    /// La cuenta abierta (su ficha se despliega bajo su fila).
+    pub open_user: Option<String>,
+    pub add_portal: String,
+    pub add_role: &'static str,
+    /// La contraseña nueva, para enseñarla una sola vez: (correo, contraseña).
+    pub password_shown: Option<(String, String)>,
+    pub access_busy: bool,
+}
+
+impl PortalUi {
+    pub fn new(window: &mut Window, cx: &mut Context<SchwarckApp>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Nombre o correo"));
+        cx.subscribe_in(&search, window, |_this, _st, _ev: &InputEvent, _w, cx| cx.notify()).detach();
+        Self {
+            tab: "resumen",
+            conn: Conn::default(),
+            loading: false,
+            summary: None,
+            asks: None,
+            asks_error: String::new(),
+            skipped: HashSet::new(),
+            sync_status: String::new(),
+            syncing: false,
+            differ: Vec::new(),
+            portals: None,
+            portals_error: String::new(),
+            sending: None,
+            send_busy: false,
+            menu: None,
+            seq: 0,
+            access: None,
+            access_error: String::new(),
+            access_filter: "todos".into(),
+            search,
+            open_user: None,
+            add_portal: String::new(),
+            add_role: "member",
+            password_shown: None,
+            access_busy: false,
+        }
+    }
 }
 
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
@@ -103,6 +153,9 @@ impl SchwarckApp {
         }
         self.portal.menu = None;
         self.portal_refresh(cx);
+        if self.portal.tab == "accesos" {
+            self.portal_load_access(cx);
+        }
     }
 
     /// Vuelve a mirar la cuenta y a traer lo de la pestaña abierta.
@@ -169,6 +222,9 @@ impl SchwarckApp {
         self.portal.menu = None;
         if tab == "clientes" {
             self.portal_load_portals(cx);
+        }
+        if tab == "accesos" {
+            self.portal_load_access(cx);
         }
         cx.notify();
     }
@@ -365,6 +421,188 @@ impl SchwarckApp {
     }
 }
 
+impl SchwarckApp {
+    /* ── Accesos ── */
+
+    pub fn portal_load_access(&mut self, cx: &mut Context<Self>) {
+        self.portal_job(
+            cx,
+            |db, _| block(pio::load_access(&conn_of(&db)?)),
+            |this, r, _| match r {
+                Ok(d) => {
+                    this.portal.access = Some(d);
+                    this.portal.access_error.clear();
+                }
+                Err(e) => this.portal.access_error = e,
+            },
+        );
+    }
+
+    /// Hace un cambio en Accesos, vuelve a cargar y avisa con `msg` si sale bien.
+    fn portal_access_do(&mut self, cx: &mut Context<Self>, work: impl FnOnce(&pio::PortalConn) -> Result<String, String> + Send + 'static) {
+        if self.portal.access_busy {
+            return;
+        }
+        self.portal.access_busy = true;
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                let msg = work(&c)?;
+                Ok((msg, block(pio::load_access(&c))?))
+            },
+            |this, r, cx| {
+                this.portal.access_busy = false;
+                match r {
+                    Ok((msg, d)) => {
+                        this.portal.access = Some(d);
+                        if !msg.is_empty() {
+                            this.push_toast(msg, Tone::Default, cx);
+                        }
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+            },
+        );
+    }
+
+    fn portal_user(&self, id: &str) -> Option<PortalUser> {
+        self.portal.access.as_ref().and_then(|(_, _, u)| u.iter().find(|x| x.id == id)).cloned()
+    }
+
+    pub fn portal_toggle_user(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.portal.open_user.as_deref() == Some(id) {
+            self.portal.open_user = None;
+        } else {
+            self.portal.open_user = Some(id.to_string());
+            // El primer portal libre y «Equipo», como `UserDialog`.
+            self.portal.add_portal = self
+                .portal
+                .access
+                .as_ref()
+                .and_then(|(clients, members, _)| clients.iter().find(|p| !p.archived && !pt::memberships(members, id).iter().any(|m| pt::str_of(m, "client_id") == p.id)))
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+            self.portal.add_role = "member";
+        }
+        self.portal.password_shown = None;
+        self.portal.menu = None;
+        cx.notify();
+    }
+
+    pub fn portal_set_filter(&mut self, f: String, cx: &mut Context<Self>) {
+        self.portal.access_filter = f;
+        self.portal.menu = None;
+        cx.notify();
+    }
+
+    pub fn portal_set_studio(&mut self, user_id: &str, on: bool, cx: &mut Context<Self>) {
+        let id = user_id.to_string();
+        self.portal_access_do(cx, move |c| {
+            block(pio::set_studio(c, &id, on))?;
+            Ok(if on { "Ahora es del estudio" } else { "Ya no es del estudio" }.into())
+        });
+    }
+
+    pub fn portal_set_role(&mut self, client_id: &str, user_id: &str, role: &'static str, cx: &mut Context<Self>) {
+        let name = self.portal.access.as_ref().and_then(|(c, _, _)| c.iter().find(|x| x.id == client_id)).map(|x| x.name.clone()).unwrap_or_default();
+        let (cid, uid) = (client_id.to_string(), user_id.to_string());
+        self.portal_access_do(cx, move |c| {
+            block(pio::set_member_role(c, &cid, &uid, role))?;
+            Ok(format!("Ahora es {} en {name}", pt::role_label(role).to_lowercase()))
+        });
+    }
+
+    pub fn portal_add_member(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let Some(u) = self.portal_user(user_id) else { return };
+        let (cid, role) = (self.portal.add_portal.clone(), self.portal.add_role);
+        if cid.is_empty() {
+            return;
+        }
+        self.portal.menu = None;
+        self.portal_access_do(cx, move |c| {
+            block(pio::add_member(c, &cid, &u, role))?;
+            Ok("Añadido al portal".into())
+        });
+    }
+
+    pub fn portal_ask_leave(&mut self, client_id: &str, user_id: &str, cx: &mut Context<Self>) {
+        let Some(u) = self.portal_user(user_id) else { return };
+        let name = self.portal.access.as_ref().and_then(|(c, _, _)| c.iter().find(|x| x.id == client_id)).map(|x| x.name.clone()).unwrap_or_default();
+        self.portal_confirm("__portal_leave__", vec![client_id.into(), user_id.into()], format!("¿Quitar a {} de {name}?", u.email), String::new(), cx);
+    }
+
+    pub fn portal_ask_password(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let Some(u) = self.portal_user(user_id) else { return };
+        self.portal_confirm("__portal_pass__", vec![user_id.into()], format!("¿Contraseña nueva para {}?", u.email), "La anterior deja de valer.".into(), cx);
+    }
+
+    pub fn portal_ask_delete_user(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let Some(u) = self.portal_user(user_id) else { return };
+        self.portal_confirm(
+            "__portal_user__",
+            vec![user_id.into()],
+            format!("¿Borrar la cuenta de {}?", u.email),
+            "Pierde el acceso a todos los portales. No se puede deshacer.".into(),
+            cx,
+        );
+    }
+
+    fn portal_confirm(&mut self, table: &'static str, ids: Vec<String>, heading: String, message: String, cx: &mut Context<Self>) {
+        self.alert_seq += 1;
+        self.confirm_delete = Some(ConfirmDelete { table, ids, heading, message, close_editor: false });
+        cx.notify();
+    }
+
+    /// Lo que confirman los avisos de Accesos (`confirm_delete_now`). Devuelve si era suyo.
+    pub fn portal_confirmed(&mut self, table: &str, ids: &[String], cx: &mut Context<Self>) -> bool {
+        match (table, ids) {
+            ("__portal__", [id, ..]) => self.portal_delete_now(id, cx),
+            ("__portal_leave__", [cid, uid, ..]) => {
+                let (cid, uid) = (cid.clone(), uid.clone());
+                self.portal_access_do(cx, move |c| block(pio::remove_member(c, &cid, &uid)).map(|_| String::new()));
+            }
+            ("__portal_pass__", [uid, ..]) => {
+                let Some(u) = self.portal_user(uid) else { return true };
+                let uid = uid.clone();
+                self.portal_job(
+                    cx,
+                    move |db, _| block(pio::new_password(&conn_of(&db)?, &uid)),
+                    move |this, r, cx| match r {
+                        Ok(pass) => this.portal.password_shown = Some((u.email.clone(), pass)),
+                        Err(e) => this.push_toast(e, Tone::Danger, cx),
+                    },
+                );
+            }
+            ("__portal_user__", [uid, ..]) => {
+                let uid = uid.clone();
+                self.portal.open_user = None;
+                self.portal_access_do(cx, move |c| block(pio::delete_user(c, &uid)).map(|_| "Cuenta borrada".into()));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// «Copiar enlace de acceso»: entra sin contraseña una vez y caduca en una hora.
+    pub fn portal_copy_link(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let Some(u) = self.portal_user(user_id) else { return };
+        self.portal_job(
+            cx,
+            move |db, _| block(pio::access_link(&conn_of(&db)?, &u.email)),
+            |this, r, cx| match r {
+                Ok(link) if !link.is_empty() => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    this.push_toast("Enlace copiado: entra sin contraseña una vez y caduca en una hora", Tone::Success, cx);
+                }
+                Ok(_) => this.push_toast("No llegó el enlace", Tone::Danger, cx),
+                Err(e) => this.push_toast(e, Tone::Danger, cx),
+            },
+        );
+    }
+}
+
 /* ── Pantalla ──────────────────────────────────────────────────────────── */
 
 pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -427,7 +665,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 .child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(p.muted).child(soft_chip("Conectado", Tone::Success, p)).child(email.clone()));
             let view = match ui.tab {
                 "clientes" => portales(app, p, cx),
-                "accesos" => on_the_web("Accesos y permisos", "Quién entra en cada portal, sus invitaciones y lo que puede hacer cada persona.", "#/portal/accesos", p, cx),
+                "accesos" => accesos(app, email, p, cx),
                 "identidad" => on_the_web("Identidad", "Los colores, la tipografía, las esquinas, la portada y el nombre de la app de cada cliente.", "#/portal/identidad", p, cx),
                 _ => resumen(app, p, cx),
             };
@@ -965,4 +1203,342 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         grid = grid.child(div().w(px(w.max(260.0))).child(card));
     }
     div().flex().flex_col().gap(px(16.0)).child(top).child(grid).into_any_element()
+}
+
+/* ── Accesos ───────────────────────────────────────────────────────────── */
+
+fn role_tone(k: &str) -> Tone {
+    match k {
+        "owner" => Tone::Success,
+        "member" => Tone::Accent,
+        _ => Tone::Default,
+    }
+}
+
+/// `Accesos`: todas las cuentas, su rol, a qué portales entran y sus excepciones.
+fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let ui = &app.portal;
+    if !ui.access_error.is_empty() && ui.access.is_none() {
+        return div().text_sm().text_color(p.danger).child(ui.access_error.clone()).into_any_element();
+    }
+    let Some((clients, members, users)) = &ui.access else {
+        return skeleton_box("pt-sk-acc", 1100.0, 256.0, 24.0, p).into_any_element();
+    };
+    let now = now_ms();
+
+    // Arriba: «Nueva cuenta», el filtro y la búsqueda.
+    let filter_label = pt::ACCESS_FILTERS
+        .iter()
+        .find(|(k, _)| *k == ui.access_filter)
+        .map(|(_, l)| l.to_string())
+        .or_else(|| clients.iter().find(|c| c.id == ui.access_filter).map(|c| c.name.clone()))
+        .unwrap_or_else(|| "Todas las cuentas".into());
+    let mut filter_cell = div().relative().child(
+        hero_button_md("pt-acc-filter", Some(IconName::ChevronDown), filter_label, BtnVariant::Secondary, p)
+            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("filter".into(), cx))),
+    );
+    if ui.menu.as_deref() == Some("filter") {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let opts: Vec<(String, String)> =
+            pt::ACCESS_FILTERS.iter().map(|(k, l)| (k.to_string(), l.to_string())).chain(clients.iter().map(|c| (c.id.clone(), c.name.clone()))).collect();
+        for (i, (k, l)) in opts.into_iter().enumerate() {
+            let sel = k == ui.access_filter;
+            rows.push(
+                menu_row(format!("pt-f-{i}"), sel.then_some(IconName::Check), &l, None, false, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_set_filter(k.clone(), cx)))
+                    .into_any_element(),
+            );
+        }
+        filter_cell = filter_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(240.0, rows, p))));
+    }
+    let q = ui.search.read(cx).value().trim().to_string();
+    let focused = app.focused_input == Some(ui.search.entity_id());
+    let input = Input::new(&ui.search).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
+    let clear = (!q.is_empty()).then(|| {
+        search_clear_button("pt-q-clr", p)
+            .on_click(cx.listener(|this, _ev, w, cx| {
+                this.portal.search.update(cx, |s, cx| s.set_value("", w, cx));
+                cx.notify();
+            }))
+            .into_any_element()
+    });
+    let top = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            hero_button_md("pt-acc-new", Some(IconName::Plus), "Nueva cuenta", BtnVariant::Primary, p)
+                .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&format!("{WEB_ADMIN}#/portal/accesos")))),
+        )
+        .child(div().flex_1())
+        .child(filter_cell)
+        .child(div().w(px(256.0)).child(hero_search_field(input, clear, focused, p)));
+
+    // La lista.
+    let shown = pt::access_shown(users, members, &ui.access_filter, &q);
+    let hover = p.surface_secondary;
+    let mut list = surface_card(p).p(px(8.0)).flex().flex_col();
+    if shown.is_empty() {
+        list = list.child(div().p(px(24.0)).text_center().text_sm().text_color(p.muted).child("Nadie coincide."));
+    }
+    for u in shown {
+        let mine = pt::memberships(members, &u.id);
+        let mut chips = div().flex().flex_wrap().gap(px(4.0));
+        if u.studio {
+            chips = chips.child(soft_chip("Estudio · todo", Tone::Accent, p));
+        }
+        for m in &mine {
+            if let Some(c) = clients.iter().find(|x| x.id == pt::str_of(m, "client_id")) {
+                let extra = if pt::member_exceptions(m) > 0 { " · con excepciones" } else { "" };
+                chips = chips.child(soft_chip(format!("{} · {}{extra}", c.name, pt::role_label(pt::str_of(m, "role"))), Tone::Default, p));
+            }
+        }
+        if !u.studio && mine.is_empty() {
+            chips = chips.child(soft_chip("Sin portal", Tone::Default, p));
+        }
+        let id = u.id.clone();
+        let open = ui.open_user.as_deref() == Some(u.id.as_str());
+        list = list.child(
+            div()
+                .id(ElementId::Name(format!("pt-u-{}", u.id).into()))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .rounded(px(16.0))
+                .px(px(12.0))
+                .py(px(10.0))
+                .cursor_pointer()
+                .when(open, |d| d.bg(hover))
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_toggle_user(&id, cx)))
+                .child(avatar_group(&[u.label()], 1, p))
+                .child(
+                    div()
+                        .flex()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex_col()
+                        .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(u.label().to_string()))
+                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", u.email, u.seen_text(now)))),
+                )
+                .child(chips),
+        );
+        if open {
+            list = list.child(user_card(app, u, me, clients, members, p, cx));
+        }
+    }
+
+    // Los roles.
+    let mut roles = div()
+        .rounded(px(24.0))
+        .bg(p.surface_secondary)
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .text_sm()
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Roles"))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(soft_chip("Estudio", Tone::Accent, p))
+                .child(div().text_color(p.muted).child("Tu equipo: entra en todos los portales y lo puede todo, también aquí.")),
+        );
+    for (k, label, sub) in pt::ROLES {
+        roles = roles.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(soft_chip(label, role_tone(k), p)).child(div().text_color(p.muted).child(sub)));
+    }
+    div().flex().flex_col().gap(px(16.0)).child(top).child(list).child(roles).into_any_element()
+}
+
+/// La ficha de una cuenta (`UserDialog`), desplegada bajo su fila.
+#[allow(clippy::too_many_arguments)]
+fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClient], members: &[Value], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let ui = &app.portal;
+    let now = now_ms();
+    let is_me = u.email.eq_ignore_ascii_case(me);
+    let mine = pt::memberships(members, &u.id);
+    let free: Vec<&PortalClient> = clients.iter().filter(|c| !c.archived && !mine.iter().any(|m| pt::str_of(m, "client_id") == c.id)).collect();
+    let mut info = format!("{} · creada {} · {}", u.email, pt::ago(&u.created_at, now), u.seen_text(now));
+    if is_me {
+        info.push_str(" · eres tú");
+    }
+    let uid = u.id.clone();
+    let studio_on = u.studio;
+    let studio = switch_field(
+        ElementId::Name(format!("pt-st-{}", u.id).into()),
+        "Cuenta del estudio (entra en todo)",
+        is_me.then(|| "No puedes quitarte a ti mismo el acceso del estudio.".into()),
+        studio_on,
+        SwitchSize::Md,
+        SwitchIcons::default(),
+        0,
+        p,
+    )
+    .when(!is_me, |d| d.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_set_studio(&uid, !studio_on, cx))));
+
+    let mut portals = div().flex().flex_col().gap(px(8.0)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Portales"));
+    if mine.is_empty() {
+        portals = portals.child(div().text_sm().text_color(p.muted).child(if u.studio {
+            "Como es del estudio, entra en todos los portales."
+        } else {
+            "Todavía no entra en ningún portal."
+        }));
+    }
+    for m in &mine {
+        let Some(c) = clients.iter().find(|x| x.id == pt::str_of(m, "client_id")) else { continue };
+        let own = pt::member_exceptions(m);
+        let role = pt::str_of(m, "role");
+        let accent = if c.accent.is_empty() { p.accent } else { hexc(&c.accent) };
+        let seg: Vec<AnyElement> = pt::ROLES
+            .iter()
+            .map(|&(k, l, _)| {
+                let (cid, uid) = (c.id.clone(), u.id.clone());
+                toggle_group_item(ElementId::Name(format!("pt-r-{}-{}-{k}", c.id, u.id).into()), None, Some(l.into()), k == role, p)
+                    .when(k != role, |d| d.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_set_role(&cid, &uid, k, cx))))
+                    .into_any_element()
+            })
+            .collect();
+        let (cid, uid) = (c.id.clone(), u.id.clone());
+        portals = portals.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .rounded(px(12.0))
+                .bg(p.surface)
+                .p(px(8.0))
+                .child(
+                    div()
+                        .size(px(32.0))
+                        .flex_none()
+                        .rounded(px(10.0))
+                        .bg(accent)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(gpui::white())
+                        .child(pt::initials(&c.name)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex_col()
+                        .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(c.name.clone()))
+                        .child(div().text_xs().text_color(p.muted).child(if own > 0 {
+                            pt::plural(own, "excepción", "excepciones")
+                        } else {
+                            "Como su rol y su portal".into()
+                        })),
+                )
+                .child(toggle_button_group(seg, p))
+                .child(
+                    hero_button_icon(ElementId::Name(format!("pt-leave-{}-{}", c.id, u.id).into()), IconName::TrashBin, "Quitar de este portal", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_leave(&cid, &uid, cx))),
+                ),
+        );
+    }
+    if !free.is_empty() {
+        let pick_name = free.iter().find(|c| c.id == ui.add_portal).map(|c| c.name.clone()).unwrap_or_else(|| "Elige un portal".into());
+        let mut pick = div().relative().flex_1().min_w(px(160.0)).child(
+            hero_button_md("pt-add-pick", Some(IconName::ChevronDown), pick_name, BtnVariant::Secondary, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("add".into(), cx))),
+        );
+        if ui.menu.as_deref() == Some("add") {
+            let rows: Vec<AnyElement> = free
+                .iter()
+                .map(|c| {
+                    let id = c.id.clone();
+                    menu_row(format!("pt-add-{}", c.id), (c.id == ui.add_portal).then_some(IconName::Check), &c.name, None, false, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.portal.add_portal = id.clone();
+                            this.portal.menu = None;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(240.0, rows, p))));
+        }
+        let seg: Vec<AnyElement> = pt::ROLES
+            .iter()
+            .map(|&(k, l, _)| {
+                toggle_group_item(ElementId::Name(format!("pt-add-r-{k}").into()), None, Some(l.into()), k == ui.add_role, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.portal.add_role = k;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let uid = u.id.clone();
+        let can_add = !ui.add_portal.is_empty() && !ui.access_busy;
+        portals = portals.child(
+            div().flex().flex_wrap().items_center().gap(px(8.0)).pt(px(4.0)).child(pick).child(toggle_button_group(seg, p)).child(
+                hero_button("pt-add-go", "Añadir", BtnVariant::Primary, p)
+                    .when(can_add, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_add_member(&uid, cx))))
+                    .when(!can_add, |b| b.opacity(0.5)),
+            ),
+        );
+    }
+
+    let (u1, u2, u3) = (u.id.clone(), u.id.clone(), u.id.clone());
+    let mut actions = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(
+            hero_button_md("pt-u-pass", Some(IconName::Lock), "Nueva contraseña", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_password(&u1, cx))),
+        )
+        .child(
+            hero_button_md("pt-u-link", Some(IconName::Link), "Copiar enlace de acceso", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy_link(&u2, cx))),
+        )
+        .child(div().flex_1());
+    if !is_me {
+        actions = actions.child(
+            hero_button_md("pt-u-del", Some(IconName::TrashBin), "Borrar cuenta", BtnVariant::DangerSoft, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_delete_user(&u3, cx))),
+        );
+    }
+
+    let mut card = div()
+        .mx(px(8.0))
+        .mb(px(8.0))
+        .rounded(px(20.0))
+        .bg(p.surface_secondary)
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(div().text_sm().text_color(p.muted).child(info))
+        .child(studio)
+        .child(portals);
+    if let Some((email, pass)) = ui.password_shown.as_ref().filter(|(e, _)| e.eq_ignore_ascii_case(&u.email)) {
+        let text = format!("Correo: {email}\nContraseña: {pass}");
+        let copy = hero_button("pt-pass-copy", "Copiar", BtnVariant::Secondary, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                this.push_toast("Copiado", Tone::Success, cx);
+            }))
+            .into_any_element();
+        card = card.child(hero_alert(
+            Tone::Warning,
+            format!("Contraseña nueva: {pass}"),
+            Some("Guárdala o mándasela ahora: no se vuelve a mostrar.".into()),
+            Some(copy),
+            p,
+        ));
+    }
+    card.child(actions).into_any_element()
 }

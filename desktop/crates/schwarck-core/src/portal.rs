@@ -861,6 +861,95 @@ pub fn people_in(members: &[Value], client_id: &str) -> usize {
     members.iter().filter(|m| str_of(m, "client_id") == client_id).map(|m| str_of(m, "user_id")).collect::<HashSet<_>>().len()
 }
 
+/* ── Accesos ──────────────────────────────────────────────────────────── */
+
+/// Una cuenta de la función `portal` (`fn('users')`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PortalUser {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+    pub studio: bool,
+    pub created_at: String,
+    pub last_sign_in_at: String,
+}
+
+impl PortalUser {
+    pub fn from_row(v: &Value) -> Self {
+        Self {
+            id: str_of(v, "id").into(),
+            email: str_of(v, "email").into(),
+            name: str_of(v, "name").into(),
+            studio: v.get("studio").and_then(Value::as_bool).unwrap_or(false),
+            created_at: str_of(v, "created_at").into(),
+            last_sign_in_at: str_of(v, "last_sign_in_at").into(),
+        }
+    }
+
+    /// El nombre, o el correo si no tiene.
+    pub fn label(&self) -> &str {
+        if self.name.trim().is_empty() { &self.email } else { &self.name }
+    }
+
+    /// `u.email · entró hace 3 h` / `aún no ha entrado`.
+    pub fn seen_text(&self, now_ms: i64) -> String {
+        if self.last_sign_in_at.is_empty() { "aún no ha entrado".into() } else { format!("entró {}", ago(&self.last_sign_in_at, now_ms)) }
+    }
+}
+
+/// Las opciones fijas del filtro de Accesos (además de un portal por id).
+pub const ACCESS_FILTERS: [(&str, &str); 3] = [("todos", "Todas las cuentas"), ("estudio", "Solo el estudio"), ("sin", "Sin portal")];
+
+/// Las membresías de una cuenta.
+pub fn memberships<'a>(members: &'a [Value], user_id: &str) -> Vec<&'a Value> {
+    members.iter().filter(|m| str_of(m, "user_id") == user_id).collect()
+}
+
+/// Cuántas excepciones propias tiene una membresía (sus permisos y sus secciones ocultas de antes).
+pub fn member_exceptions(m: &Value) -> usize {
+    let mut keys: HashSet<String> = m.get("perms").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    if let Some(hidden) = m.get("hidden").and_then(Value::as_array) {
+        for h in hidden.iter().filter_map(Value::as_str) {
+            if let Some((_, k)) = SECTION_PERM.iter().find(|(s, _)| *s == h) {
+                keys.insert((*k).to_string());
+            }
+        }
+    }
+    keys.len()
+}
+
+/// Lo que se ve en Accesos: el filtro, la búsqueda y primero el estudio, luego por nombre.
+pub fn access_shown<'a>(users: &'a [PortalUser], members: &[Value], filter: &str, q: &str) -> Vec<&'a PortalUser> {
+    let text = q.trim().to_lowercase();
+    let mut out: Vec<&PortalUser> = users
+        .iter()
+        .filter(|u| {
+            let mine = memberships(members, &u.id);
+            match filter {
+                "todos" | "" => {}
+                "estudio" => {
+                    if !u.studio {
+                        return false;
+                    }
+                }
+                "sin" => {
+                    if u.studio || !mine.is_empty() {
+                        return false;
+                    }
+                }
+                id => {
+                    if !mine.iter().any(|m| str_of(m, "client_id") == id) {
+                        return false;
+                    }
+                }
+            }
+            text.is_empty() || format!("{} {}", u.name, u.email).to_lowercase().contains(&text)
+        })
+        .collect();
+    out.sort_by(|a, b| b.studio.cmp(&a.studio).then_with(|| a.label().to_lowercase().cmp(&b.label().to_lowercase())));
+    out
+}
+
 /// Lo que dice «Al día con los portales» al terminar (`Sync`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SyncReport {
@@ -1134,5 +1223,27 @@ mod tests {
         assert_eq!(SyncReport::default().text(), "Todo estaba al día.");
         let r = SyncReport { projects: 2, milestones: 1, docs: 1, to_portal: 1, ..Default::default() };
         assert_eq!(r.text(), "Hecho: 2 proyectos al día · 1 hito nuevo · 1 documento al día · datos a 1 portal.");
+    }
+
+    #[test]
+    fn accesos_filtra_busca_y_ordena() {
+        let users: Vec<PortalUser> = [
+            json!({"id": "u1", "email": "zoe@cliente.com", "name": "Zoe"}),
+            json!({"id": "u2", "email": "alan@estudio.com", "name": "Alan", "studio": true}),
+            json!({"id": "u3", "email": "ana@otra.com", "name": ""}),
+        ]
+        .iter()
+        .map(PortalUser::from_row)
+        .collect();
+        let members = vec![json!({"user_id": "u1", "client_id": "c1", "role": "owner", "perms": {"approve": false}, "hidden": ["chat"]})];
+        let ids = |f: &str, q: &str| access_shown(&users, &members, f, q).iter().map(|u| u.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids("todos", ""), ["u2", "u3", "u1"]);
+        assert_eq!(ids("estudio", ""), ["u2"]);
+        assert_eq!(ids("sin", ""), ["u3"]);
+        assert_eq!(ids("c1", ""), ["u1"]);
+        assert_eq!(ids("todos", "OTRA"), ["u3"]);
+        assert_eq!(users[2].label(), "ana@otra.com");
+        assert_eq!(users[2].seen_text(0), "aún no ha entrado");
+        assert!(member_exceptions(&members[0]) >= 1);
     }
 }
