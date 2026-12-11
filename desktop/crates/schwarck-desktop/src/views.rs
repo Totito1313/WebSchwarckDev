@@ -1476,11 +1476,17 @@ fn render_home_widget_slot(
 
         /* ── 5. Mis tareas (microasignaciones, Play timer, ComboBox → ActionBar) ── */
         "tasks" => {
+            // `MisTareas` de `widgets.jsx`: sin subtareas, abiertas, en curso o que vencen en 7 días.
+            let soon = schwarck_core::models::add_days_iso(&today, 7);
             let mut open: Vec<_> = app
                 .snapshot
                 .tasks
                 .iter()
-                .filter(|t| t.status != "done")
+                .filter(|t| {
+                    t.parent_id.is_empty()
+                        && t.status != "done"
+                        && (t.status == "doing" || (!t.due_date.is_empty() && t.due_date.as_str() <= soon.as_str()))
+                })
                 .collect();
             open.sort_by(|a, b| {
                 let da = if a.due_date.is_empty() { "9999" } else { a.due_date.as_str() };
@@ -1654,7 +1660,7 @@ fn render_home_widget_slot(
                                     .flex()
                                     .flex_col()
                                     .gap(px(2.0))
-                                    .children(filtered_tasks.into_iter().take(6).map(|t| {
+                                    .children(filtered_tasks.into_iter().take(7).map(|t| {
                                         let tid_chk = t.id.clone();
                                         let tid_done = t.id.clone();
                                         let tid_play = t.id.clone();
@@ -2012,8 +2018,8 @@ fn render_home_widget_slot(
                 .snapshot
                 .tasks
                 .iter()
-                .filter(|t| t.status != "done")
-                .take(2)
+                .filter(|t| t.status == "doing" && t.parent_id.is_empty())
+                .take(3)
                 .collect();
             let picker_open = app.timer_picker_open;
 
@@ -3793,70 +3799,78 @@ fn render_home_widget_slot(
 
         /* ── 12. Próximos días (paridad 1:1 con `widgets.jsx:520-556` + navegación exacta) ── */
         "upcoming" => {
+            // `Proximo` de `widgets.jsx`: facturas con saldo que vencen, tareas abiertas, seguimientos
+            // de oportunidades abiertas y publicaciones sin publicar de los próximos 14 días.
             #[derive(Clone)]
             enum UpTarget {
                 Doc(String),
+                Task(String),
                 Lead(String),
-                Sec(Section),
+                Post(String),
             }
-            let today_d = Local::now().date_naive();
-            let end_iso = (today_d + ChronoDuration::days(14)).format("%Y-%m-%d").to_string();
+            let end_iso = schwarck_core::models::add_days_iso(&today, 14);
             let in_14 = |d: &str| !d.is_empty() && d >= today.as_str() && d <= end_iso.as_str();
+            let customers = &app.snapshot.customers;
 
-            let mut by_day: BTreeMap<String, Vec<(IconName, Tone, String, UpTarget)>> = BTreeMap::new();
-            for d in &open_invoices {
+            let mut items: Vec<(String, IconName, Tone, String, UpTarget)> = Vec::new();
+            for d in app.snapshot.docs.iter().filter(|d| d.doc_type == "invoice") {
                 if let Some(ref due) = d.due_date
                     && in_14(due)
+                    && d.totals().due > 0.004
                 {
-                    let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Cliente");
-                    by_day.entry(due.clone()).or_default().push((
+                    items.push((
+                        due.clone(),
                         IconName::CircleDollar,
                         Tone::Warning,
-                        format!("Vence {} de {cust}", if d.number.is_empty() { "factura" } else { &d.number }),
+                        format!("Vence {} de {}", d.number, d.customer_name(customers)),
                         UpTarget::Doc(d.id.clone()),
                     ));
                 }
             }
             for t in &app.snapshot.tasks {
                 if t.status != "done" && in_14(&t.due_date) {
-                    by_day.entry(t.due_date.clone()).or_default().push((
-                        IconName::ListCheck,
-                        Tone::Accent,
-                        t.title.clone(),
-                        UpTarget::Sec(Section::Tareas),
-                    ));
+                    let title = if t.title.trim().is_empty() { "Tarea sin título".to_string() } else { t.title.clone() };
+                    items.push((t.due_date.clone(), IconName::ListCheck, Tone::Accent, title, UpTarget::Task(t.id.clone())));
                 }
             }
             for l in &app.snapshot.leads {
-                if l.stage != "won"
-                    && l.stage != "lost"
+                if schwarck_core::models::is_open_stage(&l.stage)
                     && let Some(ref na) = l.next_at
                     && in_14(na)
                 {
-                    by_day.entry(na.clone()).or_default().push((
+                    items.push((
+                        na.clone(),
                         IconName::Funnel,
                         Tone::Success,
-                        format!("Seguimiento: {}", l.name),
+                        format!("Seguimiento: {}", l.display_name()),
                         UpTarget::Lead(l.id.clone()),
                     ));
                 }
             }
-            let total_events: usize = by_day.values().map(|v| v.len()).sum();
+            for po in &app.snapshot.posts {
+                if in_14(&po.date) && po.status != "published" {
+                    let title = if po.title.is_empty() { "Publicación".to_string() } else { po.title.clone() };
+                    items.push((po.date.clone(), IconName::Megaphone, Tone::Purple, title, UpTarget::Post(po.id.clone())));
+                }
+            }
+            // `sort((a, b) => a.date.localeCompare(b.date))` es estable: dentro del día queda el orden de arriba.
+            items.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut days: Vec<String> = Vec::new();
+            for it in &items {
+                if days.last() != Some(&it.0) && !days.contains(&it.0) {
+                    days.push(it.0.clone());
+                }
+            }
+            days.truncate(6);
 
-            let act = widget_header_with_ctx(
-                "upcoming",
-                editing,
-                Some(soft_chip(format!("14 días · {total_events}"), Tone::Default, p).into_any_element()),
-                p,
-                cx,
-            );
+            let act = widget_header_with_ctx("upcoming", editing, None, p, cx);
 
             widget_pro(
                 "Próximos días",
                 None,
                 act,
                 false,
-                if by_day.is_empty() {
+                if items.is_empty() {
                     empty_state(
                         IconName::Calendar,
                         "Dos semanas tranquilas",
@@ -3866,66 +3880,46 @@ fn render_home_widget_slot(
                     )
                     .into_any_element()
                 } else {
+                    // `<ol className="flex flex-col gap-3">` con la columna del día `w-16 text-xs font-medium text-muted`.
                     div()
                         .w_full()
-                        .h_full()
                         .flex()
                         .flex_col()
-                        .justify_between()
-                        .gap(px(10.0))
-                        .child(div().flex().flex_col().gap(px(10.0)).children(by_day.into_iter().take(6).enumerate().map(|(di, (day, items))| {
-                            let is_today = day == today;
+                        .gap(px(12.0))
+                        .children(days.into_iter().enumerate().map(|(di, day)| {
                             let lbl = short_day_es(&day, &today);
-                            let is_tomorrow = lbl == "Mañana";
-                            let day_tone = if is_today {
-                                Tone::Accent
-                            } else if is_tomorrow {
-                                Tone::Warning
-                            } else {
-                                Tone::Default
-                            };
+                            let day_items: Vec<_> = items.iter().filter(|i| i.0 == day).cloned().collect();
                             div()
                                 .flex()
-                                .items_stretch()
-                                .gap(px(10.0))
-                                .child(
-                                    div()
-                                        .w(px(68.0))
-                                        .flex_none()
-                                        .pt(px(2.0))
-                                        .flex()
-                                        .items_start()
-                                        .child(soft_chip(lbl, day_tone, p)),
-                                )
-                                .child(div().w(px(2.0)).my(px(2.0)).rounded_full().bg(if is_today { p.accent } else { p.separator }))
-                                .child(
-                                    div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(3.0)).children(items.into_iter().enumerate().map(|(ii, (ico, tone, txt, target))| {
+                                .gap(px(12.0))
+                                .child(div().w(px(64.0)).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(lbl))
+                                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).children(day_items.into_iter().enumerate().map(
+                                    |(ii, (_, ico, tone, txt, target))| {
                                         div()
                                             .id(ElementId::Name(format!("hu-{di}-{ii}").into()))
-                                            .px(px(8.0))
-                                            .py(px(5.0))
-                                            .rounded(px(10.0))
                                             .cursor_pointer()
-                                            .hover(move |s| s.bg(p.surface_secondary))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .text_sm()
+                                            .text_color(p.fg)
+                                            .hover(|s| s.underline())
                                             .on_click(cx.listener(move |this, _ev, window, cx| {
                                                 if this.home_editing {
                                                     return;
                                                 }
                                                 match &target {
                                                     UpTarget::Doc(id) => this.open_doc(id, cx),
-                                                    UpTarget::Lead(id) => this.open_lead(&id, window, cx),
-                                                    UpTarget::Sec(sec) => this.go_section(*sec, cx),
+                                                    UpTarget::Task(id) => this.open_task_page(id, cx),
+                                                    UpTarget::Lead(id) => this.open_lead(id, window, cx),
+                                                    UpTarget::Post(id) => this.mk_open_post(id, cx),
                                                 }
                                             }))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.0))
                                             .child(icon(ico, 14.0, p.tone_fg(tone)))
-                                            .child(div().flex_1().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(txt))
-                                            .child(icon(IconName::ChevronRight, 11.0, p.muted))
-                                    })),
-                                )
-                        })))
+                                            .child(div().flex_1().min_w(px(0.0)).truncate().child(txt))
+                                    },
+                                )))
+                        }))
                         .into_any_element()
                 },
                 p,
@@ -3975,9 +3969,9 @@ fn render_home_widget_slot(
                 } else {
                     div().w_full().h_full().flex().flex_col().justify_between().gap(px(8.0)).child(
                         div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(6).map(|d| {
-                            let (tot, _, _) = doc_total_num(d);
+                            let tot = d.totals().total;
                             let did = d.id.clone();
-                            let cust = app.snapshot.customers.iter().find(|c| c.id == d.customer_id).map(|c| c.name.as_str()).unwrap_or("Sin cliente");
+                            let cust = d.customer_name(&app.snapshot.customers);
                             let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
                             div()
                                 .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
@@ -4001,8 +3995,8 @@ fn render_home_widget_slot(
                                         .min_w(px(0.0))
                                         .flex()
                                         .flex_col()
-                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
-                                        .child(div().text_xs().text_color(p.muted).child(format!("{num} · {}", d.issue_date))),
+                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust))
+                                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{num} · {}", schwarck_core::models::short_date_es(&d.issue_date)))),
                                 )
                                 .child(
                                     div()
@@ -4010,7 +4004,7 @@ fn render_home_widget_slot(
                                         .flex_col()
                                         .items_end()
                                         .gap(px(3.0))
-                                        .child(div().text_sm().text_color(p.fg).child(format!("${tot:.2}")))
+                                        .child(div().text_sm().text_color(p.fg).child(schwarck_core::models::money(tot, &d.currency)))
                                         .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p)),
                                 )
                         })),
