@@ -6,6 +6,7 @@
 //! - `Checkbox`: caja `16×16` `rounded-md` con estados marcado, indeterminado, inválido y desactivado.
 //! - `RadioItem`, `Slider`, `NumberStepper`, `Tag` y `ColorSwatch`.
 
+use crate::feedback::{Pressable, ripple_color, ripple_on};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_switch_thumb;
 use crate::tokens::{Palette, Tone};
@@ -460,6 +461,7 @@ pub fn stepper_btn(id: impl Into<ElementId>, ico: IconName, p: Palette) -> State
         .justify_center()
         .hover(move |s| s.bg(p.surface_hover))
         .child(icon(ico, 13.0, p.fg))
+        .ripple(ripple_color(p), f32::MAX)
 }
 
 /// `Tag` HeroUI v3 (seleccionable o removible con `Xmark`).
@@ -496,7 +498,7 @@ pub fn hero_tag(
     if removable {
         el = el.child(icon(IconName::Xmark, 11.0, if selected { fg } else { p.muted }));
     }
-    el
+    el.ripple(if selected { ripple_on(p.accent_fg) } else { ripple_color(p) }, f32::MAX)
 }
 
 /// `ColorSwatch` HeroUI v3 con indicador `Check` cuando está seleccionado.

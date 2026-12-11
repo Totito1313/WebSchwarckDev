@@ -1,0 +1,511 @@
+//! Respuesta visual compartida de la interfaz:
+//!
+//! - [`ripple`] / [`Pressable`]: onda que nace donde se pulsa (Material/HeroUI `ripple`) y se
+//!   desvanece. Se añade como último hijo de cualquier `Stateful<Div>` clicable; no ocupa sitio,
+//!   no tapa el ratón ni el cursor, y respeta el radio del botón.
+//! - [`scroll_shadow`]: `ScrollShadow` de HeroUI. Envuelve un contenedor con scroll y pinta un
+//!   degradado del color de fondo en el borde por donde queda contenido oculto. Su intensidad
+//!   crece con lo que se ha desplazado, así que no aparece si no hay nada debajo.
+//! - [`keep_in_window`]: mueve un popover/menú lo justo para que no se corte en el borde de la
+//!   ventana (como `shouldFlip` + `containerPadding` de React Aria), sin cambiar su maqueta.
+//!
+//! Los tres son elementos GPUI propios: no cambian la maqueta de lo que envuelven (usan el mismo
+//! `LayoutId`) y todo lo extra se pinta en `paint`.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Bounds, Corners, Div, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
+    Style, Styled, Window, fill, linear_color_stop, linear_gradient, point, px, size,
+};
+
+use crate::motion::ease_out_fluid;
+use crate::tokens::Palette;
+
+/* ── Ripple ───────────────────────────────────────────────────────────────── */
+
+/// Duración total de la onda (expansión + desvanecido).
+const RIPPLE_MS: u64 = 560;
+
+#[derive(Default)]
+struct RippleInner {
+    /// Momento y punto (relativo al botón) de la última pulsación.
+    press: Option<(Instant, Point<Pixels>)>,
+}
+
+#[derive(Clone, Default)]
+struct RippleState(Rc<RefCell<RippleInner>>);
+
+/// Capa de onda. Va como hijo (posición absoluta, `inset-0`) del elemento pulsable.
+pub struct Ripple {
+    color: Hsla,
+    radius: f32,
+}
+
+/// Onda de pulsación con `color` (ya con su opacidad) y el `radius` de las esquinas del botón
+/// (`f32::MAX` para `rounded_full`).
+pub fn ripple(color: Hsla, radius: f32) -> Ripple {
+    Ripple { color, radius }
+}
+
+/// Color de onda por defecto sobre superficies neutras.
+pub fn ripple_color(p: Palette) -> Hsla {
+    p.fg.opacity(if p.dark { 0.16 } else { 0.12 })
+}
+
+/// Color de onda sobre un fondo sólido (botón primario, peligro…): usa su color de texto.
+pub fn ripple_on(fg: Hsla) -> Hsla {
+    fg.opacity(0.24)
+}
+
+impl Element for Ripple {
+    type RequestLayoutState = ();
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::Name("sw-ripple".into()))
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        // Absoluto respecto al padre directo (Taffy no necesita `relative`) y a toda su caja.
+        let mut style = Style::default();
+        style.position = gpui::Position::Absolute;
+        style.inset.top = px(0.0).into();
+        style.inset.left = px(0.0).into();
+        style.inset.right = px(0.0).into();
+        style.inset.bottom = px(0.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _rl: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Hitbox {
+        // `Normal`: no bloquea el hover, el clic ni el cursor del botón que hay debajo.
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _rl: &mut (),
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let Some(id) = id else { return };
+        let state = window.with_element_state::<RippleState, _>(id, |st, _| {
+            let st = st.unwrap_or_default();
+            (st.clone(), st)
+        });
+
+        {
+            let hb = hitbox.clone();
+            let st = state.clone();
+            window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, _cx| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left && hb.is_hovered(window) {
+                    st.0.borrow_mut().press = Some((Instant::now(), ev.position - hb.bounds.origin));
+                    window.refresh();
+                }
+            });
+        }
+
+        let press = state.0.borrow().press;
+        let Some((start, origin)) = press else { return };
+        let elapsed = start.elapsed();
+        let total = Duration::from_millis(RIPPLE_MS);
+        if elapsed >= total {
+            state.0.borrow_mut().press = None;
+            return;
+        }
+        let t = elapsed.as_secs_f32() / total.as_secs_f32();
+        let grow = ease_out_fluid((t / 0.6).min(1.0));
+        let alpha = if t < 0.35 { 1.0 } else { 1.0 - ((t - 0.35) / 0.65) };
+
+        let w = f32::from(bounds.size.width);
+        let h = f32::from(bounds.size.height);
+        let ox = f32::from(origin.x).clamp(0.0, w);
+        let oy = f32::from(origin.y).clamp(0.0, h);
+        let far = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)]
+            .iter()
+            .map(|(x, y)| ((x - ox).powi(2) + (y - oy).powi(2)).sqrt())
+            .fold(0.0f32, f32::max);
+        let r = (far * grow).max(4.0);
+
+        let quad_bounds = ripple_quad(w, h, ox, oy, r);
+        let corners = ripple_corners(w, h, quad_bounds, r, self.radius);
+        let b = Bounds::new(
+            point(bounds.origin.x + px(quad_bounds.0), bounds.origin.y + px(quad_bounds.1)),
+            size(px(quad_bounds.2), px(quad_bounds.3)),
+        );
+        let color = self.color.opacity(self.color.a * alpha.clamp(0.0, 1.0));
+        window.paint_quad(fill(b, color).corner_radii(corners));
+        window.request_animation_frame();
+    }
+}
+
+/// Caja (x, y, ancho, alto) del círculo de la onda recortada a la del botón.
+fn ripple_quad(w: f32, h: f32, ox: f32, oy: f32, r: f32) -> (f32, f32, f32, f32) {
+    let x0 = (ox - r).max(0.0);
+    let y0 = (oy - r).max(0.0);
+    let x1 = (ox + r).min(w);
+    let y1 = (oy + r).min(h);
+    (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+}
+
+/// Esquinas de la onda: donde toca una esquina del botón usa el radio del botón; en el resto,
+/// el del círculo (sin pasar de la mitad del lado más corto).
+fn ripple_corners(w: f32, h: f32, q: (f32, f32, f32, f32), r: f32, btn_radius: f32) -> Corners<Pixels> {
+    let (x0, y0, qw, qh) = q;
+    let x1 = x0 + qw;
+    let y1 = y0 + qh;
+    let half = (qw.min(qh)) / 2.0;
+    let btn = btn_radius.min(w.min(h) / 2.0);
+    let eps = 0.5;
+    let pick = |at_x: bool, at_y: bool| px(if at_x && at_y { btn.min(half) } else { r.min(half) });
+    Corners {
+        top_left: pick(x0 <= eps, y0 <= eps),
+        top_right: pick(x1 >= w - eps, y0 <= eps),
+        bottom_left: pick(x0 <= eps, y1 >= h - eps),
+        bottom_right: pick(x1 >= w - eps, y1 >= h - eps),
+    }
+}
+
+/// Comportamiento pulsable común: cursor de mano, una leve bajada al pulsar y la onda.
+pub trait Pressable: Sized {
+    /// Onda con `color` y esquinas de `radius`. No toca el fondo ni el hover del elemento.
+    fn ripple(self, color: Hsla, radius: f32) -> Self;
+    /// Onda neutra + cursor + respuesta al pulsar. Si `hover_bg` es `Some`, añade también el fondo
+    /// de hover (para elementos que no tenían ninguno).
+    fn pressable(self, hover_bg: Option<Hsla>, radius: f32, p: Palette) -> Self;
+}
+
+impl Pressable for Stateful<Div> {
+    fn ripple(self, color: Hsla, radius: f32) -> Self {
+        self.child(ripple(color, radius))
+    }
+
+    fn pressable(self, hover_bg: Option<Hsla>, radius: f32, p: Palette) -> Self {
+        let mut el = self.cursor_pointer().active(|s| s.opacity(0.9));
+        if let Some(bg) = hover_bg {
+            el = el.hover(move |s| s.bg(bg));
+        }
+        el.child(ripple(ripple_color(p), radius))
+    }
+}
+
+/* ── ScrollShadow ─────────────────────────────────────────────────────────── */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollAxis {
+    Vertical,
+    Horizontal,
+}
+
+/// Envoltura con sombra de desplazamiento. Ver [`scroll_shadow`].
+pub struct ScrollShadow {
+    id: ElementId,
+    scroll: Option<Stateful<Div>>,
+    child: Option<AnyElement>,
+    handle: Option<ScrollHandle>,
+    axis: ScrollAxis,
+    fade: Hsla,
+    depth: f32,
+    radius: f32,
+}
+
+/// Envuelve un contenedor con `overflow_*_scroll()` y pinta un degradado de `fade` (el color del
+/// fondo que hay detrás) en los bordes con contenido oculto. `id` debe ser único entre sus hermanos.
+pub fn scroll_shadow(id: impl Into<ElementId>, scroll: Stateful<Div>, axis: ScrollAxis, fade: Hsla) -> ScrollShadow {
+    ScrollShadow {
+        id: id.into(),
+        scroll: Some(scroll),
+        child: None,
+        handle: None,
+        axis,
+        fade,
+        depth: if axis == ScrollAxis::Vertical { 20.0 } else { 28.0 },
+        radius: 0.0,
+    }
+}
+
+impl ScrollShadow {
+    /// Usa un `ScrollHandle` que ya existe (p. ej. el del scroll principal), en vez de uno propio.
+    pub fn handle(mut self, handle: &ScrollHandle) -> Self {
+        self.handle = Some(handle.clone());
+        self
+    }
+
+    /// Alto (o ancho) del degradado.
+    pub fn depth(mut self, px_: f32) -> Self {
+        self.depth = px_;
+        self
+    }
+
+    /// Radio de las esquinas del contenedor, para que el degradado no se salga de ellas.
+    pub fn rounded(mut self, px_: f32) -> Self {
+        self.radius = px_;
+        self
+    }
+}
+
+impl Element for ScrollShadow {
+    type RequestLayoutState = ScrollHandle;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ScrollHandle) {
+        let handle = match (&self.handle, id) {
+            (Some(h), _) => h.clone(),
+            (None, Some(id)) => window.with_element_state::<ScrollHandle, _>(id, |h, _| {
+                let h = h.unwrap_or_default();
+                (h.clone(), h)
+            }),
+            (None, None) => ScrollHandle::new(),
+        };
+        let scroll = self.scroll.take().expect("ScrollShadow sin contenido");
+        let scroll = if self.handle.is_some() { scroll } else { scroll.track_scroll(&handle) };
+        let mut child = scroll.into_any_element();
+        let layout = child.request_layout(window, cx);
+        self.child = Some(child);
+        (layout, handle)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _handle: &mut ScrollHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = self.child.as_mut() {
+            child.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        handle: &mut ScrollHandle,
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = self.child.as_mut() {
+            child.paint(window, cx);
+        }
+        let off = handle.offset();
+        let max = handle.max_offset();
+        let (scrolled, total) = match self.axis {
+            ScrollAxis::Vertical => (-f32::from(off.y), f32::from(max.y)),
+            ScrollAxis::Horizontal => (-f32::from(off.x), f32::from(max.x)),
+        };
+        if total <= 0.5 {
+            return;
+        }
+        let (start_a, end_a) = shadow_strengths(scrolled, total, self.depth);
+        let d = px(self.depth);
+        let r = px(self.radius);
+        let clear = self.fade.opacity(0.0);
+        let mut edge = |b: Bounds<Pixels>, angle: f32, a: f32, corners: Corners<Pixels>| {
+            if a > 0.01 {
+                let bg = linear_gradient(angle, linear_color_stop(self.fade.opacity(self.fade.a * a), 0.0), linear_color_stop(clear, 1.0));
+                window.paint_quad(fill(b, bg).corner_radii(corners));
+            }
+        };
+        let zero = px(0.0);
+        match self.axis {
+            ScrollAxis::Vertical => {
+                let h = d.min(bounds.size.height / 2.0);
+                let top = Bounds::new(bounds.origin, size(bounds.size.width, h));
+                let bottom = Bounds::new(point(bounds.origin.x, bounds.bottom() - h), size(bounds.size.width, h));
+                edge(top, 180.0, start_a, Corners { top_left: r, top_right: r, bottom_left: zero, bottom_right: zero });
+                edge(bottom, 0.0, end_a, Corners { top_left: zero, top_right: zero, bottom_left: r, bottom_right: r });
+            }
+            ScrollAxis::Horizontal => {
+                let w = d.min(bounds.size.width / 2.0);
+                let left = Bounds::new(bounds.origin, size(w, bounds.size.height));
+                let right = Bounds::new(point(bounds.right() - w, bounds.origin.y), size(w, bounds.size.height));
+                edge(left, 90.0, start_a, Corners { top_left: r, top_right: zero, bottom_left: r, bottom_right: zero });
+                edge(right, 270.0, end_a, Corners { top_left: zero, top_right: r, bottom_left: zero, bottom_right: r });
+            }
+        }
+    }
+}
+
+/// Intensidad (0‒1) de la sombra del inicio y del final según lo desplazado: sube a lo largo de
+/// `depth` píxeles para que entre suave y no parpadee al llegar a un extremo.
+pub fn shadow_strengths(scrolled: f32, total: f32, depth: f32) -> (f32, f32) {
+    if total <= 0.5 {
+        return (0.0, 0.0);
+    }
+    let depth = depth.max(1.0);
+    let start = (scrolled / depth).clamp(0.0, 1.0);
+    let end = ((total - scrolled) / depth).clamp(0.0, 1.0);
+    (start, end)
+}
+
+/* ── KeepInWindow ─────────────────────────────────────────────────────────── */
+
+/// Margen mínimo entre un popover y el borde de la ventana.
+pub const WINDOW_MARGIN: f32 = 8.0;
+
+/// Ver [`keep_in_window`].
+pub struct KeepInWindow {
+    child: Option<AnyElement>,
+    margin: f32,
+}
+
+/// Desplaza `child` (un popover, menú o tarjeta flotante) lo justo para que quede entero dentro de
+/// la ventana con [`WINDOW_MARGIN`]. Si es más grande que la ventana, prima su esquina superior
+/// izquierda. Mantiene su maqueta: solo cambia dónde se pinta.
+pub fn keep_in_window(child: impl IntoElement) -> KeepInWindow {
+    KeepInWindow { child: Some(child.into_any_element()), margin: WINDOW_MARGIN }
+}
+
+/// Cuánto mover una caja (`start`, `len`) para que quepa en `[0, view]` con `margin`.
+pub fn fit_shift(start: f32, len: f32, view: f32, margin: f32) -> f32 {
+    let lo = margin;
+    let hi = view - margin;
+    if len >= hi - lo {
+        return lo - start;
+    }
+    if start < lo {
+        lo - start
+    } else if start + len > hi {
+        hi - (start + len)
+    } else {
+        0.0
+    }
+}
+
+impl Element for KeepInWindow {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = self.child.as_mut().expect("KeepInWindow sin contenido").request_layout(window, cx);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _rl: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let view = window.viewport_size();
+        let dx = fit_shift(f32::from(bounds.origin.x), f32::from(bounds.size.width), f32::from(view.width), self.margin);
+        let dy = fit_shift(f32::from(bounds.origin.y), f32::from(bounds.size.height), f32::from(view.height), self.margin);
+        if let Some(child) = self.child.as_mut() {
+            window.with_element_offset(point(px(dx), px(dy)), |window| {
+                child.prepaint(window, cx);
+            });
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _rl: &mut (),
+        _pp: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(child) = self.child.as_mut() {
+            child.paint(window, cx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_shift_keeps_box_inside() {
+        assert_eq!(fit_shift(100.0, 200.0, 1000.0, 8.0), 0.0);
+        assert_eq!(fit_shift(900.0, 200.0, 1000.0, 8.0), -108.0);
+        assert_eq!(fit_shift(-20.0, 200.0, 1000.0, 8.0), 28.0);
+        // Más grande que la ventana: prima el inicio.
+        assert_eq!(fit_shift(50.0, 2000.0, 1000.0, 8.0), -42.0);
+    }
+
+    #[test]
+    fn shadows_follow_scroll() {
+        assert_eq!(shadow_strengths(0.0, 0.0, 20.0), (0.0, 0.0));
+        assert_eq!(shadow_strengths(0.0, 300.0, 20.0), (0.0, 1.0));
+        assert_eq!(shadow_strengths(300.0, 300.0, 20.0), (1.0, 0.0));
+        assert_eq!(shadow_strengths(10.0, 300.0, 20.0), (0.5, 1.0));
+    }
+
+    #[test]
+    fn ripple_corners_follow_button() {
+        // Onda que ya cubre todo un botón píldora de 100×32: esquinas = radio del botón (16).
+        let q = ripple_quad(100.0, 32.0, 50.0, 16.0, 200.0);
+        assert_eq!(q, (0.0, 0.0, 100.0, 32.0));
+        let c = ripple_corners(100.0, 32.0, q, 200.0, f32::MAX);
+        assert_eq!(c.top_left, px(16.0));
+        // Onda pequeña en el centro: círculo.
+        let q = ripple_quad(100.0, 32.0, 50.0, 16.0, 6.0);
+        let c = ripple_corners(100.0, 32.0, q, 6.0, f32::MAX);
+        assert_eq!(c.top_left, px(6.0));
+    }
+}

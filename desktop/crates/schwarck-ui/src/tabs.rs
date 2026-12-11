@@ -6,6 +6,7 @@
 //! - `TabsVariant::Bare`: sin bandeja (isla superior) + indicador `--foreground` con tinta `--background`.
 //! - `TabsVariant::Underline`: `Tabs variant="secondary"` con línea inferior `--accent` deslizante.
 
+use crate::feedback::{Pressable, ripple_color};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_tab_indicator;
 use crate::tokens::Palette;
@@ -170,6 +171,7 @@ pub fn tab_item(
         el = el.child(icon(i, 15.0, fg));
     }
     el.child(label.into())
+        .ripple(ripple_color(p), f32::MAX)
 }
 
 /// Contenedor `Segment` / `Tabs` con indicador deslizante 120 FPS medido por GPU.

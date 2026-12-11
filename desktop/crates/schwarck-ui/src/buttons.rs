@@ -6,6 +6,7 @@
 //! - Compuestos: `icon_button`, `close_button`, `toggle_button`, `button_group`, `toggle_button_group`,
 //!   `split_button` (botón multifunción + flecha desplegable con `ButtonGroup.Separator`).
 
+use crate::feedback::{Pressable, ripple_color, ripple_on};
 use crate::icons::{IconName, icon, spinner_icon};
 use crate::tokens::{Palette, Tone};
 use gpui::{
@@ -93,6 +94,19 @@ pub fn resolve_button_colors(variant: BtnVariant, p: Palette) -> (Hsla, Hsla, Hs
     }
 }
 
+/// Color de la onda de pulsación según la variante: sobre fondo sólido usa su texto.
+pub fn variant_ripple(variant: BtnVariant, p: Palette) -> Hsla {
+    match variant {
+        BtnVariant::Primary => ripple_on(p.accent_fg),
+        BtnVariant::Danger => ripple_on(p.danger_fg),
+        BtnVariant::Soft(_) | BtnVariant::DangerSoft => {
+            let (_, _, fg, _) = resolve_button_colors(variant, p);
+            fg.opacity(0.18)
+        }
+        _ => ripple_color(p),
+    }
+}
+
 /// Botón completo HeroUI v3 con icono opcional a la izquierda y/o derecha, tamaños y estados.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
@@ -142,7 +156,8 @@ pub fn button(
         el = el
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
-            .active(move |s| s.bg(hover_bg).opacity(0.88));
+            .active(move |s| s.bg(hover_bg).opacity(0.88))
+            .ripple(variant_ripple(variant, p), f32::MAX);
     }
 
     if pending {
@@ -239,7 +254,8 @@ pub fn icon_button(
         .justify_center()
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(hover_bg).opacity(0.88))
-        .child(icon(ico, ic, fg));
+        .child(icon(ico, ic, fg))
+        .ripple(variant_ripple(variant, p), f32::MAX);
 
     if let Some(bc) = border {
         el = el.border_1().border_color(bc);
@@ -261,10 +277,12 @@ pub fn close_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .bg(p.surface_tertiary)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(hover_bg).opacity(0.88))
         .flex()
         .items_center()
         .justify_center()
         .child(icon(IconName::Xmark, 16.0, p.muted))
+        .ripple(ripple_color(p), 12.0)
 }
 
 /// Botón `ToggleButton` HeroUI: encendido en `--accent` o apagado en `--default`.
@@ -300,7 +318,9 @@ pub fn toggle_button(
         .items_center()
         .justify_center()
         .gap(px(6.0))
-        .hover(move |s| s.bg(hover));
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(hover).opacity(0.88))
+        .ripple(if selected { ripple_on(p.accent_fg) } else { ripple_color(p) }, f32::MAX);
 
     if icon_only {
         el = el.w(px(h));
@@ -441,7 +461,8 @@ pub fn group_segment_button_edge(
     if let Some(t) = label {
         el = el.child(t);
     }
-    el
+    let radius = if edge == SegmentEdge::Middle { 0.0 } else { h * 0.5 };
+    el.ripple(variant_ripple(variant, p), radius)
 }
 
 /// Pieza izquierda de un `SplitButton` / `ButtonGroup` (esquinas izquierdas en cápsula).
@@ -537,7 +558,7 @@ pub fn toggle_group_item(
     if let Some(t) = label {
         el = el.child(t);
     }
-    el
+    el.active(|s| s.opacity(0.9)).ripple(ripple_color(p), f32::MAX)
 }
 
 /// Elemento individual compacto dentro de `ToggleButtonGroup` (ideal para la barra de edición
@@ -574,7 +595,7 @@ pub fn toggle_group_item_compact(
     } else {
         el = el.hover(move |s| s.text_color(p.fg).bg(p.surface_hover.opacity(0.45)));
     }
-    el
+    el.active(|s| s.opacity(0.9)).ripple(ripple_color(p), f32::MAX)
 }
 
 /// Píldora compacta con icono SVG para la barra de herramientas de la isla superior.
@@ -611,7 +632,7 @@ pub fn icon_pill(
     } else {
         el = el.w(px(32.0));
     }
-    el
+    el.active(move |s| s.bg(p.surface_tertiary).opacity(0.9)).ripple(ripple_color(p), f32::MAX)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! - Filas con selección múltiple (`Checkbox`) y resalte suave.
 //! - `floating_action_bar`: píldora flotante inferior centrada con entrada animada `220 ms`.
 
+use crate::feedback::{Pressable, ripple_color};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_action_bar_enter;
 use crate::overlays::separator_v;
@@ -116,6 +117,7 @@ pub fn data_grid_filter_button(
                 .text_color(p.accent_fg)
                 .child(badge_count.to_string())
         }))
+        .ripple(ripple_color(p), f32::MAX)
 }
 
 /// Contenedor `DataGrid` HeroUI v3 exacto (`table.css:25-274` — `.table-root--primary`):
@@ -304,6 +306,7 @@ pub fn action_bar_button(id: impl Into<ElementId>, ico: IconName, label: impl In
         .active(move |s| s.bg(hover).opacity(0.88))
         .child(icon(ico, 16.0, fg))
         .child(label.into())
+        .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, f32::MAX)
 }
 
 /// La X de la `ActionBar` («Soltar la selección»): `isIconOnly size="sm" variant="ghost"`.
@@ -321,4 +324,5 @@ pub fn action_bar_clear(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(hover).opacity(0.88))
         .child(icon(IconName::Xmark, 16.0, p.fg))
+        .ripple(ripple_color(p), f32::MAX)
 }

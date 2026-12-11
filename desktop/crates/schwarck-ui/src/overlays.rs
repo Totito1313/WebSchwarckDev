@@ -4,11 +4,12 @@
 //! - `Alert`, `Card` (4 variantes), `BadgeAnchor`, `AccordionItem`, `Breadcrumbs`, `Pagination`,
 //!   `AvatarGroup`, `Skeleton`, `Loader` (Classic/Dots/Pulse), `Stepper`, `Timeline`, `Separator`.
 
+use crate::feedback::{Pressable, keep_in_window, ripple_color};
 use crate::icons::{IconName, icon, icon_rotated, spinner_icon};
 use crate::motion::{animate_live_dot, animate_loader_dot, animate_popover_enter};
 use crate::controls::{ChipVariant, hero_chip};
 use crate::tokens::{Palette, Tone};
-use gpui::{
+use gpui::{StatefulInteractiveElement, 
     AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, Stateful, Styled, deferred, div, hsla, px, rgb,
 };
@@ -64,7 +65,7 @@ pub fn popover_surface(id: impl Into<ElementId>, min_w: f32, content: AnyElement
         .flex_col()
         .gap(px(2.0))
         .child(content);
-    deferred(animate_popover_enter(id, panel)).with_priority(30)
+    deferred(keep_in_window(animate_popover_enter(id, panel))).with_priority(30)
 }
 
 /// `Header` de un `Dropdown.Section` (`header.css`): `px-2 pt-1.5 pb-1 text-xs font-medium text-muted`.
@@ -108,7 +109,9 @@ pub fn dropdown_item(
         .flex()
         .items_center()
         .gap(px(12.0))
-        .hover(move |s| s.bg(hover_bg));
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(hover_bg).opacity(0.9))
+        .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, 16.0);
 
     if let Some(i) = ico {
         row = row.child(div().flex_none().child(icon(i, 16.0, ico_c)));
@@ -725,6 +728,7 @@ pub fn hero_timeline_row(
         .gap(px(10.0))
         .child(rail)
         .child(body)
+        .ripple(ripple_color(p), 12.0)
 }
 
 pub fn hero_timeline(events: &[TimelineEvent], p: Palette) -> Div {

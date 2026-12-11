@@ -4,6 +4,7 @@
 //! - `Drawer`: panel lateral derecho deslizante a altura completa (`animate_drawer_enter`, `220 ms`).
 //! - `AlertDialog`: diálogo de confirmación destructiva con icono rojo suave, mensaje y botones `Cancelar` / `Eliminar`.
 
+use crate::feedback::{Pressable, ScrollAxis, keep_in_window, ripple_color, scroll_shadow};
 use crate::icons::{IconName, icon};
 use crate::motion::{animate_drawer_enter, animate_modal_enter, animate_popover_enter};
 use crate::overlays::separator_h;
@@ -97,7 +98,7 @@ pub fn drawer_right_shell(
                 .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into())),
         )
         .child(
-            div()
+            scroll_shadow("ss", div()
                 .id(ElementId::Name(format!("drawer-scroll-body-{seq}").into()))
                 .flex_1()
                 .min_h(px(0.0))
@@ -105,7 +106,7 @@ pub fn drawer_right_shell(
                 .mx(px(-3.0))
                 .p(px(3.0))
                 .overflow_y_scroll()
-                .child(body),
+                .child(body), ScrollAxis::Vertical, p.overlay),
         );
 
     if let Some(ft) = footer {
@@ -179,7 +180,7 @@ pub fn combobox_trigger(
             if has_sel { p.accent_soft_fg } else { p.muted },
         ));
     trigger = trigger.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    trigger
+    trigger.ripple(ripple_color(p), f32::MAX)
 }
 
 /// Opción de menú desplegable seleccionable HeroUI v3 (`DataGrid.jsx:156-226`:
@@ -221,6 +222,7 @@ pub fn dropdown_check_item(
         )
         .child(div().flex_1().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.into()))
         .children(trailing.map(|t| div().flex_none().text_xs().text_color(p.muted).child(t)))
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// Opción seleccionable dentro de `combobox_popover` con `hero_checkbox` + subtítulo/importe.
@@ -278,6 +280,7 @@ pub fn combobox_item(
         )
         .child(mid)
         .children(trailing.map(|t| div().flex_none().text_xs().text_color(p.muted).child(t)))
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// Panel desplegable animado de `ComboBox` multiselección HeroUI v3 (`deferred` + `occlude()`
@@ -320,20 +323,20 @@ pub fn combobox_popover(
         )
         .child(separator_h(p))
         .child(
-            div()
+            scroll_shadow("ss", div()
                 .id(ElementId::Name(format!("cbx-scroll-{seq}").into()))
                 .max_h(px(240.0))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .children(items),
+                .children(items), ScrollAxis::Vertical, p.overlay),
         );
 
-    deferred(animate_popover_enter(
+    deferred(keep_in_window(animate_popover_enter(
         ElementId::Name(format!("cbx-pop-{seq}").into()),
         panel,
-    ))
+    )))
     .with_priority(22)
 }
 
@@ -346,10 +349,10 @@ pub fn context_menu_popover(
     width_px: f32,
     p: Palette,
 ) -> Deferred {
-    deferred(animate_popover_enter(
+    deferred(keep_in_window(animate_popover_enter(
         ElementId::Name(format!("ctx-menu-{seq}").into()),
         context_menu_panel(seq, heading, items, width_px, p),
-    ))
+    )))
     .with_priority(22)
 }
 
@@ -405,14 +408,14 @@ fn context_menu_panel(
         panel = panel.child(div().px(px(8.0)).pt(px(6.0)).pb(px(4.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(h));
     }
     panel.child(
-        div()
+        scroll_shadow("ss", div()
             .id(ElementId::Name(format!("ctx-scroll-{seq}").into()))
             .max_h(px(300.0))
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .children(items),
+            .children(items), ScrollAxis::Vertical, p.overlay),
     )
 }
 

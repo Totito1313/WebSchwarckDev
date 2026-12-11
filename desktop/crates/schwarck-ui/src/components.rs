@@ -2,12 +2,13 @@
 //! `src/ui/pro/Kanban.jsx`): cero emojis — todos los iconos provienen de `@gravity-ui/icons` (`IconName`),
 //! y `KpiGroup` usa `sparkline` vectorial de línea + degradado + punto final.
 
+use crate::feedback::{Pressable, ripple_color};
 use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_toast_enter;
 use crate::tokens::{FIGURE_FONT, Palette, Tone};
-use gpui::{
+use gpui::{StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
     div, hsla, point, px, quad, relative, size,
@@ -296,6 +297,7 @@ pub fn widget_more_link(
         .gap(px(4.0))
         .child(label.into())
         .child(icon(IconName::ArrowRight, 11.0, p.muted))
+        .ripple(ripple_color(p), f32::MAX)
 }
 
 /// `Widget` de doble marco exacto de `src/ui/pro/Widget.jsx`:
@@ -482,7 +484,9 @@ pub fn kpi_cell_sized(
     if clickable {
         col = col
             .cursor_pointer()
-            .hover(move |s| s.bg(p.surface_secondary).border_color(p.border));
+            .hover(move |s| s.bg(p.surface_secondary).border_color(p.border))
+            .active(move |s| s.bg(p.surface_secondary).opacity(0.9))
+            .ripple(ripple_color(p), 16.0);
     } else {
         col = col.hover(move |s| s.bg(p.surface_secondary.opacity(0.65)));
     }
@@ -680,6 +684,7 @@ pub fn funnel_stage_row(
             ),
         )
         .child(div().w(px(32.0)).flex_none().text_right().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(count.to_string()))
+        .ripple(ripple_color(p), 12.0)
 }
 
 /// Barra de progreso segmentada con **hitos (dots)** para `Proyectos en curso` y pantalla `Proyectos`.
@@ -1073,6 +1078,7 @@ pub fn segment_pill_static(
         el = el.child(icon(i, 15.0, fg));
     }
     el.child(label.into())
+        .ripple(ripple_color(p), f32::MAX)
 }
 
 #[cfg(test)]

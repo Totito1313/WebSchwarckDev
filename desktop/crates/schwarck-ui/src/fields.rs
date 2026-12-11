@@ -11,6 +11,7 @@
 //! Los controles de texto los aporta `gpui-component` (`Input::appearance(false)`); aquí solo se
 //! dibuja el marco, así `schwarck-ui` no depende de `gpui-component`.
 
+use crate::feedback::{Pressable, ScrollAxis, ripple_color, ripple_on, scroll_shadow};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_popover_enter;
 use crate::pickers::{days_in_month, month_name_es, step_month, weekday_monday_zero};
@@ -269,6 +270,7 @@ pub fn hero_listbox_item(
                 .justify_center()
                 .child(icon(IconName::Check, 12.0, if danger { p.danger } else { p.fg }))
         }))
+        .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, 16.0)
 }
 
 /// Separación del popover respecto a su disparador (`offset` por defecto de React Aria: 8 px).
@@ -308,7 +310,7 @@ pub fn hero_select_popover(
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            div()
+            scroll_shadow("ss", div()
                 .id(ElementId::Name(format!("sel-scroll-{seq}").into()))
                 .max_h(px(300.0))
                 .overflow_y_scroll()
@@ -316,7 +318,7 @@ pub fn hero_select_popover(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .children(items),
+                .children(items), ScrollAxis::Vertical, p.overlay),
         );
     deferred(anchored_below(
         width_px,
@@ -425,6 +427,7 @@ pub fn search_clear_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div
         .justify_center()
         .child(icon(IconName::Xmark, 12.0, p.muted))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .ripple(ripple_color(p), 12.0)
 }
 
 /// `ListBox.Item` fuera de un `Select` (`list-box-item.css`): `min-h-9 rounded-2xl px-2 py-1.5 gap-3`,
@@ -459,6 +462,7 @@ pub fn hero_list_item_sel(id: impl Into<ElementId>, label: impl Into<SharedStrin
         .items_center()
         .gap(px(12.0))
         .child(text)
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// Contenedor invisible para cerrar un `Select`/`DatePicker` al pulsar fuera, sin pintar nada.
@@ -535,6 +539,7 @@ pub fn hero_calendar_nav(id: impl Into<ElementId>, previous: bool, p: Palette) -
             16.0,
             p.accent_soft_fg,
         ))
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// `Calendar.Cell` (`calendar__cell`): celda cuadrada de la columna (36 px en `w-63`),
@@ -557,7 +562,7 @@ pub fn hero_calendar_cell(id: impl Into<ElementId>, d: CalendarDay, selected: bo
         cell = if selected { cell.bg(p.surface_tertiary) } else { cell.hover(move |s| s.bg(hover_default)) };
         return cell;
     }
-    cell = cell.cursor_pointer();
+    cell = cell.cursor_pointer().ripple(if selected { ripple_on(p.accent_fg) } else { ripple_color(p) }, f32::MAX);
     if selected {
         cell.bg(p.accent).text_color(p.accent_fg)
     } else if today {
@@ -695,7 +700,7 @@ pub fn hero_toggle_segment(id: impl Into<ElementId>, index: usize, count: usize,
                 .bg(fg.opacity(0.15)),
         );
     }
-    seg
+    seg.ripple(ripple_color(p), if index == 0 || index + 1 == count { 18.0 } else { 0.0 })
 }
 
 /// Contenido de un botón de `CurrencyPicker` (`showName={false}`): moneda `sm` + código
