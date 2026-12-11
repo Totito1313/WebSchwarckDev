@@ -1073,6 +1073,18 @@ impl LocalDb {
         Ok(())
     }
 
+    /// Una tarea o unas horas nuevas de un proyecto llevan el espacio de ese proyecto, como
+    /// hace `move_task`; el del filtro queda solo para lo que no tiene proyecto.
+    pub(crate) fn stamp_project_space<T: Spaced>(&self, x: &mut T, project_id: &str) {
+        if !x.space_id().is_empty() || project_id.is_empty() {
+            return;
+        }
+        let space = self.list_projects().ok().and_then(|l| l.iter().find(|p| p.id == project_id).map(Spaced::space_id)).unwrap_or_default();
+        if !space.is_empty() {
+            x.set_space_id(&space);
+        }
+    }
+
     /// Pone el espacio que se está viendo a algo nuevo que no traiga uno, para que no
     /// desaparezca de la vista nada más crearlo.
     pub(crate) fn stamp_new_space<T: Spaced>(&self, x: &mut T) {
@@ -1295,6 +1307,8 @@ mod tests {
         assert_eq!(db.list_time_entries().unwrap()[0].space_id(), SPACE_PBR);
 
         // Una tarea que llegó sin espacio se alinea con su proyecto.
+        // (Al crearla ya toma el del proyecto, así que llega «sin espacio» como lo haría al sincronizar.)
+        db.save_task(Task { id: "task02".into(), ..Default::default() }).unwrap();
         db.save_task(Task { id: "task02".into(), project_id: p.id.clone(), ..Default::default() }).unwrap();
         assert_eq!(db.align_spaces().unwrap(), 1);
         assert!(db.list_tasks().unwrap().iter().all(|t| t.space_id() == SPACE_PBR));
@@ -1316,6 +1330,13 @@ mod tests {
         assert_eq!(nuevo.space_id(), SPACE_FFH);
         let suelta = db.save_task(Task { title: "Llamar".into(), ..Default::default() }).unwrap();
         assert_eq!(suelta.space_id(), SPACE_FFH);
+
+        // Con otro espacio a la vista, la tarea y las horas de un proyecto van con el proyecto.
+        db.save_space_filter(&SpaceFilter::One(SPACE_PBR.into())).unwrap();
+        let de_ffh = db.save_task(Task { title: "Maqueta".into(), project_id: nuevo.id.clone(), ..Default::default() }).unwrap();
+        assert_eq!(de_ffh.space_id(), SPACE_FFH);
+        let horas = db.save_time_entry(TimeEntry { project_id: nuevo.id.clone(), minutes: 30.0, ..Default::default() }).unwrap();
+        assert_eq!(horas.space_id(), SPACE_FFH);
 
         db.save_space_filter(&SpaceFilter::One(SPACE_GTC.into())).unwrap();
         assert_eq!(db.load_space_filter(), SpaceFilter::One(SPACE_GTC.into()));

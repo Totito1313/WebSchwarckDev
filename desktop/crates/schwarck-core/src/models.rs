@@ -1995,6 +1995,8 @@ impl LocalDb {
     pub fn save_task(&self, mut t: Task) -> Result<Task> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
         if self.is_new_row("crm_tasks", &t.id) {
+            let pid = t.project_id.clone();
+            self.stamp_project_space(&mut t, &pid);
             self.stamp_new_space(&mut t);
         }
         if t.id.is_empty() {
@@ -2066,6 +2068,8 @@ impl LocalDb {
     pub fn save_time_entry(&self, mut e: TimeEntry) -> Result<TimeEntry> {
         // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
         if self.is_new_row("crm_time_entries", &e.id) {
+            let pid = e.project_id.clone();
+            self.stamp_project_space(&mut e, &pid);
             self.stamp_new_space(&mut e);
         }
         if e.id.is_empty() {
