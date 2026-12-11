@@ -10,6 +10,7 @@
 mod biblioteca_view;
 mod catalog_view;
 mod customers;
+mod copia_view;
 mod dinero_view;
 mod formas_view;
 mod doc_editor;
@@ -652,6 +653,7 @@ pub struct SchwarckApp {
     pub neg: negocio_view::NegocioUi,
     pub lib: biblioteca_view::BibliotecaUi,
     pub formas: formas_view::FormasUi,
+    pub copia: copia_view::CopiaUi,
     /// La campaña de `CampaignForm`.
     pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
@@ -943,6 +945,7 @@ impl SchwarckApp {
         // `localStorage['negocio-tareas-vista']`: el tablero salvo que se eligiera la lista.
         let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
 
+        copia_view::startup(&db);
         Self {
             db,
             db_path,
@@ -1080,6 +1083,7 @@ impl SchwarckApp {
             neg,
             lib,
             formas: formas_view::FormasUi::default(),
+            copia: copia_view::CopiaUi::default(),
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -1618,6 +1622,9 @@ impl SchwarckApp {
         // Mi negocio: los campos se vuelven a llenar con lo guardado al entrar.
         if section == Section::MiNegocio {
             self.neg_open();
+        }
+        if section == Section::Copia {
+            self.bk_open();
         }
         let leaving_catalog = self.show_ui_catalog;
         self.show_ui_catalog = false;
@@ -2728,6 +2735,10 @@ impl SchwarckApp {
         }
         // Biblioteca: quitar una sección o un bloque guardado.
         if self.lib_confirmed(req.table, &req.ids, cx) {
+            return;
+        }
+        // Copia de seguridad: restaurar.
+        if self.bk_confirmed(req.table, cx) {
             return;
         }
         // «Descartar» el temporizador: lo contado no se guarda.
@@ -4430,17 +4441,6 @@ impl SchwarckApp {
         }
     }
 
-    pub fn export_backup(&mut self, cx: &mut Context<Self>) {
-        let dir = default_db_path().ok().and_then(|p| p.parent().map(|d| d.join("backups"))).unwrap_or_else(|| std::env::temp_dir().join("schwarck_backups"));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join(format!("schwarck-backup-{}.json", today_iso()));
-        if let Ok(json) = self.db.export_json_backup()
-            && std::fs::write(&path, json).is_ok()
-        {
-            self.push_toast("Respaldo JSON exportado", Tone::Success, cx);
-        }
-    }
-
     pub fn logout(&mut self, cx: &mut Context<Self>) {
         let _ = self.db.clear_auth_session();
         self.active_popover = None;
@@ -4569,7 +4569,7 @@ impl SchwarckApp {
             Section::MiNegocio => negocio_view::render(self, p, cx),
             Section::FormasCobro => formas_view::render(self, p, cx),
             Section::Biblioteca => biblioteca_view::render(self, p, cx),
-            Section::Copia => views::render_backup(self, p, cx).into_any_element(),
+            Section::Copia => copia_view::render(self, p, cx),
         }
     }
 
@@ -5757,6 +5757,7 @@ impl Render for SchwarckApp {
                             "__portal_mcp_off__" => "Desconectar",
                             "__neg_file__" => "Quitar",
                             "__lib_section__" | "__lib_block__" => "Quitar",
+                            "__bk_restore__" => "Restaurar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

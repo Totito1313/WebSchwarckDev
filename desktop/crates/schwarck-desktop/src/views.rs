@@ -32,7 +32,7 @@ use schwarck_ui::{
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
     kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
-    milestone_progress_bar, mini_proportion_bar, page_header, person_avatar, progress_meter,
+    milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     hero_search_field, search_clear_button, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget, widget_more_link, widget_pro,
 };
@@ -5757,49 +5757,6 @@ pub fn render_desktop_settings(
                         cx.notify();
                     })),
                 ),
-            p,
-        ))
-}
-
-pub fn render_backup(
-    app: &SchwarckApp,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> impl IntoElement {
-    let ratio = if app.stats.crm_active_rows > 0 { 1.0 } else { 0.05 };
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(page_header(
-            "NEGOCIO · RESPALDO Y DATOS LOCALES",
-            "Copia de seguridad",
-            "Motor SQLite en modo WAL con exportación JSON completa en un clic.",
-            Some(
-                hero_button_icon("bk-exp", IconName::ArrowDownToLine, "Exportar respaldo JSON", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.export_backup(cx)))
-                    .into_any_element(),
-            ),
-            p,
-        ))
-        .child(widget(
-            "Estado del almacén local",
-            Some(app.db_path.clone().into()),
-            None,
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(progress_meter(
-                    "bk-meter",
-                    "Registros CRM en SQLite WAL",
-                    format!("{} filas · {} outbox", app.stats.crm_active_rows, app.stats.pending_outbox),
-                    ratio,
-                    p.accent,
-                    p,
-                ))
-                .child(div().text_xs().text_color(p.muted).child("Todos tus datos se guardan primero en disco y se sincronizan con Supabase al conectarte.")),
             p,
         ))
 }
