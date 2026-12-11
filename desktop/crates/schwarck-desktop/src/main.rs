@@ -26,6 +26,7 @@ mod marketing_view;
 mod negocio_view;
 mod pages_view;
 mod portal_view;
+mod spaces_view;
 mod projects;
 mod richtext;
 mod task_page;
@@ -137,7 +138,7 @@ impl Area {
             ],
             Area::Dinero => &[Section::Cobros, Section::Gastos],
             Area::Crecer => &[Section::Marketing, Section::Portal],
-            Area::Negocio => &[Section::MiNegocio, Section::FormasCobro, Section::Biblioteca, Section::Copia],
+            Area::Negocio => &[Section::MiNegocio, Section::Espacios, Section::FormasCobro, Section::Biblioteca, Section::Copia],
         }
     }
 }
@@ -160,6 +161,7 @@ pub enum Section {
     Marketing,
     Portal,
     MiNegocio,
+    Espacios,
     FormasCobro,
     Biblioteca,
     Copia,
@@ -184,6 +186,7 @@ impl Section {
             Section::Marketing => "Marketing",
             Section::Portal => "Portal de clientes",
             Section::MiNegocio => "Mi negocio",
+            Section::Espacios => "Espacios",
             Section::FormasCobro => "Formas de cobro",
             Section::Biblioteca => "Biblioteca",
             Section::Copia => "Copia de seguridad",
@@ -208,6 +211,7 @@ impl Section {
             Section::Marketing => IconName::Megaphone,
             Section::Portal => IconName::Smartphone,
             Section::MiNegocio => IconName::Gear,
+            Section::Espacios => IconName::Folder,
             Section::FormasCobro => IconName::CreditCard,
             Section::Biblioteca => IconName::BookOpen,
             Section::Copia => IconName::ArrowDownToLine,
@@ -228,7 +232,7 @@ impl Section {
             }
             Section::Cobros | Section::Gastos => Area::Dinero,
             Section::Marketing | Section::Portal => Area::Crecer,
-            Section::MiNegocio | Section::FormasCobro | Section::Biblioteca | Section::Copia => Area::Negocio,
+            Section::MiNegocio | Section::Espacios | Section::FormasCobro | Section::Biblioteca | Section::Copia => Area::Negocio,
         }
     }
 
@@ -431,6 +435,11 @@ pub enum ModalKind {
     NewProject,
     /// `ProjectForm` (`Proyectos.jsx`): «Editar proyecto».
     EditProject,
+    /// Negocio › Espacios: crear un espacio (o una subdivisión) y editarlo.
+    NewSpace,
+    EditSpace,
+    /// Quitar un espacio con cosas dentro: a qué espacio pasan antes.
+    MoveSpace,
     /// `BillHours` (`Proyectos.jsx`): «Facturar horas» de un proyecto.
     BillHours,
     NewTask,
@@ -814,11 +823,11 @@ impl SchwarckApp {
         let spaces = db.list_spaces().unwrap_or_default();
         let mut space_filter = db.load_space_filter();
         if let SpaceFilter::One(id) = &space_filter
-            && !spaces.iter().any(|s| &s.id == id)
+            && !spaces::ordered(&spaces).iter().any(|s| &s.id == id)
         {
             space_filter = SpaceFilter::All;
         }
-        let snapshot = spaces::filter_snapshot(&snapshot_all, &space_filter, &biz);
+        let snapshot = spaces::filter_snapshot_in(&snapshot_all, &space_filter, &spaces, &biz);
         let stats = db.stats().unwrap_or_default();
         let dnd_prefs = db.load_dnd_prefs().unwrap_or_default();
         let dnd_status = evaluate_dnd(&dnd_prefs, chrono::Local::now());
@@ -1371,11 +1380,11 @@ impl SchwarckApp {
         self.biz = self.db.load_settings().unwrap_or_else(|_| schwarck_core::editor::effective_settings(&Default::default()));
         self.spaces = self.db.list_spaces().unwrap_or_default();
         if let SpaceFilter::One(id) = &self.space_filter
-            && !self.spaces.iter().any(|s| &s.id == id)
+            && !spaces::ordered(&self.spaces).iter().any(|s| &s.id == id)
         {
             self.space_filter = SpaceFilter::All;
         }
-        self.snapshot = spaces::filter_snapshot(&self.snapshot_all, &self.space_filter, &self.biz);
+        self.snapshot = spaces::filter_snapshot_in(&self.snapshot_all, &self.space_filter, &self.spaces, &self.biz);
         // Si la marca elegida en Marketing se borró (o no está en el espacio que se ve), vuelve a «Todas».
         if self.mk.brand != "all" && !self.snapshot.brands.iter().any(|b| b.id == self.mk.brand) {
             self.mk.brand = "all".into();
@@ -3039,6 +3048,13 @@ impl SchwarckApp {
         if self.portal_confirmed(req.table, &req.ids, cx) {
             return;
         }
+        // Espacios: quitar uno vacío.
+        if req.table == schwarck_core::spaces::SPACES_TABLE {
+            if let Some(id) = req.ids.first() {
+                self.space_delete_now(id, cx);
+            }
+            return;
+        }
         // Mi negocio: quitar un documento de marca.
         if self.neg_confirmed(req.table, &req.ids, cx) {
             return;
@@ -3566,6 +3582,7 @@ impl SchwarckApp {
                 self.reload(if editing { "Servicio guardado".to_string() } else { format!("{name} está en el catálogo") }, Tone::Success, cx);
             }
             ModalKind::EditProject => self.submit_edit_project(&v, cx),
+            ModalKind::NewSpace | ModalKind::EditSpace | ModalKind::MoveSpace => self.space_submit(kind, &v, cx),
             ModalKind::BillHours => self.submit_bill_hours(&v, cx),
             ModalKind::NewTask => {
                 let mut task = self.work().new_task(&text("project"), "todo", "");
@@ -3692,7 +3709,10 @@ impl SchwarckApp {
     }
 
     fn form_editing(kind: ModalKind) -> bool {
-        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject | ModalKind::EditExpense | ModalKind::EditCampaign)
+        matches!(
+            kind,
+            ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject | ModalKind::EditExpense | ModalKind::EditCampaign | ModalKind::EditSpace
+        )
     }
 
     fn current_form_spec(&self) -> Option<forms::FormSpec> {
@@ -4258,6 +4278,9 @@ impl SchwarckApp {
                             if matches!(kind, ModalKind::EditCampaign) {
                                 this.mk_ask_delete_campaign(cx);
                             }
+                            if matches!(kind, ModalKind::EditSpace) {
+                                this.space_ask_remove_editing(_w, cx);
+                            }
                         })),
                 )
                 .child(div().flex_1());
@@ -4328,6 +4351,8 @@ impl SchwarckApp {
             forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
             forms::Options::Brands => schwarck_core::marketing::sorted_brands(&self.snapshot.brands).into_iter().map(|b| (b.id.clone(), b.name.clone())).collect(),
             forms::Options::PayMethods => self.pay_method_options(),
+            forms::Options::Spaces => self.space_options(true),
+            forms::Options::SpaceTargets => self.space_options(false),
         };
         let current = options.iter().find(|(k, _)| *k == value).map(|(_, l)| l.clone());
         let shown: SharedString = match &current {
@@ -4999,6 +5024,7 @@ impl SchwarckApp {
             Section::Marketing => marketing_view::render_marketing(self, p, cx),
             Section::Portal => portal_view::render_portal(self, p, cx),
             Section::MiNegocio => negocio_view::render(self, p, cx),
+            Section::Espacios => spaces_view::render(self, p, cx),
             Section::FormasCobro => formas_view::render(self, p, cx),
             Section::Biblioteca => biblioteca_view::render(self, p, cx),
             Section::Copia => copia_view::render(self, p, cx),
@@ -5052,7 +5078,7 @@ impl SchwarckApp {
                         .on_click(cx.listener(|this, _ev, _w, cx| this.set_space_filter(SpaceFilter::All, cx))),
                     )
                     .child(div().my(px(3.0)).child(separator_h(p)));
-                for (i, s) in spaces::ordered(&self.spaces).into_iter().enumerate() {
+                for (i, (s, depth)) in spaces::tree(&self.spaces, false).into_iter().enumerate() {
                     let id = s.id.clone();
                     let on = self.space_filter == SpaceFilter::One(id.clone());
                     let desc: Option<SharedString> = if !s.invoicing {
@@ -5064,7 +5090,7 @@ impl SchwarckApp {
                     } else {
                         None
                     };
-                    col = col.child(
+                    col = col.child(div().pl(px(depth as f32 * 14.0)).child(
                         dropdown_item(
                             ElementId::Name(format!("sp-{id}").into()),
                             Some(if on { IconName::CircleCheck } else { IconName::Circle }),
@@ -5075,8 +5101,14 @@ impl SchwarckApp {
                             p,
                         )
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.set_space_filter(SpaceFilter::One(id.clone()), cx))),
-                    );
+                    ));
                 }
+                col = col.child(div().my(px(3.0)).child(separator_h(p))).child(
+                    dropdown_item("sp-manage", Some(IconName::Gear), "Gestionar espacios…", None, None, false, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.active_popover = None;
+                        this.go_section(Section::Espacios, cx);
+                    })),
+                );
                 (262.0, popover_surface(anim_id, 280.0, col.into_any_element(), p).into_any_element())
             }
             IslandPopover::Alerts => {

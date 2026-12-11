@@ -24,6 +24,11 @@ pub enum Options {
     Brands,
     /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
     PayMethods,
+    /// Dónde va un espacio: «Ninguno (primer nivel)» y los demás en árbol, sin el propio ni sus
+    /// subdivisiones (`__self` en los valores del formulario).
+    Spaces,
+    /// A qué espacio pasar lo de uno que se quita: los demás, sin él ni sus subdivisiones.
+    SpaceTargets,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -494,6 +499,57 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("due", "Entrega", Date),
                         FieldSpec::new("description", "Descripción", Area(2)).full(),
                     ],
+                )
+            }
+        }
+        // Negocio › Espacios: todo lo que se puede cambiar de un espacio, con los datos fiscales con
+        // los que factura a su cliente (si el cliente factura con varias empresas, cada espacio la suya).
+        ModalKind::NewSpace | ModalKind::EditSpace => {
+            let sub = values.get("parent").is_some_and(|v| !v.is_empty());
+            let title = if editing {
+                "Editar espacio"
+            } else if sub {
+                "Nueva subdivisión"
+            } else {
+                "Nuevo espacio"
+            };
+            FormSpec {
+                delete: editing.then(|| "Quitar espacio".into()),
+                ..base(
+                    title,
+                    if editing { "Guardar" } else { "Crear espacio" },
+                    600.0,
+                    vec![
+                        FieldSpec::new("name", "Nombre", Text).req("Ponle un nombre.").ph("Patryk BioHacker"),
+                        FieldSpec::new("key", "Clave", Text).req("Pon una clave de 2 a 4 letras.").mono().ph("PBR").desc("De 2 a 4 letras; sale en la barra y en los atajos."),
+                        FieldSpec::new("parent", "Dentro de", Select(Options::Spaces)).ph("Ninguno (primer nivel)").desc("Para subdivisiones: lo de aquí también se ve al elegir el de arriba."),
+                        FieldSpec::new("group", "Grupo", Text).ph("Patricio Fernández").desc("Para juntar varios en la barra."),
+                        FieldSpec::new("color", "Color", Swatches(&schwarck_core::spaces::SPACE_SWATCHES)).full(),
+                        FieldSpec::new("invoicing", "Se factura desde la app", Switch).desc("Apágalo para solo tareas y horas, como en GTC."),
+                        FieldSpec::new("internal", "Trabajo interno", Switch).desc("Productos propios del estudio."),
+                        FieldSpec::new("currency", "Moneda", Currency).full(),
+                        FieldSpec::new("rate", format!("Tarifa por hora ({cur})"), Amount).desc("Vacío: la general."),
+                        FieldSpec::new("budget", format!("Presupuesto de gasto al mes ({cur})"), Amount),
+                        FieldSpec::new("customer", "Cliente al que se factura", Select(Options::Customers)).ph("Ninguno").full(),
+                        FieldSpec::new("legal_name", "Razón social", Text).ph("FisioForHealth C.A.").desc("Con la que salen sus facturas; vacío: la del cliente."),
+                        FieldSpec::new("tax_id", "RIF o identificación fiscal", Text).ph("J-12345678-9"),
+                        FieldSpec::new("fiscal_address", "Dirección fiscal", Area(2)).full(),
+                        FieldSpec::new("billing_email", "Correo de facturación", Text).full(),
+                        FieldSpec::new("archived", "Archivado", Switch).full().desc("No sale en la barra ni en los menús; lo suyo se sigue viendo con «Todos»."),
+                    ],
+                )
+            }
+        }
+        ModalKind::MoveSpace => {
+            let name = values.get("__name").cloned().unwrap_or_default();
+            let summary = values.get("__summary").cloned().unwrap_or_default();
+            FormSpec {
+                callout: Some((format!("Tiene {summary}. Pasa todo a otro espacio y después se quita.").into(), false)),
+                ..base(
+                    &format!("Quitar {name}"),
+                    "Pasar y quitar",
+                    480.0,
+                    vec![FieldSpec::new("target", "Pasar lo suyo a", Select(Options::SpaceTargets)).req("Elige a qué espacio pasa.").ph("Elegir…").full()],
                 )
             }
         }
@@ -1070,5 +1126,20 @@ mod tests {
         assert_eq!(task_priority_label(""), None);
         assert_eq!(pay_method_label("pagomovil"), "Pago Móvil");
         assert_eq!(pay_method_label("Transferencia"), "Transferencia");
+    }
+
+    #[test]
+    fn space_form_fits_and_offers_delete_when_editing() {
+        let spec = form_spec(ModalKind::EditSpace, true, &BTreeMap::new());
+        assert!(spec.delete.is_some());
+        let inputs = slots(&spec).iter().filter(|s| matches!(s, Slot::Input(_))).count();
+        let texts = spec.fields.iter().filter(|f| matches!(f.kind, FieldKind::Text | FieldKind::Amount)).count();
+        assert_eq!(inputs, texts, "cada campo de texto tiene su casilla");
+        let new_sub = form_spec(ModalKind::NewSpace, false, &BTreeMap::from([("parent", "space_pbr".to_string())]));
+        assert_eq!(new_sub.title.as_ref(), "Nueva subdivisión");
+        assert!(new_sub.delete.is_none());
+        let mv = form_spec(ModalKind::MoveSpace, false, &BTreeMap::from([("__name", "LAN".to_string()), ("__summary", "2 proyectos".to_string())]));
+        assert_eq!(mv.title.as_ref(), "Quitar LAN");
+        assert!(mv.fields[0].required);
     }
 }

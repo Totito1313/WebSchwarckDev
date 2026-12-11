@@ -39,6 +39,25 @@ pub const SPACE_SCH: &str = "space_sch";
 /// Colores con nombre que entiende el kit (los mismos que usan las etiquetas y los chips).
 pub const SPACE_COLORS: [&str; 8] = ["blue", "green", "teal", "amber", "purple", "pink", "orange", "gray"];
 
+/// El tono de cada color de [`SPACE_COLORS`], en el mismo orden (para pintar los círculos).
+pub const SPACE_SWATCHES: [&str; 8] = ["#0071bc", "#1f9d46", "#00a3a3", "#d9a406", "#8e5bd6", "#d63b8f", "#f97316", "#71717a"];
+
+/// El tono (`#rrggbb`) de un color de espacio, por nombre; uno desconocido sale gris.
+pub fn color_hex(color: &str) -> &'static str {
+    SPACE_COLORS.iter().position(|c| *c == color).map(|i| SPACE_SWATCHES[i]).unwrap_or(SPACE_SWATCHES[7])
+}
+
+/// El nombre del color a partir de su tono (el de un círculo elegido); vale también un nombre.
+pub fn color_name(value: &str) -> &'static str {
+    let v = value.trim();
+    SPACE_SWATCHES
+        .iter()
+        .position(|h| h.eq_ignore_ascii_case(v))
+        .or_else(|| SPACE_COLORS.iter().position(|c| *c == v))
+        .map(|i| SPACE_COLORS[i])
+        .unwrap_or("gray")
+}
+
 /// Un espacio. Lo que no se conoce se guarda tal cual en `extra`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Space {
@@ -1171,6 +1190,7 @@ mod tests {
         let usage = db.space_usage(&lan.id).unwrap();
         assert_eq!((usage.projects, usage.tasks, usage.expenses), (1, 1, 1));
         assert_eq!(usage.summary(), "1 proyecto, 1 tarea y 1 gasto");
+        assert_eq!((color_name(color_hex("teal")), color_name("nada"), color_name("pink")), ("teal", "gray", "pink"));
         assert!(db.delete_space(&lan.id).unwrap_err().contains("1 proyecto"));
         assert!(db.space_usage(SPACE_PBR).unwrap().subspaces == 1);
 

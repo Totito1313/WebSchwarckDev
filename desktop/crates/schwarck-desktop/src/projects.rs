@@ -1524,7 +1524,7 @@ impl SchwarckApp {
         match self.db.set_project_space(id, space_id) {
             Ok(_) => {
                 // Si el espacio que se ve ya no lo incluye, se pasa a ver el nuevo para no perderlo de vista.
-                if !self.space_filter.allows(space_id) {
+                if !self.space_filter.allows_in(&self.spaces, space_id) {
                     self.space_filter = schwarck_core::spaces::SpaceFilter::One(space_id.to_string());
                     let _ = self.db.save_space_filter(&self.space_filter);
                 }
@@ -1754,7 +1754,7 @@ impl SchwarckApp {
         let due = self.form_values.get("due").cloned().unwrap_or_default();
         let draft = WizardDraft { name: &name, code: &code, customer_id: &wz.customer_id, start: &start, due: &due };
         wizard_check(step, &draft, &self.work_all().taken_codes("")).or_else(|| {
-            (step == 1 && wz.space_id.is_empty() && !self.spaces.is_empty()).then(|| "Elige en qué espacio va (GTC, PBR, FFH, TSM o Estudio).".to_string())
+            (step == 1 && wz.space_id.is_empty() && !self.spaces.is_empty()).then(|| "Elige en qué espacio va.".to_string())
         })
     }
 
@@ -1855,7 +1855,7 @@ impl SchwarckApp {
             return;
         };
         // Creado en otro espacio que el que se ve: se pasa a verlo para no perderlo de vista.
-        if !wz.space_id.is_empty() && !self.space_filter.allows(&wz.space_id) {
+        if !wz.space_id.is_empty() && !self.space_filter.allows_in(&self.spaces, &wz.space_id) {
             self.space_filter = schwarck_core::spaces::SpaceFilter::One(wz.space_id.clone());
             let _ = self.db.save_space_filter(&self.space_filter);
         }
