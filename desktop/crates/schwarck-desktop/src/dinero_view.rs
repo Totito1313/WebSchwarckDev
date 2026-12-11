@@ -1,0 +1,974 @@
+//! Dinero 1:1 con `src/ui/negocio/screens/Cobros.jsx` y `Gastos.jsx`.
+//!
+//! - Cobros: «Cobrado y facturado» (12 meses) con lo cobrado este mes y este año, «Por cobrar»
+//!   según el atraso, y las pestañas «Por cobrar» (con «Registrar» en cada factura) e «Historial»
+//!   (cada pago con su tasa del día).
+//! - Gastos: «Gastado por mes» con la variación frente al tramo anterior, «Por categoría», la
+//!   búsqueda, los gastos por mes con su casilla, la barra de acciones (cambiar categoría, CSV y
+//!   borrar), el formulario `ExpenseForm` y la pestaña «Categorías».
+//!
+//! Las cuentas son las de `schwarck_core::dinero`; aquí solo se pinta y se guarda.
+
+use std::collections::BTreeMap;
+
+use crate::customers::panel;
+use crate::documents::legend_rows_max;
+use crate::{ConfirmDelete, ModalKind, SchwarckApp, forms};
+use gpui::prelude::FluentBuilder;
+use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb};
+use gpui_component::input::{Input, InputEvent, InputState};
+use schwarck_core::dinero::{self, Paid};
+use schwarck_core::models::{BASE_CURRENCY, Category, DocRecord, Expense, csv_text, date_text_es, js_number, money, short_date_es, today_iso};
+use schwarck_ui::*;
+use serde_json::Value;
+
+/// `fmt`: en la moneda principal.
+fn fmt(v: f64) -> String {
+    money(v, BASE_CURRENCY)
+}
+
+/// `Widget` con su `footer` (`px-3 pt-2 pb-1 text-xs text-muted`).
+fn with_footer(w: Div, footer: String, p: Palette) -> Div {
+    w.child(div().px(px(12.0)).pt(px(8.0)).pb(px(4.0)).text_xs().text_color(p.muted).child(footer))
+}
+
+/// `grid gap-4 lg:grid-cols-3` con el primero en `lg:col-span-2`.
+fn charts_row(app: &SchwarckApp, chart: Div, donut: Div) -> Div {
+    if app.view_w >= 1024.0 {
+        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(chart.col_span(2)).child(donut)
+    } else {
+        div().w_full().flex().flex_col().gap(px(16.0)).child(chart).child(donut)
+    }
+}
+
+/// Las columnas invisibles que siguen al ratón en el gráfico (como en Ventas).
+fn chart_hover(prefix: &'static str, n: usize, cx: &mut Context<SchwarckApp>) -> Vec<AnyElement> {
+    (0..n)
+        .map(|i| {
+            div()
+                .id(ElementId::Name(format!("{prefix}-hv-{i}").into()))
+                .flex_1()
+                .h_full()
+                .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
+                    if *h && this.docs_chart_focus != Some(i) {
+                        this.docs_chart_focus = Some(i);
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        })
+        .collect()
+}
+
+fn chart_wrap(id: &'static str, chart: Div, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .on_hover(cx.listener(|this, h: &bool, _w, cx| {
+            if !*h && this.docs_chart_focus.is_some() {
+                this.docs_chart_focus = None;
+                cx.notify();
+            }
+        }))
+        .child(chart)
+        .into_any_element()
+}
+
+fn donut_wrap(id: &'static str, donut: Div, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .on_hover(cx.listener(|this, h: &bool, _w, cx| {
+            if !*h && this.docs_donut_focus.is_some() {
+                this.docs_donut_focus = None;
+                cx.notify();
+            }
+        }))
+        .child(donut)
+        .into_any_element()
+}
+
+/// «Ver como tabla» / «Ver el gráfico» (`Button size="sm" variant="ghost"`).
+fn table_toggle(app: &SchwarckApp, id: &'static str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    hero_button(id, if app.dinero_chart_table { "Ver el gráfico" } else { "Ver como tabla" }, BtnVariant::Ghost, p)
+        .on_click(cx.listener(|this, _ev, _w, cx| {
+            this.dinero_chart_table = !this.dinero_chart_table;
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// Una celda de cabecera de `Table` (`px-4 py-2.5 text-xs font-medium text-muted`), sin ordenar.
+fn th(label: &str, width: Option<f32>, end: bool, p: Palette) -> AnyElement {
+    let mut c = div().h(px(36.0)).px(px(14.0)).flex().items_center().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label.to_string());
+    c = match width {
+        Some(w) => c.w(px(w)).flex_none(),
+        None => c.flex_1().min_w(px(0.0)),
+    };
+    if end {
+        c = c.justify_end();
+    }
+    c.into_any_element()
+}
+
+/// Una celda de `Table` (`px-4 py-3 text-sm`).
+fn td(width: Option<f32>, end: bool) -> Div {
+    let c = div().px(px(14.0)).flex().items_center().min_w(px(0.0));
+    let c = match width {
+        Some(w) => c.w(px(w)).flex_none(),
+        None => c.flex_1(),
+    };
+    if end { c.justify_end() } else { c }
+}
+
+/// `Table.ScrollContainer` con su `min-w-[…]`.
+fn table_scroll(id: &'static str, min_w: f32, table: Div) -> AnyElement {
+    div().id(id).w_full().overflow_x_scroll().child(div().w_full().min_w(px(min_w)).child(table)).into_any_element()
+}
+
+/* ── Cobros ─────────────────────────────────────────────────────────────── */
+
+pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let today = today_iso();
+    let docs = &app.snapshot.docs;
+    let customers = &app.snapshot.customers;
+    let rec = dinero::receivable(docs);
+    let month = dinero::collected(docs, &dinero::period_range("month", &today).range);
+    let year = dinero::collected(docs, &dinero::period_range("year", &today).range);
+    let open = dinero::open_by_due(&rec.open);
+    let history = dinero::payment_history(docs);
+    let months = dinero::billed_and_collected(docs, 12, &today);
+    let aging = dinero::aging(&rec.open, &today);
+
+    let header = page_header("DINERO", "Cobros", "Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.", None, p);
+
+    // «Cobrado y facturado»: `ComposedChart` de barras con «Este mes» y «Este año» arriba.
+    let labels: Vec<String> = months.iter().map(|m| m.label.clone()).collect();
+    let chart = composed_chart_full(
+        Some((&app.chart_hover_reg, "cobros-chart")),
+        labels,
+        vec![
+            ChartSeries { name: "Facturado".into(), kind: SeriesKind::Bar, color: p.cat_other, values: months.iter().map(|m| m.billed).collect() },
+            ChartSeries { name: "Cobrado".into(), kind: SeriesKind::Bar, color: p.chart_in, values: months.iter().map(|m| m.collected).collect() },
+        ],
+        220.0,
+        app.dinero_chart_table,
+        app.docs_chart_focus,
+        chart_hover("cb-ch", months.len(), cx),
+        vec![],
+        "$",
+        "",
+        true,
+        "Mes",
+        Some(table_toggle(app, "cb-ch-table", p, cx)),
+        p,
+    );
+    let figure = |label: &str, v: f64| div().flex().gap(px(4.0)).child(label.to_string()).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(v)));
+    let action = div().flex().gap(px(16.0)).text_xs().text_color(p.muted).child(figure("Este mes", month.sum)).child(figure("Este año", year.sum)).into_any_element();
+    let chart_card = widget_pro("Cobrado y facturado", Some(format!("Últimos 12 meses, en {BASE_CURRENCY}").into()), Some(action), false, chart_wrap("cb-ch-outer", chart, cx), p);
+
+    // «Por cobrar» según el atraso (`aging`): al día, 1–30, 31–60 y más de 60 días.
+    let n_open = rec.open.len();
+    let desc = if rec.skipped > 0 {
+        format!("{} en otra moneda sin equivalencia", rec.skipped)
+    } else {
+        format!("{n_open} {}", if n_open == 1 { "factura abierta" } else { "facturas abiertas" })
+    };
+    let donut_body: AnyElement = if n_open > 0 {
+        let colors = [p.success, p.warning, p.chart_out, p.danger];
+        let parts: Vec<DonutPart> = aging.iter().zip(colors).map(|(b, c)| DonutPart { label: b.label.into(), value: b.value, color: Some(c) }).collect();
+        let money_fmt = |v: f64| fmt(v);
+        let legend = legend_rows_max("cb-dn", &parts, 4, app.docs_donut_focus, &money_fmt, p, cx);
+        let donut = donut_chart_fmt_max(&parts, 4, "Por cobrar", None, 150.0, DonutLayout::Stack, app.docs_donut_focus, legend, &money_fmt, p);
+        donut_wrap("cb-dn-outer", donut, cx)
+    } else {
+        empty_state(IconName::CircleDollar, "Nada por cobrar", "Todo lo facturado está cobrado.", None, p).into_any_element()
+    };
+    let donut_card = widget_pro("Por cobrar", Some(desc.into()), None, false, donut_body, p);
+
+    // Las pestañas con su cuenta (`ms-1 text-xs text-muted`).
+    let idx = usize::from(app.cobros_history);
+    let tab = |i: usize, key: &str, label: &str, n: usize, cx: &mut Context<SchwarckApp>| {
+        tab_item(ElementId::Name(format!("cb-tab-{key}").into()), None, label.to_string(), idx == i, TabsVariant::Track, p)
+            .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(n.to_string()))
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                this.cobros_history = i == 1;
+                cx.notify();
+            }))
+            .into_any_element()
+    };
+    let tabs = sliding_tabs(&app.tabs_reg, "cobros-tabs", idx, TabsVariant::Track, vec![tab(0, "open", "Por cobrar", open.len(), cx), tab(1, "hist", "Historial", history.len(), cx)], p);
+
+    let body: AnyElement = if !app.cobros_history {
+        if open.is_empty() {
+            empty_state(IconName::CircleDollar, "Nada por cobrar", "Las facturas con saldo pendiente salen aquí, la más urgente primero.", None, p).into_any_element()
+        } else {
+            open_table(&open, customers, &today, p, cx)
+        }
+    } else if history.is_empty() {
+        empty_state(IconName::Receipt, "Todavía no hay cobros", "Cada pago que registres en una factura sale aquí.", None, p).into_any_element()
+    } else {
+        history_table(&history, customers, p, cx)
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(24.0))
+        .child(header)
+        .child(charts_row(app, chart_card, donut_card))
+        .child(div().flex().flex_col().gap(px(16.0)).child(tabs).child(body))
+        .into_any_element()
+}
+
+/// «Facturas por cobrar»: Factura, Cliente, Vence, Falta, Estado y «Registrar».
+fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer], today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let (w_num, w_due, w_left, w_state, w_pay) = (150.0, 110.0, 140.0, 140.0, 130.0);
+    let headers = vec![
+        th("Factura", Some(w_num), false, p),
+        th("Cliente", None, false, p),
+        th("Vence", Some(w_due), false, p),
+        th("Falta", Some(w_left), true, p),
+        th("Estado", Some(w_state), false, p),
+        th("Cobrar", Some(w_pay), true, p),
+    ];
+    let n = open.len();
+    let rows: Vec<AnyElement> = open
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let (label, tone) = forms::doc_status(&dinero::status_of(d, today));
+            let due = d.due_date.as_deref().unwrap_or("");
+            let late = !due.is_empty() && due < today;
+            let id_open = d.id.clone();
+            let id_pay = d.id.clone();
+            let cells = vec![
+                td(Some(w_num), false).font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".to_string() } else { d.number.clone() }).into_any_element(),
+                td(None, false).child(div().truncate().child(d.customer_name(customers))).into_any_element(),
+                td(Some(w_due), false).text_color(if late { p.danger } else { p.muted }).child(if due.is_empty() { "—".to_string() } else { short_date_es(due) }).into_any_element(),
+                td(Some(w_left), true).child(money(d.totals().due, &d.currency)).into_any_element(),
+                td(Some(w_state), false).child(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)).into_any_element(),
+                td(Some(w_pay), true)
+                    .child(
+                        hero_button(ElementId::Name(format!("cb-pay-{}", d.id).into()), "Registrar", BtnVariant::Secondary, p)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _ev, window, cx| {
+                                cx.stop_propagation();
+                                this.open_payment(&id_pay, window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            ];
+            data_grid_row_at(i, n, ElementId::Name(format!("cb-row-{}", d.id).into()), false, cells, p)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&id_open, cx)))
+                .into_any_element()
+        })
+        .collect();
+    table_scroll("cb-open-scroll", 720.0, data_grid_shell(None, headers, rows, p))
+}
+
+/// «Historial de cobros»: Fecha, Cliente, Factura, Forma, Importe y «En USD».
+fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Customer], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let (w_date, w_num, w_method, w_amount, w_base) = (110.0, 150.0, 170.0, 140.0, 150.0);
+    let headers = vec![
+        th("Fecha", Some(w_date), false, p),
+        th("Cliente", None, false, p),
+        th("Factura", Some(w_num), false, p),
+        th("Forma", Some(w_method), false, p),
+        th("Importe", Some(w_amount), true, p),
+        th(&format!("En {BASE_CURRENCY}"), Some(w_base), true, p),
+    ];
+    let n = history.len();
+    let rows: Vec<AnyElement> = history
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let id_open = h.d.id.clone();
+            let mut method = td(Some(w_method), false).gap(px(8.0)).child(if h.p.method.is_empty() { "—".to_string() } else { h.p.method.clone() });
+            if !h.p.receipt_id.is_empty() {
+                method = method.child(hero_chip_sized("Recibo", Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p));
+            }
+            let mut in_base = div().flex().flex_col().items_end().text_color(p.muted).child(match h.base {
+                Some(b) => fmt(b),
+                None => "Sin tasa".to_string(),
+            });
+            if h.p.rate != 0.0 {
+                in_base = in_base.child(div().text_xs().child(format!("a {} ({})", js_number(h.p.rate), h.p.rate_source)));
+            }
+            let cells = vec![
+                td(Some(w_date), false).child(short_date_es(&h.p.date)).into_any_element(),
+                td(None, false).child(div().truncate().child(h.d.customer_name(customers))).into_any_element(),
+                td(Some(w_num), false).text_color(p.muted).child(h.d.number.clone()).into_any_element(),
+                method.into_any_element(),
+                td(Some(w_amount), true).child(money(h.p.amount, &h.d.currency)).into_any_element(),
+                td(Some(w_base), true).child(in_base).into_any_element(),
+            ];
+            data_grid_row_at(i, n, ElementId::Name(format!("cb-h-{}-{}", h.d.id, h.p.id).into()), false, cells, p)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&id_open, cx)))
+                .into_any_element()
+        })
+        .collect();
+    table_scroll("cb-hist-scroll", 760.0, data_grid_shell(None, headers, rows, p))
+}
+
+/* ── Gastos ─────────────────────────────────────────────────────────────── */
+
+/// `VendorMark`: `Avatar size="sm" variant="soft"` con la inicial (el logo de su web se ve en el
+/// panel web; el escritorio no descarga imágenes de fuera).
+fn vendor_mark(name: &str, p: Palette) -> Div {
+    let first: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    div()
+        .size(px(32.0))
+        .flex_none()
+        .rounded(px(16.0))
+        .bg(p.chip_soft_bg(Tone::Default))
+        .text_color(p.chip_soft_fg(Tone::Default))
+        .text_size(px(12.0))
+        .font_weight(FontWeight::MEDIUM)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(first)
+}
+
+fn cat_color(c: &Category) -> gpui::Hsla {
+    rgb(dinero::cat_hex(&c.color)).into()
+}
+
+pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let new_btn = hero_button_md("gs-new", Some(IconName::Plus), "Nuevo gasto", BtnVariant::Primary, p)
+        .on_click(cx.listener(|this, _ev, window, cx| this.open_expense(None, window, cx)))
+        .into_any_element();
+    let header = page_header("DINERO", "Gastos", "Lo que sale, con su recibo. En otra moneda, con la tasa del día.", Some(new_btn), p);
+
+    // «Gastos» y «Categorías» (`#/gastos` y `#/gastos/categorias`); el periodo solo en «Gastos».
+    let cats_view = app.gastos_categories;
+    let vidx = usize::from(cats_view);
+    let view_tab = |i: usize, key: &str, label: &str, cx: &mut Context<SchwarckApp>| {
+        tab_item(ElementId::Name(format!("gs-view-{key}").into()), None, label.to_string(), vidx == i, TabsVariant::Track, p)
+            .on_click(cx.listener(move |this, _ev, window, cx| this.gastos_view(i == 1, window, cx)))
+            .into_any_element()
+    };
+    let view_tabs = sliding_tabs(&app.tabs_reg, "gastos-view-tabs", vidx, TabsVariant::Track, vec![view_tab(0, "list", "Gastos", cx), view_tab(1, "cats", "Categorías", cx)], p);
+    let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(view_tabs);
+    if !cats_view {
+        let pidx = dinero::PERIODS.iter().position(|(k, _)| *k == app.home_period).unwrap_or(2);
+        let items: Vec<AnyElement> = dinero::PERIODS
+            .iter()
+            .enumerate()
+            .map(|(i, &(key, label))| {
+                tab_item(ElementId::Name(format!("gs-per-{key}").into()), None, label, i == pidx, TabsVariant::Underline, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.home_period = key;
+                        this.save_period();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        bar = bar.child(sliding_tabs(&app.tabs_reg, "gastos-period-tabs", pidx, TabsVariant::Underline, items, p));
+    }
+    let page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(bar);
+    if cats_view {
+        return page.child(categories_panel(app, p, cx)).into_any_element();
+    }
+
+    let today = today_iso();
+    let q = app.in_ventas_search.read(cx).value().to_string();
+    let expenses = &app.snapshot.expenses;
+    let cats = &app.snapshot.categories;
+    let data = dinero::expenses_view(expenses, app.home_period, &q, &today);
+    let per_month = dinero::spent_by_month(expenses, 12, &today);
+
+    // «Gastado por mes» con lo del periodo, su variación (subir es malo) y el pie.
+    let chart = composed_chart_full(
+        Some((&app.chart_hover_reg, "gastos-chart")),
+        per_month.iter().map(|m| m.1.clone()).collect(),
+        vec![ChartSeries { name: "Gastado".into(), kind: SeriesKind::Bar, color: p.chart_out, values: per_month.iter().map(|m| m.2).collect() }],
+        220.0,
+        app.dinero_chart_table,
+        app.docs_chart_focus,
+        chart_hover("gs-ch", per_month.len(), cx),
+        vec![],
+        "$",
+        "",
+        false,
+        "Mes",
+        Some(table_toggle(app, "gs-ch-table", p, cx)),
+        p,
+    );
+    let mut action = div().flex().items_center().gap(px(8.0)).text_xs().text_color(p.muted).child("En el periodo").child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(data.now.sum)));
+    if let Some(delta) = data.delta {
+        action = action.child(trend_chip(delta, false, None, p));
+    }
+    let vendors_n = app.snapshot.vendors.len();
+    let mut footer = format!(
+        "{} {} en el periodo · {} con recibo · {vendors_n} proveedores",
+        data.count,
+        if data.count == 1 { "gasto" } else { "gastos" },
+        data.with_receipt
+    );
+    if data.now.skipped > 0 {
+        footer.push_str(&format!(" · {} sin tasa", data.now.skipped));
+    }
+    let chart_card = with_footer(
+        widget_pro("Gastado por mes", Some(format!("Últimos 12 meses, en {BASE_CURRENCY}").into()), Some(action.into_any_element()), false, chart_wrap("gs-ch-outer", chart, cx), p),
+        footer,
+        p,
+    );
+
+    // «Por categoría»: la mayor arriba; sin color propio (o en gris), el de la paleta.
+    let cat_of = |id: &str| cats.iter().find(|c| !id.is_empty() && c.id == id);
+    let top = data.by_cat.first().map(|(id, _)| cat_of(id).map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".into()));
+    let donut_body: AnyElement = if data.by_cat.is_empty() {
+        empty_state(IconName::Wallet, "Sin gastos", "En este periodo no hay gastos.", None, p).into_any_element()
+    } else {
+        let parts: Vec<DonutPart> = data
+            .by_cat
+            .iter()
+            .map(|(id, sum)| {
+                let c = cat_of(id);
+                DonutPart {
+                    label: c.map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".into()),
+                    value: *sum,
+                    color: c.and_then(|c| dinero::donut_hex(&c.color)).map(|h| rgb(h).into()),
+                }
+            })
+            .collect();
+        let money_fmt = |v: f64| fmt(v);
+        let legend = legend_rows_max("gs-dn", &parts, 6, app.docs_donut_focus, &money_fmt, p, cx);
+        let donut = donut_chart_fmt_max(&parts, 6, "Gastado", None, 150.0, DonutLayout::Stack, app.docs_donut_focus, legend, &money_fmt, p);
+        donut_wrap("gs-dn-outer", donut, cx)
+    };
+    let donut_card = widget_pro("Por categoría", Some(top.map(|t| format!("La mayor: {t}")).unwrap_or_else(|| "En el periodo".into()).into()), None, false, donut_body, p);
+
+    let search_w = if app.view_w >= 640.0 { 384.0 } else { (app.view_w - 56.0).max(200.0) };
+    let mut page = page.child(charts_row(app, chart_card, donut_card)).child(crate::views::ventas_search_field(app, "gs-search-x", search_w, p, cx));
+
+    if data.months.is_empty() {
+        let action = hero_button_md("gs-empty-new", None, "Nuevo gasto", BtnVariant::Primary, p)
+            .on_click(cx.listener(|this, _ev, window, cx| this.open_expense(None, window, cx)))
+            .into_any_element();
+        let title = if expenses.is_empty() { "Todavía no hay gastos" } else { "Nada en este periodo" };
+        return page
+            .child(empty_state(IconName::Wallet, title, "Apunta lo que pagas con su recibo y sabrás cuánto te queda de verdad.", Some(action), p))
+            .into_any_element();
+    }
+    let wide = app.view_w >= 640.0;
+    for (key, list) in &data.months {
+        let total: f64 = list.iter().map(|e| dinero::expense_base(e).unwrap_or(0.0)).sum();
+        let mut rows = div().mx(px(-8.0)).flex().flex_col();
+        for e in list {
+            rows = rows.child(expense_row(app, e, wide, p, cx));
+        }
+        page = page.child(panel(&dinero::month_text(key), Some(fmt(total)), None, rows, p));
+    }
+    page.into_any_element()
+}
+
+/// Una fila del `ListView` de un mes: la casilla, el proveedor, el concepto con lo de debajo y, a
+/// la derecha, la categoría, el clip del recibo y el importe (con lo que vale en la principal).
+fn expense_row(app: &SchwarckApp, e: &Expense, wide: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let sel = app.selected_ids.contains(&e.id);
+    let vendor = app.snapshot.vendors.iter().find(|v| !e.vendor_id.is_empty() && v.id == e.vendor_id);
+    let vendor_name = vendor.map(|v| v.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.vendor.clone());
+    let desc: Vec<String> = [vendor_name.clone(), e.method.clone(), date_text_es(&e.date)].into_iter().filter(|s| !s.is_empty()).collect();
+    let mark_name = if !vendor_name.is_empty() { vendor_name.clone() } else { e.title.clone() };
+    let group: SharedString = format!("gs-row-{}", e.id).into();
+    let border = if sel { p.accent } else { p.surface_tertiary };
+    let mut boxed = div()
+        .size(px(18.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border_2()
+        .border_color(border)
+        .when(sel, |d| d.bg(p.accent).child(icon(IconName::Check, 12.0, p.accent_fg)));
+    if !sel {
+        boxed = boxed.group_hover(group.clone(), |s| s.border_color(p.muted));
+    }
+    let id_sel = e.id.clone();
+    let check = div()
+        .id(ElementId::Name(format!("gs-chk-{}", e.id).into()))
+        .flex_none()
+        .m(px(-6.0))
+        .p(px(6.0))
+        .cursor_pointer()
+        .child(boxed)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&id_sel, cx)));
+    let mut end = div().flex().flex_none().items_center().gap(px(8.0)).text_sm();
+    if wide && let Some(c) = app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id) {
+        end = end.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .rounded_full()
+                .bg(p.surface_tertiary)
+                .px(px(4.0))
+                .h(px(20.0))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.fg)
+                .child(div().size(px(6.0)).rounded_full().bg(cat_color(c)))
+                .child(div().px(px(2.0)).child(c.name.clone())),
+        );
+    }
+    if e.receipt_id().is_some() {
+        end = end.child(icon(IconName::Paperclip, 16.0, p.muted));
+    }
+    let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
+    let mut amount = div().w(px(112.0)).flex().flex_col().items_end().child(div().text_color(p.fg).child(money(-e.amount, cur)));
+    if cur != BASE_CURRENCY {
+        amount = amount.child(div().text_xs().text_color(p.muted).child(match dinero::expense_base(e) {
+            Some(b) => format!("≈ {}", money(-b, BASE_CURRENCY)),
+            None => "Sin tasa".to_string(),
+        }));
+    }
+    end = end.child(amount);
+    let hover = p.surface_secondary;
+    let id_open = e.id.clone();
+    div()
+        .id(ElementId::Name(format!("gs-row-{}", e.id).into()))
+        .group(group)
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .rounded(px(17.6))
+        .px(px(12.0))
+        .py(px(10.0))
+        .cursor_pointer()
+        .when(sel, |d| d.bg(p.accent.opacity(0.08)))
+        .when(!sel, |d| d.hover(move |s| s.bg(hover)))
+        .child(check)
+        .child(vendor_mark(&mark_name, p))
+        .child(
+            div()
+                .flex()
+                .min_w(px(0.0))
+                .flex_1()
+                .flex_col()
+                .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.title.clone()))
+                .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
+        )
+        .child(end)
+        .on_click(cx.listener(move |this, _ev, window, cx| this.open_expense(Some(&id_open), window, cx)))
+        .into_any_element()
+}
+
+/// `Categorias`: cada una con su color (tocarlo pasa al siguiente), su nombre, cuántos gastos la
+/// usan, subir, bajar, archivar o activar y, si no la usa nadie, borrar.
+fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let cats = dinero::sorted_categories(&app.snapshot.categories, true);
+    // `<Button size="sm"><Plus />Nueva</Button>`.
+    let add = hero_button_icon("gs-cat-new", IconName::Plus, "Nueva", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.category_new(window, cx)));
+    let mut list = div().flex().flex_col().gap(px(8.0));
+    let last = cats.len().saturating_sub(1);
+    for (i, c) in cats.iter().enumerate() {
+        let uses = app.snapshot.expenses.iter().filter(|e| e.category_id == c.id).count();
+        let cid = c.id.clone();
+        let swatch = div()
+            .id(ElementId::Name(format!("gs-cat-col-{}", c.id).into()))
+            .size(px(24.0))
+            .flex_none()
+            .rounded_full()
+            .border_2()
+            .border_color(p.surface)
+            .bg(cat_color(c))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.category_next_color(&cid, cx)));
+        let name: AnyElement = match app.cat_inputs.get(&c.id) {
+            Some(st) => secondary_input(app, st, p).into_any_element(),
+            None => {
+                let cid = c.id.clone();
+                let text = c.name.clone();
+                secondary_frame(div().px(px(12.0)).text_sm().text_color(p.fg).child(text).into_any_element(), false, p)
+                    .id(ElementId::Name(format!("gs-cat-name-{}", c.id).into()))
+                    .cursor_text()
+                    .on_click(cx.listener(move |this, _ev, window, cx| this.category_input(&cid, true, window, cx)))
+                    .into_any_element()
+            }
+        };
+        let seg = |key: &str, ico: Option<IconName>, label: Option<&str>, edge: SegmentEdge, enabled: bool| {
+            let b = group_segment_button_edge(ElementId::Name(format!("gs-cat-{key}-{}", c.id).into()), ico, label.map(|l| SharedString::from(l.to_string())), BtnVariant::Ghost, BtnSize::Sm, edge, p);
+            if enabled { b } else { b.opacity(0.5).cursor_default() }
+        };
+        let (up_id, down_id, arch_id, del_id) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
+        let mut group: Vec<AnyElement> = vec![
+            seg("up", Some(IconName::ArrowUp), None, SegmentEdge::Left, i > 0)
+                .when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.category_move(&up_id, true, cx))))
+                .into_any_element(),
+            button_group_separator(false, p).into_any_element(),
+            seg("down", Some(IconName::ArrowDown), None, SegmentEdge::Middle, i < last)
+                .when(i < last, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.category_move(&down_id, false, cx))))
+                .into_any_element(),
+            button_group_separator(false, p).into_any_element(),
+            seg("arch", None, Some(if c.archived { "Activar" } else { "Archivar" }), if uses == 0 { SegmentEdge::Middle } else { SegmentEdge::Right }, true)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.category_toggle_archived(&arch_id, cx)))
+                .into_any_element(),
+        ];
+        if uses == 0 {
+            group.push(button_group_separator(false, p).into_any_element());
+            group.push(
+                seg("del", Some(IconName::TrashBin), None, SegmentEdge::Right, true)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.category_delete(&del_id, cx)))
+                    .into_any_element(),
+            );
+        }
+        list = list.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(16.0))
+                .bg(p.surface_secondary)
+                .p(px(8.0))
+                .when(c.archived, |d| d.opacity(0.6))
+                .child(swatch)
+                .child(div().flex_1().min_w(px(160.0)).child(name))
+                .child(div().text_xs().text_color(p.muted).child(if uses == 0 {
+                    "Sin gastos".to_string()
+                } else {
+                    format!("{uses} {}", if uses == 1 { "gasto" } else { "gastos" })
+                }))
+                .child(button_group(group, BtnVariant::Ghost, p)),
+        );
+    }
+    panel("Categorías", Some("Archivar una la quita del formulario sin tocar los gastos que ya la usan.".into()), Some(add.into_any_element()), list, p).into_any_element()
+}
+
+/// `Input variant="secondary"`: fondo `--default` sin sombra, `--default-hover` al pasar.
+fn secondary_frame(control: AnyElement, focused: bool, p: Palette) -> Div {
+    let hover = p.default_hover;
+    let f = hero_field_group(control, focused, false, p).bg(p.surface_tertiary).hover(move |s| s.bg(hover));
+    if focused { f } else { f.shadow(Vec::new()) }
+}
+
+fn secondary_input(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Div {
+    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+    secondary_frame(input.into_any_element(), app.focused_input == Some(st.entity_id()), p)
+}
+
+/// La `ActionBar` de Gastos: «Cambiar categoría», «Exportar CSV» y «Borrar».
+pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<AnyElement> {
+    let n = app.snapshot.expenses.iter().filter(|e| app.selected_ids.contains(&e.id)).count();
+    if n == 0 {
+        return None;
+    }
+    let actions: [(&'static str, IconName, &str, bool); 3] =
+        [("category", IconName::Tag, "Cambiar categoría", false), ("csv", IconName::ArrowDownToLine, "Exportar CSV", false), ("delete", IconName::TrashBin, "Borrar", true)];
+    let els: Vec<AnyElement> = actions
+        .into_iter()
+        .map(|(id, ico, label, danger)| {
+            action_bar_button(ElementId::Name(format!("gsb-{id}").into()), ico, label, danger, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _ev, window, cx| this.expenses_bulk(id, window, cx)))
+                .into_any_element()
+        })
+        .collect();
+    let clear = action_bar_clear("gsb-clear", p)
+        .on_click(cx.listener(|this, _ev, _w, cx| {
+            this.selected_ids.clear();
+            cx.notify();
+        }))
+        .into_any_element();
+    Some(floating_action_bar(app.action_bar_seq, n, els, clear, p).into_any_element())
+}
+
+/* ── Lo que hace la pantalla ───────────────────────────────────────────── */
+
+impl SchwarckApp {
+    /// `useEffect(() => ensureCategories(), [])`: la primera vez se proponen las categorías de
+    /// siempre. Solo con la cuenta ya descargada (si no, se duplicarían las que creó la web).
+    pub fn gastos_ensure_categories(&mut self) {
+        if !self.snapshot.categories.is_empty() || !self.db.crm_pulled_once() {
+            return;
+        }
+        if self.db.ensure_categories().unwrap_or(0) > 0 {
+            self.refresh_data();
+        }
+    }
+
+    /// «Gastos» o «Categorías».
+    pub fn gastos_view(&mut self, categories: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Es la misma pantalla con otra ruta: lo marcado sigue marcado.
+        self.gastos_categories = categories;
+        if categories {
+            let ids: Vec<String> = self.snapshot.categories.iter().map(|c| c.id.clone()).collect();
+            for id in ids {
+                self.category_input(&id, false, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// El campo del nombre de una categoría (se guarda al escribir, como `onChange` → `put`).
+    pub fn category_input(&mut self, id: &str, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.cat_inputs.contains_key(id) {
+            let Some(name) = self.snapshot.categories.iter().find(|c| c.id == id).map(|c| c.name.clone()) else { return };
+            let st = cx.new(|cx| InputState::new(window, cx).default_value(name));
+            let cid = id.to_string();
+            cx.subscribe_in(&st, window, move |this, st, ev: &InputEvent, _w, cx| match ev {
+                InputEvent::Change => {
+                    let text: String = st.read(cx).value().chars().take(60).collect();
+                    if let Some(mut c) = this.snapshot.categories.iter().find(|c| c.id == cid).cloned()
+                        && c.name != text
+                    {
+                        c.name = text;
+                        let _ = this.db.save_category(c);
+                        this.refresh_data();
+                        cx.notify();
+                    }
+                }
+                _ => cx.notify(),
+            })
+            .detach();
+            self.cat_inputs.insert(id.to_string(), st);
+        }
+        if focus && let Some(st) = self.cat_inputs.get(id).cloned() {
+            st.update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// «Nueva»: «Nueva categoría» con el color que toca, al final.
+    pub fn category_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let c = dinero::new_category(&self.snapshot.categories);
+        if let Ok(saved) = self.db.save_category(c) {
+            self.refresh_data();
+            self.category_input(&saved.id, false, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn category_next_color(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(mut c) = self.snapshot.categories.iter().find(|c| c.id == id).cloned() {
+            c.color = dinero::next_color(&c.color).into();
+            let _ = self.db.save_category(c);
+            self.refresh_data();
+        }
+        cx.notify();
+    }
+
+    pub fn category_move(&mut self, id: &str, up: bool, cx: &mut Context<Self>) {
+        let sorted = dinero::sorted_categories(&self.snapshot.categories, true);
+        let Some(i) = sorted.iter().position(|c| c.id == id) else { return };
+        for c in dinero::move_category(&self.snapshot.categories, i, up) {
+            let _ = self.db.save_category(c);
+        }
+        self.refresh_data();
+        cx.notify();
+    }
+
+    pub fn category_toggle_archived(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(mut c) = self.snapshot.categories.iter().find(|c| c.id == id).cloned() {
+            c.archived = !c.archived;
+            let _ = self.db.save_category(c);
+            self.refresh_data();
+        }
+        cx.notify();
+    }
+
+    /// La papelera solo sale si ningún gasto la usa (y en la web se borra sin preguntar).
+    pub fn category_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.snapshot.expenses.iter().any(|e| e.category_id == id) {
+            return;
+        }
+        let _ = self.db.delete_category(id);
+        self.cat_inputs.remove(id);
+        self.refresh_data();
+        cx.notify();
+    }
+
+    /// Abre `ExpenseForm`: nuevo (la moneda principal, hoy, BCV y la primera categoría) o el gasto.
+    pub fn open_expense(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let first_cat = dinero::sorted_categories(&self.snapshot.categories, false).first().map(|c| c.id.clone()).unwrap_or_default();
+        let mut v: BTreeMap<&'static str, String> = BTreeMap::new();
+        let found = id.and_then(|id| self.snapshot.expenses.iter().find(|e| e.id == id)).cloned();
+        match &found {
+            Some(e) => {
+                let vendor = self.snapshot.vendors.iter().find(|x| !e.vendor_id.is_empty() && x.id == e.vendor_id);
+                v.insert("title", e.title.clone());
+                v.insert("amount", forms::amount_text_es(e.amount));
+                v.insert("currency", if e.currency.is_empty() { BASE_CURRENCY.into() } else { e.currency.clone() });
+                v.insert("rate", forms::amount_text_es(e.rate));
+                v.insert("source", if e.rate_source.is_empty() { "BCV".into() } else { e.rate_source.clone() });
+                v.insert("date", if e.date.is_empty() { forms::local_today() } else { e.date.clone() });
+                v.insert("category", e.category_id.clone());
+                v.insert("vendor", vendor.map(|x| x.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.vendor.clone()));
+                v.insert("domain", vendor.map(|x| x.domain.clone()).unwrap_or_default());
+                v.insert("method", e.method.clone());
+                v.insert("notes", e.notes.clone());
+                v.insert("receipt", if e.receipt.is_object() { e.receipt.to_string() } else { String::new() });
+            }
+            None => {
+                v.insert("amount", "0".into());
+                v.insert("currency", BASE_CURRENCY.into());
+                v.insert("rate", "0".into());
+                v.insert("source", "BCV".into());
+                v.insert("date", forms::local_today());
+                v.insert("category", first_cat);
+            }
+        }
+        self.editing_expense_id = found.map(|e| e.id);
+        let kind = if self.editing_expense_id.is_some() { ModalKind::EditExpense } else { ModalKind::NewExpense };
+        self.prefill_form(kind, v, window, cx);
+    }
+
+    /// `onSubmit` de `ExpenseForm`: valida, pone al día el proveedor y guarda.
+    pub fn submit_expense(&mut self, v: &BTreeMap<&'static str, String>, cx: &mut Context<Self>) -> bool {
+        let text = |k: &str| v.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
+        let num = |k: &str| forms::parse_amount_es(v.get(k).map(String::as_str).unwrap_or("")).unwrap_or(0.0);
+        let currency = Some(text("currency")).filter(|c| !c.is_empty()).unwrap_or_else(|| BASE_CURRENCY.into());
+        let needs_rate = currency != BASE_CURRENCY;
+        let (title, amount, rate) = (text("title"), num("amount"), num("rate"));
+        if let Some(err) = dinero::expense_error(&title, amount, needs_rate, rate) {
+            self.form_error = Some(err.into());
+            cx.notify();
+            return false;
+        }
+        let editing = self.editing_expense_id.clone();
+        let mut x = editing.as_ref().and_then(|id| self.snapshot.expenses.iter().find(|e| &e.id == id)).cloned().unwrap_or_default();
+        let cat = text("category");
+        let clean_cat = if self.snapshot.categories.iter().any(|c| c.id == cat) { cat } else { String::new() };
+        let vendor_name = text("vendor");
+        let (vendor_id, vendor_save) = dinero::upsert_vendor(&vendor_name, &dinero::clean_domain(&text("domain")), &clean_cat, &self.snapshot.vendors);
+        if let Some(vd) = vendor_save {
+            let _ = self.db.save_vendor(vd);
+        }
+        x.title = title.chars().take(120).collect();
+        x.amount = schwarck_core::finance::round2(amount);
+        x.currency = currency;
+        x.rate = if needs_rate { rate } else { 0.0 };
+        x.rate_base = if needs_rate { BASE_CURRENCY.into() } else { String::new() };
+        x.rate_source = if needs_rate { text("source") } else { String::new() };
+        x.date = Some(text("date")).filter(|d| !d.is_empty()).unwrap_or_else(forms::local_today);
+        x.category_id = clean_cat;
+        x.method = text("method").chars().take(60).collect();
+        x.notes = text("notes").chars().take(2000).collect();
+        x.vendor = vendor_name;
+        x.vendor_id = vendor_id;
+        x.receipt = serde_json::from_str::<Value>(&text("receipt")).ok().filter(Value::is_object).unwrap_or(Value::Null);
+        x.extra.remove("concept");
+        let _ = self.db.save_expense(x);
+        self.editing_expense_id = None;
+        self.close_modal(cx);
+        self.reload(if editing.is_some() { "Gasto guardado" } else { "Gasto añadido" }, Tone::Success, cx);
+        true
+    }
+
+    /// La papelera del formulario: «¿Eliminar «t»?» (con «Se borra también su recibo.»).
+    pub fn expense_ask_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editing_expense_id.as_ref().and_then(|id| self.snapshot.expenses.iter().find(|e| &e.id == id)).cloned() else { return };
+        self.request_delete(
+            ConfirmDelete {
+                table: "crm_expenses",
+                ids: vec![e.id.clone()],
+                heading: format!("¿Eliminar «{}»?", e.title),
+                message: if e.receipt_id().is_some() { "Se borra también su recibo.".into() } else { String::new() },
+                close_editor: true,
+            },
+            cx,
+        );
+    }
+
+    /// Lo que pasa al confirmar: desde el formulario se cierra sin aviso; desde la barra, «Gasto
+    /// borrado.» o «N gastos borrados.» y se suelta lo marcado.
+    pub fn expenses_delete_now(&mut self, ids: &[String], from_form: bool, cx: &mut Context<Self>) {
+        for id in ids {
+            let _ = self.db.delete_expense(id);
+            self.selected_ids.remove(id);
+        }
+        if from_form {
+            self.editing_expense_id = None;
+            self.close_modal(cx);
+            self.refresh_data();
+            cx.notify();
+        } else {
+            self.selected_ids.clear();
+            self.refresh_data();
+            let n = ids.len();
+            self.push_toast(if n == 1 { "Gasto borrado.".to_string() } else { format!("{n} gastos borrados.") }, Tone::Default, cx);
+        }
+    }
+
+    /// Las acciones de la barra sobre lo marcado.
+    pub fn expenses_bulk(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen: Vec<Expense> = self.snapshot.expenses.iter().filter(|e| self.selected_ids.contains(&e.id)).cloned().collect();
+        if chosen.is_empty() {
+            return;
+        }
+        match action {
+            "category" => {
+                let first = dinero::sorted_categories(&self.snapshot.categories, false).first().map(|c| c.id.clone()).unwrap_or_default();
+                let v = BTreeMap::from([("category", first), ("__n", chosen.len().to_string())]);
+                self.prefill_form(ModalKind::RecatExpenses, v, window, cx);
+            }
+            "csv" => {
+                let refs: Vec<&Expense> = chosen.iter().collect();
+                let rows = dinero::expenses_csv(&refs, &self.snapshot.vendors, &self.snapshot.categories);
+                let dir = schwarck_core::downloads_dir();
+                let stem = format!("gastos-{}", today_iso());
+                let mut path = dir.join(format!("{stem}.csv"));
+                let mut n = 1;
+                while path.exists() {
+                    path = dir.join(format!("{stem} ({n}).csv"));
+                    n += 1;
+                }
+                match std::fs::write(&path, csv_text(&rows)) {
+                    Ok(()) => self.push_toast(format!("{} en el archivo", chosen.len()), Tone::Default, cx),
+                    Err(e) => self.push_toast(format!("No se pudo guardar el archivo: {e}"), Tone::Danger, cx),
+                }
+            }
+            "delete" => {
+                let n = chosen.len();
+                self.request_delete(
+                    ConfirmDelete {
+                        table: "crm_expenses",
+                        ids: chosen.iter().map(|e| e.id.clone()).collect(),
+                        heading: if n == 1 { format!("¿Borrar «{}»?", chosen[0].title) } else { format!("¿Borrar {n} gastos?") },
+                        message: "Se borran también sus recibos. No se puede deshacer.".into(),
+                        close_editor: false,
+                    },
+                    cx,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// «Cambiar»: la categoría elegida a todos los marcados.
+    pub fn submit_recat(&mut self, v: &BTreeMap<&'static str, String>, cx: &mut Context<Self>) {
+        let cat = v.get("category").cloned().unwrap_or_default();
+        let chosen: Vec<Expense> = self.snapshot.expenses.iter().filter(|e| self.selected_ids.contains(&e.id)).cloned().collect();
+        let n = chosen.len();
+        for mut e in chosen {
+            e.category_id = cat.clone();
+            let _ = self.db.save_expense(e);
+        }
+        let name = self.snapshot.categories.iter().find(|c| c.id == cat).map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".into());
+        self.selected_ids.clear();
+        self.close_modal(cx);
+        self.reload(format!("{} a «{name}»", if n == 1 { "Cambiada".to_string() } else { format!("{n} cambiadas") }), Tone::Default, cx);
+    }
+
+    /// Elegir un proveedor del `ComboBox`: su nombre, su web y (en uno nuevo) su categoría.
+    pub fn expense_vendor_picked(&mut self, vendor_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vd) = self.snapshot.vendors.iter().find(|x| x.id == vendor_id).cloned() else { return };
+        self.form_set_text("vendor", &vd.name, window, cx);
+        if !vd.domain.is_empty() {
+            self.form_set_text("domain", &vd.domain, window, cx);
+        }
+        if self.editing_expense_id.is_none() && !vd.category_id.is_empty() && self.snapshot.categories.iter().any(|c| c.id == vd.category_id) {
+            self.form_values.insert("category", vd.category_id.clone());
+        }
+        self.form_open_select = None;
+        cx.notify();
+    }
+}

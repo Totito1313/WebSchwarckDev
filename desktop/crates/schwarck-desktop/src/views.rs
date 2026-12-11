@@ -27,7 +27,7 @@ use schwarck_ui::{
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
     animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
-    composed_chart_interactive, composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row_at, data_grid_shell, donut_chart_interactive,
+    composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row_at, data_grid_shell,
     donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
@@ -246,14 +246,11 @@ fn expense_donut_parts_period(app: &SchwarckApp, start: Option<&str>) -> (Vec<Do
     let mut sums: BTreeMap<String, f64> = BTreeMap::new();
     let mut total = 0.0;
     for e in &app.snapshot.expenses {
-        if e.amount > 0.0 && in_period(&e.date, start) {
-            let key = if e.category.trim().is_empty() {
-                "Sin categoría".to_string()
-            } else {
-                e.category.clone()
-            };
-            *sums.entry(key).or_insert(0.0) += e.amount;
-            total += e.amount;
+        let Some(v) = schwarck_core::dinero::expense_base(e).filter(|v| *v > 0.0) else { continue };
+        if in_period(&e.date, start) {
+            let key = app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id).map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".to_string());
+            *sums.entry(key).or_insert(0.0) += v;
+            total += v;
         }
     }
     let parts = sums
@@ -261,10 +258,6 @@ fn expense_donut_parts_period(app: &SchwarckApp, start: Option<&str>) -> (Vec<Do
         .map(|(label, value)| DonutPart { label, value, color: None })
         .collect();
     (parts, total)
-}
-
-fn expense_donut_parts(app: &SchwarckApp) -> (Vec<DonutPart>, f64) {
-    expense_donut_parts_period(app, None)
 }
 
 fn slot_units(size: &str) -> u16 {
@@ -336,6 +329,7 @@ pub fn render_home(
                 )
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.home_period = key;
+                    this.save_period();
                     cx.notify();
                 }))
                 .into_any_element()
@@ -4252,8 +4246,17 @@ fn render_home_widget_slot(
                     TimelineEvent {
                         icon: IconName::Wallet,
                         tone: Tone::Warning,
-                        title: e.concept.clone(),
-                        description: Some(format!("-${:.2} · {}", e.amount, e.category)),
+                        title: {
+                            // `activity()`: «Gasto en <proveedor>: <importe>».
+                            let who = app.snapshot.vendors.iter().find(|v| !e.vendor_id.is_empty() && v.id == e.vendor_id).map(|v| v.name.clone()).filter(|n| !n.is_empty());
+                            let who = who.or_else(|| Some(e.vendor.clone()).filter(|n| !n.is_empty())).or_else(|| Some(e.title.clone()).filter(|n| !n.is_empty()));
+                            let amount = money(e.amount, if e.currency.is_empty() { "USD" } else { &e.currency });
+                            match who {
+                                Some(w) => format!("Gasto en {w}: {amount}"),
+                                None => format!("Gasto de {amount}"),
+                            }
+                        },
+                        description: None,
                         trailing: short_day_es(&e.date, &today),
                     },
                     FeedLink::Expense,
@@ -5549,410 +5552,7 @@ pub fn render_catalog(
 
 /* ── 3. TRABAJO: Proyectos, Tareas, Horas, Páginas ───────────────────────── */
 
-/* ── 4. DINERO: Cobros y Gastos (Gráficos interactivos + DataGrid) ───────── */
-
-pub fn render_cobros(
-    app: &SchwarckApp,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> impl IntoElement {
-    let labels: Vec<String> = app.snapshot.monthly_12m.iter().map(|b| b.label.clone()).collect();
-    let inc_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.collected).collect();
-    let aging = &app.snapshot.aging;
-    let aging_total = aging.current + aging.days_1_30 + aging.days_31_60 + aging.days_60_plus;
-    let aging_parts = vec![
-        DonutPart { label: "Al día".into(), value: aging.current, color: Some(p.cat[2]) },
-        DonutPart { label: "1–30 días".into(), value: aging.days_1_30, color: Some(p.cat[3]) },
-        DonutPart { label: "31–60 días".into(), value: aging.days_31_60, color: Some(p.cat[1]) },
-        DonutPart { label: "60+ días".into(), value: aging.days_60_plus, color: Some(p.danger) },
-    ];
-
-    let x_btns = labels
-        .iter()
-        .enumerate()
-        .map(|(i, lbl)| {
-            let act = app.home_chart_focus == Some(i);
-            div()
-                .id(ElementId::Name(format!("cob-x-{i}").into()))
-                .flex_1()
-                .py(px(3.0))
-                .rounded(px(8.0))
-                .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.home_chart_focus = if this.home_chart_focus == Some(i) { None } else { Some(i) };
-                    cx.notify();
-                }))
-                .text_center()
-                .text_xs()
-                .text_color(if act { p.fg } else { p.muted })
-                .child(lbl.clone())
-                .into_any_element()
-        })
-        .collect();
-
-    let tab_idx = if app.cobros_history { 1 } else { 0 };
-    let tabs = sliding_tabs(
-        &app.tabs_reg,
-        "cobros-sub-tabs",
-        tab_idx,
-        TabsVariant::Track,
-        vec![
-            tab_item("cb-tab-open", Some(IconName::CircleDollar), "Por cobrar", tab_idx == 0, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.cobros_history = false;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            tab_item("cb-tab-hist", Some(IconName::CircleCheck), "Historial", tab_idx == 1, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.cobros_history = true;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ],
-        p,
-    );
-
-    let invoices: Vec<&DocRecord> = app
-        .snapshot
-        .docs
-        .iter()
-        .filter(|d| d.doc_type == "invoice")
-        .filter(|d| if app.cobros_history { d.status == "paid" } else { d.status != "paid" && d.status != "void" })
-        .collect();
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(page_header(
-            "DINERO · TESORERÍA Y CARTERA",
-            "Cobros",
-            "Curva de cobros interactiva (12 meses), antigüedad en anillo y pagos append-only.",
-            Some(tabs.into_any_element()),
-            p,
-        ))
-        .child(
-            div()
-                .flex()
-                .gap(px(16.0))
-                .child(
-                    div().flex_1().child(widget(
-                        "Tendencia de cobros (12 meses)",
-                        Some("Toca un mes para inspeccionar el monto".into()),
-                        None,
-                        composed_chart_interactive(
-                            labels,
-                            vec![ChartSeries { name: "Cobrado".into(), kind: SeriesKind::Area, color: p.chart_in, values: inc_series }],
-                            185.0,
-                            false,
-                            app.home_chart_focus,
-                            x_btns,
-                            p,
-                        ),
-                        p,
-                    )),
-                )
-                .child(
-                    div().w(px(390.0)).child(widget(
-                        "Antigüedad de cartera",
-                        Some("Distribución por vencimiento".into()),
-                        None,
-                        if aging_total <= 0.01 {
-                            empty_state(IconName::ChartPie, "Cartera al día", "Cuando tengas facturas abiertas verás el anillo aquí.", None, p).into_any_element()
-                        } else {
-                            donut_chart_interactive(&aging_parts, "Por cobrar", format!("${aging_total:.0}"), 138.0, None, vec![], p).into_any_element()
-                        },
-                        p,
-                    )),
-                ),
-        )
-        .child(if invoices.is_empty() {
-            empty_state(
-                IconName::CircleDollar,
-                if app.cobros_history { "Sin cobros registrados" } else { "Nada pendiente por cobrar" },
-                "Emite facturas en Ventas › Facturas y registra abonos o cobros completos.",
-                None,
-                p,
-            )
-            .into_any_element()
-        } else {
-            widget(
-                if app.cobros_history { "Facturas cobradas" } else { "Facturas con saldo pendiente" },
-                None,
-                None,
-                div().flex().flex_col().gap(px(8.0)).children(invoices.into_iter().map(|d| {
-                    let (tot, paid, due) = doc_total_num(d);
-                    let did = d.id.clone();
-                    div()
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .rounded(px(16.0))
-                        .bg(p.surface_secondary)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".into() } else { d.number.clone() }))
-                                .child(div().text_xs().text_color(p.muted).child(format!("Total ${tot:.2} · Pagado ${paid:.2}"))),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p))
-                                .children((due > 0.01).then(|| {
-                                    hero_button_icon(ElementId::Name(format!("cb-pay-{}", d.id).into()), IconName::Check, format!("Cobrar ${due:.2}"), BtnVariant::Primary, p)
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| this.record_payment(&did, due, cx)))
-                                })),
-                        )
-                })),
-                p,
-            )
-            .into_any_element()
-        })
-}
-
-pub fn render_gastos(
-    app: &SchwarckApp,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> impl IntoElement {
-    let labels: Vec<String> = app.snapshot.monthly_12m.iter().map(|b| b.label.clone()).collect();
-    let out_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.spent).collect();
-    let (cat_parts, cat_total) = expense_donut_parts(app);
-    let folded = fold_parts(&cat_parts, 5, p);
-
-    let x_btns = labels
-        .iter()
-        .enumerate()
-        .map(|(i, lbl)| {
-            let act = app.gastos_chart_focus == Some(i);
-            div()
-                .id(ElementId::Name(format!("gx-x-{i}").into()))
-                .flex_1()
-                .py(px(3.0))
-                .rounded(px(8.0))
-                .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.gastos_chart_focus = if this.gastos_chart_focus == Some(i) { None } else { Some(i) };
-                    cx.notify();
-                }))
-                .text_center()
-                .text_xs()
-                .text_color(if act { p.fg } else { p.muted })
-                .child(lbl.clone())
-                .into_any_element()
-        })
-        .collect();
-
-    let legend_rows: Vec<AnyElement> = folded
-        .iter()
-        .enumerate()
-        .map(|(i, (lbl, val, col))| {
-            let pct = if cat_total > 0.0 { (*val / cat_total * 100.0).round() as u32 } else { 0 };
-            let focused = app.gastos_donut_focus == Some(i);
-            div()
-                .id(ElementId::Name(format!("gd-leg-{i}").into()))
-                .px(px(6.0))
-                .py(px(4.0))
-                .rounded(px(9.0))
-                .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.gastos_donut_focus = if this.gastos_donut_focus == Some(i) { None } else { Some(i) };
-                    cx.notify();
-                }))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
-                .child(div().flex_1().text_xs().text_color(p.fg).child(lbl.clone()))
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${val:.0}")))
-                .child(div().w(px(34.0)).text_right().text_xs().text_color(p.muted).child(format!("{pct}%")))
-                .into_any_element()
-        })
-        .collect();
-
-    let mut sorted = app.snapshot.expenses.clone();
-    let dir = app.grid_sort_dir;
-    sorted.sort_by(|a, b| {
-        let ord = match app.grid_sort_col {
-            "amount" => a.amount.partial_cmp(&b.amount).unwrap_or(std::cmp::Ordering::Equal),
-            "category" => a.category.to_lowercase().cmp(&b.category.to_lowercase()),
-            "concept" => a.concept.to_lowercase().cmp(&b.concept.to_lowercase()),
-            _ => a.date.cmp(&b.date),
-        };
-        if dir == SortDir::Desc { ord.reverse() } else { ord }
-    });
-
-    let all_ids: Vec<String> = sorted.iter().map(|e| e.id.clone()).collect();
-    let all_sel = !all_ids.is_empty() && all_ids.iter().all(|id| app.selected_ids.contains(id));
-
-    let grid_el = if sorted.is_empty() {
-        empty_state(
-            IconName::Wallet,
-            "Sin gastos registrados",
-            "Lleva el control de suscripciones, equipos, publicidad y proveedores.",
-            Some(
-                hero_button_icon("ex-emp", IconName::Plus, "Nuevo gasto", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewExpense, w, cx)))
-                    .into_any_element(),
-            ),
-            p,
-        )
-        .into_any_element()
-    } else {
-        let headers = vec![
-            div()
-                .w(px(32.0))
-                .flex()
-                .justify_center()
-                .child(
-                    hero_checkbox("ex-sel-all", "", None, if all_sel { CheckState::Checked } else if !app.selected_ids.is_empty() { CheckState::Indeterminate } else { CheckState::Unchecked }, false, false, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
-                )
-                .into_any_element(),
-            grid_col_header("ex-s-c", "Concepto", None, false, (app.grid_sort_col == "concept").then_some(dir), p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("concept", cx)))
-                .into_any_element(),
-            grid_col_header("ex-s-cat", "Categoría", Some(150.0), false, (app.grid_sort_col == "category").then_some(dir), p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("category", cx)))
-                .into_any_element(),
-            grid_col_header("ex-s-d", "Fecha", Some(110.0), false, (app.grid_sort_col == "date").then_some(dir), p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("date", cx)))
-                .into_any_element(),
-            grid_col_header("ex-s-a", "Monto", Some(110.0), true, (app.grid_sort_col == "amount").then_some(dir), p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_sort("amount", cx)))
-                .into_any_element(),
-            div().w(px(44.0)).into_any_element(),
-        ];
-
-        let n_rows = sorted.len();
-        let rows = sorted
-            .into_iter()
-            .enumerate()
-            .map(|(ri, e)| {
-                let eid_sel = e.id.clone();
-                let eid_del = e.id.clone();
-                let cname = e.concept.clone();
-                let is_sel = app.selected_ids.contains(&e.id);
-                data_grid_row_at(
-                    ri,
-                    n_rows,
-                    ElementId::Name(format!("ex-row-{}", e.id).into()),
-                    is_sel,
-                    vec![
-                        div()
-                            .w(px(32.0))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                hero_checkbox(ElementId::Name(format!("ex-chk-{}", e.id).into()), "", None, if is_sel { CheckState::Checked } else { CheckState::Unchecked }, false, false, p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&eid_sel, cx))),
-                            )
-                            .into_any_element(),
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(e.concept.clone()))
-                            .child(div().text_xs().text_color(p.muted).child(e.vendor.clone()))
-                            .into_any_element(),
-                        div().w(px(150.0)).child(soft_chip(e.category.clone(), Tone::Default, p)).into_any_element(),
-                        div().w(px(110.0)).text_xs().text_color(p.muted).child(e.date.clone()).into_any_element(),
-                        div().w(px(110.0)).text_right().text_sm().text_color(p.fg).child(format!("-${:.2}", e.amount)).into_any_element(),
-                        div()
-                            .w(px(44.0))
-                            .flex()
-                            .justify_end()
-                            .child(
-                                icon_button(ElementId::Name(format!("ex-del-{}", e.id).into()), IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.request_delete(
-                                            ConfirmDelete {
-                                                table: "crm_expenses",
-                                                ids: vec![eid_del.clone()],
-                                                heading: format!("¿Borrar gasto «{cname}»?"),
-                                                message: "Se descontará del total de egresos y del anillo de categorías.".into(),
-                                                close_editor: false,
-                                            },
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .into_any_element(),
-                    ],
-                    p,
-                )
-                .into_any_element()
-            })
-            .collect();
-
-        data_grid_shell(None, headers, rows, p).into_any_element()
-    };
-
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(18.0))
-        .child(page_header(
-            "DINERO · EGRESOS DEL ESTUDIO",
-            "Gastos",
-            "Tendencia mensual interactiva, anillo enfocable por categoría y DataGrid con ActionBar.",
-            Some(
-                hero_button_icon("ex-new", IconName::Plus, "Nuevo gasto", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewExpense, w, cx)))
-                    .into_any_element(),
-            ),
-            p,
-        ))
-        .child(
-            div()
-                .flex()
-                .gap(px(16.0))
-                .child(
-                    div().flex_1().child(widget(
-                        "Tendencia de gastos (12 meses)",
-                        Some("Toca un mes para ver el globo detallado".into()),
-                        None,
-                        composed_chart_interactive(
-                            labels,
-                            vec![ChartSeries { name: "Gastado".into(), kind: SeriesKind::Area, color: p.chart_out, values: out_series }],
-                            185.0,
-                            false,
-                            app.gastos_chart_focus,
-                            x_btns,
-                            p,
-                        ),
-                        p,
-                    )),
-                )
-                .child(
-                    div().w(px(390.0)).child(widget(
-                        "Gastos por categoría",
-                        Some("Toca una fila para enfocar el tramo".into()),
-                        None,
-                        if cat_parts.is_empty() {
-                            empty_state(IconName::ChartPie, "Sin gastos todavía", "Registra tu primer gasto para ver el gráfico circular.", None, p).into_any_element()
-                        } else {
-                            donut_chart_interactive(&cat_parts, "Gastado", format!("${cat_total:.0}"), 138.0, app.gastos_donut_focus, legend_rows, p).into_any_element()
-                        },
-                        p,
-                    )),
-                ),
-        )
-        .child(grid_el)
-}
+/* ── 4. DINERO: Cobros y Gastos están en `dinero_view.rs` ───────────────── */
 
 /* ── 5. CRECER: Marketing + Portal de clientes ───────────────────────────── */
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
-const CURSORS_META_KEY: &str = "crm:sync:cursors:v1";
+pub const CURSORS_META_KEY: &str = "crm:sync:cursors:v1";
 const AUTH_SESSION_META_KEY: &str = "auth:session:v1";
 
 impl LocalDb {
@@ -244,6 +244,7 @@ impl SupabaseClient {
                 break;
             }
         }
+        db.set_meta(crate::db::PULLED_ONCE_META_KEY, &chrono::Utc::now().to_rfc3339())?;
 
         Ok(changed)
     }

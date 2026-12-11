@@ -277,7 +277,20 @@ fn legend_rows(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> Vec<AnyElement> {
-    let folded = fold_parts(parts, 5, p);
+    legend_rows_max(prefix, parts, 5, active, fmt_val, p, cx)
+}
+
+/// La leyenda del anillo con su `max` (como `foldParts(parts, max)`).
+pub(crate) fn legend_rows_max(
+    prefix: &'static str,
+    parts: &[DonutPart],
+    max: usize,
+    active: Option<usize>,
+    fmt_val: &dyn Fn(f64) -> String,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> Vec<AnyElement> {
+    let folded = fold_parts(parts, max, p);
     let total: f64 = folded.iter().map(|x| x.1).sum();
     folded
         .into_iter()

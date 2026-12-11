@@ -93,6 +93,9 @@ pub struct OutboxItem {
     pub last_error: Option<String>,
 }
 
+/// Marca de la primera descarga completa de la cuenta (`pull_crm_delta` sin errores).
+pub const PULLED_ONCE_META_KEY: &str = "crm:pulled_once";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LocalDbStats {
     pub crm_active_rows: u64,
@@ -137,6 +140,12 @@ impl LocalDb {
             )
             .optional()?;
         Ok(val)
+    }
+
+    /// Ya se descargó la cuenta del servidor al menos una vez (lo que crea la web ya está aquí).
+    pub fn crm_pulled_once(&self) -> bool {
+        // Las versiones de antes solo guardaban los cursores de cada descarga.
+        [PULLED_ONCE_META_KEY, crate::sync::CURSORS_META_KEY].iter().any(|k| self.get_meta(k).ok().flatten().is_some())
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {

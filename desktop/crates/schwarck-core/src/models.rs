@@ -625,25 +625,81 @@ impl Default for TimeEntry {
     }
 }
 
+/// Un gasto como lo guarda la web (`ExpenseForm` de `Gastos.jsx`): su concepto, el importe en su
+/// moneda y, si no es la principal, la tasa del día con la que se pasó (`rate`, frente a `rateBase`,
+/// con su fuente); el proveedor (`vendorId` y su nombre), la categoría, la forma de pago, las notas
+/// y el recibo subido (`{ id, type, name, size }` o `null`). Lo que no se conoce se guarda tal cual.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Expense {
     pub id: String,
-    #[serde(default)]
-    pub concept: String,
-    #[serde(default)]
-    pub category: String,
-    #[serde(default)]
-    pub vendor: String,
-    #[serde(default)]
-    pub date: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
+    pub title: String,
+    #[serde(default, deserialize_with = "de_num")]
     pub amount: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_str")]
     pub currency: String,
-    #[serde(rename = "projectId", default)]
-    pub project_id: String,
-    #[serde(rename = "updatedAt", default)]
+    #[serde(default, deserialize_with = "de_num")]
+    pub rate: f64,
+    #[serde(rename = "rateBase", default, deserialize_with = "de_str")]
+    pub rate_base: String,
+    #[serde(rename = "rateSource", default, deserialize_with = "de_str")]
+    pub rate_source: String,
+    #[serde(rename = "vendorId", default, deserialize_with = "de_str")]
+    pub vendor_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub vendor: String,
+    #[serde(rename = "categoryId", default, deserialize_with = "de_str")]
+    pub category_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub date: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub method: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub notes: String,
+    #[serde(default)]
+    pub receipt: Value,
+    #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+impl Expense {
+    /// El recibo subido, si lo hay: su `id` en el almacén de archivos del panel.
+    pub fn receipt_id(&self) -> Option<&str> {
+        self.receipt.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
+    }
+}
+
+/// Un proveedor (`vendors`): se crea solo al escribir su nombre en un gasto; con su web se ve su logo.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Vendor {
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub domain: String,
+    #[serde(rename = "categoryId", default, deserialize_with = "de_str")]
+    pub category_id: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Una categoría de gastos (`categories`): nombre, color por nombre (los de CeroFiao), orden y si
+/// está archivada (no sale en el formulario, pero los gastos que la usan la conservan).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Category {
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub color: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub order: f64,
+    #[serde(default, deserialize_with = "de_bool")]
+    pub archived: bool,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
 }
 
 /// `Number(x) || 0` de la web: acepta números, textos con número y `null` (la línea o el pago no se
@@ -1438,6 +1494,8 @@ pub struct DashboardSnapshot {
     pub tasks: Vec<Task>,
     pub time_entries: Vec<TimeEntry>,
     pub expenses: Vec<Expense>,
+    pub vendors: Vec<Vendor>,
+    pub categories: Vec<Category>,
     pub docs: Vec<DocRecord>,
     pub catalog: Vec<CatalogItem>,
     pub pay_templates: Vec<PayTemplate>,
@@ -1763,7 +1821,16 @@ impl LocalDb {
     }
 
     pub fn list_expenses(&self) -> Result<Vec<Expense>> {
-        parse_rows(self.list_crm_rows("crm_expenses")?)
+        let mut list: Vec<Expense> = parse_rows(self.list_crm_rows("crm_expenses")?)?;
+        // Los gastos que apuntó el escritorio antes guardaban el concepto en `concept`.
+        for x in &mut list {
+            if x.title.is_empty()
+                && let Some(c) = x.extra.get("concept").and_then(Value::as_str)
+            {
+                x.title = c.to_string();
+            }
+        }
+        Ok(list)
     }
 
     pub fn save_expense(&self, mut x: Expense) -> Result<Expense> {
@@ -1774,11 +1841,59 @@ impl LocalDb {
             x.date = today_iso();
         }
         if x.currency.is_empty() {
-            x.currency = "USD".into();
+            x.currency = BASE_CURRENCY.into();
         }
         x.updated_at = now_iso();
         self.upsert_crm_local("crm_expenses", &x.id, &serde_json::to_value(&x)?)?;
         Ok(x)
+    }
+
+    pub fn delete_expense(&self, id: &str) -> Result<()> {
+        self.delete_crm_local("crm_expenses", id)?;
+        Ok(())
+    }
+
+    pub fn list_vendors(&self) -> Result<Vec<Vendor>> {
+        parse_rows(self.list_crm_rows("crm_vendors")?)
+    }
+
+    pub fn save_vendor(&self, mut v: Vendor) -> Result<Vendor> {
+        if v.id.is_empty() {
+            v.id = gen_crm_id("ven");
+        }
+        v.extra.insert("updatedAt".into(), Value::String(now_iso()));
+        self.upsert_crm_local("crm_vendors", &v.id, &serde_json::to_value(&v)?)?;
+        Ok(v)
+    }
+
+    pub fn list_categories(&self) -> Result<Vec<Category>> {
+        parse_rows(self.list_crm_rows("crm_categories")?)
+    }
+
+    pub fn save_category(&self, mut c: Category) -> Result<Category> {
+        if c.id.is_empty() {
+            c.id = gen_crm_id("cat");
+        }
+        c.extra.insert("updatedAt".into(), Value::String(now_iso()));
+        self.upsert_crm_local("crm_categories", &c.id, &serde_json::to_value(&c)?)?;
+        Ok(c)
+    }
+
+    pub fn delete_category(&self, id: &str) -> Result<()> {
+        self.delete_crm_local("crm_categories", id)?;
+        Ok(())
+    }
+
+    /// `ensureCategories`: si no hay ninguna categoría, las de siempre (la primera vez que se abren
+    /// los gastos). Devuelve cuántas creó.
+    pub fn ensure_categories(&self) -> Result<usize> {
+        if !self.list_categories()?.is_empty() {
+            return Ok(0);
+        }
+        for (order, (name, color)) in crate::dinero::DEFAULT_CATEGORIES.iter().enumerate() {
+            self.save_category(Category { name: (*name).into(), color: (*color).into(), order: order as f64, ..Default::default() })?;
+        }
+        Ok(crate::dinero::DEFAULT_CATEGORIES.len())
     }
 
     pub fn list_docs(&self) -> Result<Vec<DocRecord>> {
@@ -2266,6 +2381,8 @@ impl LocalDb {
         let tasks = self.list_tasks()?;
         let time_entries = self.list_time_entries()?;
         let expenses = self.list_expenses()?;
+        let vendors = self.list_vendors()?;
+        let categories = self.list_categories()?;
         let docs = self.list_docs()?;
         let catalog = self.list_catalog()?;
         let pay_templates = self.list_pay_templates()?;
@@ -2312,7 +2429,7 @@ impl LocalDb {
         for exp in &expenses {
             if exp.date.len() >= 7 {
                 if let Some(m) = monthly_12m.iter_mut().find(|m| m.key == &exp.date[..7]) {
-                    m.spent = round2(m.spent + exp.amount);
+                    m.spent = round2(m.spent + crate::dinero::expense_base(exp).unwrap_or(0.0));
                 }
             }
         }
@@ -2331,7 +2448,7 @@ impl LocalDb {
             .filter(|e| work.is_unbilled(e))
             .fold((0.0f64, 0.0f64), |(mins, amt), e| (mins + work.entry_minutes(e), amt + work.entry_value(e)));
 
-        let total_expenses: f64 = expenses.iter().map(|e| e.amount).sum();
+        let total_expenses: f64 = expenses.iter().filter_map(crate::dinero::expense_base).sum();
 
         let docs_count = docs.len();
         Ok(DashboardSnapshot {
@@ -2341,6 +2458,8 @@ impl LocalDb {
             tasks,
             time_entries,
             expenses,
+            vendors,
+            categories,
             docs,
             catalog,
             pay_templates,
@@ -2515,14 +2634,13 @@ impl LocalDb {
 
         let exp = Expense {
             id: "m_demo_exp_1".into(),
-            concept: "Renovación dominio y servidor Supabase Pro".into(),
-            category: "Infraestructura".into(),
+            title: "Renovación dominio y servidor Supabase Pro".into(),
             vendor: "Cloudflare / Supabase".into(),
             date: today.clone(),
             amount: 45.0,
             currency: "USD".into(),
-            project_id: p1.id.clone(),
             updated_at: now.clone(),
+            ..Default::default()
         };
         self.apply_remote_crm_row("crm_expenses", &exp.id, &serde_json::to_value(&exp)?, &now, None)?;
 

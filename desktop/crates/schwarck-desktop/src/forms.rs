@@ -16,7 +16,10 @@ pub enum Options {
     Static(&'static [(&'static str, &'static str)]),
     Customers,
     Projects,
+    /// `sortedCategories()`: las categorías activas, por orden.
     ExpenseCategories,
+    /// Los proveedores guardados (el `ComboBox` de «Proveedor»).
+    Vendors,
     /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
     PayMethods,
 }
@@ -44,6 +47,12 @@ pub enum FieldKind {
     /// La foto de `ServiceForm`: miniatura `size-16`, `UploadButton` («Subir foto» o «Cambiar foto»),
     /// «Quitar» y la nota `text-xs text-muted`. Guarda la URL (o nada) en el valor del campo.
     Photo,
+    /// `ComboBox allowsCustomValue`: se escribe libre y propone lo que ya hay (`InputGroup` con su
+    /// `Trigger`, y el `ListBox` con «Se crea al guardar.» si nada coincide).
+    Combo(Options),
+    /// «Recibo» de `ExpenseForm`: «Subir foto o PDF» (o «Cambiar»), «Ver» y «Quitar». El valor es el
+    /// recibo en JSON (`{ id, type, name, size }`) o nada.
+    Receipt,
 }
 
 #[derive(Clone, Debug)]
@@ -126,6 +135,8 @@ pub struct FormSpec {
     /// «Facturar horas»); `true` cuando no hay nada que facturar (`text-muted`, que ya hereda de
     /// `Modal.Body`, así que se pinta igual).
     pub callout: Option<(SharedString, bool)>,
+    /// `extra` del pie: el `ConfirmButton` de la papelera (`danger-soft`, solo icono) a la izquierda.
+    pub delete: Option<SharedString>,
 }
 
 /// Dónde vive el valor de cada campo.
@@ -147,7 +158,7 @@ pub fn slots(spec: &FormSpec) -> Vec<Slot> {
     spec.fields
         .iter()
         .map(|f| match f.kind {
-            FieldKind::Text | FieldKind::Amount if i < INPUT_SLOTS => {
+            FieldKind::Text | FieldKind::Amount | FieldKind::Combo(_) if i < INPUT_SLOTS => {
                 i += 1;
                 Slot::Input(i - 1)
             }
@@ -372,18 +383,6 @@ pub const BILL_GROUPS: &[(&str, &str, &str)] = &[
 /// `CAMPAIGN_STATUS` de `negocio-contenido.js`.
 pub const CAMPAIGN_STATUS: &[(&str, &str)] = &[("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
 
-/// `DEFAULT_CATEGORIES` de `negocio-gastos.js`.
-pub const EXPENSE_CATEGORIES: &[&str] = &[
-    "Software y suscripciones",
-    "Nube y servidores",
-    "Equipos",
-    "Publicidad",
-    "Servicios profesionales",
-    "Oficina e internet",
-    "Impuestos y comisiones",
-    "Otros",
-];
-
 /// El formulario de cada ventana. `editing` distingue «Nuevo…» de «Editar…»; `values` permite
 /// etiquetas que dependen de lo elegido (la moneda en «Presupuesto (USD)»).
 pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str, String>) -> FormSpec {
@@ -402,6 +401,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         body_pad_y: 7.0,
         fields,
         callout: None,
+        delete: None,
     };
     match kind {
         ModalKind::Login => FormSpec {
@@ -562,23 +562,54 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 FieldSpec::new("price", "Precio", Amount),
             ],
         ),
-        // `ExpenseForm` (`Gastos.jsx:73-230`).
-        ModalKind::NewExpense => FormSpec {
-            inline_errors: false,
-            ..base(
-            "Nuevo gasto",
-            "Guardar gasto",
-            560.0,
-            vec![
+        // `ExpenseForm` (`Gastos.jsx:73-229`): la tasa y su fuente salen cuando la moneda no es la
+        // principal; editando, la papelera del pie lo borra.
+        ModalKind::NewExpense | ModalKind::EditExpense => {
+            let home = schwarck_core::models::BASE_CURRENCY;
+            let v = |k: &str| values.get(k).map(String::as_str).unwrap_or("");
+            let mut fields = vec![
                 FieldSpec::new("title", "Concepto", Text).req("Escribe el concepto.").full().ph("Suscripción de Figma"),
                 FieldSpec::new("amount", "Importe", Amount),
                 FieldSpec::new("currency", "Moneda", Currency).full(),
+            ];
+            if cur != home {
+                let strong = strongest(&cur, home);
+                let other = if strong == cur { home } else { cur.as_str() };
+                let amount = parse_amount_es(v("amount")).unwrap_or(0.0);
+                let rate = parse_amount_es(v("rate")).unwrap_or(0.0);
+                let desc = match schwarck_core::finance::convert(amount, &cur, home, rate) {
+                    Some(x) => format!("Son {}.", schwarck_core::models::money(schwarck_core::finance::round2(x), home)),
+                    None => "Con ella se pasa a tu moneda principal; no cambia aunque cambie la tasa.".to_string(),
+                };
+                fields.push(FieldSpec::new("rate", format!("Tasa del día: 1 {} = … {}", unit_name(strong), unit_name(other)), Amount).desc(desc));
+                fields.push(FieldSpec::new("source", "Fuente de la tasa", Select(Options::Static(RATE_SOURCES))));
+            }
+            fields.extend([
                 FieldSpec::new("date", "Fecha del pago", Date),
                 FieldSpec::new("category", "Categoría", Select(Options::ExpenseCategories)).ph("Sin categoría"),
-                FieldSpec::new("vendor", "Proveedor", Text).ph("Figma"),
-            ],
-        )
-        },
+                FieldSpec::new("vendor", "Proveedor", Combo(Options::Vendors)).ph("Figma"),
+                FieldSpec::new("domain", "Web del proveedor", Text).ph("figma.com").desc("Con ella se ve su logo."),
+                FieldSpec::new("method", "Forma de pago", Text).ph("Tarjeta, Zelle, efectivo…"),
+                FieldSpec::new("receipt", "Recibo", Receipt),
+                FieldSpec::new("notes", "Notas", Area(2)).full(),
+            ]);
+            let editing = kind == ModalKind::EditExpense;
+            FormSpec {
+                inline_errors: false,
+                delete: editing.then(|| SharedString::from("Eliminar gasto")),
+                ..base(if editing { "Editar gasto" } else { "Nuevo gasto" }, "Guardar gasto", 560.0, fields)
+            }
+        }
+        // «Cambiar categoría» de la barra de acciones: `Categoría de N gastos`.
+        ModalKind::RecatExpenses => {
+            let n: usize = values.get("__n").and_then(|x| x.parse().ok()).unwrap_or(0);
+            base(
+                &format!("Categoría de {}", if n == 1 { "1 gasto".to_string() } else { format!("{n} gastos") }),
+                "Cambiar",
+                560.0,
+                vec![FieldSpec::new("category", "Categoría", Select(Options::ExpenseCategories)).full()],
+            )
+        }
         // `CampaignForm` (`MarketingMas.jsx:466-549`).
         ModalKind::NewCampaign => base(
             "Nueva campaña",
@@ -871,6 +902,42 @@ mod tests {
         let edit = form_spec(ModalKind::EditCatalogItem, true, &v);
         assert_eq!(edit.title.as_ref(), "Editar servicio");
         assert_eq!(edit.submit.as_ref(), "Guardar");
+    }
+
+    #[test]
+    fn expense_form_follows_gastos_jsx() {
+        use schwarck_core::models::money;
+        let mut v = BTreeMap::new();
+        v.insert("currency", "USD".to_string());
+        let spec = form_spec(ModalKind::NewExpense, false, &v);
+        let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec!["title", "amount", "currency", "date", "category", "vendor", "domain", "method", "receipt", "notes"]);
+        assert_eq!((spec.title.as_ref(), spec.submit.as_ref()), ("Nuevo gasto", "Guardar gasto"));
+        assert!(!spec.inline_errors && spec.delete.is_none());
+        assert_eq!(spec.fields[5].kind, FieldKind::Combo(Options::Vendors));
+        assert_eq!(spec.fields[6].description.as_ref(), "Con ella se ve su logo.");
+        // En otra moneda salen la tasa (nombrada desde la fuerte) y su fuente.
+        v.insert("currency", "VES".to_string());
+        v.insert("amount", "3650".to_string());
+        let spec = form_spec(ModalKind::EditExpense, true, &v);
+        let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
+        assert_eq!(&keys[..5], &["title", "amount", "currency", "rate", "source"]);
+        assert_eq!(spec.fields[3].label.as_ref(), "Tasa del día: 1 USD = … Bs");
+        assert_eq!(spec.fields[3].description.as_ref(), "Con ella se pasa a tu moneda principal; no cambia aunque cambie la tasa.");
+        v.insert("rate", "36,5".to_string());
+        let spec = form_spec(ModalKind::EditExpense, true, &v);
+        assert_eq!(spec.fields[3].description.to_string(), format!("Son {}.", money(100.0, "USD")));
+        assert_eq!(spec.title.as_ref(), "Editar gasto");
+        assert!(spec.delete.is_some());
+        // Los campos de texto se reparten por orden: con la tasa, el proveedor cambia de casilla.
+        let vendor_slot = |spec: &FormSpec| slots(spec)[spec.fields.iter().position(|f| f.key == "vendor").unwrap_or(0)];
+        assert_eq!(vendor_slot(&spec), Slot::Input(3));
+        assert_eq!(vendor_slot(&form_spec(ModalKind::NewExpense, false, &BTreeMap::new())), Slot::Input(2));
+
+        let recat = form_spec(ModalKind::RecatExpenses, false, &BTreeMap::from([("__n", "3".to_string())]));
+        assert_eq!((recat.title.as_ref(), recat.submit.as_ref()), ("Categoría de 3 gastos", "Cambiar"));
+        let one = form_spec(ModalKind::RecatExpenses, false, &BTreeMap::from([("__n", "1".to_string())]));
+        assert_eq!(one.title.as_ref(), "Categoría de 1 gasto");
     }
 
     #[test]

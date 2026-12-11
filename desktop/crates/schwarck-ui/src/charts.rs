@@ -316,6 +316,28 @@ pub fn composed_chart_smooth(
     value_suffix: &'static str,
     p: Palette,
 ) -> Div {
+    composed_chart_full(hover_reg, labels, series, height_px, as_table, active_idx, hover_columns, x_buttons, value_prefix, value_suffix, true, "Periodo", None, p)
+}
+
+/// `ComposedChart` con su cabecera completa: la leyenda (`showLegend`) y, a la derecha, lo que se
+/// pase (el botón «Ver como tabla» / «Ver el gráfico»); en tabla, la primera columna es `x_label`.
+#[allow(clippy::too_many_arguments)]
+pub fn composed_chart_full(
+    hover_reg: Option<(&ChartHoverRegistry, &'static str)>,
+    labels: Vec<String>,
+    series: Vec<ChartSeries>,
+    height_px: f32,
+    as_table: bool,
+    active_idx: Option<usize>,
+    hover_columns: Vec<AnyElement>,
+    x_buttons: Vec<AnyElement>,
+    value_prefix: &'static str,
+    value_suffix: &'static str,
+    show_legend: bool,
+    x_label: &str,
+    header_action: Option<AnyElement>,
+    p: Palette,
+) -> Div {
     let tooltip_open_seq = hover_reg
         .map(|(reg, key)| reg.resolve_open_seq(key, active_idx))
         .unwrap_or(1);
@@ -353,6 +375,15 @@ pub fn composed_chart_smooth(
                 .child(div().text_xs().text_color(p.muted).child(s.name.clone()))
         }),
     );
+    // `flex flex-wrap items-center justify-between gap-2`: la leyenda (o nada) y la acción.
+    let head: Option<Div> = match (show_legend, header_action) {
+        (false, None) => None,
+        (true, None) => Some(legend),
+        (show, Some(action)) => Some(
+            div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(8.0)).child(if show { legend } else { div() }).child(action),
+        ),
+    };
+    let x_label = x_label.to_string();
 
     if as_table {
         let mut table = div()
@@ -375,7 +406,7 @@ pub fn composed_chart_smooth(
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.muted)
-                            .child("Periodo"),
+                            .child(x_label.clone()),
                     )
                     .children(series.iter().map(|s| {
                         div()
@@ -417,7 +448,7 @@ pub fn composed_chart_smooth(
             );
         }
 
-        return div().w_full().flex().flex_col().gap(px(10.0)).child(legend).child(table);
+        return div().w_full().flex().flex_col().gap(px(10.0)).children(head).child(table);
     }
 
     let n = labels.len().max(1);
@@ -725,7 +756,7 @@ pub fn composed_chart_smooth(
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(legend)
+        .children(head)
         .child(div().w_full().flex().items_stretch().child(y_col).child(plot_stage))
         .child(x_row)
 }
@@ -893,7 +924,24 @@ pub fn donut_chart_fmt(
     fmt: &dyn Fn(f64) -> String,
     p: Palette,
 ) -> Div {
-    let folded = fold_parts(parts, 5, p);
+    donut_chart_fmt_max(parts, 5, total_label, total_formatted, size_px, layout, active_slice, custom_legend_rows, fmt, p)
+}
+
+/// `DonutChart` con su `max` (las partes que se ven antes de juntar el resto en «Otras»).
+#[allow(clippy::too_many_arguments)]
+pub fn donut_chart_fmt_max(
+    parts: &[DonutPart],
+    max: usize,
+    total_label: impl Into<SharedString>,
+    total_formatted: Option<SharedString>,
+    size_px: f32,
+    layout: DonutLayout,
+    active_slice: Option<usize>,
+    custom_legend_rows: Vec<AnyElement>,
+    fmt: &dyn Fn(f64) -> String,
+    p: Palette,
+) -> Div {
+    let folded = fold_parts(parts, max, p);
     let total: f64 = folded.iter().map(|x| x.1).sum();
     let arcs_paint = folded.clone();
     let track_color = p.surface_secondary;

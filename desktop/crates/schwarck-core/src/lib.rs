@@ -13,6 +13,7 @@ pub mod finance;
 pub mod markup;
 pub mod models;
 pub mod notifications;
+pub mod dinero;
 pub mod pages;
 pub mod pages_io;
 pub mod sync;

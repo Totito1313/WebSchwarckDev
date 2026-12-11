@@ -9,6 +9,7 @@
 
 mod catalog_view;
 mod customers;
+mod dinero_view;
 mod doc_editor;
 mod doc_panels;
 mod doc_sheet;
@@ -39,7 +40,7 @@ use schwarck_core::db::{LocalDb, LocalDbStats};
 use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
-    Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord, Expense,
+    Campaign, CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord,
     HomeWidgetSlot, Lead, Page, PayTemplate, TimeEntry, build_whatsapp_reminder,
     default_home_layout, today_iso,
 };
@@ -56,7 +57,7 @@ use schwarck_ui::{
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
     button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item,
     dropdown_section_header, floating_action_bar, group_segment_left, group_segment_right,
-    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_pill,
+    hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill,
     popover_surface, separator_h, sliding_tabs, spinner_icon,
     split_button_shell, tab_item, toast_banner, toggle_button_group,
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
@@ -268,8 +269,12 @@ const CREATE_ACTIONS: &[(&str, &str, &str, IconName, ModalKind)] = &[
 /// alinean con `--field-placeholder`, `--foreground` y `--accent` cada vez que cambia el tema.
 /// `placeholder` del `SearchField` de cada pantalla de Ventas (`searchPlaceholder` de su `DataGrid`,
 /// `Leads.jsx:937` y `Catalogo.jsx:102`).
+/// `localStorage['negocio-periodo']`: el periodo de Inicio y Gastos.
+const PERIOD_META_KEY: &str = "ui:negocio-periodo";
+
 fn ventas_search_placeholder(section: Section) -> &'static str {
     match section {
+        Section::Gastos => "Concepto, proveedor o nota…",
         Section::Leads => "Buscar un lead…",
         Section::Catalogo => "Buscar en el catálogo…",
         Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente",
@@ -386,6 +391,10 @@ pub enum ModalKind {
     NewDoc(&'static str),
     AddDocLine,
     NewExpense,
+    /// `ExpenseForm` con un gasto («Editar gasto», con la papelera).
+    EditExpense,
+    /// «Cambiar categoría» de la barra de acciones de Gastos.
+    RecatExpenses,
     NewCampaign,
     NewPage,
     NewChat,
@@ -596,6 +605,14 @@ pub struct SchwarckApp {
     pub hours_t_project: String,
     pub hours_t_task: String,
     pub cobros_history: bool,
+    /// Gastos: la pestaña «Categorías» (`#/gastos/categorias`).
+    pub gastos_categories: bool,
+    /// «Ver como tabla» del gráfico de Cobros o Gastos.
+    pub dinero_chart_table: bool,
+    /// El gasto que se edita en `ExpenseForm`.
+    pub editing_expense_id: Option<String>,
+    /// El nombre de cada categoría en «Categorías» (se guarda al escribir).
+    pub cat_inputs: std::collections::HashMap<String, Entity<InputState>>,
     pub portal_tab_markup: bool,
     pub active_popover: Option<IslandPopover>,
     pub popover_seq: u64,
@@ -661,6 +678,8 @@ pub struct SchwarckApp {
     form_errors: BTreeMap<&'static str, SharedString>,
     form_error: Option<SharedString>,
     form_open_select: Option<&'static str>,
+    /// El `ComboBox` se abrió con su botón: enseña todo (escribiendo, lo que coincide).
+    form_combo_all: bool,
     form_open_date: Option<&'static str>,
     form_cal: (i32, u32),
     form_seq: u64,
@@ -711,6 +730,12 @@ impl SchwarckApp {
         let chat_messages = db.list_chat_messages().unwrap_or_default();
         let annotations = db.list_annotations().unwrap_or_default();
         let bcv_rate = db.load_bcv_rate().unwrap_or(52.40);
+        let home_period = db
+            .get_meta(PERIOD_META_KEY)
+            .ok()
+            .flatten()
+            .and_then(|k| schwarck_core::dinero::PERIODS.iter().find(|(x, _)| *x == k).map(|(x, _)| *x))
+            .unwrap_or("year");
         let session_email = db.load_auth_session().ok().flatten().and_then(|s| s.user_email);
         let last_create_key = db.get_meta("ui:last_create:v1").ok().flatten().filter(|k| find_create_action(k).is_some());
         let create_usage = db
@@ -775,6 +800,25 @@ impl SchwarckApp {
                         && let Some(key) = this.form_key_of(st.entity_id())
                     {
                         this.payment_field_changed(key, cx);
+                    }
+                    if matches!(this.active_modal, Some(ModalKind::NewExpense | ModalKind::EditExpense))
+                        && let Some(key) = this.form_key_of(st.entity_id())
+                    {
+                        // Lo que pone el código (al abrir, al elegir uno) ya está guardado: solo lo
+                        // escrito a mano abre la lista.
+                        let typed = st.read(cx).value().to_string();
+                        if key == "vendor" && this.form_values.get("vendor").map(String::as_str) != Some(typed.as_str()) {
+                            this.form_values.insert("vendor", typed);
+                            if this.form_open_select != Some("vendor") {
+                                this.form_seq += 1;
+                            }
+                            this.form_open_select = Some("vendor");
+                            this.form_combo_all = false;
+                        }
+                        if this.form_error.is_some() {
+                            this.form_error = None;
+                        }
+                        cx.notify();
                     }
                     // `ProjectForm`: la clave se limpia al escribir y su descripción la repite.
                     if this.active_modal == Some(ModalKind::EditProject) && this.form_key_of(st.entity_id()) == Some("code") {
@@ -851,7 +895,7 @@ impl SchwarckApp {
             active_section: Section::Resumen,
             prev_section: None,
             show_ui_catalog: false,
-            home_period: "year",
+            home_period,
             home_layout,
             home_shortcuts,
             home_editing: false,
@@ -970,6 +1014,10 @@ impl SchwarckApp {
             hours_t_project: String::new(),
             hours_t_task: "_none".into(),
             cobros_history: false,
+            gastos_categories: false,
+            dinero_chart_table: false,
+            editing_expense_id: None,
+            cat_inputs: std::collections::HashMap::new(),
             portal_tab_markup: false,
             active_popover: None,
             popover_seq: 0,
@@ -1024,6 +1072,7 @@ impl SchwarckApp {
             form_errors: BTreeMap::new(),
             form_error: None,
             form_open_select: None,
+            form_combo_all: false,
             form_open_date: None,
             form_cal: (2026, 12),
             form_seq: 0,
@@ -1436,6 +1485,15 @@ impl SchwarckApp {
         self.tasks_drag = None;
         self.tasks_drop = None;
         self.rich_link = None;
+        // Cobros abre en «Por cobrar»; Gastos, en la lista (y la primera vez trae sus categorías).
+        self.cobros_history = false;
+        self.gastos_categories = false;
+        self.dinero_chart_table = false;
+        self.cat_inputs.clear();
+        self.editing_expense_id = None;
+        if section == Section::Gastos {
+            self.gastos_ensure_categories();
+        }
         // Horas: el temporizador sin proyecto ni tarea elegidos.
         self.hours_t_project.clear();
         self.hours_t_task = "_none".into();
@@ -2556,6 +2614,11 @@ impl SchwarckApp {
             cx.notify();
             return;
         }
+        // Gastos: desde `ExpenseForm` se cierra sin aviso; desde la barra, «Gasto borrado.».
+        if req.table == "crm_expenses" {
+            self.expenses_delete_now(&req.ids, req.close_editor, cx);
+            return;
+        }
         // Horas: «Borrado.» / «3 borrados.» y se suelta lo marcado.
         if req.table == "crm_time_entries" {
             let n = req.ids.len();
@@ -2692,6 +2755,14 @@ impl SchwarckApp {
             self.create_and_edit_doc(doc_type, cx);
             return;
         }
+        // `#/gastos/nuevo`: Gastos con `ExpenseForm` abierto encima.
+        if kind == ModalKind::NewExpense {
+            if self.active_section != Section::Gastos || self.gastos_categories {
+                self.go_section(Section::Gastos, cx);
+            }
+            self.open_expense(None, window, cx);
+            return;
+        }
         if !Self::is_form_modal(kind) {
             if kind == ModalKind::CommandPalette {
                 self.in_1.update(cx, |s, cx| {
@@ -2730,12 +2801,6 @@ impl SchwarckApp {
             ModalKind::AddDocLine => {
                 v.insert("qty", "1".into());
                 v.insert("price", "0".into());
-            }
-            ModalKind::NewExpense => {
-                v.insert("amount", "0".into());
-                v.insert("currency", "USD".into());
-                v.insert("date", forms::local_today());
-                v.insert("category", forms::EXPENSE_CATEGORIES[0].into());
             }
             ModalKind::NewCampaign => {
                 v.insert("status", "planned".into());
@@ -2808,10 +2873,6 @@ impl SchwarckApp {
         }
         if self.form_errors.is_empty() {
             match kind {
-                ModalKind::NewExpense if amount("amount") <= 0.0 => {
-                    self.form_errors.insert("amount", SharedString::default());
-                    self.form_error = Some("Escribe un importe mayor que cero.".into());
-                }
                 ModalKind::SetBcvRate if amount("rate") <= 0.0 => {
                     self.form_errors.insert("rate", "Escribe una tasa mayor que cero.".into());
                 }
@@ -3032,22 +3093,10 @@ impl SchwarckApp {
                 self.close_modal(cx);
                 self.reload("Línea añadida", Tone::Success, cx);
             }
-            ModalKind::NewExpense => {
-                let _ = self.db.save_expense(Expense {
-                    concept: text("title"),
-                    category: text("category"),
-                    vendor: text("vendor"),
-                    date: Some(text("date")).filter(|d| !d.is_empty()).unwrap_or_else(forms::local_today),
-                    amount: amount("amount"),
-                    currency: cur("currency"),
-                    ..Default::default()
-                });
-                self.close_modal(cx);
-                if !from_home && self.active_section != Section::Gastos {
-                    self.go_section(Section::Gastos, cx);
-                }
-                self.reload("Gasto añadido", Tone::Success, cx);
+            ModalKind::NewExpense | ModalKind::EditExpense => {
+                self.submit_expense(&v, cx);
             }
+            ModalKind::RecatExpenses => self.submit_recat(&v, cx),
             ModalKind::NewCampaign => {
                 let _ = self.db.save_campaign(Campaign {
                     name: text("name"),
@@ -3130,7 +3179,7 @@ impl SchwarckApp {
     }
 
     fn form_editing(kind: ModalKind) -> bool {
-        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject)
+        matches!(kind, ModalKind::EditCustomer | ModalKind::EditCatalogItem | ModalKind::EditProject | ModalKind::EditExpense)
     }
 
     fn current_form_spec(&self) -> Option<forms::FormSpec> {
@@ -3213,6 +3262,15 @@ impl SchwarckApp {
                 v.insert("__confirm", "1".into());
             }
         }
+        // `ExpenseForm`: «Son …» repite el importe y la tasa escritos.
+        if matches!(kind, ModalKind::NewExpense | ModalKind::EditExpense) {
+            let spec = forms::form_spec(kind, Self::form_editing(kind), &self.form_values);
+            for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+                if matches!(slot, forms::Slot::Input(_)) {
+                    v.insert(f.key, self.form_value(f.key, slot, cx));
+                }
+            }
+        }
         v
     }
 
@@ -3238,7 +3296,43 @@ impl SchwarckApp {
     /// Elegir en un `Select`, `CurrencyPicker`, `DatePicker` o `SwitchField`: guarda, quita el
     /// error del campo y cierra el popover. Cambiar el método de cobro cambia el marcador del nombre.
     fn set_form_value(&mut self, key: &'static str, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        // Si cambian los campos (la tasa sale o se va con la moneda), lo escrito sigue en su campo:
+        // los `Input` se reparten por orden y los de después cambiarían de casilla.
+        let before = self.current_form_spec();
+        let typed: BTreeMap<&'static str, String> = match &before {
+            Some(spec) => spec
+                .fields
+                .iter()
+                .zip(forms::slots(spec))
+                .filter(|(_, slot)| matches!(slot, forms::Slot::Input(_) | forms::Slot::Area(_)))
+                .map(|(f, slot)| (f.key, self.form_value(f.key, slot, cx)))
+                .collect(),
+            None => BTreeMap::new(),
+        };
+        let old_keys: Vec<&'static str> = before.as_ref().map(|s| s.fields.iter().map(|f| f.key).collect()).unwrap_or_default();
+        for (k, v) in &typed {
+            self.form_values.insert(k, v.clone());
+        }
         self.form_values.insert(key, value);
+        if let Some(spec) = self.current_form_spec()
+            && spec.fields.iter().map(|f| f.key).collect::<Vec<_>>() != old_keys
+        {
+            for (f, slot) in spec.fields.iter().zip(forms::slots(&spec)) {
+                let text = self.form_values.get(f.key).cloned().unwrap_or_default();
+                let ph = f.placeholder.clone();
+                match slot {
+                    forms::Slot::Input(i) => self.form_inputs[i].update(cx, |s, cx| {
+                        s.set_placeholder(ph, window, cx);
+                        s.set_value(text, window, cx);
+                    }),
+                    forms::Slot::Area(i) => self.form_areas[i].update(cx, |s, cx| {
+                        s.set_placeholder(ph, window, cx);
+                        s.set_value(text, window, cx);
+                    }),
+                    _ => {}
+                }
+            }
+        }
         self.form_errors.remove(key);
         self.form_open_select = None;
         self.form_open_date = None;
@@ -3260,6 +3354,21 @@ impl SchwarckApp {
                 _ => {}
             }
         }
+    }
+
+    /// Escribe en el `Input` de un campo (elegir un proveedor rellena su nombre y su web).
+    pub fn form_set_text(&mut self, key: &'static str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_form_spec() else { return };
+        if let Some(forms::Slot::Input(i)) = spec.fields.iter().zip(forms::slots(&spec)).find(|(f, _)| f.key == key).map(|(_, s)| s) {
+            let text = text.to_string();
+            self.form_inputs[i].update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        self.form_values.insert(key, text.to_string());
+    }
+
+    /// Recuerda el periodo de Inicio y Gastos (`localStorage['negocio-periodo']`).
+    pub fn save_period(&self) {
+        let _ = self.db.set_meta(PERIOD_META_KEY, self.home_period);
     }
 
     /// Lleva el foco a un campo (`autoFocus` al abrir; el primero inválido al enviar).
@@ -3356,6 +3465,69 @@ impl SchwarckApp {
             let error = error.filter(|e| !e.is_empty());
             let desc = (!f.description.is_empty()).then(|| f.description.clone());
             let cell: AnyElement = match (f.kind, slot) {
+                // `ComboBox allowsCustomValue` (el proveedor): se escribe libre, el botón enseña todos
+                // y, escribiendo, salen los que coinciden («Se crea al guardar.» si ninguno).
+                (FieldKind::Combo(opts), Slot::Input(i)) => {
+                    let st = &self.form_inputs[i];
+                    let key = f.key;
+                    let open = self.form_open_select == Some(key);
+                    let focused = self.focused_input == Some(st.entity_id());
+                    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+                    let hover = p.surface_tertiary;
+                    let trigger = div()
+                        .id(ElementId::Name(format!("fcb-{key}").into()))
+                        .flex_none()
+                        .size(px(28.0))
+                        .mr(px(4.0))
+                        .rounded(px(10.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(IconName::ChevronDown, 16.0, p.muted))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.form_open_date = None;
+                            if this.form_open_select == Some(key) {
+                                this.form_open_select = None;
+                            } else {
+                                this.form_seq += 1;
+                                this.form_open_select = Some(key);
+                                this.form_combo_all = true;
+                            }
+                            cx.notify();
+                        }));
+                    let row = div().size_full().flex().items_center().child(div().flex_1().min_w(px(0.0)).h_full().child(input)).child(trigger);
+                    let control = hero_field_group(row.into_any_element(), focused, invalid, p);
+                    let mut wrap = div().relative().w_full().child(control);
+                    if open {
+                        let typed = st.read(cx).value().trim().to_string();
+                        let q = forms::plain(&typed);
+                        let all: Vec<(String, String)> = match opts {
+                            forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
+                            _ => Vec::new(),
+                        };
+                        let shown: Vec<(String, String)> =
+                            if self.form_combo_all || q.is_empty() { all } else { all.into_iter().filter(|(_, n)| forms::plain(n).contains(&q)).collect() };
+                        let items: Vec<AnyElement> = if shown.is_empty() {
+                            vec![div().p(px(12.0)).text_sm().text_color(p.muted).child("Se crea al guardar.").into_any_element()]
+                        } else {
+                            shown
+                                .into_iter()
+                                .enumerate()
+                                .map(|(n, (id, name))| {
+                                    let selected = name.eq_ignore_ascii_case(&typed);
+                                    hero_listbox_item(ElementId::Name(format!("fcbo-{key}-{n}").into()), name, None, selected, false, p)
+                                        .on_click(cx.listener(move |this, _ev, window, cx| this.expense_vendor_picked(&id, window, cx)))
+                                        .into_any_element()
+                                })
+                                .collect()
+                        };
+                        wrap = wrap.child(hero_select_popover(self.form_seq, cell_w, items, 47, p));
+                    }
+                    hero_text_field(Some(f.label.clone()), f.required, desc, error, wrap, p).into_any_element()
+                }
                 (_, Slot::Input(_)) | (_, Slot::Password) => {
                     let st = match slot {
                         Slot::Input(i) => &self.form_inputs[i],
@@ -3469,6 +3641,38 @@ impl SchwarckApp {
                         )
                         .into_any_element()
                 }
+                // «Recibo» de `ExpenseForm`: `UploadButton` («Subir foto o PDF» o «Cambiar»), «Ver» y
+                // «Quitar». Subir necesita la sesión del panel web; lo ya subido se ve en el navegador.
+                (FieldKind::Receipt, _) => {
+                    let key = f.key;
+                    let receipt: Option<serde_json::Value> =
+                        self.form_values.get(key).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok()).filter(|v| v.is_object());
+                    let mut row = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
+                        hero_button_icon("frc-up", IconName::ArrowUpFromLine, if receipt.is_some() { "Cambiar" } else { "Subir foto o PDF" }, BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.push_toast("Los recibos se suben desde el panel web por ahora", Tone::Accent, cx);
+                            })),
+                    );
+                    if let Some(id) = receipt.as_ref().and_then(|r| r.get("id")).and_then(|v| v.as_str()).map(str::to_string) {
+                        let url = format!("{}/api/admin/crm/files/{id}", schwarck_core::pages::WEB_ORIGIN);
+                        row = row
+                            .child(
+                                div()
+                                    .id("frc-see")
+                                    .text_sm()
+                                    .text_color(p.fg)
+                                    .underline()
+                                    .cursor_pointer()
+                                    .child("Ver")
+                                    .on_click(move |_ev, _w, cx| cx.open_url(&url)),
+                            )
+                            .child(
+                                hero_button("frc-rm", "Quitar", BtnVariant::Ghost, p)
+                                    .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, String::new(), window, cx))),
+                            );
+                    }
+                    div().w_full().flex().flex_col().gap(px(4.0)).child(hero_label(f.label.clone(), false, p)).child(row).into_any_element()
+                }
                 _ => div().into_any_element(),
             };
             cells.push((cell, full));
@@ -3500,13 +3704,22 @@ impl SchwarckApp {
             .overflow_y_scroll()
             .child(body.px(px(spec.body_pad_x)).py(px(spec.body_pad_y)));
 
-        let footer = div()
-            .mt(px(20.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_end()
-            .gap(px(8.0))
+        let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0));
+        // `extra`: la papelera (`ConfirmButton variant="danger-soft" size="sm" isIconOnly`) y, entre
+        // ella y los botones, `<span className="flex-1" />`.
+        if spec.delete.is_some() {
+            footer = footer
+                .child(
+                    icon_button("m-delete", IconName::TrashBin, BtnVariant::DangerSoft, BtnSize::Sm, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if matches!(kind, ModalKind::EditExpense) {
+                                this.expense_ask_delete(cx);
+                            }
+                        })),
+                )
+                .child(div().flex_1());
+        }
+        let footer = footer
             .child(hero_button("m-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
             .child(hero_button("m-submit", spec.submit.clone(), BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.submit_modal(window, cx))));
 
@@ -3566,7 +3779,10 @@ impl SchwarckApp {
             forms::Options::Static(list) => list.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
             forms::Options::Customers => self.snapshot.customers.iter().map(|c| (c.id.clone(), c.name.clone())).collect(),
             forms::Options::Projects => self.snapshot.projects.iter().map(|pr| (pr.id.clone(), pr.name.clone())).collect(),
-            forms::Options::ExpenseCategories => forms::EXPENSE_CATEGORIES.iter().map(|c| (c.to_string(), c.to_string())).collect(),
+            forms::Options::ExpenseCategories => {
+                schwarck_core::dinero::sorted_categories(&self.snapshot.categories, false).into_iter().map(|c| (c.id.clone(), c.name.clone())).collect()
+            }
+            forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
             forms::Options::PayMethods => self.pay_method_options(),
         };
         let current = options.iter().find(|(k, _)| *k == value).map(|(_, l)| l.clone());
@@ -4165,8 +4381,8 @@ impl SchwarckApp {
             Section::Tareas => tasks::render_tasks(self, p, cx),
             Section::Horas => hours::render_hours(self, p, cx),
             Section::Paginas => pages_view::render_pages(self, p, cx),
-            Section::Cobros => views::render_cobros(self, p, cx).into_any_element(),
-            Section::Gastos => views::render_gastos(self, p, cx).into_any_element(),
+            Section::Cobros => dinero_view::render_cobros(self, p, cx),
+            Section::Gastos => dinero_view::render_gastos(self, p, cx),
             Section::Marketing => views::render_marketing(self, p, cx).into_any_element(),
             Section::Portal => views::render_portal(self, p, cx).into_any_element(),
             Section::MiNegocio => views::render_settings(self, p, cx).into_any_element(),
@@ -5211,6 +5427,7 @@ impl Render for SchwarckApp {
         let screen_bar = match active_sec {
             Section::Tareas => tasks::action_bar(self, p, cx),
             Section::Horas if self.active_modal.is_none() => hours::action_bar(self, p, cx),
+            Section::Gastos if self.active_modal.is_none() && self.confirm_delete.is_none() => dinero_view::action_bar(self, p, cx),
             _ => None,
         };
         if let Some(bar) = screen_bar {
@@ -5297,6 +5514,7 @@ impl Render for SchwarckApp {
                         None,
                         match req.table {
                             "crm_time_entries" => "Borrar",
+                            "crm_expenses" if !req.close_editor => "Borrar",
                             "__timer__" => "Descartar",
                             _ => "Eliminar",
                         },
