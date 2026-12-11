@@ -92,3 +92,19 @@ Alan eligió organizar el trabajo en «espacios», uno por frente: GTC (solo tar
 - Escalable (pedido de Alan): pantalla **Negocio › Espacios** (`spaces_view.rs`) con los espacios en árbol. Se puede crear un espacio o una subdivisión (botón +, hereda lo del padre), editar todo (nombre, clave, dentro de qué espacio, grupo, color, si se factura, interno, moneda, tarifa, presupuesto, cliente y los datos fiscales con los que factura ese espacio, que se guardan como `billingProfiles` del cliente con su `spaceId`), archivar o recuperar, y quitar. Quitar uno con cosas abre «Quitar X» para elegir a qué espacio pasa todo (proyectos con sus tareas, horas y documentos, gastos, leads, campañas, publicaciones, páginas, marcas y subdivisiones). En la isla las subdivisiones salen con sangría y hay «Gestionar espacios…».
 - Subdivisiones: `parentId` en el espacio. Elegir un espacio muestra también lo de sus subdivisiones (`filter_snapshot_in`); la migración da a un miembro de un espacio acceso a sus subdivisiones (`private.space_and_ancestors`). Los atajos Alt+1..9 siguen el orden del árbol, sin archivados.
 - Probar en Windows también: la pantalla Espacios, el formulario (16 campos, cabe con desplazamiento) y la sangría del menú «Dentro de».
+
+## Pulido de interfaz: onda, sombras de scroll y menús (11 de diciembre)
+
+Componentes nuevos en `schwarck-ui/src/feedback.rs` (con 3 pruebas):
+
+- `.ripple(color, radio)` y `.pressable(hover, radio, p)`: onda al pulsar (560 ms) y opacidad al presionar. Ya la llevan todos los botones del kit (`button` y sus atajos, `icon_button`, `close_button`, `toggle_button`, segmentos de grupo, `tab_item`, `dropdown_item`, ítems de listbox, combobox y calendario, `stepper_btn`, `hero_tag`, botones de la barra de acciones de la tabla…) y 47 botones sueltos de las pantallas que no tenían ni hover ni gesto al pulsar.
+- `scroll_shadow(id, div_con_scroll, eje, color_de_fondo)`: degradado en el borde por donde queda contenido. Puesto en 28 zonas: tablas anchas (Clientes, Documentos, Tareas en lista, Leads en lista, Dinero), tableros (Tareas, Leads, Marketing), listas de selectores y paleta, cuerpos de modales y diálogos, panel del editor de documentos y el scroll principal.
+- `keep_in_window(...)`: mueve el popover para que no se salga de la ventana (margen 8 px). Puesto en `popover_surface`, el combobox y el menú contextual del kit. Los menús que ya usan `anchored()` se voltean solos.
+
+Falta ver en Windows (en Linux solo compila y pasan las 179 pruebas):
+
+1. La onda en botones píldora y en los extremos de los grupos de segmentos: que no se salga de las esquinas redondeadas.
+2. El color de cada sombra de scroll contra su fondo: en modales es `p.overlay`, en tablas `p.surface` con radio 16 y en tableros y scroll principal `p.bg`. Si se ve una franja de otro color, cambiar el último argumento de `scroll_shadow`.
+3. La sombra de arriba del scroll principal debajo de la isla superior: que no tape nada.
+4. Abrir un select, un combobox y un menú contextual junto al borde derecho e inferior de la ventana: deben quedar dentro.
+5. Botones de texto sin caja (enlaces tipo «Ver todo», migas de pan, casillas de selección de filas) se dejaron sin onda a propósito.

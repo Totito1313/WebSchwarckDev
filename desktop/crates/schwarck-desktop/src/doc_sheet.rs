@@ -123,6 +123,7 @@ fn sh_del(id: impl Into<ElementId>, ico: IconName, shown: bool, group: &'static 
         .hover(|s| s.bg(hx(0xfde4e2)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(icon(ico, 14.0, hx(SOFT)).group_hover("sh-del", |s| s.text_color(hx(0xc9302c))));
+    let d = d.ripple(hx(0xd92d20).opacity(0.18), 999.0);
     if shown { d } else { d.opacity(0.0).group_hover(group, |s| s.opacity(1.0)) }
 }
 
@@ -503,7 +504,7 @@ impl SchwarckApp {
                     .child(shown.unwrap_or_else(|| "dd/mm/aaaa".into())),
             )
             .child(icon(IconName::Calendar, 14.0, hx(INK)).opacity(0.45))
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::Date(field), cx)));
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::Date(field), cx))).pressable(None, 8.0, p);
         let mut wrap = div().relative().child(trigger);
         if open {
             let (y, m) = self.doc_edit.cal;
@@ -625,7 +626,7 @@ impl SchwarckApp {
                             .child(icon(IconName::Xmark, 12.0, hx(WHITE)))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.ed_change(cx, move |d, _| set_path(d, &format!("/items/{i}/image"), json!("")));
-                            })),
+                            })).pressable(None, 999.0, p),
                     );
                 div().flex().items_start().gap(px(12.0)).min_w(px(0.0)).child(media).child(fields)
             };
@@ -997,7 +998,7 @@ impl SchwarckApp {
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child("Pagar en línea")
-                        .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))),
+                        .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))).pressable(None, 20.0, p),
                 ),
             );
         }

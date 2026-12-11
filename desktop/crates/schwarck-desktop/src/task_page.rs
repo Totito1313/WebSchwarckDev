@@ -607,7 +607,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 .rounded_full()
                 .cursor_pointer()
                 .child(hero_chip_sized(label, tone, if on { ChipVariant::Primary } else { ChipVariant::Soft }, ChipSize::Sm, None, false, p))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.task_set_priority(&tid, k, cx))),
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.task_set_priority(&tid, k, cx))).pressable(None, 999.0, p),
         );
     }
     let priority = div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Prioridad")).child(chips);

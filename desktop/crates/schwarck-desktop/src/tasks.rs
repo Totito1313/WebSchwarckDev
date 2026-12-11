@@ -448,7 +448,7 @@ fn menu_row(id: String, lead: Option<AnyElement>, label: String, danger: bool, d
                 .text_color(if danger { p.danger } else { p.fg })
                 .child(label),
         );
-    if disabled { row.opacity(0.5) } else { row.cursor_pointer().hover(move |s| s.bg(hover)) }
+    if disabled { row.opacity(0.5) } else { row.cursor_pointer().hover(move |s| s.bg(hover)).ripple(ripple_color(p), 16.0) }
 }
 
 /// `dropdown.css` + `menu.css`: `rounded-[22px] bg-overlay p-1.5` con la sombra de superposición.
@@ -830,7 +830,7 @@ fn board_card(
         .cursor_pointer()
         .child(mark)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&tid_sel, cx)));
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&tid_sel, cx))).pressable(None, 999.0, p);
     if !(sel || selecting) {
         circle = circle.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0));
     }
@@ -848,7 +848,7 @@ fn board_card(
         .cursor_pointer()
         .child(icon(IconName::EllipsisVertical, 14.0, p.fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_menu(&tid_dots, MenuAt::Dots, true, cx)));
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_menu(&tid_dots, MenuAt::Dots, true, cx))).pressable(None, 999.0, p);
     let mut dots = div().absolute().top(px(8.0)).right(px(8.0)).child(dots_btn);
     if menu_open {
         let rows = task_menu_rows(app, t, true, p, cx);
@@ -917,7 +917,7 @@ fn board_card(
         }))
         .child(card_body(&data, p))
         .child(circle)
-        .child(dots)
+        .child(dots).pressable(None, 20.0, p)
         .into_any_element()
 }
 
@@ -1411,6 +1411,7 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(label)
+        .ripple(ripple_color(p), 999.0)
 }
 
 /// La barra: proyecto (`w-64`), búsqueda (`w-64`), «Ocultar hechas» y Tablero / Lista.

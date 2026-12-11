@@ -570,7 +570,7 @@ fn expense_row(app: &SchwarckApp, e: &Expense, wide: bool, p: Palette, cx: &mut 
                 .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
         )
         .child(end)
-        .on_click(cx.listener(move |this, _ev, window, cx| this.open_expense(Some(&id_open), window, cx)))
+        .on_click(cx.listener(move |this, _ev, window, cx| this.open_expense(Some(&id_open), window, cx))).pressable(None, 17.6, p)
         .into_any_element()
 }
 
@@ -594,7 +594,7 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             .border_color(p.surface)
             .bg(cat_color(c))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.category_next_color(&cid, cx)));
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.category_next_color(&cid, cx))).pressable(None, 999.0, p);
         let name: AnyElement = match app.cat_inputs.get(&c.id) {
             Some(st) => secondary_input(app, st, p).into_any_element(),
             None => {

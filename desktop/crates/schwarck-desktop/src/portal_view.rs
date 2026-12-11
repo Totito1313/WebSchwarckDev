@@ -468,7 +468,7 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
                 .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label))
                 .child(div().text_xs().text_color(p.muted).child(text))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_preset(id, cx)))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_preset(id, cx))).pressable(None, 16.0, p)
         });
         body = body.child(div().flex().gap(px(8.0)).children(presets));
     }
@@ -854,6 +854,7 @@ fn pick_card(id: String, active: bool, p: Palette) -> gpui::Stateful<Div> {
         .cursor_pointer()
         .when(active, |d| d.bg(p.accent_soft).border_2().border_color(p.accent))
         .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// `NewPortalDialog`: cinco pasos con su `Stepper`, «Atrás», «Siguiente» y «Crear portal».
@@ -931,7 +932,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .when(on, |d| d.bg(p.fg).text_color(p.bg))
                         .when(!on, |d| d.bg(p.surface_secondary).text_color(p.muted).hover(move |s| s.text_color(p.fg)))
                         .child(x)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_sector(x, cx))),
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_sector(x, cx))).pressable(None, 999.0, p),
                 );
             }
             let other = hero_field_group(
@@ -951,7 +952,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .bg(hexc(c))
                         .cursor_pointer()
                         .when(on, |d| d.border_2().border_color(p.fg))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.accent = c, cx))),
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.accent = c, cx))).pressable(None, 999.0, p),
                 );
             }
             let accent = hexc(n.accent);
@@ -3177,7 +3178,7 @@ fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Pale
                 .bg(hexc(c))
                 .cursor_pointer()
                 .when(on, |d| d.border_2().border_color(p.fg))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx))),
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx))).pressable(None, 999.0, p),
         );
     }
     row
@@ -3353,7 +3354,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| d.font = k.into(), cx)))
                 .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.fg).font_family(family).child("Aa"))
-                .child(div().truncate().text_xs().text_color(p.muted).child(family)),
+                .child(div().truncate().text_xs().text_color(p.muted).child(family)).pressable(None, 16.0, p),
         );
     }
     let radii: Vec<(&'static str, &'static str)> = pt::RADII.iter().map(|r| (r.0, r.1)).collect();

@@ -596,7 +596,7 @@ pub(crate) fn stepper(
                     }
                 }
             }))
-            .child(div().flex().flex_col().items_center().gap(px(8.0)).child(dot).child(text));
+            .child(div().flex().flex_col().items_center().gap(px(8.0)).child(dot).child(text)).pressable(None, 16.0, p);
         div().relative().flex().min_w(px(0.0)).flex_1().justify_center().child(line).child(button)
     }))
 }
@@ -1028,6 +1028,7 @@ pub fn render_project_wizard(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Co
 fn choice(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     let hover = p.surface_tertiary;
     let el = div().id(id).flex().items_start().gap(px(12.0)).rounded(px(16.0)).p(px(12.0)).cursor_pointer();
+    let el = el.ripple(ripple_color(p), 16.0);
     if on { el.bg(p.accent_soft).shadow(p.field_focus_ring()) } else { el.bg(p.surface_secondary).hover(move |s| s.bg(hover)) }
 }
 

@@ -695,7 +695,7 @@ fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<Schwarck
         .cursor_pointer()
         .child(icon(IconName::EllipsisVertical, 14.0, p.fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Card(id_dots.clone(), None), cx)));
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Card(id_dots.clone(), None), cx))).pressable(None, 999.0, p);
     let mut dots = div().absolute().top(px(8.0)).right(px(8.0)).child(dots_btn);
     if open_menu {
         dots = dots.child(div().absolute().top(px(32.0)).right_0().child(below_end(app.mk.seq, 36.0, panel_box(208.0, card_menu_rows(x, p, cx), p))));
@@ -784,7 +784,7 @@ fn board_card(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<Schwarck
         }))
         .child(body)
         .child(dots)
-        .children(point_menu)
+        .children(point_menu).pressable(None, 20.0, p)
         .into_any_element()
 }
 
@@ -1313,7 +1313,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
                 .p(px(8.0))
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).line_height(px(13.0)).text_color(gpui::white()).child(x.title.clone()))
                 .when(over, |d| d.border_4().border_color(p.accent))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id_open, cx)));
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id_open, cx))).pressable(None, 0.0, p);
             if x.format != "imagen" {
                 tile = tile.child(
                     div().absolute().top(px(6.0)).right(px(6.0)).rounded(px(4.0)).bg(gpui::black().opacity(0.5)).px(px(4.0)).text_size(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(mk::format_label(&x.format).to_uppercase()),

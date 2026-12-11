@@ -219,6 +219,7 @@ fn tool(id: String, content: AnyElement, p: Palette) -> Stateful<Div> {
         .hover(move |s| s.bg(hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(content)
+        .ripple(ripple_color(p), 8.0)
 }
 
 fn sep(p: Palette) -> Div {

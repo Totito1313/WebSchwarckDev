@@ -686,7 +686,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .child(icon(IconName::Pencil, 16.0, gpui::white()))
                 .child(if app.neg.logo_busy { "Leyendo…" } else if logo_url.is_empty() { "Subir" } else { "Cambiar" }),
         )
-        .on_click(cx.listener(|this, _ev, _w, cx| this.neg_pick_logo(cx)));
+        .on_click(cx.listener(|this, _ev, _w, cx| this.neg_pick_logo(cx))).pressable(None, 28.0, p);
 
     // Nombre, frase y lo que te identifica.
     let mut chips = div().mt(px(4.0)).flex().flex_wrap().items_center().gap(px(6.0));
@@ -1046,7 +1046,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                 .border_1()
                 .border_color(gpui::black().opacity(0.08))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _ev, w, cx| this.neg_color_edit(&id_e, w, cx))),
+                .on_click(cx.listener(move |this, _ev, w, cx| this.neg_color_edit(&id_e, w, cx))).pressable(None, 12.0, p),
         );
         if edit_open {
             let mut presets = div().flex().flex_wrap().justify_center().gap(px(6.0));
@@ -1063,7 +1063,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                         .on_click(cx.listener(move |this, _ev, w, cx| {
                             this.neg_color_set(&idp, |c| c.hex = preset.to_string(), cx);
                             this.neg.color_hex.update(cx, |s, cx| s.set_value(preset, w, cx));
-                        })),
+                        })).pressable(None, 999.0, p),
                 );
             }
             let hex_in = Input::new(&app.neg.color_hex).appearance(false).px(px(12.0)).py(px(8.0)).size_full();

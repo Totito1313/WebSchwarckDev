@@ -360,6 +360,7 @@ fn chip(id: String, p: Palette) -> Stateful<Div> {
         .text_color(p.fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .ripple(ripple_color(p), 8.0)
 }
 
 fn page_chip(id: String, pg: &Page, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -650,7 +651,7 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
                 .when(!on, |d| d.text_color(p.muted).hover(move |s| s.text_color(p.fg)))
                 .child(icon(page_icon(pg), 14.0, p.muted))
                 .child(div().truncate().child(page_title(pg)))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_page(&id_open, cx))),
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.open_page(&id_open, cx))).pressable(None, 0.0, p),
         )
         .child(
             div()
@@ -768,7 +769,7 @@ fn page_card(app: &SchwarckApp, w: &Work, pg: &Page, p: Palette, cx: &mut Contex
                 .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(page_title(pg)))
                 .child(div().line_clamp(2).text_xs().text_color(p.muted).child(parts.join(" · "))),
         )
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_page(&id, cx)))
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_page(&id, cx))).pressable(None, 24.0, p)
         .into_any_element()
 }
 
@@ -792,7 +793,7 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
                 .child(icon(emoji_icon(emoji), 24.0, p.fg))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
                 .child(div().line_clamp(2).text_xs().text_color(p.muted).child(note))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.create_page_now(&PageScope::default(), key, cx))),
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.create_page_now(&PageScope::default(), key, cx))).pressable(None, 24.0, p),
         );
     }
     let hover = p.surface_secondary;
@@ -1275,7 +1276,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .cursor_pointer()
                     .child(icon(IconName::Picture, 24.0, p.muted))
                     .child("Abrir la imagen")
-                    .on_click(move |_ev, _w, cx| cx.open_url(&href))
+                    .on_click(move |_ev, _w, cx| cx.open_url(&href)).pressable(None, 16.0, p)
                     .into_any_element()
             };
             div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(6.0)).child(fig).child(text_block(app, w, b, p, cx)).into_any_element()
@@ -1368,7 +1369,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             .cursor_pointer()
                             .child(div().size(px(56.0)).rounded_full().bg(gpui::white().opacity(0.14)).flex().items_center().justify_center().child(icon(IconName::Play, 24.0, gpui::white())))
                             .child(div().text_sm().text_color(gpui::white().opacity(0.8)).child(format!("Ver en {site}")))
-                            .on_click(move |_ev, _w, cx| cx.open_url(&open)),
+                            .on_click(move |_ev, _w, cx| cx.open_url(&open)).pressable(None, 16.0, p),
                     )
                     .child(text_block(app, w, b, p, cx))
                     .into_any_element()
@@ -1679,7 +1680,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
                         .cursor_pointer()
                         .group("pg-xbtn")
                         .child(icon(IconName::Xmark, 12.0, p.muted).group_hover("pg-xbtn", move |s| s.text_color(danger)))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))),
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))).pressable(None, 0.0, p),
                 )
             }),
         );
@@ -1733,7 +1734,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
                     .opacity(0.0)
                     .group_hover(row_group, |s| s.opacity(1.0))
                     .child(icon(IconName::Xmark, 14.0, p.muted).group_hover("pg-xbtn", move |s| s.text_color(danger)))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))),
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.page_table(&bid, act, cx))).pressable(None, 6.0, p),
             ),
         );
         table = table.child(line);
@@ -1829,7 +1830,7 @@ fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
                 .rounded(px(12.0))
                 .bg(cover_bg(c))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.page_set_cover(json!({ "color": c }), cx))),
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.page_set_cover(json!({ "color": c }), cx))).pressable(None, 12.0, p),
         );
     }
     let mut col = div()
@@ -1996,7 +1997,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
                         .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(it.label))
                         .when(!it.sub.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(it.sub))),
                 )
-                .on_click(cx.listener(move |this, _ev, window, cx| this.page_pick(&id, &insert, window, cx)))
+                .on_click(cx.listener(move |this, _ev, window, cx| this.page_pick(&id, &insert, window, cx))).pressable(None, 12.0, p)
                 .into_any_element(),
         );
     }

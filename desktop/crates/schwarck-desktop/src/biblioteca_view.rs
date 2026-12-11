@@ -446,7 +446,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.lib.cat = c;
                         cx.notify();
-                    })),
+                    })).pressable(None, 999.0, p),
             );
         }
         col = col.child(chips);
@@ -597,7 +597,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                     .when(on, |d| d.bg(p.accent).text_color(p.accent_fg))
                     .when(!on, |d| d.bg(p.surface_secondary).text_color(p.fg).hover(move |s| s.bg(p.surface_tertiary)))
                     .child(c)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.lib_set_category(c, cx))),
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.lib_set_category(c, cx))).pressable(None, 12.0, p),
             );
         }
         body = body

@@ -171,7 +171,7 @@ impl SchwarckApp {
                     .cursor_pointer()
                     .when(on, |d| d.shadow(ring.clone()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_restyle("accent", json!(key.clone()), cx)))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_restyle("accent", json!(key.clone()), cx))).pressable(None, 12.0, p)
                     .into_any_element()
             })
             .collect();

@@ -383,7 +383,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(v.clone()));
                             this.push_toast(format!("{l} copiado"), Tone::Success, cx);
-                        })),
+                        })).pressable(None, 8.0, p),
                 ),
         );
     }
@@ -466,7 +466,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .when(!on, |d| d.bg(p.surface_secondary).text_color(p.fg).hover(move |s| s.bg(p.surface_tertiary)))
                 .child(method_badge(k, true))
                 .child(div().line_height(px(14.0)).child(label))
-                .on_click(cx.listener(move |this, _ev, w, cx| this.pay_set_method(k, w, cx))),
+                .on_click(cx.listener(move |this, _ev, w, cx| this.pay_set_method(k, w, cx))).pressable(None, 16.0, p),
         );
     }
     let mut data = div().w_full().flex().flex_col().gap(px(8.0)).child(hero_label("Datos que verá el cliente", false, p));

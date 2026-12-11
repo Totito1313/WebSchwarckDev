@@ -586,7 +586,7 @@ fn entry_row(app: &SchwarckApp, w: &Work, e: &TimeEntry, wide: bool, p: Palette,
                 .child(div().truncate().text_xs().text_color(p.muted).child(desc)),
         )
         .child(end)
-        .on_click(cx.listener(move |this, _ev, window, cx| this.open_hours_form(Some(&id_open), None, None, window, cx)))
+        .on_click(cx.listener(move |this, _ev, window, cx| this.open_hours_form(Some(&id_open), None, None, window, cx))).pressable(None, 17.6, p)
         .into_any_element()
 }
 

@@ -752,7 +752,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             .cursor_pointer()
             .when(!on, |el| el.hover(move |s| s.bg(hover_bg).text_color(hover_fg)))
             .on_click(cx.listener(move |this, _ev, window, cx| this.lead_detail_stage(st, window, cx)))
-            .child(lbl)
+            .child(lbl).pressable(None, 999.0, p)
     }));
 
     let lid = l.id.clone();
@@ -871,7 +871,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
                 .when(on, |el| el.bg(p.accent).font_weight(FontWeight::MEDIUM).text_color(p.accent_fg))
                 .when(!on, |el| el.bg(p.surface_secondary).text_color(p.muted).hover(move |s| s.text_color(fg_hover)))
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.lead_detail_source(k, cx)))
-                .child(label)
+                .child(label).pressable(None, 999.0, p)
         })),
     );
 

@@ -59,7 +59,7 @@ use schwarck_core::notifications::{
 use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_ui::{ScrollAxis, scroll_shadow, 
+use schwarck_ui::{Pressable, ScrollAxis, scroll_shadow, 
     AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
@@ -4194,7 +4194,7 @@ impl SchwarckApp {
                                 .bg(gpui::rgb(schwarck_core::marketing::hex(c)))
                                 .cursor_pointer()
                                 .when(on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
-                                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, c.to_string(), window, cx))),
+                                .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, c.to_string(), window, cx))).pressable(None, 999.0, p),
                         );
                     }
                     div()
@@ -5450,7 +5450,7 @@ impl SchwarckApp {
                         cx.notify();
                     }))
                     .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(label))
-                    .child(div().text_xs().text_color(p.muted).child(if title.is_empty() { "Solo introducción y precio" } else { title }))
+                    .child(div().text_xs().text_color(p.muted).child(if title.is_empty() { "Solo introducción y precio" } else { title })).pressable(None, 16.0, p)
             });
             let body = div()
                 .w_full()
@@ -5914,7 +5914,7 @@ impl Render for SchwarckApp {
                                             .p(px(4.0))
                                             .cursor_pointer()
                                             .child(schwarck_ui::brand_logo(30.0))
-                                            .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))),
+                                            .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))).pressable(None, 999.0, p),
                                     )
                                     .child(zone_tabs),
                                 )

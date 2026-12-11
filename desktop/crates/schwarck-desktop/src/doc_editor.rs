@@ -484,7 +484,7 @@ pub(crate) fn sm_btn(id: impl Into<ElementId>, variant: BtnVariant, icon_only: b
     if let Some(c) = border {
         b = b.border_1().border_color(c);
     }
-    b
+    b.ripple(ripple_color(p), 999.0)
 }
 
 /// El color del texto de un botón (para pintar sus iconos igual).
@@ -575,6 +575,7 @@ pub(crate) fn ed_item_rich(
         text = text.child(div().text_xs().text_color(p.muted).child(d));
     }
     row.children(lead).child(text)
+        .ripple(ripple_color(p), 16.0)
 }
 
 /// Un `Dropdown.Item` con icono y etiqueta.
@@ -1661,7 +1662,7 @@ impl SchwarckApp {
                                 cx.notify();
                             }
                         }))
-                        .on_click(cx.listener(move |this, _ev, w, cx| this.ed_pick_apply(&id, w, cx)));
+                        .on_click(cx.listener(move |this, _ev, w, cx| this.ed_pick_apply(&id, w, cx))).pressable(None, 12.0, p);
                     row = if i == active { row.bg(p.surface_tertiary) } else { row.hover(move |s| s.bg(hover_row)) };
                     if let Some(l) = lead {
                         row = row.child(div().size(px(24.0)).flex_none().flex().items_center().justify_center().child(l));

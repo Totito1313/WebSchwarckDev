@@ -21,7 +21,7 @@ use gpui::prelude::FluentBuilder;
 use gpui_component::input::{Input, Textarea};
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
-use schwarck_ui::{ScrollAxis, scroll_shadow, 
+use schwarck_ui::{Pressable, ScrollAxis, scroll_shadow, 
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
     Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
@@ -2662,7 +2662,7 @@ fn render_home_widget_slot(
                         .text_center()
                         .text_size(px(10.0))
                         .text_color(if act { p.fg } else { p.muted })
-                        .child(dd.short)
+                        .child(dd.short).pressable(None, 8.0, p)
                         .into_any_element()
                 })
                 .collect();
@@ -4348,7 +4348,7 @@ fn lead_kanban_card(
         }))
         .on_drag(DraggedLeadCard { id: lid_drag, name: name.into() }, move |d, _pos, _w, cx| cx.new(|_| LeadDragPreview { name: d.name.clone(), p }))
         .child(body)
-        .child(dots)
+        .child(dots).pressable(None, 20.0, p)
         .into_any_element()
 }
 
