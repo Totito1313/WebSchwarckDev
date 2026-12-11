@@ -336,6 +336,9 @@ impl SpaceFilter {
 /// Meta local donde se recuerda el filtro (es de este ordenador, no se sincroniza).
 pub const FILTER_META_KEY: &str = "ui:space_filter:v1";
 
+/// Se marca cuando un pull trae la tabla `crm_spaces` (el servidor ya tiene la migración).
+pub const SPACES_READY_META_KEY: &str = "sync:spaces_ready:v1";
+
 /// Los espacios ordenados para la barra: sin los archivados, por `order` y nombre.
 pub fn ordered(spaces: &[Space]) -> Vec<&Space> {
     let mut list: Vec<&Space> = spaces.iter().filter(|s| !s.archived).collect();
@@ -444,8 +447,13 @@ impl LocalDb {
     pub fn ensure_spaces(&self) -> Result<usize> {
         let mut created = 0;
         if self.list_spaces()?.is_empty() && !self.has_any_crm_row(SPACES_TABLE)? {
-            for s in default_spaces() {
-                self.save_space(s)?;
+            // Solo en este equipo y sin ponerlos en la cola: el servidor ya los crea con los mismos
+            // ids en su migración, y el primer pull los deja como estén allí.
+            let now = now_iso();
+            for mut s in default_spaces() {
+                s.created_at = now.clone();
+                s.updated_at = now.clone();
+                self.apply_remote_crm_row(SPACES_TABLE, &s.id, &serde_json::to_value(&s)?, "", None)?;
                 created += 1;
             }
         }
@@ -531,6 +539,16 @@ impl LocalDb {
 
     pub fn save_space_filter(&self, f: &SpaceFilter) -> Result<()> {
         self.set_meta(FILTER_META_KEY, f.saved())
+    }
+
+    /// Pone el espacio que se está viendo a algo nuevo que no traiga uno, para que no
+    /// desaparezca de la vista nada más crearlo.
+    pub(crate) fn stamp_new_space<T: Spaced>(&self, x: &mut T) {
+        if x.space_id().is_empty()
+            && let SpaceFilter::One(s) = self.load_space_filter()
+        {
+            x.set_space_id(&s);
+        }
     }
 }
 
@@ -679,7 +697,31 @@ mod tests {
         assert_eq!(gtc.total_expenses, 50.0);
         assert_eq!(filter_snapshot(&snap, &SpaceFilter::All, &settings).tasks.len(), 2);
 
+        db.save_space_filter(&SpaceFilter::One(SPACE_FFH.into())).unwrap();
+        let nuevo = db.save_project(Project { name: "Web FFH".into(), ..Default::default() }).unwrap();
+        assert_eq!(nuevo.space_id(), SPACE_FFH);
+        let suelta = db.save_task(Task { title: "Llamar".into(), ..Default::default() }).unwrap();
+        assert_eq!(suelta.space_id(), SPACE_FFH);
+
         db.save_space_filter(&SpaceFilter::One(SPACE_GTC.into())).unwrap();
         assert_eq!(db.load_space_filter(), SpaceFilter::One(SPACE_GTC.into()));
+    }
+
+    #[test]
+    fn spaces_wait_for_the_server_before_syncing() {
+        let db = LocalDb::open_in_memory().unwrap();
+        db.ensure_spaces().unwrap();
+        // Los cinco de inicio no van a la cola: el servidor los crea igual.
+        assert_eq!(db.list_spaces().unwrap().len(), 5);
+        assert!(db.list_outbox("crm").unwrap().iter().all(|i| i.tbl != SPACES_TABLE));
+        let mut gtc = db.list_spaces().unwrap().into_iter().find(|s| s.id == SPACE_GTC).unwrap();
+        gtc.name = "GTC".into();
+        db.save_space(gtc).unwrap();
+        db.save_project(Project { name: "Web".into(), ..Default::default() }).unwrap();
+        // Sin la migración en el servidor, el cambio del espacio espera y el proyecto sale.
+        let tbls: Vec<String> = crate::sync::pushable_outbox(&db).unwrap().into_iter().map(|i| i.tbl).collect();
+        assert_eq!(tbls, vec!["crm_projects".to_string()]);
+        db.set_meta(SPACES_READY_META_KEY, "1").unwrap();
+        assert_eq!(crate::sync::pushable_outbox(&db).unwrap().len(), 2);
     }
 }

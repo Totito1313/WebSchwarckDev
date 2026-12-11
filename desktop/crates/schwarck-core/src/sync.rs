@@ -136,7 +136,7 @@ impl SupabaseClient {
 
     /// Envía las mutaciones en `outbox` mediante la RPC `crm_sync_push`.
     pub async fn push_crm_outbox(&self, db: &LocalDb) -> Result<usize> {
-        let pending = db.list_outbox("crm")?;
+        let pending = pushable_outbox(db)?;
         if pending.is_empty() {
             return Ok(0);
         }
@@ -207,6 +207,10 @@ impl SupabaseClient {
             }
 
             if let Some(tables) = body.get("tables").and_then(Value::as_object) {
+                // El servidor ya conoce los espacios: desde ahora se envían los cambios de `crm_spaces`.
+                if tables.contains_key(crate::spaces::SPACES_TABLE) {
+                    db.set_meta(crate::spaces::SPACES_READY_META_KEY, "1")?;
+                }
                 for (tbl, rows_val) in tables {
                     if let Some(rows) = rows_val.as_array() {
                         for row in rows {
@@ -253,7 +257,7 @@ impl SupabaseClient {
     pub async fn sync_crm(&self, db: &LocalDb) -> Result<SyncReport> {
         let pushed = self.push_crm_outbox(db).await?;
         let pulled = self.pull_crm_delta(db).await?;
-        let remaining_outbox = db.list_outbox("crm")?.len();
+        let remaining_outbox = pushable_outbox(db)?.len();
         Ok(SyncReport {
             pushed,
             pulled,
@@ -431,6 +435,14 @@ fn url_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// Lo que se puede enviar ya. Los cambios de espacios esperan a que el servidor tenga la
+/// tabla `crm_spaces` (la migración de espacios): si no, el servidor rechazaría el lote entero
+/// y no se sincronizaría nada más.
+pub(crate) fn pushable_outbox(db: &LocalDb) -> Result<Vec<crate::db::OutboxItem>> {
+    let ready = db.get_meta(crate::spaces::SPACES_READY_META_KEY)?.is_some();
+    Ok(db.list_outbox("crm")?.into_iter().filter(|i| ready || i.tbl != crate::spaces::SPACES_TABLE).collect())
 }
 
 #[cfg(test)]

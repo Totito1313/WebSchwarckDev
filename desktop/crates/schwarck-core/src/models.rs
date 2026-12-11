@@ -1782,6 +1782,10 @@ impl LocalDb {
     }
 
     pub fn save_lead(&self, mut l: Lead) -> Result<Lead> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if l.id.is_empty() && l.brand_id.is_empty() {
+            self.stamp_new_space(&mut l);
+        }
         if l.id.is_empty() {
             l.id = gen_crm_id("led");
         }
@@ -1964,6 +1968,10 @@ impl LocalDb {
     }
 
     pub fn save_project(&self, mut p: Project) -> Result<Project> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if p.id.is_empty() {
+            self.stamp_new_space(&mut p);
+        }
         if p.id.is_empty() {
             p.id = gen_crm_id("prj");
         }
@@ -1984,6 +1992,10 @@ impl LocalDb {
     }
 
     pub fn save_task(&self, mut t: Task) -> Result<Task> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if t.id.is_empty() {
+            self.stamp_new_space(&mut t);
+        }
         if t.id.is_empty() {
             t.id = gen_crm_id("tsk");
         }
@@ -2051,6 +2063,10 @@ impl LocalDb {
     }
 
     pub fn save_time_entry(&self, mut e: TimeEntry) -> Result<TimeEntry> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if e.id.is_empty() {
+            self.stamp_new_space(&mut e);
+        }
         if e.id.is_empty() {
             e.id = gen_crm_id("tim");
         }
@@ -2080,6 +2096,10 @@ impl LocalDb {
     }
 
     pub fn save_expense(&self, mut x: Expense) -> Result<Expense> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if x.id.is_empty() {
+            self.stamp_new_space(&mut x);
+        }
         if x.id.is_empty() {
             x.id = gen_crm_id("exp");
         }
@@ -2147,6 +2167,10 @@ impl LocalDb {
     }
 
     pub fn save_doc(&self, mut d: DocRecord) -> Result<DocRecord> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if d.id.is_empty() {
+            self.stamp_new_space(&mut d);
+        }
         if d.id.is_empty() {
             d.id = gen_crm_id("doc");
         }
@@ -2503,6 +2527,10 @@ impl LocalDb {
     }
 
     pub fn save_campaign(&self, mut c: Campaign) -> Result<Campaign> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if c.id.is_empty() && c.brand_id.is_empty() {
+            self.stamp_new_space(&mut c);
+        }
         if c.id.is_empty() {
             c.id = gen_crm_id("cmp");
         }
@@ -2527,6 +2555,10 @@ impl LocalDb {
     }
 
     pub fn save_post(&self, mut x: Post) -> Result<Post> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if x.id.is_empty() && x.brand_id.is_empty() {
+            self.stamp_new_space(&mut x);
+        }
         if x.id.is_empty() {
             x.id = gen_crm_id("pst");
         }
@@ -2576,6 +2608,10 @@ impl LocalDb {
     }
 
     pub fn save_page(&self, mut p: Page) -> Result<Page> {
+        // Lo nuevo nace en el espacio que se está viendo (si no trae uno).
+        if p.id.is_empty() {
+            self.stamp_new_space(&mut p);
+        }
         if p.id.is_empty() {
             p.id = gen_crm_id("pag");
         }
