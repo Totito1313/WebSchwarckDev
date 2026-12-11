@@ -5892,6 +5892,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "schwarck-core",
  "schwarck-pdf",
  "schwarck-ui",

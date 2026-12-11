@@ -20,6 +20,7 @@ mod lead_dialogs;
 mod markdown;
 mod marketing_pages;
 mod marketing_view;
+mod negocio_view;
 mod pages_view;
 mod portal_view;
 mod projects;
@@ -639,6 +640,7 @@ pub struct SchwarckApp {
     /// Marketing: la vista, la marca elegida, lo abierto y sus campos.
     pub mk: marketing_view::MkUi,
     pub portal: portal_view::PortalUi,
+    pub neg: negocio_view::NegocioUi,
     /// La campaña de `CampaignForm`.
     pub editing_campaign: Option<schwarck_core::models::Campaign>,
     pub hours_note: Entity<InputState>,
@@ -918,6 +920,7 @@ impl SchwarckApp {
         let mk_brand = mk_meta(marketing_view::BRAND_META).unwrap_or_else(|| "all".into());
         let mk = marketing_view::MkUi::new(window, cx, mk_view, mk_brand, mk_period);
         let portal = portal_view::PortalUi::new(window, cx);
+        let neg = negocio_view::NegocioUi::new(window, cx);
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
@@ -1062,6 +1065,7 @@ impl SchwarckApp {
             pages_ui,
             mk,
             portal,
+            neg,
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -1597,6 +1601,10 @@ impl SchwarckApp {
         self.docs_show_due = true;
         self.doc_actions_open = false;
         self.reset_main_scroll();
+        // Mi negocio: los campos se vuelven a llenar con lo guardado al entrar.
+        if section == Section::MiNegocio {
+            self.neg_open();
+        }
         let leaving_catalog = self.show_ui_catalog;
         self.show_ui_catalog = false;
 
@@ -2692,6 +2700,10 @@ impl SchwarckApp {
         }
         // Portal de clientes: borrar un portal, quitar a alguien, contraseña nueva o borrar una cuenta.
         if self.portal_confirmed(req.table, &req.ids, cx) {
+            return;
+        }
+        // Mi negocio: quitar un documento de marca.
+        if self.neg_confirmed(req.table, &req.ids, cx) {
             return;
         }
         // «Descartar» el temporizador: lo contado no se guarda.
@@ -4521,7 +4533,7 @@ impl SchwarckApp {
             Section::Gastos => dinero_view::render_gastos(self, p, cx),
             Section::Marketing => marketing_view::render_marketing(self, p, cx),
             Section::Portal => portal_view::render_portal(self, p, cx),
-            Section::MiNegocio => views::render_settings(self, p, cx).into_any_element(),
+            Section::MiNegocio => negocio_view::render(self, p, cx),
             Section::FormasCobro => views::render_pay_templates(self, p, cx).into_any_element(),
             Section::Copia => views::render_backup(self, p, cx).into_any_element(),
         }
@@ -5018,6 +5030,10 @@ impl Render for SchwarckApp {
         self.ed_sync(window, cx);
         // Identidad del Portal: los campos de texto del portal elegido.
         self.portal_fill_inputs(window, cx);
+        // Mi negocio: los campos con lo guardado y el foco que pidió la ficha.
+        if self.active_section == Section::MiNegocio {
+            self.neg_fill_inputs(window, cx);
+        }
         // La ficha de una tarea: carga sus campos al abrir otra; lo mismo con una página.
         self.task_sync(window, cx);
         self.page_sync(window, cx);
@@ -5045,6 +5061,7 @@ impl Render for SchwarckApp {
             .chain(self.task_in.inputs())
             .chain(self.pages_ui.inputs())
             .chain(self.mk.inputs())
+            .chain(self.neg.inputs())
             .chain([&self.rich_link_url, &self.hours_note])
             .chain(self.hours_form.iter().flat_map(|f| f.inputs()))
             .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx)))
@@ -5057,6 +5074,7 @@ impl Render for SchwarckApp {
                     .chain(self.task_in.areas())
                     .chain([&self.pages_ui.block, &self.mk.script, &self.mk.copy_ig, &self.mk.copy_fb_in, &self.mk.notes])
                     .chain(self.mk.b_areas.iter().map(|(_, e)| e))
+                    .chain(self.neg.text_areas())
                     .map(|e| (e.entity_id(), e.read(cx).focus_handle(cx))),
             )
             .find(|(_, h)| h.is_focused(window))
@@ -5694,6 +5712,7 @@ impl Render for SchwarckApp {
                             "__portal_ident__" => "Cambiar",
                             "__portal_mcp_new__" => "Cambiar",
                             "__portal_mcp_off__" => "Desconectar",
+                            "__neg_file__" => "Quitar",
                             _ => "Eliminar",
                         },
                         BtnVariant::Danger,

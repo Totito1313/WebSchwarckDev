@@ -5558,7 +5558,9 @@ pub fn render_catalog(
 
 /* ── 6. NEGOCIO: Mi negocio, Formas de cobro, Copia de seguridad ─────────── */
 
-pub fn render_settings(
+/// La pestaña «Escritorio» de Mi negocio: lo que solo tiene la app de Windows (la cuenta de
+/// Supabase y la sincronización, la tasa del día, el Modo Turno y el tema).
+pub fn render_desktop_settings(
     app: &SchwarckApp,
     p: Palette,
     cx: &mut Context<SchwarckApp>,
@@ -5568,13 +5570,6 @@ pub fn render_settings(
         .flex()
         .flex_col()
         .gap(px(18.0))
-        .child(page_header(
-            "NEGOCIO · CONFIGURACIÓN GENERAL",
-            "Mi negocio",
-            "Conexión Supabase, tasa de cambio USD/VES, Modo Turno (F3) y sistema de diseño.",
-            None,
-            p,
-        ))
         .child(
             div()
                 .flex()

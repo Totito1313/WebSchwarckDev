@@ -19,6 +19,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 
 - `7e978c2`, `80144b4`, `432330d` — **Portal de clientes › Nuevo portal, Nueva cuenta, Datos de acceso y Conectar Claude.** Cada uno es su propia ventana (`ModalKind::PortalNew`, `PortalNewUser`, `PortalCreds`, `PortalClaude`) dibujada en `portal_view.rs` con `dialog_shell`. Los textos que se rellenan solos (al elegir cliente, un atajo de bienvenida o al abrir) van por `np_fill` y se ponen en `portal_fill_inputs`. Los permisos de una cuenta nueva usan `PermsDialog` con `for_new_user`, que al guardar vuelve a «Nueva cuenta» sin tocar la base. Los avisos de Claude son `__portal_mcp_new__` y `__portal_mcp_off__` en `portal_confirmed`.
 
+- **Negocio › Mi negocio 1:1 con `MiNegocio.jsx`.** Reglas en `schwarck-core/src/negocio.rs`, pantalla en `schwarck-desktop/src/negocio_view.rs` (`NegocioUi` en `app.neg`). Los campos se llenan al dibujar (`neg_fill_inputs`, solo con la sección abierta; `neg_open` en `go_section` pide llenarlos de nuevo) y cada cambio guarda con `neg_put` (no guarda si no cambió nada). La antigua pantalla de ajustes del escritorio es ahora la pestaña «Escritorio» (`views::render_desktop_settings`). Quitar un documento de marca pasa por `neg_confirmed` (`__neg_file__`). Dependencia nueva: `image` (ya estaba en el lock por GPUI) para reducir el logo.
+
 ## Sin verificar
 
 - Compilación en Windows y el `.exe`.
@@ -39,7 +41,8 @@ Trabajo hecho desde una sesión en la nube (Linux), sin poder compilar el `.exe`
 - «Mandar al portal» es una lista para marcar dentro de la tarjeta, no un diálogo.
 - Sin el QR «En el teléfono», sin logos de portal (salen las iniciales), sin «Desconectar» y sin el flujo «Crear cuenta» de la tarjeta de conexión.
 - El botón «Crear» de la sección sigue siendo «Nuevo mensaje» (Chat v3).
+- Mi negocio: las otras versiones del logo y los documentos de marca se suben en el panel web (aquí se ven, se abren y se quitan; quitar no borra el archivo del almacén web). El color se cambia con su código o con los 12 de la marca, sin la zona de color libre. La tarifa por hora y el porcentaje van con botones − y +, sin escribir el número. Las fuentes del selector se ven todas en Inter. Comprobar en Windows que el logo (PNG, JPG, WebP o SVG) se ve en la ficha y en la muestra.
 
 ## Siguiente
 
-El Portal de clientes de `PortalAdmin.jsx` está completo salvo lo de arriba. Seguir con el resto del plan de paridad (`PLAN_IMPLANTACION.md`).
+El Portal de clientes y Mi negocio están completos salvo lo de arriba. Lo siguiente es Negocio › Biblioteca (secciones y bloques de `Ajustes.jsx`), luego comparar Formas de cobro y Copia de seguridad con la web, y el resto del plan de paridad (`PLAN_IMPLANTACION.md`).

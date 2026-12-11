@@ -13,6 +13,7 @@ pub mod finance;
 pub mod marketing;
 pub mod markup;
 pub mod models;
+pub mod negocio;
 pub mod notifications;
 pub mod dinero;
 pub mod pages;
