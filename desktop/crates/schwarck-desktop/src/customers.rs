@@ -578,6 +578,29 @@ fn row_menu_items(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Ve
         }))
         .into_any_element()
     });
+    // Atajos del escritorio: escribirle por WhatsApp y hacerle una factura sin abrir la ficha.
+    let digits: String = c.phone.chars().filter(|ch| ch.is_ascii_digit()).collect();
+    if !digits.is_empty() {
+        let url = format!("https://wa.me/{digits}");
+        items.push(
+            dropdown_item(ElementId::Name(format!("cum-wa-{}", c.id).into()), Some(IconName::Comment), "Escribir por WhatsApp", None, None, false, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.customer_row_menu = None;
+                    cx.open_url(&url);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    let cid_inv = c.id.clone();
+    items.push(
+        dropdown_item(ElementId::Name(format!("cum-inv-{}", c.id).into()), Some(IconName::FileText), "Nueva factura", None, None, false, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                this.customer_row_menu = None;
+                this.create_doc_for_customer("invoice", &cid_inv, cx);
+            }))
+            .into_any_element(),
+    );
     items
 }
 

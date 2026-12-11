@@ -36,14 +36,19 @@ Alan pidió revisar cada pantalla, completar lo que faltaba y mejorar lo que val
 - `590604c` — **Marketing.** Los grupos de hashtags de la marca salen como chips bajo «Hashtags» y se suman con un clic sin repetir. Los resultados suben y bajan de 10 en 10 con Mayús. Escribir en la pieza o en la marca guarda solo esa fila, sin releer toda la base en cada tecla.
 - `1379710` — **Gastos.** «Repetir hoy» en la barra de los gastos marcados (copia con fecha de hoy, sin el recibo). Fuera dos funciones sin uso.
 
+- `51e3555` — **Limpieza.** Fuera el formulario viejo de formas de cobro (`NewPayTemplate` abre siempre `PayForm`). Si la marca elegida en Marketing se borra o no está en el espacio que se ve, el filtro vuelve a «Todas».
+- `53ac06b` — **Isla y buscador.** Cada aviso de la campana abre lo suyo (factura, lead, tarea, Horas, Marketing) y se descarta con la X (`open_notification`, `dismiss_notification`). Textos de los avisos con el importe en su moneda, el estado de la tarea en español y su fecha. El buscador cambia de espacio («Ver GTC», «Ver todos los espacios») y la lista se desplaza hasta la fila elegida con las flechas (`palette_scroll`).
+- **Clientes.** El menú de cada fila tiene «Escribir por WhatsApp» (si hay teléfono) y «Nueva factura».
+
 Comprobar en Windows, además de lo de abajo:
 
 - Que cerrar la ventana con la X guarda la página o el documento abiertos (el gancho de cierre no se probó en una ventana real).
 - Que «Ver en PDF», «Estado de cuenta» y «Recordar el pago» abren el PDF y WhatsApp con la app del sistema.
-- Que el elemento elegido en el buscador se ve al bajar con las flechas (la lista no se desplaza sola hasta él).
+- Que el elemento elegido en el buscador se ve al bajar con las flechas (ahora se desplaza con `scroll_to_item`; sin probar en una ventana real).
+- Que el clic en la X de un aviso no abre también el aviso.
 - Que la barra de Gastos con cuatro botones cabe en pantallas estrechas.
 
-Queda por hacer en esta revisión, cuando el hilo de Espacios termine con `main.rs` y `projects.rs`: quitar el envío viejo de `NewPayTemplate` (`main.rs`) y su formulario (`forms.rs`), y que el filtro de marca de Marketing no se quede apuntando a una marca borrada. El estado de cuenta suma en dólares (no hay un modelo de moneda por cliente). `catalog_view.rs` es el muestrario del kit para desarrollo, con avisos de ejemplo a propósito.
+Ideas que necesitan `main.rs` (el hilo de Espacios trabaja ahí ahora): un filtro en Horas (todas, sin facturar, facturadas) y Ctrl+F para el buscador de cada lista. Subir archivos (fotos, recibos, logos) sigue en el panel web: el escritorio no tiene la sesión que piden `/api/admin/crm/files`, y guardarlos en el almacén `negocio` de Supabase haría que la web no los viera; es una decisión de Alan. El estado de cuenta suma en dólares (no hay un modelo de moneda por cliente). `catalog_view.rs` es el muestrario del kit para desarrollo, con avisos de ejemplo a propósito.
 
 ## Sin verificar
 
