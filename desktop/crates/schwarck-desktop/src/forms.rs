@@ -474,21 +474,6 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 FieldSpec::new("image", "Foto", Photo).full(),
             ],
         ),
-        // `PayForm` (`Ajustes.jsx:65-163`).
-        ModalKind::NewPayTemplate => {
-            let method = values.get("method").map(String::as_str).unwrap_or("pagomovil");
-            base(
-                "Nueva forma de cobro",
-                "Guardar",
-                560.0,
-                vec![
-                    FieldSpec::new("method", "Método", Select(Options::Static(PAY_METHODS))).full(),
-                    FieldSpec::new("name", "Nombre en la factura", Text).full().ph(pay_method_label(method)),
-                    FieldSpec::new("details", "Datos que verá el cliente", Area(3)).full(),
-                    FieldSpec::new("is_default", "Usar por defecto en las facturas nuevas", Switch).full(),
-                ],
-            )
-        }
         // `ProjectForm` (`Proyectos.jsx:77-164`): solo para editar; crear es el asistente `NuevoProyecto`.
         ModalKind::EditProject => {
             let code = values.get("code").map(|c| schwarck_core::work::clean_code(c)).filter(|c| !c.is_empty()).unwrap_or_else(|| "WEB".into());
@@ -743,6 +728,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         | ModalKind::PortalCreds
         | ModalKind::PortalNewUser
         | ModalKind::PortalClaude
+        | ModalKind::NewPayTemplate
         | ModalKind::LibEdit
         | ModalKind::PayEdit
         | ModalKind::NewPost => base("", "", 560.0, vec![]),

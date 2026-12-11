@@ -48,7 +48,7 @@ use schwarck_core::finance::DocTax;
 use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord,
-    HomeWidgetSlot, Lead, Page, PayTemplate, TimeEntry, build_whatsapp_reminder,
+    HomeWidgetSlot, Lead, Page, TimeEntry, build_whatsapp_reminder,
     default_home_layout, today_iso,
 };
 use schwarck_core::notifications::{
@@ -1370,6 +1370,10 @@ impl SchwarckApp {
             self.space_filter = SpaceFilter::All;
         }
         self.snapshot = spaces::filter_snapshot(&self.snapshot_all, &self.space_filter, &self.biz);
+        // Si la marca elegida en Marketing se borró (o no está en el espacio que se ve), vuelve a «Todas».
+        if self.mk.brand != "all" && !self.snapshot.brands.iter().any(|b| b.id == self.mk.brand) {
+            self.mk.brand = "all".into();
+        }
         // La disposición de Inicio viaja en los ajustes: si llegó otra desde la web, se ve aquí.
         self.home_layout = self.db.load_home_layout();
         self.home_shortcuts = self.db.load_home_shortcuts();
@@ -3260,10 +3264,6 @@ impl SchwarckApp {
                 v.insert("price", "0".into());
                 v.insert("currency", "USD".into());
             }
-            ModalKind::NewPayTemplate => {
-                v.insert("method", "pagomovil".into());
-                v.insert("is_default", if self.snapshot.pay_templates.is_empty() { "1".into() } else { String::new() });
-            }
             ModalKind::NewTask => {
                 v.insert("priority", "medium".into());
             }
@@ -3518,30 +3518,6 @@ impl SchwarckApp {
                 }
                 self.reload(if editing { "Servicio guardado".to_string() } else { format!("{name} está en el catálogo") }, Tone::Success, cx);
             }
-            ModalKind::NewPayTemplate => {
-                let method = Some(text("method")).filter(|m| !m.is_empty()).unwrap_or_else(|| "pagomovil".into());
-                let name = Some(text("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| forms::pay_method_label(&method));
-                let is_default = !text("is_default").is_empty();
-                if is_default {
-                    // Solo una forma de cobro sale por defecto en las facturas nuevas.
-                    let others: Vec<PayTemplate> = self.snapshot.pay_templates.iter().filter(|t| t.is_default).cloned().collect();
-                    for mut other in others {
-                        other.is_default = false;
-                        let _ = self.db.save_pay_template(other);
-                    }
-                }
-                let saved = self.db.save_pay_template(PayTemplate { name, method, details: text("details"), is_default, ..Default::default() });
-                self.close_modal(cx);
-                if after == Some(doc_editor::AfterForm::PayTemplate)
-                    && let Ok(tp) = &saved
-                {
-                    self.ed_after_pay_template(tp, cx);
-                }
-                if !from_home && self.active_section != Section::FormasCobro {
-                    self.go_section(Section::FormasCobro, cx);
-                }
-                self.reload("Forma de cobro guardada", Tone::Success, cx);
-            }
             ModalKind::EditProject => self.submit_edit_project(&v, cx),
             ModalKind::BillHours => self.submit_bill_hours(&v, cx),
             ModalKind::NewTask => {
@@ -3637,6 +3613,7 @@ impl SchwarckApp {
             | ModalKind::PortalCreds
             | ModalKind::PortalNewUser
             | ModalKind::PortalClaude
+            | ModalKind::NewPayTemplate
             | ModalKind::LibEdit
             | ModalKind::PayEdit
             | ModalKind::NewPost => self.close_modal(cx),
