@@ -388,6 +388,8 @@ pub enum PaletteTarget {
     Create(&'static str),
     /// Acciones de la app que no son crear: sincronizar, el temporizador, el tema.
     Command(PaletteCommand),
+    /// Ver un espacio (o todos), como el selector de la isla.
+    Space(SpaceFilter),
 }
 
 /// Lo que se puede hacer desde el buscador sin ir a una pantalla (como los comandos de Linear).
@@ -750,6 +752,8 @@ pub struct SchwarckApp {
     in_1: Entity<InputState>,
     /// La fila del buscador elegida con las flechas.
     palette_sel: usize,
+    /// El desplazamiento de la lista del buscador, para que la fila elegida con flechas se vea.
+    palette_scroll: ScrollHandle,
     in_pass: Entity<InputState>,
     /// Campos de los formularios (`FormModal`): textos y áreas reutilizados por cada ventana.
     form_inputs: Vec<Entity<InputState>>,
@@ -855,6 +859,7 @@ impl SchwarckApp {
         cx.observe(&in_1, |this, _, cx| {
             if this.active_modal == Some(ModalKind::CommandPalette) {
                 this.palette_sel = 0;
+                this.palette_scroll.set_offset(point(px(0.0), px(0.0)));
                 cx.notify();
             }
         })
@@ -1190,6 +1195,7 @@ impl SchwarckApp {
             ventas_search_for: None,
             in_1,
             palette_sel: 0,
+            palette_scroll: ScrollHandle::new(),
             in_pass,
             form_inputs,
             form_areas,
@@ -2862,6 +2868,18 @@ impl SchwarckApp {
                 }
             }
         }
+        // Espacios: cambiar el que se ve sin ir a la isla.
+        if !self.spaces.is_empty() {
+            if self.space_filter != SpaceFilter::All && hit("ver todos los espacios todo") {
+                out.push(PaletteHit { id: "sp-all".into(), label: "Ver todos los espacios".into(), sub: "Espacio".into(), target: PaletteTarget::Space(SpaceFilter::All) });
+            }
+            for sp in &self.spaces {
+                let f = SpaceFilter::One(sp.id.clone());
+                if f != self.space_filter && hit(&format!("ver espacio {} {}", sp.name, sp.key)) {
+                    out.push(PaletteHit { id: format!("sp-{}", sp.id), label: format!("Ver {}", sp.name), sub: format!("Espacio · {}", sp.key), target: PaletteTarget::Space(f) });
+                }
+            }
+        }
         // Acciones: crear cualquier cosa, sincronizar, el temporizador y el tema.
         for &(key, zone, lbl, _ico, _kind) in CREATE_ACTIONS {
             if hit(&format!("{lbl} crear {zone}")) {
@@ -2912,6 +2930,7 @@ impl SchwarckApp {
                     self.trigger_create_action(key, kind, window, cx);
                 }
             }
+            PaletteTarget::Space(f) => self.set_space_filter(f, cx),
             PaletteTarget::Command(PaletteCommand::Sync) => self.trigger_sync(cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {
@@ -2938,6 +2957,7 @@ impl SchwarckApp {
             }
             _ => return false,
         }
+        self.palette_scroll.scroll_to_item(self.palette_sel.min(last));
         cx.notify();
         true
     }
@@ -3126,6 +3146,33 @@ impl SchwarckApp {
             self.selected_ids.clear();
             self.refresh_data();
         }
+        cx.notify();
+    }
+
+    /// Un aviso de la isla: abre lo que lo provocó.
+    pub fn open_notification(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.active_popover = None;
+        let (kind, rest) = id.split_once(':').unwrap_or((id, ""));
+        match kind {
+            "doc-overdue" | "doc-due" => self.open_doc(rest, cx),
+            "lead-hot" => {
+                self.go_section(Section::Leads, cx);
+                self.open_lead(rest, window, cx);
+            }
+            "task-high" => self.open_task_page(rest, cx),
+            "hours-unbilled" => self.go_section(Section::Horas, cx),
+            "cmp-active" => self.go_section(Section::Marketing, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Descarta un aviso (no vuelve a salir).
+    pub fn dismiss_notification(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(e) = self.db.dismiss_notification(id) {
+            self.push_toast(format!("No se pudo descartar: {e}"), Tone::Danger, cx);
+        }
+        self.notifications.retain(|n| n.id != id);
         cx.notify();
     }
 
@@ -5071,18 +5118,46 @@ impl SchwarckApp {
                             .child(div().text_xs().text_color(p.muted).child("Facturas, leads y tareas están al día.")),
                     );
                 } else {
-                    for n in self.notifications.iter().take(6) {
+                    // Cada aviso abre lo suyo (la factura, el lead, la tarea…) y se puede descartar.
+                    for (i, n) in self.notifications.iter().take(6).enumerate() {
+                        let open_id = n.id.clone();
+                        let dismiss_id = n.id.clone();
+                        let hover = p.surface_tertiary;
                         col = col.child(
                             div()
+                                .id(ElementId::Name(format!("ntf-{i}").into()))
                                 .px(px(8.0))
                                 .py(px(6.0))
                                 .rounded(px(12.0))
                                 .bg(p.surface_secondary)
+                                .hover(move |st| st.bg(hover))
+                                .cursor_pointer()
                                 .flex()
-                                .flex_col()
-                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(n.title.clone()))
-                                .child(div().text_xs().text_color(p.muted).child(n.body.clone())),
+                                .items_start()
+                                .gap(px(6.0))
+                                .on_click(cx.listener(move |this, _ev, w, cx| this.open_notification(&open_id, w, cx)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(n.title.clone()))
+                                        .child(div().text_xs().text_color(p.muted).child(n.body.clone())),
+                                )
+                                .child(
+                                    icon_button(ElementId::Name(format!("ntf-x-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p)
+                                        .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Descartar").build(w, cx))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            cx.stop_propagation();
+                                            this.dismiss_notification(&dismiss_id, cx);
+                                        })),
+                                ),
                         );
+                    }
+                    if self.notifications.len() > 6 {
+                        col = col.child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("Y {} más.", self.notifications.len() - 6)));
                     }
                 }
                 col = col.child(separator_h(p)).child(
@@ -5420,6 +5495,10 @@ impl SchwarckApp {
                 div().p(px(16.0)).text_center().text_sm().text_color(p.muted).child(format!("Nada coincide con «{q}».")).into_any_element()
             } else {
                 div()
+                    .id(("pal-results", self.modal_seq))
+                    .track_scroll(&self.palette_scroll)
+                    .max_h(px(vh * 0.55))
+                    .overflow_y_scroll()
                     .w_full()
                     .p(px(4.0))
                     .flex()
@@ -5451,7 +5530,7 @@ impl SchwarckApp {
                 .flex_col()
                 .gap(px(12.0))
                 .child(field)
-                .child(div().id(("pal-results", self.modal_seq)).max_h(px(vh * 0.55)).overflow_y_scroll().child(list));
+                .child(list);
 
             return div()
                 .id("modal-backdrop")

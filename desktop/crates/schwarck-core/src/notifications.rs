@@ -73,6 +73,11 @@ pub struct StudioNotification {
     pub target_section: String,
 }
 
+/// La moneda del documento, o USD si no tiene.
+fn cur(c: &str) -> &str {
+    if c.is_empty() { "USD" } else { c }
+}
+
 fn parse_hm(hm: &str) -> Option<u32> {
     let (h, m) = hm.split_once(':')?;
     let hh: u32 = h.parse().ok()?;
@@ -164,7 +169,7 @@ pub fn build_unified_notifications(
                 urgency: Urgency::Urgent,
                 kind: "billing".into(),
                 title: format!("Factura vencida: {num}"),
-                body: format!("Saldo pendiente de {} {:.2}", doc.currency, totals.due),
+                body: format!("Falta cobrar {}", crate::models::money(totals.due, cur(&doc.currency))),
                 target_section: "Documentos".into(),
             });
         } else if matches!(status.as_str(), "partial" | "pending") && totals.due > 0.0 {
@@ -173,7 +178,7 @@ pub fn build_unified_notifications(
                 urgency: Urgency::Today,
                 kind: "billing".into(),
                 title: format!("Cobro pendiente: {num}"),
-                body: format!("Faltan {} {:.2} por cobrar", doc.currency, totals.due),
+                body: format!("Falta cobrar {}", crate::models::money(totals.due, cur(&doc.currency))),
                 target_section: "Documentos".into(),
             });
         }
@@ -186,8 +191,13 @@ pub fn build_unified_notifications(
                 id: format!("lead-hot:{}", lead.id),
                 urgency: Urgency::Today,
                 kind: "lead".into(),
-                title: format!("Lead en propuesta: {}", lead.name),
-                body: format!("{} · ${:.0} USD — listo para seguimiento o conversión", lead.company, lead.value),
+                title: format!("Lead en propuesta: {}", [lead.name.trim(), lead.company.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or("Sin nombre")),
+                body: {
+                    let value = if lead.value > 0.0 { Some(crate::models::money(lead.value, "USD")) } else { None };
+                    let company = Some(lead.company.trim().to_string()).filter(|c| !c.is_empty() && *c != lead.name.trim());
+                    let head: Vec<String> = [company, value].into_iter().flatten().collect();
+                    if head.is_empty() { "Toca hacerle seguimiento".to_string() } else { format!("{} · toca hacerle seguimiento", head.join(" · ")) }
+                },
                 target_section: "Leads".into(),
             });
         }
@@ -199,8 +209,8 @@ pub fn build_unified_notifications(
             id: "hours-unbilled".into(),
             urgency: Urgency::Today,
             kind: "time".into(),
-            title: format!("{:.1} h facturables sin emitir", snap.unbilled_hours),
-            body: format!("${:.2} USD listos para convertir en factura con billWork", snap.unbilled_amount),
+            title: format!("{:.1} h facturables sin facturar", snap.unbilled_hours),
+            body: format!("{} listos para pasar a una factura", crate::models::money(snap.unbilled_amount, "USD")),
             target_section: "Proyectos".into(),
         });
     }
@@ -213,7 +223,10 @@ pub fn build_unified_notifications(
                 urgency: Urgency::Urgent,
                 kind: "task".into(),
                 title: format!("Tarea prioritaria: {}", task.title),
-                body: format!("Estado actual: {} · Vence: {}", task.status.to_uppercase(), task.due_date),
+                body: {
+                    let state = crate::work::task_status_label(&task.status).to_string();
+                    if task.due_date.is_empty() { state } else { format!("{state} · vence {}", crate::models::date_text_es(&task.due_date)) }
+                },
                 target_section: "Proyectos".into(),
             });
         }
