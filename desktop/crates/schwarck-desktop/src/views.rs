@@ -58,6 +58,7 @@ pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
     WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: &["m", "l"], default_size: "m" },
     WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "monthend", title: "Cómo cierra el mes", desc: "Lo que te queda hoy y lo que quedaría si cobras lo que vence y pagas los gastos fijos.", icon: IconName::Calendar, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "pipeline", title: "Embudo", desc: "Cuántos leads hay en cada paso y cuánto hay en juego.", icon: IconName::Funnel, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Su avance, sus horas y lo que falta por cobrar.", icon: IconName::Folder, sizes: &["s", "m", "l"], default_size: "m" },
@@ -3052,6 +3053,88 @@ fn render_home_widget_slot(
         }
 
         /* ── 9. Por cobrar (resumen + ComboBox multiselección → ActionBar + menú contextual) ── */
+        /* ── Cómo cierra el mes: hoy y la previsión hasta fin de mes ───────── */
+        "monthend" => {
+            let base_cur = schwarck_core::models::BASE_CURRENCY;
+            let o = schwarck_core::dinero::month_outlook(&app.snapshot.docs, &app.snapshot.expenses, &today);
+            let act = widget_header_with_ctx(
+                "monthend",
+                editing,
+                Some(
+                    widget_more_link("hw-more-me", "Cobros", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Cobros, cx)))
+                        .into_any_element(),
+                ),
+                p,
+                cx,
+            );
+            let projected = o.projected();
+            let tone_col = if projected < 0.0 { p.danger } else { p.fg };
+            let line = |id: &'static str, label: String, value: String, color: gpui::Hsla, target: Option<Section>| {
+                let mut row = div()
+                    .id(id)
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .text_sm()
+                    .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.muted).child(label))
+                    .child(div().flex_none().text_color(color).child(value));
+                if let Some(sec) = target {
+                    row = row
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.surface_secondary))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.go_section(sec, cx);
+                            }
+                        }));
+                }
+                row.into_any_element()
+            };
+            let mut rows: Vec<AnyElement> = vec![
+                line("hw-me-in", "Cobrado este mes".into(), format!("+{}", money(o.collected, base_cur)), p.success, None),
+                line("hw-me-out", "Gastado este mes".into(), format!("−{}", money(o.spent, base_cur)), p.fg, Some(Section::Gastos)),
+            ];
+            if o.to_collect_n > 0 {
+                let label = if o.to_collect_n == 1 { "1 factura que vence".to_string() } else { format!("{} facturas que vencen", o.to_collect_n) };
+                rows.push(line("hw-me-due", label, format!("+{}", money(o.to_collect, base_cur)), p.success, Some(Section::Cobros)));
+            }
+            if o.fixed_missing_n > 0 {
+                let label = if o.fixed_missing_n == 1 { "1 gasto fijo sin apuntar".to_string() } else { format!("{} gastos fijos sin apuntar", o.fixed_missing_n) };
+                rows.push(line("hw-me-fix", label, format!("−{}", money(o.fixed_missing, base_cur)), p.fg, Some(Section::Gastos)));
+            }
+            let note = if o.skipped > 0 {
+                format!("{} movimientos en otra moneda sin tasa no entran en la cuenta.", o.skipped)
+            } else if o.to_collect_n == 0 && o.fixed_missing_n == 0 {
+                "No vence nada más este mes ni falta ningún gasto fijo.".to_string()
+            } else {
+                format!("Hoy te quedan {}.", money(o.net_now(), base_cur))
+            };
+            let body = div()
+                .w_full()
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(div().text_xs().text_color(p.muted).child(format!("Al cierre de {}", schwarck_core::dinero::month_text(&o.key))))
+                        .child(sw_figure(money(projected, base_cur), 26.0, tone_col)),
+                )
+                .child(div().flex().flex_col().gap(px(1.0)).children(rows))
+                .child(div().px(px(8.0)).text_xs().text_color(p.muted).child(note));
+            widget_pro("Cómo cierra el mes", None, act, false, body, p).into_any_element()
+        }
+
         "receivable" => {
             let rec_total: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
             let rec_billed: f64 = open_invoices.iter().map(|d| doc_total_num(d).0).sum();

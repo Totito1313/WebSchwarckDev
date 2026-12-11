@@ -915,6 +915,17 @@ fn row_menu_items(r: &DocRow, invoice: bool, p: Palette, cx: &mut Context<Schwar
                 .into_any_element(),
         );
     }
+    if invoice && d.status != "void" {
+        let i_next = id.clone();
+        items.push(
+            item("next", IconName::Calendar, "Repetir el mes que viene", false)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.doc_row_menu = None;
+                    this.repeat_next_month(&i_next, cx);
+                }))
+                .into_any_element(),
+        );
+    }
     let i_dup = id.clone();
     items.push(
         item("dup", IconName::Copy, "Duplicar", false)
@@ -1348,6 +1359,9 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
     if signable && d.status != "declined" && d.status != "void" && linked.is_none() {
         more.push(("declined", "Marcar como rechazada", ""));
     }
+    if invoice && d.status != "void" {
+        more.push(("next-month", "Repetir el mes que viene", "Borrador igual, un mes después y con el mes cambiado"));
+    }
     if d.status != "void" && d.doc_type != "receipt" {
         more.push(("void", "Anular", "Deja de contar en las cifras"));
     }
@@ -1375,6 +1389,7 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
                 let ico = match k {
                     "convert-project" => IconName::Folder,
                     "edit" => IconName::ArrowUpRightFromSquare,
+                    "next-month" => IconName::Calendar,
                     "void" | "declined" => IconName::Xmark,
                     _ => IconName::FileText,
                 };
@@ -1454,10 +1469,24 @@ impl SchwarckApp {
             }
             "convert" => self.convert_and_open(id, false, cx),
             "convert-project" => self.convert_and_open(id, true, cx),
+            "next-month" => self.repeat_next_month(id, cx),
             "void" => self.set_doc_status_toast(id, "void", "Anulada: ya no cuenta ni se puede pagar o firmar.", Tone::Default, cx),
             "draft" => self.set_doc_status_toast(id, "draft", "Volvió a borrador.", Tone::Default, cx),
             "declined" => self.set_doc_status_toast(id, "declined", "Marcada como rechazada.", Tone::Default, cx),
             _ => cx.notify(),
+        }
+    }
+
+    /// «Repetir el mes que viene»: abre el borrador nuevo en el editor para revisarlo y emitirlo.
+    pub fn repeat_next_month(&mut self, id: &str, cx: &mut Context<Self>) {
+        match self.db.repeat_doc_next_month(id) {
+            Ok(Some(dup)) => {
+                let when = schwarck_core::models::date_text_es(&dup.issue_date);
+                self.editing_doc_id = Some(dup.id);
+                self.reload(format!("Borrador listo con fecha {when}. Revísalo y emítelo cuando toque."), Tone::Success, cx);
+            }
+            Ok(None) => self.push_toast("Esa factura ya no existe", Tone::Warning, cx),
+            Err(e) => self.push_toast(format!("No se pudo crear la copia: {e}"), Tone::Danger, cx),
         }
     }
 

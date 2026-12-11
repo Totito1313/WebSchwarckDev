@@ -172,3 +172,12 @@ Para mirar en Windows: que Tab recorra los campos de un formulario en orden y qu
 - **Proyecto con la entrega pasada**: en la página del proyecto, un aviso con los días de atraso y las tareas abiertas (no sale si está completado o en pausa). `late_delivery` en `projects.rs`, con prueba.
 - **Archivos de cada factura y cliente**: la página de un documento y la de un cliente tienen un panel «Archivos» con sus PDF y exportables guardados en Supabase (Abrir, Copiar enlace, Mostrar en la carpeta). `owner_items` y `owner_files_panel` en `archivos_view.rs`, con prueba.
 - **Recibo desde la lista de Gastos**: el clip de cada gasto abre su recibo sin entrar al formulario.
+
+## Gastos fijos, repetir facturas y cómo cierra el mes (11 de diciembre, noche)
+
+- **Gastos › «Se repiten cada mes»**: los gastos que estuvieron los dos meses anteriores (mismo proveedor, o mismo concepto si no hay proveedor) y aún no están en el mes actual. «Apuntar hoy» en cada uno y «Apuntar todos»: copia con fecha de hoy y sin recibo. No sale mientras hay búsqueda. `missing_recurring` en `dinero.rs` (con prueba), `recurring_card` y `expenses_log_again` en `dinero_view.rs`.
+- **Facturas › «Repetir el mes que viene»** (menú de la fila y flecha del botón principal de la ficha; no en anuladas): borrador nuevo con fecha y vencimiento un mes después de la original, y los meses escritos en líneas y notas pasados al siguiente («Hosting noviembre» → «Hosting diciembre», «diciembre 2026» → «enero 2027»). Se abre en el editor para revisar y emitir. `repeat_next_month`, `add_months_iso` y `next_month_words` en `editor.rs` (con prueba); `repeat_doc_next_month` en `models.rs`.
+- **Inicio › widget «Cómo cierra el mes»** (se añade desde «Añadir widget»; no está en la disposición por defecto): cobrado y gastado del mes, facturas emitidas que vencen hasta fin de mes (vencidas incluidas) y gastos fijos sin apuntar, con la cifra de cierre prevista. `month_outlook` en `dinero.rs` (con prueba); `monthend` en `HOME_WIDGET_SIZES`.
+- **Proyectos › lista**: cada tarjeta con la entrega pasada dice «La entrega era hace N días» y la cabecera cuenta cuántos hay. `late_days` en `projects.rs` (con prueba).
+- **Clientes › «Sin facturar»**: en la página del cliente, sus proyectos con horas o tareas de precio fijo terminadas fuera de factura, con el importe y «Facturar» (que abre Facturar horas). En espacios sin facturación (GTC) solo se informa.
+- Por mirar en Windows: que el widget nuevo se pueda añadir y guardar en Inicio, y que «Repetir el mes que viene» abra el editor con el borrador.

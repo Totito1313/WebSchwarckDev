@@ -740,6 +740,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
     let docs_panel = docs_panel(&c.id, &docs, p, cx);
     let pages_panel = crate::pages_view::pages_panel(app, &c.id, "", p, cx);
     let files_panel = crate::archivos_view::owner_files_panel(app, "crm_customers", &c.id, p, cx);
+    let unbilled_panel = unbilled_panel(app, &c.id, p, cx);
     let grid = if wide {
         div()
             .w_full()
@@ -748,10 +749,20 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
             .gap(px(16.0))
             .child(contact)
             .child(docs_panel.col_span(2))
+            .when_some(unbilled_panel, |d, f| d.child(f.col_span(3)))
             .child(pages_panel.col_span(3))
             .when_some(files_panel, |d, f| d.child(f.col_span(3)))
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(contact).child(docs_panel).child(pages_panel).when_some(files_panel, |d, f| d.child(f))
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(contact)
+            .child(docs_panel)
+            .when_some(unbilled_panel, |d, f| d.child(f))
+            .child(pages_panel)
+            .when_some(files_panel, |d, f| d.child(f))
     };
 
     div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header).child(stats).child(grid).into_any_element()
@@ -799,6 +810,85 @@ fn contact_panel(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Div
         body = body.child(div().mt(px(16.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm().text_color(p.fg).child(c.notes.clone()));
     }
     panel("Contacto", None, None, body, p)
+}
+
+/// Panel «Sin facturar»: los proyectos del cliente con horas o tareas de precio fijo terminadas que
+/// aún no están en ninguna factura, con su importe y «Facturar» (salvo en un espacio sin facturación).
+fn unbilled_panel(app: &SchwarckApp, customer_id: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<Div> {
+    let w = app.work();
+    let rows: Vec<(String, String, f64, f64, usize, String, bool)> = app
+        .snapshot
+        .projects
+        .iter()
+        .filter(|pr| pr.customer_id == customer_id)
+        .filter_map(|pr| {
+            let st = w.project_stats(pr);
+            if st.unbilled_minutes <= 0.0 && st.unbilled_tasks.is_empty() {
+                return None;
+            }
+            let invoicing = schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr));
+            let name = if pr.name.is_empty() { "Sin nombre".to_string() } else { pr.name.clone() };
+            Some((pr.id.clone(), name, st.unbilled_minutes, st.unbilled_value, st.unbilled_tasks.len(), st.cur.clone(), invoicing))
+        })
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let total_min: f64 = rows.iter().map(|r| r.2).sum();
+    let body = div().flex().flex_col().children(rows.into_iter().map(|(pid, name, minutes, value, fixed, cur, invoicing)| {
+        let (pid_open, pid_bill) = (pid.clone(), pid.clone());
+        let mut detail = Vec::new();
+        if minutes > 0.0 {
+            detail.push(schwarck_core::work::duration_text(minutes));
+        }
+        match fixed {
+            0 => {}
+            1 => detail.push("1 tarea de precio fijo".into()),
+            n => detail.push(format!("{n} tareas de precio fijo")),
+        }
+        if !invoicing {
+            detail.push("este espacio no factura".into());
+        }
+        div()
+            .id(ElementId::Name(format!("cu-ub-{pid}").into()))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .rounded(px(16.0))
+            .px(px(8.0))
+            .py(px(8.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.surface_secondary))
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_project(&pid_open, cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_col()
+                    .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name))
+                    .child(div().text_xs().text_color(p.muted).child(detail.join(" · "))),
+            )
+            .child(div().w(px(112.0)).flex_none().flex().justify_end().text_sm().text_color(p.fg).child(money(value, &cur)))
+            .when(invoicing, |row| {
+                row.child(
+                    hero_button(ElementId::Name(format!("cu-ub-bill-{pid}").into()), "Facturar", BtnVariant::Secondary, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_bill, w, cx))),
+                )
+            })
+    }));
+    Some(panel(
+        "Sin facturar",
+        Some(if total_min > 0.0 {
+            format!("{} de trabajo todavía fuera de una factura", schwarck_core::work::duration_text(total_min))
+        } else {
+            "Tareas de precio fijo terminadas que aún no están en una factura".into()
+        }),
+        None,
+        body,
+        p,
+    ))
 }
 
 /// Panel «Documentos»: del más reciente al más antiguo, cada uno abre el editor.

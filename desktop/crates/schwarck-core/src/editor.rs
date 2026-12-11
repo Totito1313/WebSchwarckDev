@@ -458,6 +458,102 @@ pub fn duplicate(doc: &Value, s: &Settings) -> Value {
     copy
 }
 
+/// Suma meses a una fecha `AAAA-MM-DD`; el día se queda en el último del mes si no existe (31 → 30).
+pub fn add_months_iso(iso: &str, months: i32) -> String {
+    use chrono::{Datelike, NaiveDate};
+    let Ok(d) = NaiveDate::parse_from_str(iso.get(..10).unwrap_or(iso), "%Y-%m-%d") else {
+        return iso.to_string();
+    };
+    let total = d.year() * 12 + d.month0() as i32 + months;
+    let (y, m) = (total.div_euclid(12), total.rem_euclid(12) as u32 + 1);
+    (1..=d.day())
+        .rev()
+        .find_map(|day| NaiveDate::from_ymd_opt(y, m, day))
+        .map(|n| n.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| iso.to_string())
+}
+
+const MONTH_NAMES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/// Cambia cada mes escrito con todas sus letras por el siguiente («Mantenimiento de noviembre» →
+/// «… de diciembre»), con la mayúscula que tenía. «diciembre 2026» pasa a «enero 2027».
+pub fn next_month_words(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_alphabetic() {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && chars[i].is_alphanumeric() {
+            i += 1;
+        }
+        let word: String = chars[start..i].iter().collect();
+        let Some(k) = MONTH_NAMES.iter().position(|m| *m == word.to_lowercase()) else {
+            out.push_str(&word);
+            continue;
+        };
+        let next = MONTH_NAMES[(k + 1) % 12];
+        if word.chars().all(|c| c.is_uppercase()) {
+            out.push_str(&next.to_uppercase());
+        } else if word.chars().next().is_some_and(char::is_uppercase) {
+            out.extend(next.chars().next().map(|c| c.to_ascii_uppercase()));
+            out.push_str(&next[1..]);
+        } else {
+            out.push_str(next);
+        }
+        // «diciembre 2026» / «diciembre de 2026» → el año siguiente.
+        if k == 11 {
+            let rest: String = chars[i..].iter().collect();
+            let gap = if rest.starts_with(" de ") { 4 } else if rest.starts_with(' ') { 1 } else { 0 };
+            let year: String = rest.chars().skip(gap).take_while(char::is_ascii_digit).collect();
+            if gap > 0 && year.len() == 4 {
+                if let Ok(y) = year.parse::<i32>() {
+                    out.push_str(&rest[..gap]);
+                    out.push_str(&(y + 1).to_string());
+                    i += gap + 4;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// «Repetir el mes que viene»: la misma factura como borrador nuevo, con fecha y vencimiento un mes
+/// después de la original y los meses escritos en las líneas y las notas pasados al siguiente.
+pub fn repeat_next_month(doc: &Value, s: &Settings) -> Value {
+    let mut copy = duplicate(doc, s);
+    let issue = Some(text_of(doc.get("issueDate"))).filter(|d| !d.is_empty()).unwrap_or_else(today_iso);
+    let new_issue = add_months_iso(&issue, 1);
+    copy["issueDate"] = json!(new_issue);
+    if text_of(copy.get("type")) == "invoice" {
+        let due = text_of(doc.get("dueDate"));
+        copy["dueDate"] = json!(if due.is_empty() {
+            add_days_iso(&new_issue, number_or(s.get("dueDays"), 15.0) as i64)
+        } else {
+            add_months_iso(&due, 1)
+        });
+    }
+    for key in ["notes", "title", "subject"] {
+        if let Some(t) = copy.get(key).and_then(Value::as_str).map(next_month_words) {
+            copy[key] = json!(t);
+        }
+    }
+    if let Some(items) = copy.get_mut("items").and_then(Value::as_array_mut) {
+        for it in items {
+            for key in ["name", "description"] {
+                if let Some(t) = it.get(key).and_then(Value::as_str).map(next_month_words) {
+                    it[key] = json!(t);
+                }
+            }
+        }
+    }
+    copy
+}
+
 /* ── Propuestas: bloques y plantillas (`negocio-propuesta.js`) ─────────── */
 
 /// `BLOCKS`: tipo y nombre, en el orden del menú «Añadir bloque».
@@ -773,6 +869,32 @@ impl LocalDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_next_month_moves_dates_and_month_names() {
+        assert_eq!(add_months_iso("2026-01-31", 1), "2026-02-28");
+        assert_eq!(add_months_iso("2026-12-15", 1), "2027-01-15");
+        assert_eq!(next_month_words("Mantenimiento de Noviembre"), "Mantenimiento de Diciembre");
+        assert_eq!(next_month_words("Soporte diciembre 2026"), "Soporte enero 2027");
+        assert_eq!(next_month_words("Cuota de diciembre de 2026."), "Cuota de enero de 2027.");
+        assert_eq!(next_month_words("MAYO, maya y mayonesa"), "JUNIO, maya y mayonesa");
+        let doc = json!({
+            "id": "a", "type": "invoice", "number": "F-0007", "status": "paid",
+            "issueDate": "2026-11-05", "dueDate": "2026-11-20",
+            "payments": [{ "amount": 100 }], "notes": "Servicio de noviembre",
+            "items": [{ "id": "i1", "name": "Hosting noviembre", "description": "", "qty": 1, "price": 100 }]
+        });
+        let c = repeat_next_month(&doc, &settings());
+        assert_ne!(c["id"], "a");
+        assert_eq!(c["number"], "");
+        assert_eq!(c["status"], "draft");
+        assert_eq!(c["issueDate"], "2026-12-05");
+        assert_eq!(c["dueDate"], "2026-12-20");
+        assert_eq!(c["payments"], json!([]));
+        assert_eq!(c["notes"], "Servicio de diciembre");
+        assert_eq!(c["items"][0]["name"], "Hosting diciembre");
+        assert_eq!(c["items"][0]["price"], 100);
+    }
 
     fn settings() -> Settings {
         effective_settings(&obj(json!({ "name": "Taller Rivas", "taxId": "J-1", "terms": "Pago a 15 días", "style": { "accent": "cyan" }, "dueDays": "20" })))

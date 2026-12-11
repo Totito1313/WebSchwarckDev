@@ -552,6 +552,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let mut page = page
         .child(charts_row(app, chart_card, donut_card))
         .when_some(budget_card(app, &today, p), |d, card| d.child(card))
+        .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card))
         .child(crate::views::ventas_search_field(app, "gs-search-x", search_w, p, cx));
 
     if data.months.is_empty() {
@@ -573,6 +574,57 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         page = page.child(panel(&dinero::month_text(key), Some(fmt(total)), None, rows, p));
     }
     page.into_any_element()
+}
+
+/// «Se repiten cada mes»: los gastos de los dos meses anteriores que aún no están en este, con
+/// «Apuntar hoy» en cada uno (una copia con la fecha de hoy, sin el recibo) y «Apuntar todos».
+fn recurring_card(app: &SchwarckApp, today: &str, query: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Option<AnyElement> {
+    if !query.trim().is_empty() {
+        return None;
+    }
+    let list = dinero::missing_recurring(&app.snapshot.expenses, today);
+    if list.is_empty() {
+        return None;
+    }
+    let ids: Vec<String> = list.iter().map(|e| e.id.clone()).collect();
+    let all = (list.len() > 1).then(|| {
+        hero_button("gs-rec-all", "Apuntar todos", BtnVariant::Secondary, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.expenses_log_again(&ids, cx)))
+            .into_any_element()
+    });
+    let mut rows = div().mx(px(-8.0)).flex().flex_col();
+    for e in list.iter().take(8) {
+        let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
+        let day = e.date.get(8..10).map(|d| d.trim_start_matches('0').to_string()).unwrap_or_default();
+        let desc = format!("El mes pasado, el {day} · {}", money(e.amount, cur));
+        let name = if e.vendor.trim().is_empty() || e.title.to_lowercase().contains(&e.vendor.to_lowercase()) { e.title.clone() } else { format!("{} · {}", e.title, e.vendor) };
+        let one = vec![e.id.clone()];
+        rows = rows.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .child(vendor_mark(if e.vendor.is_empty() { &e.title } else { &e.vendor }, p))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name))
+                        .child(div().truncate().text_xs().text_color(p.muted).child(desc)),
+                )
+                .child(
+                    hero_button(ElementId::Name(format!("gs-rec-{}", e.id).into()), "Apuntar hoy", BtnVariant::Ghost, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.expenses_log_again(&one, cx))),
+                ),
+        );
+    }
+    let n = list.len();
+    let desc = if n == 1 { "Estuvo los dos meses anteriores y aún no está en este".to_string() } else { format!("{n} gastos de los dos meses anteriores aún no están en este") };
+    Some(panel("Se repiten cada mes", Some(desc), all, rows, p).into_any_element())
 }
 
 /// El presupuesto de gasto del mes del espacio elegido (el que se pone en Negocio › Espacios), con
@@ -1058,6 +1110,30 @@ impl SchwarckApp {
     }
 
     /// Las acciones de la barra sobre lo marcado.
+    /// «Apuntar hoy» de «Se repiten cada mes»: una copia de cada uno con la fecha de hoy y sin
+    /// el recibo (el importe y la tasa, los del mes pasado).
+    pub fn expenses_log_again(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let chosen: Vec<Expense> = self.snapshot.expenses.iter().filter(|e| ids.contains(&e.id)).cloned().collect();
+        let n = chosen.len();
+        let mut failed = None;
+        for e in chosen {
+            let mut copy = e;
+            copy.id.clear();
+            copy.date = today_iso();
+            copy.receipt = Value::Null;
+            if let Err(err) = self.db.save_expense(copy) {
+                failed = Some(err.to_string());
+            }
+        }
+        match failed {
+            Some(err) => self.reload(format!("No se pudo apuntar: {err}"), Tone::Danger, cx),
+            None => {
+                let what = if n == 1 { "Apuntado con fecha de hoy".to_string() } else { format!("{n} apuntados con fecha de hoy") };
+                self.reload(format!("{what}. Si el importe cambió, ábrelo y corrígelo"), Tone::Default, cx);
+            }
+        }
+    }
+
     pub fn expenses_bulk(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         let chosen: Vec<Expense> = self.snapshot.expenses.iter().filter(|e| self.selected_ids.contains(&e.id)).cloned().collect();
         if chosen.is_empty() {

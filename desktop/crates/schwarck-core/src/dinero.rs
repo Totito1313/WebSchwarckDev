@@ -464,6 +464,95 @@ pub fn expenses_view<'a>(expenses: &'a [Expense], period: &str, query: &str, tod
     ExpensesView { now, delta, count: list.len(), with_receipt: list.iter().filter(|e| e.receipt_id().is_some()).count(), by_cat, months }
 }
 
+/// La clave con la que se reconoce un gasto que se repite: el proveedor o, sin él, el concepto.
+fn recurring_key(e: &Expense) -> String {
+    let base = if e.vendor.trim().is_empty() { &e.title } else { &e.vendor };
+    plain(base.trim())
+}
+
+/// «Se repiten cada mes»: los gastos que estuvieron en cada uno de los dos meses anteriores y
+/// todavía no están en el mes de `today` (alquiler, hosting, suscripciones…). De cada uno, el del
+/// mes pasado; primero el que se pagó antes en el mes.
+pub fn missing_recurring<'a>(expenses: &'a [Expense], today: &str) -> Vec<&'a Expense> {
+    let keys = month_keys(3, today);
+    let [two, one, now] = keys.as_slice() else { return Vec::new() };
+    let in_month = |m: &str, k: &str| expenses.iter().any(|e| e.date.get(..7) == Some(m) && recurring_key(e) == k);
+    let mut out: Vec<&Expense> = Vec::new();
+    let mut last: Vec<&Expense> = expenses.iter().filter(|e| e.date.get(..7) == Some(one.as_str())).collect();
+    last.sort_by(|a, b| b.date.cmp(&a.date));
+    for e in last {
+        let k = recurring_key(e);
+        if k.is_empty() || out.iter().any(|x| recurring_key(x) == k) {
+            continue;
+        }
+        if in_month(two, &k) && !in_month(now, &k) {
+            out.push(e);
+        }
+    }
+    out.sort_by(|a, b| a.date.get(8..).cmp(&b.date.get(8..)));
+    out
+}
+
+/// «Cómo cierra el mes»: lo cobrado y gastado hasta hoy, lo que vence por cobrar hasta fin de
+/// mes (vencidas incluidas) y los gastos de cada mes que faltan por apuntar.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct MonthOutlook {
+    pub key: String,
+    pub collected: f64,
+    pub spent: f64,
+    /// Saldo de las facturas emitidas que vencen este mes o ya vencieron.
+    pub to_collect: f64,
+    pub to_collect_n: usize,
+    /// Los gastos fijos que el mes pasado y el anterior sí tuvieron.
+    pub fixed_missing: f64,
+    pub fixed_missing_n: usize,
+    /// Cobros o gastos en otra moneda sin tasa: no entran en las cuentas.
+    pub skipped: usize,
+}
+
+impl MonthOutlook {
+    /// Lo que queda hoy: cobrado menos gastado.
+    pub fn net_now(&self) -> f64 {
+        round2(self.collected - self.spent)
+    }
+    /// Si se cobra lo que vence y se pagan los gastos fijos que faltan.
+    pub fn projected(&self) -> f64 {
+        round2(self.collected + self.to_collect - self.spent - self.fixed_missing)
+    }
+}
+
+pub fn month_outlook(docs: &[DocRecord], expenses: &[Expense], today: &str) -> MonthOutlook {
+    let Some(key) = month_keys(1, today).pop() else { return MonthOutlook::default() };
+    let r = month_range(&key);
+    let (c, g) = (collected(docs, &r), spent(expenses, &r));
+    let mut o = MonthOutlook { key: key.clone(), collected: c.sum, spent: g.sum, skipped: c.skipped + g.skipped, ..Default::default() };
+    for d in receivable(docs).open {
+        let due = d.due_date.as_deref().unwrap_or("");
+        if due.is_empty() || due > r.to.as_str() {
+            continue;
+        }
+        match in_base(d, d.totals().due) {
+            Some(v) => {
+                o.to_collect += v;
+                o.to_collect_n += 1;
+            }
+            None => o.skipped += 1,
+        }
+    }
+    for e in missing_recurring(expenses, today) {
+        match expense_base(e) {
+            Some(v) => {
+                o.fixed_missing += v;
+                o.fixed_missing_n += 1;
+            }
+            None => o.skipped += 1,
+        }
+    }
+    o.to_collect = round2(o.to_collect);
+    o.fixed_missing = round2(o.fixed_missing);
+    o
+}
+
 /// La validación de `ExpenseForm`: el primer error, o nada.
 pub fn expense_error(title: &str, amount: f64, needs_rate: bool, rate: f64) -> Option<String> {
     if title.trim().is_empty() {
@@ -507,6 +596,42 @@ pub fn expenses_csv(chosen: &[&Expense], vendors: &[Vendor], cats: &[Category]) 
 mod tests {
     use super::*;
     use crate::models::DocLineItem;
+
+    #[test]
+    fn missing_recurring_finds_monthly_bills_not_yet_logged() {
+        let ex = |id: &str, title: &str, vendor: &str, date: &str| Expense { id: id.into(), title: title.into(), vendor: vendor.into(), date: date.into(), amount: 10.0, ..Default::default() };
+        let list = vec![
+            ex("h1", "Hosting", "Hostinger", "2026-10-05"),
+            ex("h2", "Hosting dic", "Hostinger", "2026-11-05"),
+            ex("a1", "Adobe", "", "2026-10-20"),
+            ex("a2", "Adobe", "", "2026-11-18"),
+            ex("a3", "Adobe", "", "2026-12-02"),
+            ex("c1", "Café", "", "2026-11-03"),
+            ex("r1", "Alquiler", "", "2026-10-01"),
+            ex("r2", "Alquiler", "", "2026-11-01"),
+        ];
+        let ids: Vec<&str> = missing_recurring(&list, "2026-12-11").into_iter().map(|e| e.id.as_str()).collect();
+        // Adobe ya está en diciembre y el café solo salió un mes.
+        assert_eq!(ids, ["r2", "h2"]);
+        assert!(missing_recurring(&list, "x").is_empty());
+    }
+
+    #[test]
+    fn month_outlook_adds_what_is_due_and_the_fixed_bills_left() {
+        let ex = |id: &str, title: &str, date: &str, amount: f64| Expense { id: id.into(), title: title.into(), date: date.into(), amount, ..Default::default() };
+        let expenses = vec![
+            ex("r0", "Alquiler", "2026-10-01", 300.0),
+            ex("r1", "Alquiler", "2026-11-01", 300.0),
+            ex("c1", "Café", "2026-12-03", 20.0),
+        ];
+        let o = month_outlook(&[], &expenses, "2026-12-11");
+        assert_eq!(o.key, "2026-12");
+        assert_eq!(o.spent, 20.0);
+        assert_eq!((o.fixed_missing, o.fixed_missing_n), (300.0, 1));
+        assert_eq!(o.net_now(), -20.0);
+        assert_eq!(o.projected(), -320.0);
+        assert_eq!(month_outlook(&[], &[], "x"), MonthOutlook::default());
+    }
 
     fn expense(id: &str, date: &str, amount: f64, currency: &str, rate: f64, cat: &str) -> Expense {
         Expense { id: id.into(), title: format!("Gasto {id}"), date: date.into(), amount, currency: currency.into(), rate, category_id: cat.into(), ..Default::default() }

@@ -359,14 +359,19 @@ impl WizardInputs {
 
 /// El aviso de un proyecto que pasó su fecha de entrega sin terminarse: el título («La entrega
 /// era hace 3 días») y qué hacer. Nada si no tiene fecha, si está completado o en pausa, o si aún no vence.
-pub fn late_delivery(due: &str, status: &str, open_tasks: usize, today: &str) -> Option<(String, String)> {
+/// Días que lleva pasada la entrega de un proyecto abierto (ni completado ni en pausa).
+pub fn late_days(due: &str, status: &str, today: &str) -> Option<i64> {
     if due.is_empty() || status == "completed" || status == "paused" || due >= today {
         return None;
     }
-    let days = match (chrono::NaiveDate::parse_from_str(due, "%Y-%m-%d"), chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")) {
-        (Ok(a), Ok(b)) => (b - a).num_days(),
-        _ => return None,
-    };
+    match (chrono::NaiveDate::parse_from_str(due, "%Y-%m-%d"), chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")) {
+        (Ok(a), Ok(b)) => Some((b - a).num_days()),
+        _ => None,
+    }
+}
+
+pub fn late_delivery(due: &str, status: &str, open_tasks: usize, today: &str) -> Option<(String, String)> {
+    let days = late_days(due, status, today)?;
     let title = match days {
         1 => "La entrega era ayer".to_string(),
         n => format!("La entrega era hace {n} días"),
@@ -393,7 +398,16 @@ pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckA
     let page = div().w_full().flex().flex_col().gap(px(24.0)).child(page_header(
         "TRABAJO",
         "Proyectos",
-        format!("{} en curso · {} pendientes · {} completados", count("active"), count("pending"), count("completed")),
+        {
+            let today = forms::local_today();
+            let late = all.iter().filter(|x| late_days(&x.due_date, &x.status, &today).is_some()).count();
+            let base = format!("{} en curso · {} pendientes · {} completados", count("active"), count("pending"), count("completed"));
+            match late {
+                0 => base,
+                1 => format!("{base} · 1 con la entrega pasada"),
+                n => format!("{base} · {n} con la entrega pasada"),
+            }
+        },
         Some(new_btn("pr-new", Some(IconName::Plus), cx)),
         p,
     ));
@@ -494,6 +508,22 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
                 .child(money_line)
                 .child(duration_text(s.minutes)),
         )
+        .when_some(late_days(&pr.due_date, &pr.status, &forms::local_today()), |card, days| {
+            let text = match days {
+                1 => "La entrega era ayer".to_string(),
+                n => format!("La entrega era hace {n} días"),
+            };
+            card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_xs()
+                    .text_color(p.danger)
+                    .child(icon(IconName::Clock, 12.0, p.danger))
+                    .child(text),
+            )
+        })
 }
 
 /// `ProgressBar size="sm"` (`progress-bar.css`): rejilla «label output / track track» con `gap-1`,
@@ -1954,6 +1984,14 @@ mod tests {
         let (t, d) = late_delivery("2026-12-08", "active", 0, today).unwrap_or_default();
         assert_eq!(t, "La entrega era hace 3 días");
         assert!(d.contains("márcalo como completado"));
+    }
+
+    #[test]
+    fn late_days_counts_only_open_projects() {
+        assert_eq!(late_days("2026-12-08", "active", "2026-12-11"), Some(3));
+        assert_eq!(late_days("2026-12-08", "pending", "2026-12-11"), Some(3));
+        assert_eq!(late_days("2026-12-08", "completed", "2026-12-11"), None);
+        assert_eq!(late_days("2026-12-12", "active", "2026-12-11"), None);
     }
 
     use super::*;

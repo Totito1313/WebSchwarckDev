@@ -1702,6 +1702,7 @@ pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
     ("week", &["m", "l"], "m"),
     ("followups", &["s", "m"], "s"),
     ("receivable", &["s", "m"], "s"),
+    ("monthend", &["s", "m"], "s"),
     ("pipeline", &["s", "m", "l"], "m"),
     ("projects", &["s", "m", "l"], "m"),
     ("upcoming", &["s", "m", "l"], "m"),
@@ -2318,6 +2319,15 @@ impl LocalDb {
             return Ok(None);
         };
         let copy = crate::editor::duplicate(&doc, &self.load_settings()?);
+        Ok(Some(self.save_doc_value(&copy)?))
+    }
+
+    /// «Repetir el mes que viene»: borrador nuevo un mes después, con los meses de las líneas al día.
+    pub fn repeat_doc_next_month(&self, doc_id: &str) -> Result<Option<DocRecord>> {
+        let Some(doc) = self.doc_value(doc_id)? else {
+            return Ok(None);
+        };
+        let copy = crate::editor::repeat_next_month(&doc, &self.load_settings()?);
         Ok(Some(self.save_doc_value(&copy)?))
     }
 
