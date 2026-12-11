@@ -3,12 +3,12 @@
 //! Portales, Accesos e Identidad. El Resumen trae las cifras, la actividad de 8 semanas, las
 //! personas por portal, lo que piden los clientes (convertible en tarea), «Al día con los
 //! portales» y el trabajo de hoy para el reporte de cada cliente. Las reglas están en
-//! `schwarck_core::portal` y las llamadas a Supabase en `schwarck_core::portal_io`.
+//! `schwarck_core::portal` y las llamadas a Supabase en `schwarck_core::portal_io`. Desde que la
+//! web dejó de mantenerse, aquí también se suben el logo y la imagen del inicio de cada portal
+//! (bucket `portal` de Storage, con la sesión del estudio) y nada manda ya al panel web.
 
-use crate::customers::panel;
 use crate::marketing_view::hexc;
 use crate::pages_view::{below_end, menu_row, panel_box};
-use crate::tasks::WEB_ADMIN;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::prelude::FluentBuilder;
@@ -19,7 +19,8 @@ use schwarck_core::portal::{self as pt, Ask, AskKind, Differ, Identity, PortalCl
 use schwarck_core::portal_io::{self as pio, Summary};
 use schwarck_ui::*;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// `PORTAL_TABS`.
 pub const TABS: [(&str, &str); 4] = [("resumen", "Resumen"), ("clientes", "Portales"), ("accesos", "Accesos"), ("identidad", "Identidad")];
@@ -81,6 +82,12 @@ pub struct PortalUi {
     /// Los textos que hay que poner en los campos en el próximo dibujo (hace falta la ventana).
     pub ident_fill: Option<Identity>,
     pub ident_saving: bool,
+    /// Subiendo el logo (`logo`) o la imagen del inicio (`cover`) del portal que se edita.
+    pub ident_uploading: Option<&'static str>,
+    /// Las imágenes del bucket `portal` ya bajadas (o recién subidas), por su ruta; `None`: no se
+    /// pudo pintar. Las que se están bajando, en `images_pending`.
+    pub images: HashMap<String, Option<Arc<gpui::Image>>>,
+    pub images_pending: HashSet<String>,
     pub id_name: Entity<InputState>,
     pub id_app: Entity<InputState>,
     pub id_welcome: Entity<TextareaState>,
@@ -247,6 +254,9 @@ impl PortalUi {
             ident_draft: Identity::default(),
             ident_fill: None,
             ident_saving: false,
+            ident_uploading: None,
+            images: HashMap::new(),
+            images_pending: HashSet::new(),
             id_name,
             id_app,
             id_welcome,
@@ -738,7 +748,7 @@ impl SchwarckApp {
                     this.portal.new_portal = None;
                     this.close_modal(cx);
                     this.push_toast(format!("Portal de {name} creado"), Tone::Success, cx);
-                    this.portal_set_portals(portals);
+                    this.portal_set_portals(portals, cx);
                     let mut creds = None;
                     match invited {
                         Some(Err(e)) => this.push_toast(format!("El portal se creó, pero no la cuenta: {e}"), Tone::Warning, cx),
@@ -773,6 +783,13 @@ impl SchwarckApp {
         self.portal.tab = "identidad";
         self.portal.menu = None;
         self.portal_ident_go(id, cx);
+    }
+
+    /// «Identidad» en la tarjeta de un portal: abre la suya (con cambios sin guardar, pregunta).
+    pub fn portal_open_identity(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.portal.tab = "identidad";
+        self.portal.menu = None;
+        self.portal_ident_pick(id, cx);
     }
 
     pub fn portal_show_creds(&mut self, name: String, email: String, password: String, portal_name: Option<String>, then_ident: Option<String>, cx: &mut Context<Self>) {
@@ -1686,7 +1703,7 @@ impl SchwarckApp {
                             Err(e) => this.portal.asks_error = e,
                         }
                         if let Some(p) = portals {
-                            this.portal_set_portals(p);
+                            this.portal_set_portals(p, cx);
                         }
                     }
                     Err(e) => this.portal.conn = Conn::Out(e),
@@ -1696,7 +1713,7 @@ impl SchwarckApp {
         );
     }
 
-    fn portal_set_portals(&mut self, r: Result<(Vec<PortalClient>, Vec<Value>), String>) {
+    fn portal_set_portals(&mut self, r: Result<(Vec<PortalClient>, Vec<Value>), String>, cx: &mut Context<Self>) {
         match r {
             Ok(p) => {
                 // Identidad abre el primero (o sigue con el que estaba, si nadie lo cambió).
@@ -1707,6 +1724,7 @@ impl SchwarckApp {
                 }
                 self.portal.portals = Some(p);
                 self.portal.portals_error.clear();
+                self.portal_fetch_images(cx);
             }
             Err(e) => self.portal.portals_error = e,
         }
@@ -1727,8 +1745,17 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// «Volver a cargar»: la cuenta, el resumen, lo que piden y lo de la pestaña abierta.
+    pub fn portal_reload_tab(&mut self, cx: &mut Context<Self>) {
+        self.portal_refresh(cx);
+        if self.portal.tab == "accesos" {
+            self.portal_load_access(cx);
+        }
+        cx.notify();
+    }
+
     fn portal_load_portals(&mut self, cx: &mut Context<Self>) {
-        self.portal_job(cx, |db, _| block(pio::load_portals(&conn_of(&db)?)), |this, r, _| this.portal_set_portals(r));
+        self.portal_job(cx, |db, _| block(pio::load_portals(&conn_of(&db)?)), |this, r, cx| this.portal_set_portals(r, cx));
     }
 
     pub fn portal_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
@@ -1926,10 +1953,11 @@ impl SchwarckApp {
         self.portal_job(
             cx,
             |db, _| block(pio::load_access(&conn_of(&db)?)),
-            |this, r, _| match r {
+            |this, r, cx| match r {
                 Ok(d) => {
                     this.portal.access = Some(d);
                     this.portal.access_error.clear();
+                    this.portal_fetch_images(cx);
                 }
                 Err(e) => this.portal.access_error = e,
             },
@@ -2174,6 +2202,7 @@ impl SchwarckApp {
         let row = self.portal.portals.as_ref().and_then(|(l, _)| l.iter().find(|c| c.id == id)).map(|c| c.row.clone());
         if let Some(row) = row {
             self.portal_ident_load(id, &row);
+            self.portal_fetch_images(cx);
         }
         cx.notify();
     }
@@ -2210,6 +2239,7 @@ impl SchwarckApp {
                         // Lo guardado pasa a ser lo de partida, sin tocar lo que se está escribiendo.
                         this.portal.ident_orig = Some(this.portal_ident_now(cx));
                         this.portal.portals = Some(p);
+                        this.portal_fetch_images(cx);
                         this.push_toast("Identidad guardada: el cliente la ve al abrir su app", Tone::Success, cx);
                     }
                     Err(e) => this.push_toast(e, Tone::Danger, cx),
@@ -2219,14 +2249,194 @@ impl SchwarckApp {
     }
 }
 
+/* ── Imágenes de la marca: el logo y la imagen del inicio ──────────────── */
+
+/// Una imagen bajada o recién subida, lista para pintarse (PNG, JPG, WebP, GIF o SVG).
+pub(crate) fn image_of(bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
+    use gpui::ImageFormat as F;
+    let format = match pt::image_mime(&bytes)? {
+        "image/png" => F::Png,
+        "image/jpeg" => F::Jpeg,
+        "image/webp" => F::Webp,
+        "image/gif" => F::Gif,
+        _ => F::Svg,
+    };
+    Some(Arc::new(gpui::Image::from_bytes(format, bytes)))
+}
+
+/// Una ruta del bucket `portal` (las direcciones completas no se bajan con la sesión).
+fn bucket_path(v: &str) -> bool {
+    !v.is_empty() && !v.contains("://") && !v.contains("..")
+}
+
+impl SchwarckApp {
+    /// La imagen de una ruta del bucket `portal`, si ya está en el equipo.
+    pub fn portal_image(&self, path: &str) -> Option<Arc<gpui::Image>> {
+        if path.is_empty() {
+            return None;
+        }
+        self.portal.images.get(path).cloned().flatten()
+    }
+
+    /// Baja con la sesión del estudio lo que falte: los logos de los portales y el logo y la
+    /// imagen del inicio del que se edita (antes lo hacía la web con enlaces firmados).
+    pub fn portal_fetch_images(&mut self, cx: &mut Context<Self>) {
+        let mut want: Vec<String> = Vec::new();
+        if let Some((clients, _)) = &self.portal.portals {
+            want.extend(clients.iter().map(|c| c.logo_url.clone()));
+        }
+        if let Some((clients, _, _)) = &self.portal.access {
+            want.extend(clients.iter().map(|c| c.logo_url.clone()));
+        }
+        if let Some(o) = &self.portal.ident_orig {
+            want.push(o.logo_url.clone());
+            want.push(o.cover.clone());
+        }
+        want.push(self.portal.ident_draft.logo_url.clone());
+        want.push(self.portal.ident_draft.cover.clone());
+        want.retain(|p| bucket_path(p));
+        want.sort();
+        want.dedup();
+        want.retain(|p| !self.portal.images.contains_key(p) && !self.portal.images_pending.contains(p));
+        if want.is_empty() {
+            return;
+        }
+        self.portal.images_pending.extend(want.iter().cloned());
+        let list = want.clone();
+        self.spawn_supabase(
+            cx,
+            move |client, _db| {
+                let list = list.clone();
+                async move {
+                    let mut out: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+                    let mut first_err = None;
+                    for path in list {
+                        match client.download_object(pt::PORTAL_BUCKET, &path).await {
+                            Ok(bytes) => out.push((path, Some(bytes))),
+                            Err(e) => {
+                                first_err.get_or_insert(e);
+                                out.push((path, None));
+                            }
+                        }
+                    }
+                    // Si no bajó ninguna, que se vea el error (y, si la sesión caducó, se renueve).
+                    match first_err {
+                        Some(e) if out.iter().all(|(_, b)| b.is_none()) => Err(e),
+                        _ => Ok(out),
+                    }
+                }
+            },
+            move |this, r, cx| {
+                for p in &want {
+                    this.portal.images_pending.remove(p);
+                }
+                if let Ok(list) = r {
+                    for (path, bytes) in list {
+                        this.portal.images.insert(path, bytes.and_then(image_of));
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// «Subir» o «Cambiar» el logo (`logo`) o la imagen del inicio (`cover`) del portal que se
+    /// edita: se elige del equipo y sube al bucket `portal`; luego hay que «Guardar».
+    pub fn portal_pick_image(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let client_id = self.portal.ident_id.clone();
+        if self.portal.ident_uploading.is_some() || client_id.is_empty() {
+            return;
+        }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let read = cx.background_executor().spawn(async move { crate::files::read_picked(&path) }).await;
+            let _ = weak.update_in(cx, move |this, _window, cx| this.portal_upload_image(kind, &client_id, read, cx));
+        })
+        .detach();
+    }
+
+    /// Sube la imagen elegida y la deja puesta en el borrador de la identidad.
+    pub fn portal_upload_image(&mut self, kind: &'static str, client_id: &str, read: Result<(String, Vec<u8>), String>, cx: &mut Context<Self>) {
+        let (name, bytes) = match read {
+            Ok(v) => v,
+            Err(e) => return self.push_toast(e, Tone::Danger, cx),
+        };
+        if bytes.len() as u64 > pt::BRAND_IMAGE_MAX {
+            return self.push_toast("La imagen pesa más de 8 MB.", Tone::Danger, cx);
+        }
+        let Some(mime) = pt::image_mime(&bytes) else {
+            return self.push_toast("Elige una imagen PNG, JPG, WebP, GIF o SVG.", Tone::Danger, cx);
+        };
+        let path = pt::brand_image_path(client_id, kind, &name, &format!("{:x}", now_ms()));
+        self.portal.ident_uploading = Some(kind);
+        cx.notify();
+        let (up_path, up_bytes) = (path.clone(), bytes.clone());
+        let client_id = client_id.to_string();
+        self.spawn_supabase(
+            cx,
+            move |client, _db| {
+                let (path, bytes) = (up_path.clone(), up_bytes.clone());
+                async move { client.upload_object(pt::PORTAL_BUCKET, &path, bytes, mime, false).await }
+            },
+            move |this, r, cx| {
+                this.portal.ident_uploading = None;
+                match r {
+                    Ok(()) => {
+                        this.portal.images.insert(path.clone(), image_of(bytes));
+                        if this.portal.ident_id == client_id {
+                            this.portal_ident_set(
+                                move |d| {
+                                    if kind == "logo" {
+                                        d.logo_url = path;
+                                    } else {
+                                        d.cover = path;
+                                        d.hero = "imagen".into();
+                                    }
+                                },
+                                cx,
+                            );
+                            this.push_toast("Imagen lista. Guarda para que la vea el cliente.", Tone::Success, cx);
+                        } else {
+                            this.push_toast("La imagen se subió, pero cambiaste de portal: súbela en el suyo.", Tone::Warning, cx);
+                        }
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// «Quitar» el logo o la imagen del inicio (al guardar, el portal se queda sin ella).
+    pub fn portal_clear_image(&mut self, kind: &'static str, cx: &mut Context<Self>) {
+        self.portal_ident_set(
+            |d| {
+                if kind == "logo" {
+                    d.logo_url.clear();
+                } else {
+                    d.cover.clear();
+                }
+            },
+            cx,
+        );
+    }
+}
+
 /* ── Pantalla ──────────────────────────────────────────────────────────── */
 
 pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    // «Abrir el portal» con el menú de las demos.
-    let open_btn = hero_button_md("pt-open", Some(IconName::ArrowUpRightFromSquare), "Abrir el portal", BtnVariant::Primary, p).on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&pt::portal_home_url())));
-    let more = hero_button_icon("pt-open-more", IconName::ChevronDown, "Otras formas de abrirlo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("open".into(), cx)));
-    let mut actions = div().relative().flex().items_center().gap(px(2.0)).child(open_btn).child(more);
+    // «Abrir el portal» con el menú de las demos: un solo botón partido, como en la web.
+    let open_btn = group_segment_button_edge("pt-open", Some(IconName::ArrowUpRightFromSquare), Some("Abrir el portal".into()), BtnVariant::Primary, BtnSize::Md, SegmentEdge::Left, p)
+        .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&pt::portal_home_url())));
+    let more = group_segment_button_edge("pt-open-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, SegmentEdge::Right, p)
+        .tip("Otras formas de abrirlo", p)
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("open".into(), cx)));
+    let split = button_group(vec![open_btn.into_any_element(), button_group_separator(true, p).into_any_element(), more.into_any_element()], BtnVariant::Primary, p);
+    let mut actions = div().relative().flex().items_center().child(split);
     if ui.menu.as_deref() == Some("open") {
         let rows: Vec<AnyElement> = pt::demo_links()
             .into_iter()
@@ -2278,7 +2488,22 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 .justify_between()
                 .gap(px(12.0))
                 .child(sliding_tabs(&app.tabs_reg, "pt-tabs", idx, TabsVariant::Track, items, p))
-                .child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(p.muted).child(soft_chip("Conectado", Tone::Success, p)).child(email.clone()));
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(soft_chip("Conectado", Tone::Success, p))
+                        .child(email.clone())
+                        .child(
+                            icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
+                                .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
+                                .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
+                                .when(ui.loading, |b| b.opacity(0.5)),
+                        ),
+                );
             let view = match ui.tab {
                 "clientes" => portales(app, p, cx),
                 "accesos" => accesos(app, email, p, cx),
@@ -2315,18 +2540,16 @@ fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElem
         .flex_col()
         .gap(px(12.0))
         .when(!why.is_empty(), |d| d.child(hero_alert(Tone::Warning, why.to_string(), None, None, p)))
-        .child(div().text_sm().text_color(p.muted).child("Entra con el correo y la contraseña de tu cuenta del estudio. Si aún no la tienes, créala una vez desde el panel web (Crecer › Portal de clientes › Crear cuenta)."))
+        .child(div().text_sm().text_color(p.muted).child(
+            "Entra con el correo y la contraseña de tu cuenta del estudio: la misma con la que entras en la app del teléfono en modo estudio. Si alguien del equipo aún no tiene la suya, se la creas aquí, en Accesos › Nueva cuenta, una vez dentro.",
+        ))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .gap(px(8.0))
                 .child(hero_button_md("pt-login", None, "Entrar", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::Login, w, cx))))
-                .child(hero_button_md("pt-retry", Some(IconName::ArrowRotateRight), "Volver a probar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_refresh(cx))))
-                .child(
-                    hero_button_md("pt-web", Some(IconName::ArrowUpRightFromSquare), "Crear la cuenta en la web", BtnVariant::Tertiary, p)
-                        .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&format!("{WEB_ADMIN}#/portal")))),
-                ),
+                .child(hero_button_md("pt-retry", Some(IconName::ArrowRotateRight), "Volver a probar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_refresh(cx)))),
         );
     surface_card(p).p(px(24.0)).flex().flex_wrap().gap(px(24.0)).child(left).child(right).into_any_element()
 }
@@ -2373,7 +2596,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                         "rate",
                         "Valoración",
                         pt::rating_text(avg),
-                        if avg.is_some() { format!("Media de {}", pt::plural(s.ratings.len(), "cliente", "clientes")) } else { "Sin valoraciones".into() },
+                        if avg.is_some() { format!("Sobre 5 · media de {}", pt::plural(s.ratings.len(), "cliente", "clientes")) } else { "Sin valoraciones".into() },
                         None,
                         None,
                         cx,
@@ -2400,22 +2623,29 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 div().text_sm().text_color(p.muted).child("Nadie con acceso todavía. Dalo en Accesos.").into_any_element()
             };
             let per_portal = widget("Personas por portal", None, None, people, p);
+            // Los widgets entran uno detrás de otro, como en Inicio y en el Resumen de Marketing.
+            // A lo ancho, las dos con el mismo alto (`h_auto` deja que la fila las estire).
             let row = if wide {
-                div().flex().gap(px(16.0)).child(div().flex_1().min_w(px(0.0)).child(activity)).child(div().w(px(380.0)).flex_none().child(per_portal))
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(16.0))
+                    .child(animate_row_enter("pt-in-act", 1, activity.h_auto().flex_1().min_w(px(0.0)).debug_selector(|| "pt-activity".into())))
+                    .child(animate_row_enter("pt-in-ppl", 2, per_portal.h_auto().w(px(380.0)).flex_none().debug_selector(|| "pt-people".into())))
             } else {
-                div().flex().flex_col().gap(px(16.0)).child(activity).child(per_portal)
+                div().flex().flex_col().gap(px(16.0)).child(animate_row_enter("pt-in-act", 1, activity)).child(animate_row_enter("pt-in-ppl", 2, per_portal))
             };
-            col = col.child(kpis).child(row);
+            col = col.child(animate_row_enter("pt-in-kpi", 0, kpis)).child(row);
         }
     }
     let asks = asks_panel(app, p, cx);
-    let sync = sync_panel(app, p, cx);
+    let sync = animate_row_enter("pt-in-sync", 4, sync_panel(app, p, cx));
     let pair = if wide {
         div().flex().items_start().gap(px(16.0)).child(div().flex_1().min_w(px(0.0)).child(asks)).child(div().flex_1().min_w(px(0.0)).child(sync))
     } else {
         div().flex().flex_col().gap(px(16.0)).child(asks).child(sync)
     };
-    col.child(pair).child(today_panel(app, p, cx)).into_any_element()
+    col.child(pair).child(animate_row_enter("pt-in-today", 5, today_panel(app, p, cx))).into_any_element()
 }
 
 fn ask_icon(k: AskKind) -> IconName {
@@ -2439,7 +2669,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         } else {
             div().text_sm().text_color(p.danger).child(ui.asks_error.clone()).into_any_element()
         };
-        return col.child(panel("Lo que te piden tus clientes", Some("Cargando…".into()), None, body, p)).into_any_element();
+        return col.child(widget_pro("Lo que te piden tus clientes", Some("Cargando…".into()), None, false, body, p)).into_any_element();
     };
     let open: Vec<&Ask> = items.iter().filter(|x| x.task_id.is_none()).collect();
     if let Some(next) = open.iter().copied().find(|x| !ui.skipped.contains(&x.r#ref)) {
@@ -2478,7 +2708,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .child(hero_button_md("pt-next-open", Some(IconName::ArrowUpRightFromSquare), "Abrir en su app", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))))
                 .child(hero_button_md("pt-next-task", Some(IconName::Plus), "Crear tarea", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_make_task(&r2, cx)))),
         );
-        col = col.child(card);
+        col = col.child(animate_row_enter("pt-in-next", 3, card));
     }
     let desc = if items.is_empty() { "Envíos, cambios, ideas y reuniones de todos los portales.".to_string() } else { format!("{} de {}", pt::plural(open.len(), "sin tarea", "sin tarea"), items.len()) };
     let body: AnyElement = if !ui.asks_error.is_empty() {
@@ -2508,57 +2738,65 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                         .into_any_element()
                 }
             };
-            list = list.child(
-                div()
-                    .id(ElementId::Name(format!("pt-ask-{i}").into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .hover(move |s| s.bg(hover))
-                    .child(
-                        div()
-                            .flex()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(p.muted)
-                                    .child(format!("{} · {} · {}", x.client, x.what, pt::ago(&x.at, now))),
-                            )
-                            .child(div().truncate().text_sm().text_color(p.fg).child(x.title.clone())),
-                    )
-                    .child(action)
-                    .child(
-                        hero_button_icon(ElementId::Name(format!("pt-ask-o-{i}").into()), IconName::ArrowUpRightFromSquare, "Abrir en la app", BtnVariant::Ghost, p)
-                            .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))),
-                    ),
-            );
+            let row = div()
+                .id(ElementId::Name(format!("pt-ask-{i}").into()))
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .rounded(px(16.0))
+                .px(px(8.0))
+                .py(px(8.0))
+                .hover(move |s| s.bg(hover))
+                .child(div().size(px(32.0)).flex_none().rounded(px(10.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ask_icon(x.kind), 15.0, p.muted)))
+                .child(
+                    div()
+                        .flex()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(format!("{} · {} · {}", x.client, x.what, pt::ago(&x.at, now))),
+                        )
+                        .child(div().truncate().text_sm().text_color(p.fg).child(x.title.clone())),
+                )
+                .child(action)
+                .child(
+                    icon_button(ElementId::Name(format!("pt-ask-o-{i}").into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p)
+                        .tip("Abrir en su app", p)
+                        .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))),
+                );
+            list = list.child(animate_row_enter(ElementId::Name(format!("pt-ask-in-{i}").into()), i, row));
         }
         list.into_any_element()
     };
-    col.child(panel("Lo que te piden tus clientes", Some(desc), None, body, p)).into_any_element()
+    col.child(animate_row_enter("pt-in-asks", 3, widget_pro("Lo que te piden tus clientes", Some(desc.into()), None, true, body, p))).into_any_element()
 }
 
 /// `Sync`: «Al día con los portales» y los datos que difieren.
-fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let ui = &app.portal;
     let status = if ui.sync_status.is_empty() { "Proyectos, documentos y datos de cada cliente.".to_string() } else { ui.sync_status.clone() };
     let btn = hero_button_md("pt-sync", Some(IconName::ArrowRotateRight), if ui.syncing { "Sincronizando…" } else { "Sincronizar ahora" }, BtnVariant::Secondary, p)
         .when(!ui.syncing, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_sync(cx))))
         .into_any_element();
-    let mut body = div().flex().flex_col().gap(px(4.0)).text_sm().text_color(p.muted).children(
+    let mut body = div().flex().flex_col().gap(px(10.0)).text_sm().text_color(p.muted).children(
         [
-            "Proyectos: etapas, avance, horas y lo próximo; cada etapa completada llega como hito.",
-            "Facturas y propuestas publicadas: pagos, aperturas y firmas.",
-            "Datos del cliente: correo, teléfono, dirección y web, en los dos lados.",
+            (IconName::Briefcase, "Proyectos: etapas, avance, horas y lo próximo; cada etapa completada llega como hito."),
+            (IconName::Receipt, "Facturas y propuestas publicadas: pagos, aperturas y firmas."),
+            (IconName::Person, "Datos del cliente: correo, teléfono, dirección y web, en los dos lados."),
         ]
-        .map(|t| div().child(format!("· {t}"))),
+        .map(|(ico, t)| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .child(div().size(px(28.0)).flex_none().rounded(px(9.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ico, 14.0, p.muted)))
+                .child(div().pt(px(4.0)).flex_1().min_w(px(0.0)).child(t))
+        }),
     );
     if !ui.differ.is_empty() {
         let mut list = div().mt(px(12.0)).flex().flex_col().gap(px(8.0)).child(div().text_color(p.fg).child("Estos datos son distintos en Negocio y en la app del cliente. Elige cuál vale:"));
@@ -2585,11 +2823,11 @@ fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         }
         body = body.child(list);
     }
-    panel("Al día con los portales", Some(status), Some(btn), body, p).into_any_element()
+    widget_pro("Al día con los portales", Some(status.into()), Some(btn), false, body, p)
 }
 
 /// `Today`: lo terminado hoy, listo para el reporte diario de cada cliente.
-fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let groups: Vec<WorkGroup> = pt::today_work(&app.snapshot.customers, &app.snapshot.projects, &app.snapshot.tasks, &app.snapshot.time_entries, &today_iso());
     let body: AnyElement = if groups.is_empty() {
         empty_state(
@@ -2666,11 +2904,25 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
                     );
                 }
             }
-            col = col.child(card);
+            col = col.child(animate_row_enter(ElementId::Name(format!("pt-today-in-{gi}").into()), gi, card));
         }
         col.into_any_element()
     };
-    panel("Trabajo de hoy", Some("Lo que terminaste hoy, listo para el reporte diario de cada cliente.".into()), None, body, p).into_any_element()
+    widget_pro("Trabajo de hoy", Some("Lo que terminaste hoy, listo para el reporte diario de cada cliente.".into()), None, false, body, p)
+}
+
+/// El logo del portal (si está subido y ya en el equipo) o sus iniciales sobre su color.
+fn portal_mark(logo: Option<Arc<gpui::Image>>, name: &str, accent: gpui::Hsla, size: f32, radius: f32) -> Div {
+    let mark = div().size(px(size)).flex_none().rounded(px(radius)).overflow_hidden().flex().items_center().justify_center();
+    match logo {
+        Some(img) => mark.child(gpui::StyledImage::object_fit(gpui::img(img), gpui::ObjectFit::Cover).size_full()),
+        None => mark
+            .bg(accent)
+            .text_size(px(if size >= 40.0 { 14.0 } else { 11.0 }))
+            .font_weight(FontWeight::BOLD)
+            .text_color(gpui::white())
+            .child(pt::initials(name)),
+    }
 }
 
 /* ── Portales ──────────────────────────────────────────────────────────── */
@@ -2700,8 +2952,8 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
             .into_any_element();
     }
     let cols = if app.view_w >= 1280.0 { 3 } else if app.view_w >= 640.0 { 2 } else { 1 };
-    let mut grid = div().flex().flex_wrap().gap(px(12.0));
-    for x in clients {
+    let mut grid = div().w_full().grid().grid_cols(cols).gap(px(12.0));
+    for (ix, x) in clients.iter().enumerate() {
         let people: Vec<&Value> = members.iter().filter(|m| pt::str_of(m, "client_id") == x.id).collect();
         let customer = app.snapshot.customers.iter().find(|c| !x.crm_customer_id.is_empty() && c.id == x.crm_customer_id);
         let changed = pt::changed_perms(&x.row);
@@ -2719,8 +2971,10 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         .collect();
         let id = x.id.clone();
         let open_url = pt::portal_url(&x.id, "");
-        let mut menu_cell = div().relative().child(
-            hero_button_icon(ElementId::Name(format!("pt-p-menu-{}", x.id).into()), IconName::EllipsisVertical, format!("Opciones de {}", x.name), BtnVariant::Ghost, p)
+        let mut menu_cell = div().relative().flex_none().child(
+            icon_button(ElementId::Name(format!("pt-p-menu-{}", x.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p)
+                .tip(format!("Opciones de {}", x.name), p)
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_toggle_menu(id.clone(), cx))),
         );
         if ui.menu.as_deref() == Some(x.id.as_str()) {
@@ -2751,7 +3005,11 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         let names: Vec<&str> = people.iter().map(|m| [pt::str_of(m, "name"), pt::str_of(m, "email")].into_iter().find(|s| !s.is_empty()).unwrap_or("?")).collect();
         let who: AnyElement = if names.is_empty() { div().text_xs().text_color(p.muted).child("Nadie con acceso").into_any_element() } else { avatar_group(&names, 5, p).into_any_element() };
         let o2 = open_url.clone();
+        let ident_id = x.id.clone();
+        let sel = format!("pt-card-{}", x.id);
         let card = surface_card(p)
+            .debug_selector(move || sel)
+            .h_full()
             .relative()
             .overflow_hidden()
             .p(px(16.0))
@@ -2765,20 +3023,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(
-                        div()
-                            .size(px(44.0))
-                            .flex_none()
-                            .rounded(px(12.0))
-                            .bg(accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(gpui::white())
-                            .child(pt::initials(&x.name)),
-                    )
+                    .child(portal_mark(app.portal_image(&x.logo_url), &x.name, accent, 44.0, 12.0))
                     .child(
                         div()
                             .flex()
@@ -2794,15 +3039,22 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                 d.child(div().text_xs().text_color(p.muted).child(pt::plural(changed, "permiso cambiado", "permisos cambiados")))
             }))
             .child(
-                div().flex().gap(px(8.0)).child(
-                    hero_button(ElementId::Name(format!("pt-p-open-{}", x.id).into()), "Abrir", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&o2))),
-                ).child(
-                    hero_button(ElementId::Name(format!("pt-p-people-{}", x.id).into()), format!("Personas · {}", people.len()), BtnVariant::Secondary, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
-                ),
+                div()
+                    .mt_auto()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(hero_button(ElementId::Name(format!("pt-p-open-{}", x.id).into()), "Abrir", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&o2))))
+                    .child(
+                        hero_button(ElementId::Name(format!("pt-p-people-{}", x.id).into()), format!("Personas · {}", people.len()), BtnVariant::Secondary, p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
+                    )
+                    .child(
+                        hero_button(ElementId::Name(format!("pt-p-ident-{}", x.id).into()), "Identidad", BtnVariant::Tertiary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_identity(&ident_id, cx))),
+                    ),
             );
-        let w = (app.view_w - 64.0 - 12.0 * (cols as f32 - 1.0)) / cols as f32;
-        grid = grid.child(div().w(px(w.max(260.0))).child(card));
+        grid = grid.child(animate_row_enter(ElementId::Name(format!("pt-p-in-{}", x.id).into()), ix, card));
     }
     div().flex().flex_col().gap(px(16.0)).child(top).child(grid).into_any_element()
 }
@@ -2884,7 +3136,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
     if shown.is_empty() {
         list = list.child(div().p(px(24.0)).text_center().text_sm().text_color(p.muted).child("Nadie coincide."));
     }
-    for u in shown {
+    for (ix, u) in shown.into_iter().enumerate() {
         let mine = pt::memberships(members, &u.id);
         let mut chips = div().flex().flex_wrap().gap(px(4.0));
         if u.studio {
@@ -2901,7 +3153,9 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         }
         let id = u.id.clone();
         let open = ui.open_user.as_deref() == Some(u.id.as_str());
-        list = list.child(
+        list = list.child(animate_row_enter(
+            ElementId::Name(format!("pt-u-in-{}", u.id).into()),
+            ix,
             div()
                 .id(ElementId::Name(format!("pt-u-{}", u.id).into()))
                 .flex()
@@ -2926,7 +3180,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
                         .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", u.email, u.seen_text(now)))),
                 )
                 .child(chips),
-        );
+        ));
         if open {
             list = list.child(user_card(app, u, me, clients, members, p, cx));
         }
@@ -3015,20 +3269,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
                 .rounded(px(12.0))
                 .bg(p.surface)
                 .p(px(8.0))
-                .child(
-                    div()
-                        .size(px(32.0))
-                        .flex_none()
-                        .rounded(px(10.0))
-                        .bg(accent)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(gpui::white())
-                        .child(pt::initials(&c.name)),
-                )
+                .child(portal_mark(app.portal_image(&c.logo_url), &c.name, accent, 32.0, 10.0))
                 .child(
                     div()
                         .flex()
@@ -3178,7 +3419,9 @@ fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Pale
                 .bg(hexc(c))
                 .cursor_pointer()
                 .when(on, |d| d.border_2().border_color(p.fg))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx))).pressable(None, 999.0, p),
+                .tip(c.to_uppercase(), p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx)))
+                .pressable(None, 999.0, p),
         );
     }
     row
@@ -3190,7 +3433,62 @@ fn text_field(app: &SchwarckApp, label: &str, hint: Option<&str>, st: &Entity<In
     hero_text_field(Some(label.to_string().into()), false, hint.map(|h| h.to_string().into()), None, control, p)
 }
 
-/// `IdentityEditor`, sin la app de verdad al lado (en el escritorio va una muestra) ni la subida de imágenes.
+/// `imageField`: la muestra, «Subir» o «Cambiar», «Quitar» y la pista. `logo` o `cover` (la imagen
+/// del inicio). Lo subido va al bucket `portal` y se queda en el borrador hasta «Guardar».
+fn image_field(app: &SchwarckApp, kind: &'static str, d: &Identity, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let ui = &app.portal;
+    let logo = kind == "logo";
+    let path = if logo { &d.logo_url } else { &d.cover };
+    let has = !path.is_empty();
+    let busy = ui.ident_uploading == Some(kind);
+    let other_busy = ui.ident_uploading.is_some() && !busy;
+    let (label, hint) = if logo {
+        ("Logo", "Cuadrado, PNG o JPG. Se ve en la barra y en el inicio.")
+    } else {
+        ("Imagen del inicio", "Horizontal. Se usa con «Imagen»; encima va un velo para que se lea el texto.")
+    };
+    let accent = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
+    let thumb: Div = match app.portal_image(path) {
+        Some(img) if logo => portal_mark(Some(img), &d.name, accent, 56.0, 16.0),
+        Some(img) => div().w(px(96.0)).h(px(56.0)).flex_none().rounded(px(12.0)).overflow_hidden().child(gpui::StyledImage::object_fit(gpui::img(img), gpui::ObjectFit::Cover).size_full()),
+        None => {
+            let frame = div().flex_none().overflow_hidden().flex().items_center().justify_center().bg(p.surface_secondary);
+            let frame = if logo { frame.size(px(56.0)).rounded(px(16.0)) } else { frame.w(px(96.0)).h(px(56.0)).rounded(px(12.0)) };
+            if has {
+                // Subida, pero todavía bajando (o no se pudo pintar).
+                frame.child(icon(IconName::Picture, 18.0, p.muted))
+            } else if logo {
+                portal_mark(None, &d.name, accent, 56.0, 16.0)
+            } else {
+                frame.child(icon(IconName::Picture, 18.0, p.muted))
+            }
+        }
+    };
+    let mut buttons = div().flex().gap(px(8.0)).child(
+        hero_button(ElementId::Name(format!("pt-img-up-{kind}").into()), if busy { "Subiendo…" } else if has { "Cambiar" } else { "Subir" }, BtnVariant::Secondary, p)
+            .when(!busy && !other_busy, |b| b.on_click(cx.listener(move |this, _ev, window, cx| this.portal_pick_image(kind, window, cx))))
+            .when(busy || other_busy, |b| b.opacity(0.6)),
+    );
+    if has && !busy {
+        buttons = buttons.child(hero_button(ElementId::Name(format!("pt-img-x-{kind}").into()), "Quitar", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_clear_image(kind, cx))));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .child(thumb)
+                .child(div().flex().min_w(px(0.0)).flex_col().gap(px(4.0)).child(buttons).child(div().text_xs().text_color(p.muted).child(hint))),
+        )
+}
+
+/// `IdentityEditor`: la marca (con el logo), el diseño (con la imagen del inicio) y una muestra de su
+/// app al lado.
 fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
     if !ui.portals_error.is_empty() && ui.portals.is_none() {
@@ -3250,37 +3548,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
         );
 
     // Marca.
-    let accent = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
-    let logo = div()
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .child(
-            div()
-                .size(px(56.0))
-                .flex_none()
-                .rounded(px(16.0))
-                .bg(accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(gpui::white())
-                .child(pt::initials(&d.name)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Logo"))
-                .child(div().text_xs().text_color(p.muted).child(if d.logo_url.is_empty() {
-                    "Sin logo: se ven las iniciales. Súbelo desde el panel web (cuadrado, PNG o JPG)."
-                } else {
-                    "Tiene logo. Para cambiarlo o quitarlo, hazlo desde el panel web."
-                })),
-        );
+    let logo = image_field(app, "logo", &d, p, cx);
     let auto2 = d.accent2.is_empty();
     let marca = surface_card(p)
         .p(px(16.0))
@@ -3367,18 +3635,12 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
         .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Tipografía de los títulos")).child(fonts))
         .child(seg("Esquinas", "rad", &radii, &d.radius, |d, k| d.radius = k.into(), p, cx))
         .child(seg("Inicio", "hero", &pt::HEROES, &d.hero, |d, k| d.hero = k.into(), p, cx))
-        .when(d.hero == "imagen", |c| {
-            c.child(div().text_xs().text_color(p.muted).child(if d.cover.is_empty() {
-                "Sin imagen todavía: súbela desde el panel web. Mientras, se ve el degradado."
-            } else {
-                "Tiene imagen del inicio; para cambiarla, hazlo desde el panel web."
-            }))
-        })
+        .child(image_field(app, "cover", &d, p, cx))
         .child(seg("Tema por defecto", "theme", &pt::THEMES, &d.theme, |d, k| d.theme = k.into(), p, cx))
         .child(div().text_xs().text_color(p.muted).child("Si la persona elige otro en su perfil, manda el suyo."));
 
     let editor = div().flex().flex_1().min_w(px(0.0)).flex_col().gap(px(20.0)).child(marca).child(diseno);
-    let preview = phone_preview(&d, p);
+    let preview = phone_preview(&d, app.portal_image(&d.logo_url), app.portal_image(&d.cover), p);
     let body = if app.view_w >= 1024.0 {
         div().flex().items_start().gap(px(20.0)).child(editor).child(preview)
     } else {
@@ -3387,8 +3649,9 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
     div().flex().flex_col().gap(px(16.0)).child(top).child(body).into_any_element()
 }
 
-/// Una muestra del inicio de su app (en la web, la app de verdad va en un `iframe`).
-fn phone_preview(d: &Identity, p: Palette) -> Div {
+/// Una muestra del inicio de su app, con su logo y su imagen del inicio si ya están en el equipo
+/// (la app de verdad se abre con «Abrir su app»).
+fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc<gpui::Image>>, p: Palette) -> Div {
     use gpui::{linear_color_stop, linear_gradient};
     let a1 = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
     let a2 = if d.accent2.is_empty() { hexc(pt::ACCENT2_FALLBACK) } else { hexc(&d.accent2) };
@@ -3400,17 +3663,33 @@ fn phone_preview(d: &Identity, p: Palette) -> Div {
     };
     let r = d.card_radius();
     let title = if d.app_name.trim().is_empty() { d.name.clone() } else { d.app_name.trim().to_string() };
+    // «Imagen» con la imagen subida: la imagen y un velo para que se lea el texto (como en su app).
+    let cover = cover.filter(|_| d.hero == "imagen");
     let hero = div()
+        .relative()
+        .overflow_hidden()
         .rounded(px(r))
-        .p(px(16.0))
         .h(px(160.0))
-        .flex()
-        .flex_col()
-        .justify_end()
-        .gap(px(4.0))
         .map(|h| if d.hero == "liso" { h.bg(a1) } else { h.bg(linear_gradient(135.0, linear_color_stop(a1, 0.0), linear_color_stop(a2, 1.0))) })
-        .child(div().text_xs().text_color(gpui::white().opacity(0.8)).child("Hola"))
-        .child(div().text_xl().font_weight(FontWeight::BOLD).font_family(d.font_family()).text_color(gpui::white()).child(title.clone()));
+        .children(cover.map(|img| {
+            div()
+                .absolute()
+                .inset_0()
+                .child(gpui::StyledImage::object_fit(gpui::img(img), gpui::ObjectFit::Cover).size_full())
+                .child(div().absolute().inset_0().bg(linear_gradient(180.0, linear_color_stop(gpui::black().opacity(0.1), 0.0), linear_color_stop(gpui::black().opacity(0.6), 1.0))))
+        }))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .justify_end()
+                .gap(px(4.0))
+                .child(div().text_xs().text_color(gpui::white().opacity(0.8)).child("Hola"))
+                .child(div().text_xl().font_weight(FontWeight::BOLD).font_family(d.font_family()).text_color(gpui::white()).child(title.clone())),
+        );
     let welcome = if d.welcome.trim().is_empty() { "Aquí verás cada avance de tu proyecto…".to_string() } else { d.welcome.trim().to_string() };
     let sample = |t: &str, s: &str| {
         div()
@@ -3437,7 +3716,7 @@ fn phone_preview(d: &Identity, p: Palette) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().size(px(28.0)).rounded(px(8.0)).bg(a1).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(gpui::white()).child(pt::initials(&d.name)))
+                .child(portal_mark(logo, &d.name, a1, 28.0, 8.0))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title)),
         )
         .child(hero)

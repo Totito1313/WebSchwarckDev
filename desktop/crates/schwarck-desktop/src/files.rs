@@ -99,7 +99,7 @@ where
 }
 
 /// Lee un archivo elegido: su nombre y sus bytes.
-fn read_picked(path: &PathBuf) -> Result<(String, Vec<u8>), String> {
+pub(crate) fn read_picked(path: &PathBuf) -> Result<(String, Vec<u8>), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "archivo".into());
     let meta = std::fs::metadata(path).map_err(|_| "No se pudo leer ese archivo.".to_string())?;
     if meta.len() > st::MAX_BYTES {

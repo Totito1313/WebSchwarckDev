@@ -7073,4 +7073,123 @@ mod create_panel_tests {
         assert_eq!(app.read_with(cx, |a, _| a.mk.view), "resumen");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Crecer › Portal de clientes con la cuenta del estudio (sin red: lo cargado se pone a mano).
+    /// Resumen, Portales, Accesos e Identidad se pintan con datos y con el logo y la imagen del
+    /// inicio, a lo ancho y en estrecho, en claro y en oscuro. En Identidad, «Quitar» deja cambios
+    /// por guardar y una subida que no es imagen (o sin sesión) no deja nada a medias.
+    #[gpui::test]
+    fn portal_tabs_render_with_brand_images(cx: &mut TestAppContext) {
+        use schwarck_core::portal::{Ask, AskKind, PortalClient, PortalUser, Rating, Week};
+        use schwarck_core::portal_io::Summary;
+        // Un PNG de 1 × 1.
+        const PNG: [u8; 67] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        const LOGO: &str = "c1/marca/aa-logo-logo.png";
+        const COVER: &str = "c1/marca/bb-cover-foto.png";
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("schwarck-portal-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas que leen la variable van de una en una (`APP_LOCK`).
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        // Al entrar se intenta conectar; sin sesión queda fuera y se ve la tarjeta para entrar.
+        app.update(cx, |a, cx| a.go_section(Section::Portal, cx));
+        frames(cx);
+        assert!(matches!(app.read_with(cx, |a, _| a.portal.conn.clone()), portal_view::Conn::Out(_)));
+        app.update(cx, |a, cx| {
+            let client = |id: &str, name: &str, accent: &str, logo: &str, brand: serde_json::Value| {
+                PortalClient::from_row(&serde_json::json!({ "id": id, "name": name, "accent": accent, "logo_url": logo, "industry": "Cafetería", "brand": brand }))
+            };
+            let clients = vec![
+                client("c1", "Café Aroma", "#c26a3d", LOGO, serde_json::json!({ "hero": "imagen", "cover": COVER, "font": "inter" })),
+                client("c2", "Lion Gym", "#7c4dff", "", serde_json::json!({})),
+            ];
+            let members = vec![serde_json::json!({ "client_id": "c1", "user_id": "u2", "role": "owner", "name": "Laura", "email": "laura@cafe.com" })];
+            let users = vec![
+                PortalUser { id: "u1".into(), email: "estudio@schwarck.dev".into(), name: "Estudio".into(), studio: true, ..Default::default() },
+                PortalUser { id: "u2".into(), email: "laura@cafe.com".into(), name: "Laura".into(), ..Default::default() },
+            ];
+            let ask = |r: &str, kind: AskKind, title: &str| Ask {
+                r#ref: r.into(),
+                client_id: "c1".into(),
+                client: "Café Aroma".into(),
+                customer_id: String::new(),
+                at: schwarck_core::models::now_iso(),
+                kind,
+                what: "Cambios".into(),
+                title: title.into(),
+                detail: "Un poco más grande, por favor.".into(),
+                route: "/".into(),
+                task_id: None,
+            };
+            a.portal.conn = portal_view::Conn::Ready("estudio@schwarck.dev".into());
+            a.portal.summary = Some(Summary {
+                clients: clients.clone(),
+                members: members.clone(),
+                people: 1,
+                unseen: 2,
+                sent: 3,
+                meetings: Some(1),
+                ratings: vec![Rating { client_id: "c1".into(), month: "2026-12".into(), avg: 4.5, count: 2 }],
+                weeks: (0..8).map(|i| Week { label: format!("S{i}"), subs: i, tasks: 8 - i }).collect(),
+            });
+            a.portal.asks = Some(vec![ask("r1", AskKind::Changes, "Cambiar el logo"), ask("r2", AskKind::Meeting, "Reunión el jueves")]);
+            a.portal.portals = Some((clients.clone(), members.clone()));
+            a.portal.access = Some((clients, members, users));
+            a.portal.open_user = Some("u2".into());
+            a.portal.images.insert(LOGO.into(), portal_view::image_of(PNG.to_vec()));
+            a.portal.images.insert(COVER.into(), portal_view::image_of(PNG.to_vec()));
+            a.portal_ident_pick("c1", cx);
+        });
+        assert!(app.read_with(cx, |a, _| a.portal_image(LOGO).is_some() && a.portal.ident_draft.cover == COVER));
+        // A lo ancho: Actividad y Personas por portal con el mismo alto; las tarjetas de Portales en
+        // cuadrícula, una al lado de otra y del mismo alto.
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() <= 7.0;
+        app.update(cx, |a, cx| a.portal_go_tab("resumen", cx));
+        frames(cx);
+        let (act, ppl) = (cx.debug_bounds("pt-activity").expect("actividad"), cx.debug_bounds("pt-people").expect("personas"));
+        assert!(near(act.size.height, ppl.size.height) && near(ppl.size.width, gpui::px(380.0)) && ppl.left() > act.right(), "{act:?} {ppl:?}");
+        app.update(cx, |a, cx| a.portal_go_tab("clientes", cx));
+        frames(cx);
+        let (c1, c2) = (cx.debug_bounds("pt-card-c1").expect("tarjeta 1"), cx.debug_bounds("pt-card-c2").expect("tarjeta 2"));
+        assert!(near(c1.top(), c2.top()) && c2.left() > c1.right() && near(c1.size.height, c2.size.height), "{c1:?} {c2:?}");
+        for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+            for dark in [false, true] {
+                app.update_in(cx, |a, win, cx| a.set_theme(if dark { AppTheme::Dark } else { AppTheme::Light }, win, cx));
+                for (tab, _) in portal_view::TABS {
+                    app.update(cx, |a, cx| a.portal_go_tab(tab, cx));
+                    frames(cx);
+                }
+            }
+        }
+        // «Quitar» el logo deja cambios por guardar.
+        app.update(cx, |a, cx| a.portal_clear_image("logo", cx));
+        frames(cx);
+        assert!(app.update(cx, |a, cx| a.portal.ident_draft.logo_url.is_empty() && a.portal_ident_dirty(cx)));
+        // Un archivo que no es imagen no empieza a subir.
+        app.update(cx, |a, cx| a.portal_upload_image("logo", "c1", Ok(("factura.pdf".into(), b"%PDF-1.7".to_vec())), cx));
+        assert!(app.read_with(cx, |a, _| a.portal.ident_uploading.is_none()));
+        // Sin sesión, la subida falla con aviso y la imagen del inicio sigue la de antes.
+        app.update(cx, |a, cx| a.portal_upload_image("cover", "c1", Ok(("foto nueva.png".into(), PNG.to_vec())), cx));
+        assert_eq!(app.read_with(cx, |a, _| a.portal.ident_uploading), Some("cover"));
+        frames(cx);
+        assert!(app.read_with(cx, |a, _| a.portal.ident_uploading.is_none() && a.portal.ident_draft.cover == COVER));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

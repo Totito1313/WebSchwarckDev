@@ -1025,9 +1025,9 @@ pub fn activity_weeks(subs: &[Value], tasks: &[Value], now_ms: i64) -> Vec<Week>
         .collect()
 }
 
-/// «4,3 ★»: la media con coma.
+/// «4,3»: la media con coma (sobre 5; el escritorio no usa la estrella de texto, va sin símbolos).
 pub fn rating_text(avg: Option<f64>) -> String {
-    avg.map_or_else(|| "—".into(), |a| format!("{} ★", format!("{a:.1}").replace('.', ",")))
+    avg.map_or_else(|| "—".into(), |a| format!("{a:.1}").replace('.', ","))
 }
 
 /// Personas distintas con acceso en un portal (`portal_members`).
@@ -1260,11 +1260,101 @@ impl SyncReport {
     }
 }
 
+/* ── Imágenes de la marca (logo e imagen del inicio) ───────────────────── */
+
+/// El bucket de Storage de los portales (`BUCKET` de `src/portal/config.js`).
+pub const PORTAL_BUCKET: &str = "portal";
+
+/// Lo más que pesa el logo o la imagen del inicio de un portal (`upload` de la web: 8 MB).
+pub const BRAND_IMAGE_MAX: u64 = 8 * 1024 * 1024;
+
+/// Qué imagen es, por sus primeros bytes: su tipo (PNG, JPG, WebP, GIF o SVG), o `None` si no es
+/// una imagen que se pueda enseñar en la app del cliente.
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_ascii_lowercase();
+    let head = head.trim_start_matches('\u{feff}').trim_start();
+    if head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg")) {
+        return Some("image/svg+xml");
+    }
+    None
+}
+
+/// `safeName`: el nombre del archivo sin acentos ni signos (los últimos 60 caracteres).
+pub fn safe_file_name(name: &str) -> String {
+    let folded: String = name
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+            'Á' | 'À' | 'Ä' | 'Â' | 'Ã' => 'A',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'É' | 'È' | 'Ë' | 'Ê' => 'E',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+            'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'O',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'Ú' | 'Ù' | 'Ü' | 'Û' => 'U',
+            'ñ' => 'n',
+            'Ñ' => 'N',
+            'ç' => 'c',
+            'Ç' => 'C',
+            c => c,
+        })
+        .collect();
+    let mut out = String::new();
+    for c in folded.chars() {
+        let ok = c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
+        let ch = if ok { c } else { '-' };
+        if ch == '-' && out.ends_with('-') {
+            continue;
+        }
+        out.push(ch);
+    }
+    let tail: String = out.chars().rev().take(60).collect::<Vec<_>>().into_iter().rev().collect();
+    if tail.is_empty() { "archivo".into() } else { tail }
+}
+
+/// Dónde va una imagen de la marca en el bucket: `{portal}/marca/{marca de 8}-{logo|cover}-{nombre}`.
+pub fn brand_image_path(client_id: &str, kind: &str, file_name: &str, tag: &str) -> String {
+    let tag: String = tag.chars().filter(char::is_ascii_alphanumeric).collect();
+    let tag = &tag[tag.len().saturating_sub(8)..];
+    format!("{client_id}/marca/{tag}-{kind}-{}", safe_file_name(file_name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::ProjectStage;
     use chrono::FixedOffset;
+
+    #[test]
+    fn brand_images_are_checked_and_placed_like_the_web() {
+        assert_eq!(image_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A]), Some("image/png"));
+        assert_eq!(image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(image_mime(b"RIFF\x10\x00\x00\x00WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_mime(b"GIF89a..."), Some("image/gif"));
+        assert_eq!(image_mime(b"<?xml version=\"1.0\"?>\n<svg viewBox=\"0 0 1 1\"></svg>"), Some("image/svg+xml"));
+        assert_eq!(image_mime(b"%PDF-1.7"), None);
+        assert_eq!(image_mime(b""), None);
+        assert_eq!(safe_file_name("Logo Café Ñandú (final).png"), "Logo-Cafe-Nandu-final-.png");
+        assert_eq!(safe_file_name("¿?"), "-");
+        assert_eq!(safe_file_name(""), "archivo");
+        assert_eq!(safe_file_name(&format!("{}.jpg", "a".repeat(80))).len(), 60);
+        assert_eq!(brand_image_path("c-1", "logo", "Mi logo.png", "mimg_19b2f3c4d5e_7"), "c-1/marca/f3c4d5e7-logo-Mi-logo.png");
+        assert!(brand_image_path("c-1", "cover", "x.jpg", "ab").starts_with("c-1/marca/ab-cover-"));
+    }
 
     fn task(id: &str, project: &str, status: &str, done_at: &str, title: &str) -> Task {
         Task { id: id.into(), project_id: project.into(), status: status.into(), done_at: done_at.into(), title: title.into(), ..Default::default() }
@@ -1301,7 +1391,7 @@ mod tests {
         assert_eq!(ago("2026-10-02T10:00:00Z", now), "2 oct");
         assert_eq!(ago("2026-12-11 11:00:00+00", now), "hace 1 h");
         assert_eq!(plural(1, "persona", "personas"), "1 persona");
-        assert_eq!(rating_text(Some(4.25)), "4,2 ★");
+        assert_eq!(rating_text(Some(4.25)), "4,2");
         assert_eq!(rating_text(None), "—");
         assert_eq!(initials("Café del Mar"), "CD");
         assert_eq!(friendly("new row violates row-level security policy"), "Esta cuenta no tiene permiso: ¿es del estudio?");
