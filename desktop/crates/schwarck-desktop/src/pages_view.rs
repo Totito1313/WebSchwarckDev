@@ -1257,10 +1257,25 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .hover(move |s| s.bg(p.surface_secondary))
                     .child(icon(IconName::Picture, 16.0, p.muted))
                     .child("Subir una imagen")
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.page_upload_soon(cx)))
+                    .on_click(cx.listener({
+                        let bid = id.clone();
+                        move |this, _ev, window, cx| this.page_upload(bid.clone(), "image", window, cx)
+                    }))
+                    .into_any_element()
+            } else if let Some(local) = app.local_copy_of(&url) {
+                let open = url.clone();
+                div()
+                    .id(ElementId::Name(format!("pg-img-{id}").into()))
+                    .max_h(px(420.0))
+                    .rounded(px(16.0))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .child(gpui::StyledImage::object_fit(gpui::img(local), gpui::ObjectFit::Contain).w_full().max_h(px(420.0)))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored_uri(&open, cx)))
                     .into_any_element()
             } else {
                 let href = pages_abs(&url);
+                let stored = url.starts_with(schwarck_core::storage::STORAGE_SCHEME);
                 div()
                     .id(ElementId::Name(format!("pg-img-{id}").into()))
                     .h(px(160.0))
@@ -1276,7 +1291,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .cursor_pointer()
                     .child(icon(IconName::Picture, 24.0, p.muted))
                     .child("Abrir la imagen")
-                    .on_click(move |_ev, _w, cx| cx.open_url(&href)).pressable(None, 16.0, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| if stored { this.open_stored_uri(&href, cx) } else { cx.open_url(&href) })).pressable(None, 16.0, p)
                     .into_any_element()
             };
             div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(6.0)).child(fig).child(text_block(app, w, b, p, cx)).into_any_element()
@@ -1397,7 +1412,10 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .hover(move |s| s.bg(p.surface_secondary))
                     .child(icon(IconName::Paperclip, 16.0, p.muted))
                     .child("Subir un PDF")
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.page_upload_soon(cx)))
+                    .on_click(cx.listener({
+                        let bid = id.clone();
+                        move |this, _ev, window, cx| this.page_upload(bid.clone(), "file", window, cx)
+                    }))
                     .into_any_element()
             } else {
                 let href = pages_abs(&url);
@@ -1440,7 +1458,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             .child(div().text_xs().text_color(p.muted).child(sub)),
                     )
                     .child(icon(IconName::ArrowUpRightFromSquare, 16.0, p.muted))
-                    .on_click(move |_ev, _w, cx| cx.open_url(&href))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| if href.contains(schwarck_core::storage::STORAGE_SCHEME) { this.open_stored_uri(&url, cx) } else { cx.open_url(&href) }))
                     .into_any_element()
             }
         }
@@ -1847,10 +1865,7 @@ fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         .child(eyebrow("Portada", p))
         .child(swatches)
         .child(
-            button("pg-cv-up", "Subir una imagen", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Picture), None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| {
-                this.pages_ui.menu = None;
-                this.push_toast("Las imágenes se suben desde el panel web por ahora", Tone::Accent, cx);
-            })),
+            button("pg-cv-up", "Subir una imagen", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Picture), None, false, false, p).on_click(cx.listener(|this, _ev, window, cx| this.page_upload_cover(window, cx))),
         );
     if has {
         col = col.child(
@@ -2295,7 +2310,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
             }
         }))
         .on_drop(cx.listener(|this, d: &DraggedBlock, _w, cx| this.page_drop_block(&d.id, cx)))
-        .on_drop(cx.listener(|this, _paths: &gpui::ExternalPaths, _w, cx| this.page_upload_soon(cx)));
+        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _w, cx| this.page_drop_files(paths.paths().to_vec(), cx)));
     for i in 0..page.blocks.len() {
         if dragging && app.pages_ui.drop_at == Some(i) {
             blocks = blocks.child(drop_line());
@@ -2739,9 +2754,9 @@ impl SchwarckApp {
                 });
                 self.page_activate(&next_id, Some(0), window, cx);
             }
-            // `pickImage` / `pickFile`: el bloque solo cambia cuando la subida sale bien, y subir
-            // necesita la sesión del panel web.
-            "image" | "file" => self.page_upload_soon(cx),
+            // `pickImage` / `pickFile`: el bloque solo cambia cuando la subida sale bien.
+            "image" => self.page_upload(id_s, "image", window, cx),
+            "file" => self.page_upload(id_s, "file", window, cx),
             "link" => self.open_pick(Pick::LinkBlock { block: id_s }, At::Block, window, cx),
             "table" | "bookmark" | "video" | "toc" => {
                 let next = block("p", "");
@@ -2957,9 +2972,82 @@ impl SchwarckApp {
         }
     }
 
-    /// Subir imágenes y PDF necesita la sesión del panel web (`PUT /api/admin/crm/files`).
-    fn page_upload_soon(&mut self, cx: &mut Context<Self>) {
-        self.push_toast("Las imágenes y los PDF se suben desde el panel web por ahora", Tone::Accent, cx);
+    /// Lo subido desde una página: bucket `negocio`, carpeta `pages/`, ligado a la página.
+    fn page_spec(&self, kind_images: bool) -> crate::files::UploadSpec {
+        let spec = crate::files::UploadSpec::new("page_asset").owner("crm_pages", self.page_open.clone().unwrap_or_default());
+        if kind_images { spec.images() } else { spec }
+    }
+
+    /// Pone en el bloque `block` (que pasa a ser `kind`) lo que se acaba de subir.
+    fn page_fill_block(&mut self, block: &str, kind: &str, file: &schwarck_core::storage::FileRef, cx: &mut Context<Self>) {
+        let (block, kind, file) = (block.to_string(), kind.to_string(), file.clone());
+        self.page_edit_now(cx, move |pg| {
+            if let Some(b) = pg.blocks.iter_mut().find(|b| b_str(b, "id") == block) {
+                b["kind"] = json!(kind);
+                b["url"] = json!(file.uri());
+                if kind == "file" {
+                    b["size"] = json!(file.size);
+                    if b_text(b).is_empty() {
+                        b["text"] = json!(file.name);
+                    }
+                }
+            }
+        });
+    }
+
+    /// «Subir una imagen» / «Subir un PDF» de un bloque (o al convertirlo desde «/»).
+    fn page_upload(&mut self, block: String, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let spec = self.page_spec(kind == "image");
+        self.pick_and_stage(spec, window, cx, move |this, file, _w, cx| {
+            if kind == "file" && !file.is_pdf() {
+                let _ = schwarck_core::storage::forget_file(&this.db, &schwarck_core::storage::media_dir(), &file);
+                return this.push_toast("Elige un PDF.", Tone::Danger, cx);
+            }
+            this.page_fill_block(&block, kind, &file, cx);
+        });
+    }
+
+    /// «Subir una imagen» de la portada.
+    fn page_upload_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages_ui.menu = None;
+        let spec = self.page_spec(true);
+        self.pick_and_stage(spec, window, cx, |this, file, _w, cx| this.page_set_cover(json!({ "url": file.uri() }), cx));
+    }
+
+    /// Imágenes y PDF soltados sobre la página: cada uno, un bloque nuevo al final.
+    fn page_drop_files(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let spec = self.page_spec(false);
+        let mut added = 0usize;
+        for path in paths {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let mime = schwarck_core::storage::mime_for_name(&name);
+            let kind = if mime.starts_with("image/") { "image" } else if mime == "application/pdf" { "file" } else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Some(file) = self.stage_bytes(&spec, &name, bytes, None, cx) else { continue };
+            let b = block(kind, "");
+            let bid = b_str(&b, "id").to_string();
+            self.page_edit_now(cx, |pg| pg.blocks.push(b));
+            self.page_fill_block(&bid, kind, &file, cx);
+            added += 1;
+        }
+        if added == 0 {
+            self.push_toast("Suelta imágenes o PDF.", Tone::Default, cx);
+        }
+    }
+
+    /// Una captura pegada: se sube y entra como imagen después del bloque activo.
+    fn page_paste_image(&mut self, img: gpui::Image, cx: &mut Context<Self>) {
+        let spec = self.page_spec(true);
+        let name = format!("captura.{}", img.format.extension());
+        let Some(file) = self.stage_bytes(&spec, &name, img.bytes, None, cx) else { return };
+        let b = block("image", "");
+        let bid = b_str(&b, "id").to_string();
+        let after = self.pages_ui.active.clone();
+        self.page_edit_now(cx, |pg| {
+            let at = after.and_then(|a| pg.blocks.iter().position(|x| b_str(x, "id") == a)).map_or(pg.blocks.len(), |i| i + 1);
+            pg.blocks.insert(at, b);
+        });
+        self.page_fill_block(&bid, "image", &file, cx);
     }
 
     /// Abre el recuadro de la dirección de un enlace web o un vídeo, con el foco en él.
@@ -3068,9 +3156,9 @@ impl SchwarckApp {
             return;
         }
         let Some(item) = cx.read_from_clipboard() else { return };
-        if item.text().is_none() && item.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::Image(_))) {
+        if item.text().is_none() && let Some(img) = item.entries().iter().find_map(|e| if let gpui::ClipboardEntry::Image(i) = e { Some(i.clone()) } else { None }) {
             cx.stop_propagation();
-            self.page_upload_soon(cx);
+            self.page_paste_image(img, cx);
             return;
         }
         let Some(plain) = item.text() else { return };

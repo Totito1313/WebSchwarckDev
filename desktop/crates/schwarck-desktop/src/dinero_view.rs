@@ -878,7 +878,7 @@ impl SchwarckApp {
         true
     }
 
-    /// La papelera del formulario: «¿Eliminar «t»?» (con el aviso de que su recibo se queda en el panel web).
+    /// La papelera del formulario: «¿Eliminar «t»?» (con el aviso de que su recibo se queda en Supabase).
     pub fn expense_ask_delete(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editing_expense_id.as_ref().and_then(|id| self.snapshot.expenses.iter().find(|e| &e.id == id)).cloned() else { return };
         self.request_delete(
@@ -886,7 +886,7 @@ impl SchwarckApp {
                 table: "crm_expenses",
                 ids: vec![e.id.clone()],
                 heading: format!("¿Eliminar «{}»?", e.title),
-                message: if e.receipt_id().is_some() { "Su recibo se queda guardado en el panel web.".into() } else { String::new() },
+                message: if e.receipt_id().is_some() { "Su recibo se queda guardado en Supabase.".into() } else { String::new() },
                 close_editor: true,
             },
             cx,
@@ -963,7 +963,10 @@ impl SchwarckApp {
                     n += 1;
                 }
                 match std::fs::write(&path, csv_text(&rows)) {
-                    Ok(()) => self.push_toast(format!("{} en el archivo", chosen.len()), Tone::Default, cx),
+                    Ok(()) => {
+                        self.keep_export("export", &path, None, cx);
+                        self.push_toast(format!("{} en el archivo", chosen.len()), Tone::Default, cx);
+                    }
                     Err(e) => self.push_toast(format!("No se pudo guardar el archivo: {e}"), Tone::Danger, cx),
                 }
             }
@@ -974,7 +977,7 @@ impl SchwarckApp {
                         table: "crm_expenses",
                         ids: chosen.iter().map(|e| e.id.clone()).collect(),
                         heading: if n == 1 { format!("¿Borrar «{}»?", chosen[0].title) } else { format!("¿Borrar {n} gastos?") },
-                        message: "No se puede deshacer. Sus recibos se quedan guardados en el panel web.".into(),
+                        message: "No se puede deshacer. Sus recibos se quedan guardados en Supabase.".into(),
                         close_editor: false,
                     },
                     cx,

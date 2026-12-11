@@ -1218,7 +1218,10 @@ impl SchwarckApp {
                     n += 1;
                 }
                 match std::fs::write(&path, csv_text(&rows)) {
-                    Ok(()) => self.push_toast(format!("{} en el archivo", picked.len()), Tone::Default, cx),
+                    Ok(()) => {
+                        self.keep_export("export", &path, None, cx);
+                        self.push_toast(format!("{} en el archivo", picked.len()), Tone::Default, cx);
+                    }
                     Err(e) => self.push_toast(format!("No se pudo guardar el archivo: {e}"), Tone::Danger, cx),
                 }
             }

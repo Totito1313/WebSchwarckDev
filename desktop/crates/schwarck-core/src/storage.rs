@@ -86,6 +86,19 @@ pub fn find_by_location(db: &LocalDb, bucket: &str, path: &str) -> Option<FileRe
     db.list_files().ok()?.into_iter().find(|r| r.get("bucket").and_then(Value::as_str) == Some(bucket) && r.get("path").and_then(Value::as_str) == Some(path)).map(|r| row_ref(&r))
 }
 
+/// Los archivos vivos de una fila (`crm_docs` + id) de un tipo, el más nuevo primero.
+pub fn files_of(db: &LocalDb, owner_table: &str, owner_id: &str, kind: &str) -> Vec<FileRef> {
+    let s = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let mut rows: Vec<Value> = db
+        .list_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| s(r, "owner_table") == owner_table && s(r, "owner_id") == owner_id && s(r, "kind") == kind)
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(s(r, "created_at")));
+    rows.iter().map(row_ref).collect()
+}
+
 /// La referencia de una fila de `crm_files`.
 pub fn row_ref(r: &Value) -> FileRef {
     let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -307,7 +320,12 @@ pub fn prepare(f: &NewFile, today: NaiveDate) -> Result<(FileRef, String)> {
     let id = crate::models::gen_crm_id("fl");
     let path = match &f.path {
         Some(p) if !p.is_empty() => p.clone(),
-        _ => object_path(&f.kind, &id, ext_for_mime(&mime), today),
+        _ => match (f.kind.as_str(), f.owner_id.as_deref()) {
+            ("doc_pdf", Some(doc)) if !doc.is_empty() => doc_pdf_path(doc, &id),
+            ("export", _) => export_path(&id, &f.name, today),
+            ("backup", _) => backup_object_path(&id, today),
+            _ => object_path(&f.kind, &id, ext_for_mime(&mime), today),
+        },
     };
     let name = if f.name.trim().is_empty() { path.rsplit('/').next().unwrap_or("archivo").to_string() } else { f.name.trim().to_string() };
     let file = FileRef { id, bucket, path, mime, name, size: f.bytes.len() as u64 };

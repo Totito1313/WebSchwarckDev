@@ -206,14 +206,79 @@ pub fn make_backup(db: &LocalDb, dir: &Path, kind: &str, only_if_changed: bool) 
     let meta = BackupMeta { id: id.clone(), at, kind: kind.to_string(), hash, bytes: text.len() as u64, counts: counts_of(&data) };
     std::fs::write(backup_path(dir, &id), body)?;
     std::fs::write(dir.join(format!("{id}.meta.json")), serde_json::to_string(&meta)?)?;
+    // La misma copia va a Supabase (bucket `negocio-backups`) en la siguiente sincronía.
+    let _ = stage_remote(db, dir, &meta);
     // Las automáticas más viejas que las últimas `keep` se van; las demás, a partir de 20.
     let all = list_backups(dir);
     let autos = all.iter().filter(|b| b.kind == "auto").skip(keep);
     let others = all.iter().filter(|b| b.kind != "auto").skip(BACKUP_OTHERS);
     for old in autos.chain(others) {
         let _ = delete_backup(dir, &old.id);
+        forget_remote(db, dir, &old.id);
     }
     Ok(Some(meta))
+}
+
+/// Los archivos del escritorio (`media/`) junto a la carpeta de copias.
+fn media_near(dir: &Path) -> PathBuf {
+    dir.parent().map(|p| p.join("media")).unwrap_or_else(crate::storage::media_dir)
+}
+
+/// Pone una copia local en la cola de subida a `negocio-backups`, con sus cifras en `meta`
+/// para listarla desde otro equipo o el teléfono sin abrirla.
+pub fn stage_remote(db: &LocalDb, dir: &Path, meta: &BackupMeta) -> Result<crate::storage::FileRef> {
+    use crate::storage as st;
+    let bytes = std::fs::read(backup_path(dir, &meta.id))?;
+    let mut m = Map::new();
+    m.insert("backup".into(), serde_json::to_value(meta)?);
+    let f = st::NewFile {
+        kind: "backup".into(),
+        bucket: st::BUCKET_BACKUPS.into(),
+        name: format!("negocio-{}.json", meta.id.get(..10).unwrap_or(&meta.id)),
+        mime: "application/json".into(),
+        bytes,
+        meta: m,
+        ..Default::default()
+    };
+    st::stage_file(db, &media_near(dir), f)
+}
+
+/// Las copias que están en Supabase (de este equipo o de otro), la más nueva primero.
+pub fn remote_backups(db: &LocalDb) -> Vec<(crate::storage::FileRef, BackupMeta)> {
+    let mut out: Vec<(crate::storage::FileRef, BackupMeta)> = db
+        .list_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.get("kind").and_then(Value::as_str) == Some("backup"))
+        .filter_map(|r| {
+            let meta: BackupMeta = serde_json::from_value(r.get("meta")?.get("backup")?.clone()).ok()?;
+            Some((crate::storage::row_ref(&r), meta))
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.at.cmp(&a.1.at));
+    out
+}
+
+/// Quita de Supabase la copia `backup_id` (si estaba).
+pub fn forget_remote(db: &LocalDb, dir: &Path, backup_id: &str) {
+    for (file, meta) in remote_backups(db) {
+        if meta.id == backup_id {
+            let _ = crate::storage::forget_file(db, &media_near(dir), &file);
+        }
+    }
+}
+
+/// Guarda en la carpeta de copias una copia bajada de Supabase, para restaurarla como las demás.
+pub fn save_downloaded(dir: &Path, meta: &BackupMeta, bytes: &[u8]) -> Result<()> {
+    if meta.id.is_empty() || meta.id.contains(['/', '\\', '.']) {
+        return Err(not_a_backup());
+    }
+    let v: Value = serde_json::from_slice(bytes).map_err(|_| not_a_backup())?;
+    clean_backup(&v)?;
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(backup_path(dir, &meta.id), bytes)?;
+    std::fs::write(dir.join(format!("{}.meta.json", meta.id)), serde_json::to_string(meta)?)?;
+    Ok(())
 }
 
 /// La copia automática del día (el cron del Worker): si no se apagaron, si hoy no hay una y si
@@ -462,6 +527,15 @@ mod tests {
         let list = list_backups(&dir);
         assert_eq!(list.iter().filter(|b| b.kind == "auto").count(), 3);
         assert_eq!(list[0].count("tasks"), 4);
+        // Las que quedan también esperan subir a Supabase; las podadas ya no.
+        let remote: Vec<String> = remote_backups(&db).into_iter().map(|(_, m)| m.id).collect();
+        assert_eq!(remote, list.iter().map(|b| b.id.clone()).collect::<Vec<_>>());
+        // Una bajada de Supabase se guarda como las demás (en otro equipo).
+        let other = tmp("make-other");
+        let bytes = std::fs::read(backup_path(&dir, &list[0].id)).expect("bytes");
+        save_downloaded(&other, &list[0], &bytes).expect("save");
+        assert_eq!(list_backups(&other), vec![list[0].clone()]);
+        assert!(save_downloaded(&other, &list[0], b"{}").is_err());
 
         // Restaurar la primera: lo que no estaba se va y lo de antes queda como copia.
         let saved = read_backup_file(&backup_path(&dir, &list[2].id)).expect("read");

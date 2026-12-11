@@ -4,9 +4,10 @@
 //! guarda lo que solo tiene la app de Windows (la cuenta de Supabase, la tasa del día, el Modo
 //! Turno y el tema). Las reglas están en `schwarck_core::negocio`.
 //!
-//! Los logos extra y los «Documentos de marca» viven en el almacén del panel web (necesita su
-//! sesión): aquí se ven, se abren en el navegador y se quitan, y para subirlos se va a la web. El
-//! logo principal sí se sube desde aquí: viaja dentro de los ajustes como `data:` URL.
+//! Los logos extra y los «Documentos de marca» se suben al bucket `negocio` de Supabase Storage
+//! (con su fila en `crm_files`) y en los ajustes queda la referencia `{fileId, bucket, path…}`;
+//! los antiguos del panel web (solo `id`) se siguen abriendo desde la web. El logo principal viaja
+//! dentro de los ajustes como `data:` URL.
 
 use crate::marketing_view::hexc;
 use crate::pages_view::{below_end, menu_row, panel_box};

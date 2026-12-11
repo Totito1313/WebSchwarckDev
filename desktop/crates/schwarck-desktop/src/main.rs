@@ -2809,6 +2809,7 @@ impl SchwarckApp {
         cx.write_to_clipboard(ClipboardItem::new_string(csv.clone()));
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, csv)) {
             Ok(()) => {
+                self.keep_export("export", &path, None, cx);
                 let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
                 self.push_toast(format!("{n} en Descargas ({name}) y copiados"), Tone::Success, cx);
             }
@@ -4780,6 +4781,7 @@ impl SchwarckApp {
         match schwarck_pdf::export_doc_pdf_to_dir_branded(self.pdf_dir(), &doc, cust.as_ref(), &self.pdf_brand()) {
             Ok(path) => {
                 cx.open_url(&crate::pages_view::file_url(&path));
+                self.keep_export("doc_pdf", &path, Some(("crm_docs", doc.id.clone())), cx);
                 let name = path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_string();
                 self.push_toast(format!("PDF listo: {name}"), Tone::Success, cx);
             }
@@ -4800,6 +4802,7 @@ impl SchwarckApp {
         match schwarck_pdf::export_statement_pdf_to_dir_branded(self.pdf_dir(), &st, &self.pdf_brand()) {
             Ok(path) => {
                 cx.open_url(&crate::pages_view::file_url(&path));
+                self.keep_export("export", &path, Some(("crm_customers", st.customer.id.clone())), cx);
                 self.push_toast(format!("Estado de cuenta de {} listo", st.customer.name), Tone::Success, cx);
             }
             Err(e) => self.push_toast(format!("No se pudo crear el PDF: {e}"), Tone::Danger, cx),

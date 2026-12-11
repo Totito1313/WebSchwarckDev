@@ -129,6 +129,24 @@ impl SchwarckApp {
         .detach();
     }
 
+    /// Copia en Supabase (bucket `negocio-exports`) de un PDF o CSV que se acaba de guardar en el equipo.
+    /// El PDF de un documento reemplaza al anterior del mismo documento.
+    pub fn keep_export(&mut self, kind: &'static str, local: &std::path::Path, owner: Option<(&'static str, String)>, cx: &mut Context<Self>) -> Option<FileRef> {
+        let bytes = std::fs::read(local).ok()?;
+        let name = local.file_name().and_then(|n| n.to_str()).unwrap_or("export").to_string();
+        let mut spec = UploadSpec::new(kind);
+        spec.bucket = st::BUCKET_EXPORTS;
+        if let Some((table, id)) = owner {
+            if kind == "doc_pdf" {
+                for old in st::files_of(&self.db, table, &id, kind) {
+                    let _ = st::forget_file(&self.db, &st::media_dir(), &old);
+                }
+            }
+            spec = spec.owner(table, id);
+        }
+        self.stage_bytes(&spec, &name, bytes, None, cx)
+    }
+
     /// Guarda en la cola un archivo ya en memoria (un PDF, un CSV, una copia) y lo sube enseguida.
     pub fn stage_bytes(&mut self, spec: &UploadSpec, name: &str, bytes: Vec<u8>, path: Option<String>, cx: &mut Context<Self>) -> Option<FileRef> {
         let f = NewFile {

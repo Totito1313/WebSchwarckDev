@@ -29,6 +29,10 @@ pub struct CopiaUi {
     pub busy: &'static str,
     pub ask: Option<Ask>,
     pub folder: Option<FolderCfg>,
+    /// Las copias que están en Supabase (de este equipo o de otro).
+    pub remote: Vec<(schwarck_core::storage::FileRef, BackupMeta)>,
+    /// La copia de Supabase que se está bajando para restaurarla.
+    pub fetching: String,
 }
 
 const RESTORE: &str = "__bk_restore__";
@@ -41,12 +45,43 @@ impl SchwarckApp {
     /// Al entrar en la pantalla: se miran las copias y la carpeta.
     pub fn bk_open(&mut self) {
         self.copia.list = Some(bk::list_backups(&bk::backups_dir()));
+        self.copia.remote = bk::remote_backups(&self.db);
         self.copia.error.clear();
         self.copia.folder = Some(FolderCfg::load(&self.db));
     }
 
     fn bk_reload_list(&mut self) {
         self.copia.list = Some(bk::list_backups(&bk::backups_dir()));
+        self.copia.remote = bk::remote_backups(&self.db);
+    }
+
+    /// «Restaurar» de una copia que solo está en Supabase: se baja, se guarda con las demás y se pregunta.
+    fn bk_fetch_remote(&mut self, file: schwarck_core::storage::FileRef, meta: BackupMeta, cx: &mut Context<Self>) {
+        if !self.copia.fetching.is_empty() {
+            return;
+        }
+        self.copia.fetching = meta.id.clone();
+        cx.notify();
+        let (bucket, path) = (file.bucket.clone(), file.path.clone());
+        self.spawn_supabase(
+            cx,
+            move |client, _db| {
+                let (bucket, path) = (bucket.clone(), path.clone());
+                async move { client.download_object(&bucket, &path).await }
+            },
+            move |this, res, cx| {
+                this.copia.fetching.clear();
+                let saved = res.and_then(|bytes| bk::save_downloaded(&bk::backups_dir(), &meta, &bytes).map_err(|e| e.to_string()));
+                match saved {
+                    Ok(()) => {
+                        this.bk_reload_list();
+                        this.bk_ask(Ask::Backup(meta), cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// `setCfg(patch)`: los ajustes de las automáticas (`settings.backup`).
@@ -65,7 +100,10 @@ impl SchwarckApp {
     fn bk_make_now(&mut self, cx: &mut Context<Self>) {
         self.copia.busy = "make";
         match bk::make_backup(&self.db, &bk::backups_dir(), "manual", false) {
-            Ok(_) => self.push_toast("Copia hecha en este ordenador", Tone::Success, cx),
+            Ok(_) => {
+                self.flush_files(false, cx);
+                self.push_toast("Copia hecha en este ordenador y en camino a Supabase", Tone::Success, cx);
+            }
             Err(e) => self.push_toast(e.to_string(), Tone::Danger, cx),
         }
         self.copia.busy = "";
@@ -94,6 +132,8 @@ impl SchwarckApp {
     }
 
     fn bk_delete_one(&mut self, b: &BackupMeta, cx: &mut Context<Self>) {
+        bk::forget_remote(&self.db, &bk::backups_dir(), &b.id);
+        self.flush_files(false, cx);
         if let Err(e) = bk::delete_backup(&bk::backups_dir(), &b.id) {
             self.push_toast(e.to_string(), Tone::Danger, cx);
         }
@@ -388,7 +428,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                                 .min_w(px(0.0))
                                 .flex_1()
                                 .flex_col()
-                                .child(div().flex().items_center().gap(px(8.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(bk::long_date(&b.at)).child(hero_chip(bk::kind_label(&b.kind), tone, ChipVariant::Soft, None, false, p)))
+                                .child(div().flex().items_center().gap(px(8.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(bk::long_date(&b.at)).child(hero_chip(bk::kind_label(&b.kind), tone, ChipVariant::Soft, None, false, p)).when(app.copia.remote.iter().any(|(_, m)| m.id == b.id), |d| d.child(hero_chip("En Supabase", Tone::Success, ChipVariant::Soft, None, false, p))))
                                 .child(div().truncate().text_xs().text_color(p.muted).child(format!(
                                     "{} · {} · {} · {} · {}",
                                     bk::ago(&b.at, now),
@@ -405,7 +445,47 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         }
         Some(_) => div().text_sm().text_color(p.muted).child("Aún no hay copias. La primera se hace al volver a abrir la app, o ahora con «Hacer copia ahora».").into_any_element(),
     };
-    col = col.child(crate::customers::panel("Historial", Some("Cada copia guarda todo lo de Negocio de ese momento. Restaurar una no borra las demás.".into()), None, content, p));
+    col = col.child(crate::customers::panel("Historial", Some("Cada copia guarda todo lo de Negocio de ese momento y también se guarda en Supabase. Restaurar una no borra las demás.".into()), None, content, p));
+
+    // Las de Supabase que no están en este ordenador (hechas en otro equipo o borradas de aquí).
+    let local: std::collections::HashSet<&str> = list.map(|l| l.iter().map(|b| b.id.as_str()).collect()).unwrap_or_default();
+    let only_remote: Vec<&(schwarck_core::storage::FileRef, BackupMeta)> = app.copia.remote.iter().filter(|(_, m)| !local.contains(m.id.as_str())).collect();
+    if !only_remote.is_empty() {
+        let mut ul = div().flex().flex_col();
+        for (i, (file, b)) in only_remote.into_iter().enumerate() {
+            let (f1, b1) = (file.clone(), b.clone());
+            let busy = app.copia.fetching == b.id;
+            ul = ul.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.0))
+                    .py(px(12.0))
+                    .when(i > 0, |d| d.border_t_1().border_color(p.border))
+                    .child(
+                        div()
+                            .flex()
+                            .min_w(px(0.0))
+                            .flex_1()
+                            .flex_col()
+                            .child(div().flex().items_center().gap(px(8.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(bk::long_date(&b.at)).child(hero_chip(bk::kind_label(&b.kind), Tone::Default, ChipVariant::Soft, None, false, p)))
+                            .child(div().truncate().text_xs().text_color(p.muted).child(format!(
+                                "{} · {} · {} · {}",
+                                bk::ago(&b.at, now),
+                                bk::size_text(b.bytes),
+                                bk::n(b.count("customers"), "cliente", "clientes"),
+                                bk::n(b.count("docs"), "documento", "documentos"),
+                            ))),
+                    )
+                    .child(
+                        button(ElementId::Name(format!("bk-rr-{}", b.id).into()), if busy { "Bajando…" } else { "Restaurar" }, BtnVariant::Secondary, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, busy, busy, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.bk_fetch_remote(f1.clone(), b1.clone(), cx))),
+                    ),
+            );
+        }
+        col = col.child(crate::customers::panel("Solo en Supabase", Some("Copias hechas en otro equipo o borradas de este. Se bajan al restaurarlas.".into()), None, ul.into_any_element(), p));
+    }
     col.into_any_element()
 }
 
