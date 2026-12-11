@@ -613,6 +613,97 @@ pub fn figures_by_space(snap: &DashboardSnapshot, spaces: &[Space], settings: &c
         .collect()
 }
 
+/// Las cifras de un mes cerrado («Cierre del mes»), en la moneda base.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MonthClose {
+    pub minutes: f64,
+    /// Facturas emitidas en el mes (por fecha de emisión).
+    pub billed: f64,
+    /// Pagos con fecha en el mes.
+    pub collected: f64,
+    pub spent: f64,
+    /// Montos que no se pudieron pasar a la moneda base (sin tasa).
+    pub skipped: usize,
+}
+
+/// Las cifras del mes `key` («2026-12») de un snapshot (ya filtrado por espacio si hace falta).
+pub fn month_close(snap: &DashboardSnapshot, key: &str) -> MonthClose {
+    use crate::dinero;
+    let r = dinero::month_range(key);
+    let billed_row = dinero::billed_and_collected(&snap.docs, 1, &format!("{key}-01"));
+    let billed = billed_row.first().map_or(0.0, |m| m.billed);
+    let col = dinero::collected(&snap.docs, &r);
+    let sp = dinero::spent(&snap.expenses, &r);
+    MonthClose {
+        minutes: snap.time_entries.iter().filter(|e| !e.running && dinero::within(&e.date, &r)).map(|e| e.minutes).sum(),
+        billed,
+        collected: col.sum,
+        spent: sp.sum,
+        skipped: col.skipped + sp.skipped,
+    }
+}
+
+/// «Copiar cierre del mes»: horas, facturado, cobrado, gastado y lo que queda del mes `key`, lo que
+/// falta por cobrar hoy y, con `spaces` (la vista «Todos»), una línea por cada espacio de primer
+/// nivel con movimiento. Los espacios que no facturan (GTC) solo llevan horas y gasto.
+pub fn month_close_text(snap: &DashboardSnapshot, spaces: &[Space], settings: &crate::editor::Settings, key: &str, today: &str, scope: &str) -> String {
+    use crate::dinero;
+    use crate::models::{BASE_CURRENCY, money};
+    use crate::work::duration_text;
+    let m = |v: f64| money(v, BASE_CURRENCY);
+    let c = month_close(snap, key);
+    let scope = if scope.trim().is_empty() { String::new() } else { format!(" · {}", scope.trim()) };
+    let month = dinero::month_text(key);
+    let mut first = month.chars();
+    let month = first.next().map(|f| f.to_lowercase().collect::<String>() + first.as_str()).unwrap_or_default();
+    let mut out = vec![format!("Cierre de {month}{scope}")];
+    out.push(format!("Horas: {}", duration_text(c.minutes)));
+    out.push(format!("Facturado: {}", m(c.billed)));
+    out.push(format!("Cobrado: {}", m(c.collected)));
+    out.push(format!("Gastado: {}", m(c.spent)));
+    out.push(format!("Queda: {} (cobrado menos gastado)", m(round2_local(c.collected - c.spent))));
+    let rec = dinero::receivable(&snap.docs);
+    if rec.sum > 0.004 {
+        let late: usize = dinero::aging(&rec.open, today).iter().filter(|b| b.key != "ok").map(|b| b.n).sum();
+        let tail = match late {
+            0 => String::new(),
+            1 => ", 1 factura atrasada".into(),
+            n => format!(", {n} facturas atrasadas"),
+        };
+        out.push(format!("Por cobrar hoy: {}{tail}", m(rec.sum)));
+    }
+    if c.skipped > 0 {
+        out.push(format!("{} montos sin tasa no se cuentan.", c.skipped));
+    }
+    let mut tops: Vec<&Space> = spaces.iter().filter(|s| s.parent_id.is_empty() && !s.archived).collect();
+    tops.sort_by(|a, b| a.order.total_cmp(&b.order));
+    let mut lines = Vec::new();
+    for s in tops {
+        let one = filter_snapshot_in(snap, &SpaceFilter::One(s.id.clone()), spaces, settings);
+        let f = month_close(&one, key);
+        if f.minutes < 0.5 && f.billed.abs() < 0.005 && f.collected.abs() < 0.005 && f.spent.abs() < 0.005 {
+            continue;
+        }
+        let mut parts = vec![duration_text(f.minutes)];
+        if s.invoicing {
+            parts.push(format!("facturado {}", m(f.billed)));
+            parts.push(format!("cobrado {}", m(f.collected)));
+        }
+        parts.push(format!("gastado {}", m(f.spent)));
+        lines.push(format!("- {}: {}", s.name, parts.join(" · ")));
+    }
+    if !lines.is_empty() {
+        out.push(String::new());
+        out.push("Por espacio".into());
+        out.extend(lines);
+    }
+    out.join("\n")
+}
+
+fn round2_local(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
 /// El snapshot de un solo espacio: proyectos, tareas, horas, documentos, gastos, leads, campañas,
 /// publicaciones y páginas de ese espacio, con sus cifras vueltas a calcular. Clientes, catálogo,
 /// formas de cobro, proveedores, categorías y marcas se quedan todos (son del negocio entero).
@@ -1057,6 +1148,45 @@ mod tests {
         assert_eq!(of(SPACE_GTC).minutes_month, 90.0, "solo las horas de diciembre");
         assert_eq!((of(SPACE_FFH).receivable, of(SPACE_FFH).late), (100.0, 1));
         assert_eq!(of(SPACE_PBR), SpaceFigures { space_id: SPACE_PBR.into(), ..Default::default() });
+    }
+
+    #[test]
+    fn month_close_counts_the_month_and_names_each_front() {
+        use crate::models::{DocLineItem, DocPaymentRecord};
+        let today = "2026-12-11";
+        let projects = vec![project("p1", SPACE_GTC), project("p2", SPACE_FFH)];
+        let mut inv = DocRecord {
+            id: "a".into(),
+            number: "F-0001".into(),
+            doc_type: "invoice".into(),
+            status: "sent".into(),
+            currency: "USD".into(),
+            issue_date: "2026-12-01".into(),
+            due_date: Some("2026-12-05".into()),
+            items: vec![DocLineItem { name: "x".into(), qty: 1.0, price: 300.0, ..Default::default() }],
+            payments: vec![DocPaymentRecord { id: "pay".into(), amount: 100.0, date: "2026-12-03".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        inv.set_space_id(SPACE_FFH);
+        let time = vec![
+            TimeEntry { id: "t1".into(), project_id: "p1".into(), date: "2026-12-02".into(), minutes: 90.0, ..Default::default() },
+            TimeEntry { id: "t2".into(), project_id: "p1".into(), date: "2026-11-30".into(), minutes: 30.0, ..Default::default() },
+        ];
+        let snap = DashboardSnapshot { projects, time_entries: time, docs: vec![inv], ..Default::default() };
+        let c = month_close(&snap, "2026-12");
+        assert_eq!((c.minutes, c.billed, c.collected), (90.0, 300.0, 100.0));
+        let text = month_close_text(&snap, &default_spaces(), &Default::default(), "2026-12", today, "");
+        assert!(text.starts_with("Cierre de diciembre de 2026\nHoras: 1 h 30 min"), "{text}");
+        assert!(text.contains("Queda: $100"), "{text}");
+        assert!(text.contains("Por cobrar hoy: $200") && text.contains("1 factura atrasada"), "{text}");
+        assert!(text.contains("Por espacio"), "{text}");
+        // GTC no factura: solo horas y gasto. Los espacios sin movimiento no salen.
+        let gtc = text.lines().find(|l| l.contains("1 h 30 min ·")).unwrap_or_default();
+        assert!(!gtc.contains("facturado") && gtc.contains("gastado"), "{gtc}");
+        assert!(text.lines().any(|l| l.contains("facturado $300")), "{text}");
+        assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 2, "{text}");
+        // Sin lista de espacios (un espacio elegido): sin «Por espacio».
+        assert!(!month_close_text(&snap, &[], &Default::default(), "2026-12", today, "FFH").contains("Por espacio"));
     }
 
     #[test]

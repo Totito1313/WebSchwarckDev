@@ -163,3 +163,10 @@ Para mirar en Windows: que Tab recorra los campos de un formulario en orden y qu
 
 - **Gastos › presupuesto del mes**: con un espacio elegido que tenga presupuesto mensual (Negocio › Espacios), Gastos enseña una barra con lo gastado este mes, cuánto queda o cuánto te pasaste (verde, ámbar desde el 80 %, rojo pasado). `budget_card` y `budget_text` en `dinero_view.rs`, con prueba.
 - **Proyectos nuevos con la tarifa y moneda del espacio**: el asistente de Nuevo proyecto empieza con la tarifa por hora y la moneda del espacio (si las tiene) y las cambia al elegir otro espacio, salvo que ya las hayas tocado. `space_project_defaults` y `wizard_follow_space` en `projects.rs`.
+
+## Cierre del mes, temporizador olvidado y entregas atrasadas (11 de diciembre, noche)
+
+- **Cierre del mes** (Cobros, botones «Cierre de este mes» y «Cierre del mes pasado», y en el buscador «Copiar cierre…»): copia horas, facturado, cobrado, gastado, lo que queda y lo que falta por cobrar hoy; con «Todos», una línea por espacio con movimiento (los que no facturan, como GTC, solo horas y gasto). `month_close` y `month_close_text` en `schwarck-core/src/spaces.rs`, con prueba; `copy_month_close` en `dinero_view.rs`.
+- **Temporizador olvidado**: si lleva 8 h o más, o empezó otro día con más de una hora, Horas avisa y ofrece «Parar y corregir», que lo guarda y abre el registro para ajustar el tiempo. `forgotten_timer` y `stop_and_fix_timer` en `hours.rs`.
+- **Horas › Ver 30 días más**: la lista ya no se queda en los 30 días más recientes (`hours_days` en `main.rs`, `hours_data_n`).
+- **Proyecto con la entrega pasada**: en la página del proyecto, un aviso con los días de atraso y las tareas abiertas (no sale si está completado o en pausa). `late_delivery` en `projects.rs`, con prueba.

@@ -140,7 +140,22 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let months = dinero::billed_and_collected(docs, 12, &today);
     let aging = dinero::aging(&rec.open, &today);
 
-    let header = page_header("DINERO", "Cobros", "Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.", None, p);
+    let close_btn = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(
+            hero_button_md("cb-close-prev", Some(IconName::Copy), "Cierre del mes pasado", BtnVariant::Ghost, p)
+                .tip("Copia horas, facturado, cobrado y gastado del mes pasado, por espacio", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_close(-1, cx))),
+        )
+        .child(
+            hero_button_md("cb-close", Some(IconName::Copy), "Cierre de este mes", BtnVariant::Ghost, p)
+                .tip("Copia horas, facturado, cobrado y gastado de este mes, por espacio", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_close(0, cx))),
+        )
+        .into_any_element();
+    let header = page_header("DINERO", "Cobros", "Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.", Some(close_btn), p);
 
     // «Cobrado y facturado»: `ComposedChart` de barras con «Este mes» y «Este año» arriba.
     let labels: Vec<String> = months.iter().map(|m| m.label.clone()).collect();
@@ -801,6 +816,19 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 /* ── Lo que hace la pantalla ───────────────────────────────────────────── */
 
 impl SchwarckApp {
+    /// «Cierre del mes» (Cobros y el buscador): horas, facturado, cobrado, gastado y lo que queda
+    /// del mes (`offset` 0 = este, -1 = el pasado) en texto para pegar; con «Todos», por espacio.
+    pub fn copy_month_close(&mut self, offset: i32, cx: &mut Context<Self>) {
+        let today = today_iso();
+        let keys = dinero::month_keys(2, &today);
+        let key = if offset < 0 { keys.first() } else { keys.last() }.cloned().unwrap_or_default();
+        let scope = self.current_space().map(|s| s.name.clone()).unwrap_or_default();
+        let by_space: &[schwarck_core::spaces::Space] = if self.space_filter.is_all() { &self.spaces } else { &[] };
+        let text = schwarck_core::spaces::month_close_text(&self.snapshot, by_space, &self.biz, &key, &today, &scope);
+        let msg = if offset < 0 { "Cierre del mes pasado copiado" } else { "Cierre de este mes copiado" };
+        self.copy_with_toast(text, msg.into(), cx);
+    }
+
     /// `useEffect(() => ensureCategories(), [])`: la primera vez se proponen las categorías de
     /// siempre. Solo con la cuenta ya descargada (si no, se duplicarían las que creó la web).
     pub fn gastos_ensure_categories(&mut self) {

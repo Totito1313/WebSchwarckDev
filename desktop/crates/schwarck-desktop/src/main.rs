@@ -439,6 +439,7 @@ pub enum PaletteCommand {
     /// Copiar el resumen de horas de la semana (0) o de la pasada (-7).
     WeekHours(i64),
     MonthHours(i32),
+    MonthClose(i32),
     Timer,
     Theme,
     /// La hoja de atajos de teclado (Ctrl+/ o F1).
@@ -729,6 +730,8 @@ pub struct SchwarckApp {
     pub hours_form: Option<hours::HoursForm>,
     /// Qué registros salen en Horas: `all`, `unbilled` (por facturar) o `billed` (ya en una factura).
     pub hours_view: &'static str,
+    /// Cuántos días de registros enseña Horas (30, y de 30 en 30 con «Ver 30 días más»).
+    pub hours_days: usize,
     /// Negocio › Archivos: la vista elegida (`archivos_view::VIEWS`).
     pub files_view: &'static str,
     /// Páginas (`Paginas.jsx`): la página abierta (`#/paginas/<id>`) y lo de la pantalla.
@@ -1200,6 +1203,7 @@ impl SchwarckApp {
             rich_link_url,
             hours_form: None,
             hours_view: "all",
+            hours_days: 30,
             files_view: "all",
             page_open: None,
             pages_ui,
@@ -2981,6 +2985,8 @@ impl SchwarckApp {
             (PaletteCommand::WeekHours(-7), "Copiar horas de la semana pasada", "resumen informe semanal reporte anterior"),
             (PaletteCommand::MonthHours(0), "Copiar horas de este mes", "resumen informe mensual reporte cobrar"),
             (PaletteCommand::MonthHours(-1), "Copiar horas del mes pasado", "resumen informe mensual reporte anterior cobrar"),
+            (PaletteCommand::MonthClose(0), "Copiar cierre de este mes", "resumen dinero cobrado gastado facturado neto espacios"),
+            (PaletteCommand::MonthClose(-1), "Copiar cierre del mes pasado", "resumen dinero cobrado gastado facturado neto espacios anterior"),
         ] {
             if hit(&format!("{lbl} {extra}")) {
                 out.push(PaletteHit { id: format!("x-{lbl}"), label: lbl.into(), sub: "Acción".into(), target: PaletteTarget::Command(cmd) });
@@ -3023,6 +3029,7 @@ impl SchwarckApp {
             PaletteTarget::Command(PaletteCommand::Sync) => self.trigger_sync(cx),
             PaletteTarget::Command(PaletteCommand::WeekHours(offset)) => self.copy_week_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::MonthHours(offset)) => self.copy_month_report(offset, cx),
+            PaletteTarget::Command(PaletteCommand::MonthClose(offset)) => self.copy_month_close(offset, cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
             PaletteTarget::Command(PaletteCommand::Shortcuts) => self.set_shortcuts_open(true, cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {

@@ -357,6 +357,28 @@ impl WizardInputs {
 
 /* ── La lista (`Proyectos`) ────────────────────────────────────────────── */
 
+/// El aviso de un proyecto que pasó su fecha de entrega sin terminarse: el título («La entrega
+/// era hace 3 días») y qué hacer. Nada si no tiene fecha, si está completado o en pausa, o si aún no vence.
+pub fn late_delivery(due: &str, status: &str, open_tasks: usize, today: &str) -> Option<(String, String)> {
+    if due.is_empty() || status == "completed" || status == "paused" || due >= today {
+        return None;
+    }
+    let days = match (chrono::NaiveDate::parse_from_str(due, "%Y-%m-%d"), chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")) {
+        (Ok(a), Ok(b)) => (b - a).num_days(),
+        _ => return None,
+    };
+    let title = match days {
+        1 => "La entrega era ayer".to_string(),
+        n => format!("La entrega era hace {n} días"),
+    };
+    let rest = match open_tasks {
+        0 => "No quedan tareas abiertas: márcalo como completado o mueve la fecha de entrega.".to_string(),
+        1 => "Queda 1 tarea abierta. Termínala o mueve la fecha de entrega.".to_string(),
+        n => format!("Quedan {n} tareas abiertas. Termínalas o mueve la fecha de entrega."),
+    };
+    Some((title, rest))
+}
+
 pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     if let Some(id) = app.project_page.clone() {
         return render_project_page(app, &id, p, cx);
@@ -691,7 +713,11 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         ))
         .child(stat("Tareas", format!("{}/{}", s.done.len(), s.tasks.len()), "hechas".into(), None, p));
 
-    let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header).child(stats);
+    let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header);
+    if let Some(text) = late_delivery(&pr.due_date, &pr.status, s.tasks.len().saturating_sub(s.done.len()), &forms::local_today()) {
+        page = page.child(hero_alert(Tone::Warning, text.0, Some(text.1.into()), None, p));
+    }
+    page = page.child(stats);
 
     // «Etapas»: el `Stepper` en un `ScrollShadow` horizontal (`-mx-1 px-1 pb-1`, `min-w-[30rem]`).
     if !pr.stages.is_empty() {
@@ -1915,6 +1941,21 @@ impl SchwarckApp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn late_delivery_only_for_open_projects_past_their_date() {
+        let today = "2026-12-11";
+        assert!(late_delivery("", "active", 2, today).is_none());
+        assert!(late_delivery("2026-12-11", "active", 2, today).is_none(), "vence hoy: aún no");
+        assert!(late_delivery("2026-12-01", "completed", 0, today).is_none());
+        assert!(late_delivery("2026-12-01", "paused", 3, today).is_none());
+        let (t, d) = late_delivery("2026-12-10", "active", 1, today).unwrap_or_default();
+        assert_eq!(t, "La entrega era ayer");
+        assert!(d.starts_with("Queda 1 tarea abierta"));
+        let (t, d) = late_delivery("2026-12-08", "active", 0, today).unwrap_or_default();
+        assert_eq!(t, "La entrega era hace 3 días");
+        assert!(d.contains("márcalo como completado"));
+    }
+
     use super::*;
     use schwarck_core::models::{Customer, DocPaymentRecord};
 

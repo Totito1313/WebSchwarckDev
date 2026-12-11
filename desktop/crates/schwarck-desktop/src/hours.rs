@@ -15,6 +15,11 @@ use schwarck_core::models::{Task, TimeEntry, add_days_iso, csv_text, date_text_e
 use schwarck_core::work::{Work, clock_text, duration_text, parse_duration};
 use schwarck_ui::*;
 
+/// Si el temporizador parece olvidado: más de 8 h contadas, o empezó otro día.
+pub fn forgotten_timer(minutes: f64, started: &str, today: &str) -> bool {
+    minutes >= 480.0 || (!started.is_empty() && started < today && minutes >= 60.0)
+}
+
 /// `QUICK`: los atajos de tiempo de cada línea.
 pub const QUICK: [f64; 8] = [15.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 240.0];
 
@@ -39,9 +44,17 @@ pub struct HoursData<'a> {
     pub unbilled_value: f64,
     pub unbilled_minutes: f64,
     pub days: Vec<(String, Vec<&'a TimeEntry>)>,
+    /// Quedan días más viejos fuera de la lista.
+    pub more: bool,
 }
 
+#[cfg(test)]
 pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
+    hours_data_n(w, today, view, 30)
+}
+
+/// Como [`hours_data`], con los `max_days` días más recientes («Ver más días»).
+pub fn hours_data_n<'a>(w: &Work<'a>, today: &str, view: &str, max_days: usize) -> HoursData<'a> {
     let done: Vec<&TimeEntry> = w.time.iter().filter(|e| !e.running).collect();
     let sum = |list: &[&TimeEntry]| list.iter().map(|e| w.entry_minutes(e)).sum::<f64>();
     let pick = |f: &dyn Fn(&TimeEntry) -> bool| done.iter().copied().filter(|e| f(e)).collect::<Vec<_>>();
@@ -66,7 +79,8 @@ pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
             None => days.push((e.date.clone(), vec![e])),
         }
     }
-    days.truncate(30);
+    let more = days.len() > max_days;
+    days.truncate(max_days);
     HoursData {
         today: sum(&pick(&|e| e.date == today)),
         week: sum(&pick(&|e| e.date.as_str() >= week.as_str())),
@@ -74,6 +88,7 @@ pub fn hours_data<'a>(w: &Work<'a>, today: &str, view: &str) -> HoursData<'a> {
         unbilled_value: unbilled.iter().filter(|e| w.entry_currency(e) == w.currency).map(|e| w.entry_value(e)).sum(),
         unbilled_minutes: sum(&unbilled),
         days,
+        more,
     }
 }
 
@@ -438,6 +453,21 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .on_click(cx.listener(|this, _ev, _w, cx| this.stop_and_save_timer(cx)));
         let group = div().flex().items_center().child(pause).child(stop);
         let clock = clock_text(w.elapsed_ms(e));
+        // Un temporizador olvidado (más de 8 h, o de otro día) llena las horas de tiempo que no se
+        // trabajó: se avisa y se ofrece pararlo y corregir lo contado antes de guardarlo.
+        let forgot = forgotten_timer(w.elapsed_ms(e) / 60000.0, &e.date, &today_iso()).then(|| {
+            let fix = hero_button("hr-fix", "Parar y corregir", BtnVariant::Secondary, p)
+                .on_click(cx.listener(|this, _ev, window, cx| this.stop_and_fix_timer(window, cx)))
+                .into_any_element();
+            hero_alert(
+                Tone::Warning,
+                format!("Lleva {} contando", duration_text(w.elapsed_ms(e) / 60000.0)),
+                Some("Si se te quedó encendido, páralo y pon el tiempo que trabajaste de verdad.".into()),
+                Some(fix),
+                p,
+            )
+        });
+        let card = card.when_some(forgot, |d, a| d.child(a));
         return card
             .child(
                 div()
@@ -546,7 +576,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
 pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let w = app.work();
     let today = today_iso();
-    let data = hours_data(&w, &today, app.hours_view);
+    let data = hours_data_n(&w, &today, app.hours_view, app.hours_days.max(30));
     let header = page_header(
         "TRABAJO",
         "Horas",
@@ -601,6 +631,7 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                 toggle_group_item(ElementId::Name(format!("hr-view-{k}").into()), None, Some(label.into()), app.hours_view == k, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.hours_view = k;
+                        this.hours_days = 30;
                         this.selected_ids.clear();
                         cx.notify();
                     }))
@@ -632,6 +663,16 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             rows = rows.child(entry_row(app, &w, e, wide, p, cx));
         }
         page = page.child(panel(&day_title(day, &today), Some(duration_text(total)), None, rows, p));
+    }
+    if data.more {
+        page = page.child(
+            div().flex().justify_center().child(
+                hero_button("hr-more", "Ver 30 días más", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.hours_days = this.hours_days.max(30) + 30;
+                    cx.notify();
+                })),
+            ),
+        );
     }
     page.into_any_element()
 }
@@ -1045,6 +1086,18 @@ impl SchwarckApp {
         self.copy_with_toast(text, msg.into(), cx);
     }
 
+    /// «Parar y corregir» de un temporizador olvidado: lo guarda y abre su registro para ajustar
+    /// el tiempo (o borrarlo) antes de que cuente en una factura.
+    pub fn stop_and_fix_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.timer_stop() {
+            crate::TimerStop::Saved(e) => {
+                self.open_hours_form(Some(&e.id), None, None, window, cx);
+                self.push_toast("Guardado. Corrige el tiempo y vuelve a guardar", Tone::Default, cx);
+            }
+            _ => self.push_toast("Menos de un minuto: no se guardó.", Tone::Default, cx),
+        }
+    }
+
     /// «Copiar horas del mes»: `offset_months` 0 = este mes, -1 = el anterior.
     pub fn copy_month_report(&mut self, offset_months: i32, cx: &mut Context<Self>) {
         let today = chrono::NaiveDate::parse_from_str(&today_iso(), "%Y-%m-%d").unwrap_or_default();
@@ -1423,8 +1476,20 @@ mod tests {
         assert_eq!(u.days.iter().map(|(_, list)| list.len()).sum::<usize>(), 2);
         assert_eq!(u.unbilled_minutes, 150.0);
         assert!(hours_data(&w, "2026-12-09", "billed").days.is_empty());
+        let one = hours_data_n(&w, "2026-12-09", "all", 1);
+        assert_eq!(one.days.len(), 1);
+        assert_eq!(one.more, d.days.len() > 1);
+        assert!(!d.more);
         assert_eq!(day_title("2026-12-09", "2026-12-09"), "Hoy");
         assert_eq!(day_title("2026-12-08", "2026-12-09"), "Ayer");
+    }
+
+    #[test]
+    fn a_long_or_old_timer_looks_forgotten() {
+        assert!(!forgotten_timer(120.0, "2026-12-11", "2026-12-11"));
+        assert!(forgotten_timer(480.0, "2026-12-11", "2026-12-11"));
+        assert!(forgotten_timer(90.0, "2026-12-10", "2026-12-11"), "de ayer y con más de una hora");
+        assert!(!forgotten_timer(20.0, "2026-12-10", "2026-12-11"), "empezado justo antes de medianoche");
     }
 
     #[test]
