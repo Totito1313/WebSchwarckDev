@@ -29,6 +29,14 @@
     "receipt": "REC",
     "proposal": "PRO"
   },
+  "widgets": {
+    "sizes": ["xs", "s", "m", "l", "xl"],
+    "boardsInSettings": {
+      "home": "home.layout",
+      "marketing": "boards.marketing",
+      "portal": "boards.portal"
+    }
+  },
   "tables": {
     "crm": [
       { "name": "crm_settings", "kvCol": "settings", "pk": "text", "mode": "singleton", "rls": "admin_only" },

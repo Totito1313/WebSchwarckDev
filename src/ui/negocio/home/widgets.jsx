@@ -588,22 +588,24 @@ function Recientes({ state }) {
  * id → { title, description, icon, sizes, size (por defecto), body (componente), flush?, action?(ctx) }.
  * Los componentes reciben { state, data, cfg, setCfg, size }.
  */
+const ALL_SIZES = ['xs', 's', 'm', 'l', 'xl'];
+
 export const WIDGETS = {
-  kpis: { title: 'Cifras', description: 'Cobrado, gastado, beneficio y por cobrar, con su tendencia.', icon: ChartColumn, sizes: ['l', 'xl'], size: 'xl', body: Cifras, action: (c) => <span>{c.periodLabel}{c.prevText ? ` · ${c.prevText}` : ''}</span> },
-  cashflow: { title: 'Entradas y salidas', description: 'Los últimos 12 meses, con el beneficio encima.', icon: ChartColumn, sizes: ['m', 'l', 'xl'], size: 'l', body: Flujo },
-  categories: { title: 'En qué se fue', description: 'Los gastos del periodo por categoría.', icon: Wallet, sizes: ['s', 'm'], size: 's', body: Categorias, action: () => <More href="#/gastos">Gastos</More> },
-  shortcuts: { title: 'Accesos directos', description: 'Crear o ir a lo que más usas, con un toque.', icon: Thunderbolt, sizes: ['s', 'm', 'l', 'xl'], size: 's', body: Accesos },
-  tasks: { title: 'Mis tareas', description: 'Las que están en curso y las que vencen esta semana.', icon: ListCheck, sizes: ['s', 'm'], size: 's', body: MisTareas, flush: true, action: () => <More href="#/tareas">Tareas</More> },
-  timer: { title: 'Temporizador', description: 'Las horas de hoy y arrancar con una tarea en curso.', icon: Clock, sizes: ['s', 'm'], size: 's', body: Temporizador, action: () => <More href="#/horas">Horas</More> },
-  week: { title: 'Horas de la semana', description: 'Cada día, facturables y no facturables.', icon: Clock, sizes: ['m', 'l'], size: 'm', body: Semana },
-  followups: { title: 'Para hoy', description: 'Los seguimientos de leads que tocan.', icon: Bell, sizes: ['s', 'm'], size: 's', body: ParaHoy, flush: true, action: () => <More href="#/leads">Leads</More> },
-  receivable: { title: 'Por cobrar', description: 'Las facturas con saldo, de la que vence antes.', icon: CircleDollar, sizes: ['s', 'm'], size: 's', body: PorCobrar, flush: true, action: () => <More href="#/cobros">Cobros</More> },
-  pipeline: { title: 'Embudo', description: 'Cuántos leads hay en cada paso y cuánto hay en juego.', icon: Funnel, sizes: ['s', 'm', 'l'], size: 'm', body: Embudo, action: () => <More href="#/leads">Leads</More> },
-  projects: { title: 'Proyectos en curso', description: 'Su avance, sus horas y lo que falta por cobrar.', icon: Folder, sizes: ['s', 'm', 'l'], size: 'm', body: Proyectos, flush: true, action: () => <More href="#/proyectos">Proyectos</More> },
-  upcoming: { title: 'Próximos días', description: 'Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.', icon: Calendar, sizes: ['s', 'm', 'l'], size: 'm', body: Proximo },
-  docs: { title: 'Documentos recientes', description: 'Lo último que tocaste en facturas, cotizaciones y propuestas.', icon: SquareArticle, sizes: ['s', 'm', 'l'], size: 'm', body: Recientes, flush: true, action: () => <More href="#/facturas">Facturas</More> },
-  notes: { title: 'Notas', description: 'Una libreta rápida que se guarda sola.', icon: BookOpen, sizes: ['s', 'm', 'l'], size: 's', body: Notas },
-  activity: { title: 'Lo último que pasó', description: 'Cobros, firmas, documentos, gastos y clientes nuevos.', icon: LayoutHeaderCellsLarge, sizes: ['s', 'm', 'l'], size: 's', body: Actividad },
+  kpis: { title: 'Cifras', description: 'Cobrado, gastado, beneficio y por cobrar, con su tendencia.', icon: ChartColumn, sizes: ALL_SIZES, size: 'xl', body: Cifras, action: (c) => <span>{c.periodLabel}{c.prevText ? ` · ${c.prevText}` : ''}</span> },
+  cashflow: { title: 'Entradas y salidas', description: 'Los últimos 12 meses, con el beneficio encima.', icon: ChartColumn, sizes: ALL_SIZES, size: 'l', body: Flujo },
+  categories: { title: 'En qué se fue', description: 'Los gastos del periodo por categoría.', icon: Wallet, sizes: ALL_SIZES, size: 's', body: Categorias, action: () => <More href="#/gastos">Gastos</More> },
+  shortcuts: { title: 'Accesos directos', description: 'Crear o ir a lo que más usas, con un toque.', icon: Thunderbolt, sizes: ALL_SIZES, size: 's', body: Accesos },
+  tasks: { title: 'Mis tareas', description: 'Las que están en curso y las que vencen esta semana.', icon: ListCheck, sizes: ALL_SIZES, size: 's', body: MisTareas, flush: true, action: () => <More href="#/tareas">Tareas</More> },
+  timer: { title: 'Temporizador', description: 'Las horas de hoy y arrancar con una tarea en curso.', icon: Clock, sizes: ALL_SIZES, size: 's', body: Temporizador, action: () => <More href="#/horas">Horas</More> },
+  week: { title: 'Horas de la semana', description: 'Cada día, facturables y no facturables.', icon: Clock, sizes: ALL_SIZES, size: 'm', body: Semana },
+  followups: { title: 'Para hoy', description: 'Los seguimientos de leads que tocan.', icon: Bell, sizes: ALL_SIZES, size: 's', body: ParaHoy, flush: true, action: () => <More href="#/leads">Leads</More> },
+  receivable: { title: 'Por cobrar', description: 'Las facturas con saldo, de la que vence antes.', icon: CircleDollar, sizes: ALL_SIZES, size: 's', body: PorCobrar, flush: true, action: () => <More href="#/cobros">Cobros</More> },
+  pipeline: { title: 'Embudo', description: 'Cuántos leads hay en cada paso y cuánto hay en juego.', icon: Funnel, sizes: ALL_SIZES, size: 'm', body: Embudo, action: () => <More href="#/leads">Leads</More> },
+  projects: { title: 'Proyectos en curso', description: 'Su avance, sus horas y lo que falta por cobrar.', icon: Folder, sizes: ALL_SIZES, size: 'm', body: Proyectos, flush: true, action: () => <More href="#/proyectos">Proyectos</More> },
+  upcoming: { title: 'Próximos días', description: 'Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.', icon: Calendar, sizes: ALL_SIZES, size: 'm', body: Proximo },
+  docs: { title: 'Documentos recientes', description: 'Lo último que tocaste en facturas, cotizaciones y propuestas.', icon: SquareArticle, sizes: ALL_SIZES, size: 'm', body: Recientes, flush: true, action: () => <More href="#/facturas">Facturas</More> },
+  notes: { title: 'Notas', description: 'Una libreta rápida que se guarda sola.', icon: BookOpen, sizes: ALL_SIZES, size: 's', body: Notas },
+  activity: { title: 'Lo último que pasó', description: 'Cobros, firmas, documentos, gastos y clientes nuevos.', icon: LayoutHeaderCellsLarge, sizes: ALL_SIZES, size: 's', body: Actividad },
 };
 
 export const DEFAULT_LAYOUT = [
@@ -618,12 +620,13 @@ export const DEFAULT_LAYOUT = [
 ];
 
 export const SIZE_CLASS = {
+  xs: 'col-span-12 md:col-span-6 xl:col-span-3',
   s: 'col-span-12 md:col-span-6 xl:col-span-4',
   m: 'col-span-12 md:col-span-6',
   l: 'col-span-12 xl:col-span-8',
   xl: 'col-span-12',
 };
-export const SIZE_NAME = { s: 'Pequeño', m: 'Mediano', l: 'Grande', xl: 'Ancho completo' };
+export const SIZE_NAME = { xs: 'Compacto', s: 'Pequeño', m: 'Mediano', l: 'Grande', xl: 'Ancho completo' };
 
 /** La disposición guardada, sin widgets que ya no existan ni tamaños que no admitan. */
 export function readLayout(settings = crm.settings) {

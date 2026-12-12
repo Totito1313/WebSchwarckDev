@@ -1731,32 +1731,35 @@ pub fn default_home_shortcuts() -> Vec<String> {
     ]
 }
 
+/// Todos los widgets de Inicio, Marketing y Portal admiten los 5 tamaños (`XS` a `XL`, Regla 4).
+pub const ALL_WIDGET_SIZES: &[&str] = &["xs", "s", "m", "l", "xl"];
+
 /// Tamaños que admite cada widget y el de siempre (`widgets.jsx:WIDGETS`).
 pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
-    ("kpis", &["s", "m", "l", "xl"], "xl"),
-    ("cashflow", &["s", "m", "l", "xl"], "l"),
-    ("categories", &["s", "m"], "s"),
-    ("shortcuts", &["s", "m", "l", "xl"], "s"),
-    ("tasks", &["xs", "s", "m"], "s"),
-    ("timer", &["xs", "s", "m"], "s"),
-    ("week", &["s", "m", "l", "xl"], "m"),
-    ("followups", &["xs", "s", "m"], "s"),
-    ("receivable", &["xs", "s", "m"], "s"),
-    ("monthend", &["xs", "s", "m"], "s"),
-    ("pipeline", &["s", "m", "l"], "m"),
-    ("projects", &["s", "m", "l"], "m"),
-    ("upcoming", &["s", "m", "l"], "m"),
-    ("docs", &["s", "m", "l"], "m"),
-    ("notes", &["xs", "s", "m", "l"], "s"),
-    ("activity", &["s", "m", "l"], "s"),
-    ("chat", &["xs", "s", "m"], "s"),
-    ("mk_week", &["s", "m", "l"], "m"),
-    ("campaigns", &["s", "m"], "s"),
-    ("portal", &["s", "m"], "s"),
-    ("claude", &["xs", "s"], "s"),
-    ("spaces", &["m", "l"], "m"),
-    ("backup", &["xs", "s"], "s"),
-    ("health", &["xs", "s", "m"], "s"),
+    ("kpis", ALL_WIDGET_SIZES, "xl"),
+    ("cashflow", ALL_WIDGET_SIZES, "l"),
+    ("categories", ALL_WIDGET_SIZES, "s"),
+    ("shortcuts", ALL_WIDGET_SIZES, "s"),
+    ("tasks", ALL_WIDGET_SIZES, "s"),
+    ("timer", ALL_WIDGET_SIZES, "s"),
+    ("week", ALL_WIDGET_SIZES, "m"),
+    ("followups", ALL_WIDGET_SIZES, "s"),
+    ("receivable", ALL_WIDGET_SIZES, "s"),
+    ("monthend", ALL_WIDGET_SIZES, "s"),
+    ("pipeline", ALL_WIDGET_SIZES, "m"),
+    ("projects", ALL_WIDGET_SIZES, "m"),
+    ("upcoming", ALL_WIDGET_SIZES, "m"),
+    ("docs", ALL_WIDGET_SIZES, "m"),
+    ("notes", ALL_WIDGET_SIZES, "s"),
+    ("activity", ALL_WIDGET_SIZES, "s"),
+    ("chat", ALL_WIDGET_SIZES, "s"),
+    ("mk_week", ALL_WIDGET_SIZES, "m"),
+    ("campaigns", ALL_WIDGET_SIZES, "s"),
+    ("portal", ALL_WIDGET_SIZES, "s"),
+    ("claude", ALL_WIDGET_SIZES, "s"),
+    ("spaces", ALL_WIDGET_SIZES, "m"),
+    ("backup", ALL_WIDGET_SIZES, "s"),
+    ("health", ALL_WIDGET_SIZES, "s"),
 ];
 
 /// `readLayout`: quita widgets que no existen y corrige tamaños que no admiten; vacía, la de siempre.
@@ -2550,6 +2553,40 @@ impl LocalDb {
     /// Guarda la disposición de `Inicio` en `settings.home.layout`.
     pub fn save_home_layout(&self, layout: &[HomeWidgetSlot]) -> Result<()> {
         self.save_home("layout", serde_json::to_value(layout)?)
+    }
+
+    /// Lee la disposición sincronizada de un tablero (`settings.boards.<board>`).
+    /// La primera vez migra automáticamente lo guardado solo en este equipo (`ui:board:<board>`)
+    /// hacia `settings.boards.<board>` para que no se pierda y se sincronice con el resto de equipos.
+    pub fn load_board_layout_raw(&self, board: &str) -> Option<Vec<HomeWidgetSlot>> {
+        if let Ok(settings) = self.stored_settings()
+            && let Some(arr) = settings.get("boards").and_then(|b| b.get(board))
+            && let Ok(slots) = serde_json::from_value::<Vec<HomeWidgetSlot>>(arr.clone())
+        {
+            return Some(slots);
+        }
+        // Migración única desde el almacenamiento local antiguo `ui:board:<board>`.
+        let legacy_key = format!("ui:board:{board}");
+        if let Ok(Some(raw)) = self.get_meta(&legacy_key)
+            && let Ok(slots) = serde_json::from_str::<Vec<HomeWidgetSlot>>(&raw)
+        {
+            let _ = self.save_board_layout_raw(board, &slots);
+            return Some(slots);
+        }
+        None
+    }
+
+    /// Guarda la disposición de un tablero (`marketing`, `portal`, …) en `settings.boards.<board>`
+    /// para que viaje con `crm_settings` a todos los equipos.
+    pub fn save_board_layout_raw(&self, board: &str, layout: &[HomeWidgetSlot]) -> Result<()> {
+        let mut settings = self.load_settings()?;
+        let mut boards = match settings.remove("boards") {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        };
+        boards.insert(board.into(), serde_json::to_value(layout)?);
+        settings.insert("boards".into(), serde_json::Value::Object(boards));
+        self.save_settings(settings)
     }
 
     /// Los accesos directos de `Inicio` (`settings.home.shortcuts`, o los de siempre si no hay).
@@ -3564,16 +3601,35 @@ mod tests {
         assert_eq!(db.load_home_notes(), "nueva");
         assert_eq!(db.load_home_shortcuts(), vec!["lead".to_string()]);
 
-        // `readLayout`: fuera lo que no existe y los tamaños que no caben.
+        // `readLayout`: todos los widgets aceptan XS..XL; fuera lo que no existe y tamaños inválidos.
         let raro = vec![
             serde_json::json!({ "id": "kpis", "size": "xs" }),
+            serde_json::json!({ "id": "cashflow", "size": "xs" }),
             serde_json::json!({ "id": "nada", "size": "m" }),
-            serde_json::json!({ "id": "week", "size": "l" }),
+            serde_json::json!({ "id": "week", "size": "xxl" }),
         ];
         assert_eq!(
             read_home_layout(&raro),
-            vec![HomeWidgetSlot { id: "kpis".into(), size: "xl".into() }, HomeWidgetSlot { id: "week".into(), size: "l".into() }]
+            vec![
+                HomeWidgetSlot { id: "kpis".into(), size: "xs".into() },
+                HomeWidgetSlot { id: "cashflow".into(), size: "xs".into() },
+                HomeWidgetSlot { id: "week".into(), size: "m".into() },
+            ]
         );
         assert_eq!(read_home_layout(&[]), default_home_layout());
+
+        // Migración única de tableros de Marketing/Portal desde `ui:board:*` a `settings.boards.*`.
+        db.set_meta("ui:board:marketing", r#"[{"id":"month","size":"xs"},{"id":"feed","size":"l"}]"#).unwrap();
+        let migrated = db.load_board_layout_raw("marketing").expect("migrado");
+        assert_eq!(
+            migrated,
+            vec![
+                HomeWidgetSlot { id: "month".into(), size: "xs".into() },
+                HomeWidgetSlot { id: "feed".into(), size: "l".into() },
+            ]
+        );
+        // Al migrar ya quedó escrito en `settings.boards.marketing` para sincronizar.
+        let stored_mk = db.stored_settings().unwrap()["boards"]["marketing"].clone();
+        assert_eq!(stored_mk, serde_json::json!([{ "id": "month", "size": "xs" }, { "id": "feed", "size": "l" }]));
     }
 }

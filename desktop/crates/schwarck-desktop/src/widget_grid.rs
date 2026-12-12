@@ -6,49 +6,13 @@
 
 use crate::SchwarckApp;
 use crate::board::BoardWidget;
-use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, AppContext, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{AnyElement, AppContext, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px};
 use schwarck_ui::*;
 use std::cell::Cell;
 
-/// Tamaños de la rejilla de 12 columnas: XS = 3, S = 4, M = 6, L = 8 y XL = 12.
-pub fn span(size: &str) -> u16 {
-    match size {
-        "xs" => 3,
-        "s" => 4,
-        "m" => 6,
-        "l" => 8,
-        _ => 12,
-    }
-}
-
-/// Los anchos que se pintan fuera de «Personalizar»: el último widget de una fila que no se llena
-/// crece hasta el final, para que no quede un hueco vacío a su derecha. Personalizando se usan los
-/// anchos guardados y el hueco se ve (punteado) para poder soltar ahí.
+/// Los anchos que se pintan fuera de «Personalizar»: delega en [`schwarck_ui::fill_spans`].
 pub fn fill_spans(spans: &[u16]) -> Vec<u16> {
-    let mut out: Vec<u16> = spans.iter().map(|s| (*s).clamp(1, 12)).collect();
-    let mut used = 0u16;
-    let mut last: Option<usize> = None;
-    for i in 0..out.len() {
-        if used > 0 && used + out[i] > 12 {
-            if let Some(j) = last {
-                out[j] += 12 - used;
-            }
-            used = 0;
-        }
-        used += out[i];
-        last = Some(i);
-        if used == 12 {
-            used = 0;
-            last = None;
-        }
-    }
-    if used > 0
-        && let Some(j) = last
-    {
-        out[j] += 12 - used;
-    }
-    out
+    schwarck_ui::fill_spans(spans)
 }
 
 /// A qué tablero va un cambio de ancho arrastrando el borde: Inicio o uno de `board.rs`.
@@ -76,40 +40,13 @@ pub(crate) struct WidgetResizePreview {
 
 impl Render for WidgetResizePreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.p;
-        div()
-            .px(px(12.0))
-            .py(px(7.0))
-            .rounded_full()
-            .bg(p.overlay)
-            .border_2()
-            .border_color(p.accent)
-            .shadow(p.overlay_shadow())
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon(IconName::ArrowRightFromSquare, 13.0, p.accent_soft_fg))
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("Redimensionando {}", self.title)))
+        widget_resize_preview(self.title.clone(), self.p)
     }
 }
 
-/// Lo que sigue al cursor mientras se arrastra un widget para ordenarlo (el mismo en todos los
-/// tableros): su icono y su nombre en una píldora con borde de acento.
+/// Lo que sigue al cursor mientras se arrastra un widget para ordenarlo (en `schwarck-ui`).
 pub(crate) fn drag_preview(title: SharedString, ico: IconName, p: Palette) -> Div {
-    div()
-        .px(px(14.0))
-        .py(px(9.0))
-        .rounded_full()
-        .bg(p.overlay)
-        .border_2()
-        .border_color(p.accent)
-        .shadow(p.overlay_shadow())
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(icon(IconName::Grip, 14.0, p.muted))
-        .child(icon(ico, 15.0, p.accent_soft_fg))
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
+    widget_drag_preview(title, ico, p)
 }
 
 /// La barra que sale arriba mientras se personaliza: la ayuda y «Restablecer», «Añadir widget» y
@@ -250,62 +187,15 @@ pub(crate) fn resize_handle(id: String, drag: ResizingWidget, title: SharedStrin
         .child(div().w(px(4.0)).h(px(40.0)).rounded_full().bg(p.muted.opacity(0.45)).hover(move |s| s.bg(p.accent)))
 }
 
-/// El marco de un widget mientras se personaliza (borde de rayas que se ilumina al pasar).
+/// El marco de un widget mientras se personaliza (delega en `schwarck-ui`).
 pub(crate) fn edit_frame(cell: Stateful<Div>, p: Palette) -> Stateful<Div> {
-    cell.p(px(3.0)).rounded(px(28.0)).border_2().border_dashed().border_color(p.border).hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.28 } else { 0.22 })))
+    widget_edit_frame(cell, p)
 }
 
-/// Un hueco punteado de `span` columnas: lo que sobra de una fila. Personalizando, con «Añadir
-/// widget» si cabe; los que llaman le ponen dónde soltar y qué hace al pulsarlo.
+/// Un hueco punteado de `span` columnas: muestra hasta qué tamaño cabe al soltar.
 pub(crate) fn dot_gap(id: String, span: u16, editing: bool, p: Palette) -> Stateful<Div> {
-    let dot_col = p.muted.opacity(if editing {
-        if p.dark { 0.28 } else { 0.24 }
-    } else if p.dark {
-        0.14
-    } else {
-        0.16
-    });
-    div()
-        .id(ElementId::Name(id.into()))
-        .relative()
-        .overflow_hidden()
-        .col_span(span)
-        .min_h(px(180.0))
-        .rounded(px(28.0))
-        .border_1()
-        .border_dashed()
-        .border_color(if editing { p.border } else { p.border.opacity(0.65) })
-        .child(dot_grid_backdrop(16.0, 1.15, dot_col))
-        .when(editing, |d| d.cursor_pointer().hover(move |s| s.border_color(p.accent.opacity(0.65)).bg(p.surface_secondary.opacity(0.55))))
-        .when(editing && span >= 4, |d| {
-            d.child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.0))
-                    .child(div().size(px(32.0)).rounded_full().bg(p.surface).border_1().border_color(p.border).flex().items_center().justify_center().child(icon(IconName::Plus, 15.0, p.accent_soft_fg)))
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Añadir widget")),
-            )
-        })
-}
-
-/// El lienzo punteado detrás de toda la rejilla mientras se personaliza.
-pub(crate) fn edit_canvas(grid: impl IntoElement, p: Palette) -> Div {
-    div()
-        .relative()
-        .w_full()
-        .rounded(px(32.0))
-        .overflow_hidden()
-        .border_1()
-        .border_dashed()
-        .border_color(p.border)
-        .p(px(14.0))
-        .child(dot_grid_backdrop(22.0, 1.15, p.muted.opacity(if p.dark { 0.20 } else { 0.18 })))
-        .child(div().relative().w_full().child(grid))
+    let hint = WidgetSize::fit_columns(span).map(|sz| SharedString::from(format!("Cabe hasta {}", sz.label())));
+    widget_dot_gap(ElementId::Name(id.into()), span, editing, hint, p)
 }
 
 impl SchwarckApp {
@@ -353,6 +243,6 @@ mod tests {
         assert_eq!(fill_spans(&[3, 3, 3, 3, 12]), vec![3, 3, 3, 3, 12]);
         assert_eq!(fill_spans(&[6, 4]), vec![6, 6]);
         assert_eq!(fill_spans(&[]), Vec::<u16>::new());
-        assert_eq!((span("xs"), span("s"), span("m"), span("l"), span("xl")), (3, 4, 6, 8, 12));
+        assert_eq!((widget_span("xs"), widget_span("s"), widget_span("m"), widget_span("l"), widget_span("xl")), (3, 4, 6, 8, 12));
     }
 }

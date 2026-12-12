@@ -7,6 +7,7 @@
 //! - [`display`]: `Card`, `Stat`, `StatusPill`.
 //! - [`layout`]: `PageHeader`, `Toolbar`, `ListView`, `Kanban`, `ScrollArea`.
 //! - [`overlays`]: `Menu` + `MenuState`, `Toast`, `Alert`, `Breadcrumbs`, `Pagination`, `Timeline`.
+//! - [`widgets`]: `WidgetBoard`, `WidgetFrame`, `WidgetSpec`, `WidgetSize`, `Density`.
 //! - [`icons`], [`motion`], [`controls`], [`tabs`], [`charts`], [`datagrid`], [`feedback`],
 //!   [`tooltip`], [`fields`], [`fonts`], [`pickers`], [`components`].
 
@@ -29,6 +30,7 @@ pub mod pickers;
 pub mod tabs;
 pub mod tokens;
 pub mod tooltip;
+pub mod widgets;
 
 pub use actions::*;
 pub use buttons::*;
@@ -49,3 +51,4 @@ pub use pickers::*;
 pub use tabs::*;
 pub use tokens::*;
 pub use tooltip::*;
+pub use widgets::*;

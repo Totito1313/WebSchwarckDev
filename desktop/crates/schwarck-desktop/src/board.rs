@@ -1,35 +1,25 @@
 //! Tableros de widgets que se personalizan como Inicio: el Resumen de Marketing y el del Portal.
 //!
 //! Cada tablero tiene su catálogo (qué widgets hay, sus tamaños y el de siempre) y su disposición
-//! guardada en este equipo (`ui:board:<clave>`). Con «Personalizar» los widgets se arrastran para
-//! ordenarlos, cambian de tamaño desde su esquina, se quitan y se vuelven a añadir desde la tira de
-//! abajo; «Restablecer» vuelve a la disposición de siempre.
+//! guardada en los ajustes sincronizados (`settings.boards.<clave>`), igual que Inicio. Con
+//! «Personalizar» los widgets se arrastran para ordenarlos, cambian de tamaño desde su esquina,
+//! se quitan y se vuelven a añadir desde la tira de abajo; «Restablecer» vuelve a la disposición
+//! de siempre.
 //!
-//! La rejilla es de 12 columnas: S = 4, M = 6, L = 8 y XL = 12.
+//! La rejilla es de 12 columnas: XS = 3, S = 4, M = 6, L = 8 y XL = 12.
 
 use crate::SchwarckApp;
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, AppContext, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
+use schwarck_core::models::HomeWidgetSlot;
 use schwarck_ui::*;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Un widget del catálogo de un tablero.
-pub struct BoardWidget {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub desc: &'static str,
-    pub icon: IconName,
-    pub sizes: &'static [&'static str],
-    pub default_size: &'static str,
-}
+/// Definición única de widget compartida con Inicio (`schwarck_ui::WidgetSpec`).
+pub type BoardWidget = WidgetSpec;
 
-/// Un widget puesto en el tablero, con su tamaño.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Slot {
-    pub id: String,
-    pub size: String,
-}
+/// Un widget puesto en el tablero, con su tamaño (mismo tipo que Inicio: `HomeWidgetSlot`).
+pub type Slot = HomeWidgetSlot;
 
 /// Lo que recuerda cada tablero mientras la app está abierta.
 #[derive(Default)]
@@ -43,19 +33,16 @@ pub struct BoardsUi {
 
 /// Columnas de un tamaño (XS = 3, S = 4, M = 6, L = 8, XL = 12).
 pub fn span(size: &str) -> u16 {
-    crate::widget_grid::span(size)
+    widget_span(size)
 }
 
-fn meta_key(board: &str) -> String {
-    format!("ui:board:{board}")
-}
-
-/// Lee una disposición guardada: sin widgets que ya no existan, sin repetidos y con tamaños que
-/// admitan. Vacía o ilegible, la de siempre.
-pub fn read_layout(raw: Option<&str>, catalog: &[BoardWidget], default: &[(&str, &str)]) -> Vec<Slot> {
-    let saved: Vec<Slot> = raw.and_then(|r| serde_json::from_str(r).ok()).unwrap_or_default();
+/// Limpia una lista de slots: sin widgets inexistentes, sin repetidos y con tamaños válidos.
+pub fn normalize_layout(saved: Option<Vec<Slot>>, catalog: &[BoardWidget], default: &[(&str, &str)]) -> Vec<Slot> {
+    let Some(list) = saved else {
+        return default.iter().map(|(id, size)| Slot { id: id.to_string(), size: size.to_string() }).collect();
+    };
     let mut out: Vec<Slot> = Vec::new();
-    for s in saved {
+    for s in list {
         let Some(w) = catalog.iter().find(|w| w.id == s.id) else { continue };
         if out.iter().any(|o| o.id == s.id) {
             continue;
@@ -63,10 +50,16 @@ pub fn read_layout(raw: Option<&str>, catalog: &[BoardWidget], default: &[(&str,
         let size = if w.sizes.contains(&s.size.as_str()) { s.size } else { w.default_size.to_string() };
         out.push(Slot { id: s.id, size });
     }
-    if out.is_empty() && raw.is_none_or(|r| r.trim().is_empty() || serde_json::from_str::<Vec<Slot>>(r).is_err()) {
-        return default.iter().map(|(id, size)| Slot { id: id.to_string(), size: size.to_string() }).collect();
-    }
     out
+}
+
+/// Lee una disposición serializada en JSON (pruebas de compatibilidad).
+#[cfg(test)]
+pub fn read_layout(raw: Option<&str>, catalog: &[BoardWidget], default: &[(&str, &str)]) -> Vec<Slot> {
+    let parsed = raw
+        .filter(|r| !r.trim().is_empty())
+        .and_then(|r| serde_json::from_str::<Vec<Slot>>(r).ok());
+    normalize_layout(parsed, catalog, default)
 }
 
 /// El arrastre de un widget del tablero.
@@ -86,17 +79,18 @@ impl Render for DraggedSlot {
 }
 
 impl SchwarckApp {
-    /// La disposición de un tablero (la guardada o la de siempre).
+    /// La disposición sincronizada de un tablero (`settings.boards.<board>`, migrando una vez
+    /// desde `ui:board:<board>` si hace falta).
     pub fn wb_layout(&self, board: &'static str, catalog: &[BoardWidget], default: &[(&str, &str)]) -> Vec<Slot> {
         if let Some(l) = self.boards.layouts.get(board) {
             return l.clone();
         }
-        let raw = self.db.get_meta(&meta_key(board)).ok().flatten();
-        read_layout(raw.as_deref(), catalog, default)
+        let saved = self.db.load_board_layout_raw(board);
+        normalize_layout(saved, catalog, default)
     }
 
     fn wb_store(&mut self, board: &'static str, layout: Vec<Slot>, cx: &mut Context<Self>) {
-        let _ = self.db.set_meta(&meta_key(board), &serde_json::to_string(&layout).unwrap_or_default());
+        let _ = self.db.save_board_layout_raw(board, &layout);
         self.boards.layouts.insert(board, layout);
         cx.notify();
     }
@@ -164,6 +158,41 @@ impl SchwarckApp {
         self.wb_store(board, l, cx);
     }
 
+    /// Suelta `id` dentro de un hueco libre de `gap_span` columnas (delante de `before` o al final).
+    /// Si el widget no cabe en el hueco pero el hueco admite al menos `XS` (3 col), ajusta su tamaño
+    /// al mayor que encaje en ese hueco (#26).
+    #[allow(clippy::too_many_arguments)]
+    pub fn wb_drop_into_gap(
+        &mut self,
+        board: &'static str,
+        catalog: &'static [BoardWidget],
+        default: &'static [(&'static str, &'static str)],
+        id: &str,
+        before: Option<&str>,
+        gap_span: u16,
+        cx: &mut Context<Self>,
+    ) {
+        let mut l = self.wb_layout(board, catalog, default);
+        let Some(from) = l.iter().position(|s| s.id == id) else { return };
+        let mut slot = l.remove(from);
+        let mut adjusted: Option<&'static str> = None;
+        if span(&slot.size) > gap_span
+            && let Some(fit) = WidgetSize::fit_columns(gap_span)
+            && catalog.iter().find(|w| w.id == slot.id).is_some_and(|w| w.sizes.contains(&fit.as_str()))
+        {
+            slot.size = fit.as_str().to_string();
+            adjusted = Some(fit.label());
+        }
+        match before.and_then(|b| l.iter().position(|s| s.id == b)) {
+            Some(to) => l.insert(to, slot),
+            None => l.push(slot),
+        }
+        self.wb_store(board, l, cx);
+        if let Some(lbl) = adjusted {
+            self.push_toast(format!("Ajustado a {lbl} para encajar en el hueco"), Tone::Default, cx);
+        }
+    }
+
     pub fn wb_reset(&mut self, board: &'static str, default: &[(&str, &str)], cx: &mut Context<Self>) {
         let l: Vec<Slot> = default.iter().map(|(id, size)| Slot { id: id.to_string(), size: size.to_string() }).collect();
         self.wb_store(board, l, cx);
@@ -190,29 +219,11 @@ pub fn board_view(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
     mut render: impl FnMut(&str, &str, &mut Context<SchwarckApp>) -> Option<Div>,
-) -> Div {
+) -> AnyElement {
     use crate::widget_grid as wg;
     let editing = app.boards.editing == Some(board);
     let layout = app.wb_layout(board, catalog, default);
     let narrow = app.view_w < 900.0;
-    let mut page = div().w_full().flex().flex_col().gap(px(16.0));
-
-    if editing {
-        page = page.child(wg::edit_banner(
-            &format!("board-{board}"),
-            move |this, _w, cx| this.wb_reset(board, default, cx),
-            |this, _w, cx| {
-                this.boards.adding = !this.boards.adding;
-                cx.notify();
-            },
-            move |this, _w, cx| this.wb_toggle_edit(board, cx),
-            p,
-            cx,
-        ));
-        if app.boards.adding {
-            page = page.child(add_strip(&layout, board, catalog, default, p, cx));
-        }
-    }
 
     // Primero los que se dibujan (un widget sin nada que enseñar no ocupa sitio).
     let mut items: Vec<(&Slot, &BoardWidget, Div)> = Vec::new();
@@ -225,14 +236,14 @@ pub fn board_view(
     let saved: Vec<u16> = items.iter().map(|(s, _, _)| if narrow { 12 } else { span(&s.size) }).collect();
     let spans = if editing { saved } else { wg::fill_spans(&saved) };
 
-    let mut grid = div().w_full().grid().grid_cols(12).gap(px(16.0));
+    let mut cells: Vec<AnyElement> = Vec::new();
     let mut used: u16 = 0;
     for (i, (slot, meta, body)) in items.into_iter().enumerate() {
         let cols = spans[i];
         let id = slot.id.clone();
         // Personalizando, lo que sobra de la fila se ve punteado y admite soltar delante de este.
         if editing && used > 0 && used + cols > 12 {
-            grid = grid.child(board_gap(board, catalog, default, i, 12 - used, Some(id.clone()), p, cx));
+            cells.push(board_gap(board, catalog, default, i, 12 - used, Some(id.clone()), p, cx));
             used = 0;
         }
         used = (used + cols) % 12;
@@ -264,9 +275,6 @@ pub fn board_view(
             let cur_idx = meta.sizes.iter().position(|s| *s == slot.size).unwrap_or(0);
             cell = wg::edit_frame(cell, p)
                 .child(div().relative().w_full().h_full().flex().flex_col().opacity(0.92).child(body))
-                // Personalizando, lo de dentro no se pulsa: una capa encima se queda con el ratón (y
-                // por eso es ella la que se arrastra y la que recibe), pero deja pasar la rueda para
-                // que la página siga bajando con el ratón encima de un widget.
                 .child(
                     div()
                         .id(ElementId::Name(format!("board-grab-{board}-{id}").into()))
@@ -295,33 +303,45 @@ pub fn board_view(
         } else {
             cell = cell.child(body);
         }
-        grid = grid.child(cell);
+        cells.push(cell.into_any_element());
     }
     if editing {
-        // El final: lo que queda de la última fila (o una fila entera) para soltar al final o añadir.
         let rest = if used > 0 { 12 - used } else { 12 };
-        grid = grid.child(board_gap(board, catalog, default, n, rest.max(if narrow { 12 } else { 4 }), None, p, cx));
-        page = page.child(wg::edit_canvas(grid, p));
-    } else {
-        page = page.child(grid);
+        cells.push(board_gap(board, catalog, default, n, rest.max(if narrow { 12 } else { 3 }), None, p, cx));
     }
-    page
+
+    let mut wb = WidgetBoard::new(editing, p).cells(cells);
+    if editing {
+        wb = wb.banner(wg::edit_banner(
+            &format!("board-{board}"),
+            move |this, _w, cx| this.wb_reset(board, default, cx),
+            |this, _w, cx| {
+                this.boards.adding = !this.boards.adding;
+                cx.notify();
+            },
+            move |this, _w, cx| this.wb_toggle_edit(board, cx),
+            p,
+            cx,
+        ));
+        if app.boards.adding {
+            wb = wb.add_strip(add_strip(&layout, board, catalog, default, p, cx));
+        }
+    }
+    wb.into_any_element()
 }
 
-/// Un hueco punteado del tablero personalizando: soltar un widget ahí lo pone delante de `before`
-/// (o al final) y pulsarlo abre «Añadir widget».
+/// Un hueco punteado del tablero personalizando: soltar un widget ahí lo encaja delante de `before`
+/// (o al final) ajustando su tamaño si es necesario, y pulsarlo abre «Añadir widget».
 #[allow(clippy::too_many_arguments)]
 fn board_gap(board: &'static str, catalog: &'static [BoardWidget], default: &'static [(&'static str, &'static str)], seq: usize, span: u16, before: Option<String>, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    crate::widget_grid::dot_gap(format!("board-gap-{board}-{seq}"), span.min(12), true, p)
+    let gap_span = span.min(12);
+    crate::widget_grid::dot_gap(format!("board-gap-{board}-{seq}"), gap_span, true, p)
         .drag_over::<DraggedSlot>(move |s, d, _w, _cx| if d.board == board { s.border_2().border_color(p.accent).bg(p.accent.opacity(0.09)) } else { s })
         .on_drop(cx.listener(move |this, d: &DraggedSlot, _w, cx| {
             if d.board != board {
                 return;
             }
-            match &before {
-                Some(b) => this.wb_move(board, catalog, default, &d.id, b, cx),
-                None => this.wb_move_to_end(board, catalog, default, &d.id, cx),
-            }
+            this.wb_drop_into_gap(board, catalog, default, &d.id, before.as_deref(), gap_span, cx);
         }))
         .on_click(cx.listener(|this, _ev, _w, cx| {
             this.boards.adding = true;

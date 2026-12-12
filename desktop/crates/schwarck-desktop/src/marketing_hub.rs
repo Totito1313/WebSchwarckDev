@@ -15,22 +15,22 @@ use schwarck_ui::*;
 /// Cuántas casillas enseña el visor del feed (tres filas, como la primera pantalla del perfil).
 const FEED_TILES: usize = 9;
 
-/// Los widgets del Resumen de Marketing (se ponen, se ordenan y se quitan con «Personalizar»).
+/// Los widgets del Resumen de Marketing: todos admiten los 5 tamaños (`XS`–`XL`, Regla 4).
 pub const HUB_WIDGETS: &[BoardWidget] = &[
-    BoardWidget { id: "month", title: "Este mes", desc: "Publicaciones, alcance, por aprobar y campañas en marcha.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
-    BoardWidget { id: "feed", title: "Visor del feed", desc: "Cómo se ve el perfil, con una campaña resaltada.", icon: IconName::LayoutCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "campaigns", title: "Campañas", desc: "Las que están en marcha y las que vienen, con su avance.", icon: IconName::Flag, sizes: &["s", "m", "l", "xl"], default_size: "l" },
-    BoardWidget { id: "stages", title: "Por etapa", desc: "Cuántas hay en idea, guion, diseño, aprobado, programado y publicado.", icon: IconName::LayoutColumns, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    BoardWidget { id: "results", title: "Resultados", desc: "Alcance, interacción y leads del periodo.", icon: IconName::ChartLine, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    BoardWidget { id: "week", title: "Esta semana", desc: "Los próximos siete días, con lo que sale cada uno.", icon: IconName::Calendar, sizes: &["m", "l", "xl"], default_size: "xl" },
-    BoardWidget { id: "brands", title: "Marcas", desc: "Su semana frente a la cadencia.", icon: IconName::Palette, sizes: &["s", "m", "l", "xl"], default_size: "l" },
-    BoardWidget { id: "next", title: "Lo próximo", desc: "Lo que sale en los próximos días y lo atrasado.", icon: IconName::Clock, sizes: &["xs", "s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "todo", title: "Por preparar", desc: "Lo de las próximas dos semanas a lo que le falta copy, pieza o pasar de idea.", icon: IconName::ListCheck, sizes: &["xs", "s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "best", title: "Lo que mejor funcionó", desc: "Las publicaciones del periodo con más interacción.", icon: IconName::Star, sizes: &["s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "mix", title: "Formatos y embudo", desc: "El reparto del mes por formato y por papel en el embudo.", icon: IconName::ChartPie, sizes: &["s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "pillars", title: "Pilares", desc: "De qué habla el contenido del mes, por pilar.", icon: IconName::Bookmark, sizes: &["s", "m", "l"], default_size: "s" },
-    BoardWidget { id: "cadence", title: "Ritmo", desc: "Publicadas por semana (las últimas ocho) frente a la cadencia de las marcas.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    BoardWidget { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: &["xs", "s", "m"], default_size: "s" },
+    BoardWidget { id: "month", title: "Este mes", desc: "Publicaciones, alcance, por aprobar y campañas en marcha.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    BoardWidget { id: "feed", title: "Visor del feed", desc: "Cómo se ve el perfil, con una campaña resaltada.", icon: IconName::LayoutCellsLarge, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "campaigns", title: "Campañas", desc: "Las que están en marcha y las que vienen, con su avance.", icon: IconName::Flag, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    BoardWidget { id: "stages", title: "Por etapa", desc: "Cuántas hay en idea, guion, diseño, aprobado, programado y publicado.", icon: IconName::LayoutColumns, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    BoardWidget { id: "results", title: "Resultados", desc: "Alcance, interacción y leads del periodo.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    BoardWidget { id: "week", title: "Esta semana", desc: "Los próximos siete días, con lo que sale cada uno.", icon: IconName::Calendar, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    BoardWidget { id: "brands", title: "Marcas", desc: "Su semana frente a la cadencia.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    BoardWidget { id: "next", title: "Lo próximo", desc: "Lo que sale en los próximos días y lo atrasado.", icon: IconName::Clock, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "todo", title: "Por preparar", desc: "Lo de las próximas dos semanas a lo que le falta copy, pieza o pasar de idea.", icon: IconName::ListCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "best", title: "Lo que mejor funcionó", desc: "Las publicaciones del periodo con más interacción.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "mix", title: "Formatos y embudo", desc: "El reparto del mes por formato y por papel en el embudo.", icon: IconName::ChartPie, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "pillars", title: "Pilares", desc: "De qué habla el contenido del mes, por pilar.", icon: IconName::Bookmark, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    BoardWidget { id: "cadence", title: "Ritmo", desc: "Publicadas por semana (las últimas ocho) frente a la cadencia de las marcas.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    BoardWidget { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
 /// La disposición de siempre.

@@ -20,7 +20,7 @@ const PERIODS = [
   ['all', 'Todo'],
 ];
 const PREV = { '30d': 'vs. 30 días antes', month: 'vs. el mes pasado', year: 'vs. el año pasado' };
-const SIZE_SHORT = { s: 'S', m: 'M', l: 'L', xl: 'XL' };
+const SIZE_SHORT = { xs: 'XS', s: 'S', m: 'M', l: 'L', xl: 'XL' };
 
 const homeOf = () => crm.settings.home || {};
 const saveHome = (patch) => put('settings', { ...crm.settings, home: { ...homeOf(), ...patch } });

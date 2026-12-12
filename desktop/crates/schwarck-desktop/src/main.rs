@@ -1900,6 +1900,33 @@ impl SchwarckApp {
         }
     }
 
+    /// Suelta un widget de Inicio dentro de un hueco libre de `gap_span` columnas (#26):
+    /// lo coloca delante de `before` (o al final) y, si no cabía en ese hueco pero sí entra en un
+    /// tamaño menor (`XS`..`L`), lo ajusta automáticamente al mayor tamaño que encaja.
+    pub fn drop_home_widget_into_gap(&mut self, dragged_id: &str, before: Option<&str>, gap_span: u16, cx: &mut Context<Self>) {
+        let Some(from) = self.home_layout.iter().position(|w| w.id == dragged_id) else {
+            return;
+        };
+        let mut slot = self.home_layout.remove(from);
+        let mut adjusted: Option<&'static str> = None;
+        if schwarck_ui::widget_span(&slot.size) > gap_span
+            && let Some(fit) = schwarck_ui::WidgetSize::fit_columns(gap_span)
+        {
+            slot.size = fit.as_str().to_string();
+            adjusted = Some(fit.label());
+        }
+        match before.and_then(|b| self.home_layout.iter().position(|w| w.id == b)) {
+            Some(to) => self.home_layout.insert(to, slot),
+            None => self.home_layout.push(slot),
+        }
+        self.save_home_layout_now();
+        if let Some(lbl) = adjusted {
+            self.push_toast(format!("Ajustado a {lbl} para encajar en el hueco"), Tone::Default, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub fn toggle_home_shortcut(&mut self, shortcut_id: &str, cx: &mut Context<Self>) {
         if let Some(pos) = self.home_shortcuts.iter().position(|s| s == shortcut_id) {
             if self.home_shortcuts.len() > 1 {
@@ -1982,14 +2009,7 @@ impl SchwarckApp {
     }
 
     pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
-        let units = |s: &str| -> f32 {
-            match s {
-                "s" => 4.0,
-                "m" => 6.0,
-                "l" => 8.0,
-                _ => 12.0,
-            }
-        };
+        let units = |s: &str| -> f32 { schwarck_ui::widget_span(s) as f32 };
         if let Some(w) = self.home_layout.iter_mut().find(|w| w.id == id) {
             if w.size == size {
                 return;
@@ -7124,8 +7144,14 @@ mod create_panel_tests {
             }
         });
         frames(cx);
-        let saved = app.read_with(cx, |a, _| a.db.get_meta("ui:board:marketing").ok().flatten().unwrap_or_default());
-        let layout = crate::board::read_layout(Some(&saved), HUB_WIDGETS, HUB_DEFAULT);
+        let saved = app.read_with(cx, |a, _| {
+            assert!(
+                a.db.stored_settings().unwrap().get("boards").and_then(|b| b.get("marketing")).is_some(),
+                "el tablero de Marketing se guarda en ajustes sincronizados (`settings.boards.marketing`)"
+            );
+            a.db.load_board_layout_raw("marketing")
+        });
+        let layout = crate::board::normalize_layout(saved, HUB_WIDGETS, HUB_DEFAULT);
         assert_eq!(layout.first().map(|s| s.id.as_str()), Some("next"));
         assert_eq!(layout.len(), HUB_WIDGETS.len());
         assert!(layout.iter().any(|s| s.id == "feed" && s.size == "m"));
@@ -7707,15 +7733,15 @@ mod create_panel_tests {
         // Inicio otra vez, ya con el informe de Conexiones.
         app.update(cx, |a, cx| a.go_section(Section::Resumen, cx));
         frames(cx);
-        // Cada widget crece al alto de su vecino de fila, y una fila incompleta no deja hueco.
+        // Cada widget crece al alto de su vecino de fila, y una fila incompleta se estira hasta
+        // el borde para no dejar huecos negros (#21-#27).
         app.update(cx, |a, cx| {
             use schwarck_core::models::HomeWidgetSlot as W;
             a.home_layout = vec![
                 W { id: "kpis".into(), size: "m".into() },
                 W { id: "week".into(), size: "m".into() },
-                W { id: "cashflow".into(), size: "s".into() },
-                W { id: "tasks".into(), size: "xs".into() },
-                W { id: "timer".into(), size: "xs".into() },
+                W { id: "cashflow".into(), size: "l".into() },
+                W { id: "timer".into(), size: "s".into() },
             ];
             cx.notify();
         });
@@ -7733,6 +7759,33 @@ mod create_panel_tests {
         let (tx, tw, _) = bounds(cx, "home-slot-timer");
         assert!((cx0 - kx).abs() < 1.0 && cw > 0.0, "Entradas abre la fila de abajo");
         assert!((tx + tw - (wx + ww)).abs() < 2.0, "la fila de abajo llega al borde: {} y {} ({kwid})", tx + tw, wx + ww);
+        // Todos los widgets admiten los 5 tamaños (XS..XL, incluido `cashflow` en XS) y soltar un
+        // widget ancho en un hueco libre lo ajusta para encajar.
+        app.update(cx, |a, cx| {
+            use schwarck_core::models::HomeWidgetSlot as W;
+            a.home_layout = vec![
+                W { id: "kpis".into(), size: "m".into() },
+                W { id: "week".into(), size: "m".into() },
+                W { id: "cashflow".into(), size: "xs".into() },
+                W { id: "categories".into(), size: "xs".into() },
+                W { id: "tasks".into(), size: "xs".into() },
+                W { id: "timer".into(), size: "xs".into() },
+            ];
+            cx.notify();
+        });
+        frames(cx);
+        let cf_b = cx.debug_bounds("home-slot-cashflow").expect("cashflow en XS");
+        let tk_b = cx.debug_bounds("home-slot-tasks").expect("tasks en XS");
+        assert!((f32::from(cf_b.size.height) - f32::from(tk_b.size.height)).abs() < 2.0, "vecinos XS igualan alto: cf={cf_b:?} tk={tk_b:?}");
+        app.update(cx, |a, cx| {
+            a.resize_home_widget("cashflow", "l", cx);
+            a.drop_home_widget_into_gap("cashflow", Some("tasks"), 4, cx);
+        });
+        app.read_with(cx, |a, _| {
+            let cf = a.home_layout.iter().find(|w| w.id == "cashflow").expect("cashflow");
+            assert_eq!(cf.size, "s");
+        });
+        frames(cx);
         // Espacios: el formulario con su icono (de la lista y sin icono) y la marca en la lista.
         app.update(cx, |a, cx| a.go_section(Section::Espacios, cx));
         app.update_in(cx, |a, w, cx| a.space_open_new(None, w, cx));

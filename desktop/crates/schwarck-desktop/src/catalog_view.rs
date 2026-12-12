@@ -12,11 +12,12 @@ use gpui::{
 };
 use schwarck_ui::{
     BtnSize, BtnVariant, Card, CardSurface, CardVariant, ChartSeries, CheckState, ChipVariant,
-    ControlSize, CopyButton, CopyOption, DonutPart, IconName, Kanban, KanbanCard, KanbanColumn, KpiSpec,
+    ControlSize, CopyButton, CopyOption, Density, DonutPart, IconName, Kanban, KanbanCard, KanbanColumn, KpiSpec,
     ListView, LoaderVariant, MenuButton,
     MenuItem, MenuPlacement, PageHeader, Palette, Radius, ScrollArea, SearchWidth, Segmented,
     SegmentedItem, SeriesKind, Space, SplitButton, Stat, StatSize, StatusOption, StatusPill,
     Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TimelineEvent, Toast, Tone, UiTokenExt,
+    WidgetFrame, WidgetSize,
     accordion_item, avatar_group, badge_anchor, breadcrumbs, button, button_group,
     calendar_month_days, close_button, color_from_hex, color_swatch, composed_chart_interactive,
     data_grid_row_at, data_grid_shell, days_in_month, donut_chart_interactive, empty_state,
@@ -32,7 +33,7 @@ use schwarck_ui::{
 };
 
 const CAT_TABS: [(&str, &str, IconName); 5] = [
-    ("kit", "Kit base (Fases 2–4)", IconName::Sparkles),
+    ("kit", "Kit base (Fases 2–5)", IconName::Sparkles),
     ("buttons", "Botones y Selectores", IconName::Sliders),
     ("controls", "Controles HeroUI", IconName::Check),
     ("charts", "Gráficos y DataGrid", IconName::ChartLine),
@@ -1326,6 +1327,50 @@ fn render_tab_kit_base(
             ]),
         );
 
+    let widgets_demo_card = Card::new(p)
+        .header(
+            "WidgetFrame + Density (motor único de widgets para Inicio, Marketing y Portal)",
+            Some("Admite los 5 tamaños (XS..XL), tres densidades (Compact, Regular, Expanded) y siempre iguala el alto de su vecino.".into()),
+            None,
+        )
+        .child(
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(3)
+                .gap_token(Space::M)
+                .child(
+                    WidgetFrame::new(
+                        "Resumen (XS)",
+                        WidgetSize::Xs,
+                        Stat::new("Beneficio", "$2.480", p).size(StatSize::Sm).hint(format!("{:?}", Density::from_size("xs"))),
+                        p,
+                    )
+                    .icon(IconName::ChartLine)
+                    .description("Densidad Compact"),
+                )
+                .child(
+                    WidgetFrame::new(
+                        "Entradas (M)",
+                        WidgetSize::M,
+                        Stat::new("Entradas", "$4.120", p).size(StatSize::Sm).hint("6 meses · tendencia +14%"),
+                        p,
+                    )
+                    .icon(IconName::ChartColumn)
+                    .description("Densidad Regular"),
+                )
+                .child(
+                    WidgetFrame::new(
+                        "Actividad (XL)",
+                        WidgetSize::Xl,
+                        Stat::new("Cobros y entregas", "12 eventos", p).size(StatSize::Sm).hint("Detalle ampliado · iguala alto con vecinos"),
+                        p,
+                    )
+                    .icon(IconName::Clock)
+                    .description("Densidad Expanded"),
+                ),
+        );
+
     div()
         .w_full()
         .flex()
@@ -1336,5 +1381,6 @@ fn render_tab_kit_base(
         .child(stats_card)
         .child(list_demo_card)
         .child(kanban_demo_card)
+        .child(widgets_demo_card)
         .child(toast_and_scroll)
 }

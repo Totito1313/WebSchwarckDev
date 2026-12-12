@@ -3386,17 +3386,17 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 
 /* ── Resumen ───────────────────────────────────────────────────────────── */
 
-/// Los widgets del Resumen del Portal (se ponen, se ordenan y se quitan con «Personalizar»).
+/// Los widgets del Resumen del Portal: todos admiten los 5 tamaños (`XS`–`XL`, Regla 4).
 pub const PORTAL_WIDGETS: &[crate::board::BoardWidget] = &[
-    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
-    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: &["s", "m", "l", "xl"], default_size: "l" },
-    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: &["s", "m", "l"], default_size: "s" },
-    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
-    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: &["xs", "s", "m"], default_size: "s" },
-    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: &["xs", "s", "m"], default_size: "s" },
-    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: &["s", "m", "l"], default_size: "m" },
+    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "m" },
 ];
 
 pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")];

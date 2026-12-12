@@ -21,8 +21,8 @@ use gpui::prelude::FluentBuilder;
 use gpui_component::input::Textarea;
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
-use schwarck_ui::{Pressable, Tip, 
-    CardVariant, hero_card,
+use schwarck_ui::{Pressable, Tip,
+    ALL_WIDGET_SIZES, CardVariant, Density, WidgetBoard, WidgetFrame, WidgetSize, WidgetSpec, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, Kanban,
     KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette,
     SearchWidth, SeriesKind, SortDir, Space, Stat, StatSize, StatusPill, SwitchIcons, SwitchSize,
@@ -30,53 +30,47 @@ use schwarck_ui::{Pressable, Tip,
     animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
-    donut_chart_pro, dot_grid_backdrop, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
+    donut_chart_pro, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
     kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
-    toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro,
+    toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro, widget_span,
 };
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-pub struct WidgetMeta {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub desc: &'static str,
-    pub icon: IconName,
-    pub sizes: &'static [&'static str],
-    pub default_size: &'static str,
-}
+/// Definición única de widget compartida con Marketing y Portal (`schwarck_ui::WidgetSpec`).
+pub type WidgetMeta = WidgetSpec;
 
-/// Catálogo completo de los **15 widgets oficiales** de `src/ui/negocio/home/widgets.jsx`.
+/// Catálogo completo de widgets de Inicio: todos admiten los 5 tamaños (`XS` a `XL`, Regla 4).
 pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
-    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
-    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "l" },
-    WidgetMeta { id: "categories", title: "En qué se fue", desc: "Los gastos del periodo por categoría.", icon: IconName::Wallet, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear o ir a lo que más usas, con un toque.", icon: IconName::Thunderbolt, sizes: &["s", "m", "l", "xl"], default_size: "s" },
-    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: &["s", "m", "l", "xl"], default_size: "m" },
-    WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "monthend", title: "Cómo cierra el mes", desc: "Lo que te queda hoy y lo que quedaría si cobras lo que vence y pagas los gastos fijos.", icon: IconName::Calendar, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "pipeline", title: "Embudo", desc: "Cuántos leads hay en cada paso y cuánto hay en juego.", icon: IconName::Funnel, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Su avance, sus horas y lo que falta por cobrar.", icon: IconName::Folder, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "upcoming", title: "Próximos días", desc: "Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.", icon: IconName::Calendar, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "docs", title: "Documentos recientes", desc: "Lo último que tocaste en facturas, cotizaciones y propuestas.", icon: IconName::SquareArticle, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: &["xs", "s", "m", "l"], default_size: "s" },
-    WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Cobros, firmas, documentos, gastos y clientes nuevos.", icon: IconName::LayoutHeaderCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
-    WidgetMeta { id: "chat", title: "Conversaciones", desc: "Los hilos de tus clientes en el portal y lo que falta por leer.", icon: IconName::Comment, sizes: &["xs", "s", "m"], default_size: "s" },
-    WidgetMeta { id: "mk_week", title: "Marketing esta semana", desc: "Lo que sale en los próximos siete días y lo que espera aprobación.", icon: IconName::Megaphone, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "campaigns", title: "Campañas en marcha", desc: "Su avance en publicaciones y en leads.", icon: IconName::Flag, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "portal", title: "Portal de clientes", desc: "Portales activos, lo que te enviaron y las peticiones.", icon: IconName::Smartphone, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: &["xs", "s"], default_size: "s" },
-    WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: &["m", "l"], default_size: "m" },
-    WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: &["xs", "s"], default_size: "s" },
-    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: &["xs", "s", "m"], default_size: "s" },
+    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    WidgetMeta { id: "categories", title: "En qué se fue", desc: "Los gastos del periodo por categoría.", icon: IconName::Wallet, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear o ir a lo que más usas, con un toque.", icon: IconName::Thunderbolt, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "monthend", title: "Cómo cierra el mes", desc: "Lo que te queda hoy y lo que quedaría si cobras lo que vence y pagas los gastos fijos.", icon: IconName::Calendar, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "pipeline", title: "Embudo", desc: "Cuántos leads hay en cada paso y cuánto hay en juego.", icon: IconName::Funnel, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Su avance, sus horas y lo que falta por cobrar.", icon: IconName::Folder, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "upcoming", title: "Próximos días", desc: "Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.", icon: IconName::Calendar, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "docs", title: "Documentos recientes", desc: "Lo último que tocaste en facturas, cotizaciones y propuestas.", icon: IconName::SquareArticle, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Cobros, firmas, documentos, gastos y clientes nuevos.", icon: IconName::LayoutHeaderCellsLarge, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "chat", title: "Conversaciones", desc: "Los hilos de tus clientes en el portal y lo que falta por leer.", icon: IconName::Comment, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "mk_week", title: "Marketing esta semana", desc: "Lo que sale en los próximos siete días y lo que espera aprobación.", icon: IconName::Megaphone, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "campaigns", title: "Campañas en marcha", desc: "Su avance en publicaciones y en leads.", icon: IconName::Flag, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "portal", title: "Portal de clientes", desc: "Portales activos, lo que te enviaron y las peticiones.", icon: IconName::Smartphone, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
 pub struct ShortcutMeta {
@@ -182,10 +176,6 @@ fn time_greeting() -> &'static str {
 
 
 
-fn slot_units(size: &str) -> u16 {
-    crate::widget_grid::span(size)
-}
-
 fn short_day_es(iso: &str, today: &str) -> String {
     if iso == today {
         return "Hoy".into();
@@ -282,42 +272,21 @@ pub fn render_home(
             p,
         ));
 
-    if app.home_editing {
-        page = page.child(crate::widget_grid::edit_banner(
-            "home",
-            |this, _w, cx| this.reset_home_layout(cx),
-            |this, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx),
-            |this, _w, cx| {
-                this.home_editing = false;
-                cx.notify();
-            },
-            p,
-            cx,
-        ));
-    }
-
-    // Rejilla Bento nativa de 12 columnas (`S=4`, `M=6`, `L=8`, `XL=12`) con Drag-and-Drop real
-    // y huecos punteados (`dot-grid`) donde quede espacio libre en la fila.
-    let mut bento = div()
-        .w_full()
-        .grid()
-        .grid_cols(12)
-        .gap(px(16.0));
-
+    // Motor único `WidgetBoard`: 12 columnas (`XS=3`, `S=4`, `M=6`, `L=8`, `XL=12`) con DnD,
+    // adaptación automática al alto del vecino de fila (`flex flex-col`) y huecos inteligentes.
+    let mut cells: Vec<AnyElement> = Vec::new();
     let mut col_used: u16 = 0;
     let mut gap_seq: usize = 0;
 
     // Fuera de «Personalizar» no quedan huecos: el último widget de una fila incompleta crece.
-    let filled = crate::widget_grid::fill_spans(&app.home_layout.iter().map(|s| slot_units(&s.size)).collect::<Vec<_>>());
+    let filled = crate::widget_grid::fill_spans(&app.home_layout.iter().map(|s| widget_span(&s.size)).collect::<Vec<_>>());
     for (idx, slot) in app.home_layout.iter().enumerate() {
-        let span = if app.home_editing { slot_units(&slot.size) } else { filled[idx] };
+        let span = if app.home_editing { widget_span(&slot.size) } else { filled[idx] };
 
-        // Si este widget salta a la siguiente fila dejando espacio vacío en la anterior,
-        // mostramos un bloque de matriz de puntos (`dot-slot`) en el hueco restante.
         if col_used > 0 && col_used + span > 12 {
             let rem = 12 - col_used;
             let insert_before_id = slot.id.clone();
-            bento = bento.child(render_bento_dot_gap(
+            cells.push(render_bento_dot_gap(
                 gap_seq,
                 rem,
                 app.home_editing,
@@ -342,19 +311,11 @@ pub fn render_home(
                 from_w,
                 to_w,
                 expanding,
-                div().w_full().h_full().child(card_raw),
+                div().w_full().h_full().flex_1().flex().flex_col().child(card_raw),
             )
             .into_any_element()
         } else {
             card_raw
-        };
-
-        let min_h_px = match (slot.id.as_str(), slot.size.as_str()) {
-            ("kpis", "xl") => 122.0,
-            ("kpis", "s") => 400.0,
-            ("kpis", _) => 240.0,
-            ("cashflow", _) => 310.0,
-            _ => 260.0,
         };
 
         let wid_drag = slot.id.clone();
@@ -378,11 +339,12 @@ pub fn render_home(
             .relative()
             .col_span(span)
             .min_w(px(0.0))
-            .min_h(px(min_h_px))
+            .flex()
+            .flex_col()
             .rounded(px(28.0));
 
         if app.home_editing {
-            let allowed_sizes = meta.map(|m| m.sizes).unwrap_or(&["s", "m", "l", "xl"]);
+            let allowed_sizes = meta.map(|m| m.sizes).unwrap_or(ALL_WIDGET_SIZES);
             let cur_size_idx = allowed_sizes.iter().position(|&s| s == slot.size).unwrap_or(0);
             let wid_rz = slot.id.clone();
 
@@ -538,81 +500,33 @@ pub fn render_home(
             }
         }
 
-        bento = bento.child(cell);
+        cells.push(cell.into_any_element());
         col_used = (col_used + span) % 12;
     }
 
-    // Hueco final de la última fila: en modo «Personalizar» se convierte en la tarjeta
-    // punteada «+ Añadir widget» + zona de soltar al final (`Inicio.jsx:337-346`);
-    // en modo normal, si queda espacio libre (`col_used > 0`), muestra un discreto lienzo de puntos.
     if app.home_editing {
-        let add_span = if col_used > 0 && (12 - col_used) >= 4 {
-            12 - col_used
-        } else {
-            if col_used > 0 {
-                let rem = 12 - col_used;
-                bento = bento.child(render_bento_dot_gap(gap_seq, rem, true, None, p, cx));
-            }
-            4
-        };
-        bento = bento.child(
-            div()
-                .id("home-add-slot")
-                .relative()
-                .overflow_hidden()
-                .col_span(add_span)
-                .min_h(px(220.0))
-                .rounded(px(28.0))
-                .border_2()
-                .border_dashed()
-                .border_color(p.border)
-                .cursor_pointer()
-                .hover(move |s| s.bg(p.surface_secondary).border_color(p.accent.opacity(0.65)))
-                .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| {
-                    style.border_color(p.accent).bg(p.accent.opacity(0.09))
-                })
-                .on_drop(cx.listener(|this, dragged: &DraggedHomeWidget, _w, cx| {
-                    this.move_home_widget_to_end(&dragged.id, cx);
-                }))
-                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)))
-                .child(dot_grid_backdrop(18.0, 1.15, p.muted.opacity(if p.dark { 0.24 } else { 0.22 })))
-                .child(
-                    div()
-                        .relative()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .w(px(40.0))
-                                .h(px(40.0))
-                                .rounded_full()
-                                .bg(p.surface)
-                                .border_1()
-                                .border_color(p.border)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(IconName::Plus, 18.0, p.accent_soft_fg)),
-                        )
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.muted).child("Añadir widget"))
-                        .child(div().text_xs().text_color(p.muted.opacity(0.75)).child("o suelta un widget aquí")),
-                ),
-        );
+        let rest = if col_used > 0 { 12 - col_used } else { 12 };
+        cells.push(render_bento_dot_gap(gap_seq, rest.max(3), true, None, p, cx));
     } else if col_used > 0 {
         let rem = 12 - col_used;
-        bento = bento.child(render_bento_dot_gap(gap_seq, rem, false, None, p, cx));
+        cells.push(render_bento_dot_gap(gap_seq, rem, false, None, p, cx));
     }
 
-    // Lienzo de tablero: en modo «Personalizar» se envuelve sobre un fondo sutil de matriz de puntos.
+    let mut board = WidgetBoard::new(app.home_editing, p).cells(cells);
     if app.home_editing {
-        page = page.child(crate::widget_grid::edit_canvas(bento, p));
-    } else {
-        page = page.child(bento);
+        board = board.banner(crate::widget_grid::edit_banner(
+            "home",
+            |this, _w, cx| this.reset_home_layout(cx),
+            |this, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx),
+            |this, _w, cx| {
+                this.home_editing = false;
+                cx.notify();
+            },
+            p,
+            cx,
+        ));
     }
+    page = page.child(board);
 
     if app.home_layout.is_empty() && !app.home_editing {
         // `Inicio.jsx`: un botón con borde de rayas que entra en «Personalizar».
@@ -653,16 +567,13 @@ fn render_bento_dot_gap(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
-    let mut slot = crate::widget_grid::dot_gap(format!("bento-gap-{seq}-{span}"), span, editing, p);
+    let gap_span = span.min(12);
+    let mut slot = crate::widget_grid::dot_gap(format!("bento-gap-{seq}-{gap_span}"), gap_span, editing, p);
     if editing {
         slot = slot
             .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| style.border_2().border_color(p.accent).bg(p.accent.opacity(0.09)))
             .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
-                if let Some(ref before) = target_before {
-                    this.reorder_home_widget_by_id(&dragged.id, before, cx);
-                } else {
-                    this.move_home_widget_to_end(&dragged.id, cx);
-                }
+                this.drop_home_widget_into_gap(&dragged.id, target_before.as_deref(), gap_span, cx);
             }))
             .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)));
     }
@@ -1150,12 +1061,108 @@ fn render_home_widget_slot(
             kpi_group_cols("Cifras", action, vec![c_in, c_out, c_net, c_rec], cols, p).debug_selector(|| "hw-kpis".into()).into_any_element()
         }
 
-        /* ── 2. Entradas y salidas (`ComposedChart` 100 % al unísono sin parpadeo) ── */
+        /* ── 2. Entradas y salidas (5 tamaños XS–XL + 3 densidades) ── */
         "cashflow" => {
-            let hover_cols: Vec<AnyElement> = (0..labels.len())
+            let wsz = WidgetSize::parse(&slot.size);
+            let act = widget_header_with_ctx(
+                "cashflow",
+                editing,
+                (wsz != WidgetSize::Xs).then(|| {
+                    hero_button(
+                        "home-chart-tbl",
+                        if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
+                        BtnVariant::Ghost,
+                        p,
+                    )
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.home_chart_table = !this.home_chart_table;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+                }),
+                p,
+                cx,
+            );
+
+            // Densidad compacta `XS`: resumen claro sin aplastar 12 barras en 250 px (#21, #25).
+            if wsz == WidgetSize::Xs {
+                let total_in: f64 = inc_series.iter().sum();
+                let total_out: f64 = out_series.iter().sum();
+                let total_net = total_in - total_out;
+                let last_lbl = labels.last().cloned().unwrap_or_default();
+                let last_net = net_series.last().copied().unwrap_or(0.0);
+                let base_cur = schwarck_core::models::BASE_CURRENCY;
+                let body = div()
+                    .w_full()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap_token(Space::M)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_token(Space::Xs)
+                            .child(div().text_xs().text_color(p.muted).child("Beneficio 12 meses"))
+                            .child(sw_figure(money(total_net, base_cur), 26.0, if total_net < 0.0 { p.danger } else { p.fg })),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_token(Space::S)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_xs()
+                                    .child(div().flex().items_center().gap(px(6.0)).child(div().size(px(8.0)).rounded_full().bg(p.chart_in)).child(div().text_color(p.muted).child("Entradas")))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(money(total_in, base_cur))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .text_xs()
+                                    .child(div().flex().items_center().gap(px(6.0)).child(div().size(px(8.0)).rounded_full().bg(p.chart_out)).child(div().text_color(p.muted).child("Salidas")))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(money(total_out, base_cur))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pt_token(Space::S)
+                            .border_t_1()
+                            .border_color(p.separator.opacity(0.6))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(format!("Último ({last_lbl})"))
+                            .child(div().font_weight(FontWeight::MEDIUM).text_color(if last_net < 0.0 { p.danger } else { p.success }).child(money(last_net, base_cur))),
+                    );
+                return WidgetFrame::new("Entradas y salidas", wsz, body, p)
+                    .action(act)
+                    .into_any_element();
+            }
+
+            // En `S` mostramos los últimos 6 meses para que las barras y etiquetas respiren; en `M/L/XL`, los 12.
+            let slice_start = if wsz == WidgetSize::S && labels.len() > 6 { labels.len() - 6 } else { 0 };
+            let shown_labels = labels[slice_start..].to_vec();
+            let shown_inc = inc_series[slice_start..].to_vec();
+            let shown_out = out_series[slice_start..].to_vec();
+            let shown_net = net_series[slice_start..].to_vec();
+            let shown_focus = app.home_chart_focus.and_then(|i| i.checked_sub(slice_start));
+
+            let hover_cols: Vec<AnyElement> = (0..shown_labels.len())
                 .map(|i| {
+                    let abs_i = slice_start + i;
                     div()
-                        .id(ElementId::Name(format!("hc-hv-{i}").into()))
+                        .id(ElementId::Name(format!("hc-hv-{abs_i}").into()))
                         .flex_1()
                         .h_full()
                         .cursor_pointer()
@@ -1163,8 +1170,8 @@ fn render_home_widget_slot(
                             if this.home_editing {
                                 return;
                             }
-                            if *hovered && this.home_chart_focus != Some(i) {
-                                this.home_chart_focus = Some(i);
+                            if *hovered && this.home_chart_focus != Some(abs_i) {
+                                this.home_chart_focus = Some(abs_i);
                                 cx.notify();
                             }
                         }))
@@ -1177,13 +1184,14 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let x_btns = labels
+            let x_btns = shown_labels
                 .iter()
                 .enumerate()
                 .map(|(i, lbl)| {
-                    let act = app.home_chart_focus == Some(i);
+                    let abs_i = slice_start + i;
+                    let act = app.home_chart_focus == Some(abs_i);
                     div()
-                        .id(ElementId::Name(format!("hc-x-{i}").into()))
+                        .id(ElementId::Name(format!("hc-x-{abs_i}").into()))
                         .flex_1()
                         .py(px(3.0))
                         .rounded(px(8.0))
@@ -1193,8 +1201,8 @@ fn render_home_widget_slot(
                             if this.home_editing {
                                 return;
                             }
-                            if *hovered && this.home_chart_focus != Some(i) {
-                                this.home_chart_focus = Some(i);
+                            if *hovered && this.home_chart_focus != Some(abs_i) {
+                                this.home_chart_focus = Some(abs_i);
                                 cx.notify();
                             }
                         }))
@@ -1206,28 +1214,6 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let act = widget_header_with_ctx(
-                "cashflow",
-                editing,
-                Some(
-                    hero_button(
-                        "home-chart-tbl",
-                        if app.home_chart_table { "Ver el gráfico" } else { "Ver como tabla" },
-                        BtnVariant::Ghost,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.home_chart_table = !this.home_chart_table;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                ),
-                p,
-                cx,
-            );
-
-            // El foco solo se limpia al salir del contenedor completo del gráfico, nunca entre columnas
-            // contiguas: así el globo, la banda de fondo, el punto y el mes inferior se mueven al unísono.
             let chart_area = div()
                 .id("hc-chart-outer")
                 .w_full()
@@ -1242,15 +1228,15 @@ fn render_home_widget_slot(
                 }))
                 .child(composed_chart_smooth(
                     Some((&app.chart_hover_reg, "home-cashflow")),
-                    labels,
+                    shown_labels,
                     vec![
-                        ChartSeries { name: "Entradas".into(), kind: SeriesKind::Bar, color: p.chart_in, values: inc_series },
-                        ChartSeries { name: "Salidas".into(), kind: SeriesKind::Bar, color: p.chart_out, values: out_series },
-                        ChartSeries { name: "Beneficio".into(), kind: SeriesKind::Line, color: p.fg, values: net_series },
+                        ChartSeries { name: "Entradas".into(), kind: SeriesKind::Bar, color: p.chart_in, values: shown_inc },
+                        ChartSeries { name: "Salidas".into(), kind: SeriesKind::Bar, color: p.chart_out, values: shown_out },
+                        ChartSeries { name: "Beneficio".into(), kind: SeriesKind::Line, color: p.fg, values: shown_net },
                     ],
-                    215.0,
+                    if wsz.density().is_expanded() { 230.0 } else { 205.0 },
                     app.home_chart_table,
-                    app.home_chart_focus,
+                    shown_focus,
                     hover_cols,
                     x_btns,
                     "$",
@@ -1258,7 +1244,9 @@ fn render_home_widget_slot(
                     p,
                 ));
 
-            widget_pro("Entradas y salidas", None, act, false, chart_area, p).into_any_element()
+            WidgetFrame::new("Entradas y salidas", wsz, chart_area, p)
+                .action(act)
+                .into_any_element()
         }
 
         /* ── 3. En qué se fue (`DonutChart` con grosor fijo, texto truncado sin desborde y métricas) ── */
@@ -1319,7 +1307,9 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let layout = if slot.size == "s" { DonutLayout::Stack } else { DonutLayout::Side };
+            let wsz = WidgetSize::parse(&slot.size);
+            let layout = if wsz.density().is_compact() { DonutLayout::Stack } else { DonutLayout::Side };
+            let donut_size = if wsz == WidgetSize::Xs { 122.0 } else { 150.0 };
             let act = widget_header_with_ctx(
                 "categories",
                 editing,
@@ -1345,19 +1335,21 @@ fn render_home_widget_slot(
                             cx.notify();
                         }
                     }))
-                    .child(donut_chart_pro(&cat_parts, "Gastado", money(cat_total, base_cur), 150.0, layout, app.home_donut_focus, legend_rows, p))
+                    .child(donut_chart_pro(&cat_parts, "Gastado", money(cat_total, base_cur), donut_size, layout, app.home_donut_focus, legend_rows, p))
                     .into_any_element()
             };
 
-            widget_pro("En qué se fue", None, act, false, body, p).into_any_element()
+            WidgetFrame::new("En qué se fue", wsz, body, p).action(act).into_any_element()
         }
 
-        /* ── 4. Accesos directos (CSS Grid 2/3/6 + ShortcutPicker 1:1) ────── */
+        /* ── 4. Accesos directos (CSS Grid 1/2/3/4/6 según XS..XL) ────── */
         "shortcuts" => {
-            let cols: u16 = match slot.size.as_str() {
-                "s" => 2,
-                "m" => 3,
-                _ => 6,
+            let cols: u16 = match WidgetSize::parse(&slot.size) {
+                WidgetSize::Xs => 1,
+                WidgetSize::S => 2,
+                WidgetSize::M => 3,
+                WidgetSize::L => 4,
+                WidgetSize::Xl => 6,
             };
             let active_items: Vec<&ShortcutMeta> = app
                 .home_shortcuts
@@ -2988,12 +2980,12 @@ fn render_home_widget_slot(
             widget_pro("Horas de la semana", None, act, false, body, p).into_any_element()
         }
 
-        /* ── 8. Para hoy (`widgets.jsx:169-190`) ──────────────────────────── */
+        /* ── 8. Para hoy (`widgets.jsx:169-190`, densidad Compact/Regular/Expanded) ── */
         "followups" => {
-            // `dueLeads()`: los abiertos con seguimiento hasta hoy, del más antiguo al de hoy.
+            let wsz = WidgetSize::parse(&slot.size);
             let mut due_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.is_due(&today)).collect();
             due_leads.sort_by(|a, b| a.next_at.cmp(&b.next_at));
-            due_leads.truncate(6);
+            due_leads.truncate(wsz.density().list_limit());
 
             let act = widget_header_with_ctx(
                 "followups",
@@ -3007,22 +2999,20 @@ fn render_home_widget_slot(
                 cx,
             );
 
-            widget_pro(
+            WidgetFrame::new(
                 "Para hoy",
-                None,
-                act,
-                true,
+                wsz,
                 if due_leads.is_empty() {
                     empty_state(IconName::Bell, "Todo al día", "Los seguimientos de leads que toquen hoy salen aquí.", None, p).into_any_element()
                 } else {
-                    div().w_full().h_full().flex().flex_col().justify_between().gap(px(8.0)).child(
+                    div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::S).child(
                         div().flex().flex_col().gap(px(2.0)).children(due_leads.into_iter().map(|l| {
                             let lid = l.id.clone();
                             let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
                             let late = next_iso < today.as_str();
                             div()
                                 .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
-                                .px(px(8.0))
+                                .px_token(Space::S)
                                 .py(px(7.0))
                                 .rounded(px(14.0))
                                 .cursor_pointer()
@@ -3052,6 +3042,8 @@ fn render_home_widget_slot(
                 },
                 p,
             )
+            .flush(true)
+            .action(act)
             .into_any_element()
         }
 
@@ -4017,6 +4009,7 @@ fn render_home_widget_slot(
 
         /* ── 13. Documentos recientes (`widgets.jsx:558-583`) ─────────────── */
         "docs" => {
+            let wsz = WidgetSize::parse(&slot.size);
             let mut recent: Vec<&DocRecord> = app.snapshot.docs.iter().collect();
             recent.sort_by(|a, b| {
                 let ka = if a.updated_at.is_empty() { a.issue_date.as_str() } else { a.updated_at.as_str() };
@@ -4055,8 +4048,8 @@ fn render_home_widget_slot(
                     )
                     .into_any_element()
                 } else {
-                    div().w_full().h_full().flex().flex_col().justify_between().gap(px(8.0)).child(
-                        div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(6).map(|d| {
+                    div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::S).child(
+                        div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(wsz.density().list_limit()).map(|d| {
                             let tot = d.totals().total;
                             let did = d.id.clone();
                             let cust = d.customer_name(&app.snapshot.customers);
@@ -4126,19 +4119,23 @@ fn render_home_widget_slot(
         /* ── Las funciones nuevas: conversaciones, marketing, portal, Claude, espacios, copia y conexiones ── */
         "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" => feature_widget(app, slot.id.as_str(), editing, p, cx),
 
-        /* ── 15. Lo último que pasó (`Actividad`: `activity(8)` en un `Timeline`) ── */
+        /* ── 15. Lo último que pasó (`Actividad`: densidad Compact=5 / Regular=8 / Expanded=12) ── */
         _ => {
             use schwarck_core::inicio::{FeedLink, activity, rel_day};
+            let wsz = WidgetSize::parse(&slot.size);
+            let limit = match wsz.density() {
+                Density::Compact => 5,
+                Density::Regular => 8,
+                Density::Expanded => 12,
+            };
             let s = &app.snapshot;
-            let feed = activity(&s.docs, &s.expenses, &s.vendors, &s.customers, &s.leads, 8);
+            let feed = activity(&s.docs, &s.expenses, &s.vendors, &s.customers, &s.leads, limit);
             let last_idx = feed.len().saturating_sub(1);
             let act = widget_header_with_ctx("activity", editing, None, p, cx);
 
-            widget_pro(
+            WidgetFrame::new(
                 "Lo último que pasó",
-                None,
-                act,
-                false,
+                wsz,
                 if feed.is_empty() {
                     empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
                 } else {
@@ -4176,6 +4173,7 @@ fn render_home_widget_slot(
                 },
                 p,
             )
+            .action(act)
             .into_any_element()
         }
     }
