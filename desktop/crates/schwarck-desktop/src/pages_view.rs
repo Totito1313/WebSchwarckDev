@@ -11,7 +11,7 @@ use crate::customers::eyebrow;
 use crate::{ConfirmDelete, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClipboardItem, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
+    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClipboardItem, Context, Corners, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Window, anchored, deferred, div, linear_color_stop, linear_gradient, point, px, relative, size,
 };
@@ -99,15 +99,17 @@ fn cover_bg(color: &str) -> gpui::Background {
 }
 
 /// La portada (`CoverArt`): un color, o el sitio de una imagen subida (que se ve en la web).
-fn cover_art(cover: &Value, p: Palette) -> Option<Div> {
+/// `r`: las cuatro esquinas, porque GPUI no recorta a los hijos con las de su caja.
+fn cover_art(cover: &Value, r: Corners<Pixels>, p: Palette) -> Option<Div> {
+    let round = |d: Div| d.rounded_tl(r.top_left).rounded_tr(r.top_right).rounded_bl(r.bottom_left).rounded_br(r.bottom_right);
     if cover.is_null() || !cover.is_object() {
         return None;
     }
     if cover.get("url").and_then(Value::as_str).is_some_and(|u| !u.is_empty()) {
-        return Some(div().size_full().bg(p.surface_secondary).flex().items_center().justify_center().child(icon(IconName::Picture, 24.0, p.muted)));
+        return Some(round(div()).size_full().bg(p.surface_secondary).flex().items_center().justify_center().child(icon(IconName::Picture, 24.0, p.muted)));
     }
     let color = cover.get("color").and_then(Value::as_str).unwrap_or("sky").to_string();
-    Some(div().size_full().bg(cover_bg(&color)))
+    Some(round(div()).size_full().bg(cover_bg(&color)))
 }
 
 /* ── Estado de la pantalla ─────────────────────────────────────────────── */
@@ -688,16 +690,6 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
 
 fn tree(app: &SchwarckApp, current: Option<&str>, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let q = app.pages_ui.search.read(cx).value().trim().to_string();
-    let focused = app.focused_input == Some(app.pages_ui.search.entity_id());
-    let input = Input::new(&app.pages_ui.search).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
-    let clear = (!q.is_empty()).then(|| {
-        search_clear_button("pg-q-clr", p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.pages_ui.search.update(cx, |s, cx| s.set_value("", w, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-    });
     let mut nav = div().flex().flex_col().gap(px(12.0));
     let all = &app.snapshot.pages;
     if !q.is_empty() {
@@ -726,7 +718,7 @@ fn tree(app: &SchwarckApp, current: Option<&str>, p: Palette, cx: &mut Context<S
         }
         nav = nav.child(div().child(div().px(px(8.0)).pb(px(4.0)).child(eyebrow("Todas", p))).child(div().flex().flex_col().children(rows)));
     }
-    div().flex().flex_col().gap(px(12.0)).child(hero_search_field(input, clear, focused, p)).child(nav)
+    div().flex().flex_col().gap_token(Space::M).child(crate::shared::search_in(app, &app.pages_ui.search, "pg-q-clr", SearchWidth::Full, p, cx)).child(nav)
 }
 
 /* ── Portada de la sección (`Overview`) ────────────────────────────────── */
@@ -761,7 +753,7 @@ fn page_card(app: &SchwarckApp, w: &Work, pg: &Page, p: Palette, cx: &mut Contex
         .bg(p.surface)
         .shadow(p.surface_shadow())
         .cursor_pointer()
-        .child(div().h(px(64.0)).bg(p.surface_secondary).children(cover_art(&pg.cover, p)))
+        .child(div().h(px(64.0)).rounded_t(Radius::Panel.px()).bg(p.surface_secondary).children(cover_art(&pg.cover, Corners { top_left: Radius::Panel.px(), top_right: Radius::Panel.px(), ..Default::default() }, p)))
         .child(
             div()
                 .flex()
@@ -831,7 +823,7 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Empieza desde una plantilla"))
                     .child(div().text_sm().text_color(p.muted).child("Todo se puede cambiar después.")),
             )
-            .child(ScrollArea::horizontal("pg-ov-scroll", p.surface).child(templates)),
+            .child(ScrollArea::horizontal("pg-ov-scroll", p.bg).child(templates)),
     );
     let all = &app.snapshot.pages;
     let favs = pages::favorites(all);
@@ -872,13 +864,12 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let count = app.snapshot.pages.len();
     let mut screen = div().w_full().flex().flex_col().gap(px(24.0));
     if id.is_none() {
-        screen = screen.child(page_header(
-            "TRABAJO",
-            "Páginas",
-            "Notas, guías, briefs y actas. Enlázalas desde cualquier tarea o página escribiendo [[su título]]; dentro, la clave de una tarea o el número de un documento se convierten en enlaces.",
-            Some(new_page_button(app, "header", PageScope::default(), false, "Nueva página", BtnVariant::Primary, p, cx).into_any_element()),
-            p,
-        ));
+        screen = screen.child(
+            PageHeader::new("Páginas", p)
+                .eyebrow("Trabajo")
+                .description("Notas, guías, briefs y actas. Enlázalas desde cualquier tarea o página escribiendo [[su título]]; dentro, la clave de una tarea o el número de un documento se convierten en enlaces.")
+                .action(new_page_button(app, "header", PageScope::default(), false, "Nueva página", BtnVariant::Primary, p, cx)),
+        );
     }
     let mut aside = div().flex().flex_col().gap(px(12.0));
     if id.is_some() {
@@ -906,7 +897,9 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                 .child(new_page_button(app, "aside", PageScope::default(), true, "Nueva", BtnVariant::Secondary, p, cx)),
         );
     }
-    aside = if count > 0 { aside.child(tree(app, id.as_deref(), p, cx)) } else { aside.child(div().px(px(8.0)).text_sm().text_color(p.muted).child("Todavía no hay páginas.")) };
+    if count > 0 {
+        aside = aside.child(tree(app, id.as_deref(), p, cx));
+    }
     let main: AnyElement = match id.as_deref() {
         Some(pid) => match pages::find_page(&app.snapshot.pages, pid) {
             Some(pg) => hero_card(CardVariant::Default, p)
@@ -932,7 +925,10 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         },
         None => overview(app, &w, p, cx).into_any_element(),
     };
-    let grid = if lg {
+    // Sin ninguna página no hay árbol que enseñar: la portada usa todo el ancho.
+    let grid = if count == 0 && id.is_none() {
+        div().w_full().child(main)
+    } else if lg {
         div().w_full().flex().items_start().gap(px(24.0)).child(aside.w(px(260.0)).flex_none()).child(div().flex_1().min_w(px(0.0)).child(main))
     } else if id.is_some() {
         div().w_full().child(main)
@@ -2183,8 +2179,9 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     let mut art = div().flex().min_w(px(0.0)).flex_col().child(bar);
 
     // La portada (`h-36 sm:h-52`) con «Cambiar portada».
-    let has_cover = cover_art(&page.cover, p).is_some();
-    if let Some(cover) = cover_art(&page.cover, p) {
+    let cover = cover_art(&page.cover, Corners::all(Radius::Panel.px()), p);
+    let has_cover = cover.is_some();
+    if let Some(cover) = cover {
         let open = app.pages_ui.menu == Some(PageMenu::Cover);
         let group: SharedString = "pg-cover".into();
         let mut change = div()
@@ -3559,7 +3556,7 @@ pub fn pages_panel(app: &SchwarckApp, customer_id: &str, project_id: &str, p: Pa
             }))
             .into_any_element()
     };
-    crate::customers::panel(
+    panel(
         "Páginas",
         Some(if n == 0 { "Notas, briefs y actas de reunión".to_string() } else { pages::plural(n, "página", "páginas") }),
         Some(action),

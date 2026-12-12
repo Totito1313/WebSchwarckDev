@@ -1,15 +1,28 @@
-//! `PageHeader` cerrado (`#[derive(IntoElement)]` + `RenderOnce`) de `schwarck-ui`.
-//! Incluye `stats(..)` para la tira responsiva de mini widgets bajo el título (Leads, Catálogo).
+//! `PageHeader` cerrado (`#[derive(IntoElement)]` + `RenderOnce`) de `schwarck-ui`: la cabecera de
+//! todas las pantallas y fichas. Enlace para volver, avatar, antetítulo, título con su etiqueta,
+//! descripción, estado, acciones a la derecha y la tira de mini widgets (`stats`).
 
+use crate::buttons::{BtnSize, BtnVariant, button};
 use crate::display::Stat;
+use crate::icons::IconName;
 use crate::tokens::{Palette, Space, TextStyle, UiTokenExt};
-use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
+use gpui::{
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
+use std::rc::Rc;
+
+type BackFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct PageHeader {
+    back: Option<(SharedString, SharedString, BackFn)>,
+    leading: Option<AnyElement>,
     eyebrow: Option<SharedString>,
     title: SharedString,
+    badge: Option<AnyElement>,
     description: Option<SharedString>,
+    below: Option<AnyElement>,
     actions: Vec<AnyElement>,
     stats: Vec<Stat>,
     stats_id: Option<SharedString>,
@@ -20,9 +33,13 @@ pub struct PageHeader {
 impl PageHeader {
     pub fn new(title: impl Into<SharedString>, p: Palette) -> Self {
         Self {
+            back: None,
+            leading: None,
             eyebrow: None,
             title: title.into(),
+            badge: None,
             description: None,
+            below: None,
             actions: Vec::new(),
             stats: Vec::new(),
             stats_id: None,
@@ -31,11 +48,36 @@ impl PageHeader {
         }
     }
 
+    /// Antetítulo pequeño. Siempre sale en mayúsculas, se escriba como se escriba.
     pub fn eyebrow(mut self, text: impl Into<SharedString>) -> Self {
         let s: SharedString = text.into();
         if !s.is_empty() {
-            self.eyebrow = Some(s);
+            self.eyebrow = Some(s.to_uppercase().into());
         }
+        self
+    }
+
+    /// Enlace para volver a la lista, encima del título (fichas).
+    pub fn back(mut self, id: impl Into<SharedString>, label: impl Into<SharedString>, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.back = Some((id.into(), label.into(), Rc::new(on_click)));
+        self
+    }
+
+    /// Avatar, logo o icono a la izquierda del título.
+    pub fn leading(mut self, el: impl IntoElement) -> Self {
+        self.leading = Some(el.into_any_element());
+        self
+    }
+
+    /// Etiqueta al lado del título (el estado de una factura).
+    pub fn badge(mut self, el: impl IntoElement) -> Self {
+        self.badge = Some(el.into_any_element());
+        self
+    }
+
+    /// Fila bajo la descripción (el selector de estado, unos chips).
+    pub fn below(mut self, el: impl IntoElement) -> Self {
+        self.below = Some(el.into_any_element());
         self
     }
 
@@ -80,7 +122,15 @@ impl RenderOnce for PageHeader {
                     .child(eyebrow),
             );
         }
-        text = text.child(div().text_token(TextStyle::Display).text_color(p.fg).child(self.title));
+        text = text.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_token(Space::M)
+                .child(div().min_w(px(0.0)).text_token(TextStyle::Display).text_color(p.fg).child(self.title))
+                .children(self.badge),
+        );
         if let Some(desc) = self.description {
             text = text.child(
                 div()
@@ -90,6 +140,20 @@ impl RenderOnce for PageHeader {
                     .child(desc),
             );
         }
+        if let Some(below) = self.below {
+            text = text.child(div().pt_token(Space::Xs).child(below));
+        }
+        let text = match self.leading {
+            Some(lead) => div()
+                .flex()
+                .min_w(px(0.0))
+                .items_center()
+                .gap_token(Space::M)
+                .child(div().flex_none().child(lead))
+                .child(text)
+                .into_any_element(),
+            None => text.into_any_element(),
+        };
 
         let mut head = div()
             .w_full()
@@ -110,8 +174,20 @@ impl RenderOnce for PageHeader {
             );
         }
 
+        let back = self.back.map(|(id, label, cb)| {
+            let sel = id.clone();
+            button(id, label, BtnVariant::Ghost, BtnSize::Sm, Some(IconName::ArrowLeft), None, false, false, p)
+                .debug_selector(move || sel.to_string())
+                .ml(px(-Space::M.f32()))
+                .self_start()
+                .text_color(p.muted)
+                .on_click(move |_ev, window, cx| cb(window, cx))
+        });
         if self.stats.is_empty() {
-            return head;
+            return match back {
+                Some(b) => div().w_full().flex().flex_col().gap_token(Space::S).child(b).child(head),
+                None => head,
+            };
         }
 
         let n = self.stats.len().max(1);
@@ -131,6 +207,7 @@ impl RenderOnce for PageHeader {
             .flex()
             .flex_col()
             .gap_token(Space::L)
+            .children(back)
             .child(head)
             .child(strip)
     }

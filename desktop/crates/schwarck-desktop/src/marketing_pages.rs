@@ -3,15 +3,16 @@
 
 use std::sync::Arc;
 
-use crate::customers::{eyebrow, panel};
+use crate::customers::eyebrow;
+use crate::shared::{area_box, count_text, input_box, labeled, stat};
 use crate::marketing_view::{MkMenu, brand_mark, brand_of, hexc, post_status_chip};
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
-use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
-use gpui_component::input::{Input, InputState, Textarea, TextareaState};
+use gpui::{AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
+use gpui_component::input::Input;
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
 use schwarck_ui::*;
@@ -24,29 +25,6 @@ fn ratio(format: &str) -> f32 {
         "video" => 9.0 / 16.0,
         _ => 1.0,
     }
-}
-
-fn field_input(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Div {
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p)
-}
-
-fn field_area(app: &SchwarckApp, st: &Entity<TextareaState>, p: Palette) -> Div {
-    hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(st).appearance(false)).into_any_element(), app.focused_input == Some(st.entity_id()), false, None, p)
-}
-
-fn labeled(label: &str, hint: Option<&str>, control: Div, p: Palette) -> Div {
-    hero_text_field(Some(label.to_string().into()), false, hint.map(|h| SharedString::from(h.to_string())), None, control, p)
-}
-
-/// `Stat` de `parts.jsx` con su icono arriba a la derecha.
-fn stat_icon(label: &str, value: String, sub: String, ico: Option<IconName>, tone: Option<gpui::Hsla>, p: Palette) -> Div {
-    hero_card(CardVariant::Default, p)
-        .h_full()
-        .min_w(px(0.0))
-        .child(div().flex().items_start().justify_between().gap(px(8.0)).child(eyebrow(label, p)).children(ico.map(|i| icon(i, 16.0, p.muted))))
-        .child(sw_figure(value, 36.0, tone.unwrap_or(p.fg)).truncate())
-        .when(!sub.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(sub)))
 }
 
 /* ── La publicación ────────────────────────────────────────────────────── */
@@ -104,16 +82,15 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     );
     let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(nav).child(actions);
     let big = app.view_w >= 640.0;
-    let title = Input::new(&app.mk.title).appearance(false).text_size(px(if big { 36.0 } else { 30.0 })).font_weight(FontWeight::SEMIBOLD).py(px(4.0)).w_full();
+    let title = crate::shared::title_input(app, &app.mk.title, false, p);
 
     // «Etapa».
     let steps: Vec<(String, Option<String>)> = mk::POST_STATUS.iter().map(|(_, l)| ((*l).to_string(), None)).collect();
     let current = if at == last { mk::POST_STATUS.len() } else { at };
-    let etapa = widget_pro(
+    let etapa = panel(
         "Etapa",
         None,
         Some(div().text_xs().text_color(p.muted).child(mk::status_label(&x.status)).into_any_element()),
-        false,
         stepper("mk-stage", steps, current, StepTarget::Post(x.id.clone()), false, p, cx),
         p,
     );
@@ -152,7 +129,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         .child(sel("mk-brand", "Marca", x.brand_id.clone(), brands, cx))
         .child(sel("mk-campaign", "Campaña", if x.campaign_id.is_empty() { "_none".into() } else { x.campaign_id.clone() }, camps, cx))
         .child(post_date_field(app, &x.date, p, cx))
-        .child(labeled("Hora", None, field_input(app, &app.mk.time, p), p))
+        .child(labeled("Hora", None, input_box(app, &app.mk.time, false, p), p))
         .child(sel("mk-format", "Formato", x.format.clone(), formats, cx))
         .child(sel("mk-role", "Rol en el embudo", x.role.clone(), roles, cx))
         .child(sel("mk-category", "Categoría", x.category.clone(), cats, cx));
@@ -161,12 +138,11 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         opts.extend(pillars.iter().map(|x| (x.clone(), x.clone(), None)));
         plan = plan.child(sel("mk-pillar", "Pilar", if x.pillar.is_empty() { "_none".into() } else { x.pillar.clone() }, opts, cx));
     }
-    let planning = widget_pro(
+    let planning = panel(
         "Planificación",
         None,
         None,
-        false,
-        div().w_full().flex().flex_col().gap(px(16.0)).child(plan).child(labeled("Guion visual", None, field_area(app, &app.mk.script, p), p)),
+        div().w_full().flex().flex_col().gap(px(16.0)).child(plan).child(labeled("Guion visual", None, area_box(app, &app.mk.script, p), p)),
         p,
     );
 
@@ -225,9 +201,9 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             .flex_col()
             .gap(px(12.0))
             .child(div().flex().justify_end().child(group))
-            .child(field_area(app, &app.mk.copy_ig, p))
+            .child(area_box(app, &app.mk.copy_ig, p))
             .child(div().mt(px(-4.0)).flex().justify_end().text_xs().text_color(p.muted).child(format!("{} / 2.200", x.copy_ig.chars().count())))
-            .child(labeled("Hashtags", None, field_input(app, &app.mk.hashtags, p), p))
+            .child(labeled("Hashtags", None, input_box(app, &app.mk.hashtags, false, p), p))
             .when(!sets.is_empty(), |d| {
                 // Los grupos de hashtags de la marca: un clic los suma a los de la pieza.
                 let mut row = div().mt(px(-4.0)).flex().flex_wrap().gap(px(6.0));
@@ -259,9 +235,9 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             BtnVariant::Tertiary,
             p,
         );
-        div().flex().flex_col().gap(px(12.0)).child(div().flex().justify_end().child(group)).child(field_area(app, &app.mk.copy_fb_in, p))
+        div().flex().flex_col().gap(px(12.0)).child(div().flex().justify_end().child(group)).child(area_box(app, &app.mk.copy_fb_in, p))
     };
-    let copy = widget_pro("Copy", None, Some(copy_tabs.into_any_element()), false, copy_body, p);
+    let copy = panel("Copy", None, Some(copy_tabs.into_any_element()), copy_body, p);
 
     // «Resultados».
     let mut steppers = div().w_full().grid().grid_cols(if big { 4 } else { 2 }).gap_x(Space::L.px()).gap_y(px(20.0));
@@ -296,11 +272,10 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             }))
             .into_any_element()
     };
-    let results = widget_pro(
+    let results = panel(
         "Resultados",
         None,
         Some(div().text_xs().text_color(p.muted).child(format!("Interacción: {}", mk::pct_text(eng))).into_any_element()),
-        false,
         div()
             .w_full()
             .flex()
@@ -313,15 +288,15 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
                     .grid()
                     .grid_cols(if big { 2 } else { 1 })
                     .gap(px(16.0))
-                    .child(labeled("Enlace a la publicación", None, field_input(app, &app.mk.url, p), p))
+                    .child(labeled("Enlace a la publicación", None, input_box(app, &app.mk.url, false, p), p))
                     .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Leads que trajo")).child(div().min_h(px(40.0)).flex().items_center().child(leads_box))),
             ),
         p,
     );
-    let notes = labeled("Notas", None, field_area(app, &app.mk.notes, p), p);
+    let notes = panel("Notas", None, None, area_box(app, &app.mk.notes, p), p);
     let id_del = x.id.clone();
     let title_del = if x.title.is_empty() { "la publicación".to_string() } else { x.title.clone() };
-    let delete = div().child(
+    let delete = div().flex().justify_end().child(
         hero_button_icon("mk-post-del", IconName::TrashBin, "Eliminar la publicación", BtnVariant::DangerSoft, p).on_click(cx.listener(move |this, _ev, _w, cx| {
             this.request_delete(
                 ConfirmDelete { table: "crm_posts", ids: vec![id_del.clone()], heading: format!("¿Eliminar «{title_del}»?"), message: String::new(), close_editor: true },
@@ -553,16 +528,6 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     let when = (!c.start.is_empty()).then(|| format!("{} → {}", date_text_es(&c.start), if c.end.is_empty() { "sin final".to_string() } else { date_text_es(&c.end) }));
     let sub: Vec<String> = [b.map(|b| b.name.clone()), when].into_iter().flatten().collect();
     let status_btn = crate::marketing_view::campaign_status_menu(app, c, p, cx);
-    let text = div()
-        .flex()
-        .min_w(px(0.0))
-        .flex_1()
-        .flex_col()
-        .gap(px(4.0))
-        .child(eyebrow("Campaña", p))
-        .child(div().text_size(px(if app.view_w >= 640.0 { 30.0 } else { 24.0 })).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(c.name.clone()))
-        .child(div().text_sm().text_color(p.muted).child(sub.join(" · ")))
-        .child(div().mt(px(4.0)).flex().flex_wrap().items_center().gap(px(8.0)).child(status_btn).when(!c.goal.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(c.goal.clone()))));
     let cid_edit = c.id.clone();
     let cid_lead = c.id.clone();
     let cid_post = c.id.clone();
@@ -580,43 +545,35 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         p,
     );
     let new_post = hero_button_md("mk-cmp-post", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_campaign_post(&cid_post, cx)));
-    let back = icon_button("mk-cmp-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("campanas", cx)));
-    let head = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_start()
-        .gap(px(12.0))
-        .child(back)
-        .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 48.0))
-        .child(text)
-        .child(group)
-        .child(new_post);
-
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let head = PageHeader::new(c.name.clone(), p)
+        .back("mk-cmp-x", "Campañas", crate::shared::cb0(cx, |this, _w, cx| this.mk_go_view("campanas", cx)))
+        .leading(div().size(px(56.0)).flex().items_center().justify_center().rounded_token(Radius::Card).bg(hexc(&color)).child(icon(IconName::Flag, 24.0, gpui::white())))
+        .eyebrow("Campaña")
+        .description(sub.join(" · "))
+        .below(div().flex().flex_wrap().items_center().gap_token(Space::S).child(status_btn).when(!c.goal.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(c.goal.clone()))))
+        .action(group)
+        .action(new_post);
     let cur = if c.currency.is_empty() { BASE_CURRENCY } else { c.currency.as_str() };
     let stats = div()
         .w_full()
         .grid()
         .grid_cols(if app.view_w >= 1024.0 { 4 } else { 2 })
         .gap(px(12.0))
-        .child(stat_icon(
+        .child(stat(
             "Publicaciones",
             format!("{} / {}", s.published.len(), s.posts.len()),
             if s.reach > 0.0 { format!("{} de alcance", mk::big_num(s.reach)) } else { "Publicadas del total".into() },
-            Some(IconName::Calendar),
             None,
             p,
-        ))
-        .child(stat_icon(
+        ).icon(IconName::Calendar))
+        .child(stat(
             "Leads",
             if s.target > 0.0 { format!("{} / {}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() },
-            plural(s.won.len(), "ganado", "ganados"),
-            Some(IconName::Funnel),
+            count_text(s.won.len(), "ganado", "ganados"),
             None,
             p,
-        ))
-        .child(stat_icon(
+        ).icon(IconName::Funnel))
+        .child(stat(
             "Coste por lead",
             s.cpl.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()),
             if s.spent != 0.0 {
@@ -627,17 +584,15 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
                 "Sin presupuesto".into()
             },
             None,
-            None,
             p,
         ))
-        .child(stat_icon(
+        .child(stat(
             "Ventas",
             money(s.won_value, cur),
             s.roi.map(|r| format!("Retorno del {} %", (r * 100.0).round() as i64)).unwrap_or_else(|| "De los leads ganados".into()),
-            Some(IconName::ChartColumn),
-            s.roi.filter(|r| *r < 0.0).map(|_| p.danger),
+            s.roi.filter(|r| *r < 0.0).map(|_| Tone::Danger),
             p,
-        ));
+        ).icon(IconName::ChartColumn));
 
     let row_link = |key: String, title: String, sub: String, chip: Div| {
         let hover = p.surface_secondary;
@@ -663,7 +618,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         for x in list {
             let e = mk::engagement(x);
             let n = mk::leads_of(x, &app.snapshot.leads).len();
-            let sub: Vec<String> = [Some(date_text_es(&x.date)).filter(|d| !d.is_empty()), e.map(|_| format!("Interacción {}", mk::pct_text(e))), (n > 0).then(|| plural(n, "lead", "leads"))].into_iter().flatten().collect();
+            let sub: Vec<String> = [Some(date_text_es(&x.date)).filter(|d| !d.is_empty()), e.map(|_| format!("Interacción {}", mk::pct_text(e))), (n > 0).then(|| count_text(n, "lead", "leads"))].into_iter().flatten().collect();
             let pid = x.id.clone();
             ul = ul.child(
                 row_link(format!("mk-cmp-p-{}", x.id), if x.title.is_empty() { "Sin título".into() } else { x.title.clone() }, sub.join(" · "), post_status_chip(&x.status, p))
@@ -903,64 +858,28 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let brief_btn = hero_button_md("mk-brd-brief", Some(IconName::Copy), "Copiar ficha", BtnVariant::Secondary, p)
         .tip("La marca en texto, para pegarla en Claude o pasarla a quien diseña", p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy_brand_brief(&bid_brief, cx)));
-    // Arriba a la izquierda, juntos: volver, el logo y el nombre. Las acciones, a la derecha
-    // (y debajo, alineadas a la izquierda, si no caben).
-    let title = div()
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .flex_1()
-        .min_w(px(280.0))
-        .child(icon_button("mk-brd-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))))
-        .child(brand_logo_tile(app, b, 56.0, p))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .flex_1()
-                .flex_col()
-                .gap(px(2.0))
-                .child(eyebrow("Marca", p))
-                .child(div().truncate().text_size(px(if app.view_w >= 640.0 { 28.0 } else { 22.0 })).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if b.name.is_empty() { "Sin nombre".to_string() } else { b.name.clone() }))
-                .child(div().truncate().text_sm().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos abajo.".to_string() } else { sub.join(" · ") })),
-        );
-    let head = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .child(title)
-        .child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(group).child(brief_btn).child(new_post));
-
     // Sus cifras: este mes, lo que viene, leads y seguidores.
     let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, &schwarck_core::models::today_iso());
-    let figure = |label: &str, value: String, ico: IconName| {
-        div()
-            .flex_1()
-            .min_w(px(150.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .rounded(px(18.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .p(px(12.0))
-            .child(div().size(px(32.0)).flex_none().flex().items_center().justify_center().rounded(px(10.0)).bg(p.surface_secondary).child(icon(ico, 15.0, p.muted)))
-            .child(div().flex().flex_col().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string())))
-    };
-    let figures = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .gap(px(12.0))
-        .child(figure("Este mes", pulse.month.to_string(), IconName::Calendar))
-        .child(figure(if b.cadence > 0.0 { "Esta semana, de su cadencia" } else { "Esta semana" }, if b.cadence > 0.0 { format!("{} de {}", pulse.week, schwarck_core::models::js_number(b.cadence)) } else { pulse.week.to_string() }, IconName::ChartColumn))
-        .child(figure("Por publicar", pulse.upcoming.to_string(), IconName::Clock))
-        .child(figure("Leads este mes", pulse.leads_month.to_string(), IconName::Funnel))
-        .child(figure("Seguidores", if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, IconName::Persons));
+    let figure = |label: &'static str, value: String, ico: IconName| Stat::new(label, value, p).size(StatSize::Sm).icon(ico);
+    let head = PageHeader::new(if b.name.is_empty() { "Sin nombre".to_string() } else { b.name.clone() }, p)
+        .back("mk-brd-x", "Marcas", crate::shared::cb0(cx, |this, _w, cx| this.mk_go_view("marcas", cx)))
+        .leading(brand_logo_tile(app, b, 56.0, p))
+        .eyebrow("Marca")
+        .description(if sub.is_empty() { "Completa sus datos abajo.".to_string() } else { sub.join(" · ") })
+        .action(group)
+        .action(brief_btn)
+        .action(new_post)
+        .stats(
+            "mk-brd-stats",
+            vec![
+                figure("Este mes", pulse.month.to_string(), IconName::Calendar),
+                figure(if b.cadence > 0.0 { "Esta semana, de su cadencia" } else { "Esta semana" }, if b.cadence > 0.0 { format!("{} de {}", pulse.week, schwarck_core::models::js_number(b.cadence)) } else { pulse.week.to_string() }, IconName::ChartColumn),
+                figure("Por publicar", pulse.upcoming.to_string(), IconName::Clock),
+                figure("Leads este mes", pulse.leads_month.to_string(), IconName::Funnel),
+                figure("Seguidores", if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, IconName::Persons),
+            ],
+            app.view_w,
+        );
 
     // Su portal: un portal por marca para que su cliente (y solo quien trabaja para ella) entre.
     // Hasta saber qué portales hay no se dice «sin portal» ni se ofrece crear otro.
@@ -1005,8 +924,8 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             None => hero_button_icon("mk-brd-portal-new", IconName::Plus, "Crear portal", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid_portal, w, cx))).into_any_element(),
         });
 
-    let input = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_input(app, app.mk.b_input(key), p), p);
-    let area = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_area(app, app.mk.b_area(key), p), p);
+    let input = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, input_box(app, app.mk.b_input(key), false, p), p);
+    let area = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, area_box(app, app.mk.b_area(key), p), p);
     let two = |a: Div, b2: Div| div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 2 } else { 1 }).gap(px(12.0)).child(a).child(b2);
     let has_logo = !b.logo.is_empty();
     let bid_logo = b.id.clone();
@@ -1083,7 +1002,8 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .child(icon_field)
             .child(colors)
             .child(input("fonts", "Tipografía", None))
-            .child(area("tone", "Tono de voz", None)),
+            .child(area("tone", "Tono de voz", None))
+            .child(area("guidelines", "Pautas de diseño", None)),
         p,
     );
     let strategy = panel(
@@ -1100,8 +1020,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .child(input("cta", "Llamada a la acción", None))
             .child(input("link", "Enlace", Some("Sustituye a «link en la bio» al adaptar un copy a Facebook.")))
             .child(area("hashtags", "Hashtags de la marca", Some("Se ponen solos en cada publicación nueva.")))
-            .child(area("hashtagSets", "Grupos de hashtags", Some("Uno por línea, «Nombre: #uno #dos». Se añaden con un toque al escribir una publicación.")))
-            .child(area("guidelines", "Pautas de diseño", None)),
+            .child(area("hashtagSets", "Grupos de hashtags", Some("Uno por línea, «Nombre: #uno #dos». Se añaden con un toque al escribir una publicación."))),
         p,
     );
     let lg = app.view_w >= 1024.0;
@@ -1261,7 +1180,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             cx,
         )
     })));
-    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(figures).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
+    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
 }
 
 /// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), entera y

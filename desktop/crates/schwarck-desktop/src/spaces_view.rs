@@ -20,22 +20,31 @@ fn counts(app: &SchwarckApp, id: &str) -> (usize, usize, f64) {
     (projects, open, minutes / 60.0)
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let new_btn = hero_button_icon("sp-new", IconName::Plus, "Nuevo espacio", BtnVariant::Primary, p)
-        .on_click(cx.listener(|this, _ev, w, cx| this.space_open_new(None, w, cx)))
-        .into_any_element();
-    let header = page_header(
-        "Negocio",
-        "Espacios",
-        "Dónde se trabaja: cada cliente o frente en su espacio, con subdivisiones si hace falta. Elegir uno arriba muestra solo lo suyo y lo de sus subdivisiones.",
-        Some(new_btn),
-        p,
-    );
-    let col = div().w_full().flex().flex_col().gap(px(20.0)).child(header);
+    let new_btn = hero_button_md("sp-new", Some(IconName::Plus), "Nuevo espacio", BtnVariant::Primary, p)
+        .on_click(cx.listener(|this, _ev, w, cx| this.space_open_new(None, w, cx)));
+    let active: Vec<&Space> = app.spaces.iter().filter(|s| !s.archived).collect();
+    let archived = app.spaces.len() - active.len();
+    let groups: std::collections::BTreeSet<&str> = active.iter().map(|s| s.group.as_str()).filter(|g| !g.is_empty()).collect();
+    let billing = active.iter().filter(|s| s.invoicing).count();
+    let stat = |label: &'static str, n: usize, ico: IconName| Stat::new(label, n.to_string(), p).size(StatSize::Sm).icon(ico);
+    let mut header = PageHeader::new("Espacios", p)
+        .eyebrow("Negocio")
+        .description("Dónde se trabaja: cada cliente o frente en su espacio, con subdivisiones si hace falta. Elegir uno arriba muestra solo lo suyo y lo de sus subdivisiones.")
+        .action(new_btn);
+    if !app.spaces.is_empty() {
+        header = header.stats(
+            "sp-stats",
+            vec![
+                stat("Espacios activos", active.len(), IconName::Folder),
+                stat("Facturan desde la app", billing, IconName::Receipt),
+                stat("Grupos", groups.len(), IconName::Persons),
+                stat("Archivados", archived, IconName::Archive),
+            ],
+            app.view_w,
+        );
+    }
+    let col = crate::shared::screen().child(header);
     let rows = spaces::tree(&app.spaces, true);
     if rows.is_empty() {
         let first = hero_button_icon("sp-first", IconName::Plus, "Crear el primero", BtnVariant::Primary, p)
@@ -45,36 +54,6 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .child(empty_state(IconName::Folder, "Todavía no hay espacios", "Crea uno por cliente o frente de trabajo.", Some(first), p))
             .into_any_element();
     }
-
-    // Las cifras de arriba.
-    let active: Vec<&Space> = app.spaces.iter().filter(|s| !s.archived).collect();
-    let archived = app.spaces.len() - active.len();
-    let groups: std::collections::BTreeSet<&str> = active.iter().map(|s| s.group.as_str()).filter(|g| !g.is_empty()).collect();
-    let billing = active.iter().filter(|s| s.invoicing).count();
-    let stat = |label: &str, value: String, ico: IconName| {
-        div()
-            .flex_1()
-            .min_w(px(160.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .rounded(px(20.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .p(px(14.0))
-            .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(p.surface_secondary).child(icon(ico, 16.0, p.muted)))
-            .child(div().flex().flex_col().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string())))
-    };
-    let stats = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .gap(px(12.0))
-        .child(stat("Espacios activos", active.len().to_string(), IconName::Folder))
-        .child(stat("Facturan desde la app", billing.to_string(), IconName::Receipt))
-        .child(stat("Grupos", groups.len().to_string(), IconName::Persons))
-        .child(stat("Archivados", archived.to_string(), IconName::Archive));
 
     // Los espacios por grupo: cada grupo en su tarjeta, con sus espacios y sus subdivisiones.
     let mut sections: Vec<(String, Vec<(&Space, usize)>)> = Vec::new();
@@ -95,7 +74,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     }
     // Los que no tienen grupo, al final.
     sections.sort_by_key(|(g, _)| g.is_empty());
-    let mut page = col.child(stats);
+    let mut page = col;
     for (group, list) in sections {
         let title = if group.is_empty() { "Sin grupo".to_string() } else { group.clone() };
         let n = list.iter().filter(|(_, d)| *d == 0).count();
@@ -120,7 +99,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                         .px(px(4.0))
                         .child(icon(if group.is_empty() { IconName::Folder } else { IconName::Persons }, 14.0, p.muted))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title))
-                        .child(div().text_xs().text_color(p.muted).child(plural(n, "espacio", "espacios"))),
+                        .child(div().text_xs().text_color(p.muted).child(crate::shared::count_text(n, "espacio", "espacios"))),
                 )
                 .child(card),
         );
@@ -239,8 +218,7 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().flex_none().text_xs().font_family("monospace").font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(s.key.clone()))
-                        // Un nombre largo se corta con «…»; la clave se queda entera.
+                        // La clave ya está en su cuadro de color; un nombre largo se corta con «…».
                         .child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(p.fg).truncate().child(s.name.clone())),
                 )
                 .child(tags),

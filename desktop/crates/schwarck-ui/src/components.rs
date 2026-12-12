@@ -7,7 +7,7 @@ use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
 use crate::motion::{animate_fill, animate_toast_enter};
-use crate::tokens::{ControlSize, FIGURE_FONT, Palette, Radius, Space, TextStyle, Tone, UiTokenExt};
+use crate::tokens::{ControlSize, FIGURE_FONT, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{AnimationExt, StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
@@ -377,35 +377,8 @@ pub fn surface_card(p: Palette) -> Div {
         .w_full()
         .rounded_token(Radius::Panel)
         .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
         .shadow(p.surface_shadow())
-        .p(px(18.0))
-}
-
-/// `PageHeader` exacto de `src/ui/kit/parts.jsx` (`sw-eyebrow` 11px/600 + `h1` `sm:text-3xl` 30/36 `font-semibold` + `text-sm`).
-pub fn page_header(
-    eyebrow: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    description: impl Into<SharedString>,
-    actions: Option<AnyElement>,
-    p: Palette,
-) -> Div {
-    let eyebrow: SharedString = eyebrow.into();
-    let description: SharedString = description.into();
-    let mut text = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::Xs);
-    if !eyebrow.is_empty() {
-        text = text.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow));
-    }
-    text = text.child(div().text_token(TextStyle::Display).text_color(p.fg).child(title.into()));
-    if !description.is_empty() {
-        text = text.child(div().max_w(px(672.0)).text_token(TextStyle::Body).text_color(p.muted).child(description));
-    }
-    let mut row = div().w_full().flex().flex_wrap().items_end().justify_between().gap_token(Space::L).child(text);
-    if let Some(a) = actions {
-        row = row.child(div().flex().flex_wrap().items_center().gap_token(Space::S).child(a));
-    }
-    row
+        .p_token(Space::L)
 }
 
 /// `Kpi` con `TrendChip` y **línea de tendencia `Sparkline` vectorial** (`src/ui/pro/Widget.jsx`).

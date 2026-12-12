@@ -4,7 +4,7 @@
 //! conversación; a la derecha lo que la define (proyecto, prioridad, fechas, valor y tarifa), su
 //! tiempo y «Más». Cada cambio se guarda solo, como en la web.
 
-use crate::customers::{eyebrow, hover_underline, panel};
+use crate::customers::{eyebrow, hover_underline};
 use crate::projects::{StepTarget, stepper};
 use crate::richtext::rich_text;
 use crate::tasks::{progress_track, title_of};
@@ -127,13 +127,6 @@ fn crumb(id: &'static str, p: Palette) -> Stateful<Div> {
 
 fn slash(p: Palette) -> Div {
     div().flex_none().text_color(p.muted).child("/")
-}
-
-/// `Input variant="secondary"`: el campo sobre `--default`.
-fn secondary_field(control: AnyElement, focused: bool, p: Palette) -> Div {
-    let hover = p.default_hover;
-    let frame = hero_field_group(control, focused, false, p).bg(p.surface_tertiary);
-    if focused { frame } else { frame.hover(move |s| s.bg(hover)) }
 }
 
 /// `AmountField` con su etiqueta y su descripción.
@@ -360,29 +353,15 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     }
     let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(nav).child(actions);
 
-    /* Título grande, escrito en el sitio (`text-3xl sm:text-4xl font-semibold tracking-tight`).
-     * `Input` pone su propio tamaño, alto y color y después lo que se le pasa: va en él. */
-    let (size_px, line_px) = if app.view_w >= 640.0 { (36.0, 40.0) } else { (30.0, 36.0) };
-    let title_input = Input::new(&app.task_in.title)
-        .appearance(false)
-        .px(px(0.0))
-        .py(px(0.0))
-        .w_full()
-        .h(px(line_px))
-        .text_size(px(size_px))
-        .line_height(px(line_px))
-        .font_weight(FontWeight::SEMIBOLD);
-    let title_input = if done { title_input.text_color(p.muted).line_through() } else { title_input.text_color(p.fg) };
-    let title = div().w_full().py(px(4.0)).child(title_input);
+    let title = crate::shared::title_input(app, &app.task_in.title, done, p);
 
     /* Sus estados: tocar uno la lleva ahí */
     let status_ix = TASK_ORDER.iter().position(|s| *s == t.status).unwrap_or(0);
     let steps: Vec<(String, Option<String>)> = TASK_ORDER.iter().map(|s| (task_status_label(s).to_string(), None)).collect();
-    let estado = widget_pro(
+    let estado = panel(
         "Estado",
         None,
         Some(div().text_xs().text_color(p.muted).child(task_status_label(&t.status).to_string()).into_any_element()),
-        false,
         div().mx(px(-4.0)).overflow_hidden().px(px(4.0)).child(stepper(
             "tk-step",
             steps,
@@ -451,7 +430,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     }
     let check_empty = app.task_in.check.read(cx).value().trim().is_empty();
     let check_input = Input::new(&app.task_in.check).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    let check_field = secondary_field(check_input.into_any_element(), app.focused_input == Some(app.task_in.check.entity_id()), p);
+    let check_field = hero_field_secondary(check_input.into_any_element(), app.focused_input == Some(app.task_in.check.entity_id()), p);
     let mut add = button("tkchk-add", "Añadir", BtnVariant::Tertiary, BtnSize::Sm, Some(IconName::Plus), None, check_empty, false, p);
     if !check_empty {
         add = add.on_click(cx.listener(|this, _ev, window, cx| this.task_add_check(window, cx)));
@@ -623,7 +602,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             if is_fixed(t) { "No cuenta: tiene valor fijo." } else { "Vacía: la del proyecto o la de Ajustes." },
             p,
         ));
-    let details = widget_pro("Detalles", None, None, false, details, p);
+    let details = panel("Detalles", None, None, details, p);
 
     // «Tiempo»: lo registrado, lo que vale y las cinco últimas entradas.
     let fixed = is_fixed(t);
@@ -681,7 +660,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         }
     }
     let time_action = timing.then(|| hero_chip_sized("En marcha", Tone::Accent, ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element());
-    let time = widget_pro("Tiempo", None, time_action, false, time_body, p);
+    let time = panel("Tiempo", None, time_action, time_body, p);
 
     // «Más»: copiar la clave o la tarea como texto y eliminar (con confirmación).
     let (key_copy, key_toast) = (key.clone(), format!("{key} copiada"));
@@ -714,7 +693,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         )
         .child(
             button("tk-delete", "Eliminar la tarea", BtnVariant::DangerSoft, BtnSize::Sm, Some(IconName::TrashBin), None, false, false, p)
-                .w_full()
+                .self_start()
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.request_delete(
                         ConfirmDelete {
@@ -728,7 +707,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                     );
                 })),
         );
-    let more = widget_pro("Más", None, None, false, more, p);
+    let more = panel("Más", None, None, more, p);
 
     let aside = div().flex().min_w(px(0.0)).flex_col().gap(px(16.0)).child(details).child(time).child(more);
     let grid = if lg {

@@ -3,11 +3,12 @@
 //! ruta `#/documentos/:id`) con sus cifras, líneas, cliente, pagos e historial. Cobrar, convertir en
 //! factura y anular se hacen aquí; la hoja (líneas, diseño, enlace e imprimir) se edita en el editor.
 
-use crate::customers::{eyebrow, hover_underline, panel};
+use crate::customers::hover_underline;
+use crate::shared::stat;
 use crate::{ModalKind, SchwarckApp, Section, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px,
 };
 use schwarck_core::finance::{DocTotals, round2};
@@ -248,24 +249,6 @@ pub fn doc_history(d: &DocRecord, linked: Option<&DocRecord>) -> Vec<HistEntry> 
     }
     items.sort_by(|a, b| a.at.cmp(&b.at));
     items
-}
-
-/// `Stat` de `parts.jsx:34` con su icono opcional a la derecha de la etiqueta.
-fn stat(label: &str, value: String, sub: String, tone: Option<Hsla>, ico: Option<IconName>, p: Palette) -> Div {
-    hero_card(CardVariant::Default, p)
-        .h_full()
-        .min_w(px(0.0))
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(8.0))
-                .child(eyebrow(label, p))
-                .children(ico.map(|i| icon(i, 16.0, p.muted))),
-        )
-        .child(sw_figure(value, 36.0, tone.unwrap_or(p.fg)).truncate())
-        .child(div().truncate().text_xs().text_color(p.muted).child(sub))
 }
 
 /// Filas de la leyenda del `DonutChart` con su foco al pasar (en unísono con el anillo).
@@ -1025,22 +1008,6 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         (!d.invoice_id.is_empty()).then(|| app.snapshot.docs.iter().find(|x| x.id == d.invoice_id).cloned()).flatten();
     let wide = app.view_w >= 1024.0;
 
-    // `Link href={LIST_HASH[type]}` con la flecha y el plural del tipo.
-    let back = div()
-        .id("dc-back")
-        .self_start()
-        .flex()
-        .items_center()
-        .rounded(px(12.0))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.muted)
-        .cursor_pointer()
-        .hover(hover_underline(p))
-        .child(icon(IconName::ArrowLeft, 16.0, p.muted))
-        .child(plural(&d.doc_type))
-        .on_click(cx.listener(|this, _ev, w, cx| this.close_doc_page(w, cx)));
-
     // `PageHeader`: la palabra del tipo, el título (o el número) con su `StatusChip size="md"`, el
     // cliente con la fecha y las acciones.
     let title = if d.doc_type == "proposal" && !d.title.is_empty() {
@@ -1050,74 +1017,42 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     } else {
         d.number.clone()
     };
-    let head = div()
-        .flex()
-        .min_w(px(0.0))
-        .flex_col()
-        .gap(px(4.0))
-        .child(eyebrow(d.type_label(), p))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(12.0))
-                .text_size(px(30.0))
-                .line_height(px(36.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.fg)
-                .child(title)
-                .child(hero_chip_sized(st_label, st_tone, ChipVariant::Soft, ChipSize::Md, None, false, p)),
-        )
-        .child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child(format!("{name} · {}", date_text_es(&d.issue_date))));
-    let header = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(px(16.0))
-        .child(head)
-        .child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(doc_actions(app, &d, &s, &t, linked.as_ref(), p, cx)));
+    let header = PageHeader::new(title, p)
+        .back("dc-back", plural(&d.doc_type), crate::shared::cb0(cx, |this, w, cx| this.close_doc_page(w, cx)))
+        .eyebrow(d.type_label().to_string())
+        .badge(hero_chip_sized(st_label, st_tone, ChipVariant::Soft, ChipSize::Md, None, false, p))
+        .description(format!("{name} · {}", date_text_es(&d.issue_date)))
+        .action(doc_actions(app, &d, &s, &t, linked.as_ref(), p, cx));
 
     // Las cuatro cifras (`grid-cols-2 lg:grid-cols-4`).
     let total_sub = match &d.equiv {
         Some(e) if e.rate != 0.0 => format!("1 {cur} = {} {}", js_number(e.rate), e.currency),
         _ => cur.clone(),
     };
-    let mut stats = div().w_full().grid().grid_cols(if wide { 4 } else { 2 }).gap(px(12.0)).child(stat("Total", money(t.total, &cur), total_sub, None, None, p));
+    let mut stats = div().w_full().grid().grid_cols(if wide { 4 } else { 2 }).gap(px(12.0)).child(stat("Total", money(t.total, &cur), total_sub, None, p));
     if d.doc_type == "invoice" {
         let due_date = d.due_date.clone().unwrap_or_default();
         stats = stats
-            .child(stat("Cobrado", money(t.paid, &cur), format!("{} pagos", d.payments.len()), None, None, p))
+            .child(stat("Cobrado", money(t.paid, &cur), crate::shared::count_text(d.payments.len(), "pago", "pagos"), None, p))
             .child(stat(
                 "Falta",
                 money(t.due, &cur),
                 if due_date.is_empty() { "Sin vencimiento".into() } else { format!("Vence el {}", short_date_es(&due_date)) },
-                (s == "overdue").then_some(p.danger),
-                None,
+                (s == "overdue").then_some(Tone::Danger),
                 p,
             ));
     } else {
         let valid = d.valid_until.clone().unwrap_or_default();
         stats = stats.child(stat(
             "Válida hasta",
-            if valid.is_empty() { "—".into() } else { short_date_es(&valid) },
-            if s == "expired" { "Ya caducó".into() } else { "Hasta la medianoche de Venezuela".into() },
-            None,
+            if valid.is_empty() { "—".to_string() } else { short_date_es(&valid) },
+            if s == "expired" { "Ya caducó" } else { "Hasta la medianoche de Venezuela" },
             None,
             p,
         ));
     }
     // Sin el estado público del enlace, el escritorio no sabe si el cliente la abrió.
-    stats = stats.child(stat(
-        "El cliente",
-        "Sin abrir".into(),
-        if d.has_share() { "Tiene enlace".into() } else { "Sin enlace compartido".into() },
-        None,
-        Some(IconName::Eye),
-        p,
-    ));
+    stats = stats.child(stat("El cliente", "Sin abrir", if d.has_share() { "Tiene enlace" } else { "Sin enlace compartido" }, None, p).icon(IconName::Eye));
 
     let lines: Vec<&DocLineItem> = d.items.iter().filter(|it| !it.name.is_empty() || it.price != 0.0).collect();
     let lines_panel = panel("Líneas", None, None, lines_body(&d, &lines, &t, p), p);
@@ -1230,7 +1165,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         .flex()
         .flex_col()
         .gap(px(24.0))
-        .child(back)
+        
         .child(header)
         .child(stats)
         .child(grid)

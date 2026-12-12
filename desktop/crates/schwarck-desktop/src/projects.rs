@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::customers::{hover_underline, panel, stat};
+use crate::customers::hover_underline;
+use crate::shared::stat;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms, markdown};
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -395,22 +396,19 @@ pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckA
             .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewProject, w, cx)))
             .into_any_element()
     };
-    let page = div().w_full().flex().flex_col().gap(px(24.0)).child(page_header(
-        "TRABAJO",
-        "Proyectos",
-        {
-            let today = forms::local_today();
-            let late = all.iter().filter(|x| late_days(&x.due_date, &x.status, &today).is_some()).count();
-            let base = format!("{} en curso · {} pendientes · {} completados", count("active"), count("pending"), count("completed"));
-            match late {
+    let today = forms::local_today();
+    let late = all.iter().filter(|x| late_days(&x.due_date, &x.status, &today).is_some()).count();
+    let base = format!("{} en curso · {} pendientes · {} completados", count("active"), count("pending"), count("completed"));
+    let page = crate::shared::screen().child(
+        PageHeader::new("Proyectos", p)
+            .eyebrow("Trabajo")
+            .description(match late {
                 0 => base,
                 1 => format!("{base} · 1 con la entrega pasada"),
                 n => format!("{base} · {n} con la entrega pasada"),
-            }
-        },
-        Some(new_btn("pr-new", Some(IconName::Plus), cx)),
-        p,
-    ));
+            })
+            .action(new_btn("pr-new", Some(IconName::Plus), cx)),
+    );
     if all.is_empty() {
         return page
             .child(empty_state(
@@ -423,38 +421,33 @@ pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckA
             .into_any_element();
     }
 
-    // `Tabs` con la cuenta de cada pestaña (`ms-1 text-xs text-muted`).
-    let f_idx = FILTERS.iter().position(|(k, _)| *k == app.projects_filter).unwrap_or(0);
-    let tab_items: Vec<AnyElement> = FILTERS
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, label))| {
-            tab_item(ElementId::Name(format!("pf-{k}").into()), None, label, i == f_idx, TabsVariant::Track, p)
-                .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(count(k).to_string()))
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.projects_filter = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    let page = page.child(sliding_tabs(&app.tabs_reg, "projects-filter-tabs", f_idx, TabsVariant::Track, tab_items, p));
+    let tabs = crate::shared::count_tabs(
+        app,
+        "projects-filter-tabs",
+        FILTERS.iter().map(|&(k, label)| (k, None, label, Some(count(k)))).collect::<Vec<_>>(),
+        app.projects_filter,
+        |this, k, _cx| this.projects_filter = k,
+        p,
+        cx,
+    );
+    let page = page.child(Toolbar::new("pr-toolbar").left(tabs).search(crate::shared::search_field(app, "pr-q-clr", SearchWidth::Sm, p, cx)));
 
-    let list = shown_projects(all, app.projects_filter);
-    if list.is_empty() {
-        return page.child(div().text_sm().text_color(p.muted).child("Ninguno en este filtro.")).into_any_element();
-    }
-    // `grid gap-3 sm:grid-cols-2 xl:grid-cols-3`.
-    let cols = if app.view_w >= 1280.0 {
-        3
-    } else if app.view_w >= 640.0 {
-        2
-    } else {
-        1
-    };
     let w = app.work();
+    let q = app.in_ventas_search.read(cx).value().to_string();
+    let list: Vec<&Project> = shown_projects(all, app.projects_filter).into_iter().filter(|pr| project_matches(&w, pr, &q)).collect();
+    if list.is_empty() {
+        let (title, text) = if q.trim().is_empty() { ("Ninguno en este filtro", "Prueba con otra pestaña.") } else { ("Nada coincide", "Busca por el nombre del proyecto, su clave o su cliente.") };
+        return page.child(empty_state(IconName::Folder, title, text, None, p)).into_any_element();
+    }
     let cards: Vec<AnyElement> = list.into_iter().map(|pr| project_card(&w, pr, p, cx).into_any_element()).collect();
-    page.child(div().w_full().grid().grid_cols(cols).gap(px(12.0)).children(cards)).into_any_element()
+    page.child(crate::shared::card_grid(app, 340.0, cards)).into_any_element()
+}
+
+/// Si un proyecto casa con lo que se busca: su nombre, su clave o su cliente, sin tildes ni mayúsculas.
+fn project_matches(w: &Work, pr: &Project, q: &str) -> bool {
+    let q = work::plain(q.trim());
+    let customer = w.customer_of(pr).map(|c| format!("{} {}", c.name, c.company)).unwrap_or_default();
+    q.is_empty() || work::plain(&format!("{} {} {customer}", pr.name, project_code(pr))).contains(&q)
 }
 
 /// `ProjectCard`: la `Card` entera abre la ficha y se aclara al pasar (`hover:bg-surface-hover`).
@@ -465,6 +458,12 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
     let name = if pr.name.is_empty() { "Sin nombre".to_string() } else { pr.name.clone() };
     let money_line =
         if s.budget != 0.0 { format!("{} de {}", money(s.earned, &s.cur), money(s.budget, &s.cur)) } else { format!("{} ganado", money(s.earned, &s.cur)) };
+    // Sin etapas, el avance es el de sus tareas.
+    let progress = match (s.stages_total, s.tasks.len()) {
+        (0, 0) => 0.0,
+        (0, n) => s.done.len() as f64 / n as f64,
+        _ => s.progress,
+    };
     let hover = p.card_hover();
     let pid = pr.id.clone();
     hero_card(CardVariant::Default, p)
@@ -492,9 +491,9 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
                 .child(soft_chip(label, tone, p).flex_none()),
         )
         .child(progress_sm(
-            format!("{}/{} etapas", s.stages_done, s.stages_total),
+            if s.stages_total > 0 { format!("{}/{} etapas", s.stages_done, s.stages_total) } else { format!("{} %", (progress * 100.0).round() as i64) },
             format!("{}/{} tareas", s.done.len(), s.tasks.len()),
-            s.progress,
+            progress,
             if pr.status == "completed" { p.success } else { p.accent },
             p,
         ))
@@ -586,9 +585,10 @@ pub(crate) fn stepper(
         let done = i < current;
         let active = i == current;
         let last = i + 1 == n;
+        // El botón lleva 4 px de aire y el punto mide 28: su centro queda a 18.
         let line = div()
             .absolute()
-            .top(px(14.0))
+            .top(px(17.0))
             .left_0()
             .right_0()
             .h(px(2.0))
@@ -679,23 +679,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
     let lg = app.view_w >= 1024.0;
     let xl = app.view_w >= 1280.0;
 
-    // `Link href="#/proyectos" className="w-fit text-sm text-muted"` con `ArrowLeft size-4`.
-    let back = div()
-        .id("pr-back")
-        .self_start()
-        .flex()
-        .items_center()
-        .rounded(px(12.0))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.muted)
-        .cursor_pointer()
-        .hover(hover_underline(p))
-        .child(icon(IconName::ArrowLeft, 16.0, p.muted))
-        .child("Proyectos")
-        .on_click(cx.listener(|this, _ev, _w, cx| this.close_project_page(cx)));
-
-    let eyebrow = format!("{} · {}", project_code(pr), customer.clone().unwrap_or_else(|| "Sin cliente".into())).to_uppercase();
+    let eyebrow = format!("{} · {}", project_code(pr), customer.clone().unwrap_or_else(|| "Sin cliente".into()));
     let when: Vec<String> = [
         (!pr.start_date.is_empty()).then(|| format!("Desde el {}", short_date_es(&pr.start_date))),
         (!pr.due_date.is_empty()).then(|| format!("entrega el {}", short_date_es(&pr.due_date))),
@@ -711,7 +695,11 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         .child(space_dropdown(app, pr, p, cx))
         .child(status_dropdown(app, pr, p, cx))
         .child(actions_group(app, pr, s.unbilled_value, &s.cur, p, cx));
-    let header = page_header(eyebrow, pr.name.clone(), when.join(", "), Some(actions.into_any_element()), p);
+    let header = PageHeader::new(pr.name.clone(), p)
+        .back("pr-back", "Proyectos", crate::shared::cb0(cx, |this, _w, cx| this.close_project_page(cx)))
+        .eyebrow(eyebrow)
+        .description(when.join(", "))
+        .action(actions);
 
     let stats = div()
         .w_full()
@@ -728,11 +716,11 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
             "Presupuesto restante",
             money(s.left, &s.cur),
             if s.budget != 0.0 { format!("de {}", money(s.budget, &s.cur)) } else { "Sin presupuesto".into() },
-            (s.left < 0.0).then_some(p.danger),
+            (s.left < 0.0).then_some(Tone::Danger),
             p,
         ))
-        .child(stat("Ganado", money(s.earned, &s.cur), "Horas y tareas cerradas".into(), None, p))
-        .child(stat("Facturado", money(s.invoiced, &s.cur), format!("{} facturas", s.invoices.len()), None, p))
+        .child(stat("Ganado", money(s.earned, &s.cur), "Horas y tareas cerradas", None, p))
+        .child(stat("Facturado", money(s.invoiced, &s.cur), crate::shared::count_text(s.invoices.len(), "factura", "facturas"), None, p))
         .child(stat("Cobrado", money(s.paid, &s.cur), if s.due != 0.0 { format!("faltan {}", money(s.due, &s.cur)) } else { "Al día".into() }, None, p))
         .child(stat(
             "Horas",
@@ -741,9 +729,9 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
             None,
             p,
         ))
-        .child(stat("Tareas", format!("{}/{}", s.done.len(), s.tasks.len()), "hechas".into(), None, p));
+        .child(stat("Tareas", format!("{}/{}", s.done.len(), s.tasks.len()), "hechas", None, p));
 
-    let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header);
+    let mut page = crate::shared::screen().child(header);
     if let Some(text) = late_delivery(&pr.due_date, &pr.status, s.tasks.len().saturating_sub(s.done.len()), &forms::local_today()) {
         page = page.child(hero_alert(Tone::Warning, text.0, Some(text.1.into()), None, p));
     }

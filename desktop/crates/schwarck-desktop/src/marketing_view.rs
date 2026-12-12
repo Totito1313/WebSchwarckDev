@@ -5,7 +5,6 @@
 //! diseño ya no tiene que seguirla. La pieza, la campaña y la marca abiertas están en
 //! `marketing_pages.rs`. Las reglas son las de `schwarck_core::marketing`.
 
-use crate::customers::panel;
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::{SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
@@ -326,7 +325,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         actions = actions.child(brand_switcher(app, p, cx));
     }
     let actions = actions.child(claude_btn).child(new_btn).into_any_element();
-    let header = page_header("CRECER", "Marketing", "El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.", Some(actions), p);
+    let header = PageHeader::new("Marketing", p).eyebrow("Crecer").description("El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.").action(actions);
 
     // Las vistas (`Segment`) y, a su derecha y a su altura, el periodo.
     let icon_of = |v: &str| match v {
@@ -1009,6 +1008,7 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
     let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
     let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
     Kanban::new("mk-board-scroll", p)
+        .min_height(app.fill_h(330.0))
         .scroll_selector("mk-board-scroll")
         .cols_selector("mk-board-cols")
         .handle(&app.kanban_scroll)
@@ -1503,7 +1503,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
             let color = if x.color.is_empty() { hexc(&mk::brand_color(b)) } else { hexc(&x.color) };
             let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
             let cover: AnyElement = match local {
-                Some(path) => gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                Some(path) => gpui::img(path).size_full().rounded_t(px(19.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                 None => div().size_full().flex().items_center().justify_center().text_size(px(28.0)).font_weight(FontWeight::BOLD).text_color(gpui::white().opacity(0.9)).child(format!("{}", ix + 1)).into_any_element(),
             };
             let figure = |label: &str, value: String| div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string()));
@@ -1524,7 +1524,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                     .bg(p.surface)
                     .cursor_pointer()
                     .hover(|s| s.shadow(p.overlay_shadow()))
-                    .child(div().relative().w_full().h(px(140.0)).bg(color).overflow_hidden().child(cover).child(div().absolute().top(px(8.0)).left(px(8.0)).child(brand_mark(b, 24.0, 6.0))))
+                    .child(div().relative().w_full().h(px(140.0)).rounded_t(px(19.0)).bg(color).child(cover).child(div().absolute().top(px(8.0)).left(px(8.0)).child(brand_mark(b, 24.0, 6.0))))
                     .child(
                         div()
                             .flex()

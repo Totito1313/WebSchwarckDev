@@ -11,6 +11,7 @@ use gpui::{
 use schwarck_core::models::{
     BASE_CURRENCY, Customer, CustomerStats, DocRecord, csv_text, customer_stats, js_number, money, short_date_es,
 };
+use crate::shared::stat;
 use schwarck_ui::*;
 
 /// Una fila del `DataGrid`: el cliente y sus cuentas (`{ id, c, s }` de `Clientes.jsx:123`).
@@ -125,34 +126,6 @@ pub(crate) fn hover_underline(p: Palette) -> impl Fn(gpui::StyleRefinement) -> g
         s.text_style().underline = Some(UnderlineStyle { thickness: px(1.5), color: Some(p.muted.opacity(0.5)), wavy: false });
         s
     }
-}
-
-/// `Panel` de `parts.jsx:57`: `Card` con `Card.Header` (título y descripción a la izquierda, acción a la
-/// derecha) y `Card.Content` (`flex-col gap-1`).
-pub(crate) fn panel(title: &str, description: Option<String>, action: Option<AnyElement>, content: impl IntoElement, p: Palette) -> Div {
-    let mut text = div()
-        .flex()
-        .min_w(px(0.0))
-        .flex_col()
-        .gap(px(2.0))
-        .child(div().text_sm().line_height(px(24.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title.to_string()));
-    if let Some(d) = description {
-        text = text.child(div().text_sm().line_height(px(20.0)).text_color(p.muted).child(d));
-    }
-    hero_card(CardVariant::Default, p)
-        .min_w(px(0.0))
-        .child(div().flex().items_start().justify_between().gap(px(12.0)).child(text).children(action))
-        .child(div().flex().flex_1().flex_col().gap(px(4.0)).min_w(px(0.0)).child(content))
-}
-
-/// `Stat` de `parts.jsx:34`: etiqueta `sw-eyebrow`, la cifra en `sw-figure text-4xl` y la línea de contexto.
-pub(crate) fn stat(label: &str, value: String, sub: String, tone: Option<gpui::Hsla>, p: Palette) -> Div {
-    hero_card(CardVariant::Default, p)
-        .h_full()
-        .min_w(px(0.0))
-        .child(div().flex().items_start().justify_between().gap(px(8.0)).child(eyebrow(label, p)))
-        .child(sw_figure(value, 36.0, tone.unwrap_or(p.fg)).truncate())
-        .child(div().truncate().text_xs().text_color(p.muted).child(sub))
 }
 
 /* ── La lista (`Clientes`) ─────────────────────────────────────────────── */
@@ -606,51 +579,16 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
     // `lg:` de Tailwind: 1024 px de ventana.
     let wide = app.view_w >= 1024.0;
 
-    // `Link href="#/clientes" className="w-fit text-sm text-muted"` con `ArrowLeft size-4`.
-    let back = div()
-        .id("cu-back")
-        .self_start()
-        .flex()
-        .items_center()
-        .rounded(px(12.0))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.muted)
-        .cursor_pointer()
-        .hover(hover_underline(p))
-        .child(icon(IconName::ArrowLeft, 16.0, p.muted))
-        .child("Clientes")
-        .on_click(cx.listener(|this, _ev, w, cx| this.close_customer_page(w, cx)));
-
-    // `PageHeader` con el `Person size="lg"` en el título, empresa · identificación y las dos acciones.
-    let mut head = div().flex().min_w(px(0.0)).flex_col().gap(px(4.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .text_size(px(30.0))
-            .line_height(px(36.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.fg)
-            .child(person_avatar_sized(&c.name, 48.0, p))
-            .child(div().min_w(px(0.0)).child(c.name.clone())),
-    );
-    let desc: Vec<&str> = [c.company.as_str(), c.tax_id.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
-    if !desc.is_empty() {
-        head = head.child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child(desc.join(" · ")));
-    }
+    let desc: Vec<&str> = [c.company.as_str(), c.tax_id.as_str()].into_iter().filter(|x| !x.is_empty() && *x != c.name).collect();
     let cid_edit = c.id.clone();
     let cid_del = c.id.clone();
     let cname = c.name.clone();
-    let header = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .justify_between()
-        .gap(px(16.0))
-        .child(head)
-        .child(
+    let header = PageHeader::new(c.name.clone(), p)
+        .back("cu-back", "Clientes", crate::shared::cb0(cx, |this, w, cx| this.close_customer_page(w, cx)))
+        .leading(person_avatar_sized(&c.name, 56.0, p))
+        .eyebrow("Cliente")
+        .description(desc.join(" · "))
+        .action(
             div()
                 .flex()
                 .flex_wrap()
@@ -695,19 +633,19 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
         .grid()
         .grid_cols(if wide { 4 } else { 2 })
         .gap(px(12.0))
-        .child(stat("Facturado", fmt(s.billed), format!("{} facturas", s.invoices), None, p))
-        .child(stat("Cobrado", fmt(s.collected), "Cada pago a su tasa del día".into(), None, p))
+        .child(stat("Facturado", fmt(s.billed), crate::shared::count_text(s.invoices, "factura", "facturas"), None, p))
+        .child(stat("Cobrado", fmt(s.collected), "Cada pago a su tasa del día", None, p))
         .child(stat(
             "Por cobrar",
             fmt(s.due),
-            if s.overdue > 0 { format!("{} vencidas", s.overdue) } else { "Al día".into() },
-            (s.overdue > 0).then_some(p.danger),
+            match s.overdue { 0 => "Al día".to_string(), 1 => "1 vencida".into(), n => format!("{n} vencidas") },
+            (s.overdue > 0).then_some(Tone::Danger),
             p,
         ))
         .child(stat(
             "Proyectos",
             s.projects.to_string(),
-            if s.active_projects > 0 { "Con alguno activo".into() } else { "Ninguno activo".into() },
+            if s.active_projects > 0 { "Con alguno activo" } else { "Ninguno activo" },
             None,
             p,
         ));
@@ -741,7 +679,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
             .when_some(files_panel, |d, f| d.child(f))
     };
 
-    div().w_full().flex().flex_col().gap(px(24.0)).child(back).child(header).child(stats).child(grid).into_any_element()
+    crate::shared::screen().child(header).child(stats).child(grid).into_any_element()
 }
 
 /// Panel «Contacto»: correo, teléfono, web y dirección (los tres primeros abren su enlace) y las notas.

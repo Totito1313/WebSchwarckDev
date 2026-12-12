@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, AppContext, Bounds, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative,
 };
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use schwarck_core::models::{
     LEAD_ACTIVITIES, LEAD_SOURCES, LEAD_STAGES, LOST_REASONS, Lead, activity_when_es, add_days_iso, lead_source_key, lead_source_label, money,
     short_date_es,
@@ -602,23 +602,6 @@ impl SchwarckApp {
     }
 }
 
-/// Marco de `Input variant="secondary"` (`input.css`: `bg-default`, sin sombra, hover `default-hover`).
-fn secondary_field(control: AnyElement, focused: bool, p: Palette) -> Div {
-    let hover = p.default_hover;
-    let frame = hero_field_group(control, focused, false, p).bg(p.surface_tertiary);
-    if focused { frame } else { frame.hover(move |s| s.bg(hover)) }
-}
-
-fn line_input(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Div {
-    let focused = app.focused_input == Some(st.entity_id());
-    hero_field_group(Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, false, p)
-}
-
-fn area_input(app: &SchwarckApp, st: &Entity<TextareaState>, p: Palette) -> Div {
-    let focused = app.focused_input == Some(st.entity_id());
-    hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(st).appearance(false)).into_any_element(), focused, false, None, p)
-}
-
 fn eyebrow(text: &str, p: Palette) -> Div {
     div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase())
 }
@@ -782,7 +765,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
     // «Siguiente paso», solo con el lead abierto.
     let next_card = l.is_open().then(|| {
         let focused = app.focused_input == Some(app.lead_form.next_note.entity_id());
-        let note = secondary_field(Input::new(&app.lead_form.next_note).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, p);
+        let note = hero_field_secondary(Input::new(&app.lead_form.next_note).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, p);
         let next_at = l.next_at.clone().unwrap_or_default();
         let shown = format_date_es(&next_at);
         let hover = p.default_hover;
@@ -875,7 +858,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         })),
     );
 
-    let field = |label: &str, st: &Entity<InputState>| hero_text_field(Some(label.to_string().into()), false, None, None, line_input(app, st, p), p).into_any_element();
+    let field = |label: &str, st: &Entity<InputState>| hero_text_field(Some(label.to_string().into()), false, None, None, crate::shared::input_box(app, st, false, p), p).into_any_element();
     let f = &app.lead_form;
     let mut cells: Vec<(AnyElement, bool)> = vec![
         (field("Nombre", &f.name), false),
@@ -964,7 +947,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             .child(track);
         cells.push((slider.into_any_element(), true));
     }
-    cells.push((hero_text_field(Some("Notas".into()), false, None, None, area_input(app, &f.notes, p), p).into_any_element(), true));
+    cells.push((hero_text_field(Some("Notas".into()), false, None, None, crate::shared::area_box(app, &f.notes, p), p).into_any_element(), true));
 
     let left = div()
         .flex_1()
@@ -996,7 +979,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .gap(px(12.0))
         .when(two_cols, |el| el.w(px(380.0)).flex_none().border_l_1().border_color(p.border).pl(px(24.0)))
         .child(eyebrow("Lo hablado", p))
-        .child(div().flex().flex_col().gap(px(8.0)).child(kinds).child(area_input(app, &f.activity, p)).child(div().flex().child(note_btn)))
+        .child(div().flex().flex_col().gap(px(8.0)).child(kinds).child(crate::shared::area_box(app, &f.activity, p)).child(div().flex().child(note_btn)))
         .when(!l.activities.is_empty(), |el| el.child(lead_timeline(l, p)));
 
     let body = if two_cols { div().flex().items_start().gap(px(24.0)).child(left).child(right) } else { div().flex().flex_col().gap(px(24.0)).child(left).child(right) };

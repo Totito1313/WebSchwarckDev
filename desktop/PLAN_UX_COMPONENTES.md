@@ -108,7 +108,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 2 | «Lo que sale» crecía sin fin y dejaba el calendario corto con zona negra debajo | Hueco negro | Corregido (verificado en código: `mk-tl-scroll` desliza dentro de la tarjeta) |
 | 3 | La línea del timeline se cortaba entre días y con dos publicaciones el mismo día; puntos mal dibujados y el realce tapaba la línea | Visual | Corregido (verificado en código) |
 | 4 | «Repaso del mes» con poca vida | Lógica | Corregido (verificado en código: «El mes por semanas» con cadencia, faltantes y «Planificar») |
-| 5 | Copys: mismo pulido que Calendario | Visual | Pendiente |
+| 5 | Copys: mismo pulido que Calendario | Visual | Corregido: cada copy es una línea del día en el Calendario |
 | 6 | Tablero: la columna Publicado se cortaba sin sombra lateral | Scroll | Corregido (verificado en código: `BOARD_SHADOW`) |
 | 7 | Campañas: barra de color a la izquierda sin sentido | Visual | Corregido (verificado en código) |
 | 8 | Campañas: tarjeta sola con hueco al lado y el estado abajo | Disposición | Corregido (verificado en código: ocupa la fila entera) |
@@ -116,7 +116,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 10 | Marca: cabecera de arriba a la izquierda desordenada | Disposición | Corregido (verificado en código) |
 | 11 | Marca: Identidad y Estrategia con zona negra debajo de la más corta | Hueco negro | Corregido (verificado en código) |
 | 12 | Marcas: barra de color arriba de cada tarjeta | Visual | Corregido (verificado en código) |
-| 13 | `marketing_view.rs` sigue con 15 altos fijos que pueden abrir huecos nuevos (auditoría) | Hueco negro | Pendiente |
+| 13 | `marketing_view.rs` sigue con 15 altos fijos que pueden abrir huecos nuevos (auditoría) | Hueco negro | Corregido en Fase 6: quedan solo portadas y gráficos |
 
 ### Widgets de Inicio, Marketing y Portal
 
@@ -129,14 +129,14 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 18 | La rueda se atascaba con el ratón encima de un widget | Scroll | Corregido (verificado en código) |
 | 19 | «Listo» salía dos veces y abría una línea propia | Componente | Corregido (verificado en código) |
 | 20 | Hueco negro junto al selector en «Personalizar» del Portal | Disposición | Corregido (verificado en código: va a la derecha de las pestañas) |
-| 21 | Tamaños limitados: ningún widget acepta los cinco (XS a XL); Entradas y salidas no tiene XS | Adaptación | A medias |
+| 21 | Tamaños limitados: ningún widget acepta los cinco (XS a XL); Entradas y salidas no tiene XS | Adaptación | Corregido en Fase 5 (prueba `every_widget_takes_every_size`) |
 | 22 | Cifras no llenaba el alto de su vecino de fila | Adaptación | Corregido (verificado en código: `kpi_group_cols`) |
 | 23 | Horas de la semana dejaba un hueco debajo | Hueco negro | Corregido (verificado en código) |
-| 24 | Regla: todo widget se adapta al alto de su vecino | Adaptación | A medias: la base es flexible, faltan por revisar los 45 widgets uno a uno |
-| 25 | Más información cuanto más grande, compacto sin perder lo importante | Adaptación | A medias: no hay una regla común de densidad |
-| 26 | La zona donde se suelta un widget necesita más lógica | Lógica | Pendiente |
-| 27 | Hay dos motores: Inicio (`WidgetMeta`, se sincroniza) y Marketing/Portal (`BoardWidget`, solo en este equipo) (auditoría) | Componente | Pendiente |
-| 28 | La web no conoce el tamaño XS y lo devuelve al de siempre (auditoría) | Lógica | Pendiente |
+| 24 | Regla: todo widget se adapta al alto de su vecino | Adaptación | Corregido en Fase 5: la fila manda el alto y el cuerpo crece (`FillRows`) |
+| 25 | Más información cuanto más grande, compacto sin perder lo importante | Adaptación | Corregido en Fase 5: `Density` y alto de 1 a 3 filas |
+| 26 | La zona donde se suelta un widget necesita más lógica | Lógica | Corregido en Fase 5: `placement.rs` (hueco libre, vista previa) |
+| 27 | Hay dos motores: Inicio (`WidgetMeta`, se sincroniza) y Marketing/Portal (`BoardWidget`, solo en este equipo) (auditoría) | Componente | Corregido en Fase 5: un solo `board.rs` con `BoardDef` |
+| 28 | La web no conoce el tamaño XS y lo devuelve al de siempre (auditoría) | Lógica | Corregido en Fase 5: la web guarda XS y el alto |
 
 ### Trabajo
 
@@ -147,7 +147,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 31 | Tareas: el estado cambia con un clic que da vueltas (`cycle_task`), no con menú (auditoría) | Componente | Corregido (eliminado `cycle_task`; Inicio, Tareas Lista y tarjetas `KanbanCard` usan `StatusPill` con menú; verificado con clic real) |
 | 32 | Tareas: tablero con tarjeta y columna propias, distintas de Leads y Marketing (auditoría) | Componente | Corregido (un solo `Kanban` + `KanbanColumn` + `KanbanCard` en `schwarck-ui`, adoptado en Tareas, Leads Embudo y Marketing Tablero con `Shift+rueda` y sombra lateral) |
 | 33 | Horas: `stat_card` propia en vez de la cifra del kit (auditoría) | Componente | Corregido (eliminada `hours::stat_card`; ahora usa `schwarck_ui::Stat`) |
-| 34 | Páginas: 11 altos fijos y un scroll horizontal sin sombra (auditoría) | Scroll | Pendiente |
+| 34 | Páginas: 11 altos fijos y un scroll horizontal sin sombra (auditoría) | Scroll | Corregido en Fase 6: la tira de plantillas usa `ScrollArea` con su sombra |
 
 ### Dinero
 
@@ -274,8 +274,8 @@ El orden importa: primero tokens y componentes, después pantallas. Si se siguen
 | 2. Componentes base | `Toolbar`, `SearchField`, `PageHeader`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`, `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast`, `ScrollArea` cerrados en `schwarck-ui`, adoptados y con pestaña «Kit base (Fase 2)» en la galería (`div()=3076`, `px()=3987`, `colors=0`, `.h(px())=117`) | 1 | 33, 40, 41, 52, 56, 57, 60 | Hecha | La galería (pestaña «Kit base (Fase 2)») en tema claro y oscuro; menús junto al borde derecho e inferior; la onda en las píldoras; Portal › Permisos en píldora; buscadores a 240/320 px |
 | 3. Listas de Ventas | `ListView` cerrado en `schwarck-ui` + `PageHeader::stats` + `Toolbar` + `MenuButton::filter` + `StatusPill` en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos, Cobros, Catálogo y Tareas en lista; eliminado `cycle_task` (`div()=3021`, `px()=3918`, `colors=0`, `.h(px())=113`) | 2 | 44 a 50, 51, 31 (lista/inicio) | Hecha | Pestañas, filtros y buscador en una fila a 1280 px y en dos en una ventana estrecha; contadores en el subtítulo; menú de estado (`StatusPill`) en Leads Lista, Propuestas, Cotizaciones, Tareas Lista e Inicio |
 | 4. Kanban único | `Kanban` + `KanbanColumn` + `KanbanCard` cerrados en `schwarck-ui` con `StatusPill`, sombra lateral (`72 px`) y `Shift+rueda` unificados en Tareas, Leads Embudo y Marketing Tablero; eliminado `lead_card_menu` (`div()=2981`, `px()=3843`, `colors=0`, `.h(px())=110`) | 2 | 31, 32 | Hecha | Shift + rueda y touchpad en los 3 tableros, sombras a los lados, mover tarjetas entre columnas y cambiar estado desde el `StatusPill` de cada tarjeta |
-| 5. Motor único de widgets | `WidgetBoard` + `WidgetFrame` + `Density`; migrar Inicio, Marketing y Portal; todo se guarda en los ajustes sincronizados; la web aprende XS | 1, 2 | 21, 24 a 28 | Pendiente | Cada widget en los cinco tamaños junto a un vecino alto; arrastrar uno grande con vista previa; soltar en un hueco |
-| 6. Huecos negros | Quitar altos fijos en `marketing_view.rs`, `pages_view.rs`, `negocio_view.rs` y `doc_sheet.rs`; Copys | 2 | 5, 13, 34 | Pendiente | Llenar Calendario, Copys y Páginas con datos de prueba y buscar zonas negras |
+| 5. Motor único de widgets | `WidgetBoard` + `WidgetFrame` + `Density`; migrar Inicio, Marketing y Portal; todo se guarda en los ajustes sincronizados; la web aprende XS | 1, 2 | 21, 24 a 28 | Hecha | Cada widget en los cinco tamaños junto a un vecino alto; arrastrar uno grande con vista previa; soltar en un hueco |
+| 6. Huecos negros | Tableros Kanban, chat del Portal y calendario llegan al fondo de la ventana y llenan el ancho; una sola cabecera (`PageHeader` con volver, avatar, etiqueta y mini widgets), una sola tarjeta (`panel`, `icon_panel`), una sola rejilla (`card_grid`), una fila de pestañas, filtros y buscador en las 21 secciones; Horas usa la tabla de Facturas; un solo juego de campos (`input_box`, `area_box`, `labeled`, `title_input`); prueba `every_screen_draws` (`div()=2816`, `px()=3539`, `.h(px())=101`) | 2 | 5, 13, 34 | Hecha | Tareas, Leads y Marketing › Tablero con pocas tarjetas; Portal › Conversaciones; Horas; fichas de cliente, proyecto, factura, marca y publicación |
 | 7. Catálogo | Foto, categoría, unidad, impuesto, orden, lista o cuadrícula, cuántas facturas lo usan, archivar y «Añadir a factura» | 3 | 53 | Pendiente | Subir una foto y verla en la tarjeta y en el PDF |
 | 8. Resto de pantallas | Pasar lo que quede a componentes y bajar el contador de la fase 0 al mínimo | 2 a 7 | Regla 1 | Pendiente | Una vuelta completa por las 21 secciones |
 

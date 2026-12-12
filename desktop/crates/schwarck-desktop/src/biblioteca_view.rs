@@ -4,10 +4,11 @@
 //! `schwarck_core::negocio` (`library`, `lib_filter`, `lib_save_*`…).
 
 use crate::pages_view::{below_end, menu_row, panel_box};
+use crate::shared::labeled;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use schwarck_core::editor::{BLOCK_KINDS, block, block_label, uid};
 use schwarck_core::negocio::{self as ng, LibItem};
 use schwarck_ui::*;
@@ -366,83 +367,68 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let used = ng::lib_used_cats(&app.biz);
     let uses = ng::lib_uses(app.snapshot.docs.iter().map(|d| &d.extra));
 
-    // La barra: buscar, qué mostrar, «Sección» y «Bloque de propuesta».
-    let search = div().w(px(256.0)).child(hero_field_group(
-        div()
-            .flex()
-            .items_center()
-            .pl(px(12.0))
-            .child(icon(IconName::Magnifier, 16.0, p.muted))
-            .child(Input::new(&ui.search).appearance(false).px(px(8.0)).py(px(6.0)).cleanable(true).w_full())
-            .into_any_element(),
-        app.focused_input == Some(ui.search.entity_id()),
-        false,
+    let kinds: Vec<MenuItem> = BLOCK_KINDS.iter().map(|&(k, label)| MenuItem::new(k, label).icon(IconName::LayoutHeaderCellsLarge)).collect();
+    let add = crate::shared::split_menu(
+        app,
+        "lib-add",
+        IconName::Plus,
+        "Nueva sección",
+        BtnVariant::Primary,
+        ControlSize::Md,
+        kinds,
+        240.0,
+        |this, w, cx| this.lib_open_section(None, w, cx),
+        |this, k, w, cx| {
+            if let Some((kind, _)) = BLOCK_KINDS.iter().find(|(x, _)| *x == k) {
+                this.lib_open_block(None, kind, w, cx);
+            }
+        },
         p,
-    ));
-    // Qué mostrar: pestañas con su indicador que se desliza.
-    let shows: [(&'static str, String, Option<IconName>); 3] =
-        [("all", format!("Todo {}", all.len()), None), ("sections", format!("Secciones {n_sections}"), Some(IconName::SquareArticle)), ("blocks", format!("Bloques {n_blocks}"), Some(IconName::LayoutHeaderCellsLarge))];
-    let show_idx = shows.iter().position(|(k, _, _)| *k == ui.show).unwrap_or(0);
-    let show_items: Vec<AnyElement> = shows
-        .into_iter()
-        .enumerate()
-        .map(|(i, (k, label, ico))| {
-            tab_item(ElementId::Name(format!("lib-show-{k}").into()), ico, label, i == show_idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.lib.show = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    let seg = sliding_tabs(&app.tabs_reg, "lib-show", show_idx, TabsVariant::Track, show_items, p);
-    let mut add_block = div().relative().child(
-        hero_button_icon("lib-add-block", IconName::Plus, "Bloque de propuesta", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.lib_toggle_menu("add".into(), cx))),
+        cx,
     );
-    if app.menu.is_open("lib:add") {
-        let rows: Vec<AnyElement> = BLOCK_KINDS
-            .iter()
-            .map(|&(k, label)| {
-                menu_row(format!("lib-kind-{k}"), Some(IconName::LayoutHeaderCellsLarge), label, None, false, false, p)
-                    .on_click(cx.listener(move |this, _ev, w, cx| this.lib_open_block(None, k, w, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        add_block = add_block.child(below_end(app.menu.seq(), 36.0, panel_box(224.0, rows, p)));
-    }
-    let bar = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(search)
-        .child(seg)
-        .child(div().flex_1())
-        .child(hero_button_icon("lib-add-section", IconName::Plus, "Sección", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| this.lib_open_section(None, w, cx))))
-        .child(add_block);
-
-    let mut col = div().w_full().flex().flex_col().gap(px(16.0)).child(page_header("Negocio", "Biblioteca", "Los textos y bloques que reutilizas en tus facturas, cotizaciones y propuestas.", None, p)).child(bar);
-
-    // Los tipos de sección, cuando hay más de uno: también con su indicador deslizante.
+    let header = PageHeader::new("Biblioteca", p)
+        .eyebrow("Negocio")
+        .description("Los textos y bloques que reutilizas en tus facturas, cotizaciones y propuestas. La flecha del botón crea un bloque de propuesta.")
+        .action(add);
+    let tabs = crate::shared::count_tabs(
+        app,
+        "lib-show",
+        [
+            ("all", None, "Todo", Some(all.len())),
+            ("sections", Some(IconName::SquareArticle), "Secciones", Some(n_sections)),
+            ("blocks", Some(IconName::LayoutHeaderCellsLarge), "Bloques", Some(n_blocks)),
+        ],
+        ui.show,
+        |this, k, _cx| this.lib.show = k,
+        p,
+        cx,
+    );
+    let mut bar = Toolbar::new("lib-toolbar").left(tabs).search(crate::shared::search_in(app, &ui.search, "lib-q-clr", SearchWidth::Sm, p, cx));
+    // Los tipos de sección, cuando hay más de uno.
     if used.len() > 1 && ui.show != "blocks" {
-        let cats: Vec<&'static str> = std::iter::once("").chain(used.iter().copied()).collect();
-        let cat_idx = cats.iter().position(|c| *c == ui.cat).unwrap_or(0);
-        let cat_items: Vec<AnyElement> = cats
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(i, c)| {
-                tab_item(ElementId::Name(format!("lib-cat-{c}").into()), None, if c.is_empty() { "Todos los tipos" } else { c }, i == cat_idx, TabsVariant::Track, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.lib.cat = c;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        col = col.child(sliding_tabs(&app.tabs_reg, "lib-cats", cat_idx, TabsVariant::Track, cat_items, p));
+        let cats = std::iter::once("").chain(used.iter().copied());
+        let items = cats.map(|c| MenuItem::new(c, if c.is_empty() { "Todos los tipos" } else { c }).selected(c == ui.cat)).collect();
+        bar = bar.filter(crate::shared::filter_menu(
+            app,
+            "lib-cat",
+            IconName::Funnel,
+            if ui.cat.is_empty() { "Tipo" } else { ui.cat },
+            !ui.cat.is_empty(),
+            0,
+            None,
+            MenuPlacement::BelowEnd,
+            220.0,
+            true,
+            items,
+            |this, k, _w, cx| {
+                this.lib.cat = ng::LIB_CATEGORIES.into_iter().find(|c| *c == k).unwrap_or("");
+                cx.notify();
+            },
+            p,
+            cx,
+        ));
     }
+    let col = crate::shared::screen().child(header).child(bar);
 
     if all.is_empty() {
         let first = hero_button_icon("lib-first", IconName::Plus, "Primera sección", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| this.lib_open_section(None, w, cx))).into_any_element();
@@ -454,12 +440,8 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         return col.child(empty_state(IconName::BookOpen, "Nada coincide", "Prueba con otra palabra o quita el filtro.", None, p)).into_any_element();
     }
 
-    // Las tarjetas, en tres columnas que se reparten el ancho.
-    let mut grid = div().w_full().flex().flex_wrap().gap(px(16.0));
-    for x in items {
-        grid = grid.child(lib_card(app, &x, n_sections, n_blocks, &uses, p, cx));
-    }
-    col.child(grid).into_any_element()
+    let cards = items.iter().map(|x| lib_card(app, x, n_sections, n_blocks, &uses, p, cx).into_any_element()).collect();
+    col.child(crate::shared::card_grid(app, 340.0, cards)).into_any_element()
 }
 
 fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, uses: &std::collections::HashMap<String, usize>, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -467,11 +449,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
     let total = if x.section { n_sections } else { n_blocks };
     let menu_open = app.menu.is_open(&format!("lib:{key}"));
     let tag = format!("{}-{}", if x.section { "s" } else { "b" }, x.id);
-    let (tile_bg, tile_fg, ico) = if x.section {
-        (p.chip_soft_bg(Tone::Accent), p.accent, IconName::SquareArticle)
-    } else {
-        (p.chip_soft_bg(Tone::Warning), p.warning, IconName::LayoutHeaderCellsLarge)
-    };
+    let (tone, ico) = if x.section { (Tone::Accent, IconName::SquareArticle) } else { (Tone::Warning, IconName::LayoutHeaderCellsLarge) };
     let (xo, xe, xb) = (x.clone(), x.clone(), x.clone());
     let mut more = div().relative().child(
         icon_button(ElementId::Name(format!("lib-more-{tag}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p).on_click(cx.listener({
@@ -502,16 +480,12 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
         if t.is_empty() { "Sin texto todavía.".to_string() } else { t }
     };
     hero_card(CardVariant::Default, p)
-        .flex_1()
-        .min_w(px(300.0))
-        .max_w(px(560.0))
-        .gap(px(12.0))
         .child(
             div()
                 .flex()
                 .items_start()
                 .gap(px(12.0))
-                .child(div().size(px(40.0)).flex_none().flex().items_center().justify_center().rounded(px(16.0)).bg(tile_bg).child(icon(ico, 20.0, tile_fg)))
+                .child(icon_tile(ico, 40.0, Some(tone), p))
                 .child(
                     div()
                         .id(ElementId::Name(format!("lib-open-{tag}").into()))
@@ -530,8 +504,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
             div()
                 .id(ElementId::Name(format!("lib-ex-{tag}").into()))
                 .flex_1()
-                .h(px(80.0))
-                .overflow_hidden()
+                .line_clamp(4)
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.muted)
@@ -552,22 +525,6 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
 }
 
 /* ── SectionForm y BlockForm ─────────────────────────────────────────── */
-
-fn input_box(app: &SchwarckApp, st: &Entity<InputState>, invalid: bool, p: Palette) -> AnyElement {
-    hero_field_group(Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), app.focused_input == Some(st.entity_id()), invalid, p).into_any_element()
-}
-
-fn area_box(app: &SchwarckApp, st: &Entity<TextareaState>, p: Palette) -> AnyElement {
-    hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(st).appearance(false)).into_any_element(), app.focused_input == Some(st.entity_id()), false, None, p).into_any_element()
-}
-
-fn labeled(label: &str, control: AnyElement, desc: Option<&str>, p: Palette) -> Div {
-    let mut d = div().w_full().flex().flex_col().gap(px(6.0)).child(hero_label(label.to_string(), false, p)).child(control);
-    if let Some(t) = desc {
-        d = d.child(hero_description(t.to_string(), p));
-    }
-    d
-}
 
 pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
     let Some(e) = app.lib.edit.as_ref() else {
@@ -593,18 +550,18 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
             );
         }
         body = body
-            .child(labeled("Título", input_box(app, &e.title, e.error, p), None, p).when(e.error, |d| d.child(div().text_xs().text_color(p.danger).child("Escribe un título."))))
-            .child(labeled("Tipo", cats.into_any_element(), None, p))
-            .child(labeled("Texto", area_box(app, &e.body, p), Some("Se añade tal cual a cualquier factura, cotización o propuesta (en la hoja, «Añadir sección» › Biblioteca)."), p));
+            .child(labeled("Título", None, crate::shared::input_box(app, &e.title, e.error, p), p).when(e.error, |d| d.child(div().text_xs().text_color(p.danger).child("Escribe un título."))))
+            .child(labeled("Tipo", None, cats, p))
+            .child(labeled("Texto", Some("Se añade tal cual a cualquier factura, cotización o propuesta (en la hoja, «Añadir sección» › Biblioteca)."), crate::shared::area_box(app, &e.body, p), p));
         (if e.entry_id.is_some() { "Editar sección".to_string() } else { "Nueva sección".to_string() }, 560.0)
     } else {
         let b = &e.block;
-        body = body.child(labeled("Nombre en la biblioteca", input_box(app, &e.label, false, p), None, p)).child(labeled("Título del bloque", input_box(app, &e.title, false, p), None, p));
+        body = body.child(labeled("Nombre en la biblioteca", None, crate::shared::input_box(app, &e.label, false, p), p)).child(labeled("Título del bloque", None, crate::shared::input_box(app, &e.title, false, p), p));
         if b.get("body").is_some() {
-            body = body.child(labeled("Texto", area_box(app, &e.body, p), None, p));
+            body = body.child(labeled("Texto", None, crate::shared::area_box(app, &e.body, p), p));
         }
         if b.get("image").is_some() && b.get("items").is_none() {
-            body = body.child(labeled("Imagen (enlace https://)", input_box(app, &e.image, false, p), None, p)).child(labeled("Pie de foto", input_box(app, &e.caption, false, p), None, p));
+            body = body.child(labeled("Imagen (enlace https://)", None, crate::shared::input_box(app, &e.image, false, p), p)).child(labeled("Pie de foto", None, crate::shared::input_box(app, &e.caption, false, p), p));
         }
         if b.get("items").is_some() {
             let n = e.items.len();
@@ -612,7 +569,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
             for (i, it) in e.items.iter().enumerate() {
                 let mut shorts = div().flex().min_w(px(0.0)).flex_1().flex_wrap().gap(px(8.0));
                 for (_, st) in &it.short {
-                    shorts = shorts.child(div().flex_1().min_w(px(160.0)).child(input_box(app, st, false, p)));
+                    shorts = shorts.child(div().flex_1().min_w(px(160.0)).child(crate::shared::input_box(app, st, false, p)));
                 }
                 let buttons = div()
                     .flex()
@@ -637,10 +594,10 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                             .child(buttons),
                     );
                 for (_, st) in &it.long {
-                    card = card.child(area_box(app, st, p));
+                    card = card.child(crate::shared::area_box(app, st, p));
                 }
                 if let Some(st) = &it.image {
-                    card = card.child(input_box(app, st, false, p));
+                    card = card.child(crate::shared::input_box(app, st, false, p));
                 }
                 list = list.child(card);
             }

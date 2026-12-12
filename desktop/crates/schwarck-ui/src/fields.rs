@@ -64,12 +64,20 @@ pub fn hero_field_frame(
     height: Option<f32>,
     p: Palette,
 ) -> Div {
-    let hover_bg = p.field_hover;
+    field_frame(control, focused, invalid, height, (p.field_bg, p.field_hover), p)
+}
+
+/// `Input variant="secondary"`: el campo sobre `--default`, para ponerlo encima de otra superficie.
+pub fn hero_field_secondary(control: AnyElement, focused: bool, p: Palette) -> Div {
+    field_frame(control, focused, false, Some(FIELD_HEIGHT), (p.surface_tertiary, p.default_hover), p)
+}
+
+fn field_frame(control: AnyElement, focused: bool, invalid: bool, height: Option<f32>, (bg, hover_bg): (gpui::Hsla, gpui::Hsla), p: Palette) -> Div {
     let mut frame = div()
         .w_full()
         .min_w(px(0.0))
         .rounded(px(FIELD_RADIUS))
-        .bg(p.field_bg)
+        .bg(bg)
         .text_sm()
         .text_color(p.fg)
         .flex()

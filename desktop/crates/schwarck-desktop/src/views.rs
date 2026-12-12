@@ -35,7 +35,7 @@ use schwarck_ui::{Pressable, Tip,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
     kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
-    milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
+    milestone_progress_bar, mini_proportion_bar, person_avatar, icon_panel, icon_tile,
     separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, FillRows, widget_columns, widget_more_link, widget_pro,
 };
@@ -249,13 +249,12 @@ pub fn render_home(
         .flex()
         .flex_col()
         .gap(px(18.0))
-        .child(page_header(
-            spanish_today_eyebrow(),
-            time_greeting(),
-            "Lo que entró, lo que salió, lo que falta por cobrar y lo que tienes entre manos.",
-            Some(header_actions),
-            p,
-        ));
+        .child(
+            PageHeader::new(time_greeting(), p)
+                .eyebrow(spanish_today_eyebrow())
+                .description("Lo que entró, lo que salió, lo que falta por cobrar y lo que tienes entre manos.")
+                .action(header_actions),
+        );
 
     page.child(crate::board::board_view(app, &HOME_BOARD, p, cx, |w, cx| render_home_widget_slot(app, w, period_label, p, cx)))
 }
@@ -493,7 +492,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
             let latest = app.copia.list.as_ref().and_then(|l| l.first());
             let safe = latest.and_then(|b| schwarck_core::portal::parse_ms(&b.at)).is_some_and(|t| now - t < 3 * 86_400_000);
             let body = feature_line(expanded)
-                .child(div().flex().items_center().gap(px(10.0)).child(crate::copia_view::round_icon(if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation }, 40.0, 14.0, if safe { p.tone_soft_bg(Tone::Success) } else { p.tone_soft_bg(Tone::Warning) }, if safe { p.tone_fg(Tone::Success) } else { p.tone_fg(Tone::Warning) })).child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if safe { "A salvo" } else { "Hace días sin copia" })).child(div().text_xs().text_color(p.muted).child(latest.map(|b| format!("Última {}", schwarck_core::backup::ago(&b.at, now))).unwrap_or_else(|| "Todavía ninguna".into())))))
+                .child(div().flex().items_center().gap(px(10.0)).child(icon_tile(if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation }, 40.0, Some(if safe { Tone::Success } else { Tone::Warning }), p)).child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if safe { "A salvo" } else { "Hace días sin copia" })).child(div().text_xs().text_color(p.muted).child(latest.map(|b| format!("Última {}", schwarck_core::backup::ago(&b.at, now))).unwrap_or_else(|| "Todavía ninguna".into())))))
                 .child(hero_button_icon("hw-bk-make", IconName::FloppyDisk, "Hacer copia ahora", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
                         this.bk_make_now(cx);
@@ -4331,6 +4330,7 @@ pub fn render_leads(
             let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
             let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
             Kanban::new("leads-kanban-scroll", p)
+        .min_height(app.fill_h(450.0))
                 .scroll_selector("leads-kanban-scroll")
                 .cols_selector("leads-kanban-cols")
                 .handle(&app.kanban_scroll)
@@ -5137,20 +5137,7 @@ pub fn render_desktop_settings(
 ) -> impl IntoElement {
     let seq = |k: &'static str| if app.last_toggled_switch == Some(k) { app.switch_seq } else { 0 };
     let section = |ico: IconName, title: &str, desc: &str, action: Option<AnyElement>, body: gpui::Div| {
-        hero_card(CardVariant::Default, p)
-            .flex_1()
-            .min_w(px(380.0))
-            .gap(px(16.0))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(12.0))
-                    .child(crate::copia_view::round_icon(ico, 40.0, 14.0, p.surface_secondary, p.fg))
-                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.to_string())).child(div().text_xs().text_color(p.muted).child(desc.to_string())))
-                    .children(action),
-            )
-            .child(body)
+        icon_panel(ico, None, title.to_string(), desc.to_string(), action, body, p).flex_1().min_w(px(380.0))
     };
 
     // Cuenta y sincronización.

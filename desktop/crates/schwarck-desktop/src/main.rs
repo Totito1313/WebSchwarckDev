@@ -355,12 +355,14 @@ const PERIOD_META_KEY: &str = "ui:negocio-periodo";
 
 fn ventas_search_placeholder(section: Section) -> &'static str {
     match section {
-        Section::Gastos => "Concepto, proveedor o nota…",
+        Section::Gastos => "Buscar un gasto…",
         Section::Leads => "Buscar un lead…",
         Section::Catalogo => "Buscar en el catálogo…",
-        Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente",
+        Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente…",
         Section::Tareas => "Clave o título…",
-        _ => "Nombre, empresa, correo o teléfono",
+        Section::Clientes => "Buscar un cliente…",
+        Section::Proyectos => "Proyecto o cliente…",
+        _ => "Buscar…",
     }
 }
 
@@ -677,6 +679,7 @@ pub struct SchwarckApp {
     pub customers_currency_picked: BTreeSet<String>,
     /// Ancho de la ventana en el último pintado, para los `lg:` de Tailwind (1024 px).
     pub view_w: f32,
+    pub view_h: f32,
     /// Ficha desde la que se creó una página nueva (`PagesPanel` → `createPage({ customerId })`).
     pub page_scope_customer: Option<String>,
     /// Ficha de proyecto desde la que se creó una página (`createPage({ projectId })`).
@@ -1173,6 +1176,7 @@ impl SchwarckApp {
             customers_sort: customers::DEFAULT_SORT,
             customers_currency_picked: BTreeSet::new(),
             view_w: 1280.0,
+            view_h: 800.0,
             page_scope_customer: None,
             page_scope_project: None,
             project_page: None,
@@ -5164,6 +5168,16 @@ impl SchwarckApp {
         }
     }
 
+    /// Ancho útil de una pantalla: el de la ventana sin los márgenes, con el tope de `main-scroll`.
+    pub fn content_w(&self) -> f32 {
+        (self.view_w - 56.0).clamp(320.0, 1640.0)
+    }
+
+    /// Alto que le queda a una pieza que llega al fondo de la ventana con `above` px encima.
+    pub fn fill_h(&self, above: f32) -> f32 {
+        (self.view_h - above).clamp(320.0, 900.0)
+    }
+
     fn render_section_body(&self, sec: Section, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         match sec {
             Section::Resumen => views::render_home(self, p, cx).into_any_element(),
@@ -5745,6 +5759,7 @@ impl Render for SchwarckApp {
         let p = self.theme.palette();
         let vh = f32::from(window.viewport_size().height);
         self.view_w = f32::from(window.viewport_size().width);
+        self.view_h = vh;
         // El editor abierto: carga el documento nuevo o vuelve a leer el que cambió fuera.
         self.ed_sync(window, cx);
         // Identidad del Portal: los campos de texto del portal elegido.
@@ -7735,6 +7750,58 @@ mod create_panel_tests {
         for _ in 0..4 {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
+        }
+    }
+
+    /// Todas las secciones y todas las fichas se pintan con datos dentro, en ancho y en estrecho. Una
+    /// pieza mal montada (dos `hover` en el mismo elemento) tira la app al abrir su pantalla.
+    #[gpui::test]
+    fn every_screen_draws(cx: &mut TestAppContext) {
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("screens", cx);
+        app.update(cx, |a, _| crate::shots::fill(a));
+        for (w, h) in [(1440.0, 900.0), (900.0, 700.0)] {
+            cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
+            for area in Area::ALL {
+                for sec in area.sections() {
+                    app.update(cx, |a, cx| a.go_section(*sec, cx));
+                    repaint(cx);
+                }
+            }
+            let sn = app.read_with(cx, |a, _| a.snapshot.clone());
+            type Open<'a> = (Section, Box<dyn Fn(&mut SchwarckApp, &mut gpui::Context<SchwarckApp>) + 'a>);
+            let pages: Vec<Open> = vec![
+                (Section::Clientes, Box::new(|a, cx| a.open_customer(&sn.customers[0].id, cx))),
+                (Section::Proyectos, Box::new(|a, cx| a.open_project(&sn.projects[0].id, cx))),
+                (Section::Tareas, Box::new(|a, cx| a.open_task_page(&sn.tasks[0].id, cx))),
+                (Section::Facturas, Box::new(|a, cx| a.open_doc(&sn.docs[0].id, cx))),
+                (Section::Paginas, Box::new(|a, cx| a.open_page(&sn.pages[0].id, cx))),
+                (Section::Marketing, Box::new(|a, cx| a.mk_open_post(&sn.posts[0].id, cx))),
+                (Section::Marketing, Box::new(|a, cx| a.mk_open_campaign(&sn.campaigns[0].id, cx))),
+                (Section::Marketing, Box::new(|a, cx| a.mk_open_brand(&sn.brands[0].id, cx))),
+                (Section::Facturas, Box::new(|a, cx| a.open_doc_editor(&sn.docs[0].id, cx))),
+            ];
+            for (sec, open) in pages {
+                app.update(cx, |a, cx| {
+                    a.editing_doc_id = None;
+                    a.go_section(sec, cx);
+                    open(a, cx);
+                });
+                repaint(cx);
+            }
+            app.update(cx, |a, cx| {
+                a.editing_doc_id = None;
+                a.go_section(Section::MiNegocio, cx);
+            });
+            for (tab, _) in negocio_view::TABS {
+                app.update(cx, |a, cx| a.neg_go_tab(tab, cx));
+                repaint(cx);
+            }
+            app.update(cx, |a, cx| a.go_section(Section::Marketing, cx));
+            for (view, _) in schwarck_core::marketing::VIEWS {
+                app.update(cx, |a, cx| a.mk_go_view(view, cx));
+                repaint(cx);
+            }
         }
     }
 

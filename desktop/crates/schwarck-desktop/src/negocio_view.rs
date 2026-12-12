@@ -623,15 +623,13 @@ impl SchwarckApp {
 /* ── Piezas ──────────────────────────────────────────────────────────── */
 
 fn card(title: &str, description: &str, action: Option<AnyElement>, content: impl IntoElement, p: Palette) -> Div {
-    crate::customers::panel(title, Some(description.to_string()), action, content, p)
+    panel(title.to_string(), Some(description.to_string()), action, content, p)
 }
 
 fn text_field(app: &SchwarckApp, k: &str, p: Palette) -> Div {
     let (_, label, _, desc) = FIELDS.iter().find(|f| f.0 == k).copied().unwrap_or(("", "", "", ""));
     let st = app.neg.field(k);
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    let control = hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p);
-    hero_text_field(Some(label.to_string().into()), false, (!desc.is_empty()).then(|| desc.to_string().into()), None, control, p)
+    crate::shared::labeled(label, Some(desc), crate::shared::input_box(app, st, false, p), p)
 }
 
 fn area_field(app: &SchwarckApp, k: &str, label_icon: Option<IconName>, p: Palette) -> Div {
@@ -695,8 +693,10 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         .relative()
         .h(px(128.0))
         .overflow_hidden()
-        .child(div().absolute().top_0().bottom_0().left_0().w(gpui::relative(0.56)).opacity(0.85).bg(linear_gradient(90.0, linear_color_stop(hexc(&h1), 0.0), linear_color_stop(hexc(&h2), 1.0))))
-        .child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(0.45)).opacity(0.85).bg(linear_gradient(90.0, linear_color_stop(hexc(&h2), 0.0), linear_color_stop(hexc(&h3), 1.0))))
+        // Dos mitades que se tocan sin pisarse: solapadas dejaban una franja más clara en medio. GPUI
+        // no recorta a los hijos por las esquinas, así que cada mitad lleva la suya.
+        .child(div().absolute().top_0().bottom_0().left_0().w(gpui::relative(0.5)).rounded_tl(Radius::Panel.px()).bg(linear_gradient(90.0, linear_color_stop(hexc(&h1).opacity(0.85), 0.0), linear_color_stop(hexc(&h2).opacity(0.85), 1.0))))
+        .child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(0.5)).rounded_tr(Radius::Panel.px()).bg(linear_gradient(90.0, linear_color_stop(hexc(&h2).opacity(0.85), 0.0), linear_color_stop(hexc(&h3).opacity(0.85), 1.0))))
         .child(div().absolute().left_0().right_0().bottom_0().h(px(48.0)).bg(linear_gradient(0.0, linear_color_stop(p.surface, 0.0), linear_color_stop(p.surface.opacity(0.0), 1.0))));
 
     // El logo (pulsarlo lo cambia).
@@ -1070,7 +1070,7 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         let link = [&h2, &h3, &h1].into_iter().find(|c| ng::contrast(c, base) >= 4.5).cloned().unwrap_or_else(|| hex.to_string());
         div().flex_1().bg(bg).p(px(14.0)).flex().flex_col().items_center().justify_center().gap(px(10.0)).child(div().px(px(14.0)).py(px(7.0)).rounded_full().bg(c2).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(i2).child("Escríbeme")).child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(hexc(&link)).child(label.to_string()))
     };
-    let buttons = div().flex().border_1().border_color(p.border).child(half(gpui::white(), "Ver más", "#16181b", "#ffffff")).child(half(hexc("#16181b"), "Ver más", "#ffffff", "#16181b"));
+    let buttons = div().flex().border_1().border_color(p.border).child(half(gpui::white(), "Ver más", "#16181b", "#ffffff").rounded_l(px(19.0))).child(half(hexc("#16181b"), "Ver más", "#ffffff", "#16181b").rounded_r(px(19.0)));
     let copy = hero_button_icon("neg-brief", IconName::Copy, "Copiar identidad", BtnVariant::Secondary, p)
         .tip("Colores, letras, voz y pautas en texto, para Claude o para quien diseña", p)
         .on_click(cx.listener(|this, _ev, _w, cx| {

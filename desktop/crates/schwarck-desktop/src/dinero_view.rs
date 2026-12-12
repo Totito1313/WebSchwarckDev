@@ -11,12 +11,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::customers::panel;
 use crate::documents::legend_rows_max;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui::{AnyElement, AppContext, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui_component::input::{InputEvent, InputState};
 use schwarck_core::dinero::{self, Paid};
 use schwarck_core::models::{BASE_CURRENCY, Category, DocRecord, Expense, csv_text, js_number, money, short_date_es, today_iso};
 use schwarck_ui::*;
@@ -96,16 +95,6 @@ fn table_toggle(app: &SchwarckApp, id: &'static str, p: Palette, cx: &mut Contex
             cx.notify();
         }))
         .into_any_element()
-}
-
-/// Una celda de `Table` (`px-4 py-3 text-sm`).
-fn td(width: Option<f32>, end: bool) -> Div {
-    let c = div().px(px(14.0)).flex().items_center().min_w(px(0.0));
-    let c = match width {
-        Some(w) => c.w(px(w)).flex_none(),
-        None => c.flex_1(),
-    };
-    if end { c.justify_end() } else { c }
 }
 
 /* ── Cobros ─────────────────────────────────────────────────────────────── */
@@ -319,12 +308,12 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
             let id_pay = d.id.clone();
             let cus_wa = d.customer_id.clone();
             let cells = vec![
-                td(Some(w_num), false).font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".to_string() } else { d.number.clone() }).into_any_element(),
-                td(None, false).child(div().truncate().child(d.customer_name(customers))).into_any_element(),
-                td(Some(w_due), false).text_color(if late { p.danger } else { p.muted }).child(if due.is_empty() { "—".to_string() } else { short_date_es(due) }).into_any_element(),
-                td(Some(w_left), true).child(money(d.totals().due, &d.currency)).into_any_element(),
-                td(Some(w_state), false).child(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)).into_any_element(),
-                td(Some(w_pay), true)
+                list_cell(Some(w_num), false).font_weight(FontWeight::MEDIUM).child(if d.number.is_empty() { "Borrador".to_string() } else { d.number.clone() }).into_any_element(),
+                list_cell(None, false).child(div().truncate().child(d.customer_name(customers))).into_any_element(),
+                list_cell(Some(w_due), false).text_color(if late { p.danger } else { p.muted }).child(if due.is_empty() { "—".to_string() } else { short_date_es(due) }).into_any_element(),
+                list_cell(Some(w_left), true).child(money(d.totals().due, &d.currency)).into_any_element(),
+                list_cell(Some(w_state), false).child(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)).into_any_element(),
+                list_cell(Some(w_pay), true)
                     .gap(px(6.0))
                     .when(!cus_wa.is_empty(), |c| {
                         c.child(
@@ -373,7 +362,7 @@ fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Custo
         .enumerate()
         .map(|(i, h)| {
             let id_open = h.d.id.clone();
-            let mut method = td(Some(w_method), false).gap(px(8.0)).child(if h.p.method.is_empty() { "—".to_string() } else { h.p.method.clone() });
+            let mut method = list_cell(Some(w_method), false).gap(px(8.0)).child(if h.p.method.is_empty() { "—".to_string() } else { h.p.method.clone() });
             if !h.p.receipt_id.is_empty() {
                 method = method.child(hero_chip_sized("Recibo", Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p));
             }
@@ -385,12 +374,12 @@ fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Custo
                 in_base = in_base.child(div().text_xs().child(format!("a {} ({})", js_number(h.p.rate), h.p.rate_source)));
             }
             let cells = vec![
-                td(Some(w_date), false).child(short_date_es(&h.p.date)).into_any_element(),
-                td(None, false).child(div().truncate().child(h.d.customer_name(customers))).into_any_element(),
-                td(Some(w_num), false).text_color(p.muted).child(h.d.number.clone()).into_any_element(),
+                list_cell(Some(w_date), false).child(short_date_es(&h.p.date)).into_any_element(),
+                list_cell(None, false).child(div().truncate().child(h.d.customer_name(customers))).into_any_element(),
+                list_cell(Some(w_num), false).text_color(p.muted).child(h.d.number.clone()).into_any_element(),
                 method.into_any_element(),
-                td(Some(w_amount), true).child(money(h.p.amount, &h.d.currency)).into_any_element(),
-                td(Some(w_base), true).child(in_base).into_any_element(),
+                list_cell(Some(w_amount), true).child(money(h.p.amount, &h.d.currency)).into_any_element(),
+                list_cell(Some(w_base), true).child(in_base).into_any_element(),
             ];
             data_grid_row_at(i, n, ElementId::Name(format!("cb-h-{}-{}", h.d.id, h.p.id).into()), false, cells, p)
                 .cursor_pointer()
@@ -452,7 +441,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
             .iter()
             .map(|&(key, label)| SegmentedItem::new(key, label))
             .collect();
-        bar = bar.action(
+        bar = bar.search(crate::shared::search_field(app, "gs-search-x", SearchWidth::Sm, p, cx)).action(
             Segmented::new(&app.tabs_reg, "gastos-period-tabs", per_items, app.home_period, p)
                 .on_pick(crate::shared::cb1(cx, |this, key: &'static str, _w, cx| {
                     this.home_period = key;
@@ -535,12 +524,10 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     };
     let donut_card = widget_pro("Por categoría", Some(top.map(|t| format!("La mayor: {t}")).unwrap_or_else(|| "En el periodo".into()).into()), None, false, donut_body, p);
 
-    let search_w = if app.view_w >= 640.0 { SearchWidth::Md } else { SearchWidth::Full };
     let page = page
         .child(charts_row(app, chart_card, donut_card))
         .when_some(budget_card(app, &today, p), |d, card| d.child(card))
-        .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card))
-        .child(crate::shared::search_field(app, "gs-search-x", search_w, p, cx));
+        .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card));
 
     if data.months.is_empty() {
         let action = hero_button_md("gs-empty-new", None, "Nuevo gasto", BtnVariant::Primary, p)
@@ -698,7 +685,7 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
         crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&id_sel, cx)),
         p,
     );
-    let name = td(None, false)
+    let name = list_cell(None, false)
         .gap(px(10.0))
         .child(vendor_mark(&mark_name, p))
         .child(
@@ -711,7 +698,7 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
                 .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
         );
     let cat_cell = match app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id) {
-        Some(c) => td(Some(GS_W_CAT), false).child(
+        Some(c) => list_cell(Some(GS_W_CAT), false).child(
             div()
                 .flex()
                 .min_w(px(0.0))
@@ -727,9 +714,9 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
                 .child(div().flex_none().size(px(6.0)).rounded_full().bg(cat_color(c)))
                 .child(div().truncate().child(c.name.clone())),
         ),
-        None => td(Some(GS_W_CAT), false).text_sm().text_color(p.muted).child("—"),
+        None => list_cell(Some(GS_W_CAT), false).text_sm().text_color(p.muted).child("—"),
     };
-    let date_cell = td(Some(GS_W_DATE), false).text_sm().text_color(p.muted).child(short_date_es(&e.date));
+    let date_cell = list_cell(Some(GS_W_DATE), false).text_sm().text_color(p.muted).child(short_date_es(&e.date));
     let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
     let mut amount = div().flex().flex_col().items_end().text_sm().child(div().text_color(p.fg).child(money(-e.amount, cur)));
     if cur != BASE_CURRENCY {
@@ -738,7 +725,7 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
             None => "Sin tasa".to_string(),
         }));
     }
-    let amount_cell = td(Some(GS_W_AMOUNT), true).child(amount);
+    let amount_cell = list_cell(Some(GS_W_AMOUNT), true).child(amount);
     let mut end = div().w(px(GS_W_END)).flex_none().flex().justify_end();
     if let Some(rid) = e.receipt_id() {
         // El clip abre el recibo sin entrar al gasto: la copia de este equipo o un enlace firmado.
@@ -794,11 +781,11 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             .cursor_pointer()
             .on_click(cx.listener(move |this, _ev, _w, cx| this.category_next_color(&cid, cx))).pressable(None, 999.0, p);
         let name: AnyElement = match app.cat_inputs.get(&c.id) {
-            Some(st) => secondary_input(app, st, p).into_any_element(),
+            Some(st) => crate::shared::input_on_card(app, st, p).into_any_element(),
             None => {
                 let cid = c.id.clone();
                 let text = c.name.clone();
-                secondary_frame(div().px(px(12.0)).text_sm().text_color(p.fg).child(text).into_any_element(), false, p)
+                hero_field_secondary(div().px(px(12.0)).text_sm().text_color(p.fg).child(text).into_any_element(), false, p)
                     .id(ElementId::Name(format!("gs-cat-name-{}", c.id).into()))
                     .cursor_text()
                     .on_click(cx.listener(move |this, _ev, window, cx| this.category_input(&cid, true, window, cx)))
@@ -852,18 +839,6 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         );
     }
     panel("Categorías", Some("Archivar una la quita del formulario sin tocar los gastos que ya la usan.".into()), Some(add.into_any_element()), list, p).into_any_element()
-}
-
-/// `Input variant="secondary"`: fondo `--default` sin sombra, `--default-hover` al pasar.
-fn secondary_frame(control: AnyElement, focused: bool, p: Palette) -> Div {
-    let hover = p.default_hover;
-    let f = hero_field_group(control, focused, false, p).bg(p.surface_tertiary).hover(move |s| s.bg(hover));
-    if focused { f } else { f.shadow(Vec::new()) }
-}
-
-fn secondary_input(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Div {
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    secondary_frame(input.into_any_element(), app.focused_input == Some(st.entity_id()), p)
 }
 
 /// La `ActionBar` de Gastos: «Repetir hoy», «Cambiar categoría», «Exportar CSV» y «Borrar».

@@ -3,10 +3,61 @@
 //! Ningún componente visual se dibuja aquí: todo vive en `schwarck-ui`.
 
 use crate::SchwarckApp;
-use gpui::{AnyElement, App, Context, IntoElement, SharedString, Styled, Window};
-use gpui_component::input::Input;
+use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
+use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_ui::*;
-use std::rc::Rc;
+
+/// La columna de una pantalla: cabecera, barra y contenido con la misma separación en todas.
+pub fn screen() -> Div {
+    div().w_full().min_w_0().flex().flex_col().gap_token(Space::Xl)
+}
+
+/// «1 factura», «3 facturas».
+pub fn count_text(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// La cifra de una ficha: etiqueta, número y su línea de contexto.
+pub fn stat(label: &'static str, value: impl Into<SharedString>, sub: impl Into<SharedString>, tone: Option<Tone>, p: Palette) -> Stat {
+    Stat::new(label, value, p).hint(sub).tone_opt(tone)
+}
+
+/// Rejilla de tarjetas: las columnas que caben (cada una de `min` px como poco), todas del mismo
+/// ancho y, en cada fila, del mismo alto.
+pub fn card_grid(app: &SchwarckApp, min: f32, cards: Vec<AnyElement>) -> Div {
+    let gap = Space::L.f32();
+    let cols = (((app.content_w() + gap) / (min + gap)).floor() as u16).clamp(1, 6);
+    div().w_full().grid().grid_cols(cols).gap_token(Space::L).children(cards)
+}
+
+/// Pestañas con cuántos hay en cada una, conectadas a la app. `n` en `None` no enseña la cuenta.
+pub fn count_tabs(
+    app: &SchwarckApp,
+    key: &'static str,
+    items: impl IntoIterator<Item = (&'static str, Option<IconName>, &'static str, Option<usize>)>,
+    active: &'static str,
+    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> Tabs {
+    let specs = items
+        .into_iter()
+        .map(|(k, ico, label, n)| {
+            let mut t = TabSpec::new(k, label);
+            if let Some(i) = ico {
+                t = t.icon(i);
+            }
+            if let Some(n) = n {
+                t = t.badge(n.to_string());
+            }
+            t
+        })
+        .collect();
+    Tabs::new(&app.tabs_reg, key, specs, active, p).on_pick(cb1(cx, move |this, k, _w, cx| {
+        on_pick(this, k, cx);
+        cx.notify();
+    }))
+}
 
 /// Callback sin argumentos desde un componente cerrado de `schwarck-ui` hacia [`SchwarckApp`].
 pub fn cb0(
@@ -226,33 +277,35 @@ pub fn filter_menu(
     btn.into_any_element()
 }
 
-/// `Segmented` de `schwarck-ui` (píldora deslizante estándar de toda la app).
-pub fn segmented(
-    app: &SchwarckApp,
-    key: &'static str,
-    items: &[(&'static str, Option<IconName>, String)],
-    active: &'static str,
-    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Context<SchwarckApp>) + 'static,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> AnyElement {
-    let seg_items: Vec<SegmentedItem> = items
-        .iter()
-        .map(|(k, ico, label)| {
-            let mut it = SegmentedItem::new(*k, label.clone());
-            if let Some(i) = *ico {
-                it = it.icon(i);
-            }
-            it
-        })
-        .collect();
-    let on_pick = Rc::new(on_pick);
-    Segmented::new(&app.tabs_reg, key, seg_items, active, p)
-        .on_pick(cb1(cx, move |this, k, _w, cx| {
-            on_pick(this, k, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+/// El campo de una línea de los formularios, con su anillo al tener el foco.
+pub fn input_box(app: &SchwarckApp, st: &Entity<InputState>, invalid: bool, p: Palette) -> Div {
+    let input = Input::new(st).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
+    hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), invalid, p)
+}
+
+/// El título grande de una ficha, que se escribe en el sitio. `Input` pone su propio alto, tamaño y
+/// color y después lo que se le pasa: si no mide lo que su letra, la corta por abajo.
+pub fn title_input(app: &SchwarckApp, st: &Entity<InputState>, done: bool, p: Palette) -> Div {
+    let (size, line) = if app.view_w >= 640.0 { (36.0, 46.0) } else { (30.0, 40.0) };
+    let input = Input::new(st).appearance(false).px_0().py_0().w_full().h(px(line)).text_size(px(size)).line_height(px(line)).font_weight(FontWeight::SEMIBOLD);
+    div().w_full().child(if done { input.text_color(p.muted).line_through() } else { input.text_color(p.fg) })
+}
+
+/// [`input_box`] encima de otra superficie (dentro de una tarjeta o una fila).
+pub fn input_on_card(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> Div {
+    let input = Input::new(st).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
+    hero_field_secondary(input.into_any_element(), app.focused_input == Some(st.entity_id()), p)
+}
+
+/// El campo de varias líneas: crece con el texto.
+pub fn area_box(app: &SchwarckApp, st: &Entity<TextareaState>, p: Palette) -> Div {
+    let area = div().w_full().child(Textarea::new(st).appearance(false));
+    hero_field_frame(area.into_any_element(), app.focused_input == Some(st.entity_id()), false, None, p)
+}
+
+/// Un campo con su etiqueta y, debajo, su nota.
+pub fn labeled(label: &str, hint: Option<&str>, control: impl IntoElement, p: Palette) -> Div {
+    hero_text_field(Some(label.to_string().into()), false, hint.filter(|h| !h.is_empty()).map(|h| h.to_string().into()), None, control, p)
 }
 
 /// `SearchField` compartido de `schwarck-ui` conectado a `app.in_ventas_search`.
@@ -264,21 +317,23 @@ pub fn search_field(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> SearchField {
-    let empty = app.in_ventas_search.read(cx).value().is_empty();
-    let focused = app.focused_input == Some(app.in_ventas_search.entity_id());
-    let input = Input::new(&app.in_ventas_search)
-        .appearance(false)
-        .px_token(Space::S)
-        .py_token(Space::S)
-        .size_full();
+    search_in(app, &app.in_ventas_search, clear_id, width, p, cx)
+}
+
+/// [`search_field`] sobre el campo de texto de otra pantalla (Biblioteca, Páginas).
+pub fn search_in(app: &SchwarckApp, st: &Entity<InputState>, clear_id: &'static str, width: SearchWidth, p: Palette, cx: &mut Context<SchwarckApp>) -> SearchField {
+    let empty = st.read(cx).value().is_empty();
+    let focused = app.focused_input == Some(st.entity_id());
+    let input = Input::new(st).appearance(false).px_token(Space::S).py_token(Space::S).size_full();
+    let st = st.clone();
     SearchField::new(input, p)
         .width(width)
         .focused(focused)
         .clear_action(
             clear_id,
             !empty,
-            cb0(cx, |this, w, cx| {
-                this.in_ventas_search.update(cx, |s, cx| {
+            cb0(cx, move |_this, w, cx| {
+                st.update(cx, |s, cx| {
                     s.set_value("", w, cx);
                     s.focus(w, cx);
                 });

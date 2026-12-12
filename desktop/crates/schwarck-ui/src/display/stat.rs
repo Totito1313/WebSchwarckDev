@@ -3,11 +3,12 @@
 //! `shared::mini_stats` por un solo componente tipado con tamaños `Sm`, `Md` y `Lg`.
 
 use crate::components::{sw_figure, trend_chip};
+use crate::display::icon_tile;
 use crate::feedback::{Pressable, ripple_color};
 use crate::icons::{IconName, icon};
 use crate::tokens::{Palette, Radius, Space, TextStyle, Tone, UiTokenExt};
 use gpui::{
-    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use std::rc::Rc;
@@ -109,6 +110,41 @@ impl RenderOnce for Stat {
         let p = self.p;
         let val_color = self.tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
 
+        // Los pequeños llevan su icono en un cuadro a la izquierda y la cifra encima de la etiqueta.
+        if self.size == StatSize::Sm
+            && let Some(ico) = self.icon
+        {
+            let mut text = div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .child(div().truncate().text_token(TextStyle::Title).text_color(val_color).child(self.value))
+                .child(div().truncate().text_token(TextStyle::Caption).text_color(p.muted).child(self.label));
+            if let Some(hint) = self.hint {
+                text = text.child(div().truncate().text_token(TextStyle::Caption).text_color(p.muted).child(hint));
+            }
+            let mut body = div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .items_center()
+                .gap_token(Space::M)
+                .px_token(Space::L)
+                .py_token(Space::M)
+                .rounded_token(Radius::Card)
+                .bg(p.surface)
+                .shadow(p.surface_shadow())
+                .border_1()
+                .border_color(p.border.opacity(0.5))
+                .child(icon_tile(ico, 36.0, self.tone, p))
+                .child(text);
+            if self.fill_height {
+                body = body.h_full();
+            }
+            return clickable(body, self.on_click, Radius::Card, p);
+        }
+
         let mut head = div()
             .w_full()
             .flex()
@@ -122,7 +158,7 @@ impl RenderOnce for Stat {
                     .text_token(TextStyle::Caption)
                     .font_weight(if self.size == StatSize::Sm { FontWeight::NORMAL } else { FontWeight::SEMIBOLD })
                     .text_color(p.muted)
-                    .child(self.label),
+                    .child(if self.size == StatSize::Sm { self.label } else { self.label.to_uppercase().into() }),
             );
         if let Some(ico) = self.icon {
             head = head.child(div().flex_none().child(icon(ico, 16.0, p.muted)));
@@ -172,17 +208,19 @@ impl RenderOnce for Stat {
             body = body.child(div().truncate().text_token(TextStyle::Caption).text_color(p.muted).child(hint));
         }
 
-        if let Some((id, cb)) = self.on_click {
-            let hover_bg = p.card_hover();
-            body.id(id)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .active(move |s| s.bg(hover_bg).opacity(0.92))
-                .ripple(ripple_color(p), radius.ripple())
-                .on_click(move |_ev, window, cx| cb(window, cx))
-                .into_any_element()
-        } else {
-            body.into_any_element()
-        }
+        clickable(body, self.on_click, radius, p)
     }
+}
+
+/// Deja pulsable una tarjeta de cifra, si tiene a dónde ir.
+fn clickable(body: Div, on_click: Option<(ElementId, ClickFn)>, radius: Radius, p: Palette) -> AnyElement {
+    let Some((id, cb)) = on_click else { return body.into_any_element() };
+    let hover_bg = p.card_hover();
+    body.id(id)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(hover_bg).opacity(0.92))
+        .ripple(ripple_color(p), radius.ripple())
+        .on_click(move |_ev, window, cx| cb(window, cx))
+        .into_any_element()
 }

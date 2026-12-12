@@ -47,20 +47,7 @@ fn line(label: &str, value: impl Into<String>, p: Palette) -> Div {
 
 /// La tarjeta de un servicio: icono, nombre, qué hace, su estado y sus datos.
 fn service(ico: IconName, title: &str, desc: &str, chip: Div, body: Div, p: Palette) -> Div {
-    hero_card(CardVariant::Default, p)
-        .flex_1()
-        .min_w(px(340.0))
-        .gap(px(12.0))
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .gap(px(12.0))
-                .child(crate::copia_view::round_icon(ico, 40.0, 14.0, p.surface_secondary, p.fg))
-                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.to_string())).child(div().text_xs().text_color(p.muted).child(desc.to_string())))
-                .child(chip),
-        )
-        .child(body.flex_1())
+    icon_panel(ico, None, title.to_string(), desc.to_string(), Some(chip.into_any_element()), body.flex_1(), p).flex_1().min_w(px(340.0))
 }
 
 /// Lo que traerá un servicio que aún no está: una línea por cosa, con su marca.

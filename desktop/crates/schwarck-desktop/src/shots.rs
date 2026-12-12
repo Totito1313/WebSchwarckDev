@@ -11,7 +11,7 @@
 use crate::{AppTheme, SchwarckApp, Section};
 use gpui::{AppContext, HeadlessAppContext, WindowHandle, px, size};
 use schwarck_core::marketing as mk;
-use schwarck_core::models::{Brand, Campaign, CatalogItem, Category, Customer, DocLineItem, DocPaymentRecord, DocRecord, Expense, HomeWidgetSlot, Lead, Post, Project, Task, TimeEntry, add_days_iso, today_iso};
+use schwarck_core::models::{Brand, Campaign, CatalogItem, Category, Customer, DocLineItem, DocPaymentRecord, DocRecord, Expense, HomeWidgetSlot, Lead, Page, PayTemplate, Post, Project, Task, TimeEntry, add_days_iso, today_iso};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -83,8 +83,8 @@ impl Studio {
     }
 }
 
-/// Un estudio con algo de todo: marcas, campañas, publicaciones de varios días y etapas.
-fn fill(app: &mut SchwarckApp) {
+/// Un estudio con algo de todo: marcas, campañas, clientes, proyectos, páginas, biblioteca…
+pub(crate) fn fill(app: &mut SchwarckApp) {
     let today = today_iso();
     let b1 = app.db.save_brand(Brand { name: "CeroFiao".into(), handle: "@cerofiao".into(), industry: "Finanzas personales".into(), cadence: 3.0, followers: 12_345.0, ..mk::new_brand(0) }).expect("marca");
     let b2 = app.db.save_brand(Brand { name: "Física".into(), handle: "@fisica".into(), cadence: 2.0, followers: 830.0, ..mk::new_brand(1) }).expect("marca");
@@ -114,7 +114,8 @@ fn fill(app: &mut SchwarckApp) {
         app.db.save_lead(Lead { name: name.into(), stage: stage.into(), source: source.into(), value, currency: "USD".into(), created_on: day(-(i as i64) * 3), next_at: (i % 2 == 0).then(|| day(i as i64 - 2)), next_note: "Llamar".into(), ..Default::default() }).expect("lead");
     }
     for (i, (name, status)) in [("Web de Total Safety", "active"), ("Identidad de Estudio Norte", "active"), ("App de reservas", "pending"), ("Campaña de invierno", "active"), ("Rediseño del catálogo", "pending")].into_iter().enumerate() {
-        let pr = app.db.save_project(Project { name: name.into(), status: status.into(), customer_id: people[i % 4].clone(), currency: "USD".into(), rate: 25.0, budget: 900.0, due_date: day(10 + i as i64 * 4), ..Default::default() }).expect("proyecto");
+        let code = ["WEB", "IEN", "APP", "INV", "CAT"][i].to_string();
+        let pr = app.db.save_project(Project { name: name.into(), code, status: status.into(), customer_id: people[i % 4].clone(), currency: "USD".into(), rate: 25.0, budget: 900.0, due_date: day(10 + i as i64 * 4), ..Default::default() }).expect("proyecto");
         for (j, (title, status, priority)) in [("Preparar los textos", "doing", "high"), ("Revisar el diseño con el cliente", "todo", "medium"), ("Publicar la primera versión", "done", "low")].into_iter().enumerate() {
             let t = app.db.save_task(Task { title: title.into(), project_id: pr.id.clone(), status: status.into(), priority: priority.into(), due_date: day(j as i64 + i as i64 - 1), ..Default::default() }).expect("tarea");
             app.db.save_time_entry(TimeEntry { project_id: pr.id.clone(), task_id: t.id, date: day(-(i as i64)), minutes: 35.0 + 20.0 * j as f64, billable: j != 1, note: title.into(), ..Default::default() }).expect("horas");
@@ -126,6 +127,18 @@ fn fill(app: &mut SchwarckApp) {
     }
     app.db.save_catalog_item(CatalogItem { name: "Página web".into(), description: "Diseño y desarrollo de una página con formulario de contacto.".into(), price: 600.0, currency: "USD".into(), ..Default::default() }).expect("servicio");
     app.db.save_catalog_item(CatalogItem { name: "Logo".into(), description: "Tres propuestas y dos rondas de cambios.".into(), price: 180.0, currency: "EUR".into(), ..Default::default() }).expect("servicio");
+    for (i, (name, method, link)) in [("Zelle del estudio", "zelle", ""), ("Pago Móvil", "pagomovil", ""), ("Binance Pay", "binance", "https://pay.binance.com/x")].into_iter().enumerate() {
+        let fields = vec![serde_json::json!({ "label": "Titular", "value": "Schwarck Developer" }), serde_json::json!({ "label": "Correo", "value": "pagos@schwarck.dev" })];
+        app.db.save_pay_template(PayTemplate { name: name.into(), method: method.into(), link: link.into(), fields, is_default: i == 0, ..Default::default() }).expect("forma de cobro");
+    }
+    for (i, title) in ["Acta de la reunión de enero", "Guía de marca", "Brief de la app"].into_iter().enumerate() {
+        app.db.save_page(Page { title: title.into(), favorite: i == 0, summary: "Lo hablado y lo que queda por hacer.".into(), ..Default::default() }).expect("página");
+    }
+    let mut biz = app.biz.clone();
+    for (id, title, body, cat) in [("s1", "Garantía", "Corregimos sin coste cualquier fallo durante los 30 días siguientes a la entrega.", "Garantía"), ("s2", "Forma de pago", "El 50 % al empezar y el resto contra entrega.", "Pagos")] {
+        schwarck_core::negocio::lib_save_section(&mut biz, id, title, body, cat);
+    }
+    app.db.save_settings(biz).expect("biblioteca");
     for i in 0..12i64 {
         let total = 220.0 + 90.0 * i as f64;
         let paid = i % 3 != 0;
@@ -202,10 +215,15 @@ fn portal(s: &mut Studio) {
         a.portal_ident_pick("c1", cx);
     });
     for (tab, _) in crate::portal_view::TABS {
-        s.app(|a, _, cx| a.portal_go_tab(tab, cx));
+        // Sin red, la app dice que no hay sesión: se le pone la de mentira justo antes de dibujar.
+        s.app(|a, _, _| {
+            a.portal.conn = crate::portal_view::Conn::Ready("estudio@schwarck.dev".into());
+            a.portal.tab = tab;
+            a.portal.loading = false;
+        });
         s.shot(&format!("portal-{tab}"), 2600.0);
     }
-    s.app(|a, _, cx| a.portal_go_tab("resumen", cx));
+    s.app(|a, _, _| a.portal.tab = "resumen");
     for (size, h) in [("xs", 2600.0), ("s", 2600.0), ("m", 2600.0), ("xl", 3600.0)] {
         all_in(s, &crate::portal_view::PORTAL_BOARD, size, h);
     }
@@ -263,6 +281,9 @@ fn shots() {
         }
         s.app(|a, _, cx| {
             let sn = a.snapshot.clone();
+            if what == "ficha-tarea" {
+                a.go_section(Section::Tareas, cx);
+            }
             if matches!(what, "ficha-publicacion" | "ficha-campana" | "ficha-marca") {
                 a.go_section(Section::Marketing, cx);
             }

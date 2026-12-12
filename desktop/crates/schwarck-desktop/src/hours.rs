@@ -2,7 +2,7 @@
 //! así sobrevive a cerrar la app) y el registro a mano. La tarifa sale de la entrada, la tarea, el
 //! proyecto o Ajustes, en ese orden. Las cuentas son las de `schwarck_core::work`.
 
-use crate::customers::{eyebrow, panel};
+use crate::customers::eyebrow;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, forms};
 use chrono::Datelike;
 use gpui::prelude::FluentBuilder;
@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, Window, div, px, relative,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use schwarck_core::models::{Task, TimeEntry, add_days_iso, csv_text, date_text_es, js_number, money, today_iso};
 use schwarck_core::work::{Work, clock_text, duration_text, parse_duration};
 use schwarck_ui::*;
@@ -395,12 +395,6 @@ pub(crate) fn select_field(
     }
 }
 
-/// Un campo de texto con el anillo de foco HeroUI.
-fn text_field(app: &SchwarckApp, st: &Entity<InputState>, invalid: bool, p: Palette) -> Div {
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), invalid, p)
-}
-
 /* ── El temporizador (`Timer`) ─────────────────────────────────────────── */
 
 fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -551,7 +545,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
         p,
         cx,
     );
-    let note = hero_text_field(Some("Nota".into()), false, None, None, text_field(app, &app.hours_note, false, p), p);
+    let note = hero_text_field(Some("Nota".into()), false, None, None, crate::shared::input_box(app, &app.hours_note, false, p), p);
     let start = hero_button_md("hr-start", Some(IconName::Play), "Iniciar", BtnVariant::Primary, p)
         .on_click(cx.listener(|this, _ev, window, cx| this.hours_start_timer(window, cx)));
     let row = if wide {
@@ -602,47 +596,34 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let w = app.work();
     let today = today_iso();
     let data = hours_data_n(&w, &today, app.hours_view, app.hours_days.max(30));
-    let header = page_header(
-        "TRABAJO",
-        "Horas",
-        "El temporizador y lo registrado a mano. «Facturar horas» está en cada proyecto.",
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.0))
-                .child(hours_copy_menu(app, &today, p, cx))
-                .child(
-                    hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Secondary, p)
-                        .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx))),
-                )
-                .into_any_element(),
-        ),
-        p,
-    );
-    let lg = app.view_w >= 1024.0;
+    let header = PageHeader::new("Horas", p)
+        .eyebrow("Trabajo")
+        .description("El temporizador y lo registrado a mano. «Facturar horas» está en cada proyecto.")
+        .action(hours_copy_menu(app, &today, p, cx))
+        .action(
+            hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Primary, p)
+                .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx))),
+        );
     let stats = div()
         .w_full()
         .grid()
-        .grid_cols(if lg { 4 } else { 2 })
+        .grid_cols(if app.view_w >= 1024.0 { 4 } else { 2 })
         .gap_token(Space::M)
         .child(Stat::new("Hoy", duration_text(data.today), p).icon(IconName::Clock))
         .child(Stat::new("Esta semana", duration_text(data.week), p))
         .child(Stat::new("Este mes", duration_text(data.month), p))
         .child(Stat::new("Sin facturar", money(data.unbilled_value, &w.currency), p).hint(duration_text(data.unbilled_minutes)));
-    let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(timer_card(app, &w, p, cx)).child(stats);
+    let mut page = crate::shared::screen().child(header).child(timer_card(app, &w, p, cx)).child(stats);
 
     let any = w.time.iter().any(|e| !e.running);
     if !any {
         return page.child(empty_state(IconName::Clock, "Todavía no hay horas", "Inicia el temporizador o registra horas a mano.", None, p)).into_any_element();
     }
     // Todas, por facturar o ya facturadas.
-    let views: [(&'static str, &str); 3] = [("all", "Todas"), ("unbilled", "Por facturar"), ("billed", "Facturadas")];
-    let items: Vec<(&'static str, Option<IconName>, String)> = views.iter().map(|(k, l)| (*k, None, l.to_string())).collect();
-    let tabs = crate::shared::segmented(
+    let tabs = crate::shared::count_tabs(
         app,
         "hr-view",
-        &items,
+        [("all", None, "Todas", None), ("unbilled", None, "Por facturar", None), ("billed", None, "Facturadas", None)],
         app.hours_view,
         |this, k, _cx| {
             this.hours_view = k;
@@ -652,30 +633,12 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         p,
         cx,
     );
-    page = page.child(
-        div()
-            .mb(px(-12.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(div().text_xs().text_color(p.muted).child("Toca un registro para editarlo; marca su casilla para elegir varios y actuar sobre todos."))
-            .child(tabs),
-    );
+    page = page.child(Toolbar::new("hr-toolbar").left(tabs));
     if data.days.is_empty() {
         let (title, desc) = if app.hours_view == "billed" { ("Ninguna está en una factura", "Las horas facturadas salen aquí.") } else { ("Nada por facturar", "Todas las horas facturables ya están en una factura.") };
         return page.child(empty_state(IconName::Clock, title, desc, None, p)).into_any_element();
     }
-    let wide = app.view_w >= 640.0;
-    for (day, list) in &data.days {
-        let total: f64 = list.iter().map(|e| w.entry_minutes(e)).sum();
-        let mut rows = div().mx(px(-8.0)).flex().flex_col();
-        for e in list {
-            rows = rows.child(entry_row(app, &w, e, wide, p, cx));
-        }
-        page = page.child(panel(&day_title(day, &today), Some(duration_text(total)), None, rows, p));
-    }
+    page = page.child(entries_grid(app, &w, &data.days, &today, p, cx));
     if data.more {
         page = page.child(
             div().flex().justify_center().child(
@@ -689,79 +652,82 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     page.into_any_element()
 }
 
-/// Una fila del `ListView`: la casilla, el título y lo que va a la derecha (facturada o no, el
-/// tiempo y lo que vale). Tocarla abre «Editar horas».
-fn entry_row(app: &SchwarckApp, w: &Work, e: &TimeEntry, wide: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+const HR_W_STATE: f32 = 150.0;
+const HR_W_TIME: f32 = 110.0;
+const HR_W_VALUE: f32 = 140.0;
+
+/// Los registros en la misma tabla que Facturas y Gastos: casilla, estado, tiempo e importe, con
+/// cada día como fila de grupo y su total.
+fn entries_grid(app: &SchwarckApp, w: &Work, days: &[(String, Vec<&TimeEntry>)], today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let all_ids: Vec<String> = days.iter().flat_map(|(_, l)| l.iter().map(|e| e.id.clone())).collect();
+    let picked = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
+    let all_state = match picked {
+        0 => CheckState::Unchecked,
+        n if n == all_ids.len() => CheckState::Checked,
+        _ => CheckState::Indeterminate,
+    };
+    let headers = vec![
+        list_select_header("hr-sel-all", all_state, crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)), p),
+        list_plain_header("Registro", None, false, p),
+        list_plain_header("Estado", Some(HR_W_STATE), false, p),
+        list_plain_header("Tiempo", Some(HR_W_TIME), true, p),
+        list_plain_header("Importe", Some(HR_W_VALUE), true, p),
+    ];
+    let n_rows: usize = days.iter().map(|(_, l)| l.len() + 1).sum();
+    let mut list = ListView::new("hr-list-x", p).min_width(640.0).headers(headers);
+    let mut ri = 0usize;
+    for (day, entries) in days {
+        ri += 1;
+        let mut rows = Vec::with_capacity(entries.len());
+        for e in entries {
+            rows.push(entry_row(app, w, e, ri, n_rows, p, cx));
+            ri += 1;
+        }
+        let total: f64 = entries.iter().map(|e| w.entry_minutes(e)).sum();
+        list = list.group(day_title(day, today), Some(crate::shared::count_text(entries.len(), "registro", "registros").into()), Some(duration_text(total).into()), HR_W_VALUE - 4.0, rows);
+    }
+    list.into_any_element()
+}
+
+/// Una fila: tocarla abre «Editar horas».
+fn entry_row(app: &SchwarckApp, w: &Work, e: &TimeEntry, ri: usize, n_rows: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let sel = app.selected_ids.contains(&e.id);
     let task: Option<&Task> = w.task(&e.task_id);
     let title = match task {
-        Some(t) => format!("{} {}", w.task_key(t), t.title),
+        Some(t) => format!("{} {}", w.task_key(t), t.title).trim().to_string(),
         None if !e.note.is_empty() => e.note.clone(),
         None => "Sin tarea".into(),
     };
-    let project = w.project_name(&e.project_id);
-    let desc: Vec<String> = [Some(project), task.map(|_| e.note.clone())].into_iter().flatten().filter(|s| !s.is_empty()).collect();
-    let desc = if desc.is_empty() { "—".to_string() } else { desc.join(" · ") };
-    let group: SharedString = format!("hr-row-{}", e.id).into();
-    let border = if sel { p.accent } else { p.surface_tertiary };
-    let mut boxed = div()
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_2()
-        .border_color(border)
-        .when(sel, |d| d.bg(p.accent).child(icon(IconName::Check, 12.0, p.accent_fg)));
-    if !sel {
-        boxed = boxed.group_hover(group.clone(), |s| s.border_color(p.muted));
-    }
+    let desc: Vec<String> = [Some(w.project_name(&e.project_id)), task.map(|_| e.note.clone())].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let id_sel = e.id.clone();
-    let check = div()
-        .id(ElementId::Name(format!("hr-chk-{}", e.id).into()))
-        .flex_none()
-        .m(px(-6.0))
-        .p(px(6.0))
-        .cursor_pointer()
-        .child(boxed)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&id_sel, cx)));
-    let mut end = div().flex().flex_none().items_center().gap(px(8.0)).text_sm();
-    if w.billed_doc_of(&e.invoice_id).is_some() {
-        end = end.child(hero_chip_sized("Facturada", Tone::Success, ChipVariant::Soft, ChipSize::Sm, None, false, p));
-    } else if !e.billable {
-        end = end.child(hero_chip_sized("No facturable", Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p));
-    }
-    end = end.child(div().w(px(64.0)).flex().justify_end().text_color(p.fg).child(duration_text(w.entry_minutes(e))));
-    if wide {
-        end = end.child(div().w(px(96.0)).flex().justify_end().text_color(p.muted).child(money(w.entry_value(e), &w.entry_currency(e))));
-    }
-    let hover = p.surface_secondary;
+    let (label, tone) = if w.billed_doc_of(&e.invoice_id).is_some() {
+        ("Facturada", Tone::Success)
+    } else if e.billable {
+        ("Por facturar", Tone::Warning)
+    } else {
+        ("No facturable", Tone::Default)
+    };
+    let cells = vec![
+        list_select_cell(ElementId::Name(format!("hr-chk-{}", e.id).into()), sel, crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&id_sel, cx)), p),
+        list_cell(None, false)
+            .child(
+                div()
+                    .flex()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .flex_col()
+                    .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
+                    .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
+            )
+            .into_any_element(),
+        list_cell(Some(HR_W_STATE), false).child(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)).into_any_element(),
+        list_cell(Some(HR_W_TIME), true).text_sm().text_color(p.fg).child(duration_text(w.entry_minutes(e))).into_any_element(),
+        list_cell(Some(HR_W_VALUE), true).text_sm().text_color(p.muted).child(money(w.entry_value(e), &w.entry_currency(e))).into_any_element(),
+    ];
     let id_open = e.id.clone();
-    div()
-        .id(ElementId::Name(format!("hr-row-{}", e.id).into()))
-        .group(group)
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .rounded(px(17.6))
-        .px(px(12.0))
-        .py(px(10.0))
+    data_grid_row_at(ri, n_rows, ElementId::Name(format!("hr-row-{}", e.id).into()), sel, cells, p)
         .cursor_pointer()
-        .when(sel, |d| d.bg(p.accent.opacity(0.08)))
-        .when(!sel, |d| d.hover(move |s| s.bg(hover)))
-        .child(check)
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .flex_1()
-                .flex_col()
-                .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
-                .child(div().truncate().text_xs().text_color(p.muted).child(desc)),
-        )
-        .child(end)
-        .on_click(cx.listener(move |this, _ev, window, cx| this.open_hours_form(Some(&id_open), None, None, window, cx))).pressable(None, 17.6, p)
+        .on_click(cx.listener(move |this, _ev, window, cx| this.open_hours_form(Some(&id_open), None, None, window, cx)))
         .into_any_element()
 }
 
@@ -925,7 +891,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             cx,
         );
         let is_new = l.task_id == NEW_TASK;
-        let second = if is_new { text_field(app, &l.title, false, p) } else { text_field(app, &l.note, false, p) };
+        let second = if is_new { crate::shared::input_box(app, &l.title, false, p) } else { crate::shared::input_box(app, &l.note, false, p) };
         let mut section = div()
             .w_full()
             .flex()
@@ -937,10 +903,10 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             .child(head)
             .child(div().w_full().grid().grid_cols(2).gap(px(12.0)).child(task).child(second));
         if is_new {
-            section = section.child(text_field(app, &l.note, false, p));
+            section = section.child(crate::shared::input_box(app, &l.note, false, p));
         }
         let invalid = form.error.is_some() && minutes.is_none();
-        let mut quick = div().flex().flex_wrap().items_center().gap(px(6.0)).child(div().w(px(144.0)).flex_none().child(text_field(app, &l.dur, invalid, p)));
+        let mut quick = div().flex().flex_wrap().items_center().gap(px(6.0)).child(div().w(px(144.0)).flex_none().child(crate::shared::input_box(app, &l.dur, invalid, p)));
         for m in QUICK {
             let on = minutes == Some(m);
             quick = quick.child(
@@ -997,7 +963,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
         false,
         Some("0: la de la tarea, el proyecto o Ajustes.".into()),
         None,
-        text_field(app, &form.rate, false, p),
+        crate::shared::input_box(app, &form.rate, false, p),
         p,
     )));
 

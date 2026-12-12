@@ -8,7 +8,7 @@ use crate::datagrid::data_grid_shell;
 use crate::layout::ScrollArea;
 use crate::tokens::{ControlSize, Palette, Radius, Space, TextStyle, UiTokenExt};
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
@@ -36,6 +36,16 @@ pub fn list_plain_header(
         cell = cell.justify_end();
     }
     cell.into_any_element()
+}
+
+/// Celda de una fila con las mismas medidas que su cabecera ([`list_plain_header`]).
+pub fn list_cell(width_px: Option<f32>, align_right: bool) -> Div {
+    let cell = div().px(px(14.0)).flex().items_center().min_w(px(0.0));
+    let cell = match width_px {
+        Some(w) => cell.w(px(w)).flex_none(),
+        None => cell.flex_1(),
+    };
+    if align_right { cell.justify_end() } else { cell }
 }
 
 /// Hueco estándar de 48 px en la cabecera para la columna de menú de acciones por fila.

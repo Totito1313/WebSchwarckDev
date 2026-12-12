@@ -2,8 +2,69 @@
 //! Sustituye `hero_card` con estilos encadenados desde fuera y las tarjetas propias de cada vista
 //! (como `card()` en `negocio_view.rs`).
 
-use crate::tokens::{Palette, Radius, Space, TextStyle, UiTokenExt};
-use gpui::{AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
+use crate::icons::{IconName, icon};
+use crate::tokens::{Palette, Radius, Space, TextStyle, Tone, UiTokenExt};
+use gpui::{AnyElement, App, Div, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
+
+/// Icono dentro de su cuadro redondeado: el de las tarjetas, las filas y los mini widgets. Sin tono,
+/// va en gris; con tono, en su color suave.
+pub fn icon_tile(ico: IconName, side: f32, tone: Option<Tone>, p: Palette) -> Div {
+    let (bg, fg) = match tone {
+        Some(t) => (p.tone_soft_bg(t), p.tone_fg(t)),
+        None => (p.surface_secondary, p.muted),
+    };
+    div()
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px((side * 0.35).min(Radius::Card.f32())))
+        .bg(bg)
+        .child(icon(ico, (side * 0.45).max(14.0), fg))
+}
+
+/// Cabecera de una tarjeta: lo mismo en [`Card`], en [`panel`] y en los paneles con icono.
+pub fn panel_head(lead: Option<AnyElement>, title: impl Into<SharedString>, desc: Option<SharedString>, action: Option<AnyElement>, p: Palette) -> Div {
+    let mut text = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(div().text_token(TextStyle::BodyStrong).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()));
+    if let Some(d) = desc.filter(|d| !d.is_empty()) {
+        text = text.child(div().text_token(TextStyle::Caption).text_color(p.muted).child(d));
+    }
+    let mut head = div().w_full().flex().justify_between().gap_token(Space::M);
+    head = if lead.is_some() { head.items_center() } else { head.items_start() };
+    head.children(lead).child(text).children(action.map(|a| div().flex_none().child(a)))
+}
+
+/// `Panel`: la tarjeta con cabecera de las fichas y los formularios. Su contenido crece con ella.
+pub fn panel(title: impl Into<SharedString>, desc: Option<String>, action: Option<AnyElement>, content: impl IntoElement, p: Palette) -> Div {
+    panel_with(panel_head(None, title, desc.map(Into::into), action, p), content, p)
+}
+
+/// [`panel`] con un icono delante del título.
+pub fn icon_panel(ico: IconName, tone: Option<Tone>, title: impl Into<SharedString>, desc: impl Into<SharedString>, action: Option<AnyElement>, content: impl IntoElement, p: Palette) -> Div {
+    let lead = icon_tile(ico, 40.0, tone, p).into_any_element();
+    panel_with(panel_head(Some(lead), title, Some(desc.into()), action, p), content, p)
+}
+
+fn panel_with(head: Div, content: impl IntoElement, p: Palette) -> Div {
+    div()
+        .min_w(px(0.0))
+        .rounded_token(Radius::Panel)
+        .bg(p.surface)
+        .shadow(p.surface_shadow())
+        .p_token(Space::L)
+        .flex()
+        .flex_col()
+        .gap_token(Space::M)
+        .child(head)
+        .child(div().flex().flex_1().flex_col().gap_token(Space::Xs).min_w(px(0.0)).child(content))
+}
 
 /// Variantes de superficie admitidas por [`Card`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -114,29 +175,7 @@ impl RenderOnce for Card {
         };
 
         if let Some((title, desc, action)) = self.header {
-            let mut left = div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(div().text_token(TextStyle::BodyStrong).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.fg).child(title));
-            if let Some(d) = desc {
-                if !d.is_empty() {
-                    left = left.child(div().text_token(TextStyle::Caption).text_color(p.muted).child(d));
-                }
-            }
-            let mut hdr = div()
-                .w_full()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap_token(Space::M)
-                .child(left);
-            if let Some(act) = action {
-                hdr = hdr.child(div().flex_none().child(act));
-            }
-            box_el = box_el.child(hdr);
+            box_el = box_el.child(panel_head(None, title, desc, action, p));
         }
 
         box_el.children(self.children)

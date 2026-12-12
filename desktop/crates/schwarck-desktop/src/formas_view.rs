@@ -9,7 +9,7 @@ use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use schwarck_core::editor::{METHODS, method_label, safe_link};
 use schwarck_core::models::PayTemplate;
 use schwarck_ui::*;
@@ -276,8 +276,12 @@ impl SchwarckApp {
 /* ── La pantalla ─────────────────────────────────────────────────────── */
 
 pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let header = page_header("Negocio", "Formas de cobro", "Cómo te pagan tus clientes. La marcada por defecto sale sola en cada factura nueva.", None, p);
-    let mut col = div().w_full().flex().flex_col().gap(px(24.0)).child(header);
+    let add = hero_button_md("pay-new", Some(IconName::Plus), "Nueva forma de cobro", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx)));
+    let header = PageHeader::new("Formas de cobro", p)
+        .eyebrow("Negocio")
+        .description("Cómo te pagan tus clientes. La marcada por defecto sale sola en cada factura nueva.")
+        .action(add);
+    let mut col = crate::shared::screen().child(header);
     let mut list = app.snapshot.pay_templates.clone();
     if list.is_empty() {
         let first = hero_button_icon("pay-first", IconName::Plus, "Añadir la primera", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx))).into_any_element();
@@ -335,16 +339,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .child(figure(with_link.to_string(), "con enlace y QR"));
     col = col.child(summary);
 
-    let mut grid = div().w_full().flex().flex_wrap().gap(px(16.0));
-    for t in &list {
-        grid = grid.child(pay_card(app, t, uses.get(&t.id).copied().unwrap_or(0), p, cx));
-    }
-    grid = grid.child(
+    let mut cards: Vec<AnyElement> = list.iter().map(|t| pay_card(app, t, uses.get(&t.id).copied().unwrap_or(0), p, cx).into_any_element()).collect();
+    cards.push(
         div()
             .id("pay-new-card")
-            .flex_1()
-            .min_w(px(300.0))
-            .max_w(px(560.0))
             .min_h(px(192.0))
             .flex()
             .flex_col()
@@ -361,10 +359,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .child(div().size(px(44.0)).flex().items_center().justify_center().rounded(px(16.0)).bg(p.surface_secondary).child(icon(IconName::Plus, 20.0, p.fg)))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nueva forma de cobro"))
             .child(div().max_w(px(224.0)).text_center().text_sm().text_color(p.muted).child("Pago Móvil, Zelle, Binance, USDT, Wise…"))
-            .on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx))),
+            .on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx)))
+            .into_any_element(),
     );
-    col = col.child(grid);
-    col.into_any_element()
+    col.child(crate::shared::card_grid(app, 340.0, cards)).into_any_element()
 }
 
 fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -427,10 +425,6 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
     }
     let tc = t.clone();
     let mut card = hero_card(CardVariant::Default, p)
-        .flex_1()
-        .min_w(px(300.0))
-        .max_w(px(560.0))
-        .gap(px(12.0))
         .child(
             div()
                 .flex()
@@ -476,10 +470,6 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
 
 /* ── PayForm ─────────────────────────────────────────────────────────── */
 
-fn input_box(app: &SchwarckApp, st: &Entity<InputState>, invalid: bool, p: Palette) -> AnyElement {
-    hero_field_group(Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), app.focused_input == Some(st.entity_id()), invalid, p).into_any_element()
-}
-
 pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<SchwarckApp>) -> gpui::Stateful<Div> {
     let Some(e) = app.formas.edit.as_ref() else {
         return div().id("pay-ed-none");
@@ -514,8 +504,8 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(div().w(px(160.0)).flex_none().child(input_box(app, l, false, p)))
-                .child(div().flex_1().min_w(px(0.0)).child(input_box(app, v, false, p)))
+                .child(div().w(px(160.0)).flex_none().child(crate::shared::input_box(app, l, false, p)))
+                .child(div().flex_1().min_w(px(0.0)).child(crate::shared::input_box(app, v, false, p)))
                 .child(icon_button(ElementId::Name(format!("pay-f-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.pay_field_remove(i, cx)))),
         );
     }
@@ -527,7 +517,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
         .px(px(4.0))
         .py(px(4.0))
         .child(div().flex().flex_col().gap(px(6.0)).child(hero_label("Método", false, p)).child(methods))
-        .child(div().flex().flex_col().gap(px(6.0)).child(hero_label("Nombre en la factura", false, p)).child(input_box(app, &e.name, false, p)))
+        .child(div().flex().flex_col().gap(px(6.0)).child(hero_label("Nombre en la factura", false, p)).child(crate::shared::input_box(app, &e.name, false, p)))
         .child(data)
         .child(
             div()
@@ -535,7 +525,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .flex_col()
                 .gap(px(6.0))
                 .child(hero_label("Enlace de pago (opcional)", false, p))
-                .child(input_box(app, &e.link, !e.error.is_empty(), p))
+                .child(crate::shared::input_box(app, &e.link, !e.error.is_empty(), p))
                 .child(hero_description("Sale en la factura como botón y como código QR.", p)),
         )
         .child(

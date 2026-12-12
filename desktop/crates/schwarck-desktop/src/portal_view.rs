@@ -2966,7 +2966,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         p,
         cx,
     );
-    let header = page_header("CRECER", "Portal de clientes", "La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.", Some(actions), p);
+    let header = PageHeader::new("Portal de clientes", p).eyebrow("Crecer").description("La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.").action(actions);
 
     let body: AnyElement = match &ui.conn {
         Conn::Checking => div()
@@ -2997,9 +2997,9 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 .collect();
             let (controls, view): (Option<AnyElement>, AnyElement) = match ui.tab {
                 "chat" => conversaciones(app, p, cx),
-                "clientes" => (None, portales(app, p, cx)),
-                "accesos" => (None, accesos(app, email, p, cx)),
-                "identidad" => (None, identidad(app, p, cx)),
+                "clientes" => portales(app, p, cx),
+                "accesos" => accesos(app, email, p, cx),
+                "identidad" => identidad(app, p, cx),
                 // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
@@ -3033,6 +3033,15 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         }
     };
     div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(body).into_any_element()
+}
+
+/// Los botones de cada pestaña, que van a la derecha en la fila de las pestañas.
+fn controls() -> Div {
+    div().flex().flex_wrap().items_center().justify_end().gap_token(Space::S)
+}
+
+fn load_error(text: &str, p: Palette) -> AnyElement {
+    div().text_sm().text_color(p.danger).child(text.to_string()).into_any_element()
 }
 
 /// `Connect`: sin la cuenta del estudio no se ve nada de los portales.
@@ -3302,7 +3311,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&m.created_at, now)));
             lines = lines.child(div().w_full().flex().when(mine, |d| d.justify_end()).child(bubble));
         }
-        let scroll = div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(420.0)).child(lines);
+        let scroll = div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(app.fill_h(460.0))).child(lines);
         let focused = app.focused_input == Some(ui.chat_input.entity_id());
         let input = Input::new(&ui.chat_input).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element();
         let typed = !ui.chat_input.read(cx).value().trim().is_empty();
@@ -3370,7 +3379,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         let right = convo.unwrap_or_else(|| {
             widget_pro("Conversación", None, None, false, empty_state(IconName::Comment, "Elige una conversación", "A la izquierda, lo que te escriben tus clientes en su app.", None, p), p)
         });
-        div().w_full().flex().items_start().gap(px(16.0)).child(div().w(px(380.0)).flex_none().child(list)).child(div().flex_1().min_w(px(0.0)).child(right))
+        div().w_full().min_h(px(app.fill_h(330.0))).flex().items_stretch().gap_token(Space::L).child(div().w(px(380.0)).flex_none().flex().child(list)).child(div().flex_1().min_w(px(0.0)).flex().child(right))
     } else {
         match convo {
             Some(c) => div().w_full().child(c),
@@ -3858,15 +3867,15 @@ fn portal_mark(logo: Option<Arc<gpui::Image>>, name: &str, accent: gpui::Hsla, s
 
 /* ── Portales ──────────────────────────────────────────────────────────── */
 
-fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Option<AnyElement>, AnyElement) {
     let ui = &app.portal;
     if !ui.portals_error.is_empty() && ui.portals.is_none() {
-        return div().text_sm().text_color(p.danger).child(ui.portals_error.clone()).into_any_element();
+        return (None, load_error(&ui.portals_error, p));
     }
     let Some((clients, members)) = &ui.portals else {
-        return div().flex().gap(px(12.0)).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("pt-sk-p{i}").into()), 320.0, 176.0, 24.0, p))).into_any_element();
+        return (None, div().flex().gap(px(12.0)).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("pt-sk-p{i}").into()), 320.0, 176.0, 24.0, p))).into_any_element());
     };
-    let top = div().flex().flex_wrap().justify_end().gap(px(8.0)).child(
+    let top = controls().child(
         hero_button_md("pt-to-access", Some(IconName::Persons), "Accesos y permisos", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
     )
     .child(hero_button_md("pt-new", Some(IconName::Plus), "Nuevo portal", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new(cx))));
@@ -3874,16 +3883,9 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         let btn = hero_button_md("pt-new-empty", Some(IconName::Plus), "Nuevo portal", BtnVariant::Primary, p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new(cx)))
             .into_any_element();
-        return div()
-            .flex()
-            .flex_col()
-            .gap(px(16.0))
-            .child(top)
-            .child(empty_state(IconName::Smartphone, "Todavía no hay portales", "Crea uno por cliente; luego le das acceso a su gente y le pones su identidad.", Some(btn), p))
-            .into_any_element();
+        return (None, empty_state(IconName::Smartphone, "Todavía no hay portales", "Crea uno por cliente; luego le das acceso a su gente y le pones su identidad.", Some(btn), p).into_any_element());
     }
-    let cols = if app.view_w >= 1280.0 { 3 } else if app.view_w >= 640.0 { 2 } else { 1 };
-    let mut grid = div().w_full().grid().grid_cols(cols).gap(px(12.0));
+    let mut cards: Vec<AnyElement> = Vec::new();
     for (ix, x) in clients.iter().enumerate() {
         let people: Vec<&Value> = members.iter().filter(|m| pt::str_of(m, "client_id") == x.id).collect();
         let customer = app.snapshot.customers.iter().find(|c| !x.crm_customer_id.is_empty() && c.id == x.crm_customer_id);
@@ -3941,14 +3943,10 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
         let card = surface_card(p)
             .debug_selector(move || sel)
             .h_full()
-            .relative()
-            .overflow_hidden()
-            .p(px(16.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .when(x.archived, |d| d.opacity(0.6))
-            .child(div().absolute().top_0().left_0().right_0().h(px(4.0)).bg(accent))
             .child(
                 div()
                     .flex()
@@ -3989,9 +3987,9 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_open_identity(&ident_id, cx))),
                     ),
             );
-        grid = grid.child(animate_row_enter(ElementId::Name(format!("pt-p-in-{}", x.id).into()), ix, card));
+        cards.push(animate_row_enter(ElementId::Name(format!("pt-p-in-{}", x.id).into()), ix, card).into_any_element());
     }
-    div().flex().flex_col().gap(px(16.0)).child(top).child(grid).into_any_element()
+    (Some(top.into_any_element()), crate::shared::card_grid(app, 340.0, cards).into_any_element())
 }
 
 /* ── Accesos ───────────────────────────────────────────────────────────── */
@@ -4005,13 +4003,13 @@ fn role_tone(k: &str) -> Tone {
 }
 
 /// `Accesos`: todas las cuentas, su rol, a qué portales entran y sus excepciones.
-fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> (Option<AnyElement>, AnyElement) {
     let ui = &app.portal;
     if !ui.access_error.is_empty() && ui.access.is_none() {
-        return div().text_sm().text_color(p.danger).child(ui.access_error.clone()).into_any_element();
+        return (None, load_error(&ui.access_error, p));
     }
     let Some((clients, members, users)) = &ui.access else {
-        return skeleton_box("pt-sk-acc", 1100.0, 256.0, 24.0, p).into_any_element();
+        return (None, skeleton_box("pt-sk-acc", 1100.0, 256.0, 24.0, p).into_any_element());
     };
     let now = now_ms();
 
@@ -4041,28 +4039,13 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         filter_cell = filter_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(240.0, rows, p))));
     }
     let q = ui.search.read(cx).value().trim().to_string();
-    let focused = app.focused_input == Some(ui.search.entity_id());
-    let input = Input::new(&ui.search).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
-    let clear = (!q.is_empty()).then(|| {
-        search_clear_button("pt-q-clr", p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.portal.search.update(cx, |s, cx| s.set_value("", w, cx));
-                cx.notify();
-            }))
-            .into_any_element()
-    });
-    let top = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
+    let top = controls()
+        .child(filter_cell)
+        .child(crate::shared::search_in(app, &ui.search, "pt-q-clr", SearchWidth::Sm, p, cx))
         .child(
             hero_button_md("pt-acc-new", Some(IconName::Plus), "Nueva cuenta", BtnVariant::Primary, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.portal_open_new_user(cx))),
-        )
-        .child(div().flex_1())
-        .child(filter_cell)
-        .child(SearchField::new(input, p).width(SearchWidth::Sm).focused(focused).clear_button(clear));
+        );
 
     // La lista.
     let shown = pt::access_shown(users, members, &ui.access_filter, &q);
@@ -4123,14 +4106,10 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
 
     // Los roles.
     let mut roles = div()
-        .rounded(px(24.0))
-        .bg(p.surface_secondary)
-        .p(px(16.0))
         .flex()
         .flex_col()
-        .gap(px(6.0))
+        .gap_token(Space::S)
         .text_sm()
-        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Roles"))
         .child(
             div()
                 .flex()
@@ -4143,6 +4122,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
     for (k, label, sub) in pt::ROLES {
         roles = roles.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(soft_chip(label, role_tone(k), p)).child(div().text_color(p.muted).child(sub)));
     }
+    let roles = panel("Roles", Some("Qué puede hacer cada persona en un portal.".into()), None, roles, p);
     // Por marca: cada marca tiene su portal; una persona entra en los portales de las marcas para
     // las que trabaja (Cristina, solo en el de Patryk BioHacker aunque Patricio tenga tres).
     let by_brand = hero_alert(
@@ -4152,7 +4132,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         None,
         p,
     );
-    div().flex().flex_col().gap(px(16.0)).child(top).child(by_brand).child(list).child(roles).into_any_element()
+    (Some(top.into_any_element()), div().flex().flex_col().gap_token(Space::L).child(by_brand).child(list).child(roles).into_any_element())
 }
 
 /// La ficha de una cuenta (`UserDialog`), desplegada bajo su fila.
@@ -4372,9 +4352,7 @@ fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Pale
 }
 
 fn text_field(app: &SchwarckApp, label: &str, hint: Option<&str>, st: &Entity<InputState>, p: Palette) -> Div {
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
-    let control = hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p);
-    hero_text_field(Some(label.to_string().into()), false, hint.map(|h| h.to_string().into()), None, control, p)
+    crate::shared::labeled(label, hint, crate::shared::input_box(app, st, false, p), p)
 }
 
 /// `imageField`: la muestra, «Subir» o «Cambiar», «Quitar» y la pista. `logo` o `cover` (la imagen
@@ -4433,22 +4411,22 @@ fn image_field(app: &SchwarckApp, kind: &'static str, d: &Identity, p: Palette, 
 
 /// `IdentityEditor`: la marca (con el logo), el diseño (con la imagen del inicio) y una muestra de su
 /// app al lado.
-fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Option<AnyElement>, AnyElement) {
     let ui = &app.portal;
     if !ui.portals_error.is_empty() && ui.portals.is_none() {
-        return div().text_sm().text_color(p.danger).child(ui.portals_error.clone()).into_any_element();
+        return (None, load_error(&ui.portals_error, p));
     }
     let Some((clients, _)) = &ui.portals else {
-        return skeleton_box("pt-sk-id", 1100.0, 384.0, 24.0, p).into_any_element();
+        return (None, skeleton_box("pt-sk-id", 1100.0, 384.0, 24.0, p).into_any_element());
     };
     if clients.is_empty() {
         let btn = hero_button_md("pt-id-go", None, "Ir a Portales", BtnVariant::Primary, p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("clientes", cx)))
             .into_any_element();
-        return empty_state(IconName::Smartphone, "Todavía no hay portales", "Crea uno en Portales y vuelve aquí para ponerle su identidad.", Some(btn), p).into_any_element();
+        return (None, empty_state(IconName::Smartphone, "Todavía no hay portales", "Crea uno en Portales y vuelve aquí para ponerle su identidad.", Some(btn), p).into_any_element());
     }
     let Some(current) = clients.iter().find(|c| c.id == ui.ident_id) else {
-        return skeleton_box("pt-sk-id2", 1100.0, 384.0, 24.0, p).into_any_element();
+        return (None, skeleton_box("pt-sk-id2", 1100.0, 384.0, 24.0, p).into_any_element());
     };
     let d = app.portal_ident_now(cx);
     let dirty = app.portal_ident_dirty(cx);
@@ -4470,17 +4448,12 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
                     .into_any_element()
             })
             .collect();
-        pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(app.menu.seq(), 0.0, panel_box(280.0, rows, p))));
+        pick = pick.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(280.0, rows, p))));
     }
     let open_url = pt::portal_url(&current.id, "");
     let saving = ui.ident_saving;
-    let top = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
+    let top = controls()
         .child(pick)
-        .child(div().flex_1())
         .child(
             hero_button_md("pt-id-open", Some(IconName::ArrowUpRightFromSquare), "Abrir su app", BtnVariant::Secondary, p)
                 .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&open_url))),
@@ -4494,12 +4467,10 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
     // Marca.
     let logo = image_field(app, "logo", &d, p, cx);
     let auto2 = d.accent2.is_empty();
-    let marca = surface_card(p)
-        .p(px(16.0))
+    let marca = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Marca"))
+        .gap_token(Space::L)
         .child(
             div()
                 .flex()
@@ -4542,7 +4513,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
             false,
             None,
             None,
-            hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(&ui.id_welcome).appearance(false)).into_any_element(), app.focused_input == Some(ui.id_welcome.entity_id()), false, None, p),
+            crate::shared::area_box(app, &ui.id_welcome, p),
             p,
         ));
 
@@ -4570,12 +4541,10 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
         );
     }
     let radii: Vec<(&'static str, &'static str)> = pt::RADII.iter().map(|r| (r.0, r.1)).collect();
-    let diseno = surface_card(p)
-        .p(px(16.0))
+    let diseno = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Diseño"))
+        .gap_token(Space::L)
         .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Tipografía de los títulos")).child(fonts))
         .child(seg("Esquinas", "rad", &radii, &d.radius, |d, k| d.radius = k.into(), p, cx))
         .child(seg("Inicio", "hero", &pt::HEROES, &d.hero, |d, k| d.hero = k.into(), p, cx))
@@ -4583,14 +4552,14 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
         .child(seg("Tema por defecto", "theme", &pt::THEMES, &d.theme, |d, k| d.theme = k.into(), p, cx))
         .child(div().text_xs().text_color(p.muted).child("Si la persona elige otro en su perfil, manda el suyo."));
 
-    let editor = div().flex().flex_1().min_w(px(0.0)).flex_col().gap(px(20.0)).child(marca).child(diseno);
+    let editor = div().flex().flex_1().min_w(px(0.0)).flex_col().gap_token(Space::L).child(panel("Marca", Some("Cómo se llama y qué colores lleva su app.".into()), None, marca, p)).child(panel("Diseño", Some("La letra, las formas y el inicio.".into()), None, diseno, p));
     let preview = phone_preview(&d, app.portal_image(&d.logo_url), app.portal_image(&d.cover), p);
     let body = if app.view_w >= 1024.0 {
         div().flex().items_start().gap(px(20.0)).child(editor).child(preview)
     } else {
         div().flex().flex_col().gap(px(20.0)).child(editor).child(preview)
     };
-    div().flex().flex_col().gap(px(16.0)).child(top).child(body).into_any_element()
+    (Some(top.into_any_element()), body.into_any_element())
 }
 
 /// Una muestra del inicio de su app, con su logo y su imagen del inicio si ya están en el equipo

@@ -266,19 +266,6 @@ pub fn startup(db: &schwarck_core::db::LocalDb) {
 
 /* ── La pantalla ─────────────────────────────────────────────────────── */
 
-pub(crate) fn round_icon(ico: IconName, side: f32, radius: f32, bg: gpui::Hsla, fg: gpui::Hsla) -> Div {
-    div().size(px(side)).flex_none().flex().items_center().justify_center().rounded(px(radius)).bg(bg).child(icon(ico, side / 2.0, fg))
-}
-
-fn card_head(ico: Div, title: &str, desc: &str, p: Palette) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .child(ico)
-        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.to_string())).child(div().text_sm().text_color(p.muted).child(desc.to_string())))
-}
-
 pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let now = now_ms();
     let list = app.copia.list.as_ref();
@@ -308,16 +295,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         _ => "Todavía no hay copias en este ordenador",
     };
     let sub = match latest {
-        Some(b) => format!("Última copia {} ({}) · {} guardadas", bk::ago(&b.at, now), bk::kind_label(&b.kind).to_lowercase(), list.map_or(0, Vec::len)),
+        Some(b) => format!("Última copia {} ({}) · {}", bk::ago(&b.at, now), bk::kind_label(&b.kind).to_lowercase(), crate::shared::count_text(list.map_or(0, Vec::len), "guardada", "guardadas")),
         None => "Haz la primera ahora: luego se hacen solas cada día.".to_string(),
     };
-    let status = round_icon(
-        if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation },
-        56.0,
-        24.0,
-        if safe { p.tone_soft_bg(Tone::Success) } else { p.tone_soft_bg(Tone::Warning) },
-        if safe { p.tone_fg(Tone::Success) } else { p.tone_fg(Tone::Warning) },
-    );
+    let status = icon_tile(if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation }, 56.0, Some(if safe { Tone::Success } else { Tone::Warning }), p);
     let actions = div()
         .flex()
         .flex_wrap()
@@ -350,7 +331,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 )
                 .child(actions),
         )
-        .child(chips);
+;
 
     // Los tres sitios donde se guarda, cada uno con cómo está.
     let folder = app.copia.folder.clone().unwrap_or_default();
@@ -366,13 +347,11 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .min_w(px(220.0))
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(20.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .p(px(14.0))
-            .child(round_icon(ico, 40.0, 14.0, p.surface_secondary, p.fg))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Card)
+            .bg(p.surface_secondary)
+            .p_token(Space::M)
+            .child(icon_tile(ico, 40.0, None, p).bg(p.surface_tertiary))
             .child(
                 div()
                     .flex()
@@ -394,7 +373,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             IconName::Display,
             "Este ordenador",
             match latest {
-                Some(b) => format!("{} · {} guardadas", bk::ago(&b.at, now), list.map_or(0, Vec::len)),
+                Some(b) => format!("{} · {}", bk::ago(&b.at, now), crate::shared::count_text(list.map_or(0, Vec::len), "guardada", "guardadas")),
                 None => "Todavía sin copias".into(),
             },
             latest.map(|b| fresh(&b.at)),
@@ -402,7 +381,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .child(place(
             IconName::CloudCheck,
             "Supabase",
-            if remote_last.is_empty() { "Se suben solas al hacer una copia".into() } else { format!("{} · {} subidas", bk::ago(remote_last, now), app.copia.remote.len()) },
+            if remote_last.is_empty() { "Se suben solas al hacer una copia".into() } else { format!("{} · {}", bk::ago(remote_last, now), crate::shared::count_text(app.copia.remote.len(), "subida", "subidas")) },
             (!remote_last.is_empty()).then(|| fresh(remote_last)),
         ))
         .child(place(
@@ -412,7 +391,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             (!folder.path.is_empty()).then(|| !folder.at.is_empty() && fresh(&folder.at) && std::path::Path::new(&folder.path).is_dir()),
         ));
 
-    let mut col = div().w_full().flex().flex_col().gap(px(16.0)).child(page_header("Negocio", "Copia de seguridad", "Todo lo de Negocio, guardado en tres sitios: cada día en este ordenador, en Supabase y en tu Drive, y cuando quieras en un archivo.", None, p)).child(top).child(places);
+    let header = PageHeader::new("Copia de seguridad", p)
+        .eyebrow("Negocio")
+        .description("Todo lo de Negocio, guardado en tres sitios: cada día en este ordenador, en Supabase y en tu Drive, y cuando quieras en un archivo.");
+    let mut col = crate::shared::screen().child(header).child(top.child(places).child(chips));
     if !app.copia.error.is_empty() {
         col = col.child(hero_alert(Tone::Warning, "Las copias de este ordenador no responden", Some(format!("{} Puedes descargar la copia o guardarla en tu Drive igualmente.", app.copia.error).into()), None, p));
     }
@@ -436,11 +418,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 this.bk_cfg("keep", Value::from((keep + 1).min(60) as u64), cx);
             }
         }));
-    let autos = hero_card(CardVariant::Default, p)
-        .flex_1()
-        .min_w(px(320.0))
-        .gap(px(20.0))
-        .child(card_head(round_icon(IconName::Clock, 40.0, 16.0, p.surface_secondary, p.fg), "Automáticas, en este ordenador", "Una al día al abrir la app, si cambió algo. Aparte de tus datos.", p))
+    let autos = div()
+        .flex()
+        .flex_col()
+        .gap_token(Space::L)
         .child(
             switch_field("bk-auto", "Hacer una copia cada día", Some("Apágalo solo si guardas tus copias en otro sitio.".into()), auto, SwitchSize::Md, SwitchIcons::default(), if app.last_toggled_switch == Some("bk-auto") { app.switch_seq } else { 0 }, p).on_click(cx.listener(|this, _ev, _w, cx| {
                 this.last_toggled_switch = Some("bk-auto");
@@ -450,8 +431,9 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             })),
         )
         .child(stepper);
+    let autos = icon_panel(IconName::Clock, None, "Automáticas, en este ordenador", "Una al día al abrir la app, si cambió algo. Aparte de tus datos.", None, autos, p).flex_1().min_w(px(320.0));
 
-    let grid = div().w_full().flex().flex_wrap().gap(px(16.0)).child(autos).child(folder_card(app, now, p, cx));
+    let grid = div().w_full().flex().flex_wrap().gap_token(Space::L).child(autos).child(folder_card(app, now, p, cx));
     col = col.child(grid);
 
     // El historial: todas las copias (de este ordenador y las que solo están en Supabase), con
@@ -461,26 +443,20 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let all_local: Vec<&BackupMeta> = list.map(|l| l.iter().collect()).unwrap_or_default();
     let n_auto = all_local.iter().filter(|b| b.kind == "auto").count();
     let n_manual = all_local.len() - n_auto;
-    let tabs: [(&'static str, String); 4] = [
-        ("", format!("Todas {}", all_local.len() + only_remote.len())),
-        ("auto", format!("Automáticas {n_auto}")),
-        ("manual", format!("A mano y antes de restaurar {n_manual}")),
-        ("remote", format!("Solo en Supabase {}", only_remote.len())),
-    ];
-    let tab_idx = tabs.iter().position(|(k, _)| *k == app.copia.hist).unwrap_or(0);
-    let tab_items: Vec<AnyElement> = tabs
-        .into_iter()
-        .enumerate()
-        .map(|(i, (k, label))| {
-            tab_item(ElementId::Name(format!("bk-hist-{}", if k.is_empty() { "all" } else { k }).into()), None, label, i == tab_idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.copia.hist = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    let hist_tabs = sliding_tabs(&app.tabs_reg, "bk-hist", tab_idx, TabsVariant::Track, tab_items, p);
+    let hist_tabs = crate::shared::count_tabs(
+        app,
+        "bk-hist",
+        [
+            ("", None, "Todas", Some(all_local.len() + only_remote.len())),
+            ("auto", None, "Automáticas", Some(n_auto)),
+            ("manual", None, "A mano y antes de restaurar", Some(n_manual)),
+            ("remote", None, "Solo en Supabase", Some(only_remote.len())),
+        ],
+        app.copia.hist,
+        |this, k, _cx| this.copia.hist = k,
+        p,
+        cx,
+    );
 
     let kind_icon = |kind: &str| match kind {
         "manual" => (IconName::FloppyDisk, Tone::Accent),
@@ -494,7 +470,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .flex_1()
             .items_center()
             .gap(px(12.0))
-            .child(round_icon(ico, 36.0, 12.0, if tone == Tone::Default { p.surface_secondary } else { p.tone_soft_bg(tone) }, if tone == Tone::Default { p.muted } else { p.tone_fg(tone) }))
+            .child(icon_tile(ico, 36.0, (tone != Tone::Default).then_some(tone), p))
             .child(
                 div()
                     .flex()
@@ -575,33 +551,23 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             ul.into_any_element()
         }
     };
-    let history = surface_card(p)
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .p(px(20.0))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Historial")).child(div().text_sm().text_color(p.muted).child("Cada copia guarda todo lo de Negocio de ese momento. Restaurar una no borra las demás.")))
-                .child(hist_tabs),
-        )
-        .child(content);
+    let history = panel(
+        "Historial",
+        Some("Cada copia guarda todo lo de Negocio de ese momento. Restaurar una no borra las demás.".into()),
+        Some(hist_tabs.into_any_element()),
+        content,
+        p,
+    )
+    .w_full();
     col.child(history).into_any_element()
 }
 
 /// `FolderCard`: «En tu Drive».
 fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let card = hero_card(CardVariant::Default, p)
-        .flex_1()
-        .min_w(px(320.0))
-        .gap(px(16.0))
-        .child(card_head(round_icon(IconName::CloudCheck, 40.0, 16.0, p.accent_soft, p.accent_soft_fg), "En tu Drive", "En una carpeta de Google Drive, OneDrive o Dropbox de este ordenador.", p));
+    let card = |body: Div| {
+        icon_panel(IconName::CloudCheck, Some(Tone::Accent), "En tu Drive", "En una carpeta de Google Drive, OneDrive o Dropbox de este ordenador.", None, body, p).flex_1().min_w(px(320.0))
+    };
+    let body = div().flex().flex_col().gap_token(Space::L);
     let cfg = app.copia.folder.clone().unwrap_or_default();
     if cfg.path.is_empty() {
         let step = |n: &str, text: &str| {
@@ -613,13 +579,13 @@ fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<Schwarc
                 .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().rounded_full().bg(p.surface_secondary).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(n.to_string()))
                 .child(text.to_string())
         };
-        return card
+        return card(body
             .child(div().flex().flex_col().gap(px(8.0)).child(step("1", "Elige una carpeta dentro de tu Google Drive (o OneDrive, Dropbox…).")).child(step("2", &format!("Negocio guarda allí una copia cada día que abras la app, y las {} últimas.", bk::KEEP_FILES))))
-            .child(div().child(button("bk-folder-pick", "Elegir carpeta", BtnVariant::Primary, BtnSize::Md, Some(IconName::Folder), None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_choose(cx)))));
+            .child(button("bk-folder-pick", "Elegir carpeta", BtnVariant::Primary, BtnSize::Md, Some(IconName::Folder), None, false, false, p).self_start().on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_choose(cx)))));
     }
     let exists = std::path::Path::new(&cfg.path).is_dir();
     let last = if cfg.at.is_empty() { "Todavía sin copias aquí".to_string() } else { format!("Última copia {}", bk::ago(&cfg.at, now)) };
-    card.child(
+    card(body.child(
         div()
             .flex()
             .items_center()
@@ -646,5 +612,5 @@ fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<Schwarc
             .gap(px(8.0))
             .child(button("bk-folder-save", "Guardar ahora", BtnVariant::Secondary, BtnSize::Md, Some(IconName::ArrowUpFromLine), None, false, app.copia.busy == "folder", p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_save(cx))))
             .child(hero_button("bk-folder-off", "Dejar de usarla", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_forget(cx)))),
-    )
+    ))
 }

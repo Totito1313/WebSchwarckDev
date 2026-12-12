@@ -144,7 +144,7 @@ pub fn owner_files_panel(app: &SchwarckApp, table: &str, owner_id: &str, p: Pale
         list = list.child(file_row(app, it, &media, now, p, cx));
     }
     let desc = if n == 1 { "1 guardado en Supabase".to_string() } else { format!("{n} guardados en Supabase") };
-    Some(crate::customers::panel("Archivos", Some(desc), None, list, p))
+    Some(panel("Archivos", Some(desc), None, list, p))
 }
 
 pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -157,47 +157,26 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let waiting = all.iter().filter(|i| i.pending).count();
     let total: u64 = all.iter().map(|i| i.file.size).sum();
 
-    let header = page_header(
-        "NEGOCIO",
-        "Archivos",
-        "Todo lo que la app guarda en Supabase: recibos, logos, PDF, exportables, imágenes y copias. Abrir usa la copia de este equipo si está.",
-        Some(
-            button("fl-flush", if waiting > 0 { "Subir pendientes" } else { "Comprobar subidas" }, BtnVariant::Secondary, BtnSize::Md, Some(IconName::ArrowUpFromLine), None, false, app.files_flushing, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.flush_files(true, cx)))
-                .into_any_element(),
-        ),
-        p,
-    );
     let media = st::media_dir();
     let here = all.iter().filter(|i| st::local_path(&media, &i.file).exists()).count();
-    let tile = |label: &str, value: String, ico: IconName, tone: Option<Tone>| {
-        let (bg, fg) = match tone {
-            Some(t) => (p.tone_soft_bg(t), p.tone_fg(t)),
-            None => (p.surface_secondary, p.muted),
-        };
-        div()
-            .flex_1()
-            .min_w(px(160.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .rounded(px(20.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .p(px(14.0))
-            .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(bg).child(icon(ico, 16.0, fg)))
-            .child(div().flex().flex_col().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string())))
-    };
-    let stats = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .gap(px(12.0))
-        .child(tile("Archivos", all.len().to_string(), IconName::Folder, None))
-        .child(tile("Ocupan en Supabase", size_text(total), IconName::CloudCheck, None))
-        .child(tile("En este equipo", here.to_string(), IconName::Display, None))
-        .child(tile("Por subir", waiting.to_string(), IconName::ArrowUpFromLine, (waiting > 0).then_some(Tone::Warning)));
+    let stat = |label: &'static str, value: String, ico: IconName| Stat::new(label, value, p).size(StatSize::Sm).icon(ico);
+    let header = PageHeader::new("Archivos", p)
+        .eyebrow("Negocio")
+        .description("Todo lo que la app guarda en Supabase: recibos, logos, PDF, exportables, imágenes y copias. Abrir usa la copia de este equipo si está.")
+        .action(
+            button("fl-flush", if waiting > 0 { "Subir pendientes" } else { "Comprobar subidas" }, BtnVariant::Secondary, BtnSize::Md, Some(IconName::ArrowUpFromLine), None, false, app.files_flushing, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.flush_files(true, cx))),
+        )
+        .stats(
+            "fl-stats",
+            vec![
+                stat("Archivos", all.len().to_string(), IconName::Folder),
+                stat("Ocupan en Supabase", size_text(total), IconName::CloudCheck),
+                stat("En este equipo", here.to_string(), IconName::Display),
+                stat("Por subir", waiting.to_string(), IconName::ArrowUpFromLine).tone_opt((waiting > 0).then_some(Tone::Warning)),
+            ],
+            app.view_w,
+        );
 
     // Cuánto ocupa cada tipo: una barra repartida y su leyenda.
     let groups: [(&str, gpui::Hsla, u64); 5] = [
@@ -228,34 +207,20 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(size_text(bytes))),
             );
         }
-        surface_card(p).w_full().flex().flex_col().gap(px(10.0)).p(px(16.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Qué ocupa más")).child(bar).child(legend)
+        panel("Qué ocupa más", None, None, div().flex().flex_col().gap_token(Space::M).child(bar).child(legend), p).w_full()
     });
 
-    // Las vistas: pestañas con su indicador que se desliza y cuántos hay en cada una.
-    let view_idx = VIEWS.iter().position(|(k, _)| *k == app.files_view).unwrap_or(0);
-    let tab_items: Vec<gpui::AnyElement> = VIEWS
-        .into_iter()
-        .enumerate()
-        .map(|(i, (k, label))| {
-            let n = list_items(&rows, &pending, k, "", allowed.as_deref()).len();
-            tab_item(ElementId::Name(format!("fl-view-{k}").into()), None, if n > 0 { format!("{label} {n}") } else { label.to_string() }, i == view_idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.files_view = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    let tabs = sliding_tabs(&app.tabs_reg, "fl-views", view_idx, TabsVariant::Track, tab_items, p);
-    let bar = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .child(crate::shared::search_field(app, "fl-q-clr", SearchWidth::Sm, p, cx))
-        .child(tabs);
-    let mut page = div().w_full().flex().flex_col().gap(px(20.0)).child(header).child(stats).children(usage).child(bar);
+    let tabs = crate::shared::count_tabs(
+        app,
+        "fl-views",
+        VIEWS.map(|(k, label)| (k, None, label, Some(list_items(&rows, &pending, k, "", allowed.as_deref()).len()))),
+        app.files_view,
+        |this, k, _cx| this.files_view = k,
+        p,
+        cx,
+    );
+    let bar = Toolbar::new("fl-toolbar").left(tabs).search(crate::shared::search_field(app, "fl-q-clr", SearchWidth::Sm, p, cx));
+    let mut page = crate::shared::screen().child(header).children(usage).child(bar);
 
     if items.is_empty() {
         let (title, text) = if all.is_empty() {
@@ -275,7 +240,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         list = list.child(file_row(app, it, &media, now, p, cx));
     }
     let note = (items.len() > shown).then(|| format!("Se ven los {shown} más nuevos de {}. Busca por nombre para encontrar el resto.", items.len()));
-    page = page.child(crate::customers::panel(&format!("{} archivos", items.len()), note, None, list, p));
+    page = page.child(panel(crate::shared::count_text(items.len(), "archivo", "archivos"), note, None, list, p));
     page.into_any_element()
 }
 
@@ -331,7 +296,7 @@ fn file_row(app: &SchwarckApp, it: &FileItem, media: &std::path::Path, now: i64,
         .child(if here && it.file.is_image() {
             div().size(px(40.0)).flex_none().rounded(px(12.0)).overflow_hidden().bg(p.surface_tertiary).child(gpui::img(local.clone()).size(px(40.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover)).into_any_element()
         } else {
-            crate::copia_view::round_icon(ico, 40.0, 12.0, p.surface_tertiary, p.muted).into_any_element()
+            icon_tile(ico, 40.0, None, p).into_any_element()
         })
         .child(
             div()

@@ -935,6 +935,7 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
     let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
     let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
     Kanban::new("tk-board-scroll", p)
+        .min_height(app.fill_h(360.0))
         .scroll_selector("tk-board-scroll")
         .cols_selector("tk-board-cols")
         .handle(&app.kanban_scroll)
@@ -1429,10 +1430,10 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
     }));
 
     Toolbar::new("tk-top-toolbar")
+        .left(view)
         .filter(select)
+        .filter(hide)
         .search(crate::shared::search_field(app, "tk-q-clr", SearchWidth::Sm, p, cx))
-        .action(hide)
-        .action(view)
         .into_any_element()
 }
 

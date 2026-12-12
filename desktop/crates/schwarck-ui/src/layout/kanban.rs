@@ -96,6 +96,7 @@ pub struct Kanban {
     on_scroll: Option<ScrollFn>,
     on_step: Option<StepFn>,
     top_pad: f32,
+    min_height: f32,
     columns: Vec<AnyElement>,
     p: Palette,
 }
@@ -110,6 +111,7 @@ impl Kanban {
             on_scroll: None,
             on_step: None,
             top_pad: 0.0,
+            min_height: 0.0,
             columns: Vec::new(),
             p,
         }
@@ -145,6 +147,12 @@ impl Kanban {
     /// Margen superior para círculos flotantes sobre la esquina superior de las tarjetas (Tareas).
     pub fn top_pad(mut self, px_val: f32) -> Self {
         self.top_pad = px_val.max(0.0);
+        self
+    }
+
+    /// Alto mínimo del tablero: lo que queda de ventana, para que no acabe en un hueco negro.
+    pub fn min_height(mut self, px_val: f32) -> Self {
+        self.min_height = px_val.max(0.0);
         self
     }
 
@@ -208,7 +216,9 @@ impl RenderOnce for Kanban {
         let mut cols_row = div()
             .flex()
             .flex_none()
-            .items_start()
+            .min_w_full()
+            .min_h(px(self.min_height))
+            .items_stretch()
             .gap_token(Space::M)
             .px_token(Space::Xs)
             .when(self.top_pad > 0.0, |d| d.pt(px(self.top_pad)))
@@ -357,8 +367,10 @@ impl RenderOnce for KanbanColumn {
 
         let mut col = div()
             .id(col_id)
+            // Al menos su ancho; si sobra sitio, las columnas se lo reparten y no queda un hueco.
             .w(px(self.width))
-            .flex_none()
+            .flex_grow_1()
+            .flex_shrink_0()
             .rounded(px(28.0))
             .bg(p.surface_secondary)
             .p_token(Space::S)
