@@ -836,7 +836,10 @@ fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<
         .gap(px(8.0))
         .text_sm()
         .text_color(fg)
-        .child(icon(IconName::Folder, 15.0, fg))
+        .child(match app.spaces.iter().find(|s| s.id == cur) {
+            Some(s) => crate::marks::space_mark(s, 20.0),
+            None => icon(IconName::Folder, 15.0, fg).into_any_element(),
+        })
         .child(label)
         .child(icon(IconName::ChevronDown, 16.0, fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -847,7 +850,8 @@ fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<
             .into_iter()
             .map(|sp| {
                 let (pid, sid) = (pr.id.clone(), sp.id.clone());
-                dropdown_check_item(ElementId::Name(format!("pr-sp-{}", sp.id).into()), format!("{} · {}", sp.key, sp.name), None, cur == sp.id, p)
+                schwarck_ui::dropdown_item_lead(ElementId::Name(format!("pr-sp-{}", sp.id).into()), Some(crate::marks::space_mark(sp, 22.0)), format!("{} · {}", sp.key, sp.name), None, None, false, p)
+                    .children((cur == sp.id).then(|| div().flex_none().child(icon(IconName::Check, 14.0, p.accent))))
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.move_project_to_space(&pid, &sid, cx)))
                     .into_any_element()
             })
@@ -1365,7 +1369,7 @@ fn wizard_space_picker(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palet
                     this.wizard_follow_space(&before, &sid, window, cx);
                     cx.notify();
                 }))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name)))
+                .child(div().flex().items_center().gap(px(8.0)).child(crate::marks::space_mark(sp, 24.0)).child(div().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name))))
                 .child(div().text_xs().text_color(p.muted).child(sub))
                 .into_any_element()
         })

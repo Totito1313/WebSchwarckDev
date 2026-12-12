@@ -1041,10 +1041,49 @@ fn marca(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyEle
         .flex()
         .flex_col()
         .gap(px(16.0))
+        .child(en_uso(app, p, cx))
         .child(div().w_full().flex().flex_wrap().gap(px(16.0)).child(colores(app, p, cx).flex_1().min_w(px(420.0))).child(tipografia(app, p, cx).flex_1().min_w(px(420.0))))
         .child(div().w_full().flex().flex_wrap().gap(px(16.0)).child(logos(app, p, cx).flex_1().min_w(px(420.0))).child(documentos(app, p, cx).flex_1().min_w(px(420.0))))
         .child(voz(app, p, cx))
         .into_any_element()
+}
+
+/// «Tu marca en uso»: el logo, los colores y la frase en una tarjeta, una publicación y un botón,
+/// sobre claro y sobre oscuro. Cambia en cuanto cambias algo abajo.
+fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let s = &app.biz;
+    let [h1, h2, h3] = ng::brand_hues(s);
+    let (c1, c2, c3) = (hexc(&h1), hexc(&h2), hexc(&h3));
+    let (i1, i2) = (hexc(ng::ink_on(&h1)), hexc(ng::ink_on(&h2)));
+    let name = { let n = ng::text(s, "name"); if n.is_empty() { "Tu negocio".to_string() } else { n } };
+    let tagline = { let t = ng::text(s, "tagline"); if t.is_empty() { "La frase que dice qué haces".to_string() } else { t } };
+    let site = ng::site_text(&ng::text(s, "website"));
+    let logo_url = ng::text(s, "logo");
+    let logo = |side: f32| -> AnyElement {
+        match logo_view(app, &logo_url, side - 10.0) {
+            Some(el) => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(gpui::white()).flex().items_center().justify_center().child(el).into_any_element(),
+            None => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(c2).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_color(i2).child(ng::initial(&name)).into_any_element(),
+        }
+    };
+    let frame = |label: &str, el: Div| div().flex_1().min_w(px(220.0)).flex().flex_col().gap(px(8.0)).child(el.h(px(168.0)).w_full().rounded(px(20.0)).overflow_hidden()).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+    let business = div().bg(c1).p(px(18.0)).flex().flex_col().justify_between().child(logo(44.0)).child(
+        div().flex().flex_col().gap(px(2.0)).child(div().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(i1).child(name.clone())).child(div().truncate().text_xs().text_color(i1.opacity(0.75)).child(if site.is_empty() { tagline.clone() } else { site.clone() })),
+    );
+    let post = div().bg(linear_gradient(135.0, linear_color_stop(c2, 0.0), linear_color_stop(c3, 1.0))).p(px(18.0)).flex().flex_col().justify_between().child(div().text_xl().line_height(px(26.0)).font_weight(FontWeight::BOLD).text_color(i2).line_clamp(3).child(tagline)).child(div().flex().items_center().gap(px(8.0)).child(logo(24.0)).child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(i2).child(name)));
+    let half = |bg: gpui::Hsla, label: &str, hex: &str, base: &str| {
+        // El enlace, en el primer color que se lea sobre ese fondo.
+        let link = [&h2, &h3, &h1].into_iter().find(|c| ng::contrast(c, base) >= 4.5).cloned().unwrap_or_else(|| hex.to_string());
+        div().flex_1().bg(bg).p(px(14.0)).flex().flex_col().items_center().justify_center().gap(px(10.0)).child(div().px(px(14.0)).py(px(7.0)).rounded_full().bg(c2).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(i2).child("Escríbeme")).child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(hexc(&link)).child(label.to_string()))
+    };
+    let buttons = div().flex().border_1().border_color(p.border).child(half(gpui::white(), "Ver más", "#16181b", "#ffffff")).child(half(hexc("#16181b"), "Ver más", "#ffffff", "#16181b"));
+    let copy = hero_button_icon("neg-brief", IconName::Copy, "Copiar identidad", BtnVariant::Secondary, p)
+        .tip("Colores, letras, voz y pautas en texto, para Claude o para quien diseña", p)
+        .on_click(cx.listener(|this, _ev, _w, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(ng::identity_brief(&this.biz)));
+            this.push_toast("Identidad copiada", Tone::Success, cx);
+        }))
+        .into_any_element();
+    card("Tu marca en uso", "Así se ve con lo que eliges abajo. Cambia al momento.", Some(copy), div().w_full().flex().flex_wrap().gap(px(16.0)).child(frame("Tarjeta", business)).child(frame("Publicación", post)).child(frame("Botones y enlaces, en claro y en oscuro", buttons)), p)
 }
 
 fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -1185,7 +1224,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                 .p(px(8.0))
                 .pr(px(6.0))
                 .child(swatch)
-                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().text_sm().text_color(p.fg).child(name_el).child(div().px(px(4.0)).text_xs().text_color(p.muted).child(c.hex.to_uppercase())))
+                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().text_sm().text_color(p.fg).child(name_el).child(div().px(px(4.0)).truncate().text_xs().text_color(p.muted).child(if ng::is_hex(&c.hex) { format!("{} · {}", c.hex.to_uppercase(), ng::color_use(&c.hex)) } else { c.hex.to_uppercase() })))
                 .when(doc_accent.eq_ignore_ascii_case(&c.hex), |d| d.child(hero_chip("En documentos", Tone::Accent, ChipVariant::Soft, None, false, p)))
                 .child(more),
         );
@@ -1403,20 +1442,37 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
     let cash = currency.len() == 3 && currency.chars().all(|c| c.is_ascii_uppercase()) && currency != "USDT";
     let rate = ng::num(s, "hourlyRate");
     let rate_text = if cash { money(rate, &currency) } else { format!("{rate}") };
-    let count = CURRENCY_CODES.len();
-    let picker = div().flex().flex_wrap().max_w_full().children(CURRENCY_CODES.iter().enumerate().map(|(i, code)| {
-        let code: &'static str = code;
-        hero_toggle_segment(ElementId::Name(format!("neg-cur-{code}").into()), i, count, currency == code, p)
-            .child(currency_segment_content(code))
-            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                this.neg_put(
-                    |s| {
-                        s.insert("currency".into(), Value::String(code.into()));
-                    },
-                    cx,
-                )
-            }))
-    }));
+    // La moneda, con el indicador que se desliza como en el resto de pestañas.
+    let cur_idx = CURRENCY_CODES.iter().position(|c| *c == currency).unwrap_or(CURRENCY_CODES.len());
+    let cur_items: Vec<AnyElement> = CURRENCY_CODES
+        .iter()
+        .map(|code| {
+            let code: &'static str = code;
+            let on = currency == code;
+            div()
+                .id(ElementId::Name(format!("neg-cur-{code}").into()))
+                .debug_selector(move || format!("neg-cur-{code}"))
+                .h(px(32.0))
+                .px(px(14.0))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .text_color(if on { p.segment_fg } else { p.muted })
+                .cursor_pointer()
+                .when(!on, |d| d.hover(move |s| s.text_color(p.fg)))
+                .child(currency_segment_content(code))
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.neg_put(
+                        |s| {
+                            s.insert("currency".into(), Value::String(code.into()));
+                        },
+                        cx,
+                    )
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let picker = div().flex().child(sliding_tabs(&app.tabs_reg, "neg-currency", cur_idx, TabsVariant::Track, cur_items, p));
     let money_card = card(
         "Moneda y plazos",
         "Lo que se propone al crear cada documento. Cada uno se puede cambiar después.",
@@ -1510,8 +1566,35 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
         }
         nums = nums.child(row);
     }
+    // Lo que hacen estos ajustes con un trabajo de hoy.
+    const HOURS: f64 = 10.0;
+    let ex = ng::billing_example(s, HOURS, &today_iso());
+    let amount = |v: f64| if cash { money(v, &currency) } else { format!("{v:.2} {currency}").replace('.', ",") };
+    let line = |label: String, value: String, strong: bool| {
+        div().flex().items_center().justify_between().gap(px(12.0)).py(px(5.0)).text_sm().child(div().text_color(p.muted).child(label)).child(div().flex_none().font_weight(if strong { FontWeight::BOLD } else { FontWeight::MEDIUM }).text_color(p.fg).child(value))
+    };
+    let tax_name = { let t = ng::text(s, "taxLabel"); if t.is_empty() { "Impuesto".to_string() } else { t } };
+    let example = card(
+        "Cómo quedaría hoy",
+        "Un trabajo de 10 horas con estos ajustes.",
+        None,
+        if rate > 0.0 {
+            div()
+                .flex()
+                .flex_col()
+                .child(line(format!("{HOURS:.0} h a {}", amount(rate)), amount(ex.subtotal), false))
+                .child(line(if auto_tax { format!("{tax_name} {tax_rate} %") } else { format!("{tax_name} (lo añades tú)") }, if auto_tax { amount(ex.tax) } else { "—".into() }, false))
+                .child(div().my(px(4.0)).child(separator_h(p)))
+                .child(line("Total".into(), amount(ex.total), true))
+                .child(line("La factura vence".into(), schwarck_core::models::date_text_es(&ex.due), false))
+                .child(line("La cotización vale hasta".into(), schwarck_core::models::date_text_es(&ex.valid_until), false))
+        } else {
+            div().text_sm().text_color(p.muted).child("Pon tu tarifa por hora y verás aquí el total, cuándo vence la factura y hasta cuándo vale la cotización.")
+        },
+        p,
+    );
     let numbering = card("Numeración", "Los próximos números, por tipo y por año. Se asignan al emitir.", None, nums, p);
-    with_side(div().flex().flex_col().gap(px(16.0)).child(money_card).child(tax_card).child(texts), div().flex().flex_col().gap(px(16.0)).child(numbering).child(preview(app, p))).into_any_element()
+    with_side(div().flex().flex_col().gap(px(16.0)).child(money_card).child(tax_card).child(texts), div().flex().flex_col().gap(px(16.0)).child(example).child(numbering).child(preview(app, p))).into_any_element()
 }
 
 #[cfg(test)]

@@ -462,6 +462,26 @@ pub fn new_portal_row(name: &str, crm: &str, accent: &str, welcome: &str, indust
     })
 }
 
+/// Las filas de `portal_clients` de las marcas que aún no tienen portal (un portal por marca): con
+/// su nombre, su color y su sector. Se saltan las que ya tienen uno, aunque esté archivado, y las
+/// que siguen llamándose «Marca nueva».
+pub fn rows_for_brands(brands: &[&crate::models::Brand], existing: &[PortalClient]) -> Vec<Value> {
+    brands
+        .iter()
+        .filter(|b| !b.id.is_empty() && !b.name.trim().is_empty() && b.name.trim() != crate::marketing::NEW_BRAND_NAME)
+        .filter(|b| !existing.iter().any(|p| p.crm_brand_id == b.id))
+        .map(|b| {
+            let color = crate::marketing::brand_color(Some(b));
+            let accent = if crate::negocio::is_hex(&color) { color.as_str() } else { COLORS[0] };
+            let cut = |t: &str, n: usize| t.trim().chars().take(n).collect::<String>();
+            // Los largos que admite la base: 120 el nombre y 80 el sector.
+            let mut row = new_portal_row(&cut(&b.name, 120), "", accent, "", &cut(&b.industry, 80), "base");
+            row["crm_brand_id"] = json!(b.id);
+            row
+        })
+        .collect()
+}
+
 /// El mensaje de `CredentialsDialog`, listo para mandar.
 pub fn credentials_text(name: &str, email: &str, password: &str, portal_name: Option<&str>) -> String {
     let first = name.split_whitespace().next().map(|n| format!(" {n}")).unwrap_or_default();
@@ -1916,4 +1936,22 @@ mod tests {
         assert_eq!(pc.crm_brand_id, "mbrd_1");
     }
 
+
+    #[test]
+    fn each_brand_gets_one_portal_and_never_two() {
+        use crate::models::Brand;
+        let brand = |id: &str, name: &str| Brand { id: id.into(), name: name.into(), ..crate::marketing::new_brand(0) };
+        let (a, b, c, d) = (brand("b1", "Física"), brand("b2", "Patryk"), brand("b3", "Marca nueva"), brand("b4", "  "));
+        let mut long = brand("b5", &"x".repeat(200));
+        long.industry = "y".repeat(160);
+        long.colors.secondary = "no-es-color".into();
+        let existing = vec![PortalClient { crm_brand_id: "b2".into(), archived: true, ..PortalClient::from_row(&json!({})) }];
+        let rows = rows_for_brands(&[&a, &b, &c, &d, &long], &existing);
+        assert_eq!(rows.iter().map(|r| r["crm_brand_id"].as_str().unwrap()).collect::<Vec<_>>(), ["b1", "b5"]);
+        assert_eq!((rows[0]["name"].as_str(), rows[0]["accent"].as_str()), (Some("Física"), Some("#00b8d4")));
+        // Dentro de lo que admite la base.
+        assert_eq!(rows[1]["name"].as_str().unwrap().len(), 120);
+        assert_eq!(rows[1]["industry"].as_str().unwrap().len(), 80);
+        assert!(crate::negocio::is_hex(rows[1]["accent"].as_str().unwrap()));
+    }
 }

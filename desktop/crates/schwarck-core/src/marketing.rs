@@ -175,10 +175,13 @@ pub fn default_brands() -> Vec<Brand> {
     ]
 }
 
+/// Cómo se llama una marca recién creada, hasta que se le pone nombre.
+pub const NEW_BRAND_NAME: &str = "Marca nueva";
+
 /// «Marca nueva» de `Marcas`.
 pub fn new_brand(count: usize) -> Brand {
     Brand {
-        name: "Marca nueva".into(),
+        name: NEW_BRAND_NAME.into(),
         colors: BrandColors { primary: "#1d2126".into(), secondary: "#00b8d4".into(), accent: "#1f9d46".into(), ..Default::default() },
         cadence: 3.0,
         order: count as f64,

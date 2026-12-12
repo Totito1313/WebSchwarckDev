@@ -26,6 +26,8 @@ pub const BRAND_META: &str = "ui:negocio-marketing-marca";
 /// Calendario y el hub no se llegaba a ver.
 pub const VIEW_META: &str = "ui:crecer-marketing-vista";
 pub const PERIOD_META: &str = "ui:negocio-marketing-periodo";
+/// Crear el portal de cada marca nueva sin pedirlo (`"1"`); apagado de fábrica.
+pub const AUTO_PORTAL_META: &str = "ui:marca-portal-auto";
 
 /// El menú abierto en Marketing.
 #[derive(Clone, PartialEq, Debug)]
@@ -47,6 +49,8 @@ pub struct MkUi {
     pub campaign: Option<String>,
     pub brand_page: Option<String>,
     pub copy_scope: &'static str,
+    /// La marca recién creada que espera su portal: se crea al salir de su ficha, ya con nombre.
+    pub portal_pending: Option<String>,
     /// El calendario o sus copys (`cal` o `copys`).
     pub cal_mode: &'static str,
     pub copy_fb: bool,
@@ -171,6 +175,7 @@ impl MkUi {
             campaign: None,
             brand_page: None,
             copy_scope: "upcoming",
+            portal_pending: None,
             cal_mode: "cal",
             copy_fb: false,
             period,
@@ -1949,7 +1954,24 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
             .child(div().text_sm().font_weight(FontWeight::BOLD).child("Nueva marca"))
             .on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_brand(cx))),
     );
-    grid.into_any_element()
+    let auto = switch_field(
+        "mk-auto-portal",
+        "Crear el portal de cada marca nueva",
+        Some("Al salir de su ficha, cuando ya tiene nombre. Nadie entra hasta que des acceso.".into()),
+        app.mk_auto_portal(),
+        SwitchSize::Md,
+        SwitchIcons::default(),
+        if app.last_toggled_switch == Some("mk-auto-portal") { app.switch_seq } else { 0 },
+        p,
+    )
+    .on_click(cx.listener(|this, _ev, _w, cx| {
+        this.last_toggled_switch = Some("mk-auto-portal");
+        this.switch_seq += 1;
+        let on = this.mk_auto_portal();
+        let _ = this.db.set_meta(AUTO_PORTAL_META, if on { "" } else { "1" });
+        cx.notify();
+    }));
+    div().w_full().flex().flex_col().gap(px(16.0)).child(grid).child(surface_card(p).w_full().p(px(16.0)).child(auto)).into_any_element()
 }
 
 /* ── Lo que hace la pantalla ───────────────────────────────────────────── */
@@ -1957,6 +1979,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
 impl SchwarckApp {
     /// La vista que se recuerda (`negocio-marketing-vista`).
     pub fn mk_go_view(&mut self, view: &'static str, cx: &mut Context<Self>) {
+        self.mk_flush_portal(cx);
         self.mk.view = view;
         self.mk.menu = None;
         self.mk.post = None;
@@ -2029,6 +2052,11 @@ impl SchwarckApp {
     }
 
     pub fn mk_open_brand(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.mk_flush_portal(cx);
+        // Su ficha dice si tiene portal: si aún no se sabe, se mira.
+        if self.known_portals().is_none() && self.session_email.is_some() {
+            self.portal_load_portals(cx);
+        }
         self.mk.menu = None;
         self.mk.brand_page = Some(id.to_string());
         self.mk.post = None;
@@ -2113,6 +2141,20 @@ impl SchwarckApp {
         if let Ok(saved) = self.db.save_brand(b) {
             self.refresh_data();
             self.mk_open_brand(&saved.id, cx);
+            self.mk.portal_pending = self.mk_auto_portal().then_some(saved.id);
+        }
+    }
+
+    /// Si cada marca nueva crea su portal sola.
+    pub fn mk_auto_portal(&self) -> bool {
+        self.db.get_meta(AUTO_PORTAL_META).ok().flatten().as_deref() == Some("1")
+    }
+
+    /// Al salir de la ficha de una marca recién creada: su portal, si ya tiene nombre.
+    pub fn mk_flush_portal(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.mk.portal_pending.take() else { return };
+        if self.snapshot.brands.iter().any(|b| b.id == id && !b.name.trim().is_empty() && b.name.trim() != mk::NEW_BRAND_NAME) {
+            self.portal_make_for_brands(vec![id], cx);
         }
     }
 

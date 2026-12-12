@@ -1731,6 +1731,7 @@ impl SchwarckApp {
         let _ = self.db.set_meta(LAST_SECTION_META, section.label());
         // Una página a medio escribir se guarda antes de salir.
         self.page_flush(cx);
+        self.mk_flush_portal(cx);
         self.page_open = None;
         self.pages_ui.menu = None;
         self.pages_ui.active = None;
@@ -7289,6 +7290,28 @@ mod create_panel_tests {
         app.update(cx, |a, cx| a.mk_close_page(cx));
         frames(cx);
         assert_eq!(app.read_with(cx, |a, _| a.mk.view), "resumen");
+        // El portal de una marca nueva: apagado de fábrica; encendido, espera a que tenga nombre y
+        // a salir de su ficha. Sin haber mirado los portales no se sabe si una marca tiene uno.
+        app.update(cx, |a, cx| {
+            assert!(!a.mk_auto_portal() && a.brand_portal(&brand).is_none());
+            a.mk_new_brand(cx);
+            assert!(a.mk.portal_pending.is_none(), "apagado, no espera nada");
+            let _ = a.db.set_meta(crate::marketing_view::AUTO_PORTAL_META, "1");
+            a.mk_new_brand(cx);
+            assert!(a.mk.portal_pending.is_some());
+            // Se sale sin ponerle nombre: no se crea nada.
+            a.mk_go_view("marcas", cx);
+            assert!(a.mk.portal_pending.is_none() && !a.portal.making_brands);
+            a.mk_new_brand(cx);
+            let id = a.mk.brand_page.clone().expect("ficha abierta");
+            let mut b = a.snapshot.brands.iter().find(|b| b.id == id).cloned().expect("marca");
+            b.name = "Física".into();
+            a.db.save_brand(b).expect("guardar");
+            a.refresh_data();
+            a.mk_go_view("marcas", cx);
+            assert!(a.portal.making_brands, "con nombre, al salir se crea");
+        });
+        frames(cx);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7434,6 +7457,20 @@ mod create_panel_tests {
             }
         });
         frames(cx);
+        // Una foto ya bajada se ve dentro de su mensaje, sin estirarse ni salirse.
+        app.update(cx, |a, cx| {
+            let logo = a.portal_image(LOGO);
+            let (client, target, tid) = a.portal.chat_open.clone().expect("conversación abierta");
+            a.portal.images.insert("c1/chat/u/foto.png".into(), logo);
+            if let Some(data) = a.portal.chat.as_mut() {
+                data.msgs.insert(0, schwarck_core::portal::ChatMsg::from_row(&serde_json::json!({"id": "foto", "client_id": client, "target": target, "target_id": tid, "author": "Cliente", "body": "", "created_at": "2026-12-11T12:00:00Z", "attachments": [{"path": "c1/chat/u/foto.png", "name": "foto.png"}]})));
+            }
+            a.portal.chat_scroll.scroll_to_bottom();
+            cx.notify();
+        });
+        frames(cx);
+        let photo = cx.debug_bounds("pt-chat-photo").expect("foto del mensaje");
+        assert_eq!((f32::from(photo.size.width), f32::from(photo.size.height)), (240.0, 180.0));
         real_click(cx, "pt-chat-attach");
         assert!(app.read_with(cx, |a, _| a.portal.chat_attach), "el clip abre el menú");
         let menu = cx.debug_bounds("pt-chat-menu").expect("menú de adjuntar");
@@ -7476,7 +7513,7 @@ mod create_panel_tests {
         app.update(cx, |a, cx| a.portal_chat_send(cx));
         assert!(app.read_with(cx, |a, _| a.portal.chat_sending));
         frames(cx);
-        assert!(app.read_with(cx, |a, _| !a.portal.chat_sending && a.portal.chat.as_ref().is_some_and(|d| d.msgs.len() == 3)));
+        assert!(app.read_with(cx, |a, _| !a.portal.chat_sending && a.portal.chat.as_ref().is_some_and(|d| d.msgs.len() == 4)), "los 3 de antes y la foto: sin sesión no entra ninguno más");
         for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
             cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
             frames(cx);
@@ -7582,6 +7619,12 @@ mod create_panel_tests {
             frames(cx);
         }
         app.update(cx, |a, _| assert_eq!(a.neg.health.as_ref().map(|r| r.score()), Some((5, 7))));
+        // Facturación: la moneda se elige con un clic en su pestaña.
+        app.update(cx, |a, cx| a.neg_go_tab("facturacion", cx));
+        frames(cx);
+        real_click(cx, "neg-cur-EUR");
+        assert_eq!(app.read_with(cx, |a, _| schwarck_core::work::settings_currency(&a.biz)), "EUR");
+        real_click(cx, "neg-cur-USD");
         // Inicio otra vez, ya con el informe de Conexiones.
         app.update(cx, |a, cx| a.go_section(Section::Resumen, cx));
         frames(cx);

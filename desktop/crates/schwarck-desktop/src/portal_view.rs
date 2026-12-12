@@ -98,6 +98,8 @@ pub struct PortalUi {
     pub chat_sending: bool,
     /// El menú «Adjuntar» del chat, abierto.
     pub chat_attach: bool,
+    /// Se están creando los portales de las marcas que no tienen.
+    pub making_brands: bool,
     /// Vaciar el campo del mensaje en el próximo dibujo (hace falta la ventana).
     pub chat_clear: bool,
     pub chat_scroll: gpui::ScrollHandle,
@@ -286,6 +288,7 @@ impl PortalUi {
             chat_input,
             chat_sending: false,
             chat_attach: false,
+            making_brands: false,
             chat_clear: false,
             chat_scroll: gpui::ScrollHandle::new(),
             id_name,
@@ -1889,8 +1892,65 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    fn portal_load_portals(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn portal_load_portals(&mut self, cx: &mut Context<Self>) {
         self.portal_job(cx, |db, _| block(pio::load_portals(&conn_of(&db)?)), |this, r, cx| this.portal_set_portals(r, cx));
+    }
+
+    /// Los portales que se conocen, o nada si todavía no se han mirado (entonces no se sabe si una
+    /// marca tiene portal y no se ofrece crear otro).
+    pub(crate) fn known_portals(&self) -> Option<&[PortalClient]> {
+        self.portal.portals.as_ref().map(|(c, _)| c.as_slice()).or_else(|| self.portal.summary.as_ref().map(|s| s.clients.as_slice()))
+    }
+
+    /// El portal de una marca: nada si aún no se sabe, `Some(None)` si no tiene.
+    pub(crate) fn brand_portal(&self, brand_id: &str) -> Option<Option<PortalClient>> {
+        self.known_portals().map(|list| list.iter().find(|x| x.crm_brand_id == brand_id && !x.archived).cloned())
+    }
+
+    /// Crea el portal de esas marcas. Antes de crear vuelve a mirar cuáles hay, para no repetir.
+    pub(crate) fn portal_make_for_brands(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.portal.making_brands || ids.is_empty() {
+            return;
+        }
+        let brands: Vec<schwarck_core::models::Brand> = self.snapshot.brands.iter().filter(|b| ids.contains(&b.id)).cloned().collect();
+        self.portal.making_brands = true;
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                let (existing, _) = block(pio::load_portals(&c))?;
+                let rows = pt::rows_for_brands(&brands.iter().collect::<Vec<_>>(), &existing);
+                let (mut names, mut failed) = (Vec::new(), None);
+                for row in &rows {
+                    match block(pio::create_portal(&c, row)) {
+                        Ok(v) => names.push(pt::str_of(&v, "name").to_string()),
+                        Err(e) => {
+                            failed = Some(e);
+                            break;
+                        }
+                    }
+                }
+                Ok((names, failed, block(pio::load_portals(&c))))
+            },
+            |this, r: Result<(Vec<String>, Option<String>, Result<(Vec<PortalClient>, Vec<Value>), String>), String>, cx| {
+                this.portal.making_brands = false;
+                match r {
+                    Ok((names, failed, portals)) => {
+                        this.portal_set_portals(portals, cx);
+                        match names.as_slice() {
+                            [] => {}
+                            [one] => this.push_toast(format!("Portal de {one} creado. Da acceso a su cliente en Accesos."), Tone::Success, cx),
+                            many => this.push_toast(format!("{} portales creados. Da acceso a cada cliente en Accesos.", many.len()), Tone::Success, cx),
+                        }
+                        if let Some(e) = failed {
+                            this.push_toast(format!("No se pudo crear un portal: {e}"), Tone::Danger, cx);
+                        }
+                    }
+                    Err(e) => this.push_toast(format!("No se pudo crear el portal: {e}"), Tone::Danger, cx),
+                }
+            },
+        );
     }
 
     pub fn portal_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
@@ -2510,6 +2570,7 @@ impl SchwarckApp {
                     this.portal.chat = Some(d);
                     this.portal.chat_error.clear();
                     this.portal_chat_mark_read(cx);
+                    this.portal_fetch_images(cx);
                 }
                 Err(e) => this.portal.chat_error = e,
             },
@@ -2521,6 +2582,7 @@ impl SchwarckApp {
         self.portal.menu = None;
         self.portal.chat_open = Some((client_id.to_string(), target.to_string(), target_id.to_string()));
         self.portal_chat_mark_read(cx);
+        self.portal_fetch_images(cx);
         self.portal.chat_scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -2674,6 +2736,7 @@ impl SchwarckApp {
                     data.reads.insert((msg.client_id.clone(), msg.thread_key()), msg.created_at.clone());
                     data.msgs.insert(0, msg);
                 }
+                self.portal_fetch_images(cx);
                 self.portal.chat_scroll.scroll_to_bottom();
             }
             Err(e) => self.push_toast(e, Tone::Danger, cx),
@@ -2712,6 +2775,9 @@ pub(crate) fn image_of(bytes: Vec<u8>) -> Option<Arc<gpui::Image>> {
     Some(Arc::new(gpui::Image::from_bytes(format, bytes)))
 }
 
+/// Cuántas fotos de una conversación se bajan para verlas dentro de sus mensajes.
+const CHAT_PHOTOS: usize = 30;
+
 /// Una ruta del bucket `portal` (las direcciones completas no se bajan con la sesión).
 fn bucket_path(v: &str) -> bool {
     !v.is_empty() && !v.contains("://") && !v.contains("..")
@@ -2742,6 +2808,13 @@ impl SchwarckApp {
         }
         want.push(self.portal.ident_draft.logo_url.clone());
         want.push(self.portal.ident_draft.cover.clone());
+        // Las fotos de la conversación abierta (las de los mensajes más nuevos).
+        if let (Some((client, target, tid)), Some(data)) = (&self.portal.chat_open, &self.portal.chat) {
+            let key = pt::thread_key(target, tid);
+            let mut msgs: Vec<&pt::ChatMsg> = data.msgs.iter().filter(|m| m.client_id == *client && m.thread_key() == key && !m.files.is_empty()).collect();
+            msgs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            want.extend(msgs.into_iter().flat_map(|m| m.files.iter().map(|(p, _)| p.clone())).take(CHAT_PHOTOS));
+        }
         want.retain(|p| bucket_path(p));
         want.sort();
         want.dedup();
@@ -3196,6 +3269,22 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .when(!m.body.trim().is_empty() || m.files.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(m.text())))
                 .children(m.files.iter().enumerate().map(|(fi, (path, name))| {
                     let open = path.clone();
+                    // Ya bajada: la foto dentro del mensaje (pulsarla la abre entera).
+                    if let Some(image) = app.portal_image(path) {
+                        return div()
+                            .id(ElementId::Name(format!("pt-chat-f-{}-{fi}", m.id).into()))
+                            .debug_selector(|| "pt-chat-photo".into())
+                            .mt(px(4.0))
+                            .w(px(240.0))
+                            .h(px(180.0))
+                            .max_w_full()
+                            .rounded(px(14.0))
+                            .overflow_hidden()
+                            .bg(p.surface_tertiary)
+                            .cursor_pointer()
+                            .child(gpui::StyledImage::object_fit(gpui::img(image), gpui::ObjectFit::Cover).size_full().rounded(px(14.0)))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open_file(open.clone(), cx)));
+                    }
                     div()
                         .id(ElementId::Name(format!("pt-chat-f-{}-{fi}", m.id).into()))
                         .flex()
@@ -3447,7 +3536,11 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
 /// portal» con sus datos.
 fn brands_portals(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let brands = schwarck_core::marketing::sorted_brands(&app.snapshot.brands);
-    let clients: Vec<&PortalClient> = app.portal.portals.as_ref().map(|(c, _)| c.iter().collect()).or_else(|| app.portal.summary.as_ref().map(|s| s.clients.iter().collect())).unwrap_or_default();
+    let Some(clients) = app.known_portals() else {
+        // Sin saber qué portales hay no se ofrece crear ninguno: saldrían repetidos.
+        return widget("Marcas y portales", None, None, div().text_sm().text_color(p.muted).child("Mirando qué marcas tienen portal…"), p);
+    };
+    let missing: Vec<String> = brands.iter().filter(|b| !clients.iter().any(|c| c.crm_brand_id == b.id) && b.name.trim() != schwarck_core::marketing::NEW_BRAND_NAME).map(|b| b.id.clone()).collect();
     let mut list = div().flex().flex_col().gap(px(2.0));
     if brands.is_empty() {
         list = list.child(div().text_sm().text_color(p.muted).child("Crea tus marcas en Crecer › Marketing y aquí verás cuáles tienen portal."));
@@ -3478,7 +3571,13 @@ fn brands_portals(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         list = list.child(row);
     }
     let with = brands.iter().filter(|b| clients.iter().any(|c| c.crm_brand_id == b.id && !c.archived)).count();
-    widget("Marcas y portales", Some(format!("{with} de {} con su portal: cada marca da acceso a su cliente", brands.len()).into()), None, list, p)
+    let busy = app.portal.making_brands;
+    let all = (missing.len() > 1).then(|| {
+        button("pt-br-all", if busy { "Creando…".to_string() } else { format!("Crear los {} que faltan", missing.len()) }, BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Plus), None, busy, busy, p)
+            .when(!busy, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_make_for_brands(missing.clone(), cx))))
+            .into_any_element()
+    });
+    widget("Marcas y portales", Some(format!("{with} de {} con su portal: cada marca da acceso a su cliente", brands.len()).into()), all, list, p)
 }
 
 fn ask_icon(k: AskKind) -> IconName {

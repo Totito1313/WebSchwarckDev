@@ -979,13 +979,9 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .child(figure("Seguidores", if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, IconName::Persons));
 
     // Su portal: un portal por marca para que su cliente (y solo quien trabaja para ella) entre.
-    let portal = app
-        .portal
-        .portals
-        .as_ref()
-        .map(|(c, _)| c.iter().find(|x| x.crm_brand_id == b.id && !x.archived).cloned())
-        .or_else(|| app.portal.summary.as_ref().map(|s| s.clients.iter().find(|x| x.crm_brand_id == b.id && !x.archived).cloned()))
-        .flatten();
+    // Hasta saber qué portales hay no se dice «sin portal» ni se ofrece crear otro.
+    let known = app.brand_portal(&b.id);
+    let portal = known.clone().flatten();
     let bid_portal = b.id.clone();
     let portal_row = div()
         .w_full()
@@ -1002,8 +998,15 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(p.surface_secondary).child(icon(IconName::Smartphone, 16.0, p.muted)))
         .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(match &portal {
             Some(c) => format!("Portal del cliente: {}", c.name),
+            None if known.is_none() => "Portal del cliente".to_string(),
             None => "Todavía sin portal".to_string(),
-        })).child(div().text_xs().text_color(p.muted).child(if portal.is_some() { "Su cliente ve aquí el calendario, aprueba y te escribe. Los accesos se dan por marca." } else { "Crea su portal para que el cliente vea el calendario, apruebe y te escriba." })))
+        })).child(div().text_xs().text_color(p.muted).child(if portal.is_some() {
+            "Su cliente ve aquí el calendario, aprueba y te escribe. Los accesos se dan por marca."
+        } else if known.is_none() && app.session_email.is_none() {
+            "Inicia sesión con la cuenta del estudio para ver si ya tiene portal."
+        } else if known.is_none() {
+            if app.portal.portals_error.is_empty() { "Mirando si ya tiene portal…" } else { "No se pudo mirar si ya tiene portal. Prueba a entrar en Portal de clientes." }
+        } else { "Crea su portal para que el cliente vea el calendario, apruebe y te escriba." })))
         .child(match &portal {
             Some(c) => {
                 let cid = c.id.clone();
@@ -1014,6 +1017,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                     }))
                     .into_any_element()
             }
+            None if known.is_none() => div().into_any_element(),
             None => hero_button_icon("mk-brd-portal-new", IconName::Plus, "Crear portal", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid_portal, w, cx))).into_any_element(),
         });
 

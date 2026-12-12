@@ -118,6 +118,80 @@ pub fn ink_on(hex: &str) -> &'static str {
     if (l + 0.05) / 0.0594 >= 1.05 / (l + 0.05) { "#16181b" } else { "#fff" }
 }
 
+/// La luminancia relativa de un color (`WCAG 2`), de 0 (negro) a 1 (blanco).
+fn luminance(hex: &str) -> Option<f64> {
+    let n = hex_u32(hex)?;
+    let lin = |c: u32| {
+        let c = c as f64 / 255.0;
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    Some(0.2126 * lin((n >> 16) & 0xff) + 0.7152 * lin((n >> 8) & 0xff) + 0.0722 * lin(n & 0xff))
+}
+
+/// El contraste entre dos colores, de 1 (iguales) a 21 (negro sobre blanco).
+pub fn contrast(a: &str, b: &str) -> f64 {
+    match (luminance(a), luminance(b)) {
+        (Some(x), Some(y)) => (x.max(y) + 0.05) / (x.min(y) + 0.05),
+        _ => 1.0,
+    }
+}
+
+/// Para qué sirve un color: un texto normal se lee con un contraste de 4,5 o más.
+pub fn color_use(hex: &str) -> &'static str {
+    match (contrast(hex, "#ffffff") >= 4.5, contrast(hex, "#16181b") >= 4.5) {
+        (true, false) => "Texto sobre claro",
+        (false, true) => "Texto sobre oscuro",
+        (true, true) => "Texto sobre claro y oscuro",
+        _ => "Mejor de fondo",
+    }
+}
+
+/// La identidad del negocio en texto, para pegarla en Claude o pasarla a quien diseña.
+pub fn identity_brief(s: &Settings) -> String {
+    let name = text(s, "name");
+    let mut out = format!("Negocio: {}", if name.is_empty() { "Sin nombre" } else { &name });
+    let font = |k: &str| {
+        let key = brand_text(s, k);
+        crate::portal::FONTS.iter().find(|f| f.0 == key).map(|f| f.1.to_string()).unwrap_or_default()
+    };
+    let colors = brand_colors(s).iter().filter(|c| is_hex(&c.hex)).map(|c| if c.name.is_empty() { c.hex.clone() } else { format!("{} {}", c.name, c.hex) }).collect::<Vec<_>>().join(", ");
+    for (label, v) in [
+        ("Frase", text(s, "tagline")),
+        ("A qué se dedica", text(s, "industry")),
+        ("Web", text(s, "website")),
+        ("Colores", colors),
+        ("Letra de los títulos", font("headingFont")),
+        ("Letra de los textos", font("bodyFont")),
+        ("Cómo habla", brand_text(s, "voice")),
+        ("Pautas", brand_text(s, "guidelines")),
+    ] {
+        if !v.trim().is_empty() {
+            out.push_str(&format!("\n{label}: {}", v.trim()));
+        }
+    }
+    out
+}
+
+/// Lo que hacen los ajustes de Facturación con un trabajo de `hours` horas hecho hoy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BillingExample {
+    pub due: String,
+    pub valid_until: String,
+    pub subtotal: f64,
+    /// El impuesto, si se añade solo (0 si no).
+    pub tax: f64,
+    pub total: f64,
+}
+
+pub fn billing_example(s: &Settings, hours: f64, today: &str) -> BillingExample {
+    let days = |k: &str| crate::models::add_days_iso(today, num(s, k).round() as i64);
+    let subtotal = num(s, "hourlyRate") * hours;
+    let rate = if s.contains_key("taxRate") { num(s, "taxRate") } else { 16.0 };
+    let auto = s.get("autoTax").and_then(Value::as_bool).unwrap_or(false);
+    let tax = if auto { (subtotal * rate).round() / 100.0 } else { 0.0 };
+    BillingExample { due: days("dueDays"), valid_until: days("quoteDays"), subtotal, tax, total: subtotal + tax }
+}
+
 /// `COLOR_ROLES`: el nombre que se propone para cada color según su sitio.
 pub const COLOR_ROLES: [&str; 6] = ["Principal", "Secundario", "Acento", "Fondo", "Texto", "Apoyo"];
 
@@ -901,5 +975,33 @@ mod tests {
         let uses = lib_uses([doc.as_object().unwrap()].into_iter());
         assert_eq!(library(&s).iter().find(|x| x.id == "a").unwrap().foot(&uses), "En 1 documento");
         assert_eq!(empty_item("team", "x".into())["role"], json!(""));
+    }
+
+    #[test]
+    fn colors_say_what_they_are_good_for() {
+        assert!((contrast("#000000", "#ffffff") - 21.0).abs() < 0.01);
+        assert_eq!(contrast("#123456", "#123456"), 1.0);
+        assert_eq!(contrast("roto", "#ffffff"), 1.0);
+        assert_eq!(color_use("#1d2126"), "Texto sobre claro");
+        assert_eq!(color_use("#ffe45c"), "Texto sobre oscuro");
+    }
+
+    #[test]
+    fn the_billing_example_follows_the_settings() {
+        let mut s = Settings::default();
+        for (k, v) in [("dueDays", 30.0), ("quoteDays", 15.0), ("hourlyRate", 40.0), ("taxRate", 16.0)] {
+            s.insert(k.into(), serde_json::json!(v));
+        }
+        let e = billing_example(&s, 10.0, "2026-12-11");
+        assert_eq!((e.due.as_str(), e.valid_until.as_str()), ("2027-01-10", "2026-12-26"));
+        assert_eq!((e.subtotal, e.tax, e.total), (400.0, 0.0, 400.0));
+        s.insert("autoTax".into(), serde_json::json!(true));
+        let e = billing_example(&s, 10.0, "2026-12-11");
+        assert_eq!((e.tax, e.total), (64.0, 464.0));
+        s.insert("name".into(), serde_json::json!("Schwarck"));
+        s.insert("tagline".into(), serde_json::json!("Apps bien hechas"));
+        let t = identity_brief(&s);
+        assert!(t.starts_with("Negocio: Schwarck\nFrase: Apps bien hechas"), "{t}");
+        assert!(!t.contains("Colores"));
     }
 }
