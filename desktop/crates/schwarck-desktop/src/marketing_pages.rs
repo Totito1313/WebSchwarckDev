@@ -977,6 +977,45 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .child(figure("Leads este mes", pulse.leads_month.to_string(), IconName::Funnel))
         .child(figure("Seguidores", if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, IconName::Persons));
 
+    // Su portal: un portal por marca para que su cliente (y solo quien trabaja para ella) entre.
+    let portal = app
+        .portal
+        .portals
+        .as_ref()
+        .map(|(c, _)| c.iter().find(|x| x.crm_brand_id == b.id && !x.archived).cloned())
+        .or_else(|| app.portal.summary.as_ref().map(|s| s.clients.iter().find(|x| x.crm_brand_id == b.id && !x.archived).cloned()))
+        .flatten();
+    let bid_portal = b.id.clone();
+    let portal_row = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.0))
+        .rounded(px(20.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(p.surface_secondary).child(icon(IconName::Smartphone, 16.0, p.muted)))
+        .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(match &portal {
+            Some(c) => format!("Portal del cliente: {}", c.name),
+            None => "Todavía sin portal".to_string(),
+        })).child(div().text_xs().text_color(p.muted).child(if portal.is_some() { "Su cliente ve aquí el calendario, aprueba y te escribe. Los accesos se dan por marca." } else { "Crea su portal para que el cliente vea el calendario, apruebe y te escriba." })))
+        .child(match &portal {
+            Some(c) => {
+                let cid = c.id.clone();
+                hero_button("mk-brd-portal-open", "Ver el portal", BtnVariant::Secondary, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.go_section(crate::Section::Portal, cx);
+                        this.portal_to_identity(&cid, cx);
+                    }))
+                    .into_any_element()
+            }
+            None => hero_button_icon("mk-brd-portal-new", IconName::Plus, "Crear portal", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid_portal, w, cx))).into_any_element(),
+        });
+
     let input = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_input(app, app.mk.b_input(key), p), p);
     let area = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_area(app, app.mk.b_area(key), p), p);
     let two = |a: Div, b2: Div| div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 2 } else { 1 }).gap(px(12.0)).child(a).child(b2);
@@ -1224,7 +1263,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             cx,
         )
     })));
-    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(figures).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
+    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(figures).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
 }
 
 /// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), entera y

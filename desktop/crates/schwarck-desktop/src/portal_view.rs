@@ -96,6 +96,8 @@ pub struct PortalUi {
     pub chat_unread_only: bool,
     pub chat_input: Entity<InputState>,
     pub chat_sending: bool,
+    /// El menú «Adjuntar» del chat, abierto.
+    pub chat_attach: bool,
     /// Vaciar el campo del mensaje en el próximo dibujo (hace falta la ventana).
     pub chat_clear: bool,
     pub chat_scroll: gpui::ScrollHandle,
@@ -136,6 +138,8 @@ pub enum NpField {
 pub struct NewPortal {
     pub step: usize,
     pub crm: String,
+    /// La marca de Marketing para la que se crea (un portal por marca), o ninguna.
+    pub brand: String,
     /// El sector elegido de `SECTORS` (si no, vale lo escrito en «U otro»).
     pub sector: String,
     pub accent: &'static str,
@@ -281,6 +285,7 @@ impl PortalUi {
             chat_unread_only: false,
             chat_input,
             chat_sending: false,
+            chat_attach: false,
             chat_clear: false,
             chat_scroll: gpui::ScrollHandle::new(),
             id_name,
@@ -617,6 +622,7 @@ impl SchwarckApp {
         self.portal.new_portal = Some(NewPortal {
             step: 0,
             crm: String::new(),
+            brand: String::new(),
             sector: String::new(),
             accent: pt::COLORS[0],
             preset: "base",
@@ -629,6 +635,22 @@ impl SchwarckApp {
         self.portal.np_fill = [NpField::Query, NpField::Name, NpField::Other, NpField::Person, NpField::Email, NpField::Welcome].into_iter().map(|f| (f, String::new())).collect();
         self.active_popover = None;
         self.active_modal = Some(ModalKind::PortalNew);
+        cx.notify();
+    }
+
+    /// «Crear portal» de una marca: el asistente con la marca elegida y su nombre puesto.
+    pub fn portal_new_for_brand(&mut self, brand_id: &str, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_section != crate::Section::Portal {
+            self.go_section(crate::Section::Portal, cx);
+        }
+        self.portal_open_new(cx);
+        let name = self.snapshot.brands.iter().find(|b| b.id == brand_id).map(|b| b.name.clone()).unwrap_or_default();
+        if let Some(n) = self.portal.new_portal.as_mut() {
+            n.brand = brand_id.to_string();
+        }
+        if !name.is_empty() {
+            self.portal.np_fill.push((NpField::Name, name));
+        }
         cx.notify();
     }
 
@@ -747,12 +769,15 @@ impl SchwarckApp {
         }
         n.busy = true;
         n.error.clear();
-        let (accent, preset, invite, role, crm) = (n.accent, n.preset, n.invite, n.role, n.crm.clone());
+        let (accent, preset, invite, role, crm, brand) = (n.accent, n.preset, n.invite, n.role, n.crm.clone(), n.brand.clone());
         let name = self.np_text(&self.portal.np_name, cx);
         let welcome = self.portal.np_welcome.read(cx).value().trim().to_string();
         let industry = self.np_industry(cx);
         let (person, email) = (self.np_text(&self.portal.np_person, cx), self.np_text(&self.portal.np_email, cx));
-        let row = pt::new_portal_row(&name, &crm, accent, &welcome, &industry, preset);
+        let mut row = pt::new_portal_row(&name, &crm, accent, &welcome, &industry, preset);
+        if !brand.is_empty() {
+            row["crm_brand_id"] = serde_json::json!(brand);
+        }
         cx.notify();
         type Made = (Value, Option<Result<Value, String>>, Result<(Vec<PortalClient>, Vec<Value>), String>);
         self.portal_job(
@@ -805,7 +830,7 @@ impl SchwarckApp {
     }
 
     /// `go('#/portal/identidad/<id>')`.
-    fn portal_to_identity(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn portal_to_identity(&mut self, id: &str, cx: &mut Context<Self>) {
         self.portal.tab = "identidad";
         self.portal.menu = None;
         self.portal_ident_go(id, cx);
@@ -953,7 +978,35 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_pick(Some(id.clone()), cx))),
                 );
             }
+            // La marca: un portal por marca, así cada persona entra solo en el de las suyas.
+            let mut brands_row = div().flex().flex_wrap().gap(px(8.0)).child(
+                pick_card("pt-np-b-none".into(), n.brand.is_empty(), p)
+                    .w(px(160.0))
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Sin marca"))
+                    .child(div().text_xs().text_color(p.muted).child("Un portal general"))
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.np_edit(cx, |n| n.brand.clear()))),
+            );
+            for b in schwarck_core::marketing::sorted_brands(&app.snapshot.brands) {
+                let (bid, bname) = (b.id.clone(), b.name.clone());
+                brands_row = brands_row.child(
+                    pick_card(format!("pt-np-b-{}", b.id), n.brand == b.id, p)
+                        .w(px(160.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(crate::marketing_view::brand_mark(Some(b), 24.0, 6.0))
+                        .child(div().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(b.name.clone()))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            let id = bid.clone();
+                            this.np_edit(cx, move |n| n.brand = id);
+                            if this.np_text(&this.portal.np_name, cx).is_empty() {
+                                this.portal.np_fill.push((NpField::Name, bname.clone()));
+                            }
+                        })),
+                );
+            }
             body = body
+                .child(div().flex().flex_col().gap(px(8.0)).child(label("¿Para qué marca?")).child(brands_row).child(div().text_xs().text_color(p.muted).child("Un portal por marca: quien trabaja solo para una marca entra solo en el suyo. Se da en Accesos.")))
                 .child(div().flex().flex_wrap().items_center().justify_between().gap(px(8.0)).child(label("¿De qué cliente de Negocio es?")).child(search))
                 .child(grid)
                 .child(div().text_xs().text_color(p.muted).child("Enlazado, desde Negocio le llegan solos sus proyectos, sus documentos y el trabajo de cada día."))
@@ -2519,6 +2572,131 @@ impl SchwarckApp {
     }
 }
 
+/* ── Adjuntos del chat ─────────────────────────────────────────────────── */
+
+impl SchwarckApp {
+    fn chat_author(&self) -> String {
+        let name = self.pdf_brand().name;
+        if name.trim().is_empty() { "Estudio".to_string() } else { name }
+    }
+
+    /// «Adjuntar» › «Foto o imagen» o «Archivo o PDF»: se elige del equipo y se manda. Una foto va
+    /// en el mensaje (como las del teléfono); un archivo se comparte en Recursos de su app y el
+    /// mensaje lo avisa.
+    pub fn portal_chat_attach(&mut self, photo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.portal.chat_attach = false;
+        let Some((client, target, tid)) = self.portal.chat_open.clone() else { return };
+        if self.portal.chat_sending {
+            return;
+        }
+        let text = self.portal.chat_input.read(cx).value().trim().to_string();
+        let author = self.chat_author();
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let read = cx.background_executor().spawn(async move { crate::files::read_picked(&path) }).await;
+            let _ = weak.update_in(cx, move |this, _w, cx| {
+                let (name, bytes) = match read {
+                    Ok(v) => v,
+                    Err(e) => return this.push_toast(e, Tone::Danger, cx),
+                };
+                if bytes.len() as u64 > 25 * 1024 * 1024 {
+                    return this.push_toast("Pesa más de 25 MB: compártelo con un enlace.", Tone::Danger, cx);
+                }
+                let image = pt::image_mime(&bytes);
+                if photo && image.is_none() {
+                    return this.push_toast("Elige una imagen PNG, JPG, WebP o GIF.", Tone::Danger, cx);
+                }
+                this.portal.chat_sending = true;
+                cx.notify();
+                let tag = format!("{:x}", now_ms());
+                this.portal_job(
+                    cx,
+                    move |db, _| {
+                        let c = conn_of(&db)?;
+                        if let Some(mime) = image.filter(|_| photo) {
+                            let path = pt::chat_file_path(&client, &name, &tag);
+                            block(c.client.upload_object(pt::PORTAL_BUCKET, &path, bytes, mime, false))?;
+                            block(pio::send_photos(&c, &client, &target, &tid, &text, &author, &[(path, name.clone(), mime.to_string())]))
+                        } else {
+                            let mime = image.unwrap_or_else(|| pt::file_mime(&name));
+                            let path = pt::resource_path(&client, &name, &tag);
+                            let size = bytes.len() as u64;
+                            block(c.client.upload_object(pt::PORTAL_BUCKET, &path, bytes, mime, false))?;
+                            let title = name.rsplit_once('.').map(|(t, _)| t.to_string()).unwrap_or_else(|| name.clone());
+                            block(pio::share_resource(&c, &client, &title, &path, &name, size, mime))?;
+                            let note = format!("Te compartí «{name}»: lo tienes en Recursos de tu app.");
+                            let body = if text.is_empty() { note } else { format!("{text}\n\n{note}") };
+                            block(pio::send_comment(&c, &client, &target, &tid, &body, &author))
+                        }
+                    },
+                    |this, r, cx| this.portal_chat_sent(r, cx),
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// «Adjuntar» › un documento: se publica en Documentos de su app y el mensaje lo avisa.
+    pub fn portal_chat_send_doc(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        self.portal.chat_attach = false;
+        let Some((client, target, tid)) = self.portal.chat_open.clone() else { return };
+        let Some(doc) = self.snapshot.docs.iter().find(|d| d.id == doc_id).cloned() else { return };
+        if self.portal.chat_sending {
+            return;
+        }
+        let text = self.portal.chat_input.read(cx).value().trim().to_string();
+        let author = self.chat_author();
+        let label = format!("{} {}", crate::doc_editor::title_of(&doc.doc_type), doc.number).trim().to_string();
+        self.portal.chat_sending = true;
+        cx.notify();
+        self.portal_job(
+            cx,
+            move |db, _| {
+                let c = conn_of(&db)?;
+                block(pio::publish_doc(&c, &doc, &client))?;
+                let note = format!("Te envié {label}: la tienes en Documentos de tu app.");
+                let body = if text.is_empty() { note } else { format!("{text}\n\n{note}") };
+                block(pio::send_comment(&c, &client, &target, &tid, &body, &author))
+            },
+            |this, r, cx| this.portal_chat_sent(r, cx),
+        );
+    }
+
+    /// Lo que pasa al mandar algo: el mensaje entra en la conversación y se limpia el campo.
+    fn portal_chat_sent(&mut self, r: Result<pt::ChatMsg, String>, cx: &mut Context<Self>) {
+        self.portal.chat_sending = false;
+        match r {
+            Ok(msg) => {
+                self.portal.chat_clear = true;
+                if let Some(data) = self.portal.chat.as_mut() {
+                    data.reads.insert((msg.client_id.clone(), msg.thread_key()), msg.created_at.clone());
+                    data.msgs.insert(0, msg);
+                }
+                self.portal.chat_scroll.scroll_to_bottom();
+            }
+            Err(e) => self.push_toast(e, Tone::Danger, cx),
+        }
+        cx.notify();
+    }
+
+    /// Abre una foto del chat con un enlace firmado de una hora.
+    pub fn portal_chat_open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.spawn_supabase(
+            cx,
+            move |c, _db| {
+                let path = path.clone();
+                async move { c.sign_object(pt::PORTAL_BUCKET, &path, 3600).await }
+            },
+            |this, res, cx| match res {
+                Ok(url) => cx.open_url(&url),
+                Err(e) => this.push_toast(e, Tone::Danger, cx),
+            },
+        );
+    }
+}
+
 /* ── Imágenes de la marca: el logo y la imagen del inicio ──────────────── */
 
 /// Una imagen bajada o recién subida, lista para pintarse (PNG, JPG, WebP, GIF o SVG).
@@ -3015,7 +3193,26 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .py(px(8.0))
                 .bg(if mine { p.accent.opacity(0.14) } else { p.surface_secondary })
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(if m.author.is_empty() { if mine { "Estudio".to_string() } else { "Cliente".to_string() } } else { m.author.clone() }))
-                .child(div().text_sm().text_color(p.fg).child(m.text()))
+                .when(!m.body.trim().is_empty() || m.files.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(m.text())))
+                .children(m.files.iter().enumerate().map(|(fi, (path, name))| {
+                    let open = path.clone();
+                    div()
+                        .id(ElementId::Name(format!("pt-chat-f-{}-{fi}", m.id).into()))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .mt(px(4.0))
+                        .rounded(px(12.0))
+                        .bg(p.surface)
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.surface_tertiary))
+                        .child(icon(IconName::Picture, 14.0, p.muted))
+                        .child(div().min_w(px(0.0)).truncate().text_xs().text_color(p.fg).child(if name.is_empty() { "Foto".to_string() } else { name.clone() }))
+                        .child(icon(IconName::ArrowUpRightFromSquare, 12.0, p.muted))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open_file(open.clone(), cx)))
+                }))
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&m.created_at, now)));
             lines = lines.child(div().w_full().flex().when(mine, |d| d.justify_end()).child(bubble));
         }
@@ -3024,10 +3221,50 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         let input = Input::new(&ui.chat_input).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element();
         let typed = !ui.chat_input.read(cx).value().trim().is_empty();
         let sending = ui.chat_sending;
+        // «Adjuntar»: una foto, un archivo o PDF (va a Recursos) o un documento de su cliente.
+        let customer = app
+            .portal
+            .portals
+            .as_ref()
+            .and_then(|(list, _)| list.iter().find(|x| x.id == *client))
+            .or_else(|| app.portal.summary.as_ref().and_then(|s| s.clients.iter().find(|x| x.id == *client)))
+            .map(|x| x.crm_customer_id.clone())
+            .unwrap_or_default();
+        let mut docs: Vec<&schwarck_core::models::DocRecord> = app
+            .snapshot
+            .docs
+            .iter()
+            .filter(|d| !customer.is_empty() && d.customer_id == customer && !d.number.trim().is_empty() && matches!(d.doc_type.as_str(), "proposal" | "quote" | "invoice"))
+            .collect();
+        docs.sort_by(|a, b| b.issue_date.cmp(&a.issue_date));
+        let mut attach = div().relative().child(
+            icon_button("pt-chat-attach", IconName::Paperclip, BtnVariant::Secondary, BtnSize::Md, p).tip("Adjuntar", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                this.portal.chat_attach = !this.portal.chat_attach;
+                cx.notify();
+            })),
+        );
+        if ui.chat_attach && !sending {
+            let mut rows: Vec<AnyElement> = vec![
+                menu_row("pt-chat-at-photo".to_string(), Some(IconName::Picture), "Foto o imagen", Some("Se ve en el mensaje"), false, false, p).on_click(cx.listener(|this, _ev, w, cx| this.portal_chat_attach(true, w, cx))).into_any_element(),
+                menu_row("pt-chat-at-file".to_string(), Some(IconName::Paperclip), "Archivo o PDF", Some("Va a Recursos de su app"), false, false, p).on_click(cx.listener(|this, _ev, w, cx| this.portal_chat_attach(false, w, cx))).into_any_element(),
+            ];
+            if docs.is_empty() {
+                rows.push(menu_row("pt-chat-at-nodoc".to_string(), Some(IconName::FileText), "Documento o propuesta", Some("Su cliente no tiene documentos con número"), false, true, p).into_any_element());
+            } else {
+                rows.push(div().px(px(10.0)).pt(px(6.0)).pb(px(2.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("DOCUMENTOS Y PROPUESTAS").into_any_element());
+                for d in docs.iter().take(6) {
+                    let did = d.id.clone();
+                    let label = format!("{} {}", crate::doc_editor::title_of(&d.doc_type), d.number).trim().to_string();
+                    rows.push(menu_row(format!("pt-chat-at-doc-{}", d.id), Some(if d.doc_type == "invoice" { IconName::Receipt } else { IconName::FileText }), &label, Some("Se publica en Documentos"), false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_send_doc(&did, cx))).into_any_element());
+                }
+            }
+            attach = attach.child(div().absolute().bottom(px(44.0)).left_0().child(panel_box(280.0, rows, p)));
+        }
         let composer = div()
             .flex()
             .items_center()
             .gap(px(8.0))
+            .child(attach)
             .child(div().flex_1().min_w(px(0.0)).child(hero_field_group(input, focused, false, p)))
             .child(
                 hero_button_md("pt-chat-send", Some(IconName::PaperPlane), if sending { "Enviando…" } else { "Enviar" }, BtnVariant::Primary, p)
@@ -3059,96 +3296,189 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 
 /* ── Resumen ───────────────────────────────────────────────────────────── */
 
+/// Los widgets del Resumen del Portal (se ponen, se ordenan y se quitan con «Personalizar»).
+pub const PORTAL_WIDGETS: &[crate::board::BoardWidget] = &[
+    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
+    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: &["m", "l", "xl"], default_size: "l" },
+    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: &["s", "m"], default_size: "s" },
+    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: &["m", "l", "xl"], default_size: "m" },
+    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: &["m", "l"], default_size: "m" },
+    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: &["m", "l", "xl"], default_size: "xl" },
+    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: &["s", "m"], default_size: "s" },
+    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: &["s", "m"], default_size: "s" },
+    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: &["m", "l"], default_size: "m" },
+];
+
+pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")];
+
 fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    let wide = app.view_w >= 1024.0;
-    let mut col = div().flex().flex_col().gap(px(16.0));
-    match &ui.summary {
-        None => {
-            col = col.child(skeleton_box("pt-sk-kpi", 1100.0, 144.0, 24.0, p)).child(skeleton_box("pt-sk-ch", 1100.0, 256.0, 24.0, p));
+    let head = div().w_full().flex().justify_end().child(crate::board::edit_button(app, "portal", p, cx));
+    let board = crate::board::board_view(app, "portal", PORTAL_WIDGETS, PORTAL_DEFAULT, p, cx, |id, _size, cx| {
+        let needs_summary = matches!(id, "kpis" | "activity" | "people" | "ratings");
+        if needs_summary && ui.summary.is_none() {
+            return Some(div().w_full().child(skeleton_box(ElementId::Name(format!("pt-sk-{id}").into()), 1100.0, if id == "kpis" { 144.0 } else { 256.0 }, 24.0, p)));
         }
-        Some(s) => {
-            let cell = |id: &str, label: &'static str, value: String, sub: String, tone: Option<Tone>, tab: Option<&'static str>, cx: &mut Context<SchwarckApp>| {
-                let spec = KpiSpec { label, value, sub, tone, delta: None, spark: Vec::new(), spark_color: None };
-                let c = kpi_cell(ElementId::Name(format!("pt-kpi-{id}").into()), spec, tab.is_some(), p);
-                match tab {
-                    Some(t) => c.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_go_tab(t, cx))).into_any_element(),
-                    None => c.into_any_element(),
+        let s = ui.summary.as_ref();
+        let w: Div = match id {
+            "kpis" => {
+                let s = s?;
+                let cell = |id: &str, label: &'static str, value: String, sub: String, tone: Option<Tone>, tab: Option<&'static str>, cx: &mut Context<SchwarckApp>| {
+                    let spec = KpiSpec { label, value, sub, tone, delta: None, spark: Vec::new(), spark_color: None };
+                    let c = kpi_cell(ElementId::Name(format!("pt-kpi-{id}").into()), spec, tab.is_some(), p);
+                    match tab {
+                        Some(t) => c.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_go_tab(t, cx))).into_any_element(),
+                        None => c.into_any_element(),
+                    }
+                };
+                let avg = s.avg();
+                kpi_group_interactive(
+                    "Tus portales",
+                    Some(div().text_xs().text_color(p.muted).child(pt::plural(s.archived(), "archivado", "archivados")).into_any_element()),
+                    vec![
+                        cell("act", "Portales activos", s.active().to_string(), format!("{} con acceso", pt::plural(s.people, "persona", "personas")), None, Some("clientes"), cx),
+                        cell("unseen", "Te enviaron", s.unseen.to_string(), "Sin ver todavía".into(), (s.unseen > 0).then_some(Tone::Accent), None, cx),
+                        cell(
+                            "sent",
+                            "Peticiones",
+                            s.sent.to_string(),
+                            match s.meetings {
+                                Some(m) if m > 0 => format!("Esperan revisión · {}", pt::plural(m, "reunión pedida", "reuniones pedidas")),
+                                _ => "Esperan tu revisión".into(),
+                            },
+                            None,
+                            None,
+                            cx,
+                        ),
+                        cell("rate", "Valoración", pt::rating_text(avg), if avg.is_some() { format!("Sobre 5 · media de {}", pt::plural(s.ratings.len(), "cliente", "clientes")) } else { "Sin valoraciones".into() }, None, None, cx),
+                    ],
+                    p,
+                )
+            }
+            "activity" => {
+                let s = s?;
+                let chart = composed_chart(
+                    s.weeks.iter().map(|w| w.label.clone()).collect(),
+                    vec![
+                        ChartSeries { name: "Te enviaron".into(), kind: SeriesKind::Bar, color: p.chart_in, values: s.weeks.iter().map(|w| w.subs as f64).collect() },
+                        ChartSeries { name: "Peticiones".into(), kind: SeriesKind::Bar, color: p.cat_other, values: s.weeks.iter().map(|w| w.tasks as f64).collect() },
+                    ],
+                    200.0,
+                    false,
+                    p,
+                );
+                widget("Actividad", Some("Lo que te mandaron y las peticiones, semana a semana".into()), None, chart, p).debug_selector(|| "pt-activity".into())
+            }
+            "people" => {
+                let s = s?;
+                let by = s.by_portal();
+                let people: AnyElement = if by.iter().any(|(_, n)| *n > 0) {
+                    let parts: Vec<DonutPart> = by.iter().map(|(l, n)| DonutPart { label: l.clone(), value: *n as f64, color: None }).collect();
+                    donut_chart_fmt(&parts, "Accesos", None, 140.0, DonutLayout::Stack, None, vec![], &|v: f64| format!("{v:.0}"), p).into_any_element()
+                } else {
+                    div().text_sm().text_color(p.muted).child("Nadie con acceso todavía. Dalo en Accesos.").into_any_element()
+                };
+                widget("Personas por portal", None, None, people, p).debug_selector(|| "pt-people".into())
+            }
+            "ratings" => {
+                let s = s?;
+                let names: std::collections::HashMap<&str, &str> = s.clients.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+                let mut list = div().flex().flex_col().gap(px(8.0));
+                if s.ratings.is_empty() {
+                    list = list.child(div().text_sm().text_color(p.muted).child("Ningún cliente ha valorado todavía."));
                 }
-            };
-            let avg = s.avg();
-            let kpis = kpi_group_interactive(
-                "Tus portales",
-                Some(div().text_xs().text_color(p.muted).child(pt::plural(s.archived(), "archivado", "archivados")).into_any_element()),
-                vec![
-                    cell("act", "Portales activos", s.active().to_string(), format!("{} con acceso", pt::plural(s.people, "persona", "personas")), None, Some("clientes"), cx),
-                    cell("unseen", "Te enviaron", s.unseen.to_string(), "Sin ver todavía".into(), (s.unseen > 0).then_some(Tone::Accent), None, cx),
-                    cell(
-                        "sent",
-                        "Peticiones",
-                        s.sent.to_string(),
-                        match s.meetings {
-                            Some(m) if m > 0 => format!("Esperan revisión · {}", pt::plural(m, "reunión pedida", "reuniones pedidas")),
-                            _ => "Esperan tu revisión".into(),
-                        },
-                        None,
-                        None,
-                        cx,
-                    ),
-                    cell(
-                        "rate",
-                        "Valoración",
-                        pt::rating_text(avg),
-                        if avg.is_some() { format!("Sobre 5 · media de {}", pt::plural(s.ratings.len(), "cliente", "clientes")) } else { "Sin valoraciones".into() },
-                        None,
-                        None,
-                        cx,
-                    ),
-                ],
-                p,
-            );
-            let chart = composed_chart(
-                s.weeks.iter().map(|w| w.label.clone()).collect(),
-                vec![
-                    ChartSeries { name: "Te enviaron".into(), kind: SeriesKind::Bar, color: p.chart_in, values: s.weeks.iter().map(|w| w.subs as f64).collect() },
-                    ChartSeries { name: "Peticiones".into(), kind: SeriesKind::Bar, color: p.cat_other, values: s.weeks.iter().map(|w| w.tasks as f64).collect() },
-                ],
-                200.0,
-                false,
-                p,
-            );
-            let activity = widget("Actividad", Some("Lo que te mandaron y las peticiones, semana a semana".into()), None, chart, p);
-            let by = s.by_portal();
-            let people: AnyElement = if by.iter().any(|(_, n)| *n > 0) {
-                let parts: Vec<DonutPart> = by.iter().map(|(l, n)| DonutPart { label: l.clone(), value: *n as f64, color: None }).collect();
-                donut_chart_fmt(&parts, "Accesos", None, 140.0, DonutLayout::Stack, None, vec![], &|v: f64| format!("{v:.0}"), p).into_any_element()
-            } else {
-                div().text_sm().text_color(p.muted).child("Nadie con acceso todavía. Dalo en Accesos.").into_any_element()
-            };
-            let per_portal = widget("Personas por portal", None, None, people, p);
-            // Los widgets entran uno detrás de otro, como en Inicio y en el Resumen de Marketing.
-            // A lo ancho, las dos con el mismo alto (`h_auto` deja que la fila las estire).
-            let row = if wide {
-                div()
-                    .w_full()
-                    .flex()
-                    .gap(px(16.0))
-                    .child(animate_row_enter("pt-in-act", 1, activity.h_auto().flex_1().min_w(px(0.0)).debug_selector(|| "pt-activity".into())))
-                    .child(animate_row_enter("pt-in-ppl", 2, per_portal.h_auto().w(px(380.0)).flex_none().debug_selector(|| "pt-people".into())))
-            } else {
-                div().flex().flex_col().gap(px(16.0)).child(animate_row_enter("pt-in-act", 1, activity)).child(animate_row_enter("pt-in-ppl", 2, per_portal))
-            };
-            col = col.child(animate_row_enter("pt-in-kpi", 0, kpis)).child(row);
-        }
+                let mut rs = s.ratings.clone();
+                rs.sort_by(|a, b| b.avg.partial_cmp(&a.avg).unwrap_or(std::cmp::Ordering::Equal));
+                for r in rs.iter().take(6) {
+                    let pct = (r.avg / 5.0).clamp(0.0, 1.0) as f32;
+                    list = list.child(crate::marketing_view::meter_row(names.get(r.client_id.as_str()).copied().unwrap_or("Portal"), format!("{:.1}", r.avg).replace('.', ","), pct, if r.avg >= 4.0 { p.success } else if r.avg >= 3.0 { p.warning } else { p.danger }, p));
+                }
+                widget("Valoraciones", Some("Sobre 5, su último mes valorado".into()), None, list, p)
+            }
+            "chat" => {
+                let mut list = div().flex().flex_col().gap(px(2.0));
+                match ui.chat.as_ref() {
+                    None => {
+                        list = list.child(div().text_sm().text_color(p.muted).child("Se cargan al abrir Conversaciones.")).child(div().pt(px(8.0)).child(hero_button("pt-w-chat", "Abrir conversaciones", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("chat", cx)))));
+                    }
+                    Some(data) => {
+                        let threads: Vec<pt::ChatThread> = data.threads().into_iter().filter(|t| t.unread > 0).collect();
+                        if threads.is_empty() {
+                            list = list.child(div().text_sm().text_color(p.muted).child("Todo leído."));
+                        }
+                        for t in threads.iter().take(5) {
+                            let (cid, target, tid) = (t.client_id.clone(), t.target.clone(), t.target_id.clone());
+                            list = list.child(
+                                div()
+                                    .id(ElementId::Name(format!("pt-w-th-{}-{}", t.client_id, t.key).into()))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .rounded(px(12.0))
+                                    .px(px(6.0))
+                                    .py(px(6.0))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(p.surface_secondary))
+                                    .child(div().size(px(8.0)).flex_none().rounded_full().bg(p.accent))
+                                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t.title.clone())).child(div().truncate().text_xs().text_color(p.muted).child(t.last.text())))
+                                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(p.accent).child(t.unread.to_string()))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.portal_go_tab("chat", cx);
+                                        this.portal_chat_open(&cid, &target, &tid, cx);
+                                    })),
+                            );
+                        }
+                    }
+                }
+                widget("Conversaciones", Some("Con mensajes sin leer".into()), None, list, p)
+            }
+            "brands" => brands_portals(app, p, cx),
+            "asks" => div().w_full().child(asks_panel(app, p, cx)),
+            "sync" => sync_panel(app, p, cx),
+            "today" => today_panel(app, p, cx),
+            _ => return None,
+        };
+        Some(w)
+    });
+    div().w_full().flex().flex_col().gap(px(12.0)).child(head).child(board).into_any_element()
+}
+
+/// «Marcas y portales»: cada marca de Marketing con su portal (un portal por marca) o «Crear
+/// portal» con sus datos.
+fn brands_portals(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let brands = schwarck_core::marketing::sorted_brands(&app.snapshot.brands);
+    let clients: Vec<&PortalClient> = app.portal.portals.as_ref().map(|(c, _)| c.iter().collect()).or_else(|| app.portal.summary.as_ref().map(|s| s.clients.iter().collect())).unwrap_or_default();
+    let mut list = div().flex().flex_col().gap(px(2.0));
+    if brands.is_empty() {
+        list = list.child(div().text_sm().text_color(p.muted).child("Crea tus marcas en Crecer › Marketing y aquí verás cuáles tienen portal."));
     }
-    let asks = asks_panel(app, p, cx);
-    let sync = animate_row_enter("pt-in-sync", 4, sync_panel(app, p, cx));
-    let pair = if wide {
-        div().flex().items_start().gap(px(16.0)).child(div().flex_1().min_w(px(0.0)).child(asks)).child(div().flex_1().min_w(px(0.0)).child(sync))
-    } else {
-        div().flex().flex_col().gap(px(16.0)).child(asks).child(sync)
-    };
-    col.child(pair).child(animate_row_enter("pt-in-today", 5, today_panel(app, p, cx))).into_any_element()
+    for b in brands.iter().take(8) {
+        let portal = clients.iter().find(|c| c.crm_brand_id == b.id && !c.archived);
+        let bid = b.id.clone();
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(6.0))
+            .py(px(6.0))
+            .child(crate::marketing_view::brand_mark(Some(b), 28.0, 8.0))
+            .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(b.name.clone())).child(div().truncate().text_xs().text_color(p.muted).child(match portal {
+                Some(c) => format!("Portal: {}", c.name),
+                None => "Sin portal".to_string(),
+            })));
+        row = match portal {
+            Some(c) => {
+                let cid = c.id.clone();
+                row.child(hero_chip_sized("Con portal", Tone::Success, ChipVariant::Soft, ChipSize::Sm, None, false, p)).child(
+                    hero_button(ElementId::Name(format!("pt-br-open-{}", b.id).into()), "Ver", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_to_identity(&cid, cx))),
+                )
+            }
+            None => row.child(hero_button_icon(ElementId::Name(format!("pt-br-new-{}", b.id).into()), IconName::Plus, "Crear portal", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid, w, cx)))),
+        };
+        list = list.child(row);
+    }
+    let with = brands.iter().filter(|b| clients.iter().any(|c| c.crm_brand_id == b.id && !c.archived)).count();
+    widget("Marcas y portales", Some(format!("{with} de {} con su portal: cada marca da acceso a su cliente", brands.len()).into()), None, list, p)
 }
 
 fn ask_icon(k: AskKind) -> IconName {
@@ -3538,6 +3868,10 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                     )
                     .child(menu_cell),
             )
+            // La marca para la que es (un portal por marca).
+            .children(app.snapshot.brands.iter().find(|b| !x.crm_brand_id.is_empty() && b.id == x.crm_brand_id).map(|b| {
+                div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(crate::marketing_view::brand_mark(Some(b), 18.0, 5.0)).child(format!("Portal de la marca {}", b.name))
+            }))
             .child(div().flex().items_center().gap(px(8.0)).child(who).child(div().flex_1()).when(changed > 0, |d| {
                 d.child(div().text_xs().text_color(p.muted).child(pt::plural(changed, "permiso cambiado", "permisos cambiados")))
             }))
@@ -3711,7 +4045,16 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
     for (k, label, sub) in pt::ROLES {
         roles = roles.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(soft_chip(label, role_tone(k), p)).child(div().text_color(p.muted).child(sub)));
     }
-    div().flex().flex_col().gap(px(16.0)).child(top).child(list).child(roles).into_any_element()
+    // Por marca: cada marca tiene su portal; una persona entra en los portales de las marcas para
+    // las que trabaja (Cristina, solo en el de Patryk BioHacker aunque Patricio tenga tres).
+    let by_brand = hero_alert(
+        Tone::Default,
+        "Accesos por marca",
+        Some("Cada marca tiene su portal. Da a cada persona solo los portales de las marcas para las que trabaja: quien lleva una marca no ve lo de las demás aunque sean del mismo cliente.".into()),
+        None,
+        p,
+    );
+    div().flex().flex_col().gap(px(16.0)).child(top).child(by_brand).child(list).child(roles).into_any_element()
 }
 
 /// La ficha de una cuenta (`UserDialog`), desplegada bajo su fila.

@@ -7345,6 +7345,7 @@ mod create_panel_tests {
                 body: body.into(),
                 created_at: at.into(),
                 photos: 0,
+                files: Vec::new(),
             };
             a.portal.chat = Some(schwarck_core::portal_io::ChatData {
                 msgs: vec![
@@ -7369,7 +7370,46 @@ mod create_panel_tests {
         app.update(cx, |a, cx| a.portal_go_tab("resumen", cx));
         frames(cx);
         let (act, ppl) = (cx.debug_bounds("pt-activity").expect("actividad"), cx.debug_bounds("pt-people").expect("personas"));
-        assert!(near(act.size.height, ppl.size.height) && near(ppl.size.width, gpui::px(380.0)) && ppl.left() > act.right(), "{act:?} {ppl:?}");
+        assert!(near(act.size.height, ppl.size.height) && ppl.left() > act.right() && act.size.width > ppl.size.width * 1.8, "L y S en la misma fila: {act:?} {ppl:?}");
+        // El Resumen se personaliza como Inicio: quitar, mover y volver a la de siempre.
+        use crate::portal_view::{PORTAL_DEFAULT, PORTAL_WIDGETS};
+        app.update(cx, |a, cx| {
+            a.wb_toggle_edit("portal", cx);
+            a.wb_remove("portal", PORTAL_WIDGETS, PORTAL_DEFAULT, "sync", cx);
+            a.wb_move("portal", PORTAL_WIDGETS, PORTAL_DEFAULT, "brands", "kpis", cx);
+        });
+        frames(cx);
+        assert_eq!(app.read_with(cx, |a, _| a.wb_layout("portal", PORTAL_WIDGETS, PORTAL_DEFAULT).first().map(|s| s.id.clone())), Some("brands".to_string()));
+        app.update(cx, |a, cx| {
+            a.wb_reset("portal", PORTAL_DEFAULT, cx);
+            a.wb_toggle_edit("portal", cx);
+        });
+        frames(cx);
+        // El chat con su menú de adjuntar abierto, y «Crear portal» de una marca (la marca y su
+        // nombre quedan puestos en el asistente).
+        app.update(cx, |a, cx| {
+            a.portal_go_tab("chat", cx);
+            if a.portal.chat_open.is_none()
+                && let Some(t) = a.portal.chat.as_ref().and_then(|d| d.threads().into_iter().next())
+            {
+                a.portal_chat_open(&t.client_id, &t.target, &t.target_id, cx);
+            }
+            a.portal.chat_attach = true;
+        });
+        frames(cx);
+        app.update(cx, |a, _| a.portal.chat_attach = false);
+        let brand = app.update(cx, |a, _| {
+            let b = a.db.save_brand(schwarck_core::models::Brand { name: "Física".into(), ..schwarck_core::marketing::new_brand(0) }).expect("marca");
+            a.refresh_data();
+            b.id
+        });
+        app.update_in(cx, |a, w, cx| a.portal_new_for_brand(&brand, w, cx));
+        frames(cx);
+        app.update(cx, |a, _| assert_eq!(a.portal.new_portal.as_ref().map(|n| n.brand.clone()), Some(brand.clone())));
+        app.update(cx, |a, cx| a.portal_close_new(cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.portal_go_tab("resumen", cx));
+        frames(cx);
         app.update(cx, |a, cx| a.portal_go_tab("clientes", cx));
         frames(cx);
         let (c1, c2) = (cx.debug_bounds("pt-card-c1").expect("tarjeta 1"), cx.debug_bounds("pt-card-c2").expect("tarjeta 2"));

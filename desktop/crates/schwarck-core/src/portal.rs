@@ -152,6 +152,8 @@ pub struct PortalClient {
     pub accent: String,
     pub industry: String,
     pub logo_url: String,
+    /// La marca de Marketing para la que se creó (un portal por marca), o nada.
+    pub crm_brand_id: String,
     pub row: Value,
 }
 
@@ -169,6 +171,7 @@ impl PortalClient {
             accent: str_of(row, "accent").into(),
             industry: str_of(row, "industry").into(),
             logo_url: str_of(row, "logo_url").into(),
+            crm_brand_id: str_of(row, "crm_brand_id").into(),
             row: row.clone(),
         }
     }
@@ -1281,6 +1284,8 @@ pub struct ChatMsg {
     pub created_at: String,
     /// Cuántas fotos lleva (se ven en la app).
     pub photos: usize,
+    /// Las rutas (bucket `portal`) y los nombres de sus fotos.
+    pub files: Vec<(String, String)>,
 }
 
 impl ChatMsg {
@@ -1295,6 +1300,11 @@ impl ChatMsg {
             body: str_of(v, "body").into(),
             created_at: str_of(v, "created_at").into(),
             photos: v.get("attachments").and_then(Value::as_array).map_or(0, Vec::len),
+            files: v
+                .get("attachments")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().map(|a| (str_of(a, "path").to_string(), str_of(a, "name").to_string())).filter(|(path, _)| !path.is_empty()).collect())
+                .unwrap_or_default(),
         }
     }
 
@@ -1441,6 +1451,56 @@ pub fn safe_file_name(name: &str) -> String {
     if tail.is_empty() { "archivo".into() } else { tail }
 }
 
+/// Dónde va una foto que manda el estudio por el chat: `{portal}/chat/estudio/{marca}-{nombre}`
+/// (junto a las del teléfono, `{portal}/chat/{usuario}/…`).
+pub fn chat_file_path(client_id: &str, file_name: &str, tag: &str) -> String {
+    let tag: String = tag.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("{client_id}/chat/estudio/{tag}-{}", safe_file_name(file_name))
+}
+
+/// Dónde va un archivo que se comparte como recurso: `{portal}/recursos/{marca}-{nombre}`.
+pub fn resource_path(client_id: &str, file_name: &str, tag: &str) -> String {
+    let tag: String = tag.chars().filter(char::is_ascii_alphanumeric).collect();
+    format!("{client_id}/recursos/{tag}-{}", safe_file_name(file_name))
+}
+
+/// El tipo de un archivo por su nombre (para el recurso y la app del cliente).
+pub fn file_mime(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" | "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "zip" => "application/zip",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        _ => "application/octet-stream",
+    }
+}
+
+/// El `kind` de `portal_resources` de un archivo: imagen, vídeo, documento o archivo.
+pub fn resource_kind(mime: &str) -> &'static str {
+    if mime.starts_with("image/") {
+        "image"
+    } else if mime.starts_with("video/") {
+        "video"
+    } else if mime == "application/pdf" || mime.contains("word") || mime.contains("presentation") || mime.contains("sheet") || mime.starts_with("text/") {
+        "doc"
+    } else {
+        "file"
+    }
+}
+
 /// Dónde va una imagen de la marca en el bucket: `{portal}/marca/{marca de 8}-{logo|cover}-{nombre}`.
 pub fn brand_image_path(client_id: &str, kind: &str, file_name: &str, tag: &str) -> String {
     let tag: String = tag.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -1466,6 +1526,7 @@ mod tests {
             body: body.into(),
             created_at: at.into(),
             photos: 0,
+            files: Vec::new(),
         };
         let msgs = vec![
             msg("1", "content", "c1", false, "2026-12-10T10:00:00Z", "¿Le cambiamos el color?"),
@@ -1840,6 +1901,19 @@ mod tests {
         assert_eq!(negocio_mcp_url("abc"), "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/abc");
         let st = json!({"created_at": "2026-12-01T00:00:00Z", "last_used_at": null});
         assert!(mcp_status_text(&st, 0).ends_with(" · aún sin usar"));
+    }
+
+
+    #[test]
+    fn chat_files_go_where_the_app_expects_them() {
+        assert_eq!(chat_file_path("c1", "Mi foto ñ.JPG", "18f3a"), "c1/chat/estudio/18f3a-Mi-foto-n.JPG");
+        assert_eq!(resource_path("c1", "Propuesta 2027.pdf", "ab"), "c1/recursos/ab-Propuesta-2027.pdf");
+        assert_eq!((file_mime("x.PDF"), file_mime("y.docx"), file_mime("z.raro")), ("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"));
+        assert_eq!((resource_kind("application/pdf"), resource_kind("image/png"), resource_kind("video/mp4"), resource_kind("application/zip")), ("doc", "image", "video", "file"));
+        let m = ChatMsg::from_row(&serde_json::json!({"id": "m", "body": "", "attachments": [{"path": "c1/chat/u/a.jpg", "name": "a.jpg"}, {"path": ""}]}));
+        assert_eq!((m.photos, m.files.len(), m.text().as_str()), (2, 1, "2 fotos adjuntas"));
+        let pc = PortalClient::from_row(&serde_json::json!({"id": "p", "crm_brand_id": "mbrd_1"}));
+        assert_eq!(pc.crm_brand_id, "mbrd_1");
     }
 
 }

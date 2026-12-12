@@ -369,6 +369,41 @@ pub async fn send_comment(c: &PortalConn, client_id: &str, target: &str, target_
     saved.first().map(portal::ChatMsg::from_row).ok_or_else(|| CoreError::Other("La base no devolvió el mensaje.".into()))
 }
 
+/// Un mensaje del estudio con fotos (`attachments` como las del teléfono: `{ path, name, mime }`).
+pub async fn send_photos(c: &PortalConn, client_id: &str, target: &str, target_id: &str, body: &str, author: &str, files: &[(String, String, String)]) -> Result<portal::ChatMsg> {
+    let attachments: Vec<Value> = files.iter().map(|(path, name, mime)| json!({ "path": path, "name": name, "mime": mime })).collect();
+    let row = json!({
+        "client_id": client_id,
+        "target": target,
+        "target_id": target_id,
+        "body": body.trim().chars().take(4000).collect::<String>(),
+        "from_studio": true,
+        "author": author.chars().take(120).collect::<String>(),
+        "attachments": attachments,
+    });
+    let saved = c.client.rest_insert("portal_comments", &row, None).await.map_err(human)?;
+    saved.first().map(portal::ChatMsg::from_row).ok_or_else(|| CoreError::Other("La base no devolvió el mensaje.".into()))
+}
+
+/// Comparte un archivo ya subido al bucket `portal` como recurso del cliente (sale en Recursos de
+/// su app, con aviso).
+pub async fn share_resource(c: &PortalConn, client_id: &str, title: &str, path: &str, file_name: &str, size: u64, mime: &str) -> Result<Value> {
+    let row = json!({
+        "client_id": client_id,
+        "title": title.chars().take(160).collect::<String>(),
+        "kind": portal::resource_kind(mime),
+        "category": "Del chat",
+        "storage_path": path,
+        "file_name": file_name,
+        "size": size,
+        "mime": mime,
+        "origin": "studio",
+        "notify": true,
+    });
+    let rows = c.client.rest_insert("portal_resources", &row, None).await.map_err(human)?;
+    rows.into_iter().next().ok_or_else(|| CoreError::Other("La base no devolvió el recurso.".into()))
+}
+
 /// «Visto»: hasta dónde leyó el estudio un hilo (el cliente lo ve en su app).
 pub async fn mark_chat_read(c: &PortalConn, client_id: &str, thread: &str, at: &str) -> Result<()> {
     let row = json!({ "client_id": client_id, "thread": thread, "from_studio": true, "read_at": at });

@@ -497,8 +497,28 @@ fn inline(key: &str, text: &str, w: &Work, pages: &[Page], p: Palette, cx: &mut 
 
 /// Una fila de menú (como `dropdown_item`).
 pub(crate) fn menu_row(id: String, ico: Option<IconName>, label: &str, desc: Option<&str>, danger: bool, disabled: bool, p: Palette) -> Stateful<Div> {
-    let row = dropdown_item(ElementId::Name(id.into()), ico, label.to_string(), desc.map(|d| SharedString::from(d.to_string())), None, danger, p);
-    if disabled { row.opacity(0.5).cursor_default().hover(|s| s.bg(gpui::transparent_black())) } else { row }
+    if disabled {
+        // Sin el realce de `dropdown_item`: GPUI no deja poner dos estilos de «hover» al mismo elemento.
+        let mut text = div().flex_1().min_w(px(0.0)).flex().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string()));
+        if let Some(d) = desc {
+            text = text.child(div().text_xs().text_color(p.muted).child(d.to_string()));
+        }
+        return div()
+            .id(ElementId::Name(id.into()))
+            .w_full()
+            .min_h(px(36.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(16.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .opacity(0.5)
+            .cursor_default()
+            .children(ico.map(|i| div().flex_none().child(icon(i, 16.0, p.muted))))
+            .child(text);
+    }
+    dropdown_item(ElementId::Name(id.into()), ico, label.to_string(), desc.map(|d| SharedString::from(d.to_string())), None, danger, p)
 }
 
 pub(crate) fn panel_box(width: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
