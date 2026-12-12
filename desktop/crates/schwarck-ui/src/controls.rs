@@ -9,9 +9,9 @@
 use crate::feedback::{Pressable, ripple_color, ripple_on};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_switch_thumb;
-use crate::tokens::{Palette, Radius, Space, Tone, UiTokenExt};
+use crate::tokens::{Palette, Radius, Tone, UiTokenExt};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, Styled, div, px,
 };
 
@@ -401,50 +401,6 @@ pub fn hero_slider(
                         .border_color(p.accent)
                         .shadow(p.switch_thumb_shadow()),
                 ),
-        )
-}
-
-/// `NumberStepper` exacto de HeroUI Pro (`src/ui/pro/NumberStepper.jsx` + `.sw-stepper__btn`).
-pub fn number_stepper(
-    label: impl Into<SharedString>,
-    value_text: impl Into<SharedString>,
-    dec_btn: AnyElement,
-    inc_btn: AnyElement,
-    p: Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.muted)
-                .child(label.into()),
-        )
-        .child(
-            // `self_start`: el control mide lo que su contenido, nunca el ancho de la tarjeta.
-            div()
-                .self_start()
-                .flex_none()
-                .p_token(Space::Xs)
-                .rounded_token(Radius::Pill)
-                .bg(p.surface_tertiary)
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(dec_btn)
-                .child(
-                    div()
-                        .min_w(px(64.0))
-                        .text_center()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child(value_text.into()),
-                )
-                .child(inc_btn),
         )
 }
 

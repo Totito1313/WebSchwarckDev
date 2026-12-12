@@ -9,7 +9,7 @@
 
 use crate::marketing_view::hexc;
 use crate::pages_view::{menu_row, panel_box};
-use crate::shared::{more_menu, pick_menu};
+use crate::shared::{count_tabs, more_menu, pick_menu};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui::prelude::FluentBuilder;
@@ -467,7 +467,7 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
     let all = pt::all_perm_keys();
     let on = all.iter().filter(|k| pt::draft_allows(&e.draft, member, &e.portal_row, k)).count();
 
-    let mut body = div().flex().flex_col().gap(px(16.0));
+    let mut body = div().flex().flex_col().gap_token(Space::L);
     if member.is_some() {
         let seg: Vec<AnyElement> = pt::ROLES
             .iter()
@@ -501,8 +501,8 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .rounded(px(16.0))
-                .p(px(12.0))
+                .rounded_token(Radius::Card)
+                .p_token(Space::M)
                 .cursor_pointer()
                 .when(active, |d| d.bg(p.accent_soft).border_2().border_color(p.accent))
                 .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
@@ -510,13 +510,13 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
                 .child(div().text_xs().text_color(p.muted).child(text))
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_preset(id, cx))).pressable(None, 16.0, p)
         });
-        body = body.child(div().flex().gap(px(8.0)).children(presets));
+        body = body.child(div().flex().gap_token(Space::S).children(presets));
     }
     body = body.child(
         div()
             .flex()
             .items_baseline()
-            .gap(px(4.0))
+            .gap_token(Space::Xs)
             .text_sm()
             .child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(on.to_string()))
             .child(div().text_color(p.muted).child(format!("de {} permitidos", all.len()))),
@@ -564,16 +564,16 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
         div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(4.0))
+                    .gap_token(Space::Xs)
                     .child(button("pt-pr-all", "Todo", BtnVariant::Ghost, BtnSize::Sm, None, None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_group_all(true, cx))))
                     .child(button("pt-pr-none", "Nada", BtnVariant::Ghost, BtnSize::Sm, None, None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_perm_group_all(false, cx)))),
             )
-            .child(div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(16.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(16.0)).children(switches)),
+            .child(div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(16.0)).rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::L).children(switches)),
     );
     if !e.draft.is_empty() {
         body = body.child(
@@ -589,7 +589,7 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_button("pt-pr-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_perms(cx))))
         .child(
             button("pt-pr-save", "Guardar", BtnVariant::Primary, BtnSize::Sm, None, None, e.saving, e.saving, p)
@@ -600,10 +600,10 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
         .relative()
         .w(px(720.0))
         .max_h(px((vh - 48.0).max(320.0)))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -893,10 +893,10 @@ pub(crate) fn dialog_shell(
         .relative()
         .w(px(width))
         .max_h(px((vh - 48.0).max(320.0)))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -924,8 +924,8 @@ fn pick_card(id: String, active: bool, p: Palette) -> gpui::Stateful<Div> {
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .rounded(px(16.0))
-        .p(px(12.0))
+        .rounded_token(Radius::Card)
+        .p_token(Space::M)
         .cursor_pointer()
         .when(active, |d| d.bg(p.accent_soft).border_2().border_color(p.accent))
         .when(!active, |d| d.bg(p.surface_secondary).hover(move |s| s.bg(p.surface_tertiary)))
@@ -958,7 +958,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             )
             .width(SearchWidth::Sm)
             .focused(app.focused_input == Some(ui.np_query.entity_id()));
-            let mut grid = div().flex().flex_wrap().gap(px(8.0)).child(
+            let mut grid = div().flex().flex_wrap().gap_token(Space::S).child(
                 pick_card("pt-np-none".into(), n.crm.is_empty(), p)
                     .w(px(212.0))
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Sin enlazar"))
@@ -972,7 +972,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .w(px(212.0))
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(avatar_initials(&c.name, p))
                         .child(
                             div()
@@ -986,7 +986,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                 );
             }
             // La marca: un portal por marca, así cada persona entra solo en el de las suyas.
-            let mut brands_row = div().flex().flex_wrap().gap(px(8.0)).child(
+            let mut brands_row = div().flex().flex_wrap().gap_token(Space::S).child(
                 pick_card("pt-np-b-none".into(), n.brand.is_empty(), p)
                     .w(px(160.0))
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Sin marca"))
@@ -1000,7 +1000,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .w(px(160.0))
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(crate::marketing_view::brand_mark(Some(b), 24.0, 6.0))
                         .child(div().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(b.name.clone()))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -1013,8 +1013,8 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                 );
             }
             body = body
-                .child(div().flex().flex_col().gap(px(8.0)).child(label("¿Para qué marca?")).child(brands_row).child(div().text_xs().text_color(p.muted).child("Un portal por marca: quien trabaja solo para una marca entra solo en el suyo. Se da en Accesos.")))
-                .child(div().flex().flex_wrap().items_center().justify_between().gap(px(8.0)).child(label("¿De qué cliente de Negocio es?")).child(search))
+                .child(div().flex().flex_col().gap_token(Space::S).child(label("¿Para qué marca?")).child(brands_row).child(div().text_xs().text_color(p.muted).child("Un portal por marca: quien trabaja solo para una marca entra solo en el suyo. Se da en Accesos.")))
+                .child(div().flex().flex_wrap().items_center().justify_between().gap_token(Space::S).child(label("¿De qué cliente de Negocio es?")).child(search))
                 .child(grid)
                 .child(div().text_xs().text_color(p.muted).child("Enlazado, desde Negocio le llegan solos sus proyectos, sus documentos y el trabajo de cada día."))
                 .child(text_field(app, "Nombre que ve el cliente", None, &ui.np_name, p));
@@ -1028,8 +1028,8 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                     div()
                         .id(ElementId::Name(format!("pt-np-s-{x}").into()))
                         .rounded_full()
-                        .px(px(12.0))
-                        .py(px(4.0))
+                        .px_token(Space::M)
+                        .py_token(Space::Xs)
                         .text_xs()
                         .cursor_pointer()
                         .when(on, |d| d.bg(p.fg).text_color(p.bg))
@@ -1039,12 +1039,12 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                 );
             }
             let other = hero_field_group(
-                Input::new(&ui.np_other).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(),
+                Input::new(&ui.np_other).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element(),
                 app.focused_input == Some(ui.np_other.entity_id()),
                 false,
                 p,
             );
-            let mut sw = div().flex().flex_wrap().items_center().gap(px(8.0));
+            let mut sw = div().flex().flex_wrap().items_center().gap_token(Space::S);
             for c in pt::COLORS {
                 let on = c.eq_ignore_ascii_case(n.accent);
                 sw = sw.child(
@@ -1074,15 +1074,15 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .flex()
                         .flex_col()
                         .items_start()
-                        .gap(px(8.0))
-                        .p(px(16.0))
+                        .gap_token(Space::S)
+                        .p_token(Space::L)
                         .bg(accent)
                         .text_color(gpui::white())
                         .child(div().size(px(40.0)).rounded_token(Radius::Control).bg(Palette::white().opacity(0.2)).flex().items_center().justify_center().text_sm().font_weight(FontWeight::BOLD).child(pt::initials(&name)))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if name.is_empty() { "Su negocio".to_string() } else { name.clone() }))
                         .child(div().text_xs().opacity(0.8).child(if industry.is_empty() { "Su sector".to_string() } else { industry })),
                 )
-                .child(div().flex().flex_col().gap(px(8.0)).p(px(12.0)).children(["Cronología", "Calendario", "Peticiones"].map(|x| div().rounded(px(12.0)).bg(p.surface).px(px(12.0)).py(px(8.0)).text_xs().text_color(p.fg).child(x))));
+                .child(div().flex().flex_col().gap_token(Space::S).p_token(Space::M).children(["Cronología", "Calendario", "Peticiones"].map(|x| div().rounded_token(Radius::Control).bg(p.surface).px_token(Space::M).py_token(Space::S).text_xs().text_color(p.fg).child(x))));
             body = body.child(
                 div()
                     .flex()
@@ -1093,7 +1093,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .gap(px(16.0))
+                            .gap_token(Space::L)
                             .child(div().flex().flex_col().gap(px(6.0)).child(label("¿A qué se dedica?")).child(chips).child(other))
                             .child(div().flex().flex_col().gap(px(6.0)).child(label("Su color")).child(sw)),
                     )
@@ -1101,7 +1101,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             );
         }
         2 => {
-            let mut grid = div().flex().flex_wrap().gap(px(8.0));
+            let mut grid = div().flex().flex_wrap().gap_token(Space::S);
             for (id, l, t) in pt::PERM_PRESETS {
                 grid = grid.child(
                     pick_card(format!("pt-np-p-{id}"), n.preset == id, p)
@@ -1136,7 +1136,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                     .child(
                         div()
                             .flex()
-                            .gap(px(16.0))
+                            .gap_token(Space::L)
                             .child(div().flex_1().child(text_field(app, "Nombre", None, &ui.np_person, p)))
                             .child(div().flex_1().child(text_field(app, "Correo", None, &ui.np_email, p))),
                     )
@@ -1168,7 +1168,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             };
             let dash = |v: String| if v.is_empty() { "—".to_string() } else { v };
             let facts = [("Portal", dash(name.clone())), ("Cliente de Negocio", customer), ("Sector", dash(industry)), ("Puede", can), ("Entra", who)];
-            let mut dl = div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(8.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(16.0));
+            let mut dl = div().flex().flex_wrap().gap_x(px(24.0)).gap_y(px(8.0)).rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::L);
             for (k, v) in facts {
                 dl = dl.child(div().w(px(300.0)).flex().flex_col().child(div().text_xs().text_color(p.muted).child(k)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(v)));
             }
@@ -1187,11 +1187,11 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
         body = body.child(div().text_sm().text_color(p.danger).child(n.error.clone()));
     }
     if n.busy {
-        body = body.child(div().text_sm().text_color(p.muted).child("Creando…"));
+        body = body.child(muted_text("Creando…", p));
     }
     let last = n.step + 1 == pt::NEW_STEPS.len();
     let step = n.step;
-    let mut footer = div().flex().items_center().gap(px(8.0));
+    let mut footer = div().flex().items_center().gap_token(Space::S);
     if step > 0 {
         footer = footer.child(hero_button("pt-np-back", "Atrás", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_go(step - 1, cx))));
     }
@@ -1211,29 +1211,29 @@ pub fn render_creds(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sch
         return div().id("pt-cr-none");
     };
     let text = pt::credentials_text(&c.name, &c.email, &c.password, c.portal_name.as_deref());
-    let row = |k: &str, v: AnyElement| div().flex().gap(px(16.0)).child(div().w(px(90.0)).text_sm().text_color(p.muted).child(k.to_string())).child(v);
+    let row = |k: &str, v: AnyElement| div().flex().gap_token(Space::L).child(div().w(px(90.0)).text_sm().text_color(p.muted).child(k.to_string())).child(v);
     let body = div()
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .child(div().text_sm().text_color(p.muted).child("La contraseña solo se ve ahora. Mándala por WhatsApp o como prefieras; luego se puede cambiar desde el perfil de la app."))
+        .gap_token(Space::M)
+        .child(muted_text("La contraseña solo se ve ahora. Mándala por WhatsApp o como prefieras; luego se puede cambiar desde el perfil de la app.", p))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .rounded(px(16.0))
+                .gap_token(Space::Xs)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .p(px(12.0))
+                .p_token(Space::M)
                 .child(row("Correo", div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.email.clone()).into_any_element()))
                 .child(row("Contraseña", div().rounded(px(6.0)).bg(p.surface).px(px(6.0)).text_sm().font_family("Consolas").text_color(p.fg).child(c.password.clone()).into_any_element())),
         )
-        .child(div().rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_xs().text_color(p.fg).whitespace_normal().children(text.split('\n').map(|l| div().min_h(px(14.0)).child(l.to_string())).collect::<Vec<_>>()));
+        .child(div().rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::M).text_xs().text_color(p.fg).whitespace_normal().children(text.split('\n').map(|l| div().min_h(px(14.0)).child(l.to_string())).collect::<Vec<_>>()));
     let footer = div()
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_button("pt-cr-close", "Cerrar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_creds(cx))))
         .child(hero_button("pt-cr-copy", "Copiar mensaje", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_copy_creds(cx))));
     dialog_shell("pt-cr", "Datos de acceso".into(), 520.0, vh, c.seq, body, footer, |this, cx| this.portal_close_creds(cx), p, cx)
@@ -1409,12 +1409,12 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
     let mut body = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(seg_row("Para", kind, p))
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(div().flex_1().child(text_field(app, "Nombre", None, &ui.np_person, p)))
                 .child(div().flex_1().child(text_field(app, "Correo", None, &ui.np_email, p))),
         )
@@ -1422,7 +1422,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
     body = if n.pass_mode == "own" {
         body.child(text_field(app, "Contraseña", Some("Se la mandas tú; luego la puede cambiar desde su perfil."), &ui.nu_pass, p))
     } else {
-        body.child(div().text_sm().text_color(p.muted).child("Se crea una contraseña segura y la ves una sola vez, con el mensaje listo para mandar."))
+        body.child(muted_text("Se crea una contraseña segura y la ves una sola vez, con el mensaje listo para mandar.", p))
     };
     if n.kind == "client" {
         let clients = app.nu_clients();
@@ -1469,7 +1469,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Permisos"))
                     .child(
                         button("pt-nu-perms", perms_label, BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Lock), None, !has_portal, false, p)
@@ -1479,9 +1479,9 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
     } else {
         body = body.child(
             div()
-                .rounded(px(16.0))
+                .rounded_token(Radius::Card)
                 .bg(p.warning.opacity(0.1))
-                .p(px(12.0))
+                .p_token(Space::M)
                 .text_sm()
                 .text_color(p.fg)
                 .child("Una cuenta del estudio entra en todos los portales y lo puede todo (también esta sección). Dásela solo a tu equipo."),
@@ -1491,7 +1491,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
         .flex()
         .items_center()
         .justify_end()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_button("pt-nu-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_new_user(cx))))
         .child(
             button("pt-nu-create", "Crear cuenta", BtnVariant::Primary, BtnSize::Sm, None, None, n.busy, n.busy, p)
@@ -1642,11 +1642,11 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
     let Some(e) = app.portal.claude.as_ref() else {
         return div().id("pt-cl-none");
     };
-    let box_ = |bg| div().flex().flex_col().gap(px(8.0)).rounded(px(16.0)).bg(bg).p(px(12.0));
+    let box_ = |bg| div().flex().flex_col().gap_token(Space::S).rounded_token(Radius::Card).bg(bg).p_token(Space::M);
     let h3 = |t: &str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t.to_string());
     // Sin portal: el conector del estudio (F11), con el calendario de tus marcas.
     let studio = e.client_id.is_empty();
-    let mut body = div().flex().flex_col().gap(px(16.0)).child(div().text_sm().text_color(p.muted).child(if studio {
+    let mut body = div().flex().flex_col().gap_token(Space::L).child(div().text_sm().text_color(p.muted).child(if studio {
         "Con el conector, Claude ve tus marcas (tono, público, pilares y cadencia), tus campañas y el calendario, y carga de una vez lo que planificaste para el mes: cada publicación en su marca, con su formato, su papel en el embudo, el guion y el copy. Entra como «Idea» o «Guion» y llega aquí y al teléfono al sincronizar; diseño, aprobado, programado y publicado los llevas tú."
     } else {
         "Con el conector, Claude ve el calendario de este cliente y carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión."
@@ -1662,13 +1662,13 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
         body = body.child(
             box_(p.accent.opacity(0.1))
                 .child(h3("Tu dirección"))
-                .child(div().rounded(px(12.0)).bg(p.surface).p(px(8.0)).text_xs().font_family("Consolas").text_color(p.fg).whitespace_normal().child(url))
+                .child(div().rounded_token(Radius::Control).bg(p.surface).p_token(Space::S).text_xs().font_family("Consolas").text_color(p.fg).whitespace_normal().child(url))
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(button("pt-cl-copy", "Copiar", BtnVariant::Primary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(u.clone(), "Dirección copiada", cx))))
                         .child(div().text_xs().text_color(p.muted).child("Solo se ve ahora: guárdala en Claude. Si la pierdes, crea otra.")),
                 ),
@@ -1682,7 +1682,7 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .text_sm()
                             .text_color(p.fg)
                             .child(div().size(px(8.0)).rounded_full().bg(p.success))
@@ -1692,7 +1692,7 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(button("pt-cl-new", "Cambiar la dirección", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, e.busy, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_claude_ask("__portal_mcp_new__", cx))))
                             .child(button("pt-cl-off", "Desconectar", BtnVariant::Soft(Tone::Danger), BtnSize::Sm, Some(IconName::Xmark), None, e.busy, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_claude_ask("__portal_mcp_off__", cx)))),
                     ),
@@ -1734,7 +1734,7 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
         .child(
             box_(p.surface_secondary)
                 .child(h3("Sin conector"))
-                .child(div().text_sm().text_color(p.muted).child("Pega estas instrucciones en Claude: te dará un bloque que pegas en la app (Crear › Importar calendario de Claude)."))
+                .child(muted_text("Pega estas instrucciones en Claude: te dará un bloque que pegas en la app (Crear › Importar calendario de Claude).", p))
                 .child(div().child(
                     button("pt-cl-instr", "Copiar instrucciones", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(pt::claude_instructions(&name), "Instrucciones copiadas", cx))),
@@ -2968,13 +2968,12 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         Conn::Checking => div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(div().text_sm().text_color(p.muted).child("Entrando como administrador…"))
+            .gap_token(Space::M)
+            .child(muted_text("Entrando como administrador…", p))
             .child(skeleton_box("pt-sk-conn", 900.0, 160.0, 24.0, p))
             .into_any_element(),
         Conn::Out(why) => connect_card(why, p, cx),
         Conn::Ready(email) => {
-            let idx = TABS.iter().position(|(k, _)| *k == ui.tab).unwrap_or(0);
             let icon_of = |k: &str| match k {
                 "chat" => IconName::Comment,
                 "clientes" => IconName::Smartphone,
@@ -2982,15 +2981,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 "identidad" => IconName::Palette,
                 _ => IconName::Bell,
             };
-            let items: Vec<AnyElement> = TABS
-                .iter()
-                .enumerate()
-                .map(|(i, &(k, l))| {
-                    tab_item(ElementId::Name(format!("pt-tab-{k}").into()), Some(icon_of(k)), l, i == idx, TabsVariant::Track, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_go_tab(k, cx)))
-                        .into_any_element()
-                })
-                .collect();
+            let tabs = count_tabs(app, "pt-tabs", TABS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), ui.tab, |this, k, cx| this.portal_go_tab(k, cx), p, cx).scrollable("pt-tabs-scroll", p.bg);
             let (controls, view): (Option<AnyElement>, AnyElement) = match ui.tab {
                 "chat" => conversaciones(app, p, cx),
                 "clientes" => portales(app, p, cx),
@@ -2999,36 +2990,20 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
-            let bar = div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(sliding_tabs(&app.tabs_reg, "pt-tabs", idx, TabsVariant::Track, items, p))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_xs()
-                        .text_color(p.muted)
-                        .children(controls)
-                        .child(soft_chip("Conectado", Tone::Success, p))
-                        .child(email.clone())
-                        .child(
-                            icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
-                                .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
-                                .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
-                                .when(ui.loading, |b| b.opacity(0.5)),
-                        ),
-                );
-            div().flex().flex_col().gap(px(16.0)).child(bar.debug_selector(|| "pt-bar".to_string())).child(view).into_any_element()
+            let reload = icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
+                .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
+                .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
+                .when(ui.loading, |b| b.opacity(0.5));
+            let bar = Toolbar::new("pt-bar")
+                .left(tabs)
+                .actions(controls)
+                .action(soft_chip("Conectado", Tone::Success, p))
+                .action(div().text_xs().text_color(p.muted).child(email.clone()))
+                .action(reload);
+            div().flex().flex_col().gap_token(Space::L).child(bar).child(view).into_any_element()
         }
     };
-    div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(body).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::Xl).child(header).child(body).into_any_element()
 }
 
 /// Los botones de cada pestaña, que van a la derecha en la fila de las pestañas.
@@ -3043,17 +3018,17 @@ fn load_error(text: &str, p: Palette) -> AnyElement {
 /// `Connect`: sin la cuenta del estudio no se ve nada de los portales.
 fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let point = |ico: IconName, text: &str| {
-        div().flex().gap(px(8.0)).text_sm().text_color(p.fg).child(div().mt(px(2.0)).text_color(p.muted).child(icon(ico, 16.0, p.muted))).child(text.to_string())
+        div().flex().gap_token(Space::S).text_sm().text_color(p.fg).child(div().mt(px(2.0)).text_color(p.muted).child(icon(ico, 16.0, p.muted))).child(text.to_string())
     };
     let left = div()
         .flex()
         .flex_1()
         .min_w(px(260.0))
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(icon(IconName::ShieldCheck, 32.0, p.accent))
         .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Conecta tu cuenta del estudio"))
-        .child(div().text_sm().text_color(p.muted).child("Es la cuenta con la que administras los portales y entras en la app de tu teléfono en modo estudio."))
+        .child(muted_text("Es la cuenta con la que administras los portales y entras en la app de tu teléfono en modo estudio.", p))
         .child(point(IconName::Persons, "Lo que te piden tus clientes, convertido en tareas."))
         .child(point(IconName::ArrowRotateRight, "Proyectos, documentos y datos al día en cada portal."))
         .child(point(IconName::Smartphone, "El trabajo de hoy, directo al reporte de cada cliente."));
@@ -3062,20 +3037,18 @@ fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElem
         .flex_1()
         .min_w(px(260.0))
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .when(!why.is_empty(), |d| d.child(hero_alert(Tone::Warning, why.to_string(), None, None, p)))
-        .child(div().text_sm().text_color(p.muted).child(
-            "Entra con el correo y la contraseña de tu cuenta del estudio: la misma con la que entras en la app del teléfono en modo estudio. Si alguien del equipo aún no tiene la suya, se la creas aquí, en Accesos › Nueva cuenta, una vez dentro.",
-        ))
+        .child(muted_text("Entra con el correo y la contraseña de tu cuenta del estudio: la misma con la que entras en la app del teléfono en modo estudio. Si alguien del equipo aún no tiene la suya, se la creas aquí, en Accesos › Nueva cuenta, una vez dentro.", p))
         .child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(hero_button_md("pt-login", None, "Entrar", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::Login, w, cx))))
                 .child(hero_button_md("pt-retry", Some(IconName::ArrowRotateRight), "Volver a probar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_refresh(cx)))),
         );
-    surface_card(p).p(px(24.0)).flex().flex_wrap().gap(px(24.0)).child(left).child(right).into_any_element()
+    surface_card(p).p_token(Space::Xl).flex().flex_wrap().gap_token(Space::Xl).child(left).child(right).into_any_element()
 }
 
 /* ── Conversaciones ────────────────────────────────────────────────────── */
@@ -3117,19 +3090,15 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
     let wide = app.view_w >= 1024.0;
 
     // Arriba: «Todas» / «Sin leer» y «Escribir a un portal».
-    let filter_idx = usize::from(ui.chat_unread_only);
-    let filter_items: Vec<AnyElement> = [("all", "Todas".to_string()), ("unread", if unread_total > 0 { format!("Sin leer · {unread_total}") } else { "Sin leer".into() })]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (k, label))| {
-            tab_item(ElementId::Name(format!("pt-chat-f-{k}").into()), None, label, i == filter_idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.portal.chat_unread_only = i == 1;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
+    let filter = count_tabs(
+        app,
+        "pt-chat-filter",
+        [("all", None, "Todas", None), ("unread", None, "Sin leer", (unread_total > 0).then_some(unread_total))],
+        if ui.chat_unread_only { "unread" } else { "all" },
+        |this, k, _cx| this.portal.chat_unread_only = k == "unread",
+        p,
+        cx,
+    );
     let mut names: Vec<(&String, &String)> = data.portal_names.iter().collect();
     names.sort_by(|a, b| a.1.cmp(b.1));
     let items = if names.is_empty() {
@@ -3142,8 +3111,8 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(8.0))
-        .child(sliding_tabs(&app.tabs_reg, "pt-chat-filter", filter_idx, TabsVariant::Track, filter_items, p))
+        .gap_token(Space::S)
+        .child(filter)
         .child(new_cell);
 
     // La lista de conversaciones.
@@ -3169,9 +3138,9 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .rounded(px(16.0))
-                .px(px(8.0))
-                .py(px(8.0))
+                .rounded_token(Radius::Card)
+                .px_token(Space::S)
+                .py_token(Space::S)
                 .when(selected, |d| d.bg(p.surface_secondary))
                 .hover(move |s| s.bg(hover))
                 .child(portal_mark(app.portal_image(&logo), &portal, accent, 36.0, 10.0))
@@ -3227,7 +3196,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         let action = div()
             .flex()
             .items_center()
-            .gap(px(4.0))
+            .gap_token(Space::Xs)
             .when(!wide, |d| {
                 d.child(
                     icon_button("pt-chat-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Volver a la lista", p).on_click(cx.listener(|this, _ev, _w, cx| {
@@ -3237,9 +3206,9 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 )
             })
             .child(icon_button("pt-chat-app", IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Abrir en su app", p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))));
-        let mut lines = div().flex().flex_col().gap(px(10.0)).p(px(4.0));
+        let mut lines = div().flex().flex_col().gap(px(10.0)).p_token(Space::Xs);
         if msgs.is_empty() {
-            lines = lines.child(div().py(px(24.0)).text_center().text_sm().text_color(p.muted).child("Todavía no hay mensajes. Escribe el primero: le llega el aviso en su app."));
+            lines = lines.child(div().py_token(Space::Xl).text_center().text_sm().text_color(p.muted).child("Todavía no hay mensajes. Escribe el primero: le llega el aviso en su app."));
         }
         for m in &msgs {
             let mine = m.from_studio;
@@ -3249,8 +3218,8 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .flex_col()
                 .gap(px(2.0))
                 .rounded(px(18.0))
-                .px(px(12.0))
-                .py(px(8.0))
+                .px_token(Space::M)
+                .py_token(Space::S)
                 .bg(if mine { p.accent.opacity(0.14) } else { p.surface_secondary })
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(if m.author.is_empty() { if mine { "Estudio".to_string() } else { "Cliente".to_string() } } else { m.author.clone() }))
                 .when(!m.body.trim().is_empty() || m.files.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(m.text())))
@@ -3276,9 +3245,9 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                         .id(ElementId::Name(format!("pt-chat-f-{}-{fi}", m.id).into()))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .mt(px(4.0))
-                        .rounded(px(12.0))
+                        .rounded_token(Radius::Control)
                         .bg(p.surface)
                         .px(px(10.0))
                         .py(px(6.0))
@@ -3294,7 +3263,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         }
         let scroll = div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(app.fill_h(460.0))).child(lines);
         let focused = app.focused_input == Some(ui.chat_input.entity_id());
-        let input = Input::new(&ui.chat_input).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element();
+        let input = Input::new(&ui.chat_input).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element();
         let typed = !ui.chat_input.read(cx).value().trim().is_empty();
         let sending = ui.chat_sending;
         // «Adjuntar»: una foto, un archivo o PDF (va a Recursos) o un documento de su cliente.
@@ -3339,7 +3308,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         let composer = div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(attach)
             .child(div().flex_1().min_w(px(0.0)).child(hero_field_group(input, focused, false, p)))
             .child(
@@ -3352,7 +3321,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
             Some(format!("{portal} · {}", pt::target_label(target)).into()),
             Some(action.into_any_element()),
             false,
-            div().flex().flex_col().gap(px(12.0)).child(scroll).child(composer),
+            div().flex().flex_col().gap_token(Space::M).child(scroll).child(composer),
             p,
         )
     });
@@ -3465,7 +3434,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 let names: std::collections::HashMap<&str, &str> = s.clients.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
                 let mut list = widget_columns(shown.cards(), Space::S);
                 if s.ratings.is_empty() {
-                    list = list.child(div().text_sm().text_color(p.muted).child("Ningún cliente ha valorado todavía."));
+                    list = list.child(muted_text("Ningún cliente ha valorado todavía.", p));
                 }
                 let mut rs = s.ratings.clone();
                 rs.sort_by(|a, b| b.avg.partial_cmp(&a.avg).unwrap_or(std::cmp::Ordering::Equal));
@@ -3479,12 +3448,12 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 let mut list = FillRows::new("pt-chat-rows", shown.lines()).columns(shown.columns());
                 match ui.chat.as_ref() {
                     None => {
-                        list = list.child(div().text_sm().text_color(p.muted).child("Se cargan al abrir Conversaciones.")).child(div().pt(px(8.0)).child(hero_button("pt-w-chat", "Abrir conversaciones", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("chat", cx)))));
+                        list = list.child(muted_text("Se cargan al abrir Conversaciones.", p)).child(div().pt_token(Space::S).child(hero_button("pt-w-chat", "Abrir conversaciones", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("chat", cx)))));
                     }
                     Some(data) => {
                         let threads: Vec<pt::ChatThread> = data.threads().into_iter().filter(|t| t.unread > 0).collect();
                         if threads.is_empty() {
-                            list = list.child(div().text_sm().text_color(p.muted).child("Todo leído."));
+                            list = list.child(muted_text("Todo leído.", p));
                         }
                         for t in threads.iter().take(FILL_MAX) {
                             let (cid, target, tid) = (t.client_id.clone(), t.target.clone(), t.target_id.clone());
@@ -3493,8 +3462,8 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                                     .id(ElementId::Name(format!("pt-w-th-{}-{}", t.client_id, t.key).into()))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
-                                    .rounded(px(12.0))
+                                    .gap_token(Space::S)
+                                    .rounded_token(Radius::Control)
                                     .px(px(6.0))
                                     .py(px(6.0))
                                     .cursor_pointer()
@@ -3527,12 +3496,12 @@ fn brands_portals(app: &SchwarckApp, shown: &crate::board::Shown, p: Palette, cx
     let brands = schwarck_core::marketing::sorted_brands(&app.snapshot.brands);
     let Some(clients) = app.known_portals() else {
         // Sin saber qué portales hay no se ofrece crear ninguno: saldrían repetidos.
-        return widget("Marcas y portales", None, None, div().text_sm().text_color(p.muted).child("Mirando qué marcas tienen portal…"), p);
+        return widget("Marcas y portales", None, None, muted_text("Mirando qué marcas tienen portal…", p), p);
     };
     let missing: Vec<String> = brands.iter().filter(|b| !clients.iter().any(|c| c.crm_brand_id == b.id) && b.name.trim() != schwarck_core::marketing::NEW_BRAND_NAME).map(|b| b.id.clone()).collect();
     let mut list = FillRows::new("pt-brand-rows", shown.lines()).columns(shown.columns());
     if brands.is_empty() {
-        list = list.child(div().text_sm().text_color(p.muted).child("Crea tus marcas en Crecer › Marketing y aquí verás cuáles tienen portal."));
+        list = list.child(muted_text("Crea tus marcas en Crecer › Marketing y aquí verás cuáles tienen portal.", p));
     }
     for b in brands.iter().take(FILL_MAX) {
         let portal = clients.iter().find(|c| c.crm_brand_id == b.id && !c.archived);
@@ -3544,10 +3513,10 @@ fn brands_portals(app: &SchwarckApp, shown: &crate::board::Shown, p: Palette, cx
             .px(px(6.0))
             .py(px(6.0))
             .child(crate::marketing_view::brand_mark(Some(b), 28.0, 8.0))
-            .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(b.name.clone())).child(div().truncate().text_xs().text_color(p.muted).child(match portal {
+            .child(row_text(b.name.clone(), match portal {
                 Some(c) => format!("Portal: {}", c.name),
                 None => "Sin portal".to_string(),
-            })));
+            }, p));
         row = match portal {
             Some(c) => {
                 let cid = c.id.clone();
@@ -3583,10 +3552,10 @@ fn ask_icon(k: AskKind) -> IconName {
 fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
     let now = now_ms();
-    let mut col = div().flex().min_w(px(0.0)).flex_col().gap(px(16.0));
+    let mut col = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::L);
     let Some(items) = &ui.asks else {
         let body: AnyElement = if ui.asks_error.is_empty() {
-            div().flex().flex_col().gap(px(8.0)).child(skeleton_box("pt-sk-a1", 600.0, 40.0, 12.0, p)).child(skeleton_box("pt-sk-a2", 600.0, 40.0, 12.0, p)).into_any_element()
+            div().flex().flex_col().gap_token(Space::S).child(skeleton_box("pt-sk-a1", 600.0, 40.0, 12.0, p)).child(skeleton_box("pt-sk-a2", 600.0, 40.0, 12.0, p)).into_any_element()
         } else {
             div().text_sm().text_color(p.danger).child(ui.asks_error.clone()).into_any_element()
         };
@@ -3599,12 +3568,12 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         let mut card = surface_card(p)
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(div().size(px(48.0)).flex_none().rounded(px(14.0)).bg(p.accent_soft).flex().items_center().justify_center().child(icon(ask_icon(next.kind), 22.0, p.accent)))
                     .child(
                         div()
@@ -3624,7 +3593,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(hero_button_md("pt-next-later", None, "Más tarde", BtnVariant::Tertiary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_skip(&r1, cx))))
                 .child(hero_button_md("pt-next-open", Some(IconName::ArrowUpRightFromSquare), "Abrir en su app", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))))
                 .child(hero_button_md("pt-next-task", Some(IconName::Plus), "Crear tarea", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_make_task(&r2, cx)))),
@@ -3663,10 +3632,10 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .id(ElementId::Name(format!("pt-ask-{i}").into()))
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
-                .px(px(8.0))
-                .py(px(8.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Card)
+                .px_token(Space::S)
+                .py_token(Space::S)
                 .hover(move |s| s.bg(hover))
                 .child(div().size(px(32.0)).flex_none().rounded(px(10.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ask_icon(x.kind), 15.0, p.muted)))
                 .child(
@@ -3716,21 +3685,21 @@ fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                 .items_start()
                 .gap(px(10.0))
                 .child(div().size(px(28.0)).flex_none().rounded(px(9.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ico, 14.0, p.muted)))
-                .child(div().pt(px(4.0)).flex_1().min_w(px(0.0)).child(t))
+                .child(div().pt_token(Space::Xs).flex_1().min_w(px(0.0)).child(t))
         }),
     );
     if !ui.differ.is_empty() {
-        let mut list = div().mt(px(12.0)).flex().flex_col().gap(px(8.0)).child(div().text_color(p.fg).child("Estos datos son distintos en Negocio y en la app del cliente. Elige cuál vale:"));
+        let mut list = div().mt(px(12.0)).flex().flex_col().gap_token(Space::S).child(div().text_color(p.fg).child("Estos datos son distintos en Negocio y en la app del cliente. Elige cuál vale:"));
         for (i, d) in ui.differ.iter().enumerate() {
             list = list.child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .p(px(8.0))
+                    .p_token(Space::S)
                     .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("{} · {}", d.customer_name, pt::field_label(d.field))))
                     .child(
                         hero_button(ElementId::Name(format!("pt-dif-n-{i}").into()), format!("Negocio: {}", d.negocio), BtnVariant::Secondary, p)
@@ -3760,16 +3729,16 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
         )
         .into_any_element()
     } else {
-        let mut col = div().flex().flex_col().gap(px(12.0));
+        let mut col = div().flex().flex_col().gap_token(Space::M);
         for (gi, g) in groups.iter().enumerate() {
             let sending = app.portal.sending.as_ref().filter(|(cid, _)| *cid == g.customer_id);
             let cid = g.customer_id.clone();
-            let mut card = div().rounded(px(20.0)).bg(p.surface_secondary).p(px(16.0)).flex().flex_col().gap(px(8.0)).child(
+            let mut card = div().rounded(px(20.0)).bg(p.surface_secondary).p_token(Space::L).flex().flex_col().gap_token(Space::S).child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(g.customer_name.clone()))
                     .when(sending.is_none(), |d| {
                         d.child(
@@ -3785,7 +3754,7 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .text_sm()
                                 .child(icon(IconName::CircleCheck, 16.0, p.success))
                                 .child(div().flex_1().truncate().text_color(p.fg).child(it.title.clone()))
@@ -3794,7 +3763,7 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
                     }
                 }
                 Some((_, chosen)) => {
-                    card = card.child(div().text_sm().text_color(p.muted).child("Entra en su reporte de hoy como hecho y le llega el aviso. Lo que ya esté en su reporte no se repite."));
+                    card = card.child(muted_text("Entra en su reporte de hoy como hecho y le llega el aviso. Lo que ya esté en su reporte no se repite.", p));
                     for (ii, it) in g.items.iter().enumerate() {
                         let src = it.source.clone();
                         let label = match it.minutes {
@@ -3812,7 +3781,7 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
                         div()
                             .flex()
                             .justify_end()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(hero_button("pt-send-cancel", "Cancelar", BtnVariant::Tertiary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.portal.sending = None;
                                 cx.notify();
@@ -3854,7 +3823,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
         return (None, load_error(&ui.portals_error, p));
     }
     let Some((clients, members)) = &ui.portals else {
-        return (None, div().flex().gap(px(12.0)).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("pt-sk-p{i}").into()), 320.0, 176.0, 24.0, p))).into_any_element());
+        return (None, div().flex().gap_token(Space::M).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("pt-sk-p{i}").into()), 320.0, 176.0, 24.0, p))).into_any_element());
     };
     let top = controls().child(
         hero_button_md("pt-to-access", Some(IconName::Persons), "Accesos y permisos", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
@@ -3924,7 +3893,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(portal_mark(app.portal_image(&x.logo_url), &x.name, accent, 44.0, 12.0))
                     .child(
                         div()
@@ -3941,7 +3910,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
             .children(app.snapshot.brands.iter().find(|b| !x.crm_brand_id.is_empty() && b.id == x.crm_brand_id).map(|b| {
                 div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(crate::marketing_view::brand_mark(Some(b), 18.0, 5.0)).child(format!("Portal de la marca {}", b.name))
             }))
-            .child(div().flex().items_center().gap(px(8.0)).child(who).child(div().flex_1()).when(changed > 0, |d| {
+            .child(div().flex().items_center().gap_token(Space::S).child(who).child(div().flex_1()).when(changed > 0, |d| {
                 d.child(div().text_xs().text_color(p.muted).child(pt::plural(changed, "permiso cambiado", "permisos cambiados")))
             }))
             .child(
@@ -3949,7 +3918,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
                     .mt_auto()
                     .flex()
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(hero_button(ElementId::Name(format!("pt-p-open-{}", x.id).into()), "Abrir", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&o2))))
                     .child(
                         hero_button(ElementId::Name(format!("pt-p-people-{}", x.id).into()), format!("Personas · {}", people.len()), BtnVariant::Secondary, p)
@@ -4008,13 +3977,13 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
     // La lista.
     let shown = pt::access_shown(users, members, &ui.access_filter, &q);
     let hover = p.surface_secondary;
-    let mut list = surface_card(p).p(px(8.0)).flex().flex_col();
+    let mut list = surface_card(p).p_token(Space::S).flex().flex_col();
     if shown.is_empty() {
-        list = list.child(div().p(px(24.0)).text_center().text_sm().text_color(p.muted).child("Nadie coincide."));
+        list = list.child(div().p_token(Space::Xl).text_center().text_sm().text_color(p.muted).child("Nadie coincide."));
     }
     for (ix, u) in shown.into_iter().enumerate() {
         let mine = pt::memberships(members, &u.id);
-        let mut chips = div().flex().flex_wrap().gap(px(4.0));
+        let mut chips = div().flex().flex_wrap().gap_token(Space::Xs);
         if u.studio {
             chips = chips.child(soft_chip("Estudio · todo", Tone::Accent, p));
         }
@@ -4037,9 +4006,9 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
-                .px(px(12.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Card)
+                .px_token(Space::M)
                 .py(px(10.0))
                 .cursor_pointer()
                 .when(open, |d| d.bg(hover))
@@ -4073,12 +4042,12 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(soft_chip("Estudio", Tone::Accent, p))
                 .child(div().text_color(p.muted).child("Tu equipo: entra en todos los portales y lo puede todo, también aquí.")),
         );
     for (k, label, sub) in pt::ROLES {
-        roles = roles.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(soft_chip(label, role_tone(k), p)).child(div().text_color(p.muted).child(sub)));
+        roles = roles.child(div().flex().flex_wrap().items_center().gap_token(Space::S).child(soft_chip(label, role_tone(k), p)).child(div().text_color(p.muted).child(sub)));
     }
     let roles = panel("Roles", Some("Qué puede hacer cada persona en un portal.".into()), None, roles, p);
     // Por marca: cada marca tiene su portal; una persona entra en los portales de las marcas para
@@ -4119,7 +4088,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
     )
     .when(!is_me, |d| d.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_set_studio(&uid, !studio_on, cx))));
 
-    let mut portals = div().flex().flex_col().gap(px(8.0)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Portales"));
+    let mut portals = div().flex().flex_col().gap_token(Space::S).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Portales"));
     if mine.is_empty() {
         portals = portals.child(div().text_sm().text_color(p.muted).child(if u.studio {
             "Como es del estudio, entra en todos los portales."
@@ -4147,10 +4116,10 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(12.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Control)
                 .bg(p.surface)
-                .p(px(8.0))
+                .p_token(Space::S)
                 .child(portal_mark(app.portal_image(&c.logo_url), &c.name, accent, 32.0, 10.0))
                 .child(
                     div()
@@ -4195,7 +4164,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
         let uid = u.id.clone();
         let can_add = !ui.add_portal.is_empty() && !ui.access_busy;
         portals = portals.child(
-            div().flex().flex_wrap().items_center().gap(px(8.0)).pt(px(4.0)).child(pick).child(toggle_button_group(seg, p)).child(
+            div().flex().flex_wrap().items_center().gap_token(Space::S).pt_token(Space::Xs).child(pick).child(toggle_button_group(seg, p)).child(
                 hero_button("pt-add-go", "Añadir", BtnVariant::Primary, p)
                     .when(can_add, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_add_member(&uid, cx))))
                     .when(!can_add, |b| b.opacity(0.5)),
@@ -4207,7 +4176,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
     let mut actions = div()
         .flex()
         .flex_wrap()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(
             hero_button_md("pt-u-pass", Some(IconName::Lock), "Nueva contraseña", BtnVariant::Secondary, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_password(&u1, cx))),
@@ -4229,10 +4198,10 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
         .mb(px(8.0))
         .rounded(px(20.0))
         .bg(p.surface_secondary)
-        .p(px(16.0))
+        .p_token(Space::L)
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(div().text_sm().text_color(p.muted).child(info))
         .child(studio)
         .child(portals);
@@ -4272,7 +4241,7 @@ fn seg(label: &str, id: &str, options: &[(&'static str, &'static str)], value: &
 
 /// `Swatches`: los colores de la marca.
 fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let mut row = div().flex().flex_wrap().items_center().gap(px(8.0));
+    let mut row = div().flex().flex_wrap().items_center().gap_token(Space::S);
     for c in pt::COLORS {
         let on = c.eq_ignore_ascii_case(value);
         row = row.child(
@@ -4312,10 +4281,10 @@ fn image_field(app: &SchwarckApp, kind: &'static str, d: &Identity, p: Palette, 
     let accent = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
     let thumb: Div = match app.portal_image(path) {
         Some(img) if logo => portal_mark(Some(img), &d.name, accent, 56.0, 16.0),
-        Some(img) => div().w(px(96.0)).h(px(56.0)).flex_none().rounded(px(12.0)).overflow_hidden().child(gpui::StyledImage::object_fit(gpui::img(img), gpui::ObjectFit::Cover).size_full()),
+        Some(img) => div().w(px(96.0)).h(px(56.0)).flex_none().rounded_token(Radius::Control).overflow_hidden().child(gpui::StyledImage::object_fit(gpui::img(img), gpui::ObjectFit::Cover).size_full()),
         None => {
             let frame = div().flex_none().overflow_hidden().flex().items_center().justify_center().bg(p.surface_secondary);
-            let frame = if logo { frame.size(px(56.0)).rounded(px(16.0)) } else { frame.w(px(96.0)).h(px(56.0)).rounded(px(12.0)) };
+            let frame = if logo { frame.size(px(56.0)).rounded_token(Radius::Card) } else { frame.w(px(96.0)).h(px(56.0)).rounded_token(Radius::Control) };
             if has {
                 // Subida, pero todavía bajando (o no se pudo pintar).
                 frame.child(icon(IconName::Picture, 18.0, p.muted))
@@ -4326,7 +4295,7 @@ fn image_field(app: &SchwarckApp, kind: &'static str, d: &Identity, p: Palette, 
             }
         }
     };
-    let mut buttons = div().flex().gap(px(8.0)).child(
+    let mut buttons = div().flex().gap_token(Space::S).child(
         hero_button(ElementId::Name(format!("pt-img-up-{kind}").into()), if busy { "Subiendo…" } else if has { "Cambiar" } else { "Subir" }, BtnVariant::Secondary, p)
             .when(!busy && !other_busy, |b| b.on_click(cx.listener(move |this, _ev, window, cx| this.portal_pick_image(kind, window, cx))))
             .when(busy || other_busy, |b| b.opacity(0.6)),
@@ -4343,9 +4312,9 @@ fn image_field(app: &SchwarckApp, kind: &'static str, d: &Identity, p: Palette, 
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(thumb)
-                .child(div().flex().min_w(px(0.0)).flex_col().gap(px(4.0)).child(buttons).child(div().text_xs().text_color(p.muted).child(hint))),
+                .child(div().flex().min_w(px(0.0)).flex_col().gap_token(Space::Xs).child(buttons).child(div().text_xs().text_color(p.muted).child(hint))),
         )
 }
 
@@ -4403,7 +4372,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(div().flex_1().min_w(px(220.0)).child(text_field(app, "Nombre del cliente", None, &ui.id_name, p)))
                 .child(div().flex_1().min_w(px(220.0)).child(text_field(app, "Nombre en su app", Some("Sale arriba en su inicio."), &ui.id_app, p))),
         )
@@ -4427,7 +4396,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap_token(Space::M)
                         .child(swatches("a2", if auto2 { pt::ACCENT2_FALLBACK } else { &d.accent2 }, |d, c| d.accent2 = c.into(), p, cx))
                         .child(
                             hero_button("pt-a2-auto", "Automático", if auto2 { BtnVariant::Secondary } else { BtnVariant::Ghost }, p)
@@ -4446,7 +4415,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
         ));
 
     // Diseño.
-    let mut fonts = div().flex().flex_wrap().gap(px(8.0));
+    let mut fonts = div().flex().flex_wrap().gap_token(Space::S);
     for (k, family) in pt::FONTS {
         let on = d.font == k;
         fonts = fonts.child(
@@ -4457,11 +4426,11 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
                 .flex_col()
                 .items_center()
                 .gap(px(2.0))
-                .rounded(px(16.0))
+                .rounded_token(Radius::Card)
                 .border_2()
                 .border_color(if on { p.accent } else { gpui::transparent_black() })
                 .bg(if on { p.accent_soft } else { p.surface_secondary })
-                .p(px(8.0))
+                .p_token(Space::S)
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| d.font = k.into(), cx)))
                 .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.fg).font_family(family).child("Aa"))
@@ -4523,11 +4492,11 @@ fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc
             div()
                 .absolute()
                 .inset_0()
-                .p(px(16.0))
+                .p_token(Space::L)
                 .flex()
                 .flex_col()
                 .justify_end()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .child(div().text_xs().text_color(gpui::white().opacity(0.8)).child("Hola"))
                 .child(div().text_xl().font_weight(FontWeight::BOLD).font_family(d.font_family()).text_color(gpui::white()).child(title.clone())),
         );
@@ -4536,7 +4505,7 @@ fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc
         div()
             .rounded(px(r))
             .bg(card)
-            .p(px(12.0))
+            .p_token(Space::M)
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -4548,15 +4517,15 @@ fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc
         .overflow_hidden()
         .rounded(px(32.0))
         .bg(bg)
-        .p(px(16.0))
+        .p_token(Space::L)
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(portal_mark(logo, &d.name, a1, 28.0, 8.0))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title)),
         )
@@ -4571,7 +4540,7 @@ fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(div().w_full().rounded(px(40.0)).bg(hexc("#0b0b0c")).p(px(10.0)).child(screen))
         .child(div().text_xs().text_color(p.muted).child("Una muestra con contenido de ejemplo. La app de verdad, con «Abrir su app»."))
 }

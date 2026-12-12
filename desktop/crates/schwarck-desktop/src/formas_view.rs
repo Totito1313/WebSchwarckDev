@@ -343,12 +343,12 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(8.0))
-            .rounded(px(24.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Panel)
             .border_1()
             .border_dashed()
             .border_color(p.border)
-            .p(px(24.0))
+            .p_token(Space::Xl)
             .cursor_pointer()
             .hover(|s| s.bg(p.surface_secondary))
             .child(icon_tile(IconName::Plus, 44.0, None, p))
@@ -371,7 +371,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
         MenuItem::new("remove", "Eliminar").icon(IconName::TrashBin).danger(true),
     ];
     let more = crate::shared::more_menu(app, format!("pay-more-{}", t.id), BtnVariant::Ghost, menu, 224.0, move |this, a, w, cx| this.pay_action(&tm, a, w, cx), p, cx);
-    let mut dl = div().flex().flex_1().flex_col().gap(px(6.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm();
+    let mut dl = div().flex().flex_1().flex_col().gap(px(6.0)).rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::M).text_sm();
     if shown.is_empty() {
         dl = dl.child(div().text_xs().text_color(p.muted).child("Sin datos. El cliente solo verá el nombre."));
     }
@@ -383,7 +383,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                 .group(group.clone())
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(div().w(px(112.0)).flex_none().truncate().text_xs().text_color(p.muted).child(label.clone()))
                 .child(div().min_w(px(0.0)).flex_1().truncate().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(value.clone()))
                 .child(
@@ -391,7 +391,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                         .id(ElementId::Name(format!("pay-copy-{}-{i}", t.id).into()))
                         .flex_none()
                         .rounded(px(8.0))
-                        .p(px(4.0))
+                        .p_token(Space::Xs)
                         .cursor_pointer()
                         .opacity(0.0)
                         .group_hover(group, |s| s.opacity(1.0))
@@ -409,7 +409,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
             div()
                 .flex()
                 .items_start()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(method_badge(&t.method, false))
                 .child(
                     div()
@@ -432,7 +432,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .text_xs()
                 .text_color(p.muted)
                 .child(match uses {
@@ -440,7 +440,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                     1 => "En 1 documento".to_string(),
                     n => format!("En {n} documentos"),
                 })
-                .when(!t.link.is_empty(), |d| d.child(div().flex().items_center().gap(px(4.0)).child(icon(IconName::Link, 14.0, p.muted)).child("Con enlace y QR"))),
+                .when(!t.link.is_empty(), |d| d.child(div().flex().items_center().gap_token(Space::Xs).child(icon(IconName::Link, 14.0, p.muted)).child("Con enlace y QR"))),
         );
     if t.is_default {
         card = card.border_2().border_color(p.accent);
@@ -454,7 +454,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
     let Some(e) = app.formas.edit.as_ref() else {
         return div().id("pay-ed-none");
     };
-    let mut methods = div().w_full().flex().flex_wrap().gap(px(8.0));
+    let mut methods = div().w_full().flex().flex_wrap().gap_token(Space::S);
     for &(k, label, _) in METHODS {
         let on = e.method == k;
         methods = methods.child(
@@ -465,8 +465,8 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .flex_col()
                 .items_center()
                 .gap(px(6.0))
-                .rounded(px(16.0))
-                .p(px(8.0))
+                .rounded_token(Radius::Card)
+                .p_token(Space::S)
                 .text_xs()
                 .text_center()
                 .cursor_pointer()
@@ -477,13 +477,13 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 .on_click(cx.listener(move |this, _ev, w, cx| this.pay_set_method(k, w, cx))).pressable(None, 16.0, p),
         );
     }
-    let mut data = div().w_full().flex().flex_col().gap(px(8.0)).child(hero_label("Datos que verá el cliente", false, p));
+    let mut data = div().w_full().flex().flex_col().gap_token(Space::S).child(hero_label("Datos que verá el cliente", false, p));
     for (i, (l, v)) in e.fields.iter().enumerate() {
         data = data.child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(div().w(px(160.0)).flex_none().child(crate::shared::input_box(app, l, false, p)))
                 .child(div().flex_1().min_w(px(0.0)).child(crate::shared::input_box(app, v, false, p)))
                 .child(icon_button(ElementId::Name(format!("pay-f-rm-{i}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.pay_field_remove(i, cx)))),
@@ -493,9 +493,9 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
     let body = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .px(px(4.0))
-        .py(px(4.0))
+        .gap_token(Space::L)
+        .px_token(Space::Xs)
+        .py_token(Space::Xs)
         .child(div().flex().flex_col().gap(px(6.0)).child(hero_label("Método", false, p)).child(methods))
         .child(div().flex().flex_col().gap(px(6.0)).child(hero_label("Nombre en la factura", false, p)).child(crate::shared::input_box(app, &e.name, false, p)))
         .child(data)
@@ -532,7 +532,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
     let footer = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(div().flex_1())
         .child(hero_button("pay-ed-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.pay_close(cx))))
         .child(hero_button("pay-ed-save", "Guardar", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.pay_submit(cx))));

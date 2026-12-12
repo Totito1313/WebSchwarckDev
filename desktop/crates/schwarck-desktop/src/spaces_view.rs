@@ -7,7 +7,7 @@ use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
 use schwarck_core::spaces::{self, BillingProfile, Space, SpaceFilter, Spaced};
-use schwarck_ui::*;
+use schwarck_ui::{Space as Gap, *};
 use std::collections::BTreeMap;
 
 /// Lo de un espacio (sin contar sus subdivisiones): proyectos, tareas abiertas y horas de este mes.
@@ -78,10 +78,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     for (group, list) in sections {
         let title = if group.is_empty() { "Sin grupo".to_string() } else { group.clone() };
         let n = list.iter().filter(|(_, d)| *d == 0).count();
-        let mut card = surface_card(p).w_full().flex().flex_col().p(px(8.0));
+        let mut card = surface_card(p).w_full().flex().flex_col().p_token(Gap::S);
         for (i, (s, depth)) in list.into_iter().enumerate() {
             if i > 0 && depth == 0 {
-                card = card.child(div().px(px(12.0)).child(separator_h(p)));
+                card = card.child(div().px_token(Gap::M).child(separator_h(p)));
             }
             card = card.child(space_row(app, s, depth, p, cx));
         }
@@ -90,13 +90,13 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap_token(Gap::S)
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
-                        .px(px(4.0))
+                        .gap_token(Gap::S)
+                        .px_token(Gap::Xs)
                         .child(icon(if group.is_empty() { IconName::Folder } else { IconName::Persons }, 14.0, p.muted))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title))
                         .child(div().text_xs().text_color(p.muted).child(crate::shared::count_text(n, "espacio", "espacios"))),
@@ -105,10 +105,10 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         );
     }
     if !archived_rows.is_empty() {
-        let mut card = surface_card(p).w_full().flex().flex_col().p(px(8.0));
+        let mut card = surface_card(p).w_full().flex().flex_col().p_token(Gap::S);
         for (i, (s, depth)) in archived_rows.into_iter().enumerate() {
             if i > 0 {
-                card = card.child(div().px(px(12.0)).child(separator_h(p)));
+                card = card.child(div().px_token(Gap::M).child(separator_h(p)));
             }
             card = card.child(space_row(app, s, depth, p, cx));
         }
@@ -117,8 +117,8 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
-                .child(div().flex().items_center().gap(px(8.0)).px(px(4.0)).child(icon(IconName::Archive, 14.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Archivados")).child(div().text_xs().text_color(p.muted).child("No salen en la barra ni en los menús")))
+                .gap_token(Gap::S)
+                .child(div().flex().items_center().gap_token(Gap::S).px_token(Gap::Xs).child(icon(IconName::Archive, 14.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Archivados")).child(div().text_xs().text_color(p.muted).child("No salen en la barra ni en los menús")))
                 .child(card),
         );
     }
@@ -148,7 +148,7 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
 
     let (i1, i2, i3, i4, i5) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
     let archived = s.archived;
-    let mut actions = div().flex().items_center().gap(px(4.0)).flex_none();
+    let mut actions = div().flex().items_center().gap_token(Gap::Xs).flex_none();
     if !archived {
         actions = actions.child(
             hero_button(ElementId::Name(format!("sp-view-{id}").into()), if viewing { "Viendo" } else { "Ver" }, BtnVariant::Ghost, p).on_click(cx.listener(
@@ -199,7 +199,7 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
         .py(px(if depth == 0 { 12.0 } else { 8.0 }))
         .pr(px(8.0))
         .pl(px(12.0 + depth as f32 * 28.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .when(archived, |d| d.opacity(0.6))
         .when(viewing, |d| d.bg(p.surface_secondary))
         .when(!viewing, |d| d.hover(move |st| st.bg(p.surface_hover)))
@@ -211,13 +211,13 @@ fn space_row(app: &SchwarckApp, s: &Space, depth: usize, p: Palette, cx: &mut Co
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap_token(Gap::Xs)
                 .child(
                     div()
                         .min_w_0()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Gap::S)
                         // La clave ya está en su cuadro de color; un nombre largo se corta con «…».
                         .child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(p.fg).truncate().child(s.name.clone())),
                 )

@@ -396,7 +396,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, toolbar: Toolbar, p: P
                     .px(px(14.0))
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(person_avatar(&c.name, p))
                     .child(
                         div()
@@ -593,7 +593,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .when(s.due > 0.005, |d| {
                     let cid_wa = c.id.clone();
                     d.child(
@@ -632,7 +632,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
         .w_full()
         .grid()
         .grid_cols(if wide { 4 } else { 2 })
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(stat("Facturado", fmt(s.billed), crate::shared::count_text(s.invoices, "factura", "facturas"), None, p))
         .child(stat("Cobrado", fmt(s.collected), "Cada pago a su tasa del día", None, p))
         .child(stat(
@@ -660,7 +660,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
             .w_full()
             .grid()
             .grid_cols(3)
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(contact)
             .child(docs_panel.col_span(2))
             .when_some(unbilled_panel, |d, f| d.child(f.col_span(3)))
@@ -671,7 +671,7 @@ pub fn render_customer_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Co
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(contact)
             .child(docs_panel)
             .when_some(unbilled_panel, |d, f| d.child(f))
@@ -698,12 +698,12 @@ fn contact_panel(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Div
         entries.push((IconName::MapPin, c.address.clone(), None));
     }
 
-    let mut body = div().flex().flex_col().gap(px(4.0));
+    let mut body = div().flex().flex_col().gap_token(Space::Xs);
     body = if entries.is_empty() {
-        body.child(div().text_sm().text_color(p.muted).child("Sin datos de contacto."))
+        body.child(muted_text("Sin datos de contacto.", p))
     } else {
-        body.child(div().flex().flex_col().gap(px(8.0)).text_sm().children(entries.into_iter().enumerate().map(|(i, (ico, text, href))| {
-            let line = div().flex().items_start().gap(px(8.0)).child(div().mt(px(2.0)).flex_none().child(icon(ico, 16.0, p.muted)));
+        body.child(div().flex().flex_col().gap_token(Space::S).text_sm().children(entries.into_iter().enumerate().map(|(i, (ico, text, href))| {
+            let line = div().flex().items_start().gap_token(Space::S).child(div().mt(px(2.0)).flex_none().child(icon(ico, 16.0, p.muted)));
             match href {
                 Some(url) => line.child(
                     div()
@@ -721,7 +721,7 @@ fn contact_panel(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Div
         })))
     };
     if !c.notes.is_empty() {
-        body = body.child(div().mt(px(16.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm().text_color(p.fg).child(c.notes.clone()));
+        body = body.child(div().mt(px(16.0)).rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::M).text_sm().text_color(p.fg).child(c.notes.clone()));
     }
     panel("Contacto", None, None, body, p)
 }
@@ -763,34 +763,18 @@ fn unbilled_panel(app: &SchwarckApp, customer_id: &str, p: Palette, cx: &mut Con
         if !invoicing {
             detail.push("este espacio no factura".into());
         }
-        div()
-            .id(ElementId::Name(format!("cu-ub-{pid}").into()))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .rounded(px(16.0))
-            .px(px(8.0))
-            .py(px(8.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.surface_secondary))
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.open_project(&pid_open, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex_col()
-                    .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name))
-                    .child(div().text_xs().text_color(p.muted).child(detail.join(" · "))),
-            )
-            .child(div().w(px(112.0)).flex_none().flex().justify_end().text_sm().text_color(p.fg).child(money(value, &cur)))
-            .when(invoicing, |row| {
-                row.child(
-                    hero_button(ElementId::Name(format!("cu-ub-bill-{pid}").into()), "Facturar", BtnVariant::Secondary, p)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_bill, w, cx))),
-                )
-            })
+        let row = ListRow::new(format!("cu-ub-{pid}"), name, p)
+            .detail(detail.join(" · "))
+            .trailing(div().text_sm().text_color(p.fg).child(money(value, &cur)))
+            .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_project(&pid_open, cx)));
+        if !invoicing {
+            return row;
+        }
+        row.trailing(
+            hero_button(ElementId::Name(format!("cu-ub-bill-{pid}").into()), "Facturar", BtnVariant::Secondary, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_bill, w, cx))),
+        )
     }));
     Some(panel(
         "Sin facturar",
@@ -817,28 +801,11 @@ fn docs_panel(customer_id: &str, docs: &[&DocRecord], p: Palette, cx: &mut Conte
                 let did = d.id.clone();
                 let (label, tone) = forms::doc_status(&d.computed_status());
                 let number = if d.number.is_empty() { "(borrador)" } else { d.number.as_str() };
-                div()
-                    .id(ElementId::Name(format!("cu-doc-{}", d.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_secondary))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&did, cx)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("{} {number}", d.type_label())))
-                            .child(div().text_xs().text_color(p.muted).child(short_date_es(&d.issue_date))),
-                    )
-                    .child(soft_chip(label, tone, p).flex_none())
-                    .child(div().w(px(112.0)).flex_none().flex().justify_end().text_sm().text_color(p.fg).child(money(d.totals().total, &d.currency)))
+                ListRow::new(format!("cu-doc-{}", d.id), format!("{} {number}", d.type_label()), p)
+                    .detail(short_date_es(&d.issue_date))
+                    .trailing(soft_chip(label, tone, p))
+                    .trailing(div().w(px(112.0)).text_right().text_sm().text_color(p.fg).child(money(d.totals().total, &d.currency)))
+                    .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_doc(&did, cx)))
             }))
             .into_any_element()
     };

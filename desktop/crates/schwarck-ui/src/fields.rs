@@ -438,12 +438,6 @@ pub fn search_clear_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div
         .ripple(ripple_color(p), Radius::Control.ripple())
 }
 
-/// `ListBox.Item` fuera de un `Select` (`list-box-item.css`): `min-h-9 rounded-2xl px-2 py-1.5 gap-3`,
-/// hover `bg-default`, con `Label` (`text-sm font-medium`) y `Description` (`text-xs text-muted`).
-pub fn hero_list_item(id: impl Into<ElementId>, label: impl Into<SharedString>, description: Option<SharedString>, p: Palette) -> Stateful<Div> {
-    hero_list_item_sel(id, label, description, false, p)
-}
-
 /// `ListBox.Item` con el estado `data-focused` (la fila elegida con las flechas del teclado).
 pub fn hero_list_item_sel(id: impl Into<ElementId>, label: impl Into<SharedString>, description: Option<SharedString>, selected: bool, p: Palette) -> Stateful<Div> {
     let hover_bg = p.surface_tertiary;
@@ -471,11 +465,6 @@ pub fn hero_list_item_sel(id: impl Into<ElementId>, label: impl Into<SharedStrin
         .gap(px(12.0))
         .child(text)
         .ripple(ripple_color(p), 16.0)
-}
-
-/// Contenedor invisible para cerrar un `Select`/`DatePicker` al pulsar fuera, sin pintar nada.
-pub fn transparent_hitbox(id: impl Into<ElementId>) -> Stateful<Div> {
-    div().id(id).absolute().inset_0().bg(Palette::transparent())
 }
 
 /* ── Calendar (`calendar.css`) con la semana de React Aria en `es-VE` ─────────── */

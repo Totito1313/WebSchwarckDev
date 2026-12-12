@@ -462,7 +462,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
             div()
                 .flex()
                 .items_start()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(icon_tile(ico, 40.0, Some(tone), p))
                 .child(
                     div()
@@ -494,7 +494,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .text_xs()
                 .text_color(p.muted)
                 .child(x.foot(uses))
@@ -508,7 +508,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
     let Some(e) = app.lib.edit.as_ref() else {
         return div().id("lib-ed-none");
     };
-    let mut body = div().flex().flex_col().gap(px(16.0)).px(px(4.0)).py(px(4.0));
+    let mut body = div().flex().flex_col().gap_token(Space::L).px_token(Space::Xs).py_token(Space::Xs);
     let (title, width) = if e.section {
         let mut cats = div().flex().flex_wrap().gap(px(6.0));
         for c in ng::LIB_CATEGORIES {
@@ -516,8 +516,8 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
             cats = cats.child(
                 div()
                     .id(ElementId::Name(format!("lib-ed-cat-{c}").into()))
-                    .rounded(px(12.0))
-                    .px(px(12.0))
+                    .rounded_token(Radius::Control)
+                    .px_token(Space::M)
                     .py(px(6.0))
                     .text_sm()
                     .cursor_pointer()
@@ -543,9 +543,9 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
         }
         if b.get("items").is_some() {
             let n = e.items.len();
-            let mut list = div().flex().flex_col().gap(px(12.0)).child(hero_label("Elementos", false, p));
+            let mut list = div().flex().flex_col().gap_token(Space::M).child(hero_label("Elementos", false, p));
             for (i, it) in e.items.iter().enumerate() {
-                let mut shorts = div().flex().min_w(px(0.0)).flex_1().flex_wrap().gap(px(8.0));
+                let mut shorts = div().flex().min_w(px(0.0)).flex_1().flex_wrap().gap_token(Space::S);
                 for (_, st) in &it.short {
                     shorts = shorts.child(div().flex_1().min_w(px(160.0)).child(crate::shared::input_box(app, st, false, p)));
                 }
@@ -558,15 +558,15 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
                 let mut card = div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .p(px(12.0))
+                    .p_token(Space::M)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(div().size(px(24.0)).flex_none().flex().items_center().justify_center().rounded_full().bg(p.surface).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child((i + 1).to_string()))
                             .child(shorts)
                             .child(buttons),
@@ -583,7 +583,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
             body = body.child(list);
         }
         if e.kind == "pricing" {
-            body = body.child(div().text_sm().text_color(p.muted).child("El precio sale de las líneas de la propuesta: aquí solo se guarda el título."));
+            body = body.child(muted_text("El precio sale de las líneas de la propuesta: aquí solo se guarda el título.", p));
         }
         let title = match &e.entry_id {
             Some(_) => format!("Editar «{}»", e.label.read(cx).value()),
@@ -594,7 +594,7 @@ pub fn render_edit(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Schw
     let footer = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(div().flex_1())
         .child(hero_button("lib-ed-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.lib_close(cx))))
         .child(hero_button("lib-ed-save", "Guardar", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.lib_submit(cx))));

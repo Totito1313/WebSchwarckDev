@@ -71,8 +71,8 @@ use schwarck_core::notifications::{
 use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
-use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
-    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, ControlSize, MenuState, SplitButton, Toast, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
+use schwarck_ui::{Pressable, Radius, Space as Gap, Tip, UiTokenExt, ScrollAxis, scroll_shadow, 
+    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, ControlSize, MenuState, SplitButton, Toast, muted_text, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
     button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item, dropdown_item_lead,
@@ -4036,7 +4036,7 @@ impl SchwarckApp {
                     let key = f.key;
                     let open = self.form_open_select == Some(key);
                     let focused = self.focused_input == Some(st.entity_id());
-                    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+                    let input = Input::new(st).appearance(false).px_token(Gap::M).py_token(Gap::S).size_full();
                     let hover = p.surface_tertiary;
                     let trigger = div()
                         .id(ElementId::Name(format!("fcb-{key}").into()))
@@ -4076,7 +4076,7 @@ impl SchwarckApp {
                         let shown: Vec<(String, String)> =
                             if self.form_combo_all || q.is_empty() { all } else { all.into_iter().filter(|(_, n)| forms::plain(n).contains(&q)).collect() };
                         let items: Vec<AnyElement> = if shown.is_empty() {
-                            vec![div().p(px(12.0)).text_sm().text_color(p.muted).child("Se crea al guardar.").into_any_element()]
+                            vec![div().p_token(Gap::M).text_sm().text_color(p.muted).child("Se crea al guardar.").into_any_element()]
                         } else {
                             shown
                                 .into_iter()
@@ -4106,7 +4106,7 @@ impl SchwarckApp {
                         Slot::Input(i) => &self.form_inputs[i],
                         _ => &self.in_pass,
                     };
-                    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+                    let input = Input::new(st).appearance(false).px_token(Gap::M).py_token(Gap::S).size_full();
                     // `className="font-mono uppercase"` (la clave de un proyecto).
                     let input = if f.mono { input.font_family("Consolas") } else { input };
                     let control = hero_field_group(input.into_any_element(), self.focused_input == Some(st.entity_id()), invalid, p);
@@ -4174,7 +4174,7 @@ impl SchwarckApp {
                     // al lado, `flex flex-col gap-1`: los botones `flex gap-2` y la nota.
                     let key = f.key;
                     let has = self.form_values.get(key).is_some_and(|v| !v.is_empty());
-                    let mut buttons = div().flex().gap(px(8.0)).child(
+                    let mut buttons = div().flex().gap_token(Gap::S).child(
                         hero_button_icon("fph-up", IconName::ArrowUpFromLine, if has { "Cambiar foto" } else { "Subir foto" }, BtnVariant::Secondary, p)
                             .on_click(cx.listener(move |this, _ev, window, cx| {
                                 // La foto va a Supabase Storage y el servicio guarda `storage://negocio/photos/…`.
@@ -4193,7 +4193,7 @@ impl SchwarckApp {
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap_token(Gap::M)
                         .child(
                             div()
                                 .w(px(112.0))
@@ -4203,10 +4203,10 @@ impl SchwarckApp {
                                 .items_center()
                                 .justify_center()
                                 .overflow_hidden()
-                                .rounded(px(16.0))
+                                .rounded_token(Radius::Card)
                                 .bg(p.surface_secondary)
                                 .child(match self.form_values.get(key).and_then(|v| self.local_copy_of(v)) {
-                                    Some(path) => gpui::StyledImage::object_fit(gpui::img(path), gpui::ObjectFit::Cover).size_full().rounded(px(16.0)).into_any_element(),
+                                    Some(path) => gpui::StyledImage::object_fit(gpui::img(path), gpui::ObjectFit::Cover).size_full().rounded_token(Radius::Card).into_any_element(),
                                     None => icon(IconName::Box, 24.0, p.muted).into_any_element(),
                                 }),
                         )
@@ -4214,7 +4214,7 @@ impl SchwarckApp {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(4.0))
+                                .gap_token(Gap::Xs)
                                 .child(buttons)
                                 .child(div().text_xs().text_color(p.muted).child("Se ve en su tarjeta, al elegirlo en una factura, en la línea del documento y en el PDF.")),
                         )
@@ -4226,7 +4226,7 @@ impl SchwarckApp {
                 (FieldKind::Swatches(colors), _) => {
                     let key = f.key;
                     let current = self.form_values.get(key).cloned().unwrap_or_default();
-                    let mut row = div().flex().flex_wrap().gap(px(8.0));
+                    let mut row = div().flex().flex_wrap().gap_token(Gap::S);
                     for c in colors.iter().copied() {
                         let on = current == c;
                         row = row.child(
@@ -4299,7 +4299,7 @@ impl SchwarckApp {
                         );
                     }
                     let is_image = matches!(marks::parse(&current), marks::Mark::Image(_));
-                    let mut buttons = div().flex().flex_wrap().gap(px(8.0)).child(
+                    let mut buttons = div().flex().flex_wrap().gap_token(Gap::S).child(
                         hero_button_icon(ElementId::Name(format!("fmk-{key}-up").into()), IconName::Picture, if is_image { "Cambiar imagen" } else { "Subir imagen" }, BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, window, cx| {
                             let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
                             cx.spawn_in(window, async move |weak, cx| {
@@ -4320,12 +4320,12 @@ impl SchwarckApp {
                     let preview = div()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
+                        .gap_token(Gap::M)
                         .child(marks::mark_view(&current, &text, color, 56.0))
                         .child(marks::mark_view(&current, &text, color, 28.0))
                         .child(marks::mark_view(&current, &text, color, 18.0))
                         .child(div().flex().flex_col().gap(px(6.0)).child(buttons).child(div().text_xs().text_color(p.muted).child("Una imagen cuadrada se ve mejor; se recorta al centro.")));
-                    let mut col = div().w_full().flex().flex_col().gap(px(8.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(f.label.clone())).child(preview).child(grid);
+                    let mut col = div().w_full().flex().flex_col().gap_token(Gap::S).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(f.label.clone())).child(preview).child(grid);
                     if !f.description.is_empty() {
                         col = col.child(div().text_xs().text_color(p.muted).child(f.description.clone()));
                     }
@@ -4335,7 +4335,7 @@ impl SchwarckApp {
                     let key = f.key;
                     let receipt: Option<serde_json::Value> =
                         self.form_values.get(key).and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok()).filter(|v| v.is_object());
-                    let mut row = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
+                    let mut row = div().flex().flex_wrap().items_center().gap_token(Gap::S).child(
                         hero_button_icon("frc-up", IconName::ArrowUpFromLine, if receipt.is_some() { "Cambiar" } else { "Subir foto o PDF" }, BtnVariant::Secondary, p)
                             .on_click(cx.listener(move |this, _ev, window, cx| {
                                 // Se guarda en Supabase Storage (`negocio/receipts/…`) y el gasto lleva su referencia.
@@ -4368,7 +4368,7 @@ impl SchwarckApp {
                                     .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, String::new(), window, cx))),
                             );
                     }
-                    div().w_full().flex().flex_col().gap(px(4.0)).child(hero_label(f.label.clone(), false, p)).child(row).into_any_element()
+                    div().w_full().flex().flex_col().gap_token(Gap::Xs).child(hero_label(f.label.clone(), false, p)).child(row).into_any_element()
                 }
                 _ => div().into_any_element(),
             };
@@ -4378,7 +4378,7 @@ impl SchwarckApp {
         let mut body = if two_cols {
             form_grid(cells)
         } else {
-            div().w_full().flex().flex_col().gap(px(16.0)).children(cells.into_iter().map(|(c, _)| c))
+            div().w_full().flex().flex_col().gap_token(Gap::L).children(cells.into_iter().map(|(c, _)| c))
         };
         if let Some(note) = spec.note.clone() {
             body = body.child(hero_description(note, p));
@@ -4386,7 +4386,7 @@ impl SchwarckApp {
         // `<p className="rounded-2xl bg-surface-secondary p-3 text-sm …">`: el color es el `text-muted`
         // de `Modal.Body` tanto si hay algo como si no.
         if let Some((text, _)) = spec.callout.clone() {
-            body = body.child(div().w_full().rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm().text_color(p.muted).child(text));
+            body = body.child(div().w_full().rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Gap::M).text_sm().text_color(p.muted).child(text));
         }
         if let Some(err) = self.form_error.clone() {
             body = body.child(div().text_sm().text_color(p.danger).child(err));
@@ -4401,7 +4401,7 @@ impl SchwarckApp {
             .overflow_y_scroll()
             .child(body.px(px(spec.body_pad_x)).py(px(spec.body_pad_y))), ScrollAxis::Vertical, p.overlay);
 
-        let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0));
+        let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap_token(Gap::S);
         // `extra`: la papelera (`ConfirmButton variant="danger-soft" size="sm" isIconOnly`) y, entre
         // ella y los botones, `<span className="flex-1" />`.
         if spec.delete.is_some() {
@@ -4429,10 +4429,10 @@ impl SchwarckApp {
         let mut card = div()
             .relative()
             .w(px(spec.width))
-            .rounded(px(24.0))
+            .rounded_token(Radius::Panel)
             .bg(p.overlay)
             .shadow(p.overlay_shadow())
-            .p(px(24.0))
+            .p_token(Gap::Xl)
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
@@ -4452,9 +4452,9 @@ impl SchwarckApp {
                 Some((ico, tone, hint)) => div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Gap::M)
                     .pr(px(32.0))
-                    .child(div().size(px(38.0)).flex_none().rounded(px(12.0)).bg(p.tone_soft_bg(tone)).flex().items_center().justify_center().child(icon(ico, 18.0, p.tone_fg(tone))))
+                    .child(div().size(px(38.0)).flex_none().rounded_token(Radius::Control).bg(p.tone_soft_bg(tone)).flex().items_center().justify_center().child(icon(ico, 18.0, p.tone_fg(tone))))
                     .child(
                         div()
                             .flex_1()
@@ -5218,7 +5218,7 @@ impl SchwarckApp {
                 let body = div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap_token(Gap::M)
                     .child(div().text_sm().child("Este es el Drawer lateral derecho nativo de HeroUI v3 (220 ms ease-out-fluid)."))
                     .child(div().text_xs().text_color(p.muted).child("Se usa en Ventas › Clientes y Ventas › Leads para inspeccionar fichas sin abandonar la tabla o el embudo."))
                     .child(hero_stepper_horizontal(&[("Lead", ""), ("Propuesta", ""), ("Cliente", "")], 1, p))
@@ -5289,7 +5289,7 @@ impl SchwarckApp {
                 (262.0, popover_surface(anim_id, 280.0, col.into_any_element(), p).into_any_element())
             }
             IslandPopover::Alerts => {
-                let mut col = div().w(px(340.0)).p(px(8.0)).flex().flex_col().gap(px(10.0)).child(
+                let mut col = div().w(px(340.0)).p_token(Gap::S).flex().flex_col().gap(px(10.0)).child(
                     div()
                         .flex()
                         .items_center()
@@ -5335,9 +5335,9 @@ impl SchwarckApp {
                         col = col.child(
                             div()
                                 .id(ElementId::Name(format!("ntf-{i}").into()))
-                                .px(px(8.0))
+                                .px_token(Gap::S)
                                 .py(px(6.0))
-                                .rounded(px(12.0))
+                                .rounded_token(Radius::Control)
                                 .bg(p.surface_secondary)
                                 .hover(move |st| st.bg(hover))
                                 .cursor_pointer()
@@ -5366,7 +5366,7 @@ impl SchwarckApp {
                         );
                     }
                     if self.notifications.len() > 6 {
-                        col = col.child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("Y {} más.", self.notifications.len() - 6)));
+                        col = col.child(div().px_token(Gap::S).text_xs().text_color(p.muted).child(format!("Y {} más.", self.notifications.len() - 6)));
                     }
                 }
                 col = col.child(separator_h(p)).child(
@@ -5396,17 +5396,17 @@ impl SchwarckApp {
                     .p(px(6.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap_token(Gap::S)
                     .child(div().px(px(6.0)).flex().items_center().justify_between().child(div().text_xs().font_weight(FontWeight::MEDIUM).child("Tema")).child(theme_grp))
                     .child(
                         div()
-                            .px(px(8.0))
-                            .py(px(8.0))
+                            .px_token(Gap::S)
+                            .py_token(Gap::S)
                             .rounded(px(14.0))
                             .bg(p.surface_secondary)
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap_token(Gap::S)
                             .child(icon(IconName::Display, 16.0, p.muted))
                             .child(
                                 div()
@@ -5496,12 +5496,12 @@ impl SchwarckApp {
                 let title = div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap_token(Gap::S)
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .child(w.title)
                     .children(used.then(|| hero_chip("Ya está", Tone::Success, ChipVariant::Soft, Some(IconName::Check), false, p)));
-                let sizes = div().mt(px(4.0)).flex().gap(px(4.0)).children(w.sizes.iter().map(|sz| {
+                let sizes = div().mt(px(4.0)).flex().gap_token(Gap::Xs).children(w.sizes.iter().map(|sz| {
                     div()
                         .px(px(6.0))
                         .rounded(px(6.0))
@@ -5517,10 +5517,10 @@ impl SchwarckApp {
                     .h_full()
                     .flex()
                     .items_start()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
+                    .gap_token(Gap::M)
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .p(px(12.0))
+                    .p_token(Gap::M)
                     .text_color(p.muted)
                     .when(used, |el| el.opacity(0.6))
                     .when(!used, |el| {
@@ -5532,16 +5532,16 @@ impl SchwarckApp {
                                 this.push_toast(format!("«{wtitle}» añadido al final"), Tone::Success, cx);
                             }))
                     })
-                    .child(div().flex_none().size(px(40.0)).rounded(px(12.0)).bg(p.surface).flex().items_center().justify_center().child(icon(w.icon, 20.0, p.muted)))
+                    .child(div().flex_none().size(px(40.0)).rounded_token(Radius::Control).bg(p.surface).flex().items_center().justify_center().child(icon(w.icon, 20.0, p.muted)))
                     .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(2.0)).child(title).child(div().text_xs().child(w.desc)).child(sizes))
                     .children((!used).then(|| div().flex_none().child(icon(IconName::Plus, 16.0, p.muted))))
             });
             let card = div()
                 .relative()
                 .w(px(760.0))
-                .rounded(px(24.0))
+                .rounded_token(Radius::Panel)
                 .bg(p.overlay)
-                .p(px(24.0))
+                .p_token(Gap::Xl)
                 .shadow(p.overlay_shadow())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5551,20 +5551,20 @@ impl SchwarckApp {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(12.0))
+                        .gap_token(Gap::M)
                         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Añadir un widget"))
-                        .child(div().text_sm().text_color(p.muted).child("Elige qué quieres ver en este tablero. Luego lo cambias de tamaño o de sitio.")),
+                        .child(muted_text("Elige qué quieres ver en este tablero. Luego lo cambias de tamaño o de sitio.", p)),
                 )
                 .child(
                     scroll_shadow("wg-gallery-ss", div()
                         .id(("wg-gallery-scroll", self.modal_seq))
                         .mt(px(8.0))
                         .mx(px(-3.0))
-                        .px(px(4.0))
+                        .px_token(Gap::Xs)
                         .py(px(3.0))
                         .max_h(px((vh * 0.62).max(240.0)))
                         .overflow_y_scroll()
-                        .child(div().w_full().p(px(4.0)).grid().grid_cols(2).gap(px(8.0)).children(items)), ScrollAxis::Vertical, p.overlay),
+                        .child(div().w_full().p_token(Gap::Xs).grid().grid_cols(2).gap_token(Gap::S).children(items)), ScrollAxis::Vertical, p.overlay),
                 )
                 .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("wg-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx)))));
 
@@ -5592,10 +5592,10 @@ impl SchwarckApp {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .gap(px(4.0))
-                    .rounded(px(16.0))
+                    .gap_token(Gap::Xs)
+                    .rounded_token(Radius::Card)
                     .border_2()
-                    .p(px(12.0))
+                    .p_token(Gap::M)
                     .cursor_pointer()
                     .when(on, |el| el.border_color(accent_border).bg(p.accent.opacity(0.08)))
                     .when(!on, |el| el.border_color(gpui::transparent_black()).bg(p.surface_secondary).hover(move |s| s.border_color(default_border)))
@@ -5610,17 +5610,17 @@ impl SchwarckApp {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap_token(Gap::L)
                 .text_color(p.muted)
                 .child(div().text_sm().child("Empieza desde una plantilla con objetivos, alcance y calendario. Todo se puede cambiar en la propia hoja."))
-                .child(div().w_full().grid().grid_cols(2).gap(px(8.0)).children(options));
+                .child(div().w_full().grid().grid_cols(2).gap_token(Gap::S).children(options));
             let card = div()
                 .relative()
                 .w(px(560.0))
-                .rounded(px(24.0))
+                .rounded_token(Radius::Panel)
                 .bg(p.overlay)
                 .shadow(p.overlay_shadow())
-                .p(px(24.0))
+                .p_token(Gap::Xl)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .flex()
@@ -5633,7 +5633,7 @@ impl SchwarckApp {
                         .mx(px(-3.0))
                         .max_h(px((vh * 0.68).max(240.0)))
                         .overflow_y_scroll()
-                        .child(body.px(px(4.0)).py(px(7.0))), ScrollAxis::Vertical, p.overlay),
+                        .child(body.px_token(Gap::Xs).py(px(7.0))), ScrollAxis::Vertical, p.overlay),
                 )
                 .child(
                     div()
@@ -5642,7 +5642,7 @@ impl SchwarckApp {
                         .flex_wrap()
                         .items_center()
                         .justify_end()
-                        .gap(px(8.0))
+                        .gap_token(Gap::S)
                         .child(hero_button("pt-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_modal(cx))))
                         .child(hero_button("pt-submit", "Crear propuesta", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                             let key = this.proposal_template;
@@ -5679,9 +5679,9 @@ impl SchwarckApp {
                     }))
                     .into_any_element()
             });
-            let field = hero_search_field(Input::new(&self.in_1).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element(), clear, focused, p);
+            let field = hero_search_field(Input::new(&self.in_1).appearance(false).pl(px(8.0)).pr(px(8.0)).py_token(Gap::S).size_full().into_any_element(), clear, focused, p);
             let list: AnyElement = if hits.is_empty() {
-                div().p(px(16.0)).text_center().text_sm().text_color(p.muted).child(format!("Nada coincide con «{q}».")).into_any_element()
+                div().p_token(Gap::L).text_center().text_sm().text_color(p.muted).child(format!("Nada coincide con «{q}».")).into_any_element()
             } else {
                 scroll_shadow("pal-results-ss", div()
                     .id(("pal-results", self.modal_seq))
@@ -5689,10 +5689,10 @@ impl SchwarckApp {
                     .max_h(px(vh * 0.55))
                     .overflow_y_scroll()
                     .w_full()
-                    .p(px(4.0))
+                    .p_token(Gap::Xs)
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap_token(Gap::Xs)
                     .children(hits.into_iter().enumerate().map(|(i, h)| {
                         let target = h.target.clone();
                         hero_list_item_sel(ElementId::Name(format!("pal-{}", h.id).into()), h.label, Some(h.sub.into()), i == self.palette_sel, p)
@@ -5702,9 +5702,9 @@ impl SchwarckApp {
             };
             let card = div()
                 .w(px(560.0))
-                .rounded(px(24.0))
+                .rounded_token(Radius::Panel)
                 .bg(p.overlay)
-                .p(px(24.0))
+                .p_token(Gap::Xl)
                 .shadow(p.overlay_shadow())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -5717,7 +5717,7 @@ impl SchwarckApp {
                 }))
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap_token(Gap::M)
                 .child(field)
                 .child(list);
 
@@ -5882,7 +5882,7 @@ impl Render for SchwarckApp {
                     div()
                         .id("isl-tm-pause")
                         .h(px(32.0))
-                        .px(px(8.0))
+                        .px_token(Gap::S)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_hover))
                         .flex()
@@ -6047,8 +6047,8 @@ impl Render for SchwarckApp {
                         .top_0()
                         .left_0()
                         .right_0()
-                        .px(px(24.0))
-                        .pt(px(12.0))
+                        .px_token(Gap::Xl)
+                        .pt_token(Gap::M)
                         .flex()
                         .justify_center()
                         // Lo que rodea a la isla arrastra la ventana.
@@ -6066,19 +6066,19 @@ impl Render for SchwarckApp {
                                 .block_mouse_except_scroll()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Gap::S)
                                 // Logo + slider de zonas. Están dentro de la zona que arrastra la ventana, así que
                                 // tienen que quedarse con el clic (ver `claim_island_clicks`): si no, Windows lo toma
                                 // como el inicio de un arrastre y el slider no cambia de zona.
                                 .child(
-                                    claim_island_clicks(div().id("island-left").flex().items_center().gap(px(8.0)))
+                                    claim_island_clicks(div().id("island-left").flex().items_center().gap_token(Gap::S))
                                     // `<a href="#/inicio" className="rounded-full p-1"><img src="/favicon.svg" width="30" /></a>`.
                                     .child(
                                         div()
                                             .id("brand-logo")
                                             .flex_none()
                                             .rounded_full()
-                                            .p(px(4.0))
+                                            .p_token(Gap::Xs)
                                             .cursor_pointer()
                                             .child(schwarck_ui::brand_logo(30.0))
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Resumen, cx))).pressable(None, 999.0, p),
@@ -6089,7 +6089,7 @@ impl Render for SchwarckApp {
                                 .child(div().id("island-gap").flex_1().h(px(36.0)).window_control_area(gpui::WindowControlArea::Drag))
                                 // Controles de la derecha: igual que el slider, se quedan con el clic.
                                 .child(
-                                    claim_island_clicks(div().id("island-right").flex().items_center().gap(px(8.0)))
+                                    claim_island_clicks(div().id("island-right").flex().items_center().gap_token(Gap::S))
                                     // El espacio que se ve: Todos, GTC, PBR, FFH, TSM o Estudio.
                                     .child(
                                         icon_pill_lead("isl-space", space_lead, Some(space_label.into()), self.active_popover == Some(IslandPopover::Spaces), p)

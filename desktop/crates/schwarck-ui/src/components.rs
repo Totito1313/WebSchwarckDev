@@ -6,8 +6,8 @@ use crate::feedback::{Pressable, ripple_color};
 use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
-use crate::motion::{animate_fill, animate_toast_enter};
-use crate::tokens::{ControlSize, FIGURE_FONT, Palette, Radius, Space, Tone, UiTokenExt};
+use crate::motion::animate_fill;
+use crate::tokens::{FIGURE_FONT, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{AnimationExt, StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
@@ -883,43 +883,6 @@ pub fn kanban_column_header(
         }))
 }
 
-/// Columna `Kanban` HeroUI Pro interactiva (`Kanban.jsx:238-243`): `rounded-[1.75rem] bg-surface-secondary p-2`
-/// sin borde, con la lista de tarjetas en `flex-col gap-2 min-h-16`. Admite arrastrar y soltar.
-#[allow(clippy::too_many_arguments)]
-pub fn kanban_column_pro(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    count: usize,
-    meta: Option<SharedString>,
-    ico: IconName,
-    tone: Tone,
-    width: f32,
-    cards: Vec<AnyElement>,
-    p: Palette,
-) -> Stateful<Div> {
-    let empty = cards.is_empty();
-    div()
-        .id(id)
-        .w(px(width))
-        .flex_none()
-        .rounded(px(28.0))
-        .bg(p.surface_secondary)
-        .p(px(8.0))
-        .flex()
-        .flex_col()
-        .child(kanban_column_header(title.into(), count, meta, ico, tone, p))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(64.0))
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .children(cards)
-                .children(empty.then(|| kanban_drop_hint(p))),
-        )
-}
-
 /// Columna vacía de `Kanban.jsx:316`: `rounded-[1.25rem] border border-dashed px-3 py-6 text-center
 /// text-xs text-muted` con «Suelta aquí».
 pub fn kanban_drop_hint(p: Palette) -> Div {
@@ -1012,123 +975,8 @@ pub fn empty_state(
     box_el
 }
 
-/// `Toast` flotante animado HeroUI con icono SVG vectorial semántico (CERO emojis!).
-pub fn toast_banner(
-    seq: u64,
-    msg: impl Into<SharedString>,
-    tone: Tone,
-    p: Palette,
-) -> impl IntoElement {
-    animate_toast_enter(ElementId::Name(format!("toast-{seq}").into()), toast_card(seq, msg.into(), tone, p))
-}
-
-/// El mismo aviso mientras se va: baja 10 px y se desvanece en 180 ms.
-pub fn toast_banner_leaving(
-    seq: u64,
-    msg: impl Into<SharedString>,
-    tone: Tone,
-    p: Palette,
-) -> impl IntoElement {
-    toast_card(seq, msg.into(), tone, p).with_animation(
-        ElementId::Name(format!("toast-out-{seq}").into()),
-        gpui::Animation::new(std::time::Duration::from_millis(180)).with_easing(crate::motion::ease_out_fluid),
-        |this, delta| this.opacity(1.0 - delta).mb(px(-10.0 * delta)),
-    )
-}
-
 /// Cuánto dura un aviso en pantalla; la línea fina del pie se vacía en ese tiempo.
 pub const TOAST_MS: u64 = 4000;
-
-fn toast_card(seq: u64, msg: SharedString, tone: Tone, p: Palette) -> Div {
-    let ico = match tone {
-        Tone::Success => IconName::CircleCheck,
-        Tone::Warning => IconName::TriangleExclamation,
-        Tone::Danger => IconName::CircleExclamation,
-        _ => IconName::CircleInfo,
-    };
-    let fg = p.tone_fg(tone);
-    let badge_bg = p.tone_soft_bg(tone);
-    // `Toast` de Hero UI: tarjeta `overlay` redondeada, icono en su insignia y el texto. El tiempo
-    // que le queda va en una pista fina DENTRO del relleno (con sus esquinas redondas), no pegada
-    // al borde, donde el radio de la tarjeta la cortaba.
-    let fill = div()
-        .h_full()
-        .rounded_full()
-        .bg(fg.opacity(0.55))
-        .with_animation(
-            ElementId::Name(format!("toast-timer-{seq}").into()),
-            gpui::Animation::new(std::time::Duration::from_millis(TOAST_MS)),
-            |this, delta| this.w(gpui::relative(1.0 - delta)),
-        );
-    let track = div().w_full().h(px(3.0)).rounded_full().bg(p.surface_tertiary).child(fill);
-    div()
-        .min_w(px(280.0))
-        .max_w(px(420.0))
-        .rounded(px(20.0))
-        .bg(p.overlay)
-        .shadow(p.overlay_shadow())
-        .px(px(14.0))
-        .pt(px(12.0))
-        .pb(px(10.0))
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(28.0))
-                        .h(px(28.0))
-                        .rounded_full()
-                        .bg(badge_bg)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(ico, 15.0, fg)),
-                )
-                .child(div().flex_1().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(msg)),
-        )
-        .child(track)
-}
-
-/// Compatibilidad simple de píldora sin registro (para usos estáticos puntuales).
-pub fn segment_pill_static(
-    id: impl Into<ElementId>,
-    ico: Option<IconName>,
-    label: impl Into<SharedString>,
-    active: bool,
-    p: Palette,
-) -> Stateful<Div> {
-    let fg = if active { p.segment_fg } else { p.muted };
-    let mut el = div()
-        .id(id)
-        .h_control(ControlSize::Sm)
-        .px(px(14.0))
-        .rounded_token(Radius::Pill)
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .text_color(fg);
-    if active {
-        el = el.bg(p.segment).shadow(p.segment_shadow());
-    } else {
-        el = el
-            .bg(Palette::transparent())
-            .hover(move |s| s.text_color(p.fg));
-    }
-    if let Some(i) = ico {
-        el = el.child(icon(i, 15.0, fg));
-    }
-    el.child(label.into())
-        .ripple(ripple_color(p), f32::MAX)
-}
 
 #[cfg(test)]
 mod tests {

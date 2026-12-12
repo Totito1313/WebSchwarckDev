@@ -5,7 +5,7 @@
 //! apertura de `Popover`/`Dropdown`/`Modal`, toasts y animación de gráficos.
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt, Div, ElementId, SharedString, Styled, ease_in_out, ease_out_quint,
+    Animation, AnimationElement, AnimationExt, Div, ElementId, SharedString, Styled,
     pulsating_between, px, relative,
 };
 use std::cell::RefCell;
@@ -81,11 +81,6 @@ pub fn animate_screen_fade_out(id: impl Into<ElementId>, el: Div) -> AnimationEl
         Animation::new(Duration::from_millis(110)).with_easing(ease_out_fluid),
         |this, delta| this.opacity((1.0 - delta).max(0.0)),
     )
-}
-
-/// Alias compatible con código existente.
-pub fn animate_screen_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
-    animate_screen_fade_in(id, el)
 }
 
 /// Deslizamiento fluido del indicador activo en `Tabs` / `Segment` (`250 ms`, `ease_out_fluid`).
@@ -185,34 +180,6 @@ pub fn animate_toast_enter(id: impl Into<ElementId>, el: Div) -> AnimationElemen
     )
 }
 
-/// Animación de crecimiento vertical para barras de gráficos (`340 ms`, `ease_out_quint`).
-pub fn animate_bar_height(
-    id: impl Into<ElementId>,
-    target_px: f32,
-    el: Div,
-) -> AnimationElement<Div> {
-    let clamped = target_px.max(2.0);
-    el.with_animation(
-        id,
-        Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
-        move |this, delta| this.h(px((clamped * delta).max(2.0))),
-    )
-}
-
-/// Animación de crecimiento horizontal para barras de progreso y medidores (`320 ms`, `ease_in_out`).
-pub fn animate_meter_width(
-    id: impl Into<ElementId>,
-    target_px: f32,
-    el: Div,
-) -> AnimationElement<Div> {
-    let clamped = target_px.max(0.0);
-    el.with_animation(
-        id,
-        Animation::new(Duration::from_millis(320)).with_easing(ease_in_out),
-        move |this, delta| this.w(px(clamped * delta)),
-    )
-}
-
 /// Relleno de una barra de progreso que crece de 0 a `ratio` (fracción del riel, `560 ms`,
 /// `ease_out_fluid`). El `id` lleva el valor, así un cambio vuelve a crecer desde el anterior cero.
 pub fn animate_fill(id: impl Into<SharedString>, ratio: f32, el: Div) -> AnimationElement<Div> {
@@ -289,28 +256,10 @@ pub fn animate_tooltip_fade(id: impl Into<ElementId>, el: Div) -> AnimationEleme
     )
 }
 
-/// Deslizamiento suave de la banda activa entre columnas al mover el cursor sobre gráficos (`175 ms`, `ease_out_fluid`).
-pub fn animate_hover_band_slide(
-    id: impl Into<ElementId>,
-    from_x: f32,
-    to_x: f32,
-    band_w: f32,
-    el: Div,
-) -> AnimationElement<Div> {
-    let bw = band_w.max(8.0);
-    el.with_animation(
-        id,
-        Animation::new(Duration::from_millis(175)).with_easing(ease_out_fluid),
-        move |this, delta| {
-            let x = from_x + (to_x - from_x) * delta;
-            this.left(px(x)).w(px(bw))
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::ease_out_quint;
 
     #[test]
     fn easing_functions_stay_within_normalized_bounds() {

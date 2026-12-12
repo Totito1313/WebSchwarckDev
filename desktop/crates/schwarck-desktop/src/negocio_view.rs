@@ -636,7 +636,7 @@ fn area_field(app: &SchwarckApp, k: &str, label_icon: Option<IconName>, p: Palet
     let (_, label, _, _) = AREAS.iter().find(|f| f.0 == k).copied().unwrap_or(("", "", 2, ""));
     let st = app.neg.area(k);
     let control = hero_field_frame(div().w_full().px(px(2.0)).child(Textarea::new(st).appearance(false)).into_any_element(), app.focused_input == Some(st.entity_id()), false, None, p);
-    let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(4.0));
+    let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().gap_token(Space::Xs);
     col = match label_icon {
         Some(i) => col.child(div().flex().items_center().gap(px(6.0)).child(icon(i, 14.0, p.muted)).child(hero_label(label.to_string(), false, p))),
         None => col.child(hero_label(label.to_string(), false, p)),
@@ -646,12 +646,12 @@ fn area_field(app: &SchwarckApp, k: &str, label_icon: Option<IconName>, p: Palet
 
 /// Dos columnas que pasan a una cuando no caben (`sm:grid-cols-2`).
 fn two(a: Div, b: Div) -> Div {
-    div().w_full().flex().flex_wrap().gap(px(16.0)).child(a.flex_1().min_w(px(240.0))).child(b.flex_1().min_w(px(240.0)))
+    div().w_full().flex().flex_wrap().gap_token(Space::L).child(a.flex_1().min_w(px(240.0))).child(b.flex_1().min_w(px(240.0)))
 }
 
 /// Lo de la izquierda y una columna de 400 px a la derecha (`xl:grid-cols-[minmax(0,1fr)_400px]`).
 fn with_side(main: Div, side: Div) -> Div {
-    div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(main.flex_1().min_w(px(520.0))).child(side.w(px(400.0)).flex_none())
+    div().w_full().flex().flex_wrap().items_start().gap_token(Space::L).child(main.flex_1().min_w(px(520.0))).child(side.w(px(400.0)).flex_none())
 }
 
 /// El logo guardado, a `side` px: la imagen, el logo de Schwarck o nada.
@@ -676,7 +676,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         "conexiones" => crate::conexiones_view::render(app, p, cx),
         _ => perfil(app, p),
     };
-    div().w_full().flex().flex_col().gap(px(16.0)).child(identity_card(app, p, cx)).child(body).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::L).child(identity_card(app, p, cx)).child(body).into_any_element()
 }
 
 fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -706,8 +706,8 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
     // logo va a 76 px para que ninguna esquina lo corte. GPUI no recorta a los hijos por las esquinas
     // redondeadas, así que el fondo de dentro lleva su propio redondeo.
     let inner = match logo_view(app, &logo_url, 76.0) {
-        Some(el) => div().size_full().rounded(px(24.0)).overflow_hidden().bg(gpui::white()).flex().items_center().justify_center().child(el),
-        None => div().size_full().rounded(px(24.0)).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
+        Some(el) => div().size_full().rounded_token(Radius::Panel).overflow_hidden().bg(gpui::white()).flex().items_center().justify_center().child(el),
+        None => div().size_full().rounded_token(Radius::Panel).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
     };
     let tile = div()
         .id("neg-logo")
@@ -730,8 +730,8 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(4.0))
-                .rounded(px(24.0))
+                .gap_token(Space::Xs)
+                .rounded_token(Radius::Panel)
                 .bg(gpui::black().opacity(0.55))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
@@ -771,7 +771,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         .flex_1()
         .flex_col()
         .gap(px(6.0))
-        .pb(px(4.0))
+        .pb_token(Space::Xs)
         .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(ng::eyebrow(s).to_uppercase()))
         .child(div().truncate().text_size(px(30.0)).line_height(px(36.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(shown_name));
     who = if tagline.is_empty() {
@@ -805,7 +805,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         .min_w(px(0.0))
         .flex_col()
         .items_start()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(prof.title()))
         .child(div().text_xs().text_color(p.muted).child(prof.missing_text()));
     if let Some(next) = prof.missing.first().copied() {
@@ -815,9 +815,9 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_go_check(next, cx))),
         );
     }
-    let progress = div().w(px(320.0)).flex_none().flex().items_center().gap(px(16.0)).rounded(px(24.0)).bg(p.surface_secondary).p(px(12.0)).pr(px(16.0)).mb(px(4.0)).child(ring).child(text);
+    let progress = div().w(px(320.0)).flex_none().flex().items_center().gap_token(Space::L).rounded_token(Radius::Panel).bg(p.surface_secondary).p_token(Space::M).pr(px(16.0)).mb(px(4.0)).child(ring).child(text);
 
-    let head = div().relative().mt(px(-64.0)).px(px(28.0)).pb(px(8.0)).flex().flex_wrap().items_end().gap(px(20.0)).child(tile).child(who).child(progress);
+    let head = div().relative().mt(px(-64.0)).px(px(28.0)).pb_token(Space::S).flex().flex_wrap().items_end().gap(px(20.0)).child(tile).child(who).child(progress);
 
     // Lo que llevas hecho con este nombre.
     let stats: [(&str, usize, IconName, Section); 4] = [
@@ -826,7 +826,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         ("Proyectos", app.snapshot.projects.len(), IconName::Folder, Section::Proyectos),
         ("Servicios", app.snapshot.catalog.len(), IconName::Box, Section::Catalogo),
     ];
-    let mut row = div().w_full().flex().px(px(20.0)).pt(px(12.0)).gap(px(1.0));
+    let mut row = div().w_full().flex().px(px(20.0)).pt_token(Space::M).gap(px(1.0));
     for (label, value, ico, sec) in stats {
         row = row.child(
             div()
@@ -836,10 +836,10 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .min_w(px(0.0))
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
-                .px(px(12.0))
-                .py(px(8.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Card)
+                .px_token(Space::M)
+                .py_token(Space::S)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_secondary))
                 .child(icon_tile(ico, 36.0, None, p))
@@ -856,30 +856,21 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
     }
 
     // Las pestañas.
-    let idx = TABS.iter().position(|(k, _)| *k == app.neg.tab).unwrap_or(0);
-    let items: Vec<AnyElement> = TABS
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, l))| {
-            let ico = match k {
-                "marca" => IconName::Palette,
-                "facturacion" => IconName::Receipt,
-                "escritorio" => IconName::Display,
-                "conexiones" => IconName::CloudCheck,
-                _ => IconName::Briefcase,
-            };
-            tab_item(ElementId::Name(format!("neg-tab-{k}").into()), Some(ico), l, i == idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_go_tab(k, cx)))
-                .into_any_element()
-        })
-        .collect();
+    let icon_of = |k: &str| match k {
+        "marca" => IconName::Palette,
+        "facturacion" => IconName::Receipt,
+        "escritorio" => IconName::Display,
+        "conexiones" => IconName::CloudCheck,
+        _ => IconName::Briefcase,
+    };
+    let tabs = crate::shared::count_tabs(app, "neg-tabs", TABS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), app.neg.tab, |this, k, cx| this.neg_go_tab(k, cx), p, cx).scrollable("neg-tabs-scroll", p.surface);
     // La píldora con la que se cambia de vista en toda la app (decisión de Alan, 12 dic); en
     // estrecho se desliza de lado en vez de cortarse.
     let tabs = div()
         .px(px(20.0))
-        .pt(px(4.0))
-        .pb(px(16.0))
-        .child(ScrollArea::horizontal("neg-tabs-scroll", p.surface).child(div().flex_none().child(sliding_tabs(&app.tabs_reg, "neg-tabs", idx, TabsVariant::Track, items, p))));
+        .pt_token(Space::Xs)
+        .pb_token(Space::L)
+        .child(tabs);
 
     hero_card(CardVariant::Default, p).p(px(0.0)).gap(px(0.0)).overflow_hidden().child(cover).child(head).child(row).child(tabs).into_any_element()
 }
@@ -898,7 +889,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
     let tax = ng::text(s, "taxId");
     let year = &today_iso()[..4];
     let number = ng::next_number("invoice", year, app.snapshot.docs.iter().map(|d| d.number.as_str()));
-    let mut brand = div().flex().min_w(px(0.0)).items_center().gap(px(12.0));
+    let mut brand = div().flex().min_w(px(0.0)).items_center().gap_token(Space::M);
     if let Some(logo) = logo_view(app, &ng::text(s, "logo"), 40.0) {
         brand = brand.child(div().max_w(px(96.0)).max_h(px(40.0)).flex().items_center().child(logo));
     }
@@ -922,8 +913,8 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(16.0))
-        .rounded(px(16.0))
+        .gap_token(Space::L)
+        .rounded_token(Radius::Card)
         .bg(gpui::white())
         .p(px(20.0))
         .text_size(px(12.0))
@@ -936,11 +927,11 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
                 .flex()
                 .items_start()
                 .justify_between()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(brand)
                 .child(div().flex_none().flex().flex_col().items_end().child(eyebrow("Factura")).child(div().font_weight(FontWeight::SEMIBOLD).text_color(accent).child(number))),
         )
-        .child(div().flex().gap(px(16.0)).child(from).child(to))
+        .child(div().flex().gap_token(Space::L).child(from).child(to))
         .child(
             div()
                 .flex()
@@ -948,7 +939,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
                 .justify_between()
                 .border_t_1()
                 .border_color(gpui::black().opacity(0.05))
-                .pt(px(12.0))
+                .pt_token(Space::M)
                 .child(format!("Vence en {} días", ng::num(s, "dueDays").round() as i64))
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(ink).child(format!("Total en {currency}"))),
         );
@@ -960,10 +951,10 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
                 .flex()
                 .items_end()
                 .justify_between()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .text_size(px(11.0))
                 .child(div().flex_1().min_w(px(0.0)).text_color(muted).child(notes))
-                .child(div().flex_none().border_t_1().border_color(ink.opacity(0.4)).pt(px(4.0)).italic().text_color(ink).child(if signature.is_empty() { name } else { signature })),
+                .child(div().flex_none().border_t_1().border_color(ink.opacity(0.4)).pt_token(Space::Xs).italic().text_color(ink).child(if signature.is_empty() { name } else { signature })),
         );
     }
     card("Así te ven tus clientes", "El encabezado de tu próxima factura, con tus datos de hoy.", None, sheet, p)
@@ -979,7 +970,7 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
         div()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(two(text_field(app, "name", p), text_field(app, "taxId", p)))
             .child(text_field(app, "tagline", p))
             .child(two(text_field(app, "industry", p), text_field(app, "founded", p)))
@@ -990,10 +981,10 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
         "Contacto",
         "Cómo te encuentran tus clientes.",
         None,
-        div().flex().flex_col().gap(px(16.0)).child(two(text_field(app, "email", p), text_field(app, "phone", p))).child(text_field(app, "website", p)).child(area_field(app, "address", None, p)),
+        div().flex().flex_col().gap_token(Space::L).child(two(text_field(app, "email", p), text_field(app, "phone", p))).child(text_field(app, "website", p)).child(area_field(app, "address", None, p)),
         p,
     );
-    let mut grid = div().flex().flex_col().gap(px(12.0));
+    let mut grid = div().flex().flex_col().gap_token(Space::M);
     let socials: Vec<Div> = ng::SOCIALS
         .iter()
         .map(|(k, name, _)| {
@@ -1006,13 +997,13 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
                 "facebook" => IconName::Persons,
                 _ => IconName::PaperPlane,
             };
-            let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+            let input = Input::new(st).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
             div()
                 .w_full()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .child(div().flex().items_center().gap(px(6.0)).child(icon(ico, 14.0, p.muted)).child(hero_label(name.to_string(), false, p)))
                 .child(hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p))
         })
@@ -1025,7 +1016,7 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
         });
     }
     let nets = card("Redes", "Donde te siguen. Vacías, no salen en ningún sitio.", None, grid, p);
-    with_side(div().flex().flex_col().gap(px(16.0)).child(who).child(contact).child(nets), div().flex().flex_col().gap(px(16.0)).child(preview(app, p))).into_any_element()
+    with_side(div().flex().flex_col().gap_token(Space::L).child(who).child(contact).child(nets), div().flex().flex_col().gap_token(Space::L).child(preview(app, p))).into_any_element()
 }
 
 /* ── Identidad de marca ──────────────────────────────────────────────── */
@@ -1035,10 +1026,10 @@ fn marca(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyEle
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(en_uso(app, p, cx))
-        .child(div().w_full().flex().flex_wrap().gap(px(16.0)).child(colores(app, p, cx).flex_1().min_w(px(420.0))).child(tipografia(app, p, cx).flex_1().min_w(px(420.0))))
-        .child(div().w_full().flex().flex_wrap().gap(px(16.0)).child(logos(app, p, cx).flex_1().min_w(px(420.0))).child(documentos(app, p, cx).flex_1().min_w(px(420.0))))
+        .child(div().w_full().flex().flex_wrap().gap_token(Space::L).child(colores(app, p, cx).flex_1().min_w(px(420.0))).child(tipografia(app, p, cx).flex_1().min_w(px(420.0))))
+        .child(div().w_full().flex().flex_wrap().gap_token(Space::L).child(logos(app, p, cx).flex_1().min_w(px(420.0))).child(documentos(app, p, cx).flex_1().min_w(px(420.0))))
         .child(voz(app, p, cx))
         .into_any_element()
 }
@@ -1060,11 +1051,11 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             None => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(c2).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_color(i2).child(ng::initial(&name)).into_any_element(),
         }
     };
-    let frame = |label: &str, el: Div| div().flex_1().min_w(px(220.0)).flex().flex_col().gap(px(8.0)).child(el.h(px(168.0)).w_full().rounded(px(20.0)).overflow_hidden()).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+    let frame = |label: &str, el: Div| div().flex_1().min_w(px(220.0)).flex().flex_col().gap_token(Space::S).child(el.h(px(168.0)).w_full().rounded(px(20.0)).overflow_hidden()).child(div().text_xs().text_color(p.muted).child(label.to_string()));
     let business = div().bg(c1).p(px(18.0)).flex().flex_col().justify_between().child(logo(44.0)).child(
         div().flex().flex_col().gap(px(2.0)).child(div().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(i1).child(name.clone())).child(div().truncate().text_xs().text_color(i1.opacity(0.75)).child(if site.is_empty() { tagline.clone() } else { site.clone() })),
     );
-    let post = div().bg(linear_gradient(135.0, linear_color_stop(c2, 0.0), linear_color_stop(c3, 1.0))).p(px(18.0)).flex().flex_col().justify_between().child(div().text_xl().line_height(px(26.0)).font_weight(FontWeight::BOLD).text_color(i2).line_clamp(3).child(tagline)).child(div().flex().items_center().gap(px(8.0)).child(logo(24.0)).child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(i2).child(name)));
+    let post = div().bg(linear_gradient(135.0, linear_color_stop(c2, 0.0), linear_color_stop(c3, 1.0))).p(px(18.0)).flex().flex_col().justify_between().child(div().text_xl().line_height(px(26.0)).font_weight(FontWeight::BOLD).text_color(i2).line_clamp(3).child(tagline)).child(div().flex().items_center().gap_token(Space::S).child(logo(24.0)).child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(i2).child(name)));
     let half = |bg: gpui::Hsla, label: &str, hex: &str, base: &str| {
         // El enlace, en el primer color que se lea sobre ese fondo.
         let link = [&h2, &h3, &h1].into_iter().find(|c| ng::contrast(c, base) >= 4.5).cloned().unwrap_or_else(|| hex.to_string());
@@ -1078,7 +1069,7 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             this.push_toast("Identidad copiada", Tone::Success, cx);
         }))
         .into_any_element();
-    card("Tu marca en uso", "Así se ve con lo que eliges abajo. Cambia al momento.", Some(copy), div().w_full().flex().flex_wrap().gap(px(16.0)).child(frame("Tarjeta", business)).child(frame("Publicación", post)).child(frame("Botones y enlaces, en claro y en oscuro", buttons)), p)
+    card("Tu marca en uso", "Así se ve con lo que eliges abajo. Cambia al momento.", Some(copy), div().w_full().flex().flex_wrap().gap_token(Space::L).child(frame("Tarjeta", business)).child(frame("Publicación", post)).child(frame("Botones y enlaces, en claro y en oscuro", buttons)), p)
 }
 
 fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -1099,13 +1090,13 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(24.0))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Panel)
             .border_1()
             .border_dashed()
             .border_color(p.border)
-            .px(px(24.0))
-            .py(px(32.0))
+            .px_token(Space::Xl)
+            .py_token(Space::Xxl)
             .cursor_pointer()
             .hover(|s| s.bg(p.surface_secondary))
             .child(dots)
@@ -1115,7 +1106,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
         return card("Colores", "Tu paleta. Cualquiera puede ser el color de tus documentos.", Some(add), empty, p);
     }
     // La franja con toda la paleta.
-    let mut strip = div().h(px(80.0)).flex().overflow_hidden().rounded(px(16.0)).border_1().border_color(p.border);
+    let mut strip = div().h(px(80.0)).flex().overflow_hidden().rounded_token(Radius::Card).border_1().border_color(p.border);
     for c in &colors {
         let ink = hexc(ng::ink_on(&c.hex));
         strip = strip.child(
@@ -1132,7 +1123,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                 .child(div().truncate().text_size(px(10.0)).text_color(ink.opacity(0.8)).child(c.hex.to_uppercase())),
         );
     }
-    let mut list = div().flex().flex_col().gap(px(8.0));
+    let mut list = div().flex().flex_col().gap_token(Space::S);
     for (i, c) in colors.iter().enumerate() {
         let id = c.id.clone();
         let edit_open = app.menu.is_open(&format!("neg:edit:{id}"));
@@ -1142,7 +1133,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
             div()
                 .id(ElementId::Name(format!("neg-col-sw-{id}").into()))
                 .size(px(40.0))
-                .rounded(px(12.0))
+                .rounded_token(Radius::Control)
                 .bg(hexc(&c.hex))
                 .border_1()
                 .border_color(gpui::black().opacity(0.08))
@@ -1167,26 +1158,26 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                         })).pressable(None, 999.0, p),
                 );
             }
-            let hex_in = Input::new(&app.neg.color_hex).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+            let hex_in = Input::new(&app.neg.color_hex).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
             let body = panel_box(
                 256.0,
                 vec![
                     div().h(px(48.0)).rounded(px(14.0)).bg(hexc(&c.hex)).into_any_element(),
                     div()
-                        .pt(px(8.0))
+                        .pt_token(Space::S)
                         .child(hero_field_group(hex_in.into_any_element(), app.focused_input == Some(app.neg.color_hex.entity_id()), false, p))
                         .into_any_element(),
-                    presets.pt(px(10.0)).pb(px(4.0)).into_any_element(),
+                    presets.pt(px(10.0)).pb_token(Space::Xs).into_any_element(),
                 ],
                 p,
             )
-            .p(px(12.0));
+            .p_token(Space::M);
             swatch = swatch.child(crate::pages_view::below_start(app.menu.seq(), 40.0, body));
         }
         let name_st = app.neg.color_names.iter().find(|(x, _)| *x == id).map(|(_, e)| e.clone());
         let name_el = match name_st {
-            Some(st) => Input::new(&st).appearance(false).px(px(4.0)).py(px(2.0)).w_full().font_weight(FontWeight::MEDIUM).into_any_element(),
-            None => div().px(px(4.0)).font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element(),
+            Some(st) => Input::new(&st).appearance(false).px_token(Space::Xs).py(px(2.0)).w_full().font_weight(FontWeight::MEDIUM).into_any_element(),
+            None => div().px_token(Space::Xs).font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element(),
         };
         let idm = id.clone();
         let mut more = div().relative().child(
@@ -1213,18 +1204,18 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .p(px(8.0))
+                .p_token(Space::S)
                 .pr(px(6.0))
                 .child(swatch)
-                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().text_sm().text_color(p.fg).child(name_el).child(div().px(px(4.0)).truncate().text_xs().text_color(p.muted).child(if ng::is_hex(&c.hex) { format!("{} · {}", c.hex.to_uppercase(), ng::color_use(&c.hex)) } else { c.hex.to_uppercase() })))
+                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().text_sm().text_color(p.fg).child(name_el).child(div().px_token(Space::Xs).truncate().text_xs().text_color(p.muted).child(if ng::is_hex(&c.hex) { format!("{} · {}", c.hex.to_uppercase(), ng::color_use(&c.hex)) } else { c.hex.to_uppercase() })))
                 .when(doc_accent.eq_ignore_ascii_case(&c.hex), |d| d.child(hero_chip("En documentos", Tone::Accent, ChipVariant::Soft, None, false, p)))
                 .child(more),
         );
     }
-    card("Colores", "Tu paleta. Cualquiera puede ser el color de tus documentos.", Some(add), div().flex().flex_col().gap(px(12.0)).child(strip).child(list), p)
+    card("Colores", "Tu paleta. Cualquiera puede ser el color de tus documentos.", Some(add), div().flex().flex_col().gap_token(Space::M).child(strip).child(list), p)
 }
 
 fn font_select(app: &SchwarckApp, which: &'static str, label: &str, value: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -1245,7 +1236,7 @@ fn font_select(app: &SchwarckApp, which: &'static str, label: &str, value: &str,
             .collect();
         wrap = wrap.child(crate::pages_view::below_start(app.menu.seq(), 36.0, panel_box(240.0, rows, p)));
     }
-    div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(hero_label(label.to_string(), false, p)).child(wrap)
+    div().w_full().min_w(px(0.0)).flex().flex_col().gap_token(Space::Xs).child(hero_label(label.to_string(), false, p)).child(wrap)
 }
 
 fn tipografia(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
@@ -1260,25 +1251,25 @@ fn tipografia(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
         .flex_1()
         .flex_col()
         .justify_center()
-        .gap(px(8.0))
-        .rounded(px(16.0))
+        .gap_token(Space::S)
+        .rounded_token(Radius::Card)
         .bg(p.surface_secondary)
         .p(px(20.0))
-        .child(div().flex().items_baseline().gap(px(16.0)).child(div().text_size(px(48.0)).line_height(px(48.0)).font_weight(FontWeight::BOLD).text_color(p.fg).child("Aa")).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", fam(&heading), fam(&body)))))
+        .child(div().flex().items_baseline().gap_token(Space::L).child(div().text_size(px(48.0)).line_height(px(48.0)).font_weight(FontWeight::BOLD).text_color(p.fg).child("Aa")).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", fam(&heading), fam(&body)))))
         .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if name.is_empty() { "Tu negocio".to_string() } else { name }))
         .child(div().text_sm().text_color(p.muted).child(if tagline.is_empty() { "Así se lee un párrafo escrito con tu letra de textos: claro, cercano y con tu estilo.".to_string() } else { tagline }));
     card(
         "Tipografía",
         "La letra de tus títulos y la de tus textos.",
         None,
-        div().flex().flex_1().flex_col().gap(px(16.0)).child(two(font_select(app, "heading", "Títulos", &heading, p, cx), font_select(app, "body", "Textos", &body, p, cx))).child(sample),
+        div().flex().flex_1().flex_col().gap_token(Space::L).child(two(font_select(app, "heading", "Títulos", &heading, p, cx), font_select(app, "body", "Textos", &body, p, cx))).child(sample),
         p,
     )
 }
 
 fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let s = &app.biz;
-    let mut grid = div().w_full().flex().flex_wrap().gap(px(12.0));
+    let mut grid = div().w_full().flex().flex_wrap().gap_token(Space::M);
     for (slot, name, hint) in ng::LOGO_SLOTS {
         let dark = slot == "light";
         let main_url = ng::text(s, "logo");
@@ -1291,9 +1282,9 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             gpui::img(local).size(px(96.0)).object_fit(gpui::ObjectFit::Contain).into_any_element()
         } else if let Some(f) = &extra {
             // Las versiones extra: la imagen si está en este equipo; si no, su nombre.
-            div().flex().flex_col().items_center().gap(px(4.0)).px(px(8.0)).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(div().max_w_full().truncate().child(f.name.clone())).into_any_element()
+            div().flex().flex_col().items_center().gap_token(Space::Xs).px_token(Space::S).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(div().max_w_full().truncate().child(f.name.clone())).into_any_element()
         } else {
-            div().flex().flex_col().items_center().gap(px(4.0)).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(if slot == "main" && app.neg.logo_busy { "Subiendo…" } else { "Subir" }).into_any_element()
+            div().flex().flex_col().items_center().gap_token(Space::Xs).text_xs().text_color(if dark { gpui::white().opacity(0.7) } else { p.muted }).child(icon(IconName::Picture, 20.0, if dark { gpui::white().opacity(0.7) } else { p.muted })).child(if slot == "main" && app.neg.logo_busy { "Subiendo…" } else { "Subir" }).into_any_element()
         };
         let mut tile = div()
             .id(ElementId::Name(format!("neg-logo-{slot}").into()))
@@ -1304,9 +1295,9 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             .items_center()
             .justify_center()
             .overflow_hidden()
-            .rounded(px(16.0))
+            .rounded_token(Radius::Card)
             .bg(bg)
-            .p(px(12.0))
+            .p_token(Space::M)
             .cursor_pointer()
             .child(content);
         tile = if has { tile.border_1().border_color(gpui::black().opacity(0.05)) } else { tile.border_1().border_dashed().border_color(p.border) };
@@ -1335,7 +1326,7 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
                 .min_w(px(120.0))
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(tile)
                 .when(has, |d| d.child(corner))
                 .child(div().flex().min_w(px(0.0)).flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name)).child(div().truncate().text_xs().text_color(p.muted).child(hint))),
@@ -1354,13 +1345,13 @@ fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(8.0))
-            .rounded(px(24.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Panel)
             .border_1()
             .border_dashed()
             .border_color(p.border)
-            .px(px(24.0))
-            .py(px(32.0))
+            .px_token(Space::Xl)
+            .py_token(Space::Xxl)
             .child(icon(IconName::FileText, 28.0, p.muted))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Tu manual de marca, aquí"))
             .child(div().max_w(px(320.0)).text_center().text_sm().text_color(p.muted).child("O cualquier archivo de tu identidad: guías, plantillas, tarjetas. Hasta 50 MB cada uno, guardados en Supabase."))
@@ -1374,11 +1365,11 @@ fn documentos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .p(px(8.0))
+                    .gap_token(Space::M)
+                    .rounded_token(Radius::Card)
+                    .p_token(Space::S)
                     .hover(|s| s.bg(p.surface_secondary))
-                    .child(div().size(px(40.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(if f.is_pdf() { p.chip_soft_bg(Tone::Danger) } else { p.surface_secondary }).child(icon(if f.is_pdf() { IconName::FileText } else { IconName::Picture }, 20.0, if f.is_pdf() { p.danger } else { p.muted })))
+                    .child(div().size(px(40.0)).flex_none().flex().items_center().justify_center().rounded_token(Radius::Control).bg(if f.is_pdf() { p.chip_soft_bg(Tone::Danger) } else { p.surface_secondary }).child(icon(if f.is_pdf() { IconName::FileText } else { IconName::Picture }, 20.0, if f.is_pdf() { p.danger } else { p.muted })))
                     .child(
                         div()
                             .id(ElementId::Name(format!("neg-doc-{}", f.id).into()))
@@ -1476,7 +1467,7 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
         div()
             .flex()
             .flex_col()
-            .gap(px(24.0))
+            .gap_token(Space::Xl)
             .child(
                 div()
                     .flex()
@@ -1508,7 +1499,7 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
             .flex()
             .flex_col()
             .gap(px(20.0))
-            .child(div().flex().flex_wrap().items_end().gap(px(24.0)).child(text_field(app, "taxLabel", p).w(px(144.0))).child(stepper("neg-tax", "Porcentaje", format!("{tax_rate}"), "taxRate", 1.0, 0.0, 100.0, p, cx)))
+            .child(div().flex().flex_wrap().items_end().gap_token(Space::Xl).child(text_field(app, "taxLabel", p).w(px(144.0))).child(stepper("neg-tax", "Porcentaje", format!("{tax_rate}"), "taxRate", 1.0, 0.0, 100.0, p, cx)))
             .child(
                 switch_field(
                     "neg-autotax",
@@ -1538,23 +1529,23 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
         "Textos por defecto",
         "Van en cada documento nuevo. Para textos que eliges en cada caso, usa la Biblioteca.",
         None,
-        div().flex().flex_col().gap(px(16.0)).child(area_field(app, "notes", None, p)).child(area_field(app, "terms", None, p)),
+        div().flex().flex_col().gap_token(Space::L).child(area_field(app, "notes", None, p)).child(area_field(app, "terms", None, p)),
         p,
     );
     let year = &today_iso()[..4];
-    let mut nums = div().flex().flex_col().gap(px(8.0));
+    let mut nums = div().flex().flex_col().gap_token(Space::S);
     let kinds = [("invoice", "Factura"), ("quote", "Cotización"), ("proposal", "Propuesta"), ("receipt", "Recibo")];
     for pair in kinds.chunks(2) {
-        let mut row = div().flex().gap(px(8.0));
+        let mut row = div().flex().gap_token(Space::S);
         for &(t, word) in pair {
             row = row.child(
                 div()
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .rounded(px(16.0))
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .px(px(12.0))
+                    .px_token(Space::M)
                     .py(px(10.0))
                     .child(div().text_xs().text_color(p.muted).child(word))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(ng::next_number(t, year, app.snapshot.docs.iter().map(|d| d.number.as_str())))),
@@ -1567,7 +1558,7 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
     let ex = ng::billing_example(s, HOURS, &today_iso());
     let amount = |v: f64| if cash { money(v, &currency) } else { format!("{v:.2} {currency}").replace('.', ",") };
     let line = |label: String, value: String, strong: bool| {
-        div().flex().items_center().justify_between().gap(px(12.0)).py(px(5.0)).text_sm().child(div().text_color(p.muted).child(label)).child(div().flex_none().font_weight(if strong { FontWeight::BOLD } else { FontWeight::MEDIUM }).text_color(p.fg).child(value))
+        div().flex().items_center().justify_between().gap_token(Space::M).py(px(5.0)).text_sm().child(div().text_color(p.muted).child(label)).child(div().flex_none().font_weight(if strong { FontWeight::BOLD } else { FontWeight::MEDIUM }).text_color(p.fg).child(value))
     };
     let tax_name = { let t = ng::text(s, "taxLabel"); if t.is_empty() { "Impuesto".to_string() } else { t } };
     let example = card(
@@ -1585,12 +1576,12 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
                 .child(line("La factura vence".into(), schwarck_core::models::date_text_es(&ex.due), false))
                 .child(line("La cotización vale hasta".into(), schwarck_core::models::date_text_es(&ex.valid_until), false))
         } else {
-            div().text_sm().text_color(p.muted).child("Pon tu tarifa por hora y verás aquí el total, cuándo vence la factura y hasta cuándo vale la cotización.")
+            muted_text("Pon tu tarifa por hora y verás aquí el total, cuándo vence la factura y hasta cuándo vale la cotización.", p)
         },
         p,
     );
     let numbering = card("Numeración", "Los próximos números, por tipo y por año. Se asignan al emitir.", None, nums, p);
-    with_side(div().flex().flex_col().gap(px(16.0)).child(money_card).child(tax_card).child(texts), div().flex().flex_col().gap(px(16.0)).child(example).child(numbering).child(preview(app, p))).into_any_element()
+    with_side(div().flex().flex_col().gap_token(Space::L).child(money_card).child(tax_card).child(texts), div().flex().flex_col().gap_token(Space::L).child(example).child(numbering).child(preview(app, p))).into_any_element()
 }
 
 #[cfg(test)]

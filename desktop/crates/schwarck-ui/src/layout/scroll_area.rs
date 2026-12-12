@@ -55,11 +55,6 @@ impl ScrollArea {
         }
     }
 
-    /// Atajo para scroll vertical sobre el fondo de tarjeta (`p.surface`).
-    pub fn vertical_on_surface(id: impl Into<ElementId>, p: Palette) -> Self {
-        Self::vertical(id, p.surface)
-    }
-
     /// Atajo para scroll horizontal sobre el fondo de página (`p.bg`).
     pub fn horizontal_on_bg(id: impl Into<ElementId>, p: Palette) -> Self {
         Self::horizontal(id, p.bg)

@@ -24,9 +24,9 @@ use schwarck_core::work::duration_text;
 use schwarck_ui::{Pressable, Tip,
     ALL_WIDGET_SIZES, Density, WidgetFrame, WidgetSize, WidgetSpec,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, Kanban,
-    KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette,
+    KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette, Radius,
     SearchWidth, SeriesKind, SortDir, Space, Stat, StatSize, StatusPill, SwitchIcons, SwitchSize,
-    TabSpec, Tabs, TabsVariant, TimelineEvent, Tone, Toolbar, UiTokenExt,
+    TabSpec, Tabs, TimelineEvent, Tone, Toolbar, UiTokenExt, row_text,
     animate_live_dot, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
@@ -36,7 +36,7 @@ use schwarck_ui::{Pressable, Tip,
     kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, person_avatar, icon_panel, icon_tile,
-    separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
+    separator_h, sw_figure, soft_chip, switch_field,
     toggle_button_group, toggle_group_item_compact, FillRows, widget_columns, widget_more_link, widget_pro,
 };
 use std::collections::BTreeMap;
@@ -208,38 +208,23 @@ pub fn render_home(
     let period_idx = periods.iter().position(|(k, _)| *k == app.home_period).unwrap_or(2);
     let period_label = periods[period_idx].1;
 
-    let period_tabs = sliding_tabs(
-        &app.tabs_reg,
+    let period_tabs = crate::shared::count_tabs(
+        app,
         "home-period-tabs",
-        period_idx,
-        TabsVariant::Track,
-        periods
-            .iter()
-            .enumerate()
-            .map(|(i, &(key, lbl))| {
-                tab_item(
-                    ElementId::Name(format!("hp-{key}").into()),
-                    None,
-                    lbl,
-                    i == period_idx,
-                    TabsVariant::Track,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.home_period = key;
-                    this.save_period();
-                    cx.notify();
-                }))
-                .into_any_element()
-            })
-            .collect(),
+        periods.iter().map(|&(k, l)| (k, None, l, None)),
+        periods[period_idx].0,
+        |this, k, _cx| {
+            this.home_period = k;
+            this.save_period();
+        },
         p,
+        cx,
     );
 
     let header_actions = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(period_tabs)
         .children(crate::board::edit_button(app, &HOME_BOARD, p, cx))
         .into_any_element();
@@ -284,7 +269,7 @@ fn widget_header_with_ctx(
         this.toggle_home_context_menu(HomeContextMenu::Widget(wid.clone()), cx);
     }));
 
-    let mut row = div().flex().items_center().gap(px(4.0));
+    let mut row = div().flex().items_center().gap_token(Space::Xs);
     if let Some(el) = extra {
         row = row.child(el);
     }
@@ -293,7 +278,7 @@ fn widget_header_with_ctx(
 
 /// Una fila pulsable dentro de un widget de Inicio (no responde mientras se personaliza).
 fn feature_row(id: String, p: Palette) -> gpui::Stateful<gpui::Div> {
-    div().id(ElementId::Name(id.into())).w_full().flex().items_center().gap(px(10.0)).rounded(px(14.0)).px(px(8.0)).py(px(7.0)).cursor_pointer().hover(move |s| s.bg(p.surface_secondary))
+    div().id(ElementId::Name(id.into())).w_full().flex().items_center().gap(px(10.0)).rounded(px(14.0)).px_token(Space::S).py(px(7.0)).cursor_pointer().hover(move |s| s.bg(p.surface_secondary))
 }
 
 /// Vacío dentro de un widget de Inicio: el texto y una acción.
@@ -371,7 +356,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                                     })),
                             );
                         }
-                        div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(if unread == 0 { "Todo leído".to_string() } else if unread == 1 { "1 mensaje sin leer".to_string() } else { format!("{unread} mensajes sin leer") })).child(list).into_any_element()
+                        div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px_token(Space::S).text_xs().text_color(p.muted).child(if unread == 0 { "Todo leído".to_string() } else if unread == 1 { "1 mensaje sin leer".to_string() } else { format!("{unread} mensajes sin leer") })).child(list).into_any_element()
                     }
                 }
             };
@@ -408,7 +393,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                             })),
                     );
                 }
-                div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("{} en 7 días · {} por aprobar", week.len(), to_approve))).child(list).into_any_element()
+                div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px_token(Space::S).text_xs().text_color(p.muted).child(format!("{} en 7 días · {} por aprobar", week.len(), to_approve))).child(list).into_any_element()
             };
             widget_pro("Marketing esta semana", None, act, false, body, p).into_any_element()
         }
@@ -428,7 +413,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(div().flex().items_center().gap(px(8.0)).child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), color, 22.0)).child(div().flex_1().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone())).child(div().text_xs().text_color(p.muted).child(format!("{} leads", s.leads.len()))))
+                            .child(div().flex().items_center().gap_token(Space::S).child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), color, 22.0)).child(div().flex_1().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone())).child(div().text_xs().text_color(p.muted).child(format!("{} leads", s.leads.len()))))
                             .child(crate::marketing_view::meter_row("Publicadas", format!("{}/{}", s.published.len(), s.posts.len()), share, color, p)),
                     );
                 }
@@ -474,7 +459,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                 list = list.child(
                     feature_row(format!("hw-sp-{}", s.id), p)
                         .child(crate::marks::space_mark(s, 26.0))
-                        .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(s.name.clone())).child(div().text_xs().text_color(p.muted).child(s.key.clone())))
+                        .child(row_text(s.name.clone(), s.key.clone(), p))
                         .child(div().flex_none().flex().flex_col().items_end().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("{:.0} h", hours))).child(div().text_xs().text_color(p.muted).child(format!("{open} abiertas"))))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             if !this.home_editing {
@@ -519,7 +504,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                         };
                         div().size(px(8.0)).flex_none().rounded_full().bg(c)
                     };
-                    let line = |label: &str, probe: Option<&schwarck_core::health::Probe>| div().flex().items_center().gap(px(8.0)).py(px(3.0)).child(dot(probe)).child(div().flex_1().text_sm().text_color(p.fg).child(label.to_string())).child(div().text_xs().text_color(p.muted).child(probe.map(|x| x.text()).unwrap_or_else(|| "Sin sesión".into())));
+                    let line = |label: &str, probe: Option<&schwarck_core::health::Probe>| div().flex().items_center().gap_token(Space::S).py(px(3.0)).child(dot(probe)).child(div().flex_1().text_sm().text_color(p.fg).child(label.to_string())).child(div().text_xs().text_color(p.muted).child(probe.map(|x| x.text()).unwrap_or_else(|| "Sin sesión".into())));
                     // Con sitio de sobra, también cada función del servidor.
                     let mut lines = widget_columns(shown.cards(), Space::Xs)
                         .child(line("Servidor de Supabase", r.server.as_ref()))
@@ -562,13 +547,8 @@ fn render_home_widget_slot(
     let out_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.spent).collect();
     let net_series: Vec<f64> = app.snapshot.monthly_12m.iter().map(|b| b.collected - b.spent).collect();
 
-    let mut open_invoices: Vec<&DocRecord> = app
-        .snapshot
-        .docs
-        .iter()
-        .filter(|d| d.doc_type == "invoice" && d.status != "paid" && d.status != "void" && doc_total_num(d).2 > 0.004)
-        .collect();
-    open_invoices.sort_by(|a, b| a.due_date.as_deref().unwrap_or("9999").cmp(b.due_date.as_deref().unwrap_or("9999")));
+    // Las mismas que Cobros: las emitidas con saldo, de la que vence antes. Ni borradores ni anuladas.
+    let open_invoices: Vec<&DocRecord> = schwarck_core::dinero::open_by_due(&schwarck_core::dinero::receivable(&app.snapshot.docs).open);
 
     match slot.id.as_str() {
         /* ── 1. Cifras (`KpiGroup` responsivo: fila 4-col en XL / Bento 2×2 + pie en L) ── */
@@ -951,7 +931,7 @@ fn render_home_widget_slot(
                     div()
                         .id(ElementId::Name(format!("hd-leg-{i}").into()))
                         .px(px(6.0))
-                        .py(px(4.0))
+                        .py_token(Space::Xs)
                         .rounded(px(8.0))
                         .bg(if focused { p.surface_secondary } else { Palette::transparent() })
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
@@ -965,7 +945,7 @@ fn render_home_widget_slot(
                         }))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .text_sm()
                         .child(div().w(px(10.0)).h(px(10.0)).flex_none().rounded(px(3.0)).bg(*col))
                         .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(lbl.clone()))
@@ -1033,7 +1013,7 @@ fn render_home_widget_slot(
                 .flex_1()
                 .grid()
                 .grid_cols(cols)
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .children(active_items.into_iter().map(|s| {
                     let sid = s.id;
                     let is_link = s.is_link;
@@ -1043,7 +1023,7 @@ fn render_home_widget_slot(
                         .id(ElementId::Name(format!("sc-tile-{sid}").into()))
                         .w_full()
                         .h_full()
-                        .rounded(px(16.0))
+                        .rounded_token(Radius::Card)
                         .bg(p.surface_secondary)
                         .border_1()
                         .border_color(Palette::transparent())
@@ -1056,7 +1036,7 @@ fn render_home_widget_slot(
                             div()
                                 .w(px(32.0))
                                 .h(px(32.0))
-                                .rounded(px(12.0))
+                                .rounded_token(Radius::Control)
                                 .bg(icon_bg)
                                 .border_1()
                                 .border_color(if is_link { p.border } else { Palette::transparent() })
@@ -1076,21 +1056,21 @@ fn render_home_widget_slot(
                     tile
                 }));
 
-            let mut body = div().w_full().flex_1().flex().flex_col().gap(px(12.0)).child(tiles_grid);
+            let mut body = div().w_full().flex_1().flex().flex_col().gap_token(Space::M).child(tiles_grid);
 
             // `ShortcutPicker` exacto de `Inicio.jsx:93-116` visible al personalizar
             if editing {
                 body = body.child(
                     div()
                         .w_full()
-                        .rounded(px(16.0))
+                        .rounded_token(Radius::Card)
                         .bg(p.surface_secondary)
                         .border_1()
                         .border_color(p.border)
-                        .p(px(12.0))
+                        .p_token(Space::M)
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
@@ -1192,7 +1172,7 @@ fn render_home_widget_slot(
                 let mut bar = div()
                     .relative()
                     .px(px(6.0))
-                    .pb(px(8.0))
+                    .pb_token(Space::S)
                     .mb(px(4.0))
                     .border_b_1()
                     .border_color(p.separator)
@@ -1205,13 +1185,13 @@ fn render_home_widget_slot(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .gap_token(Space::Xs)
                             .children(filters.into_iter().map(|(fk, fl)| {
                                 let on = app.home_tasks_filter == fk;
                                 div()
                                     .id(ElementId::Name(format!("ht-flt-{fk}").into()))
                                     .px(px(9.0))
-                                    .py(px(4.0))
+                                    .py_token(Space::Xs)
                                     .rounded_full()
                                     .bg(if on { p.fg } else { p.surface_secondary })
                                     .text_color(if on { p.bg } else { p.muted })
@@ -1300,7 +1280,7 @@ fn render_home_widget_slot(
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(
                         div()
                             .flex_1()
@@ -1532,19 +1512,19 @@ fn render_home_widget_slot(
                                                 .into_any_element(),
                                                 separator_h(p).into_any_element(),
                                                 div()
-                                                    .px(px(8.0))
+                                                    .px_token(Space::S)
                                                     .py(px(5.0))
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(5.0))
                                                     .child(div().text_xs().text_color(p.muted).child("Prioridad"))
-                                                    .child(div().flex().gap(px(4.0)).children(prios.into_iter().map(|(pk, pl, pt)| {
+                                                    .child(div().flex().gap_token(Space::Xs).children(prios.into_iter().map(|(pk, pl, pt)| {
                                                         let id = tid_m.clone();
                                                         let active = crate::forms::task_priority_key(&t.priority) == pk;
                                                         div()
                                                             .id(ElementId::Name(format!("tm-pr-{}-{pk}", t.id).into()))
                                                             .flex_1()
-                                                            .py(px(4.0))
+                                                            .py_token(Space::Xs)
                                                             .rounded(px(8.0))
                                                             .bg(if active { p.tone_soft_bg(pt) } else { p.surface_secondary })
                                                             .text_center()
@@ -1558,18 +1538,18 @@ fn render_home_widget_slot(
                                                     })))
                                                     .into_any_element(),
                                                 div()
-                                                    .px(px(8.0))
+                                                    .px_token(Space::S)
                                                     .py(px(5.0))
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(5.0))
                                                     .child(div().text_xs().text_color(p.muted).child("Programar fecha"))
-                                                    .child(div().flex().gap(px(4.0)).children(dates.into_iter().map(|(d, dl)| {
+                                                    .child(div().flex().gap_token(Space::Xs).children(dates.into_iter().map(|(d, dl)| {
                                                         let id = tid_m.clone();
                                                         div()
                                                             .id(ElementId::Name(format!("tm-dt-{}-{d}", t.id).into()))
                                                             .flex_1()
-                                                            .py(px(4.0))
+                                                            .py_token(Space::Xs)
                                                             .rounded(px(8.0))
                                                             .bg(p.surface_secondary)
                                                             .text_center()
@@ -1630,13 +1610,13 @@ fn render_home_widget_slot(
                     .child(
                         div()
                             .px(px(6.0))
-                            .pt(px(8.0))
+                            .pt_token(Space::S)
                             .border_t_1()
                             .border_color(p.separator)
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(div().text_xs().text_color(p.muted).child(format!("{total_open} pendientes · {doing_n} en curso")))
                             .child(
                                 hero_button_icon("ht-foot-add", IconName::Plus, "Tarea", BtnVariant::Tertiary, p)
@@ -1715,7 +1695,7 @@ fn render_home_widget_slot(
                         .id("hw-tm-pick")
                         .w_full()
                         .px(px(10.0))
-                        .py(px(8.0))
+                        .py_token(Space::S)
                         .rounded(px(14.0))
                         .bg(p.surface_secondary)
                         .border_1()
@@ -1734,14 +1714,14 @@ fn render_home_widget_slot(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(
                                     div()
                                         .w(px(26.0))
@@ -1941,7 +1921,7 @@ fn render_home_widget_slot(
                         .child(
                             div()
                                 .id("hw-tm-bill")
-                                .px(px(8.0))
+                                .px_token(Space::S)
                                 .py(px(3.0))
                                 .rounded_full()
                                 .bg(if app.timer_billable { p.tone_soft_bg(Tone::Success) } else { p.surface_secondary })
@@ -2055,7 +2035,7 @@ fn render_home_widget_slot(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap_token(Space::Xs)
                     .child(
                         div()
                             .flex()
@@ -2073,7 +2053,7 @@ fn render_home_widget_slot(
                         let dur_lbl = duration_text(entry.minutes);
                         div()
                             .id(ElementId::Name(format!("hw-tm-ses-{si}").into()))
-                            .px(px(8.0))
+                            .px_token(Space::S)
                             .py(px(5.0))
                             .rounded(px(10.0))
                             .bg(p.surface_secondary)
@@ -2112,7 +2092,7 @@ fn render_home_widget_slot(
                 .flex()
                 .flex_col()
                 .justify_between()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(
                     timer_layout(wsz.density().is_expanded(), recent_sessions, div()
                         .flex()
@@ -2129,7 +2109,7 @@ fn render_home_widget_slot(
                                         .flex()
                                         .items_baseline()
                                         .justify_between()
-                                        .gap(px(8.0))
+                                        .gap_token(Space::S)
                                         // `sw-figure text-4xl tabular-nums`, en `text-muted` si está en pausa.
                                         .child(sw_figure(
                                             if active {
@@ -2169,12 +2149,12 @@ fn render_home_widget_slot(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(4.0))
+                                .gap_token(Space::Xs)
                                 .children(quick_pills.into_iter().map(|(m, lbl)| {
                                     div()
                                         .id(ElementId::Name(format!("hw-tm-q-{m}").into()))
-                                        .px(px(8.0))
-                                        .py(px(4.0))
+                                        .px_token(Space::S)
+                                        .py_token(Space::Xs)
                                         .rounded_full()
                                         .bg(p.surface_secondary)
                                         .text_xs()
@@ -2375,7 +2355,7 @@ fn render_home_widget_slot(
                 .bg(p.surface_secondary)
                 .border_1()
                 .border_color(p.border)
-                .p(px(12.0))
+                .p_token(Space::M)
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -2384,7 +2364,7 @@ fn render_home_widget_slot(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(
                             div()
                                 .flex()
@@ -2405,7 +2385,7 @@ fn render_home_widget_slot(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(4.0))
+                                .gap_token(Space::Xs)
                                 .child(mini_proportion_bar(sel_bill_ratio, 5.0, p.chart_in, p))
                                 .child(
                                     div()
@@ -2460,7 +2440,7 @@ fn render_home_widget_slot(
                                         .unwrap_or("Estudio");
                                     let dur = duration_text(e.minutes);
                                     div()
-                                        .px(px(8.0))
+                                        .px_token(Space::S)
                                         .py(px(6.0))
                                         .rounded(px(10.0))
                                         .bg(p.surface)
@@ -2518,13 +2498,13 @@ fn render_home_widget_slot(
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(
                         div()
                             .flex()
                             .items_baseline()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(
                                 div()
                                     .flex()
@@ -2549,8 +2529,8 @@ fn render_home_widget_slot(
                             div()
                                 .id(ElementId::Name(format!("hw-wk-dp-{i}").into()))
                                 .py(px(7.0))
-                                .px(px(4.0))
-                                .rounded(px(12.0))
+                                .px_token(Space::Xs)
+                                .rounded_token(Radius::Control)
                                 .bg(if selected { p.fg } else { p.surface_secondary })
                                 .cursor_pointer()
                                 .hover(move |s| if selected { s } else { s.bg(p.surface_tertiary) })
@@ -2585,14 +2565,14 @@ fn render_home_widget_slot(
                         )
                         .child(
                             div()
-                                .pt(px(8.0))
+                                .pt_token(Space::S)
                                 .border_t_1()
                                 .border_color(p.separator)
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .text_xs()
                                 .text_color(p.muted)
                                 .child(format!("Semana: {} · media de {} al día", schwarck_core::work::hours_text(week_total_h * 60.0), schwarck_core::work::hours_text(week_total_h * 60.0 / 7.0)))
@@ -2626,14 +2606,14 @@ fn render_home_widget_slot(
                         .flex_1()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(
                             div()
                                 .flex()
                                 .flex_wrap()
                                 .items_baseline()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(
                                     div()
                                         .flex()
@@ -2697,13 +2677,7 @@ fn render_home_widget_slot(
                                 .gap(px(10.0))
                                 .child(person_avatar(&l.display_name(), p))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(l.display_name()))
-                                        .child(div().text_xs().text_color(p.muted).child(if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() })),
+                                    row_text(l.display_name(), if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() }, p),
                                 )
                                 .child(soft_chip(schwarck_core::models::follow_text(next_iso, &today), if late { Tone::Danger } else { Tone::Warning }, p))
                         })),
@@ -2738,13 +2712,13 @@ fn render_home_widget_slot(
             let line = |id: &'static str, label: String, value: String, color: gpui::Hsla, target: Option<Section>| {
                 let mut row = div()
                     .id(id)
-                    .px(px(8.0))
+                    .px_token(Space::S)
                     .py(px(6.0))
-                    .rounded(px(12.0))
+                    .rounded_token(Radius::Control)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .text_sm()
                     .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.muted).child(label))
                     .child(div().flex_none().text_color(color).child(value));
@@ -2788,7 +2762,7 @@ fn render_home_widget_slot(
                 .gap(px(10.0))
                 .child(
                     div()
-                        .px(px(8.0))
+                        .px_token(Space::S)
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
@@ -2796,7 +2770,7 @@ fn render_home_widget_slot(
                         .child(sw_figure(money(projected, base_cur), 26.0, tone_col)),
                 )
                 .child(widget_columns(if wsz.density().is_expanded() { 2 } else { 1 }, Space::Xs).children(rows))
-                .child(div().mt_auto().px(px(8.0)).text_xs().text_color(p.muted).child(note));
+                .child(div().mt_auto().px_token(Space::S).text_xs().text_color(p.muted).child(note));
             widget_pro("Cómo cierra el mes", None, act, false, body, p).into_any_element()
         }
 
@@ -2844,21 +2818,21 @@ fn render_home_widget_slot(
                 // Cabecera resumen de cartera + ComboBox seleccionable (expande ActionBar inferior)
                 let mut summary = div()
                     .relative()
-                    .px(px(8.0))
+                    .px_token(Space::S)
                     .pb(px(10.0))
                     .mb(px(4.0))
                     .border_b_1()
                     .border_color(p.separator)
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(
                                 div()
                                     .flex()
@@ -2876,7 +2850,7 @@ fn render_home_widget_slot(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap_token(Space::Xs)
                             .child(mini_proportion_bar(rec_paid_ratio, 5.0, if overdue_n > 0 { p.danger } else { p.accent }, p))
                             .child(
                                 div()
@@ -2955,7 +2929,7 @@ fn render_home_widget_slot(
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(
                         div()
                             .flex_1()
@@ -3011,7 +2985,7 @@ fn render_home_widget_slot(
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap_token(Space::S)
                                     .child(
                                         hero_checkbox(
                                             ElementId::Name(format!("hr-chk-{}", d.id).into()),
@@ -3030,13 +3004,7 @@ fn render_home_widget_slot(
                                         })),
                                     )
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
-                                            .child(div().truncate().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
+                                        row_text(cust.to_string(), format!("{num} · vence {due_lbl}"), p),
                                     )
                                     .child(
                                         div()
@@ -3172,14 +3140,14 @@ fn render_home_widget_slot(
                     )
                     .child(
                         div()
-                            .px(px(8.0))
-                            .pt(px(8.0))
+                            .px_token(Space::S)
+                            .pt_token(Space::S)
                             .border_t_1()
                             .border_color(p.separator)
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(div().text_xs().text_color(p.muted).child("Clic derecho o ⋯ para cobrar"))
                             .child(
                                 hero_button_icon("hr-foot-new", IconName::Plus, "Factura", BtnVariant::Tertiary, p)
@@ -3243,7 +3211,7 @@ fn render_home_widget_slot(
                     // `flex flex-col gap-3`: cifras (`gap-x-6 gap-y-1 text-sm text-muted`, `sw-figure text-2xl`)
                     // y la lista de etapas (`gap-1.5`).
                     let figure = |value: String, label: &'static str| {
-                        div().flex().items_baseline().gap(px(4.0)).child(sw_figure(value, 24.0, p.fg)).child(div().text_sm().text_color(p.muted).child(label))
+                        div().flex().items_baseline().gap_token(Space::Xs).child(sw_figure(value, 24.0, p.fg)).child(div().text_sm().text_color(p.muted).child(label))
                     };
                     let wide = wsz.density().is_expanded();
                     div()
@@ -3358,7 +3326,7 @@ fn render_home_widget_slot(
 
                             div()
                                 .id(ElementId::Name(format!("hw-prj-{}", pr.id).into()))
-                                .p(px(12.0))
+                                .p_token(Space::M)
                                 .rounded(px(18.0))
                                 .bg(p.surface_secondary)
                                 .border_1()
@@ -3379,7 +3347,7 @@ fn render_home_widget_slot(
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .gap(px(8.0))
+                                        .gap_token(Space::S)
                                         .child(
                                             div()
                                                 .flex_1()
@@ -3529,7 +3497,7 @@ fn render_home_widget_slot(
                         })))
                         .child(
                             div()
-                                .pt(px(8.0))
+                                .pt_token(Space::S)
                                 .border_t_1()
                                 .border_color(p.separator)
                                 .flex()
@@ -3642,16 +3610,16 @@ fn render_home_widget_slot(
                             let day_items: Vec<_> = items.iter().filter(|i| i.0 == day).cloned().collect();
                             div()
                                 .flex()
-                                .gap(px(12.0))
+                                .gap_token(Space::M)
                                 .child(div().w(px(if shown.tight() { 44.0 } else { 64.0 })).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(lbl))
-                                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).children(day_items.into_iter().enumerate().map(
+                                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_token(Space::Xs).children(day_items.into_iter().enumerate().map(
                                     |(ii, (_, ico, tone, txt, target))| {
                                         div()
                                             .id(ElementId::Name(format!("hu-{di}-{ii}").into()))
                                             .cursor_pointer()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap_token(Space::S)
                                             .text_sm()
                                             .text_color(p.fg)
                                             .hover(|s| s.underline())
@@ -3727,7 +3695,7 @@ fn render_home_widget_slot(
                             div()
                                 .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
                                 .px(px(10.0))
-                                .py(px(8.0))
+                                .py_token(Space::S)
                                 .rounded(px(14.0))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_secondary))
@@ -3741,13 +3709,7 @@ fn render_home_widget_slot(
                                 .gap(px(10.0))
                                 .child(icon(IconName::FileText, 15.0, p.muted))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust))
-                                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{num} · {}", schwarck_core::models::short_date_es(&d.issue_date)))),
+                                    row_text(cust, format!("{num} · {}", schwarck_core::models::short_date_es(&d.issue_date)), p),
                                 )
                                 .child(
                                     div()
@@ -3870,14 +3832,14 @@ impl Render for LeadDragPreview {
         div()
             .px(px(14.0))
             .py(px(9.0))
-            .rounded(px(16.0))
+            .rounded_token(Radius::Card)
             .bg(self.p.overlay)
             .border_2()
             .border_color(self.p.accent)
             .shadow(self.p.overlay_shadow())
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(icon(IconName::Funnel, 14.0, self.p.accent_soft_fg))
             .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(self.p.fg).child(self.name.clone()))
     }
@@ -3905,9 +3867,9 @@ fn donut_count_rows(
                 .id(ElementId::Name(format!("{prefix}-row-{i}").into()))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .px(px(6.0))
-                .py(px(4.0))
+                .py_token(Space::Xs)
                 .rounded(px(8.0))
                 .text_sm()
                 .when(active == Some(i), |d| d.bg(p.surface_secondary))
@@ -4579,7 +4541,7 @@ pub fn render_leads(
                                 .px(px(14.0))
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .children(lead_follow_chip(&l, &today, p).map(|c| c.flex_none()))
                                 .children((l.is_open() && !l.next_note.trim().is_empty()).then(|| {
                                     div().flex_1().min_w(px(0.0)).truncate().text_xs().text_color(p.muted).child(l.next_note.clone())
@@ -4709,7 +4671,7 @@ pub fn render_leads(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(kpi_group_interactive(
                     "Este mes",
                     Some(div().text_xs().text_color(p.muted).child("vs. el mismo tramo del mes pasado").into_any_element()),
@@ -4772,8 +4734,8 @@ pub fn render_leads(
                         .w_full()
                         .grid()
                         .grid_cols(3)
-                        .gap(px(16.0))
-                        .child(widget_pro("Embudo", Some("Cuántos llegaron a cada etapa".into()), None, false, div().w_full().flex().flex_col().gap(px(12.0)).children(funnel_rows), p))
+                        .gap_token(Space::L)
+                        .child(widget_pro("Embudo", Some("Cuántos llegaron a cada etapa".into()), None, false, div().w_full().flex().flex_col().gap_token(Space::M).children(funnel_rows), p))
                         .child(widget_pro("Por fuente", Some("De dónde llegan".into()), None, false, source_body, p))
                         .child(widget_pro("Motivos de pérdida", Some("Por qué no salieron".into()), None, false, why_body, p)),
                 )
@@ -4820,7 +4782,7 @@ pub fn render_desktop_settings(
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(hero_alert(
                 if app.session_email.is_some() { Tone::Success } else { Tone::Default },
                 match &app.session_email {
@@ -4843,7 +4805,7 @@ pub fn render_desktop_settings(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(
                         hero_button_icon("set-login", if app.session_email.is_some() { IconName::ArrowsRotateRight } else { IconName::PersonPlus }, if app.session_email.is_some() { "Sincronizar ahora" } else { "Iniciar sesión" }, BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| {
                             if this.session_email.is_some() {
@@ -4868,7 +4830,7 @@ pub fn render_desktop_settings(
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(div().flex().flex_col().child(sw_figure(format!("1 USD = Bs. {:.2}", app.bcv_rate).replace('.', ","), 24.0, p.fg)).child(div().text_xs().text_color(p.muted).child("Tasa BCV")))
             .child(hero_button_icon("set-bcv", IconName::Sliders, "Cambiar la tasa", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::SetBcvRate, w, cx)))),
     );
@@ -4886,15 +4848,15 @@ pub fn render_desktop_settings(
         }
         format!("Bs. {grouped},{dec}")
     };
-    let quick = div().w_full().grid().grid_cols(2).gap(px(8.0)).children([10.0, 50.0, 100.0, 500.0].into_iter().map(|usd| {
+    let quick = div().w_full().grid().grid_cols(2).gap_token(Space::S).children([10.0, 50.0, 100.0, 500.0].into_iter().map(|usd| {
         div()
             .flex()
             .flex_col()
             .gap(px(2.0))
             .rounded(px(14.0))
             .bg(p.surface_secondary)
-            .px(px(12.0))
-            .py(px(8.0))
+            .px_token(Space::M)
+            .py_token(Space::S)
             .child(div().text_xs().text_color(p.muted).child(format!("{usd:.0} USD")))
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if app.bcv_rate > 0.0 { bs(usd) } else { "—".into() }))
     }));
@@ -4971,7 +4933,7 @@ pub fn render_desktop_settings(
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Catálogo de componentes")).child(div().text_xs().text_color(p.muted).child("Botones, campos y piezas de la app, para revisar el diseño.")))
                     .child(hero_button("set-open-catalog", "Abrir", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| {
                         this.show_ui_catalog = true;
@@ -4990,7 +4952,7 @@ pub fn render_desktop_settings(
         div()
             .flex()
             .items_center()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .py(px(6.0))
             .child(icon(IconName::Folder, 16.0, p.muted))
             .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("{label}{extra}"))).child(div().truncate().text_xs().text_color(p.muted).child(shown)))
@@ -5011,7 +4973,7 @@ pub fn render_desktop_settings(
             .child(folder_row("set-dir-bk", "Copias de seguridad", Some(backups), String::new()))
             .child(
                 div()
-                    .pt(px(8.0))
+                    .pt_token(Space::S)
                     .text_xs()
                     .text_color(p.muted)
                     .child(format!("Schwarck Desktop {}", env!("CARGO_PKG_VERSION"))),
@@ -5022,9 +4984,9 @@ pub fn render_desktop_settings(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         // Cada pareja mide lo mismo: la tarjeta más corta se estira, sin hueco negro debajo.
-        .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(account).child(money.debug_selector(|| "set-money".into())))
-        .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(quiet).child(look))
+        .child(div().w_full().flex().flex_wrap().items_stretch().gap_token(Space::L).child(account).child(money.debug_selector(|| "set-money".into())))
+        .child(div().w_full().flex().flex_wrap().items_stretch().gap_token(Space::L).child(quiet).child(look))
         .child(device)
 }

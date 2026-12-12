@@ -36,10 +36,6 @@ impl ControlSize {
         }
     }
 
-    pub fn pad_x_px(self) -> Pixels {
-        px(self.pad_x())
-    }
-
     pub const fn icon_px(self) -> f32 {
         match self {
             ControlSize::Sm => 14.0,

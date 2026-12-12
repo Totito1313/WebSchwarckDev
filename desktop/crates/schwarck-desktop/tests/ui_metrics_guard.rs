@@ -8,8 +8,8 @@ use std::path::Path;
 
 // Topes actuales en código de producción de `schwarck-desktop/src/*.rs`
 // (se actualizan hacia abajo al cerrar cada fase).
-const MAX_DIV_CALLS: usize = 2816;
-const MAX_PX_CALLS: usize = 3539;
+const MAX_DIV_CALLS: usize = 2725;
+const MAX_PX_CALLS: usize = 2202;
 const MAX_RAW_COLORS: usize = 0;
 const MAX_FIXED_HEIGHTS: usize = 101;
 
@@ -123,9 +123,14 @@ fn count_ident_call(line: &str, needle: &str) -> usize {
 }
 
 /// La galería y los adaptadores son los únicos que tocan `SplitButton` directamente (y la barra de
-/// navegación, cuyo menú es el panel «Crear»).
+/// navegación, cuyo menú es el panel «Crear»). Las pestañas a mano quedan para las zonas de la barra
+/// (`main.rs`) y el selector de moneda con sus banderas (`negocio_view.rs`).
 fn name_allows(file: &str, piece: &str) -> bool {
-    !(piece == "SplitButton::new(" && matches!(file, "catalog_view.rs" | "shared.rs" | "main.rs"))
+    match piece {
+        "SplitButton::new(" => !matches!(file, "catalog_view.rs" | "shared.rs" | "main.rs"),
+        "sliding_tabs(" => !matches!(file, "main.rs" | "negocio_view.rs"),
+        _ => true,
+    }
 }
 
 fn scan_desktop_src() -> Vec<FileMetrics> {
@@ -164,9 +169,20 @@ fn scan_desktop_src() -> Vec<FileMetrics> {
             }
             // Piezas que solo se dibujan en `schwarck-ui`: el botón con flecha (`shared::split_menu`)
             // y las barras repartidas (`SegmentBar`). A mano pierden las esquinas.
-            for forbidden in ["split_button_shell(", "SplitButton::new(", ".flex().rounded_full().overflow_hidden()"] {
+            for forbidden in ["split_button_shell(", "SplitButton::new(", ".flex().rounded_full().overflow_hidden()", "sliding_tabs("] {
                 if code.contains(forbidden) && name_allows(&m.name, forbidden) {
                     m.hand_made.push((*line_no, code.trim().to_string()));
+                }
+            }
+            // Una medida que existe como `Space` se escribe con él. La hoja de un documento es papel y
+            // tiene su propia escala.
+            if m.name != "doc_sheet.rs" {
+                for side in ["gap", "p", "px", "py", "pt", "pb"] {
+                    for value in ["4.0", "8.0", "12.0", "16.0", "24.0", "32.0"] {
+                        if code.contains(&format!(".{side}(px({value}))")) {
+                            m.hand_made.push((*line_no, code.trim().to_string()));
+                        }
+                    }
                 }
             }
         }

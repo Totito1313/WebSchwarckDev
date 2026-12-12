@@ -101,23 +101,9 @@ impl SchwarckApp {
         cx: &mut Context<Self>,
     ) -> Div {
         let p = self.theme.palette();
-        let idx = options.iter().position(|o| o.0 == value).unwrap_or(0);
-        let items: Vec<AnyElement> = options
-            .iter()
-            .enumerate()
-            .map(|(i, (k, t))| {
-                let k: &'static str = k;
-                tab_item(ElementId::Name(format!("{key}-{k}").into()), None, *t, i == idx, TabsVariant::Track, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| on(this, k, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string()))
-            .child(sliding_tabs(&self.tabs_reg, key, idx, TabsVariant::Track, items, p))
+        let active = options.iter().find(|o| o.0 == value).map_or(options[0].0, |o| o.0);
+        let tabs = crate::shared::count_tabs(self, key, options.iter().map(|&(k, t)| (k, None, t, None)), active, move |this, k, cx| on(this, k, cx), p, cx);
+        crate::shared::labeled(label, None, tabs, p)
     }
 
     /// `restyle(key)(v)`: cambia el estilo de esta hoja.
@@ -139,7 +125,7 @@ impl SchwarckApp {
         let font = ed::text_of(st.get("font"));
         let cover = ed::text_of(st.get("cover"));
         let accent = ed::text_of(st.get("accent"));
-        let mut col = div().flex().flex_col().gap(px(24.0));
+        let mut col = div().flex().flex_col().gap_token(Space::Xl);
         col = col.child(self.ed_choice("ed-st-layout", "Diseño", &layout, LAYOUTS, |this, k, cx| this.ed_restyle("layout", json!(k), cx), cx));
         col = col.child(self.ed_choice("ed-st-font", "Letra", &font, FONTS, |this, k, cx| this.ed_restyle("font", json!(k), cx), cx));
 
@@ -164,7 +150,7 @@ impl SchwarckApp {
                     .id(ElementId::Name(format!("ed-accent-{i}").into()))
                     .size(px(36.0))
                     .flex_none()
-                    .map(|d| if brand { d.rounded(px(12.0)) } else { d.rounded_full() })
+                    .map(|d| if brand { d.rounded_token(Radius::Control) } else { d.rounded_full() })
                     .border_1()
                     .border_color(p.border)
                     .bg(color_from_hex(color))
@@ -181,7 +167,7 @@ impl SchwarckApp {
                 .flex_col()
                 .gap(px(6.0))
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Color"))
-                .child(div().flex().flex_wrap().gap(px(8.0)).children(dots)),
+                .child(div().flex().flex_wrap().gap_token(Space::S).children(dots)),
         );
         col = col.child(self.ed_choice("ed-st-cover", "Portada", if cover.is_empty() { "none" } else { &cover }, COVERS, |this, k, cx| this.ed_restyle("cover", json!(k), cx), cx));
 
@@ -194,7 +180,7 @@ impl SchwarckApp {
         let slider = div()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap_token(Space::Xs)
             .child(
                 div()
                     .flex()
@@ -212,7 +198,7 @@ impl SchwarckApp {
                     .relative()
                     .w_full()
                     .h(px(20.0))
-                    .rounded(px(12.0))
+                    .rounded_token(Radius::Control)
                     .bg(p.default_soft)
                     .cursor_pointer()
                     .child(canvas(move |b, _w, _cx| lb.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
@@ -224,7 +210,7 @@ impl SchwarckApp {
                             .left(px(at - 14.0))
                             .w(px(28.0))
                             .h_full()
-                            .rounded(px(12.0))
+                            .rounded_token(Radius::Control)
                             .bg(p.accent)
                             .flex()
                             .items_center()
@@ -330,16 +316,16 @@ impl SchwarckApp {
         if !token.is_empty() {
             let s = share.unwrap_or(Value::Null);
             let url = share_url(&token);
-            let mut col = div().flex().flex_col().gap(px(16.0));
+            let mut col = div().flex().flex_col().gap_token(Space::L);
             col = col.child(muted(format!("Quien tenga este enlace puede ver la {word}{}. No ve nada más de tu panel.", if signable { ", aceptarla y firmarla" } else { "" })));
-            col = col.child(hero_field_group(div().px(px(12.0)).w_full().truncate().child(url.clone()).into_any_element(), false, false, p));
+            col = col.child(hero_field_group(div().px_token(Space::M).w_full().truncate().child(url.clone()).into_any_element(), false, false, p));
             let copy_url = url.clone();
             let panel_url = share_panel_url(&token);
             col = col.child(
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(hero_button_md("ed-share-copy", Some(IconName::Copy), "Copiar enlace", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()));
                         this.push_toast("Enlace copiado", Tone::Success, cx);
@@ -349,7 +335,7 @@ impl SchwarckApp {
                             .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&panel_url))),
                     ),
             );
-            let line = |ico: IconName, text: String| div().flex().items_center().gap(px(8.0)).child(icon(ico, 16.0, p.muted)).child(text);
+            let line = |ico: IconName, text: String| div().flex().items_center().gap_token(Space::S).child(icon(ico, 16.0, p.muted)).child(text);
             let has_password = s.get("hasPassword").and_then(Value::as_bool).unwrap_or(false);
             let expires = match s.get("expiresAt") {
                 Some(Value::Number(n)) if n.as_f64().unwrap_or(0.0) > 0.0 => local_day_of_ms(n.as_f64().unwrap_or(0.0) as i64).map(|d| format!("Caduca el {}", date_text_es(&d))),
@@ -368,7 +354,7 @@ impl SchwarckApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .text_sm()
                     .text_color(p.fg)
                     .child(line(IconName::Lock, if has_password { "Con contraseña".into() } else { "Sin contraseña".into() }))
@@ -384,10 +370,10 @@ impl SchwarckApp {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
-                            .rounded(px(16.0))
+                            .gap_token(Space::S)
+                            .rounded_token(Radius::Card)
                             .bg(p.success.opacity(0.1))
-                            .p(px(12.0))
+                            .p_token(Space::M)
                             .child(div().flex().child(hero_chip_sized("Aceptada y firmada", Tone::Success, ChipVariant::Soft, ChipSize::Sm, Some(IconName::CircleCheck), false, p)))
                             .child(div().font_family("Segoe Script").text_size(px(30.0)).text_color(p.fg).child(name.clone()))
                             .child(div().text_xs().text_color(p.muted).child(format!("{name} · {}", stamp_text(&accepted)))),
@@ -398,10 +384,10 @@ impl SchwarckApp {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
-                            .rounded(px(16.0))
+                            .gap_token(Space::Xs)
+                            .rounded_token(Radius::Card)
                             .bg(p.danger.opacity(0.1))
-                            .p(px(12.0))
+                            .p_token(Space::M)
                             .text_sm()
                             .text_color(p.fg)
                             .child(div().font_weight(FontWeight::BOLD).child("Rechazada"))
@@ -425,14 +411,14 @@ impl SchwarckApp {
 
         // El formulario para crear el enlace.
         let focused = self.focused_input == Some(self.doc_edit.share_pass.entity_id());
-        let control = hero_field_group(Input::new(&self.doc_edit.share_pass).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, false, p);
+        let control = hero_field_group(Input::new(&self.doc_edit.share_pass).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element(), focused, false, p);
         let days = self.doc_edit.share_days.to_string();
         let _ = window;
         let portal = self.ed_portal_block(signable, false, cx);
         div()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(muted(format!(
                 "Crea un enlace para que el cliente vea la {word}{} desde su teléfono. Sabrás cuándo la abre.",
                 if signable { ", la acepte y la firme" } else { " y la pague" }
@@ -475,7 +461,7 @@ impl SchwarckApp {
                 cx.notify();
             }))
         };
-        let mut body = div().flex().flex_col().gap(px(8.0));
+        let mut body = div().flex().flex_col().gap_token(Space::S);
         body = match state {
             EdPortal::Loading => body.child(note("Mirando su portal…".into())),
             EdPortal::Error(e) => body.child(div().text_xs().text_color(p.danger).child(e)).child(div().flex().child(again(cx))),
@@ -526,15 +512,15 @@ impl SchwarckApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .rounded(px(16.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
-            .p(px(12.0))
+            .p_token(Space::M)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.fg)
@@ -601,11 +587,11 @@ impl SchwarckApp {
         let summary = div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(
                 div()
                     .flex()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(div().flex_1().flex().flex_col().child(div().text_xs().text_color(p.muted).child("Total")).child(sw_figure(money(t.total, &cur), 24.0, p.fg)))
                     .child(
                         div()
@@ -655,7 +641,7 @@ impl SchwarckApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .text_sm()
                     .text_color(p.success)
                     .child(icon(IconName::CircleCheck, 16.0, p.success))
@@ -666,9 +652,9 @@ impl SchwarckApp {
         // `Block title="Historial"`.
         let mut history = rec.payments.clone();
         history.sort_by(|a, b| b.date.cmp(&a.date));
-        let mut block = div().flex().flex_col().gap(px(12.0)).min_w(px(0.0)).child(eyebrow("Historial", p));
+        let mut block = div().flex().flex_col().gap_token(Space::M).min_w(px(0.0)).child(eyebrow("Historial", p));
         if history.is_empty() {
-            block = block.child(div().text_sm().text_color(p.muted).child("Todavía no hay pagos."));
+            block = block.child(muted_text("Todavía no hay pagos.", p));
         } else {
             let hover = p.surface_secondary;
             let ghost_fg = btn_fg(BtnVariant::Ghost, p);
@@ -688,10 +674,10 @@ impl SchwarckApp {
                     .id(ElementId::Name(format!("ed-pay-row-{i}").into()))
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(12.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
+                    .gap_token(Space::M)
+                    .rounded_token(Radius::Control)
+                    .px_token(Space::S)
+                    .py_token(Space::S)
                     .hover(move |s| s.bg(hover))
                     .child(
                         div()

@@ -320,7 +320,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     let claude_btn = hero_button_md("mk-claude", Some(IconName::Sparkles), "Conectar Claude", BtnVariant::Secondary, p)
         .on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx)));
     // Arriba a la derecha: la marca (un desplegable con el icono de cada una), Claude y «Nueva».
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0));
+    let mut actions = div().flex().flex_wrap().items_center().gap_token(Space::S);
     if app.mk.view != "marcas" {
         actions = actions.child(brand_switcher(app, p, cx));
     }
@@ -337,25 +337,14 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         "feed" => IconName::LayoutCellsLarge,
         _ => IconName::Palette,
     };
-    let vidx = mk::VIEWS.iter().position(|(k, _)| *k == app.mk.view).unwrap_or(0);
-    let items: Vec<AnyElement> = mk::VIEWS
-        .iter()
-        .enumerate()
-        .map(|(i, &(key, label))| {
-            tab_item(ElementId::Name(format!("mk-v-{key}").into()), Some(icon_of(key)), label, i == vidx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_go_view(key, cx)))
-                .into_any_element()
-        })
-        .collect();
-    let segment = div().max_w_full().child(ScrollArea::horizontal_on_bg("mk-seg-scroll", p).child(sliding_tabs(&app.tabs_reg, "mk-views", vidx, TabsVariant::Track, items, p)));
-    let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(segment);
+    let views = crate::shared::count_tabs(app, "mk-views", mk::VIEWS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), app.mk.view, |this, k, cx| this.mk_go_view(k, cx), p, cx).scrollable("mk-seg-scroll", p.bg);
+    let mut bar = Toolbar::new("mk-toolbar").left(views);
     // Solo donde cambia lo que se ve: las campañas tienen sus fechas y el feed enseña todo el perfil.
     if matches!(app.mk.view, "resumen" | "resultados") {
-        let mut right = div().flex().flex_wrap().items_center().gap(px(8.0)).child(period_tabs(app, p, cx));
-        if app.mk.view == "resumen" {
-            right = right.children(crate::board::edit_button(app, &crate::marketing_hub::HUB, p, cx));
-        }
-        bar = bar.child(right);
+        bar = bar.action(period_tabs(app, p, cx));
+    }
+    if app.mk.view == "resumen" {
+        bar = bar.actions(crate::board::edit_button(app, &crate::marketing_hub::HUB, p, cx));
     }
 
     let chosen = app.mk.brand.clone();
@@ -369,26 +358,24 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         "marcas" => marcas(app, &today, p, cx),
         _ => crate::marketing_hub::render_hub(app, &chosen, &today, p, cx),
     };
-    div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(24.0)).child(header).child(bar).child(div().w_full().min_w(px(0.0)).child(body)).into_any_element()
+    div().w_full().min_w(px(0.0)).flex().flex_col().gap_token(Space::Xl).child(header).child(bar).child(div().w_full().min_w(px(0.0)).child(body)).into_any_element()
 }
 
 /// El periodo de Marketing (Resumen y Resultados), a la derecha de las vistas y con su misma altura: pestañas con el indicador que se desliza.
 fn period_tabs(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let idx = mk::PERIODS.iter().position(|(k, _)| *k == app.mk.period).unwrap_or(2);
-    let items: Vec<AnyElement> = mk::PERIODS
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, l))| {
-            tab_item(ElementId::Name(format!("mk-per-{k}").into()), None, l, i == idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.mk.period = k;
-                    let _ = this.db.set_meta(PERIOD_META, k);
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    div().flex_none().child(sliding_tabs(&app.tabs_reg, "mk-period", idx, TabsVariant::Track, items, p)).into_any_element()
+    crate::shared::count_tabs(
+        app,
+        "mk-period",
+        mk::PERIODS.map(|(k, l)| (k, None, l, None)),
+        app.mk.period,
+        |this, k, _cx| {
+            this.mk.period = k;
+            let _ = this.db.set_meta(PERIOD_META, k);
+        },
+        p,
+        cx,
+    )
+    .into_any_element()
 }
 
 /// La marca que se ve: un botón con su icono y su nombre que abre la lista de marcas (con «Todas»
@@ -433,7 +420,7 @@ fn brand_switcher(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         .pr(px(12.0))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .rounded_full()
         .bg(if open { sec.1 } else { sec.0 })
         .text_sm()
@@ -517,42 +504,37 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         p,
     );
     // El calendario o los copys del mismo calendario (antes era una vista aparte).
-    const MODES: [(&str, &str, IconName); 2] = [("cal", "Calendario", IconName::Calendar), ("copys", "Copys", IconName::Copy)];
-    let mode_idx = MODES.iter().position(|(k, _, _)| *k == app.mk.cal_mode).unwrap_or(0);
-    let mode_items: Vec<AnyElement> = MODES
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, l, ico))| {
-            tab_item(ElementId::Name(format!("mk-cal-mode-{k}").into()), Some(ico), l, i == mode_idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.mk.cal_mode = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
+    let mode = crate::shared::count_tabs(
+        app,
+        "mk-cal-mode",
+        [("cal", Some(IconName::Calendar), "Calendario", None), ("copys", Some(IconName::Copy), "Copys", None)],
+        app.mk.cal_mode,
+        |this, k, _cx| this.mk.cal_mode = k,
+        p,
+        cx,
+    );
     let head = div()
         .flex()
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
-        .child(div().flex().items_center().gap(px(16.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym))).child(sliding_tabs(&app.tabs_reg, "mk-cal-mode", mode_idx, TabsVariant::Track, mode_items, p)))
+        .gap_token(Space::M)
+        .child(div().flex().items_center().gap_token(Space::L).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym))).child(mode))
         .child(nav);
-    let out = div().w_full().flex().flex_col().gap(px(16.0)).child(head);
+    let out = div().w_full().flex().flex_col().gap_token(Space::L).child(head);
     if app.mk.cal_mode == "copys" {
         return out.child(copias(app, posts, today, p, cx)).into_any_element();
     }
 
     // El mes, en un recuadro: siete columnas que se reparten su ancho.
-    let mut grid = div().w_full().flex_1().flex().flex_col().gap(px(4.0));
-    let mut week_head = div().flex().gap(px(4.0));
+    let mut grid = div().w_full().flex_1().flex().flex_col().gap_token(Space::Xs);
+    let mut week_head = div().flex().gap_token(Space::Xs);
     for d in ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"] {
-        week_head = week_head.child(div().flex_1().px(px(4.0)).pb(px(4.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(d.to_uppercase()));
+        week_head = week_head.child(div().flex_1().px_token(Space::Xs).pb_token(Space::Xs).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(d.to_uppercase()));
     }
     grid = grid.child(week_head);
     for w in 0..weeks {
-        let mut row = div().flex_1().flex().gap(px(4.0));
+        let mut row = div().flex_1().flex().gap_token(Space::Xs);
         for iso in &days[w * 7..w * 7 + 7] {
             let mut list: Vec<&&Post> = posts.iter().filter(|x| x.date == *iso).collect();
             list.sort_by(|a, b| a.time.cmp(&b.time));
@@ -602,14 +584,14 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
                 cell = cell.child(post_chip(app, x, p, cx));
             }
             if list.len() > 2 {
-                cell = cell.child(div().px(px(4.0)).text_size(px(10.0)).text_color(p.muted).child(format!("+{} más", list.len() - 2)));
+                cell = cell.child(div().px_token(Space::Xs).text_size(px(10.0)).text_color(p.muted).child(format!("+{} más", list.len() - 2)));
             }
             row = row.child(cell);
         }
         grid = grid.child(row);
     }
     let month = div().id("mk-cal-scroll").w_full().min_w(px(0.0)).flex_1().flex().flex_col().overflow_x_scroll().child(div().min_w(px(520.0)).flex_1().flex().flex_col().child(grid));
-    let calendar = surface_card(p).debug_selector(|| "mk-cal".into()).w_full().flex_1().flex().flex_col().p(px(12.0)).child(scroll_shadow("mk-cal-ss", month, ScrollAxis::Horizontal, p.surface));
+    let calendar = surface_card(p).debug_selector(|| "mk-cal".into()).w_full().flex_1().flex().flex_col().p_token(Space::M).child(scroll_shadow("mk-cal-ss", month, ScrollAxis::Horizontal, p.surface));
 
     let wide = app.view_w >= 1180.0;
     let brief = month_brief(app, &month_posts, &ym, today, wide, p, cx);
@@ -619,11 +601,11 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
             .w_full()
             .flex()
             .items_stretch()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).flex().flex_col().child(calendar))
             .child(div().flex_1().min_w(px(320.0)).min_h(px(520.0)).relative().child(div().absolute().inset_0().debug_selector(|| "mk-brief".into()).child(brief)))
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(calendar).child(brief)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(calendar).child(brief)
     };
     out.child(top).child(month_review(app, &month_posts, &ym, today, p, cx)).into_any_element()
 }
@@ -654,13 +636,13 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .rounded(px(16.0))
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
             .p(px(10.0))
             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(if tone == Tone::Default { p.fg } else { p.tone_fg(tone) }).child(value.to_string()))
             .child(div().truncate().text_xs().text_color(p.muted).child(label.to_string()))
     };
-    let stats = div().flex().gap(px(8.0)).child(stat(total, "En el mes", Tone::Default)).child(stat(published, "Publicadas", Tone::Success)).child(stat(ready, "Listas", Tone::Accent)).child(stat(prep, "Por preparar", Tone::Warning));
+    let stats = div().flex().gap_token(Space::S).child(stat(total, "En el mes", Tone::Default)).child(stat(published, "Publicadas", Tone::Success)).child(stat(ready, "Listas", Tone::Accent)).child(stat(prep, "Por preparar", Tone::Warning));
     let denom = total.max(1) as f32;
     let mut meters = div().grid().grid_cols(2).gap(px(10.0));
     for (key, label, ..) in mk::ROLES {
@@ -708,7 +690,7 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
                         .items_stretch()
                         .gap(px(10.0))
                         .child(div().relative().w(px(12.0)).flex_none().when(i > 0, |d| d.child(line(None, false))))
-                        .child(div().flex_1().min_w(px(0.0)).pt(px(if i == 0 { 0.0 } else { 10.0 })).pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if *day == today { p.accent } else { p.muted }).child(label.to_uppercase())),
+                        .child(div().flex_1().min_w(px(0.0)).pt(px(if i == 0 { 0.0 } else { 10.0 })).pb_token(Space::Xs).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if *day == today { p.accent } else { p.muted }).child(label.to_uppercase())),
                 );
             }
             Row::Item(x) => {
@@ -734,11 +716,11 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
                                 .min_w(px(0.0))
                                 .flex()
                                 .items_start()
-                                .gap(px(8.0))
-                                .px(px(8.0))
-                                .py(px(4.0))
+                                .gap_token(Space::S)
+                                .px_token(Space::S)
+                                .py_token(Space::Xs)
                                 .my(px(1.0))
-                                .rounded(px(12.0))
+                                .rounded_token(Radius::Control)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.surface_secondary))
                                 .child(
@@ -759,7 +741,7 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
         }
     }
     if coming.is_empty() {
-        timeline = timeline.child(div().py(px(12.0)).text_sm().text_color(p.muted).child(if today.starts_with(ym) { "Nada más este mes. Pulsa un día para planificar." } else { "Sin publicaciones este mes." }));
+        timeline = timeline.child(div().py_token(Space::M).text_sm().text_color(p.muted).child(if today.starts_with(ym) { "Nada más este mes. Pulsa un día para planificar." } else { "Sin publicaciones este mes." }));
     }
     // Todo el mes, deslizándose dentro de la tarjeta (con su sombra arriba y abajo).
     let scroller = div().id("mk-tl-scroll").debug_selector(|| "mk-tl-scroll".into()).w_full().h_full().min_h(px(0.0)).overflow_y_scroll().child(timeline);
@@ -775,12 +757,12 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .p(px(16.0))
+        .p_token(Space::L)
         .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("El mes de un vistazo")).child(div().text_xs().text_color(p.muted).child("Cuántas hay, en qué punto y su papel en el embudo")))
         .child(stats)
         .child(meters)
         .child(separator_h(p))
-        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Lo que sale")).child(div().text_xs().text_color(p.muted).child("Cuándo y dónde se publica cada una"))).child(div().flex_none().text_xs().text_color(p.muted).child(match coming.len() { 0 => String::new(), 1 => "1 pieza".into(), n => format!("{n} piezas") })))
+        .child(div().flex().items_baseline().justify_between().gap_token(Space::S).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Lo que sale")).child(div().text_xs().text_color(p.muted).child("Cuándo y dónde se publica cada una"))).child(div().flex_none().text_xs().text_color(p.muted).child(match coming.len() { 0 => String::new(), 1 => "1 pieza".into(), n => format!("{n} piezas") })))
         .child(timeline_box)
 }
 
@@ -836,10 +818,10 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
             .min_w(px(180.0))
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .rounded(px(16.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
-            .p(px(12.0))
+            .p_token(Space::M)
             .when(current, |d| d.border_2().border_color(p.accent))
             .when(past, |d| d.opacity(0.75))
             .child(
@@ -851,7 +833,7 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if current { p.accent } else { p.muted }).child(if current { "ESTA SEMANA".to_string() } else { format!("SEMANA {}", w + 1) }))
                     .child(div().truncate().text_xs().text_color(p.muted).child(range)),
             )
-            .child(div().flex().items_baseline().gap(px(4.0)).child(div().text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(n.to_string())).when(target > 0, |d| d.child(div().text_sm().text_color(p.muted).child(format!("de {target}")))))
+            .child(div().flex().items_baseline().gap_token(Space::Xs).child(div().text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(n.to_string())).when(target > 0, |d| d.child(muted_text(format!("de {target}"), p))))
             .child(bar)
             .child(div().text_xs().text_color(if tone == Tone::Default { p.muted } else { p.tone_fg(tone) }).child(note));
         if missing > 0 && !past
@@ -879,10 +861,10 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
             .min_w(px(200.0))
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .rounded(px(16.0))
+            .gap_token(Space::Xs)
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
-            .p(px(12.0))
+            .p_token(Space::M)
             .when(pid.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(p.surface_tertiary)))
             .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(label.to_uppercase()))
             .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(x.map(|x| if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }).unwrap_or_else(|| "Aún sin datos".into())))
@@ -905,8 +887,8 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .p(px(16.0))
-        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("El mes por semanas")).child(div().text_xs().text_color(p.muted).child(if cadence > 0.0 { format!("Cada semana de {} frente a tu ritmo de {} por semana", schwarck_core::dinero::month_text(ym), schwarck_core::models::js_number(cadence)) } else { format!("Cada semana de {}. Pon el ritmo de tus marcas en Marcas para ver lo que falta", schwarck_core::dinero::month_text(ym)) }))).child(div().flex_none().text_xs().text_color(if behind > 0 { p.tone_fg(Tone::Warning) } else { p.muted }).child(if behind > 0 { format!("Faltan {behind} por planificar") } else { format!("{} publicadas de {}", published.len(), list.len()) })))
+        .p_token(Space::L)
+        .child(div().flex().items_baseline().justify_between().gap_token(Space::S).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("El mes por semanas")).child(div().text_xs().text_color(p.muted).child(if cadence > 0.0 { format!("Cada semana de {} frente a tu ritmo de {} por semana", schwarck_core::dinero::month_text(ym), schwarck_core::models::js_number(cadence)) } else { format!("Cada semana de {}. Pon el ritmo de tus marcas en Marcas para ver lo que falta", schwarck_core::dinero::month_text(ym)) }))).child(div().flex_none().text_xs().text_color(if behind > 0 { p.tone_fg(Tone::Warning) } else { p.muted }).child(if behind > 0 { format!("Faltan {behind} por planificar") } else { format!("{} publicadas de {}", published.len(), list.len()) })))
         .child(cards)
         .child(highlights)
 }
@@ -924,7 +906,7 @@ fn post_chip(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<SchwarckA
         .bg(p.surface)
         .shadow(p.surface_shadow())
         .px(px(6.0))
-        .py(px(4.0))
+        .py_token(Space::Xs)
         .text_xs()
         .text_color(p.fg)
         .cursor_pointer()
@@ -952,7 +934,7 @@ struct PostDragPreview {
 impl Render for PostDragPreview {
     fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
-        div().w(px(240.0)).rounded(px(20.0)).bg(p.surface).shadow(p.overlay_shadow()).opacity(0.95).p(px(12.0)).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(self.title.clone())
+        div().w(px(240.0)).rounded(px(20.0)).bg(p.surface).shadow(p.overlay_shadow()).opacity(0.95).p_token(Space::M).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(self.title.clone())
     }
 }
 
@@ -1143,27 +1125,9 @@ fn card_menu_rows(x: &Post, p: Palette, cx: &mut Context<SchwarckApp>) -> Vec<An
 
 fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     const SCOPES: [(&str, &str); 3] = [("upcoming", "Próximas"), ("missing", "Sin copy"), ("all", "Todas")];
-    let idx = SCOPES.iter().position(|(k, _)| *k == app.mk.copy_scope).unwrap_or(0);
-    let items: Vec<AnyElement> = SCOPES
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, l))| {
-            tab_item(ElementId::Name(format!("mk-cp-{k}").into()), None, l, i == idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.mk.copy_scope = k;
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
-    let mut out = div().w_full().flex().flex_col().gap(px(16.0)).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(12.0))
-            .child(sliding_tabs(&app.tabs_reg, "mk-copy-scope", idx, TabsVariant::Track, items, p))
-            .child(div().text_sm().text_color(p.muted).child("El de Instagram ya lleva los hashtags.")),
+    let scopes = crate::shared::count_tabs(app, "mk-copy-scope", SCOPES.map(|(k, l)| (k, None, l, None)), app.mk.copy_scope, |this, k, _cx| this.mk.copy_scope = k, p, cx);
+    let mut out = div().w_full().flex().flex_col().gap_token(Space::L).child(
+        div().flex().flex_wrap().items_center().gap_token(Space::M).child(scopes).child(muted_text("El de Instagram ya lleva los hashtags.", p)),
     );
     let list = mk::copies(posts, app.mk.copy_scope, today);
     if list.is_empty() {
@@ -1214,7 +1178,7 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(brand_dot(app, x))
             .child(
                 div()
@@ -1241,7 +1205,7 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
             ("Instagram", ig.clone(), if ig.is_empty() { String::new() } else { format!("{} / 2200", ig.chars().count()) }, "Sin copy todavía."),
             ("Facebook", x.copy_fb.clone(), String::new(), "Sin copy. En la publicación se adapta desde el de Instagram con un clic."),
         ];
-        let mut grid = div().w_full().gap(px(12.0));
+        let mut grid = div().w_full().gap_token(Space::M);
         grid = if wide { grid.grid().grid_cols(2) } else { grid.flex().flex_col() };
         for (net, text, count, none) in boxes {
             let over = ig.chars().count() > 2200;
@@ -1254,15 +1218,15 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .p(px(12.0))
+                    .p_token(Space::M)
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(net))
                             .when(!count.is_empty(), |d| d.child(div().text_xs().text_color(if over { p.danger } else { p.muted }).child(count.clone())))
                             .child(div().flex_1())
@@ -1271,7 +1235,7 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
                     .child(div().line_clamp(6).text_sm().text_color(if has { p.fg } else { p.muted }).child(if has { text.clone() } else { none.to_string() })),
             );
         }
-        out = out.child(animate_row_enter(ElementId::Name(format!("mk-cp-in-{}", x.id).into()), ix, hero_card(CardVariant::Default, p).p(px(16.0)).gap(px(12.0)).child(head).child(grid)));
+        out = out.child(animate_row_enter(ElementId::Name(format!("mk-cp-in-{}", x.id).into()), ix, hero_card(CardVariant::Default, p).p_token(Space::L).gap_token(Space::M).child(head).child(grid)));
     }
     out.into_any_element()
 }
@@ -1287,7 +1251,7 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child("Una campaña junta las publicaciones y los leads de un objetivo: así sabes cuánto costó cada lead y cuánto vendiste."))
             .child(new_btn),
     );
@@ -1314,7 +1278,7 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
             continue;
         }
         let n = items.len();
-        let mut grid = div().w_full().gap(px(12.0));
+        let mut grid = div().w_full().gap_token(Space::M);
         grid = if wide { grid.grid().grid_cols(2) } else { grid.flex().flex_col() };
         for (i, c) in items.into_iter().enumerate() {
             let card = campaign_card(app, c, ix, &today, p, cx);
@@ -1327,8 +1291,8 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
-                .child(div().flex().items_center().gap(px(8.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label)).child(hero_chip_sized(n.to_string(), Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p)))
+                .gap_token(Space::M)
+                .child(div().flex().items_center().gap_token(Space::S).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label)).child(hero_chip_sized(n.to_string(), Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p)))
                 .child(grid),
         );
     }
@@ -1371,15 +1335,15 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
         .id(ElementId::Name(format!("mk-cmp-{}", c.id).into()))
         .relative()
         .h_full()
-        .p(px(16.0))
-        .gap(px(12.0))
+        .p_token(Space::L)
+        .gap_token(Space::M)
         .cursor_pointer()
         .child(
             div()
                 .flex()
                 .items_start()
                 .justify_between()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 36.0))
                 .child(
                     div()
@@ -1394,14 +1358,14 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
         )
         .child(meter_row("Publicaciones", format!("{}/{}", s.published.len(), s.posts.len()), share, p.accent, p))
         .child(meter_row("Leads", leads_value, leads_pct, p.success, p))
-        .child(div().grid().grid_cols(3).gap(px(8.0)).children(boxes.into_iter().map(|(label, value, bad)| {
+        .child(div().grid().grid_cols(3).gap_token(Space::S).children(boxes.into_iter().map(|(label, value, bad)| {
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .rounded(px(16.0))
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .p(px(8.0))
+                .p_token(Space::S)
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if bad { p.danger } else { p.fg }).child(value))
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
         })))
@@ -1415,7 +1379,7 @@ pub(crate) fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Pa
     div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .child(div().flex().justify_between().text_xs().child(div().text_color(p.muted).child(label.to_string())).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)))
         .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(schwarck_ui::animate_fill(format!("mk-meter-{label}"), pct, div().h_full().rounded_full().bg(color))))
 }
@@ -1472,7 +1436,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
     let days = mk::by_weekday(&d.published);
     let best_day = days.iter().filter(|(_, n, e)| *n > 0 && e.is_some()).max_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)).map(|(l, ..)| *l);
     let top_eng = days.iter().filter_map(|(_, _, e)| *e).fold(0.0001_f64, f64::max);
-    let mut day_rows = div().flex().flex_col().gap(px(8.0));
+    let mut day_rows = div().flex().flex_col().gap_token(Space::S);
     for (label, n, e) in &days {
         let best = Some(*label) == best_day;
         day_rows = day_rows.child(
@@ -1495,7 +1459,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
     let best: AnyElement = if d.ranked.is_empty() {
         div().text_sm().text_color(p.muted).child("Ninguna publicada en este periodo.").into_any_element()
     } else {
-        let mut grid = div().w_full().flex().flex_wrap().gap(px(12.0));
+        let mut grid = div().w_full().flex().flex_wrap().gap_token(Space::M);
         for (ix, (x, e, n)) in d.ranked.iter().take(6).enumerate() {
             let b = brand_of(app, &x.brand_id);
             let reach = x.metric("reach");
@@ -1529,10 +1493,10 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
-                            .p(px(12.0))
+                            .gap_token(Space::S)
+                            .p_token(Space::M)
                             .child(div().flex().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", date_text_es(&x.date), mk::format_label(&x.format)))))
-                            .child(div().flex().justify_between().gap(px(8.0)).child(figure("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() })).child(figure("Interacción", mk::pct_text(*e))).child(figure("Leads", n.to_string()))),
+                            .child(div().flex().justify_between().gap_token(Space::S).child(figure("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() })).child(figure("Interacción", mk::pct_text(*e))).child(figure("Leads", n.to_string()))),
                     )
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
             ));
@@ -1547,11 +1511,11 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .text_sm()
-                    .child(div().w(px(144.0)).flex_none().flex().items_center().gap(px(8.0)).child(div().size(px(10.0)).flex_none().rounded_full().bg(color)).child(div().truncate().text_color(p.fg).child(label)))
+                    .child(div().w(px(144.0)).flex_none().flex().items_center().gap_token(Space::S).child(div().size(px(10.0)).flex_none().rounded_full().bg(color)).child(div().truncate().text_color(p.fg).child(label)))
                     .child(div().flex_1().h(px(8.0)).rounded_full().bg(p.surface_tertiary).child(schwarck_ui::animate_fill("mk-bar", pct / 100.0, div().h_full().rounded_full().bg(color))))
-                    .child(div().flex_none().flex().items_baseline().gap(px(8.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).when(!note.is_empty(), |d| d.child(div().text_xs().text_color(p.muted).child(note)))),
+                    .child(div().flex_none().flex().items_baseline().gap_token(Space::S).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).when(!note.is_empty(), |d| d.child(div().text_xs().text_color(p.muted).child(note)))),
             );
         }
         ul
@@ -1573,7 +1537,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
     };
     let lg = app.view_w >= 1024.0;
     let two = |a: AnyElement, b: AnyElement| {
-        let row = div().w_full().gap(px(16.0));
+        let row = div().w_full().gap_token(Space::L);
         let row = if lg { row.grid().grid_cols(2) } else { row.flex().flex_col() };
         row.child(a).child(b)
     };
@@ -1674,7 +1638,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         div().rounded_full().bg(gpui::white()).p(px(2.0)).child(brand_mark(Some(b), 64.0, 32.0)),
     );
     let link = b.link.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string();
-    let mut bio = div().flex().flex_col().px(px(16.0)).text_xs().text_color(ink).child(div().font_weight(FontWeight::BOLD).child(b.name.clone()));
+    let mut bio = div().flex().flex_col().px_token(Space::L).text_xs().text_color(ink).child(div().font_weight(FontWeight::BOLD).child(b.name.clone()));
     if !b.industry.is_empty() {
         bio = bio.child(b.industry.clone());
     }
@@ -1688,11 +1652,11 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         .border_color(line)
         .text_size(px(11.0))
         .text_color(soft)
-        .child(div().border_t_2().border_color(ink).py(px(8.0)).flex().justify_center().font_weight(FontWeight::SEMIBOLD).text_color(ink).child("Publicaciones"))
-        .child(div().py(px(8.0)).flex().justify_center().child("Reels"));
+        .child(div().border_t_2().border_color(ink).py_token(Space::S).flex().justify_center().font_weight(FontWeight::SEMIBOLD).text_color(ink).child("Publicaciones"))
+        .child(div().py_token(Space::S).flex().justify_center().child("Reels"));
     let grid: AnyElement = if f.grid.is_empty() {
         div()
-            .px(px(24.0))
+            .px_token(Space::Xl)
             .py(px(40.0))
             .text_center()
             .text_xs()
@@ -1726,9 +1690,9 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .px(px(8.0))
+                        .px_token(Space::S)
                         .pt(px(18.0))
-                        .pb(px(8.0))
+                        .pb_token(Space::S)
                         .when(has_image, |d| d.bg(linear_gradient(180.0, linear_color_stop(gpui::black().opacity(0.0), 0.0), linear_color_stop(gpui::black().opacity(0.55), 1.0))))
                         .child(div().line_clamp(3).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).line_height(px(13.0)).text_color(gpui::white()).child(x.title.clone())),
                 )
@@ -1736,12 +1700,12 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id_open, cx))).pressable(None, 0.0, p);
             if x.format != "imagen" {
                 tile = tile.child(
-                    div().absolute().top(px(6.0)).right(px(6.0)).rounded(px(4.0)).bg(gpui::black().opacity(0.5)).px(px(4.0)).text_size(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(mk::format_label(&x.format).to_uppercase()),
+                    div().absolute().top(px(6.0)).right(px(6.0)).rounded(px(4.0)).bg(gpui::black().opacity(0.5)).px_token(Space::Xs).text_size(px(9.0)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(mk::format_label(&x.format).to_uppercase()),
                 );
             }
             if movable {
                 tile = tile
-                    .child(div().absolute().top(px(6.0)).left(px(6.0)).rounded(px(4.0)).bg(gpui::black().opacity(0.55)).px(px(4.0)).text_size(px(9.0)).text_color(gpui::white()).child(short_date_es(&x.date)))
+                    .child(div().absolute().top(px(6.0)).left(px(6.0)).rounded(px(4.0)).bg(gpui::black().opacity(0.55)).px_token(Space::Xs).text_size(px(9.0)).text_color(gpui::white()).child(short_date_es(&x.date)))
                     .on_drag(DraggedTile { id: x.id.clone(), color: tile_color }, |d, _o, _w, cx| cx.new(|_| TilePreview { color: d.color }))
                     .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTile>, _w, cx| {
                         let inside = ev.bounds.contains(&ev.event.position) && ev.drag(cx).id != id_over;
@@ -1764,14 +1728,14 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
             .min_h(px(640.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .overflow_hidden()
             .rounded(px(32.0))
             .bg(gpui::white())
-            .pb(px(12.0))
+            .pb_token(Space::M)
             .text_color(ink)
-            .child(div().px(px(16.0)).pt(px(16.0)).flex().justify_center().text_sm().font_weight(FontWeight::BOLD).child(handle))
-            .child(div().flex().items_center().gap(px(20.0)).px(px(16.0)).child(ring_mark).child(stats))
+            .child(div().px_token(Space::L).pt_token(Space::L).flex().justify_center().text_sm().font_weight(FontWeight::BOLD).child(handle))
+            .child(div().flex().items_center().gap(px(20.0)).px_token(Space::L).child(ring_mark).child(stats))
             .child(bio)
             .child(tabs)
             .child(grid),
@@ -1789,7 +1753,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .rounded(px(20.0))
         .bg(p.surface)
         .border_1()
@@ -1798,7 +1762,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         .py(px(10.0))
         .child(div().flex().min_w(px(0.0)).flex_1().items_center().gap(px(10.0)).child(brand_mark(Some(b), 28.0, 8.0)).child(div().flex().min_w(px(0.0)).flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("El perfil de {}", b.name))).child(div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(icon(IconName::Grip, 12.0, p.muted)).child(div().min_w(px(0.0)).truncate().child("Arrastra una casilla sobre otra para intercambiar sus fechas")))))
         .child(div().flex_none().child(drafts_switch));
-    let left = div().w_full().max_w(px(380.0)).flex().flex_col().gap(px(12.0)).child(phone);
+    let left = div().w_full().max_w(px(380.0)).flex().flex_col().gap_token(Space::M).child(phone);
 
     // A la derecha: cifras, ritmo, embudo y lo próximo.
     let spec = |label: &'static str, value: String, sub: String| KpiSpec { label, value, sub, tone: None, delta: None, spark: Vec::new(), spark_color: None };
@@ -1839,55 +1803,37 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
     };
     let balance = widget_pro("Equilibrio del embudo", Some("Este mes, por su papel".into()), None, false, funnel, p);
     let next: AnyElement = if f.next.is_empty() {
-        div().p(px(8.0)).text_sm().text_color(p.muted).child("Nada programado.").into_any_element()
+        div().p_token(Space::S).text_sm().text_color(p.muted).child("Nada programado.").into_any_element()
     } else {
         let mut ul = div().flex().flex_col();
         for x in &f.next {
             let id = x.id.clone();
-            let hover = p.surface_secondary;
             let when = format!("{}{} · {}", date_text_es(&x.date), if x.time.is_empty() { String::new() } else { format!(" · {}", x.time) }, mk::format_label(&x.format));
             ul = ul.child(
-                div()
-                    .id(ElementId::Name(format!("mk-next-{}", x.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(
-                        div()
-                            .flex()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex_col()
-                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }))
-                            .child(div().text_xs().text_color(p.muted).child(when)),
-                    )
-                    .child(post_status_chip(&x.status, p))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
+                ListRow::new(format!("mk-next-{}", x.id), if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }, p)
+                    .detail(when)
+                    .trailing(post_status_chip(&x.status, p))
+                    .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.mk_open_post(&id, cx))),
             );
         }
         ul.into_any_element()
     };
-    let upcoming = widget_pro("Lo próximo", None, None, true, div().p(px(8.0)).child(next), p);
+    let upcoming = widget_pro("Lo próximo", None, None, true, div().p_token(Space::S).child(next), p);
 
     // La armonía de lo primero que se ve: sus colores en orden y lo que conviene cambiar.
     let notes = mk::grid_notes(&f.grid);
-    let mut palette = div().flex().gap(px(4.0));
+    let mut palette = div().flex().gap_token(Space::Xs);
     for x in f.grid.iter().take(9) {
         palette = palette.child(div().flex_1().h(px(28.0)).rounded(px(6.0)).bg(hexc(if x.color.is_empty() { &color } else { &x.color })));
     }
     let mut note_list = div().flex().flex_col().gap(px(6.0));
     if notes.is_empty() {
-        note_list = note_list.child(div().flex().items_center().gap(px(8.0)).text_sm().text_color(p.success).child(icon(IconName::CircleCheck, 16.0, p.success)).child(if f.grid.is_empty() { "Aún no hay casillas que revisar" } else { "Las primeras nueve se ven variadas" }));
+        note_list = note_list.child(div().flex().items_center().gap_token(Space::S).text_sm().text_color(p.success).child(icon(IconName::CircleCheck, 16.0, p.success)).child(if f.grid.is_empty() { "Aún no hay casillas que revisar" } else { "Las primeras nueve se ven variadas" }));
     }
     for n in &notes {
-        note_list = note_list.child(div().flex().items_start().gap(px(8.0)).text_sm().text_color(p.fg).child(div().pt(px(2.0)).child(icon(IconName::CircleInfo, 14.0, p.warning))).child(n.clone()));
+        note_list = note_list.child(div().flex().items_start().gap_token(Space::S).text_sm().text_color(p.fg).child(div().pt(px(2.0)).child(icon(IconName::CircleInfo, 14.0, p.warning))).child(n.clone()));
     }
-    let harmony = widget_pro("Armonía del perfil", Some("Las nueve casillas que se ven al entrar".into()), None, false, div().flex().flex_col().gap(px(12.0)).child(palette).child(note_list), p);
+    let harmony = widget_pro("Armonía del perfil", Some("Las nueve casillas que se ven al entrar".into()), None, false, div().flex().flex_col().gap_token(Space::M).child(palette).child(note_list), p);
 
     // Los huecos: los próximos 14 días sin nada de la marca, para rellenarlos con un toque.
     let gaps = mk::feed_gaps(&app.snapshot.posts, &b.id, today, 14);
@@ -1923,20 +1869,20 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
     } else {
         format!("{planned_14} de los próximos 14 días tienen algo")
     };
-    let holes = widget_pro("Huecos de las próximas dos semanas", Some(gap_text.into()), None, false, if gaps.is_empty() { div().text_sm().text_color(p.muted).child("Ningún hueco: todos los días tienen algo.") } else { gap_row }, p);
+    let holes = widget_pro("Huecos de las próximas dos semanas", Some(gap_text.into()), None, false, if gaps.is_empty() { muted_text("Ningún hueco: todos los días tienen algo.", p) } else { gap_row }, p);
 
     let xl = app.view_w >= 1280.0;
     let right = if xl {
-        div().w_full().min_w(px(0.0)).grid().grid_cols(2).gap(px(16.0)).child(kpis.col_span(2)).child(harmony).child(holes).child(ritmo.col_span(2)).child(balance).child(upcoming)
+        div().w_full().min_w(px(0.0)).grid().grid_cols(2).gap_token(Space::L).child(kpis.col_span(2)).child(harmony).child(holes).child(ritmo.col_span(2)).child(balance).child(upcoming)
     } else {
-        div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(16.0)).child(kpis).child(harmony).child(holes).child(ritmo).child(balance).child(upcoming)
+        div().w_full().min_w(px(0.0)).flex().flex_col().gap_token(Space::L).child(kpis).child(harmony).child(holes).child(ritmo).child(balance).child(upcoming)
     };
     let body = if app.view_w >= 1024.0 {
         div().w_full().flex().items_start().gap(px(20.0)).child(div().w(px(380.0)).flex_none().child(left)).child(div().flex_1().min_w(px(0.0)).child(right))
     } else {
         div().w_full().flex().flex_col().items_center().gap(px(20.0)).child(left).child(right)
     };
-    div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(body).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::L).child(toolbar).child(body).into_any_element()
 }
 
 /* ── Marcas ────────────────────────────────────────────────────────────── */
@@ -1949,7 +1895,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
     } else {
         1
     };
-    let mut grid = div().w_full().grid().grid_cols(cols).gap(px(12.0));
+    let mut grid = div().w_full().grid().grid_cols(cols).gap_token(Space::M);
     for (ix, b) in mk::sorted_brands(&app.snapshot.brands).into_iter().enumerate() {
         // Las mismas cuentas que el widget de Marcas del Resumen.
         let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, today);
@@ -1979,13 +1925,13 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
             .relative()
             .h_full()
             .p(px(20.0))
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .cursor_pointer()
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap_token(Space::M)
                     .child(crate::marketing_pages::brand_logo_tile(app, b, 48.0, p))
                     .child(
                         div()
@@ -1999,7 +1945,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
                     .child(dots),
             )
             .child(rhythm)
-            .child(div().grid().grid_cols(3).gap(px(8.0)).children(
+            .child(div().grid().grid_cols(3).gap_token(Space::S).children(
                 [
                     (pulse.month, "este mes".to_string()),
                     (pulse.upcoming, "por publicar".to_string()),
@@ -2011,9 +1957,9 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
                         .flex()
                         .flex_col()
                         .items_center()
-                        .rounded(px(16.0))
+                        .rounded_token(Radius::Card)
                         .bg(p.surface_secondary)
-                        .p(px(8.0))
+                        .p_token(Space::S)
                         .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(p.fg).child(n.to_string()))
                         .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
                 }),
@@ -2031,8 +1977,8 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(8.0))
-            .rounded(px(24.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Panel)
             .border_2()
             .border_dashed()
             .border_color(p.border)
@@ -2060,7 +2006,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
         let _ = this.db.set_meta(AUTO_PORTAL_META, if on { "" } else { "1" });
         cx.notify();
     }));
-    div().w_full().flex().flex_col().gap(px(16.0)).child(grid).child(surface_card(p).w_full().p(px(16.0)).child(auto)).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::L).child(grid).child(surface_card(p).w_full().p_token(Space::L).child(auto)).into_any_element()
 }
 
 /* ── Lo que hace la pantalla ───────────────────────────────────────────── */

@@ -398,7 +398,7 @@ pub(crate) fn select_field(
 /* ── El temporizador (`Timer`) ─────────────────────────────────────────── */
 
 fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let card = hero_card(CardVariant::Default, p).p(px(20.0)).gap(px(16.0));
+    let card = hero_card(CardVariant::Default, p).p(px(20.0)).gap_token(Space::L);
     if let Some(e) = w.time.iter().find(|e| e.running) {
         let running = !e.resumed_at.is_empty();
         let (sec_bg, sec_hover, sec_fg, _) = resolve_button_colors(BtnVariant::Secondary, p);
@@ -408,12 +408,12 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
         let pause = div()
             .id("hr-pause")
             .h(px(36.0))
-            .px(px(16.0))
+            .px_token(Space::L)
             .rounded_tl(r)
             .rounded_bl(r)
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .bg(sec_bg)
             .text_color(sec_fg)
             .text_sm()
@@ -428,12 +428,12 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .id("hr-stop")
             .relative()
             .h(px(36.0))
-            .px(px(16.0))
+            .px_token(Space::L)
             .rounded_tr(r)
             .rounded_br(r)
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .bg(pri_bg)
             .text_color(pri_fg)
             .text_sm()
@@ -468,7 +468,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(16.0))
+                    .gap_token(Space::L)
                     .child(
                         div()
                             .flex()
@@ -553,13 +553,13 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .w_full()
             .flex()
             .items_end()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(div().flex_1().min_w(px(0.0)).child(project))
             .child(div().flex_1().min_w(px(0.0)).child(task))
             .child(div().flex_1().min_w(px(0.0)).child(note))
             .child(div().flex_none().child(start))
     } else {
-        div().w_full().flex().flex_col().gap(px(12.0)).child(project).child(task).child(note).child(div().self_start().child(start))
+        div().w_full().flex().flex_col().gap_token(Space::M).child(project).child(task).child(note).child(div().self_start().child(start))
     };
     card.child(eyebrow("Temporizador", p)).child(row)
 }
@@ -858,7 +858,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
     let mut options: Vec<(String, String, Option<String>)> = task_options(&w, &form.project_id).into_iter().map(|(k, l)| (k, l, None)).collect();
     options.push((NEW_TASK.into(), "+ Nueva tarea…".into(), Some("Se crea al guardar".into())));
     let many = form.lines.len() > 1;
-    let mut lines = div().w_full().flex().flex_col().gap(px(12.0));
+    let mut lines = div().w_full().flex().flex_col().gap_token(Space::M);
     for (i, l) in form.lines.iter().enumerate() {
         let minutes = parse_duration(&l.dur.read(cx).value()).filter(|m| *m > 0.0);
         let key = l.key;
@@ -866,7 +866,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
         let mut head = div()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(div().flex_1().child(eyebrow(&if many { format!("Tarea {}", i + 1) } else { "Tarea".to_string() }, p)))
             .children(minutes.map(|m| div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(duration_text(m))));
         if many {
@@ -896,12 +896,12 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .rounded(px(16.0))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
-            .p(px(12.0))
+            .p_token(Space::M)
             .child(head)
-            .child(div().w_full().grid().grid_cols(2).gap(px(12.0)).child(task).child(second));
+            .child(div().w_full().grid().grid_cols(2).gap_token(Space::M).child(task).child(second));
         if is_new {
             section = section.child(crate::shared::input_box(app, &l.note, false, p));
         }
@@ -978,7 +978,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .when_some(billed_in, |d, num| {
             d.child(hero_alert(
                 Tone::Warning,
@@ -988,7 +988,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                 p,
             ))
         })
-        .child(div().w_full().grid().grid_cols(2).gap(px(16.0)).child(day).child(project))
+        .child(div().w_full().grid().grid_cols(2).gap_token(Space::L).child(day).child(project))
         .child(lines)
         .child(extras);
     if let Some(err) = form.error.clone() {
@@ -1010,7 +1010,7 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
     } else {
         "Registrar".to_string()
     };
-    let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().gap(px(8.0));
+    let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().gap_token(Space::S);
     if !editing {
         footer = footer.child(
             button("hf-timer", "Cronometrar", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Play), None, false, false, p)
@@ -1025,10 +1025,10 @@ pub fn render_hours_form(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
     let card = div()
         .relative()
         .w(px(680.0))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(
             MouseButton::Left,

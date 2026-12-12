@@ -55,7 +55,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
                 .id("mk-post-crumb")
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .cursor_pointer()
                 .hover(move |s| s.text_color(back_hover))
                 .child(icon(IconName::ArrowLeft, 16.0, p.muted))
@@ -80,7 +80,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         BtnVariant::Secondary,
         p,
     );
-    let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(nav).child(actions);
+    let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap_token(Space::M).child(nav).child(actions);
     let big = app.view_w >= 640.0;
     let title = crate::shared::title_input(app, &app.mk.title, false, p);
 
@@ -124,7 +124,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         )
         .into_any_element()
     };
-    let mut plan = div().w_full().grid().grid_cols(if big { 2 } else { 1 }).gap(px(16.0));
+    let mut plan = div().w_full().grid().grid_cols(if big { 2 } else { 1 }).gap_token(Space::L);
     plan = plan
         .child(sel("mk-brand", "Marca", x.brand_id.clone(), brands, cx))
         .child(sel("mk-campaign", "Campaña", if x.campaign_id.is_empty() { "_none".into() } else { x.campaign_id.clone() }, camps, cx))
@@ -142,32 +142,19 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         "Planificación",
         None,
         None,
-        div().w_full().flex().flex_col().gap(px(16.0)).child(plan).child(labeled("Guion visual", None, area_box(app, &app.mk.script, p), p)),
+        div().w_full().flex().flex_col().gap_token(Space::L).child(plan).child(labeled("Guion visual", None, area_box(app, &app.mk.script, p), p)),
         p,
     );
 
     // «Copy» con Instagram y Facebook.
-    let cidx = usize::from(app.mk.copy_fb);
-    let copy_tabs = sliding_tabs(
-        &app.tabs_reg,
+    let copy_tabs = crate::shared::count_tabs(
+        app,
         "mk-copy-net",
-        cidx,
-        TabsVariant::Track,
-        vec![
-            tab_item("mk-net-ig", None, "Instagram", cidx == 0, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.mk.copy_fb = false;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            tab_item("mk-net-fb", None, "Facebook", cidx == 1, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.mk.copy_fb = true;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ],
+        [("ig", None, "Instagram", None), ("fb", None, "Facebook", None)],
+        if app.mk.copy_fb { "fb" } else { "ig" },
+        |this, k, _cx| this.mk.copy_fb = k == "fb",
         p,
+        cx,
     );
     let copy_body: Div = if !app.mk.copy_fb {
         let ig_copy = ig.clone();
@@ -199,7 +186,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(div().flex().justify_end().child(group))
             .child(area_box(app, &app.mk.copy_ig, p))
             .child(div().mt(px(-4.0)).flex().justify_end().text_xs().text_color(p.muted).child(format!("{} / 2.200", x.copy_ig.chars().count())))
@@ -235,7 +222,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             BtnVariant::Tertiary,
             p,
         );
-        div().flex().flex_col().gap(px(12.0)).child(div().flex().justify_end().child(group)).child(area_box(app, &app.mk.copy_fb_in, p))
+        div().flex().flex_col().gap_token(Space::M).child(div().flex().justify_end().child(group)).child(area_box(app, &app.mk.copy_fb_in, p))
     };
     let copy = panel("Copy", None, Some(copy_tabs.into_any_element()), copy_body, p);
 
@@ -287,7 +274,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
                     .w_full()
                     .grid()
                     .grid_cols(if big { 2 } else { 1 })
-                    .gap(px(16.0))
+                    .gap_token(Space::L)
                     .child(labeled("Enlace a la publicación", None, input_box(app, &app.mk.url, false, p), p))
                     .child(div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Leads que trajo")).child(div().min_h(px(40.0)).flex().items_center().child(leads_box))),
             ),
@@ -304,7 +291,7 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
             )
         })),
     );
-    let left = div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(24.0)).child(planning).child(copy).child(results).child(notes).child(delete);
+    let left = div().flex().min_w(px(0.0)).flex_1().flex_col().gap_token(Space::Xl).child(planning).child(copy).child(results).child(notes).child(delete);
 
     // La vista previa.
     let mut chips = div().flex().flex_wrap().justify_center().gap(px(6.0));
@@ -316,16 +303,16 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         .flex()
         .min_w(px(0.0))
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(div().flex().justify_center().child(eyebrow("Vista previa", p)))
         .child(phone_preview(app, x, b, p, cx))
         .child(chips);
     let body = if app.view_w >= 1024.0 {
-        div().w_full().flex().items_start().gap(px(24.0)).child(left).child(div().w(px(360.0)).flex_none().child(aside))
+        div().w_full().flex().items_start().gap_token(Space::Xl).child(left).child(div().w(px(360.0)).flex_none().child(aside))
     } else {
-        div().w_full().flex().flex_col().gap(px(24.0)).child(left).child(aside)
+        div().w_full().flex().flex_col().gap_token(Space::Xl).child(left).child(aside)
     };
-    div().w_full().flex().flex_col().gap(px(24.0)).child(top).child(title).child(etapa).child(body).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::Xl).child(top).child(title).child(etapa).child(body).into_any_element()
 }
 
 /// `DateInput` de la pieza.
@@ -401,8 +388,8 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
     let head = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .px(px(12.0))
+        .gap_token(Space::S)
+        .px_token(Space::M)
         .py(px(10.0))
         .child(avatar)
         .child(
@@ -435,22 +422,22 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .text_center()
                 .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(ink.opacity(0.6)).child(if x.category.is_empty() { "PIEZA".to_string() } else { x.category.to_uppercase() }))
                 .child(div().text_lg().font_weight(FontWeight::BOLD).line_height(px(22.0)).child(headline))
                 .when(!x.visual_script.is_empty(), |d| d.child(div().line_clamp(3).text_size(px(11.0)).text_color(ink.opacity(0.7)).child(x.visual_script.clone()))),
         );
     if x.format == "carrusel" {
-        media = media.child(div().absolute().bottom(px(8.0)).left_0().right_0().flex().justify_center().gap(px(4.0)).children((0..4).map(|i| div().size(px(6.0)).rounded_full().bg(if i == 0 { gpui::white() } else { gpui::white().opacity(0.6) }))));
+        media = media.child(div().absolute().bottom(px(8.0)).left_0().right_0().flex().justify_center().gap_token(Space::Xs).children((0..4).map(|i| div().size(px(6.0)).rounded_full().bg(if i == 0 { gpui::white() } else { gpui::white().opacity(0.6) }))));
     }
     let actions = div()
         .flex()
         .items_center()
         .gap(px(14.0))
-        .px(px(12.0))
+        .px_token(Space::M)
         .pt(px(10.0))
-        .pb(px(4.0))
+        .pb_token(Space::Xs)
         .child(icon(IconName::Heart, 20.0, ink.into()))
         .child(icon(IconName::Comment, 20.0, ink.into()))
         .child(icon(IconName::PaperPlane, 20.0, ink.into()))
@@ -460,9 +447,9 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
     let open = app.mk.preview_open;
     let long = text.chars().count() > 120;
     let mut caption = div()
-        .px(px(12.0))
-        .pt(px(4.0))
-        .pb(px(12.0))
+        .px_token(Space::M)
+        .pt_token(Space::Xs)
+        .pb_token(Space::M)
         .child({
             let line = div().child(div().font_weight(FontWeight::BOLD).child(format!("{handle} ")));
             let line = if text.is_empty() { line.child(div().text_color(soft).child("El copy aparecerá aquí.")) } else { line.child(text.clone()) };
@@ -505,7 +492,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .child(head)
                 .child(media)
                 .child(actions)
-                .when(likes > 0.0, |d| d.child(div().px(px(12.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
+                .when(likes > 0.0, |d| d.child(div().px_token(Space::M).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
                 .child(caption),
         )
         .into_any_element()
@@ -558,7 +545,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         .w_full()
         .grid()
         .grid_cols(if app.view_w >= 1024.0 { 4 } else { 2 })
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(stat(
             "Publicaciones",
             format!("{} / {}", s.published.len(), s.posts.len()),
@@ -600,13 +587,13 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
             .id(ElementId::Name(key.into()))
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(16.0))
-            .px(px(8.0))
-            .py(px(8.0))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Card)
+            .px_token(Space::S)
+            .py_token(Space::S)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title)).child(div().truncate().text_xs().text_color(p.muted).child(sub)))
+            .child(row_text(title, sub, p))
             .child(chip)
     };
     let posts_body: AnyElement = if s.posts.is_empty() {
@@ -646,13 +633,13 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         }
         ul.into_any_element()
     };
-    let two = div().w_full().gap(px(16.0));
+    let two = div().w_full().gap_token(Space::L);
     let two = if app.view_w >= 1024.0 { two.grid().grid_cols(2) } else { two.flex().flex_col() };
     let mut page = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
+        .gap_token(Space::Xl)
         .child(head)
         .child(stats)
         .child(plan_panel(app, c, p, cx))
@@ -687,7 +674,7 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
             .flex()
             .items_center()
             .gap(px(10.0))
-            .py(px(4.0))
+            .py_token(Space::Xs)
             .child(div().w(px(96.0)).flex_none().truncate().text_sm().text_color(p.fg).child(r.label))
             .child(div().flex_1().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(if done { p.success } else { bar })))
             .child(div().w(px(56.0)).flex_none().text_right().text_xs().text_color(if done { p.success } else { p.muted }).child(if r.planned == 0 { format!("{}", r.actual) } else { format!("{} / {}", r.actual, r.planned) }))
@@ -715,11 +702,11 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
                     }))),
             )
     };
-    let mut fmt_col = div().flex().flex_col().child(div().pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR FORMATO"));
+    let mut fmt_col = div().flex().flex_col().child(div().pb_token(Space::Xs).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR FORMATO"));
     for r in &formats {
         fmt_col = fmt_col.child(row("f", r, color, cx));
     }
-    let mut role_col = div().flex().flex_col().child(div().pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR PAPEL EN EL EMBUDO"));
+    let mut role_col = div().flex().flex_col().child(div().pb_token(Space::Xs).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR PAPEL EN EL EMBUDO"));
     for r in &roles {
         role_col = role_col.child(row("r", r, hexc(&format!("#{:06x}", mk::role_hex(r.key))), cx));
     }
@@ -733,7 +720,7 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
             div()
                 .id(ElementId::Name(format!("mk-plan-ch-{k}").into()))
                 .h(px(28.0))
-                .px(px(12.0))
+                .px_token(Space::M)
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -773,7 +760,7 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
                 .flex_col()
                 .justify_end()
                 .items_center()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .child(div().text_xs().text_color(p.muted).child(n.to_string()))
                 .child(div().w_full().h(gpui::relative((*n as f32 / top).max(0.05))).rounded(px(6.0)).bg(if met { p.success } else if *n > 0 { color } else { p.surface_tertiary }))
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(schwarck_core::models::short_date_es(from))),
@@ -804,21 +791,21 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Plan y reparto")).child(div().text_xs().text_color(p.muted).child(if planned_total == 0 { "Elige cuántas quieres de cada formato y de cada papel".to_string() } else { format!("{planned_total} piezas en el plan · {rhythm}") })))
         .child(fill);
-    let mut body = surface_card(p).w_full().flex().flex_col().gap(px(16.0)).p(px(20.0)).child(head);
+    let mut body = surface_card(p).w_full().flex().flex_col().gap_token(Space::L).p(px(20.0)).child(head);
     if !c.plan.message.is_empty() {
-        body = body.child(div().flex().items_start().gap(px(8.0)).rounded(px(14.0)).bg(color.opacity(0.08)).p(px(12.0)).child(icon(IconName::Megaphone, 16.0, color)).child(div().flex().flex_col().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("MENSAJE CLAVE")).child(div().text_sm().text_color(p.fg).child(c.plan.message.clone()))));
+        body = body.child(div().flex().items_start().gap_token(Space::S).rounded(px(14.0)).bg(color.opacity(0.08)).p_token(Space::M).child(icon(IconName::Megaphone, 16.0, color)).child(div().flex().flex_col().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("MENSAJE CLAVE")).child(div().text_sm().text_color(p.fg).child(c.plan.message.clone()))));
     }
     let lg = app.view_w >= 1024.0;
-    let cols = div().w_full().gap(px(24.0));
+    let cols = div().w_full().gap_token(Space::Xl);
     let cols = if lg { cols.grid().grid_cols(2) } else { cols.flex().flex_col() };
     body = body
-        .child(div().flex().flex_col().gap(px(8.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("REDES")).child(chans))
+        .child(div().flex().flex_col().gap_token(Space::S).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("REDES")).child(chans))
         .child(cols.child(fmt_col).child(role_col));
     if !weeks.is_empty() {
-        body = body.child(div().flex().flex_col().gap(px(8.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SEMANA A SEMANA")).child(strip));
+        body = body.child(div().flex().flex_col().gap_token(Space::S).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SEMANA A SEMANA")).child(strip));
     }
     body.into_any_element()
 }
@@ -891,13 +878,13 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .rounded(px(20.0))
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
-        .px(px(16.0))
-        .py(px(12.0))
+        .px_token(Space::L)
+        .py_token(Space::M)
         .child(icon_tile(IconName::Smartphone, 36.0, None, p))
         .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(match &portal {
             Some(c) => format!("Portal del cliente: {}", c.name),
@@ -926,10 +913,10 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
 
     let input = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, input_box(app, app.mk.b_input(key), false, p), p);
     let area = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, area_box(app, app.mk.b_area(key), p), p);
-    let two = |a: Div, b2: Div| div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 2 } else { 1 }).gap(px(12.0)).child(a).child(b2);
+    let two = |a: Div, b2: Div| div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 2 } else { 1 }).gap_token(Space::M).child(a).child(b2);
     let has_logo = !b.logo.is_empty();
     let bid_logo = b.id.clone();
-    let mut logo_btns = div().flex().gap(px(8.0)).child(
+    let mut logo_btns = div().flex().gap_token(Space::S).child(
         hero_button_icon("mk-brd-logo", IconName::Picture, if has_logo { "Cambiar logo" } else { "Subir logo" }, BtnVariant::Secondary, p)
             .on_click(cx.listener(|this, _ev, window, cx| this.mk_upload_logo(window, cx))),
     );
@@ -941,7 +928,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .flex_col()
         .gap(px(6.0))
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Logo"))
-        .child(div().flex().items_center().gap(px(12.0)).child(brand_logo_tile(app, b, 64.0, p)).child(logo_btns));
+        .child(div().flex().items_center().gap_token(Space::M).child(brand_logo_tile(app, b, 64.0, p)).child(logo_btns));
     // Su icono: el que la identifica en la barra, los menús, el calendario y el feed.
     let brand_color = hexc(&mk::brand_color(Some(b)));
     let first: String = b.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
@@ -968,14 +955,14 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let icon_field = div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Icono"))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(crate::marks::mark_view(&b.icon, &first, brand_color, 40.0))
                 .child(crate::marks::mark_view(&b.icon, &first, brand_color, 22.0))
                 .child(hero_button_icon("mk-brd-ico-up", IconName::Picture, "Subir imagen", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, window, cx| this.mk_brand_icon_upload(&bid_up, window, cx))))
@@ -983,7 +970,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         )
         .child(icons)
         .child(div().text_xs().text_color(p.muted).child("Sale junto a su nombre en el selector de marcas, el calendario, el tablero y el feed."));
-    let colors = div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 3 } else { 1 }).gap(px(12.0)).children(
+    let colors = div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 3 } else { 1 }).gap_token(Space::M).children(
         [("primary", "Principal", &b.colors.primary), ("secondary", "Secundario", &b.colors.secondary), ("accent", "Acento", &b.colors.accent)]
             .into_iter()
             .map(|(key, label, value)| color_field(app, key, label, value, p, cx)),
@@ -995,7 +982,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         div()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(two(input("name", "Nombre", None), input("handle", "Usuario", None)))
             .child(input("industry", "A qué se dedica", None))
             .child(logo)
@@ -1013,7 +1000,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         div()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(area("audience", "Público (buyer persona)", None))
             .child(area("pillars", "Pilares de contenido", Some("Uno por línea. Cada publicación puede llevar el suyo.")))
             .child(two(input("cadence", "Publicaciones por semana", Some("El calendario te dice si vas al día.")), input("followers", "Seguidores", Some("Para la vista del feed."))))
@@ -1030,10 +1017,10 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .w_full()
             .flex()
             .items_stretch()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(div().flex_1().min_w(px(0.0)).flex().flex_col().debug_selector(|| "mk-brd-identity".into()).child(identity.flex_1()))
             .child(div().flex_1().min_w(px(0.0)).flex().flex_col().debug_selector(|| "mk-brd-strategy".into()).child(strategy.flex_1()))
-    } else { div().w_full().flex().flex_col().gap(px(16.0)).child(identity).child(strategy) };
+    } else { div().w_full().flex().flex_col().gap_token(Space::L).child(identity).child(strategy) };
 
     // «Imágenes y capturas».
     let grid_cols = if app.view_w >= 1024.0 {
@@ -1043,29 +1030,16 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     } else {
         2
     };
-    let mut asset_action = div().flex().flex_wrap().items_center().gap(px(8.0));
+    let mut asset_action = div().flex().flex_wrap().items_center().gap_token(Space::S);
     if b.assets.iter().any(|a| !a.dark_url.is_empty()) {
-        let idx = usize::from(app.mk.dark);
-        asset_action = asset_action.child(sliding_tabs(
-            &app.tabs_reg,
+        asset_action = asset_action.child(crate::shared::count_tabs(
+            app,
             "mk-brd-dark",
-            idx,
-            TabsVariant::Track,
-            vec![
-                tab_item("mk-brd-light", None, "Claro", idx == 0, TabsVariant::Track, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.mk.dark = false;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                tab_item("mk-brd-darkt", None, "Oscuro", idx == 1, TabsVariant::Track, p)
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.mk.dark = true;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ],
+            [("light", None, "Claro", None), ("dark", None, "Oscuro", None)],
+            if app.mk.dark { "dark" } else { "light" },
+            |this, k, _cx| this.mk.dark = k == "dark",
             p,
+            cx,
         ));
     }
     asset_action = asset_action.child(button_group(
@@ -1084,7 +1058,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let assets: AnyElement = if b.assets.is_empty() {
         div().text_sm().text_color(p.muted).child("Todavía no hay imágenes.").into_any_element()
     } else {
-        let mut g = div().w_full().grid().grid_cols(grid_cols).gap(px(12.0));
+        let mut g = div().w_full().grid().grid_cols(grid_cols).gap_token(Space::M);
         for a in &b.assets {
             let src = if app.mk.dark && !a.dark_url.is_empty() { a.dark_url.clone() } else { a.url.clone() };
             let full = absolute(&src);
@@ -1102,7 +1076,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .id(ElementId::Name(format!("mk-ast-{}", a.id).into()))
                             .w_full()
                             .aspect_ratio(1.0)
-                            .rounded(px(16.0))
+                            .rounded_token(Radius::Card)
                             .bg(p.surface_secondary)
                             .flex()
                             .items_center()
@@ -1112,7 +1086,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .overflow_hidden()
                             .child(match app.local_copy_of(&src) {
                                 // Entera dentro de su casilla, sin estirarse.
-                                Some(local) => gpui::img(local).size_full().p(px(6.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
+                                Some(local) => gpui::img(local).size_full().p(px(6.0)).rounded_token(Radius::Control).object_fit(gpui::ObjectFit::Contain).into_any_element(),
                                 None => icon(IconName::Picture, 24.0, p.muted).into_any_element(),
                             })
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored_uri(&open, cx))),
@@ -1121,7 +1095,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .gap_token(Space::Xs)
                             .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(p.fg).child(a.title.clone()))
                             .child(icon_button(ElementId::Name(format!("mk-ast-c-{}", a.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&copy, "Dirección", cx))))
                             .child(icon_button(ElementId::Name(format!("mk-ast-x-{}", a.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("asset", &bid, &aid, &title, cx)))),
@@ -1136,7 +1110,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let svgs: AnyElement = if b.svgs.is_empty() {
         div().text_sm().text_color(p.muted).child("Sin SVG todavía.").into_any_element()
     } else {
-        let mut g = div().w_full().grid().grid_cols(grid_cols).gap(px(12.0));
+        let mut g = div().w_full().grid().grid_cols(grid_cols).gap_token(Space::M);
         for s in &b.svgs {
             let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, s.code.clone().into_bytes()));
             let (code, title, bid, sid) = (s.code.clone(), s.title.clone(), b.id.clone(), s.id.clone());
@@ -1146,12 +1120,12 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(div().w_full().aspect_ratio(1.0).rounded(px(16.0)).bg(p.surface_tertiary).p(px(16.0)).flex().items_center().justify_center().child(img(image).max_w_full().max_h_full()))
+                    .child(div().w_full().aspect_ratio(1.0).rounded_token(Radius::Card).bg(p.surface_tertiary).p_token(Space::L).flex().items_center().justify_center().child(img(image).max_w_full().max_h_full()))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .gap_token(Space::Xs)
                             .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(p.fg).child(s.title.clone()))
                             .child(icon_button(ElementId::Name(format!("mk-svg-c-{}", s.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&code, "Código SVG", cx))))
                             .child(
@@ -1180,7 +1154,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             cx,
         )
     })));
-    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::Xl).child(head).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
 }
 
 /// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), entera y
@@ -1216,11 +1190,11 @@ fn color_field(app: &SchwarckApp, key: &'static str, label: &str, value: &str, p
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(16.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
                 .p(px(6.0))
-                .child(div().size(px(36.0)).flex_none().rounded(px(12.0)).border_1().border_color(p.border).bg(hexc(&shown)))
+                .child(div().size(px(36.0)).flex_none().rounded_token(Radius::Control).border_1().border_color(p.border).bg(hexc(&shown)))
                 .child(div().flex_1().min_w(px(0.0)).child(Input::new(st).appearance(false).font_family("Consolas").text_sm().w_full()))
                 .child(icon_button(ElementId::Name(format!("mk-col-c-{key}").into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| {
                     let _ = &what;

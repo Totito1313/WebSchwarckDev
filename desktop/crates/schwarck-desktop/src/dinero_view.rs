@@ -28,15 +28,15 @@ fn fmt(v: f64) -> String {
 
 /// `Widget` con su `footer` (`px-3 pt-2 pb-1 text-xs text-muted`).
 fn with_footer(w: Div, footer: String, p: Palette) -> Div {
-    w.child(div().px(px(12.0)).pt(px(8.0)).pb(px(4.0)).text_xs().text_color(p.muted).child(footer))
+    w.child(div().px_token(Space::M).pt_token(Space::S).pb_token(Space::Xs).text_xs().text_color(p.muted).child(footer))
 }
 
 /// `grid gap-4 lg:grid-cols-3` con el primero en `lg:col-span-2`.
 fn charts_row(app: &SchwarckApp, chart: Div, donut: Div) -> Div {
     if app.view_w >= 1024.0 {
-        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(chart.col_span(2)).child(donut)
+        div().w_full().grid().grid_cols(3).gap_token(Space::L).child(chart.col_span(2)).child(donut)
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(chart).child(donut)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(chart).child(donut)
     }
 }
 
@@ -151,8 +151,8 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         Some(table_toggle(app, "cb-ch-table", p, cx)),
         p,
     );
-    let figure = |label: &str, v: f64| div().flex().gap(px(4.0)).child(label.to_string()).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(v)));
-    let action = div().flex().gap(px(16.0)).text_xs().text_color(p.muted).child(figure("Este mes", month.sum)).child(figure("Este año", year.sum)).into_any_element();
+    let figure = |label: &str, v: f64| div().flex().gap_token(Space::Xs).child(label.to_string()).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(v)));
+    let action = div().flex().gap_token(Space::L).text_xs().text_color(p.muted).child(figure("Este mes", month.sum)).child(figure("Este año", year.sum)).into_any_element();
     let chart_card = widget_pro("Cobrado y facturado", Some(format!("Últimos 12 meses, en {BASE_CURRENCY}").into()), Some(action), false, chart_wrap("cb-ch-outer", chart, cx), p);
 
     // «Por cobrar» según el atraso (`aging`): al día, 1–30, 31–60 y más de 60 días.
@@ -174,18 +174,15 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     };
     let donut_card = widget_pro("Por cobrar", Some(desc.into()), None, false, donut_body, p);
 
-    // Las pestañas con su cuenta (`ms-1 text-xs text-muted`).
-    let idx = usize::from(app.cobros_history);
-    let tab = |i: usize, key: &str, label: &str, n: usize, cx: &mut Context<SchwarckApp>| {
-        tab_item(ElementId::Name(format!("cb-tab-{key}").into()), None, label.to_string(), idx == i, TabsVariant::Track, p)
-            .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(n.to_string()))
-            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                this.cobros_history = i == 1;
-                cx.notify();
-            }))
-            .into_any_element()
-    };
-    let tabs = sliding_tabs(&app.tabs_reg, "cobros-tabs", idx, TabsVariant::Track, vec![tab(0, "open", "Por cobrar", open.len(), cx), tab(1, "hist", "Historial", history.len(), cx)], p);
+    let tabs = crate::shared::count_tabs(
+        app,
+        "cobros-tabs",
+        [("open", None, "Por cobrar", Some(open.len())), ("hist", None, "Historial", Some(history.len()))],
+        if app.cobros_history { "hist" } else { "open" },
+        |this, k, _cx| this.cobros_history = k == "hist",
+        p,
+        cx,
+    );
 
     let body: AnyElement = if !app.cobros_history {
         if open.is_empty() {
@@ -203,11 +200,11 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
+        .gap_token(Space::Xl)
         .child(header)
         .child(charts_row(app, chart_card, donut_card))
         .when_some(by_space(app, &today, p, cx), |d, panel| d.child(panel))
-        .child(div().flex().flex_col().gap(px(16.0)).child(tabs).child(body))
+        .child(div().flex().flex_col().gap_token(Space::L).child(tabs).child(body))
         .into_any_element()
 }
 
@@ -227,8 +224,8 @@ fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<Schwarc
     let head = div()
         .flex()
         .items_center()
-        .gap(px(12.0))
-        .px(px(12.0))
+        .gap_token(Space::M)
+        .px_token(Space::M)
         .pb(px(6.0))
         .text_xs()
         .text_color(p.muted)
@@ -258,9 +255,9 @@ fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<Schwarc
                 .id(ElementId::Name(format!("cb-sp-{}", sp.id).into()))
                 .flex()
                 .items_center()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .rounded(px(17.6))
-                .px(px(12.0))
+                .px_token(Space::M)
                 .py(px(10.0))
                 .text_sm()
                 .cursor_pointer()
@@ -272,7 +269,7 @@ fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<Schwarc
                         .min_w_0()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(crate::marks::space_mark(sp, 20.0))
                         .child(div().truncate().text_color(p.fg).child(name)),
                 )
@@ -362,7 +359,7 @@ fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Custo
         .enumerate()
         .map(|(i, h)| {
             let id_open = h.d.id.clone();
-            let mut method = list_cell(Some(w_method), false).gap(px(8.0)).child(if h.p.method.is_empty() { "—".to_string() } else { h.p.method.clone() });
+            let mut method = list_cell(Some(w_method), false).gap_token(Space::S).child(if h.p.method.is_empty() { "—".to_string() } else { h.p.method.clone() });
             if !h.p.receipt_id.is_empty() {
                 method = method.child(hero_chip_sized("Recibo", Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p));
             }
@@ -399,7 +396,7 @@ fn vendor_mark(name: &str, p: Palette) -> Div {
     div()
         .size(px(32.0))
         .flex_none()
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .bg(p.chip_soft_bg(Tone::Default))
         .text_color(p.chip_soft_fg(Tone::Default))
         .text_size(px(12.0))
@@ -479,7 +476,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         Some(table_toggle(app, "gs-ch-table", p, cx)),
         p,
     );
-    let mut action = div().flex().items_center().gap(px(8.0)).text_xs().text_color(p.muted).child("En el periodo").child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(data.now.sum)));
+    let mut action = div().flex().items_center().gap_token(Space::S).text_xs().text_color(p.muted).child("En el periodo").child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(data.now.sum)));
     if let Some(delta) = data.delta {
         action = action.child(trend_chip(delta, false, None, p));
     }
@@ -619,23 +616,10 @@ fn recurring_card(app: &SchwarckApp, today: &str, query: &str, p: Palette, cx: &
         let name = if e.vendor.trim().is_empty() || e.title.to_lowercase().contains(&e.vendor.to_lowercase()) { e.title.clone() } else { format!("{} · {}", e.title, e.vendor) };
         let one = vec![e.id.clone()];
         rows = rows.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .child(vendor_mark(if e.vendor.is_empty() { &e.title } else { &e.vendor }, p))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(desc)),
-                )
-                .child(
+            ListRow::new(format!("gs-rec-row-{}", e.id), name, p)
+                .lead(vendor_mark(if e.vendor.is_empty() { &e.title } else { &e.vendor }, p))
+                .detail(desc)
+                .trailing(
                     hero_button(ElementId::Name(format!("gs-rec-{}", e.id).into()), "Apuntar hoy", BtnVariant::Ghost, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.expenses_log_again(&one, cx))),
                 ),
@@ -703,7 +687,7 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
                 .flex()
                 .min_w(px(0.0))
                 .items_center()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .rounded_full()
                 .bg(p.surface_tertiary)
                 .px(px(6.0))
@@ -765,7 +749,7 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let cats = dinero::sorted_categories(&app.snapshot.categories, true);
     // `<Button size="sm"><Plus />Nueva</Button>`.
     let add = hero_button_icon("gs-cat-new", IconName::Plus, "Nueva", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.category_new(window, cx)));
-    let mut list = div().flex().flex_col().gap(px(8.0));
+    let mut list = div().flex().flex_col().gap_token(Space::S);
     let last = cats.len().saturating_sub(1);
     for (i, c) in cats.iter().enumerate() {
         let uses = app.snapshot.expenses.iter().filter(|e| e.category_id == c.id).count();
@@ -785,7 +769,7 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             None => {
                 let cid = c.id.clone();
                 let text = c.name.clone();
-                hero_field_secondary(div().px(px(12.0)).text_sm().text_color(p.fg).child(text).into_any_element(), false, p)
+                hero_field_secondary(div().px_token(Space::M).text_sm().text_color(p.fg).child(text).into_any_element(), false, p)
                     .id(ElementId::Name(format!("gs-cat-name-{}", c.id).into()))
                     .cursor_text()
                     .on_click(cx.listener(move |this, _ev, window, cx| this.category_input(&cid, true, window, cx)))
@@ -823,10 +807,10 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(16.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .p(px(8.0))
+                .p_token(Space::S)
                 .when(c.archived, |d| d.opacity(0.6))
                 .child(swatch)
                 .child(div().flex_1().min_w(px(160.0)).child(name))

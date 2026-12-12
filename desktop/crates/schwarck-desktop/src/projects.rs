@@ -478,7 +478,7 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
                 .flex()
                 .items_start()
                 .justify_between()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(
                     div()
                         .flex()
@@ -533,12 +533,12 @@ pub(crate) fn progress_sm(label: String, output: String, ratio: f64, fill: Hsla,
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .child(div().flex_1().min_w(px(0.0)).text_xs().text_color(p.muted).child(label))
                 .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(output)),
         )
@@ -635,8 +635,8 @@ pub(crate) fn stepper(
             .id(ElementId::Name(format!("{id}-{i}").into()))
             .flex()
             .min_w(px(0.0))
-            .rounded(px(16.0))
-            .p(px(4.0))
+            .rounded_token(Radius::Card)
+            .p_token(Space::Xs)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _ev, window, cx| match &tgt {
                 StepTarget::Wizard => this.wizard_go(i, window, cx),
@@ -648,7 +648,7 @@ pub(crate) fn stepper(
                     }
                 }
             }))
-            .child(div().flex().flex_col().items_center().gap(px(8.0)).child(dot).child(text)).pressable(None, 16.0, p);
+            .child(div().flex().flex_col().items_center().gap_token(Space::S).child(dot).child(text)).pressable(None, 16.0, p);
         div().relative().flex().min_w(px(0.0)).flex_1().justify_center().child(line).child(button)
     }))
 }
@@ -691,7 +691,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(space_dropdown(app, pr, p, cx))
         .child(status_dropdown(app, pr, p, cx))
         .child(actions_group(app, pr, s.unbilled_value, &s.cur, p, cx));
@@ -711,7 +711,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         } else {
             2
         })
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(stat(
             "Presupuesto restante",
             money(s.left, &s.cur),
@@ -750,8 +750,8 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
             .w_full()
             .overflow_x_scroll()
             .mx(px(-4.0))
-            .px(px(4.0))
-            .pb(px(4.0))
+            .px_token(Space::Xs)
+            .pb_token(Space::Xs)
             .child(stepper("pr-stage", steps, current, StepTarget::Stages(pr.id.clone()), true, p, cx).min_w(px(480.0))), ScrollAxis::Horizontal, p.surface);
         page = page.child(panel(
             "Etapas",
@@ -767,14 +767,14 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         .flex()
         .min_w(px(0.0))
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(docs_panel(&s.docs, p, cx))
         .child(crate::pages_view::pages_panel(app, "", &pr.id, p, cx))
         .child(activity_panel(&w, pr, &s.tasks, &s.docs, p, cx));
     page = page.child(if lg {
-        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(tasks.col_span(2)).child(right)
+        div().w_full().grid().grid_cols(3).gap_token(Space::L).child(tasks.col_span(2)).child(right)
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(tasks).child(right)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(tasks).child(right)
     });
 
     if !pr.description.is_empty() {
@@ -821,7 +821,7 @@ fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<
         .hover(move |s| s.bg(hover))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .text_sm()
         .text_color(fg)
         .child(match app.spaces.iter().find(|s| s.id == cur) {
@@ -857,14 +857,14 @@ fn status_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context
     let trigger = div()
         .id("pr-status")
         .h(px(36.0))
-        .px(px(16.0))
+        .px_token(Space::L)
         .rounded_full()
         .bg(bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(soft_chip(label, tone, p))
         .child(icon(IconName::ChevronDown, 16.0, fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -933,30 +933,12 @@ fn tasks_panel(w: &Work, tasks: &[&Task], pid: &str, p: Palette, cx: &mut Contex
                 let (label, tone) = forms::task_status(&t.status);
                 let tid = t.id.clone();
                 let title = if t.title.is_empty() { "Sin título".to_string() } else { t.title.clone() };
-                div()
-                    .id(ElementId::Name(format!("pr-task-{}", t.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_secondary))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task(&tid, cx)))
-                    .child(if done { icon(IconName::CircleCheck, 16.0, p.success) } else { icon(IconName::ListCheck, 16.0, p.muted) })
-                    .child(div().flex_none().font_family("Consolas").text_xs().text_color(p.muted).child(w.task_key(t)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_sm()
-                            .text_color(if done { p.muted } else { p.fg })
-                            .when(done, |d| d.line_through())
-                            .child(title),
-                    )
-                    .child(soft_chip(label, tone, p).flex_none())
+                let ico = if done { icon(IconName::CircleCheck, 16.0, p.success) } else { icon(IconName::ListCheck, 16.0, p.muted) };
+                ListRow::new(format!("pr-task-{}", t.id), title, p)
+                    .lead(div().flex().items_center().gap_token(Space::S).child(ico).child(div().font_family("Consolas").text_xs().text_color(p.muted).child(w.task_key(t))))
+                    .struck(done)
+                    .trailing(soft_chip(label, tone, p))
+                    .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_task(&tid, cx)))
             }))
             .into_any_element()
     };
@@ -986,21 +968,11 @@ fn docs_panel(docs: &[&DocRecord], p: Palette, cx: &mut Context<SchwarckApp>) ->
                 let did = d.id.clone();
                 let (label, tone) = forms::doc_status(&d.computed_status());
                 let number = if d.number.is_empty() { "(borrador)" } else { d.number.as_str() };
-                div()
-                    .id(ElementId::Name(format!("pr-doc-{}", d.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .text_sm()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.surface_secondary))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_doc(&did, cx)))
-                    .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(format!("{} {number}", d.type_label())))
-                    .child(soft_chip(label, tone, p).flex_none())
-                    .child(div().flex_none().text_color(p.muted).child(money(d.totals().total, &d.currency)))
+                ListRow::new(format!("pr-doc-{}", d.id), format!("{} {number}", d.type_label()), p)
+                    .detail(short_date_es(&d.issue_date))
+                    .trailing(soft_chip(label, tone, p))
+                    .trailing(div().text_sm().text_color(p.muted).child(money(d.totals().total, &d.currency)))
+                    .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_doc(&did, cx)))
             }))
             .into_any_element()
     };
@@ -1073,7 +1045,7 @@ pub fn render_project_wizard(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Co
 /// si no, `bg-surface-secondary hover:bg-default`. El texto hereda el `text-muted` de `Modal.Body`.
 fn choice(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     let hover = p.surface_tertiary;
-    let el = div().id(id).flex().items_start().gap(px(12.0)).rounded(px(16.0)).p(px(12.0)).cursor_pointer();
+    let el = div().id(id).flex().items_start().gap_token(Space::M).rounded_token(Radius::Card).p_token(Space::M).cursor_pointer();
     let el = el.ripple(ripple_color(p), 16.0);
     if on { el.bg(p.accent_soft).shadow(p.field_focus_ring()) } else { el.bg(p.surface_secondary).hover(move |s| s.bg(hover)) }
 }
@@ -1096,7 +1068,7 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
     let header = div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nuevo proyecto"))
         .child(stepper("wiz-step", STEPS.iter().map(|t| (t.to_string(), None)).collect(), step, StepTarget::Wizard, true, p, cx));
 
@@ -1107,15 +1079,15 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
         3 => wizard_step_when(app, sm, inner, p, cx),
         _ => wizard_step_done(app, wz, sm, p, cx),
     };
-    let mut form = div().flex().min_h(px(304.0)).flex_col().gap(px(20.0)).py(px(4.0)).text_sm().text_color(p.muted).children(content);
+    let mut form = div().flex().min_h(px(304.0)).flex_col().gap(px(20.0)).py_token(Space::Xs).text_sm().text_color(p.muted).children(content);
     if let Some(err) = wz.error.clone() {
         form = form.child(div().text_sm().text_color(p.danger).child(err));
     }
-    let body = div().mt(px(8.0)).mx(px(-3.0)).px(px(4.0)).py(px(3.0)).child(
-        scroll_shadow("wiz-body-ss", div().id(ElementId::Name(format!("wiz-body-{}", wz.seq).into())).max_h(px(vh * 0.56)).overflow_y_scroll().px(px(4.0)).child(form), ScrollAxis::Vertical, p.overlay),
+    let body = div().mt(px(8.0)).mx(px(-3.0)).px_token(Space::Xs).py(px(3.0)).child(
+        scroll_shadow("wiz-body-ss", div().id(ElementId::Name(format!("wiz-body-{}", wz.seq).into())).max_h(px(vh * 0.56)).overflow_y_scroll().px_token(Space::Xs).child(form), ScrollAxis::Vertical, p.overlay),
     );
 
-    let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap(px(8.0));
+    let mut footer = div().mt(px(20.0)).flex().flex_wrap().items_center().justify_end().gap_token(Space::S);
     if step > 0 {
         footer = footer.child(
             button("wiz-back", "Atrás", BtnVariant::Ghost, BtnSize::Md, Some(IconName::ArrowLeft), None, false, false, p)
@@ -1134,10 +1106,10 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
     div()
         .relative()
         .w(px(width))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(
             MouseButton::Left,
@@ -1160,7 +1132,7 @@ fn wizard_card(app: &SchwarckApp, wz: &ProjectWizard, p: Palette, vh: f32, cx: &
 
 /// `TextField` + `Input` de una línea con el marco de HeroUI.
 fn text_input(app: &SchwarckApp, st: &Entity<InputState>, label: &str, desc: Option<String>, mono: bool, big: bool, p: Palette) -> Div {
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+    let input = Input::new(st).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
     let input = if mono { input.font_family("Consolas") } else { input };
     // `Input` pone su propio tamaño de letra y después lo que se le pasa: el grande va en él.
     let input = if big { input.text_base() } else { input };
@@ -1191,7 +1163,7 @@ fn wizard_step_what(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(12.0))
+                        .rounded_token(Radius::Control)
                         .bg(p.surface)
                         .child(icon(t.icon, 16.0, p.muted)),
                 )
@@ -1202,9 +1174,9 @@ fn wizard_step_what(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
     let kinds = div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_label("¿Qué tipo de proyecto es?", false, p))
-        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 2 }).gap(px(8.0)).children(tiles))
+        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 2 }).gap_token(Space::S).children(tiles))
         .child(hero_description(format!("Etapas: {}", tpl.stages.join(" → ")), p));
 
     let code = app.wiz.code.read(cx).value().to_string();
@@ -1225,9 +1197,9 @@ fn wizard_step_what(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
     );
     // `grid gap-4 sm:grid-cols-[10rem_1fr]`.
     let row = if sm {
-        div().w_full().flex().items_start().gap(px(16.0)).child(div().w(px(160.0)).flex_none().child(code_field)).child(div().flex_1().min_w(px(0.0)).child(desc_field))
+        div().w_full().flex().items_start().gap_token(Space::L).child(div().w(px(160.0)).flex_none().child(code_field)).child(div().flex_1().min_w(px(0.0)).child(desc_field))
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(code_field).child(desc_field)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(code_field).child(desc_field)
     };
     vec![text_input(app, &app.wiz.name, "¿Cómo se llama?", None, false, true, p).into_any_element(), kinds.into_any_element(), row.into_any_element()]
 }
@@ -1254,7 +1226,7 @@ fn wizard_step_who(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, 
             }))
             .into_any_element()
     });
-    let input = Input::new(&app.wiz.query).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
+    let input = Input::new(&app.wiz.query).appearance(false).pl(px(8.0)).pr(px(8.0)).py_token(Space::S).size_full().into_any_element();
     let search = hero_search_field(input, clear, app.focused_input == Some(app.wiz.query.entity_id()), p);
     let head = div()
         .w_full()
@@ -1262,7 +1234,7 @@ fn wizard_step_who(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, 
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_label("¿Para quién es?", false, p))
         .child(if sm { div().w(px(256.0)).flex_none().child(search) } else { div().w_full().child(search) });
 
@@ -1273,9 +1245,9 @@ fn wizard_step_who(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, 
             .h_full()
             .flex()
             .items_start()
-            .gap(px(12.0))
-            .rounded(px(16.0))
-            .p(px(12.0))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Card)
+            .p_token(Space::M)
             .border_1()
             .border_dashed()
             .border_color(p.border)
@@ -1318,7 +1290,7 @@ fn wizard_step_who(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette, 
                 .into_any_element(),
         );
     }
-    let mut out = vec![head.into_any_element(), div().w_full().grid().grid_cols(if sm { 2 } else { 1 }).gap(px(8.0)).children(tiles).into_any_element()];
+    let mut out = vec![head.into_any_element(), div().w_full().grid().grid_cols(if sm { 2 } else { 1 }).gap_token(Space::S).children(tiles).into_any_element()];
     if customers.is_empty() {
         out.push(div().text_sm().text_color(p.muted).child("Ningún cliente coincide. Crea uno nuevo.").into_any_element());
     }
@@ -1355,7 +1327,7 @@ fn wizard_space_picker(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palet
                     this.wizard_follow_space(&before, &sid, window, cx);
                     cx.notify();
                 }))
-                .child(div().flex().items_center().gap(px(8.0)).child(crate::marks::space_mark(sp, 24.0)).child(div().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name))))
+                .child(div().flex().items_center().gap_token(Space::S).child(crate::marks::space_mark(sp, 24.0)).child(div().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} · {}", sp.key, sp.name))))
                 .child(div().text_xs().text_color(p.muted).child(sub))
                 .into_any_element()
         })
@@ -1364,9 +1336,9 @@ fn wizard_space_picker(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palet
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_label("¿En qué espacio va?", false, p))
-        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 1 }).gap(px(8.0)).children(tiles))
+        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 1 }).gap_token(Space::S).children(tiles))
         .into_any_element()
 }
 
@@ -1394,9 +1366,9 @@ fn wizard_step_money(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, inner: f32
     let mode_box = div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_label("¿Cómo lo cobras?", false, p))
-        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 1 }).gap(px(8.0)).children(modes));
+        .child(div().w_full().grid().grid_cols(if sm { 3 } else { 1 }).gap_token(Space::S).children(modes));
     let currency = app.render_form_currency(&forms::FieldSpec::new("currency", "Moneda", forms::FieldKind::Currency), None, p, cx);
 
     let mut cells: Vec<Div> = Vec::new();
@@ -1407,7 +1379,7 @@ fn wizard_step_money(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, inner: f32
     let rate_desc = if wz.mode == "fixed" { "Solo para saber cuánto vale tu tiempo; no se cobra aparte." } else { "La de sus tareas y horas, si no tienen otra." };
     cells.push(text_input(app, &app.wiz.rate, &format!("Tarifa por hora ({cur})"), Some(rate_desc.into()), false, false, p));
     let col_w = if sm { (inner - 16.0) / 2.0 } else { inner };
-    let amounts = div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).children(cells.into_iter().map(|c| div().w(px(col_w)).child(c)));
+    let amounts = div().w_full().flex().flex_wrap().items_start().gap_token(Space::L).children(cells.into_iter().map(|c| div().w(px(col_w)).child(c)));
     vec![mode_box.into_any_element(), currency, amounts.into_any_element()]
 }
 
@@ -1423,7 +1395,7 @@ fn wizard_step_when(app: &SchwarckApp, sm: bool, inner: f32, p: Palette, cx: &mu
         .flex()
         .flex_wrap()
         .items_start()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(div().w(px(col_w)).child(start_el))
         .child(div().w(px(col_w)).child(due_el));
 
@@ -1442,7 +1414,7 @@ fn wizard_step_when(app: &SchwarckApp, sm: bool, inner: f32, p: Palette, cx: &mu
         button("wiz-span-none", "Sin fecha", if due.is_empty() { BtnVariant::Primary } else { BtnVariant::Tertiary }, BtnSize::Sm, None, None, false, false, p)
             .on_click(cx.listener(|this, _ev, w, cx| this.set_form_value("due", String::new(), w, cx))),
     );
-    let quick = div().flex().flex_col().gap(px(8.0)).child(hero_label("Entrega en…", false, p)).child(spans);
+    let quick = div().flex().flex_col().gap_token(Space::S).child(hero_label("Entrega en…", false, p)).child(spans);
     vec![dates.into_any_element(), quick.into_any_element()]
 }
 
@@ -1474,9 +1446,9 @@ fn wizard_step_done(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
         .grid_cols(if sm { 2 } else { 1 })
         .gap_x(px(24.0))
         .gap_y(px(12.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .bg(p.surface_secondary)
-        .p(px(16.0))
+        .p_token(Space::L)
         .text_sm()
         .children(rows.into_iter().map(|(k, v)| {
             div().flex().flex_col().child(div().text_xs().text_color(p.muted).child(k)).child(div().font_weight(FontWeight::MEDIUM).child(v))
@@ -1484,7 +1456,7 @@ fn wizard_step_done(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
     let mut out = vec![dl.into_any_element()];
     let anim = |key: &'static str| if app.last_toggled_switch == Some(key) { app.switch_seq } else { 0 };
     if !tpl.tasks.is_empty() {
-        let mut block = div().flex().flex_col().gap(px(8.0)).child(
+        let mut block = div().flex().flex_col().gap_token(Space::S).child(
             switch_field(
                 "wiz-sw-tasks",
                 format!("Crear sus {} primeras tareas", tpl.tasks.len()),
@@ -1511,7 +1483,7 @@ fn wizard_step_done(app: &SchwarckApp, wz: &ProjectWizard, sm: bool, p: Palette,
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .children(tpl.tasks.iter().map(|t| div().rounded_full().bg(p.surface_secondary).px(px(10.0)).py(px(4.0)).text_xs().child(*t))),
+                    .children(tpl.tasks.iter().map(|t| div().rounded_full().bg(p.surface_secondary).px(px(10.0)).py_token(Space::Xs).text_xs().child(*t))),
             );
         }
         out.push(block.into_any_element());

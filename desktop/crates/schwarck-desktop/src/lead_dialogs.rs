@@ -58,28 +58,28 @@ pub fn render_lost_dialog(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwar
 
     let other = (picked == "Otro").then(|| {
         let focused = app.focused_input == Some(app.in_lost_other.entity_id());
-        let control = hero_field_group(Input::new(&app.in_lost_other).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, false, p);
+        let control = hero_field_group(Input::new(&app.in_lost_other).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element(), focused, false, p);
         hero_text_field(Some("Otro motivo".into()), false, None, None, control, p)
     });
 
     // `QuestionCard`: `flex flex-col gap-4 rounded-3xl bg-surface p-4 shadow-[var(--surface-shadow)]`.
     let card = div()
         .w(px(440.0))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.surface)
         .shadow(p.surface_shadow())
-        .p(px(16.0))
+        .p_token(Space::L)
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(
             div()
                 .flex()
                 .items_start()
                 .justify_between()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(
                     div()
                         .flex_1()
@@ -88,7 +88,7 @@ pub fn render_lost_dialog(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwar
                         .flex_col()
                         .gap(px(2.0))
                         .child(div().text_base().line_height(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("¿Por qué se perdió {name}?")))
-                        .child(div().text_sm().text_color(p.muted).child("Saldrá en el análisis de los leads perdidos.")),
+                        .child(muted_text("Saldrá en el análisis de los leads perdidos.", p)),
                 )
                 .child(
                     div().mr(px(-4.0)).mt(px(-4.0)).child(
@@ -97,14 +97,14 @@ pub fn render_lost_dialog(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwar
                     ),
                 ),
         )
-        .child(div().flex().flex_col().gap(px(12.0)).children(radios))
+        .child(div().flex().flex_col().gap_token(Space::M).children(radios))
         .children(other)
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(
                     hero_button("lost-ok", "Marcar como perdido", BtnVariant::Danger, p)
                         .on_click(cx.listener(|this, _ev, window, cx| this.confirm_lost_lead(window, cx))),
@@ -119,7 +119,7 @@ fn modal_header(eyebrow: &str, heading: impl Into<SharedString>, sub: impl Into<
     div()
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .pr(px(32.0))
         .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow.to_uppercase()))
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into()))
@@ -149,7 +149,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
 
     let body: AnyElement = match &done {
         Some(res) => {
-            let mut chips = div().flex().flex_wrap().items_center().gap(px(8.0)).child(hero_chip(
+            let mut chips = div().flex().flex_wrap().items_center().gap_token(Space::S).child(hero_chip(
                 if res.customer_created { "Cliente creado" } else { "Cliente enlazado" },
                 Tone::Success,
                 ChipVariant::Soft,
@@ -163,7 +163,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
             if res.proposal_id.is_some() {
                 chips = chips.child(hero_chip("Propuesta lista", Tone::Accent, ChipVariant::Soft, None, false, p));
             }
-            let mut links = div().flex().flex_wrap().gap(px(8.0));
+            let mut links = div().flex().flex_wrap().gap_token(Space::S);
             if let Some(doc_id) = res.proposal_id.clone() {
                 links = links.child(hero_button("onb-see-doc", "Ver propuesta", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.close_lead_onboarding(cx);
@@ -186,7 +186,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(hero_card(CardVariant::Secondary, p).child(chips))
                 .child(links)
                 .into_any_element()
@@ -212,7 +212,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
             }));
             let project_name = onb.create_project.then(|| {
                 let focused = app.focused_input == Some(app.in_onb_project.entity_id());
-                let control = hero_field_group(Input::new(&app.in_onb_project).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, false, p);
+                let control = hero_field_group(Input::new(&app.in_onb_project).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element(), focused, false, p);
                 hero_text_field(Some("Nombre del proyecto".into()), false, None, None, control, p)
             });
             let proposal_switch = switch_field(
@@ -267,7 +267,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     hero_card(CardVariant::Secondary, p)
                         .child(project_switch)
@@ -280,14 +280,14 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
     };
 
     let footer = if done.is_some() {
-        div().flex().justify_end().gap(px(8.0)).child(hero_button("onb-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_onboarding(cx))))
+        div().flex().justify_end().gap_token(Space::S).child(hero_button("onb-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_onboarding(cx))))
     } else {
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .justify_end()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(hero_button("onb-cancel", "Cancelar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_onboarding(cx))))
             .child(hero_button_icon("onb-run", IconName::Rocket, "Activar todo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.run_lead_onboarding(cx))))
     };
@@ -295,10 +295,10 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
     let card = div()
         .relative()
         .w(px(660.0))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -310,7 +310,7 @@ pub fn render_lead_onboarding(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut C
                 .mt(px(8.0))
                 .max_h(px((vh * 0.68).max(240.0)))
                 .overflow_y_scroll()
-                .child(div().px(px(4.0)).py(px(4.0)).child(body)), ScrollAxis::Vertical, p.overlay),
+                .child(div().px_token(Space::Xs).py_token(Space::Xs).child(body)), ScrollAxis::Vertical, p.overlay),
         )
         .child(div().mt(px(20.0)).child(footer))
         .child(div().absolute().top(px(16.0)).right(px(16.0)).child(close_button("onb-x", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_lead_onboarding(cx)))));
@@ -648,7 +648,7 @@ fn lead_timeline(l: &Lead, p: Palette) -> Div {
             .when(i < last, |d| d.child(div().absolute().top(px(32.0)).bottom(px(-4.0)).left(px(13.5)).w(px(1.0)).bg(p.separator)));
         div()
             .flex()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .when(i < last, |d| d.pb(px(20.0)))
             .child(rail)
             .child(
@@ -664,7 +664,7 @@ fn lead_timeline(l: &Lead, p: Palette) -> Div {
                             .flex()
                             .items_start()
                             .justify_between()
-                            .gap(px(12.0))
+                            .gap_token(Space::M)
                             .child(div().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(title))
                             .child(div().flex_none().text_xs().text_color(p.muted).child(activity_when_es(&a.at))),
                     )
@@ -699,7 +699,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .pr(px(40.0))
         .child(person_avatar_sized(&name, 40.0, p))
         .child(
@@ -714,7 +714,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .child(hero_chip_sized(stage_lbl, stage_tone, ChipVariant::Soft, ChipSize::Md, None, false, p));
 
     // La etapa, a la vista: `rounded-[1.25rem] bg-surface-secondary p-1` con píldoras `px-3 py-1.5 text-xs`.
-    let stages = div().flex().flex_wrap().gap(px(4.0)).rounded(px(20.0)).bg(p.surface_secondary).p(px(4.0)).children(LEAD_STAGES.iter().map(|&(st, lbl, _)| {
+    let stages = div().flex().flex_wrap().gap_token(Space::Xs).rounded(px(20.0)).bg(p.surface_secondary).p_token(Space::Xs).children(LEAD_STAGES.iter().map(|&(st, lbl, _)| {
         let on = l.stage == st;
         let (bg, fg) = match (on, st) {
             (true, "won") => (p.success, p.success_fg),
@@ -726,7 +726,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         div()
             .id(ElementId::Name(format!("ld-stage-{st}").into()))
             .rounded_full()
-            .px(px(12.0))
+            .px_token(Space::M)
             .py(px(6.0))
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
@@ -739,7 +739,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
     }));
 
     let lid = l.id.clone();
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(
+    let mut actions = div().flex().flex_wrap().items_center().gap_token(Space::S).child(
         button("ld-onb", "Onboarding 1-clic", if l.stage == "won" { BtnVariant::Primary } else { BtnVariant::Secondary }, BtnSize::Sm, Some(IconName::Rocket), None, false, false, p)
             .on_click(cx.listener(move |this, _ev, window, cx| {
                 this.flush_lead_save(cx);
@@ -765,7 +765,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
     // «Siguiente paso», solo con el lead abierto.
     let next_card = l.is_open().then(|| {
         let focused = app.focused_input == Some(app.lead_form.next_note.entity_id());
-        let note = hero_field_secondary(Input::new(&app.lead_form.next_note).appearance(false).px(px(12.0)).py(px(8.0)).size_full().into_any_element(), focused, p);
+        let note = hero_field_secondary(Input::new(&app.lead_form.next_note).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element(), focused, p);
         let next_at = l.next_at.clone().unwrap_or_default();
         let shown = format_date_es(&next_at);
         let hover = p.default_hover;
@@ -824,12 +824,12 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(eyebrow("Siguiente paso", p))
                     .children(crate::views::lead_follow_chip(l, &today, p)),
             )
             .child(note)
-            .child(div().flex().flex_wrap().items_end().gap(px(8.0)).child(date).children(quick))
+            .child(div().flex().flex_wrap().items_end().gap_token(Space::S).child(date).children(quick))
             .child(
                 div().flex().child(
                     hero_button_icon("ld-next-done", IconName::CircleCheck, "Hecho", BtnVariant::Primary, p)
@@ -847,8 +847,8 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             div()
                 .id(ElementId::Name(format!("ld-src-{k}").into()))
                 .rounded_full()
-                .px(px(12.0))
-                .py(px(4.0))
+                .px_token(Space::M)
+                .py_token(Space::Xs)
                 .text_xs()
                 .cursor_pointer()
                 .when(on, |el| el.bg(p.accent).font_weight(FontWeight::MEDIUM).text_color(p.accent_fg))
@@ -881,7 +881,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             .relative()
             .w_full()
             .h(px(20.0))
-            .rounded(px(12.0))
+            .rounded_token(Radius::Control)
             .bg(p.surface_tertiary)
             .cursor_pointer()
             .child(canvas(move |b, _w, _cx| bounds.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
@@ -905,7 +905,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
                                     .ml(px(-14.0))
                                     .w(px(28.0))
                                     .h_full()
-                                    .rounded(px(12.0))
+                                    .rounded_token(Radius::Control)
                                     .bg(p.accent)
                                     .flex()
                                     .items_center()
@@ -932,7 +932,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap_token(Space::Xs)
             .child(
                 div()
                     .flex()
@@ -955,7 +955,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .flex()
         .flex_col()
         .gap(px(20.0))
-        .child(div().flex().flex_col().gap(px(8.0)).child(eyebrow("Etapa", p)).child(stages))
+        .child(div().flex().flex_col().gap_token(Space::S).child(eyebrow("Etapa", p)).child(stages))
         .child(actions)
         .children(next_card)
         .child(form_grid(cells));
@@ -976,20 +976,20 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .when(two_cols, |el| el.w(px(380.0)).flex_none().border_l_1().border_color(p.border).pl(px(24.0)))
         .child(eyebrow("Lo hablado", p))
-        .child(div().flex().flex_col().gap(px(8.0)).child(kinds).child(crate::shared::area_box(app, &f.activity, p)).child(div().flex().child(note_btn)))
+        .child(div().flex().flex_col().gap_token(Space::S).child(kinds).child(crate::shared::area_box(app, &f.activity, p)).child(div().flex().child(note_btn)))
         .when(!l.activities.is_empty(), |el| el.child(lead_timeline(l, p)));
 
-    let body = if two_cols { div().flex().items_start().gap(px(24.0)).child(left).child(right) } else { div().flex().flex_col().gap(px(24.0)).child(left).child(right) };
+    let body = if two_cols { div().flex().items_start().gap_token(Space::Xl).child(left).child(right) } else { div().flex().flex_col().gap_token(Space::Xl).child(left).child(right) };
 
     let (lid_del, lname) = (l.id.clone(), name.clone());
     let footer = div()
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(hero_button_icon("ld-del", IconName::TrashBin, "Eliminar", BtnVariant::DangerSoft, p).on_click(cx.listener(move |this, _ev, _w, cx| {
             this.request_delete(
                 crate::ConfirmDelete {
@@ -1009,10 +1009,10 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .relative()
         .w(px(card_w))
         .max_h(px((vh - 48.0).max(320.0)))
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()

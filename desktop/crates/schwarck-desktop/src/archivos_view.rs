@@ -6,8 +6,7 @@
 //! un enlace firmado de una hora. «Copiar enlace» copia ese enlace firmado (caduca en una hora).
 
 use crate::SchwarckApp;
-use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, px};
+use gpui::{AnyElement, Context, ElementId, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, px};
 use schwarck_core::backup::{ago, size_text};
 use schwarck_core::storage::{self as st, FileRef};
 use schwarck_core::work::now_ms;
@@ -189,7 +188,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let used: u64 = groups.iter().map(|g| g.2).sum();
     let usage = (used > 0).then(|| {
         let mut bar = SegmentBar::new(used as f32, p.surface_secondary).height(10.0);
-        let mut legend = div().flex().flex_wrap().gap(px(16.0));
+        let mut legend = div().flex().flex_wrap().gap_token(Space::L);
         for (label, color, bytes) in groups {
             if bytes == 0 {
                 continue;
@@ -280,56 +279,31 @@ fn file_row(app: &SchwarckApp, it: &FileItem, media: &std::path::Path, now: i64,
     let id = it.file.id.clone();
     let (f_open, f_link) = (it.file.clone(), it.file.clone());
     let reveal = local.clone();
-    let hover = p.surface_secondary;
-    div()
-        .id(ElementId::Name(format!("fl-row-{id}").into()))
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .rounded(px(17.6))
-        .px(px(12.0))
-        .py(px(10.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored(f_open.clone(), cx)))
-        // Una imagen que está en este equipo se ve en miniatura; lo demás, con su icono.
-        .child(if here && it.file.is_image() {
-            div().size(px(40.0)).flex_none().rounded(px(12.0)).overflow_hidden().bg(p.surface_tertiary).child(gpui::img(local.clone()).size(px(40.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover)).into_any_element()
-        } else {
-            icon_tile(ico, 40.0, None, p).into_any_element()
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(div().text_sm().text_color(p.fg).truncate().child(it.file.name.clone()))
-                .child(div().text_xs().text_color(p.muted).truncate().child(desc.join(" · "))),
-        )
-        .child(hero_chip_sized(chip, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p))
-        .when(!it.pending, |d| {
-            d.child(
-                icon_button(ElementId::Name(format!("fl-link-{id}").into()), IconName::Link, BtnVariant::Ghost, BtnSize::Sm, p)
-                    .tip("Copiar enlace (una hora)", p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        cx.stop_propagation();
-                        this.files_copy_link(f_link.clone(), cx);
-                    })),
-            )
-        })
-        .when(here, |d| {
-            d.child(
-                icon_button(ElementId::Name(format!("fl-dir-{id}").into()), IconName::Folder, BtnVariant::Ghost, BtnSize::Sm, p)
-                    .tip("Mostrar en la carpeta", p)
-                    .on_click(cx.listener(move |_this, _ev, _w, cx| {
-                        cx.stop_propagation();
-                        cx.reveal_path(&reveal);
-                    })),
-            )
-        })
-        .into_any_element()
+    // Una imagen que está en este equipo se ve en miniatura; lo demás, con su icono.
+    let lead = if here && it.file.is_image() {
+        let r = px(12.0);
+        div().size(px(40.0)).child(gpui::img(local.clone()).size_full().rounded(r).object_fit(gpui::ObjectFit::Cover))
+    } else {
+        icon_tile(ico, 40.0, None, p)
+    };
+    let mut row = ListRow::new(format!("fl-row-{id}"), it.file.name.clone(), p)
+        .lead(lead)
+        .detail(desc.join(" · "))
+        .trailing(hero_chip_sized(chip, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p))
+        .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_stored(f_open.clone(), cx)));
+    if !it.pending {
+        row = row.trailing(icon_button(ElementId::Name(format!("fl-link-{id}").into()), IconName::Link, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar enlace (una hora)", p).on_click(cx.listener(move |this, _ev, _w, cx| {
+            cx.stop_propagation();
+            this.files_copy_link(f_link.clone(), cx);
+        })));
+    }
+    if here {
+        row = row.trailing(icon_button(ElementId::Name(format!("fl-dir-{id}").into()), IconName::Folder, BtnVariant::Ghost, BtnSize::Sm, p).tip("Mostrar en la carpeta", p).on_click(cx.listener(move |_this, _ev, _w, cx| {
+            cx.stop_propagation();
+            cx.reveal_path(&reveal);
+        })));
+    }
+    row.into_any_element()
 }
 
 #[cfg(test)]

@@ -103,10 +103,10 @@ impl SchwarckApp {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
-            .px(px(8.0))
+            .gap_token(Space::S)
+            .px_token(Space::S)
             .pt(px(6.0))
-            .pb(px(4.0))
+            .pb_token(Space::Xs)
             .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Crear"))
             .child(space_chip);
 
@@ -119,7 +119,7 @@ impl SchwarckApp {
             featured.push((k, "Lo que más creas"));
         }
         let mut idx = 0usize;
-        let mut hero_row = div().flex().gap(px(8.0)).px(px(2.0));
+        let mut hero_row = div().flex().gap_token(Space::S).px(px(2.0));
         for (key, caption) in &featured {
             hero_row = hero_row.child(self.create_hero_tile(key, caption, idx, featured.len() == 1, p, cx));
             idx += 1;
@@ -144,7 +144,7 @@ impl SchwarckApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap_token(Space::Xs)
                     .child(
                         div()
                             .flex()
@@ -157,7 +157,7 @@ impl SchwarckApp {
                             .child(div().size(px(6.0)).rounded_full().bg(p.tone_solid(tone)))
                             .child(zone),
                     )
-                    .child(div().grid().grid_cols(2).gap(px(4.0)).children(items)),
+                    .child(div().grid().grid_cols(2).gap_token(Space::Xs).children(items)),
             );
         }
 
@@ -166,7 +166,7 @@ impl SchwarckApp {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .pb(px(4.0))
+            .pb_token(Space::Xs)
             .child(header)
             .when(!featured.is_empty(), |d| d.child(hero_row))
             .child(separator_h(p))
@@ -188,8 +188,8 @@ impl SchwarckApp {
             .min_w(px(0.0))
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .p(px(12.0))
+            .gap_token(Space::M)
+            .p_token(Space::M)
             .rounded(px(18.0))
             .bg(p.tone_soft_bg(tone))
             .border_1()
@@ -242,7 +242,7 @@ impl SchwarckApp {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .px(px(8.0))
+            .px_token(Space::S)
             .py(px(7.0))
             .rounded(px(14.0))
             .child(
@@ -257,13 +257,7 @@ impl SchwarckApp {
                     .child(icon(ico, 15.0, p.tone_fg(tone))),
             )
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).truncate().child(lbl))
-                    .child(div().text_xs().text_color(p.muted).truncate().child(sub)),
+                row_text(lbl, sub, p),
             );
         let tile = if blocked.is_some() {
             tile.opacity(0.45)

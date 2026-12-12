@@ -252,7 +252,7 @@ pub fn rich_text(
         .gap(px(2.0))
         .border_b_1()
         .border_color(p.separator)
-        .px(px(8.0))
+        .px_token(Space::S)
         .py(px(6.0))
         .child(btn(RichCmd::Undo, Some(IconName::ArrowRotateLeft), "", cx))
         .child(btn(RichCmd::Redo, Some(IconName::ArrowRotateRight), "", cx))
@@ -288,26 +288,26 @@ pub fn rich_text(
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.surface)
         .shadow(p.surface_shadow())
         .child(toolbar);
 
     // El formulario del enlace (`border-b bg-surface-secondary px-3 py-2`).
     if app.rich_link.as_ref().is_some_and(|l| l.editor == key) {
-        let input = Input::new(&app.rich_link_url).appearance(false).px(px(12.0)).py(px(6.0)).size_full();
+        let input = Input::new(&app.rich_link_url).appearance(false).px_token(Space::M).py(px(6.0)).size_full();
         let field = hero_field_group(input.into_any_element(), app.focused_input == Some(app.rich_link_url.entity_id()), false, p);
         card = card.child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .border_b_1()
                 .border_color(p.separator)
                 .bg(p.surface_secondary)
-                .px(px(12.0))
-                .py(px(8.0))
+                .px_token(Space::M)
+                .py_token(Space::S)
                 .child(icon(IconName::Link, 16.0, p.muted))
                 .child(div().flex_1().min_w(px(160.0)).child(field))
                 .child(
@@ -329,7 +329,7 @@ pub fn rich_text(
     card.child(
         div()
             .px(px(20.0))
-            .py(px(16.0))
+            .py_token(Space::L)
             .min_h(px(min_h))
             .text_sm()
             .child(Textarea::new(area).appearance(false)),
@@ -339,11 +339,11 @@ pub fn rich_text(
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .border_t_1()
             .border_color(p.separator)
             .px(px(20.0))
-            .py(px(8.0))
+            .py_token(Space::S)
             .text_xs()
             .text_color(p.muted)
             .child("Se guarda como texto con formato")

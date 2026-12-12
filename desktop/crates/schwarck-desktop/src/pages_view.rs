@@ -353,7 +353,7 @@ fn chip(id: String, p: Palette) -> Stateful<Div> {
         .flex_none()
         .max_w_full()
         .items_center()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .rounded(px(8.0))
         .bg(p.surface_tertiary)
         .px(px(6.0))
@@ -434,7 +434,7 @@ fn inline(key: &str, text: &str, w: &Work, pages: &[Page], p: Palette, cx: &mut 
                 Token::Em(t) => row = row.children(words(t).into_iter().map(|w| div().italic().whitespace_nowrap().child(w))),
                 Token::Strike(t) => row = row.children(words(t).into_iter().map(|w| div().line_through().whitespace_nowrap().child(w))),
                 Token::Code(t) => {
-                    row = row.child(div().rounded(px(6.0)).bg(p.surface_tertiary).px(px(4.0)).font_family("Consolas").text_size(px(13.0)).child(t.to_string()))
+                    row = row.child(div().rounded(px(6.0)).bg(p.surface_tertiary).px_token(Space::Xs).font_family("Consolas").text_size(px(13.0)).child(t.to_string()))
                 }
                 Token::Url(u) => {
                     let url = u.to_string();
@@ -511,10 +511,10 @@ pub(crate) fn menu_row(id: String, ico: Option<IconName>, label: &str, desc: Opt
             .min_h(px(36.0))
             .px(px(10.0))
             .py(px(6.0))
-            .rounded(px(16.0))
+            .rounded_token(Radius::Card)
             .flex()
             .items_center()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .opacity(0.5)
             .cursor_default()
             .children(ico.map(|i| div().flex_none().child(icon(i, 16.0, p.muted))))
@@ -636,7 +636,7 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
         .flex()
         .items_center()
         .gap(px(2.0))
-        .rounded(px(12.0))
+        .rounded_token(Radius::Control)
         .pr(px(4.0))
         .pl(px(4.0 + depth as f32 * 14.0))
         .when(on, |d| d.bg(hover))
@@ -649,7 +649,7 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
                 .min_w(px(0.0))
                 .flex_1()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .py(px(6.0))
                 .text_sm()
                 .cursor_pointer()
@@ -690,12 +690,12 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
 
 fn tree(app: &SchwarckApp, current: Option<&str>, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let q = app.pages_ui.search.read(cx).value().trim().to_string();
-    let mut nav = div().flex().flex_col().gap(px(12.0));
+    let mut nav = div().flex().flex_col().gap_token(Space::M);
     let all = &app.snapshot.pages;
     if !q.is_empty() {
         let found = pages::search(all, &q);
         if found.is_empty() {
-            nav = nav.child(div().px(px(8.0)).text_sm().text_color(p.muted).child("Ninguna página coincide."));
+            nav = nav.child(div().px_token(Space::S).text_sm().text_color(p.muted).child("Ninguna página coincide."));
         } else {
             let mut rows: Vec<AnyElement> = Vec::new();
             for pg in found {
@@ -710,13 +710,13 @@ fn tree(app: &SchwarckApp, current: Option<&str>, p: Palette, cx: &mut Context<S
             for pg in favs {
                 rows.extend(tree_row(app, pg, 0, &mut Vec::new(), current, p, cx));
             }
-            nav = nav.child(div().child(div().px(px(8.0)).pb(px(4.0)).child(eyebrow("Favoritas", p))).child(div().flex().flex_col().children(rows)));
+            nav = nav.child(div().child(div().px_token(Space::S).pb_token(Space::Xs).child(eyebrow("Favoritas", p))).child(div().flex().flex_col().children(rows)));
         }
         let mut rows: Vec<AnyElement> = Vec::new();
         for pg in pages::roots(all) {
             rows.extend(tree_row(app, pg, 0, &mut Vec::new(), current, p, cx));
         }
-        nav = nav.child(div().child(div().px(px(8.0)).pb(px(4.0)).child(eyebrow("Todas", p))).child(div().flex().flex_col().children(rows)));
+        nav = nav.child(div().child(div().px_token(Space::S).pb_token(Space::Xs).child(eyebrow("Todas", p))).child(div().flex().flex_col().children(rows)));
     }
     div().flex().flex_col().gap_token(Space::M).child(crate::shared::search_in(app, &app.pages_ui.search, "pg-q-clr", SearchWidth::Full, p, cx)).child(nav)
 }
@@ -749,7 +749,7 @@ fn page_card(app: &SchwarckApp, w: &Work, pg: &Page, p: Palette, cx: &mut Contex
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.surface)
         .shadow(p.surface_shadow())
         .cursor_pointer()
@@ -758,10 +758,10 @@ fn page_card(app: &SchwarckApp, w: &Work, pg: &Page, p: Palette, cx: &mut Contex
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .px(px(16.0))
-                .pb(px(16.0))
-                .child(div().mt(px(-20.0)).size(px(40.0)).rounded(px(12.0)).bg(p.surface).flex().items_center().justify_center().child(icon(page_icon(pg), 24.0, p.fg)))
+                .gap_token(Space::Xs)
+                .px_token(Space::L)
+                .pb_token(Space::L)
+                .child(div().mt(px(-20.0)).size(px(40.0)).rounded_token(Radius::Control).bg(p.surface).flex().items_center().justify_center().child(icon(page_icon(pg), 24.0, p.fg)))
                 .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(page_title(pg)))
                 .child(div().line_clamp(2).text_xs().text_color(p.muted).child(parts.join(" · "))),
         )
@@ -771,7 +771,7 @@ fn page_card(app: &SchwarckApp, w: &Work, pg: &Page, p: Palette, cx: &mut Contex
 
 fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let cols = if app.view_w >= 1280.0 { 3 } else if app.view_w >= 640.0 { 2 } else { 1 };
-    let mut templates = div().flex().gap(px(12.0)).pb(px(4.0));
+    let mut templates = div().flex().gap_token(Space::M).pb_token(Space::Xs);
     for (key, name, emoji, note) in TEMPLATES {
         templates = templates.child(
             div()
@@ -780,11 +780,11 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
                 .flex_none()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .rounded(px(24.0))
+                .gap_token(Space::Xs)
+                .rounded_token(Radius::Panel)
                 .bg(p.surface)
                 .shadow(p.surface_shadow())
-                .p(px(16.0))
+                .p_token(Space::L)
                 .cursor_pointer()
                 .child(icon(emoji_icon(emoji), 24.0, p.fg))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
@@ -800,12 +800,12 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .rounded(px(24.0))
+            .gap_token(Space::Xs)
+            .rounded_token(Radius::Panel)
             .border_2()
             .border_dashed()
             .border_color(p.border)
-            .p(px(16.0))
+            .p_token(Space::L)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(icon(IconName::FileArrowUp, 28.0, p.muted))
@@ -813,15 +813,15 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
             .child(div().line_clamp(2).text_xs().text_color(p.muted).child("Markdown, texto o HTML: de Notion, Google Docs u Obsidian."))
             .on_click(cx.listener(|this, _ev, _w, cx| this.import_pages(PageScope::default(), cx))),
     );
-    let mut out = div().flex().min_w(px(0.0)).flex_col().gap(px(32.0)).child(
+    let mut out = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::Xxl).child(
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(
                 div()
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Empieza desde una plantilla"))
-                    .child(div().text_sm().text_color(p.muted).child("Todo se puede cambiar después.")),
+                    .child(muted_text("Todo se puede cambiar después.", p)),
             )
             .child(ScrollArea::horizontal("pg-ov-scroll", p.bg).child(templates)),
     );
@@ -833,9 +833,9 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
             div()
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Favoritas"))
-                .child(div().grid().grid_cols(cols).gap(px(12.0)).children(cards)),
+                .child(div().grid().grid_cols(cols).gap_token(Space::M).children(cards)),
         );
     }
     let recent = pages::recent(all);
@@ -850,9 +850,9 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
         .into_any_element()
     } else {
         let cards: Vec<AnyElement> = recent.into_iter().map(|pg| page_card(app, w, pg, p, cx)).collect();
-        div().grid().grid_cols(cols).gap(px(12.0)).children(cards).into_any_element()
+        div().grid().grid_cols(cols).gap_token(Space::M).children(cards).into_any_element()
     };
-    out.child(div().flex().flex_col().gap(px(12.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Recientes")).child(body))
+    out.child(div().flex().flex_col().gap_token(Space::M).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Recientes")).child(body))
 }
 
 /* ── La sección (`Paginas`) ────────────────────────────────────────────── */
@@ -862,7 +862,7 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let id = app.page_open.clone();
     let lg = app.view_w >= 1024.0;
     let count = app.snapshot.pages.len();
-    let mut screen = div().w_full().flex().flex_col().gap(px(24.0));
+    let mut screen = div().w_full().flex().flex_col().gap_token(Space::Xl);
     if id.is_none() {
         screen = screen.child(
             PageHeader::new("Páginas", p)
@@ -871,21 +871,21 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                 .action(new_page_button(app, "header", PageScope::default(), false, "Nueva página", BtnVariant::Primary, p, cx)),
         );
     }
-    let mut aside = div().flex().flex_col().gap(px(12.0));
+    let mut aside = div().flex().flex_col().gap_token(Space::M);
     if id.is_some() {
         aside = aside.child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
-                .px(px(4.0))
+                .gap_token(Space::S)
+                .px_token(Space::Xs)
                 .child(
                     div()
                         .id("pg-home")
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg)
@@ -929,11 +929,11 @@ pub fn render_pages(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let grid = if count == 0 && id.is_none() {
         div().w_full().child(main)
     } else if lg {
-        div().w_full().flex().items_start().gap(px(24.0)).child(aside.w(px(260.0)).flex_none()).child(div().flex_1().min_w(px(0.0)).child(main))
+        div().w_full().flex().items_start().gap_token(Space::Xl).child(aside.w(px(260.0)).flex_none()).child(div().flex_1().min_w(px(0.0)).child(main))
     } else if id.is_some() {
         div().w_full().child(main)
     } else {
-        div().w_full().flex().flex_col().gap(px(24.0)).child(aside).child(main)
+        div().w_full().flex().flex_col().gap_token(Space::Xl).child(aside).child(main)
     };
     screen.child(grid).into_any_element()
 }
@@ -1023,12 +1023,12 @@ fn link_card(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Contex
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .rounded(px(16.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Card)
             .border_1()
             .border_dashed()
             .border_color(p.border)
-            .px(px(12.0))
+            .px_token(Space::M)
             .py(px(10.0))
             .text_sm()
             .text_color(p.muted)
@@ -1046,10 +1046,10 @@ fn link_card(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Contex
                 .id(ElementId::Name(key.into()))
                 .flex()
                 .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
+                .gap_token(Space::M)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .px(px(12.0))
+                .px_token(Space::M)
                 .py(px(10.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -1074,10 +1074,10 @@ fn link_card(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Contex
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(16.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .px(px(12.0))
+                .px_token(Space::M)
                 .py(px(10.0))
                 .text_sm()
                 .child(task_chip(key, w, t, p, cx))
@@ -1096,10 +1096,10 @@ fn link_card(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Contex
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(16.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .px(px(12.0))
+                .px_token(Space::M)
                 .py(px(10.0))
                 .text_sm()
                 .child(doc_chip(key, d, p, cx))
@@ -1163,10 +1163,10 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                 .min_w(px(0.0))
                 .flex_1()
                 .items_start()
-                .gap(px(8.0))
-                .rounded(px(16.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
-                .px(px(12.0))
+                .px_token(Space::M)
                 .py(px(10.0))
                 .child(pick)
                 .child(text_block(app, w, b, p, cx).pt(px(2.0)))
@@ -1181,7 +1181,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
             .child(div().absolute().left_0().top_0().bottom_0().w(px(3.0)).bg(p.fg))
             .child(text_block(app, w, b, p, cx))
             .into_any_element(),
-        "code" => div().flex().min_w(px(0.0)).flex_1().rounded(px(16.0)).bg(p.surface_secondary).px(px(14.0)).py(px(12.0)).child(text_block(app, w, b, p, cx)).into_any_element(),
+        "code" => div().flex().min_w(px(0.0)).flex_1().rounded_token(Radius::Card).bg(p.surface_secondary).px(px(14.0)).py_token(Space::M).child(text_block(app, w, b, p, cx)).into_any_element(),
         "toggle" => {
             let open = b.get("open").and_then(Value::as_bool).unwrap_or(false);
             let bid = id.clone();
@@ -1189,7 +1189,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(4.0))
+                    .gap_token(Space::Xs)
                     .child(
                         div()
                             .id(ElementId::Name(format!("pg-tg-{id}").into()))
@@ -1229,7 +1229,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                         .into_any_element()
                 };
                 col = col.child(
-                    div().ml(px(12.0)).border_l_2().border_color(p.border).pl(px(16.0)).pt(px(4.0)).text_size(px(TEXT_SIZE)).line_height(px(24.375)).text_color(p.fg).child(inner),
+                    div().ml(px(12.0)).border_l_2().border_color(p.border).pl(px(16.0)).pt_token(Space::Xs).text_size(px(TEXT_SIZE)).line_height(px(24.375)).text_color(p.fg).child(inner),
                 );
             }
             col.into_any_element()
@@ -1245,8 +1245,8 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .border_1()
                     .border_dashed()
                     .border_color(p.border)
@@ -1266,7 +1266,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                 div()
                     .id(ElementId::Name(format!("pg-img-{id}").into()))
                     .max_h(px(420.0))
-                    .rounded(px(16.0))
+                    .rounded_token(Radius::Card)
                     .overflow_hidden()
                     .cursor_pointer()
                     .child(gpui::StyledImage::object_fit(gpui::img(local), gpui::ObjectFit::Contain).w_full().max_h(px(420.0)))
@@ -1282,8 +1282,8 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
                     .text_sm()
                     .text_color(p.muted)
@@ -1307,13 +1307,13 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                         .min_w(px(0.0))
                         .flex_1()
                         .items_center()
-                        .gap(px(12.0))
-                        .rounded(px(16.0))
+                        .gap_token(Space::M)
+                        .rounded_token(Radius::Card)
                         .border_1()
                         .border_color(p.border)
-                        .px(px(12.0))
+                        .px_token(Space::M)
                         .py(px(10.0))
-                        .child(div().size(px(36.0)).flex_none().rounded(px(12.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(IconName::Globe, 16.0, p.muted)))
+                        .child(div().size(px(36.0)).flex_none().rounded_token(Radius::Control).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(IconName::Globe, 16.0, p.muted)))
                         .child({
                             let editing = app.pages_ui.active.as_deref() == Some(id.as_str()) && app.pages_ui.field == Field::Title;
                             let title: AnyElement = if editing {
@@ -1373,7 +1373,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             .id(ElementId::Name(format!("pg-vid-{id}").into()))
                             .w_full()
                             .aspect_ratio(16.0 / 9.0)
-                            .rounded(px(16.0))
+                            .rounded_token(Radius::Card)
                             .bg(gpui::black())
                             .flex()
                             .flex_col()
@@ -1400,8 +1400,8 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(px(8.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Card)
                     .border_1()
                     .border_dashed()
                     .border_color(p.border)
@@ -1428,11 +1428,11 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                     .min_w(px(0.0))
                     .flex_1()
                     .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(16.0))
+                    .gap_token(Space::M)
+                    .rounded_token(Radius::Card)
                     .border_1()
                     .border_color(p.border)
-                    .px(px(12.0))
+                    .px_token(Space::M)
                     .py(px(10.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -1440,7 +1440,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                         div()
                             .size(px(36.0))
                             .flex_none()
-                            .rounded(px(12.0))
+                            .rounded_token(Radius::Control)
                             .bg(p.tone_solid(Tone::Danger).opacity(0.1))
                             .flex()
                             .items_center()
@@ -1473,16 +1473,16 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                 div()
                     .min_w(px(0.0))
                     .flex_1()
-                    .rounded(px(16.0))
+                    .rounded_token(Radius::Card)
                     .bg(p.surface_secondary)
-                    .px(px(12.0))
+                    .px_token(Space::M)
                     .py(px(10.0))
                     .text_sm()
                     .text_color(p.muted)
                     .child("Añade títulos a la página y aquí saldrá su índice.")
                     .into_any_element()
             } else {
-                let mut nav = div().min_w(px(0.0)).flex_1().flex().flex_col().rounded(px(16.0)).bg(p.surface_secondary).px(px(8.0)).py(px(8.0));
+                let mut nav = div().min_w(px(0.0)).flex_1().flex().flex_col().rounded_token(Radius::Card).bg(p.surface_secondary).px_token(Space::S).py_token(Space::S);
                 for (hid, k, t) in heads {
                     let hover = p.surface_tertiary;
                     nav = nav.child(
@@ -1490,8 +1490,8 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             .id(ElementId::Name(format!("pg-toc-{id}-{hid}").into()))
                             .truncate()
                             .rounded(px(8.0))
-                            .px(px(8.0))
-                            .py(px(4.0))
+                            .px_token(Space::S)
+                            .py_token(Space::Xs)
                             .text_sm()
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
@@ -1544,7 +1544,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
         .relative()
         .flex()
         .items_start()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .py(px(2.0))
         .mt(px(top))
         .when(faded, |d| d.opacity(0.4))
@@ -1638,21 +1638,21 @@ fn url_form(app: &SchwarckApp, id: &str, placeholder: &'static str, p: Palette, 
         .min_w(px(0.0))
         .flex_1()
         .items_center()
-        .gap(px(8.0))
-        .rounded(px(16.0))
+        .gap_token(Space::S)
+        .rounded_token(Radius::Card)
         .border_1()
         .border_dashed()
         .border_color(p.border)
         .p(px(6.0));
     if mine {
         form = form
-            .child(div().flex_1().min_w(px(0.0)).text_sm().child(Input::new(&app.pages_ui.url_in).appearance(false).px(px(8.0)).py(px(6.0)).w_full()))
+            .child(div().flex_1().min_w(px(0.0)).text_sm().child(Input::new(&app.pages_ui.url_in).appearance(false).px_token(Space::S).py(px(6.0)).w_full()))
             .child(hero_button(ElementId::Name(format!("pg-url-add-{id}").into()), "Añadir", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.page_url_submit(window, cx))));
     } else {
         let bid = id.to_string();
         form = form
             .cursor_text()
-            .child(div().flex_1().min_w(px(0.0)).px(px(8.0)).py(px(6.0)).text_sm().text_color(p.muted.opacity(0.7)).child(placeholder))
+            .child(div().flex_1().min_w(px(0.0)).px_token(Space::S).py(px(6.0)).text_sm().text_color(p.muted.opacity(0.7)).child(placeholder))
             .child(hero_button(ElementId::Name(format!("pg-url-add-{id}").into()), "Añadir", BtnVariant::Primary, p))
             .on_click(cx.listener(move |this, _ev, window, cx| this.page_url_open(&bid, placeholder, window, cx)));
     }
@@ -1704,7 +1704,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
     }
     head = head.child(div().w(px(x_w)).flex_none());
 
-    let mut table = div().flex().flex_col().rounded(px(12.0)).border_1().border_color(p.border).text_sm().child(head);
+    let mut table = div().flex().flex_col().rounded_token(Radius::Control).border_1().border_color(p.border).text_sm().child(head);
     for (r, row) in rows.iter().enumerate() {
         let is_head = header && r == 0;
         let last_row = r + 1 == n_rows;
@@ -1725,7 +1725,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
                 .when(r == 0 && c == 0, |d| d.rounded_tl(px(11.0)).group_hover(group.clone(), |s| s.rounded_tl(px(0.0))))
                 .when(is_head, |d| d.bg(p.surface_secondary).font_weight(FontWeight::SEMIBOLD))
                 .px(px(10.0))
-                .py(px(8.0))
+                .py_token(Space::S)
                 .text_color(p.fg);
             if editing {
                 cell = cell.bg(p.accent.opacity(0.08)).child(field_editor(app, 14.0, 20.0, p));
@@ -1765,7 +1765,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
         .mt(px(6.0))
         .flex()
         .flex_wrap()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .opacity(0.7)
         .group_hover(group.clone(), |s| s.opacity(1.0))
         .child(ghost("row", "Fila", true, TableAction::AddRow, cx))
@@ -1800,8 +1800,8 @@ impl gpui::Render for BlockDragPreview {
             .max_w(px(320.0))
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .rounded(px(12.0))
+            .gap_token(Space::S)
+            .rounded_token(Radius::Control)
             .bg(p.overlay)
             .shadow(p.overlay_shadow())
             .px(px(10.0))
@@ -1825,7 +1825,7 @@ fn icon_grid(callout: Option<String>, removable: bool, p: Palette, cx: &mut Cont
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.page_set_icon(target.clone(), e.clone(), cx))),
         );
     }
-    let mut col = div().w(px(320.0)).rounded(px(22.0)).bg(p.overlay).shadow(p.overlay_shadow()).occlude().p(px(12.0)).flex().flex_col().gap(px(8.0)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(grid);
+    let mut col = div().w(px(320.0)).rounded(px(22.0)).bg(p.overlay).shadow(p.overlay_shadow()).occlude().p_token(Space::M).flex().flex_col().gap_token(Space::S).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(grid);
     if removable {
         col = col.child(
             button("pg-ic-rm", "Quitar icono", BtnVariant::DangerSoft, BtnSize::Sm, Some(IconName::Xmark), None, false, false, p)
@@ -1837,14 +1837,14 @@ fn icon_grid(callout: Option<String>, removable: bool, p: Palette, cx: &mut Cont
 
 /// El selector de portada (`CoverPicker`): colores, subir (en la web) y quitar.
 fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let mut swatches = div().grid().grid_cols(5).gap(px(8.0));
+    let mut swatches = div().grid().grid_cols(5).gap_token(Space::S);
     for c in COVERS {
         swatches = swatches.child(
             div()
                 .id(ElementId::Name(format!("pg-cv-{c}").into()))
                 .h(px(36.0))
                 .w_full()
-                .rounded(px(12.0))
+                .rounded_token(Radius::Control)
                 .bg(cover_bg(c))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.page_set_cover(json!({ "color": c }), cx))).pressable(None, 12.0, p),
@@ -1856,10 +1856,10 @@ fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
         .occlude()
-        .p(px(12.0))
+        .p_token(Space::M)
         .flex()
         .flex_col()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(eyebrow("Portada", p))
         .child(swatches)
@@ -1994,9 +1994,9 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .rounded(px(12.0))
+                .rounded_token(Radius::Control)
                 .px(px(10.0))
-                .py(px(8.0))
+                .py_token(Space::S)
                 .text_sm()
                 .cursor_pointer()
                 .when(on, |d| d.bg(p.surface_tertiary))
@@ -2016,7 +2016,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
         );
     }
     if list.is_empty() {
-        list.push(div().px(px(10.0)).py(px(16.0)).text_center().text_sm().text_color(p.muted).child("Nada coincide.").into_any_element());
+        list.push(div().px(px(10.0)).py_token(Space::L).text_center().text_sm().text_color(p.muted).child("Nada coincide.").into_any_element());
     }
     let page = app.page_open.as_deref().and_then(|id| pages::find_page(&app.snapshot.pages, id));
     let extra: Option<AnyElement> = match (&pick, page) {
@@ -2050,7 +2050,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
         _ => None,
     };
     let focused = app.focused_input == Some(app.pages_ui.pick_q.entity_id());
-    let input = Input::new(&app.pages_ui.pick_q).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
+    let input = Input::new(&app.pages_ui.pick_q).appearance(false).pl(px(8.0)).pr(px(8.0)).py_token(Space::S).size_full().into_any_element();
     let body = div()
         .w(px(352.0))
         .rounded(px(22.0))
@@ -2076,7 +2076,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
             }
             _ => {}
         }))
-        .p(px(8.0))
+        .p_token(Space::S)
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -2099,7 +2099,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     let crumbs = pages::ancestors(page, all);
 
     // La barra de arriba: volver, la ruta, cuándo se editó, favorita y ⋮.
-    let mut nav = div().flex().min_w(px(0.0)).flex_1().items_center().gap(px(4.0)).overflow_hidden().text_sm().text_color(p.muted).child(
+    let mut nav = div().flex().min_w(px(0.0)).flex_1().items_center().gap_token(Space::Xs).overflow_hidden().text_sm().text_color(p.muted).child(
         div()
             .id("pg-crumb-root")
             .flex_none()
@@ -2116,7 +2116,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
                 .flex()
                 .min_w(px(0.0))
                 .items_center()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .cursor_pointer()
                 .hover(move |s| s.text_color(p.fg))
                 .when(!c.icon.is_empty(), |d| d.child(icon(page_icon(c), 13.0, p.muted)))
@@ -2169,7 +2169,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     let bar = div()
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(icon_button("pg-back", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.close_page(cx))))
         .child(nav)
         .when(app.view_w >= 640.0, |d| d.child(div().flex_none().text_xs().text_color(p.muted).child(edited_text_es(&page.updated_at))))
@@ -2204,20 +2204,20 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
                 .mt(px(12.0))
                 .h(px(if app.view_w >= 640.0 { 208.0 } else { 144.0 }))
                 .overflow_hidden()
-                .rounded(px(24.0))
+                .rounded_token(Radius::Panel)
                 .child(cover)
                 .child(change),
         );
     }
 
     let mut col = div().mx_auto().w_full().max_w(px(768.0)).flex().flex_col();
-    let mut head = div().flex().flex_col().gap(px(4.0)).when(!has_cover, |d| d.pt(px(32.0)));
+    let mut head = div().flex().flex_col().gap_token(Space::Xs).when(!has_cover, |d| d.pt_token(Space::Xxl));
     if !page.icon.is_empty() {
         let mut ic = div().relative().w(px(72.0)).when(has_cover, |d| d.mt(px(if app.view_w >= 640.0 { -48.0 } else { -40.0 }))).child(
             div()
                 .id("pg-icon")
                 .size(px(72.0))
-                .rounded(px(16.0))
+                .rounded_token(Radius::Card)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2234,7 +2234,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
         head = head.child(ic);
     }
     if page.icon.is_empty() || !has_cover {
-        let mut extras = div().flex().gap(px(4.0));
+        let mut extras = div().flex().gap_token(Space::Xs);
         if page.icon.is_empty() {
             let mut add_icon = div().relative().child(
                 button("pg-add-icon", "Añadir icono", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Sparkles), None, false, false, p)
@@ -2327,7 +2327,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     let linked: Vec<String> = page.blocks.iter().filter(|b| b_kind(b) == "link" && b_str(b, "target") == "page").map(|b| b_str(b, "ref").to_string()).collect();
     let loose: Vec<&Page> = pages::children_of(&page.id, all).into_iter().filter(|k| !linked.contains(&k.id)).collect();
     let back = pages::page_backlinks(&page.id, w, all);
-    let mut foot = div().mt(px(12.0)).flex().flex_col().gap(px(24.0)).child(
+    let mut foot = div().mt(px(12.0)).flex().flex_col().gap_token(Space::Xl).child(
         div().self_start().child(
             button("pg-add-block", "Añadir un bloque", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Plus), None, false, false, p)
                 .text_color(p.muted)
@@ -2338,7 +2338,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
     if !loose.is_empty() {
         let cols = if app.view_w >= 640.0 { 2 } else { 1 };
         let cards: Vec<AnyElement> = loose.into_iter().map(|k| link_card(app, w, &json!({ "id": format!("loose-{}", k.id), "target": "page", "ref": k.id }), p, cx)).collect();
-        foot = foot.child(div().flex().flex_col().gap(px(8.0)).child(eyebrow("Subpáginas", p)).child(div().grid().grid_cols(cols).gap(px(8.0)).children(cards)));
+        foot = foot.child(div().flex().flex_col().gap_token(Space::S).child(eyebrow("Subpáginas", p)).child(div().grid().grid_cols(cols).gap_token(Space::S).children(cards)));
     }
     if !back.is_empty() {
         let mut chips = div().flex().flex_wrap().gap(px(6.0));
@@ -2348,7 +2348,7 @@ fn editor(app: &SchwarckApp, w: &Work, page: &Page, p: Palette, cx: &mut Context
                 Backlink::Task(t) => task_chip(format!("pg-back-{i}"), w, t, p, cx),
             });
         }
-        foot = foot.child(div().flex().flex_col().gap(px(8.0)).child(eyebrow("La mencionan", p)).child(chips));
+        foot = foot.child(div().flex().flex_col().gap_token(Space::S).child(eyebrow("La mencionan", p)).child(chips));
     }
     col = col.child(foot);
     art = art.child(col);
@@ -3525,34 +3525,16 @@ pub fn pages_panel(app: &SchwarckApp, customer_id: &str, project_id: &str, p: Pa
     let body: AnyElement = if list.is_empty() {
         div().text_sm().text_color(p.muted).child("Todavía no hay páginas aquí.").into_any_element()
     } else {
-        let hover = p.surface_secondary;
         div()
             .flex()
             .flex_col()
             .children(list.into_iter().map(|pg| {
                 let id = pg.id.clone();
-                div()
-                    .id(ElementId::Name(format!("pp-{}", pg.id).into()))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(12.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(icon(page_icon(pg), 18.0, p.muted))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(page_title(pg)))
-                            .child(div().truncate().text_xs().text_color(p.muted).child(edited_text_es(&pg.updated_at))),
-                    )
-                    .child(icon(IconName::ChevronRight, 16.0, p.muted))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_page(&id, cx)))
+                ListRow::new(format!("pp-{}", pg.id), page_title(pg), p)
+                    .lead(icon(page_icon(pg), 18.0, p.muted))
+                    .detail(edited_text_es(&pg.updated_at))
+                    .trailing(icon(IconName::ChevronRight, 16.0, p.muted))
+                    .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_page(&id, cx)))
             }))
             .into_any_element()
     };

@@ -138,14 +138,6 @@ impl Density {
         }
     }
 
-    /// Columnas internas recomendadas para tarjetas en rejilla dentro de un widget.
-    pub const fn inner_cols(self) -> u16 {
-        match self {
-            Self::Compact => 1,
-            Self::Regular => 2,
-            Self::Expanded => 3,
-        }
-    }
 }
 
 /// Columnas en la rejilla de 12 para una cadena de tamaño (`"xs"`..`"xl"`).

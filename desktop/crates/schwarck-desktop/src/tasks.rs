@@ -425,10 +425,10 @@ fn menu_row(id: String, lead: Option<AnyElement>, label: String, danger: bool, d
         .min_h(px(36.0))
         .px(px(10.0))
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .when(open, |d| d.bg(hover))
         .children(lead)
         .child(
@@ -694,17 +694,17 @@ pub(crate) fn progress_track(ratio: f64, p: Palette) -> Div {
 fn card_body(d: &CardData, p: Palette) -> Div {
     let mut title = div().text_sm().font_weight(FontWeight::SEMIBOLD).line_height(relative(1.375)).child(d.title.clone());
     title = if d.done { title.text_color(p.muted).line_through() } else { title.text_color(p.fg) };
-    let mut head = div().flex().flex_col().gap(px(4.0)).pr(px(24.0)).child(title);
+    let mut head = div().flex().flex_col().gap_token(Space::Xs).pr(px(24.0)).child(title);
     if !d.desc.is_empty() {
         head = head.child(div().line_clamp(2).text_xs().text_color(p.muted).child(d.desc.clone()));
     }
-    let mut body = div().flex().flex_col().gap(px(10.0)).p(px(12.0)).child(head);
+    let mut body = div().flex().flex_col().gap(px(10.0)).p_token(Space::M).child(head);
     if !d.tags.is_empty() {
         body = body.child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .children(d.tags.iter().map(|(label, tone)| hero_chip_sized(label.clone(), *tone, ChipVariant::Soft, ChipSize::Sm, None, false, p))),
         );
     }
@@ -715,7 +715,7 @@ fn card_body(d: &CardData, p: Palette) -> Div {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
+                .gap_token(Space::Xs)
                 .child(div().flex().justify_end().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{pct}%")))
                 .child(progress_track(r, p)),
         );
@@ -723,7 +723,7 @@ fn card_body(d: &CardData, p: Palette) -> Div {
     let mut meta: Vec<AnyElement> = Vec::new();
     for (ico, n) in [(IconName::Comment, d.comments), (IconName::ListUl, d.subtasks)] {
         if n > 0 {
-            meta.push(div().flex().items_center().gap(px(4.0)).child(icon(ico, 14.0, p.muted)).child(n.to_string()).into_any_element());
+            meta.push(div().flex().items_center().gap_token(Space::Xs).child(icon(ico, 14.0, p.muted)).child(n.to_string()).into_any_element());
         }
     }
     if !meta.is_empty() {
@@ -732,7 +732,7 @@ fn card_body(d: &CardData, p: Palette) -> Div {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(div())
                 .child(div().flex().items_center().gap(px(10.0)).text_xs().text_color(p.muted).children(meta)),
         );
@@ -971,11 +971,11 @@ fn list_rows<'a>(app: &SchwarckApp, w: &Work<'a>, list: Vec<&'a Task>) -> Vec<&'
 fn dashed_note(text: &str, p: Palette) -> Div {
     div()
         .w_full()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .border_1()
         .border_dashed()
         .border_color(p.border)
-        .px(px(24.0))
+        .px_token(Space::Xl)
         .py(px(40.0))
         .text_center()
         .text_sm()
@@ -1339,16 +1339,16 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
 fn empty_box(title: &str, text: &str, action: Option<AnyElement>, p: Palette) -> Div {
     let mut b = div()
         .w_full()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .border_1()
         .border_dashed()
         .border_color(p.border)
         .py(px(40.0))
-        .px(px(24.0))
+        .px_token(Space::Xl)
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .text_sm()
         .text_color(p.muted)
         .child(div().text_center().font_weight(FontWeight::MEDIUM).child(title.to_string()));
@@ -1369,7 +1369,7 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
         .id(id)
         .flex_none()
         .h(px(32.0))
-        .px(px(12.0))
+        .px_token(Space::M)
         .rounded_full()
         .bg(bg)
         .text_color(fg)
@@ -1379,7 +1379,7 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .child(label)
@@ -1538,11 +1538,11 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                     .id(ElementId::Name(format!("tkb-sub-{sid}").into()))
                     .flex_none()
                     .h(px(32.0))
-                    .px(px(12.0))
+                    .px_token(Space::M)
                     .rounded_full()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()

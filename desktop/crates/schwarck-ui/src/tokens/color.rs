@@ -3,7 +3,7 @@
 //! colores de gráficos validados para daltonismo (`sw_chart_in`, `sw_chart_out`, `sw_cat_1..5`)
 //! y verificación automatizada de contraste WCAG 2.1.
 
-use gpui::{Background, BoxShadow, Hsla, Rgba, hsla, linear_color_stop, linear_gradient, point, px, rgb, rgba};
+use gpui::{BoxShadow, Hsla, Rgba, hsla, point, px, rgb, rgba};
 
 /* ── `color-mix(in oklab, …)` exacto (CSS Color 4) ───────────────────────── */
 
@@ -373,15 +373,6 @@ impl Palette {
             spread_radius: px(if focused { 2.0 } else { 1.0 }),
             inset: false,
         }]
-    }
-
-    /// Gradiente oficial del logo Schwarck (`--sw-grad-logo: 135deg, #1b66b8 -> #00d8ff`).
-    pub fn brand_gradient(self) -> Background {
-        linear_gradient(
-            135.0,
-            linear_color_stop(rgb(0x1b66b8), 0.0),
-            linear_color_stop(rgb(0x00d8ff), 1.0),
-        )
     }
 
     pub fn surface_shadow(self) -> Vec<BoxShadow> {

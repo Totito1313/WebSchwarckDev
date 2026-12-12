@@ -79,11 +79,6 @@ impl SearchField {
         self
     }
 
-    /// Alternativa cuando el llamador ya construyó el botón de limpiar.
-    pub fn clear_button(mut self, btn: Option<AnyElement>) -> Self {
-        self.clear_btn = btn;
-        self
-    }
 }
 
 impl RenderOnce for SearchField {

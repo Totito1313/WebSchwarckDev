@@ -38,7 +38,7 @@ fn line(label: &str, value: impl Into<String>, p: Palette) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .py(px(6.0))
         .text_sm()
         .child(div().text_color(p.muted).child(label.to_string()))
@@ -55,9 +55,9 @@ fn soon_list(items: &[&str], note: &str, p: Palette) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(8.0))
-        .children(items.iter().map(|t| div().flex().items_start().gap(px(8.0)).child(div().pt(px(2.0)).child(icon(IconName::Check, 14.0, p.muted))).child(div().text_sm().text_color(p.fg).child(t.to_string()))))
-        .child(div().pt(px(4.0)).text_xs().text_color(p.muted).child(note.to_string()))
+        .gap_token(Space::S)
+        .children(items.iter().map(|t| div().flex().items_start().gap_token(Space::S).child(div().pt(px(2.0)).child(icon(IconName::Check, 14.0, p.muted))).child(div().text_sm().text_color(p.fg).child(t.to_string()))))
+        .child(div().pt_token(Space::Xs).text_xs().text_color(p.muted).child(note.to_string()))
 }
 
 fn probe_level(p: &Option<Probe>) -> Option<Level> {
@@ -108,7 +108,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(16.0))
+            .gap_token(Space::L)
             .child(ring)
             .child(div().flex().min_w(px(240.0)).flex_1().flex_col().gap(px(2.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title)).child(div().text_sm().text_color(p.muted).child(when)))
             .child(
@@ -153,8 +153,8 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let supa_actions = div()
         .flex()
         .flex_wrap()
-        .gap(px(8.0))
-        .pt(px(4.0))
+        .gap_token(Space::S)
+        .pt_token(Space::Xs)
         .child(
             hero_button_icon("conn-sync", IconName::ArrowsRotateRight, if app.syncing { "Sincronizando…" } else { "Sincronizar ahora" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| {
                 if this.session_email.is_some() {
@@ -181,7 +181,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .child(line("Código", web.as_ref().map(|w| if w.status == 0 { "—".to_string() } else { w.status.to_string() }).unwrap_or_else(|| "—".into()), p))
             .child(line("Enlaces públicos", "Documentos, propuestas y portal", p))
             .children(web.as_ref().filter(|w| !w.ok && !w.detail.is_empty()).map(|w| hero_alert(Tone::Warning, "No responde", Some(w.detail.clone().into()), None, p)))
-            .child(div().flex().pt(px(4.0)).child(hero_button_icon("conn-web-open", IconName::Globe, "Abrir la web", BtnVariant::Secondary, p).on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(health::WEB_URL))))),
+            .child(div().flex().pt_token(Space::Xs).child(hero_button_icon("conn-web-open", IconName::Globe, "Abrir la web", BtnVariant::Secondary, p).on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(health::WEB_URL))))),
         p,
     );
 
@@ -223,8 +223,8 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 div().flex().flex_col().child(line("Dirección creada", schwarck_core::portal::ago(&str_of(st, "created_at"), now), p)).child(line("Claude la usó", if used.is_empty() { "Aún no".to_string() } else { schwarck_core::portal::ago(&used, now) }, p)),
             )
         }
-        (None, Some(r)) if r.email.is_none() => (hero_chip("Sin sesión", Tone::Default, ChipVariant::Soft, None, false, p), div().text_sm().text_color(p.muted).child("Inicia sesión para ver si Claude tiene dirección.")),
-        (None, Some(_)) => (hero_chip("Sin conectar", Tone::Default, ChipVariant::Soft, None, false, p), div().text_sm().text_color(p.muted).child("Crea la dirección y pégala en Claude: verá tus marcas y cargará el calendario del mes.")),
+        (None, Some(r)) if r.email.is_none() => (hero_chip("Sin sesión", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Inicia sesión para ver si Claude tiene dirección.", p)),
+        (None, Some(_)) => (hero_chip("Sin conectar", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Crea la dirección y pégala en Claude: verá tus marcas y cargará el calendario del mes.", p)),
         (None, None) => (hero_chip("Sin mirar", Tone::Default, ChipVariant::Soft, None, false, p), div()),
     };
     let month = schwarck_core::models::today_iso();
@@ -237,7 +237,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         "Claude (MCP de Negocio)",
         "Claude ve tus marcas, tus campañas y el calendario, y carga lo planificado.",
         mcp_chip,
-        mcp_lines.child(div().pt(px(8.0)).child(hero_button_icon("conn-claude", IconName::Sparkles, "Gestionar la conexión", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx))))),
+        mcp_lines.child(div().pt_token(Space::S).child(hero_button_icon("conn-claude", IconName::Sparkles, "Gestionar la conexión", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx))))),
         p,
     );
 
@@ -261,8 +261,8 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     );
 
     // Las tarjetas de una misma fila miden lo mismo.
-    let grid = div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(supabase).child(web_card).child(functions).child(claude).child(api).child(meta);
-    div().w_full().flex().flex_col().gap(px(16.0)).child(head).when(report.is_some_and(|r| !r.session_error.is_empty() && r.email.is_none()), |d| {
+    let grid = div().w_full().flex().flex_wrap().items_stretch().gap_token(Space::L).child(supabase).child(web_card).child(functions).child(claude).child(api).child(meta);
+    div().w_full().flex().flex_col().gap_token(Space::L).child(head).when(report.is_some_and(|r| !r.session_error.is_empty() && r.email.is_none()), |d| {
         d.child(hero_alert(Tone::Default, "Sin sesión del estudio", Some("Lo que necesita tu cuenta (la base y Claude) se mira al iniciar sesión.".into()), None, p))
     }).child(grid).into_any_element()
 }

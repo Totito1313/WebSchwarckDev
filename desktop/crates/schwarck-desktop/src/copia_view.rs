@@ -302,7 +302,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let actions = div()
         .flex()
         .flex_wrap()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .child(button("bk-make", "Hacer copia ahora", BtnVariant::Primary, BtnSize::Md, Some(IconName::FloppyDisk), None, false, app.copia.busy == "make", p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_make_now(cx))))
         .child(button("bk-down", "Descargar", BtnVariant::Secondary, BtnSize::Md, Some(IconName::ArrowDownToLine), None, false, false, p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_download(cx))))
         .child(button("bk-file", "Restaurar desde archivo", BtnVariant::Tertiary, BtnSize::Md, Some(IconName::ArrowRotateLeft), None, false, app.copia.busy == "restore", p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_pick_file(cx))));
@@ -325,7 +325,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                         .min_w(px(280.0))
                         .flex_1()
                         .items_center()
-                        .gap(px(16.0))
+                        .gap_token(Space::L)
                         .child(status)
                         .child(div().flex().min_w(px(0.0)).flex_col().gap(px(2.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title)).child(div().text_sm().text_color(p.muted).child(sub))),
                 )
@@ -368,7 +368,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .w_full()
         .flex()
         .flex_wrap()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(place(
             IconName::Display,
             "Este ordenador",
@@ -469,7 +469,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .min_w(px(0.0))
             .flex_1()
             .items_center()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(icon_tile(ico, 36.0, (tone != Tone::Default).then_some(tone), p))
             .child(
                 div()
@@ -477,7 +477,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .min_w(px(0.0))
                     .flex_1()
                     .flex_col()
-                    .child(div().flex().items_center().gap(px(8.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(bk::long_date(&b.at)).child(hero_chip(bk::kind_label(&b.kind), tone, ChipVariant::Soft, None, false, p)).children(extra))
+                    .child(div().flex().items_center().gap_token(Space::S).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(bk::long_date(&b.at)).child(hero_chip(bk::kind_label(&b.kind), tone, ChipVariant::Soft, None, false, p)).children(extra))
                     .child(div().truncate().text_xs().text_color(p.muted).child(format!(
                         "{} · {} · {} · {} · {}",
                         bk::ago(&b.at, now),
@@ -496,7 +496,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         _ => true,
     };
     let content: AnyElement = match list {
-        None => div().flex().flex_col().gap(px(8.0)).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("bk-sk-{i}").into()), 600.0, 56.0, 16.0, p).into_any_element())).into_any_element(),
+        None => div().flex().flex_col().gap_token(Space::S).children((0..3).map(|i| skeleton_box(ElementId::Name(format!("bk-sk-{i}").into()), 600.0, 56.0, 16.0, p).into_any_element())).into_any_element(),
         Some(_) => {
             let mut ul = div().flex().flex_col();
             let mut n = 0;
@@ -506,28 +506,28 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 let mut btns = div()
                     .flex()
                     .flex_none()
-                    .gap(px(4.0))
+                    .gap_token(Space::Xs)
                     .child(button(ElementId::Name(format!("bk-dl-{}", b.id).into()), "Descargar", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::ArrowDownToLine), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_download_one(&b1, cx))))
                     .child(button(ElementId::Name(format!("bk-rs-{}", b.id).into()), "Restaurar", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::ArrowRotateLeft), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_ask(Ask::Backup(b2.clone()), cx))));
                 if b.kind != "auto" {
                     btns = btns.child(icon_button(ElementId::Name(format!("bk-rm-{}", b.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.bk_delete_one(&b3, cx))));
                 }
                 let in_cloud = app.copia.remote.iter().any(|(_, m)| m.id == b.id);
-                let extra = in_cloud.then(|| div().flex().items_center().gap(px(4.0)).text_xs().text_color(p.success).child(icon(IconName::CloudCheck, 14.0, p.success)).child("En Supabase").into_any_element());
-                ul = ul.child(div().flex().flex_wrap().items_center().gap(px(12.0)).py(px(10.0)).when(n > 0, |d| d.border_t_1().border_color(p.border)).child(row_head(b, tone, ico, extra)).child(btns));
+                let extra = in_cloud.then(|| div().flex().items_center().gap_token(Space::Xs).text_xs().text_color(p.success).child(icon(IconName::CloudCheck, 14.0, p.success)).child("En Supabase").into_any_element());
+                ul = ul.child(div().flex().flex_wrap().items_center().gap_token(Space::M).py(px(10.0)).when(n > 0, |d| d.border_t_1().border_color(p.border)).child(row_head(b, tone, ico, extra)).child(btns));
                 n += 1;
             }
             if matches!(app.copia.hist, "" | "remote") {
                 for (file, b) in &only_remote {
                     let (f1, b1) = (file.clone(), b.clone());
                     let busy = app.copia.fetching == b.id;
-                    let extra = Some(div().flex().items_center().gap(px(4.0)).text_xs().text_color(p.muted).child(icon(IconName::CloudCheck, 14.0, p.muted)).child("Solo en Supabase").into_any_element());
+                    let extra = Some(div().flex().items_center().gap_token(Space::Xs).text_xs().text_color(p.muted).child(icon(IconName::CloudCheck, 14.0, p.muted)).child("Solo en Supabase").into_any_element());
                     ul = ul.child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(12.0))
+                            .gap_token(Space::M)
                             .py(px(10.0))
                             .when(n > 0, |d| d.border_t_1().border_color(p.border))
                             .child(row_head(b, Tone::Default, IconName::CloudCheck, extra))
@@ -546,7 +546,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     "manual" => "Aún no hay copias hechas a mano.",
                     _ => "Aún no hay copias. La primera se hace al volver a abrir la app, o ahora con «Hacer copia ahora».",
                 };
-                ul = ul.child(div().py(px(12.0)).text_sm().text_color(p.muted).child(text));
+                ul = ul.child(div().py_token(Space::M).text_sm().text_color(p.muted).child(text));
             }
             ul.into_any_element()
         }
@@ -573,14 +573,14 @@ fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<Schwarc
         let step = |n: &str, text: &str| {
             div()
                 .flex()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .text_sm()
                 .text_color(p.muted)
                 .child(div().size(px(20.0)).flex_none().flex().items_center().justify_center().rounded_full().bg(p.surface_secondary).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(n.to_string()))
                 .child(text.to_string())
         };
         return card(body
-            .child(div().flex().flex_col().gap(px(8.0)).child(step("1", "Elige una carpeta dentro de tu Google Drive (o OneDrive, Dropbox…).")).child(step("2", &format!("Negocio guarda allí una copia cada día que abras la app, y las {} últimas.", bk::KEEP_FILES))))
+            .child(div().flex().flex_col().gap_token(Space::S).child(step("1", "Elige una carpeta dentro de tu Google Drive (o OneDrive, Dropbox…).")).child(step("2", &format!("Negocio guarda allí una copia cada día que abras la app, y las {} últimas.", bk::KEEP_FILES))))
             .child(button("bk-folder-pick", "Elegir carpeta", BtnVariant::Primary, BtnSize::Md, Some(IconName::Folder), None, false, false, p).self_start().on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_choose(cx)))));
     }
     let exists = std::path::Path::new(&cfg.path).is_dir();
@@ -589,10 +589,10 @@ fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<Schwarc
         div()
             .flex()
             .items_center()
-            .gap(px(12.0))
-            .rounded(px(16.0))
+            .gap_token(Space::M)
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
-            .p(px(12.0))
+            .p_token(Space::M)
             .child(icon(IconName::Folder, 20.0, p.muted))
             .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cfg.name())).child(div().text_xs().text_color(p.muted).child(format!("{last} · guarda las últimas {}", bk::KEEP_FILES))))
             .child(hero_button("bk-folder-change", "Cambiar", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_choose(cx)))),
@@ -609,7 +609,7 @@ fn folder_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<Schwarc
         div()
             .flex()
             .flex_wrap()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .child(button("bk-folder-save", "Guardar ahora", BtnVariant::Secondary, BtnSize::Md, Some(IconName::ArrowUpFromLine), None, false, app.copia.busy == "folder", p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_save(cx))))
             .child(hero_button("bk-folder-off", "Dejar de usarla", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.bk_folder_forget(cx)))),
     ))

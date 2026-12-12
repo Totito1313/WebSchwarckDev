@@ -118,7 +118,7 @@ fn crumb(id: &'static str, p: Palette) -> Stateful<Div> {
         .flex()
         .min_w(px(0.0))
         .items_center()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.muted)
         .cursor_pointer()
@@ -132,7 +132,7 @@ fn slash(p: Palette) -> Div {
 /// `AmountField` con su etiqueta y su descripción.
 fn amount_field(app: &SchwarckApp, st: &Entity<InputState>, label: String, desc: &str, p: Palette) -> Div {
     let focused = app.focused_input == Some(st.entity_id());
-    let input = Input::new(st).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+    let input = Input::new(st).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
     hero_text_field(Some(label.into()), false, Some(desc.to_string().into()), None, hero_field_group(input.into_any_element(), focused, false, p), p)
 }
 
@@ -225,9 +225,9 @@ fn chat_message(i: usize, c: &TaskComment, p: Palette, cx: &mut Context<Schwarck
             .flex()
             .flex_col()
             .items_end()
-            .gap(px(4.0))
-            .when(!time.is_empty(), |d| d.child(div().px(px(4.0)).text_size(px(11.0)).text_color(p.muted).child(time.clone())))
-            .child(div().max_w(relative(0.85)).rounded(px(20.0)).rounded_br(px(6.0)).bg(p.surface_tertiary).px(px(16.0)).py(px(10.0)).text_sm().child(body))
+            .gap_token(Space::Xs)
+            .when(!time.is_empty(), |d| d.child(div().px_token(Space::Xs).text_size(px(11.0)).text_color(p.muted).child(time.clone())))
+            .child(div().max_w(relative(0.85)).rounded(px(20.0)).rounded_br(px(6.0)).bg(p.surface_tertiary).px_token(Space::L).py(px(10.0)).text_sm().child(body))
             .child(tools.justify_end())
             .into_any_element(),
         Some(name) => {
@@ -235,7 +235,7 @@ fn chat_message(i: usize, c: &TaskComment, p: Palette, cx: &mut Context<Schwarck
             div()
                 .group(group)
                 .flex()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .child(div().flex_none().pt(px(2.0)).child(person_avatar(&letters, p)))
                 .child(
                     div()
@@ -243,12 +243,12 @@ fn chat_message(i: usize, c: &TaskComment, p: Palette, cx: &mut Context<Schwarck
                         .min_w(px(0.0))
                         .flex_1()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap_token(Space::Xs)
                         .child(
                             div()
                                 .flex()
                                 .items_baseline()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
                                 .when(!time.is_empty(), |d| d.child(div().text_size(px(11.0)).text_color(p.muted).child(time.clone()))),
                         )
@@ -340,7 +340,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             this.open_hours_form(None, Some(&tid_hours), None, window, cx);
         }));
     let pair = vec![timer.into_any_element(), button_group_separator(false, p).into_any_element(), hours.into_any_element()];
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(button_group(pair, BtnVariant::Secondary, p));
+    let mut actions = div().flex().flex_wrap().items_center().gap_token(Space::S).child(button_group(pair, BtnVariant::Secondary, p));
     if !done {
         let tid_done = t.id.clone();
         actions = actions.child(
@@ -351,7 +351,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         let label = if t.done_at.is_empty() { "Hecha".to_string() } else { format!("Hecha el {}", short_date_es(t.done_at.get(..10).unwrap_or(&t.done_at))) };
         actions = actions.child(hero_chip_sized(label, Tone::Success, ChipVariant::Soft, ChipSize::Md, Some(IconName::CircleCheck), false, p));
     }
-    let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(nav).child(actions);
+    let top = div().w_full().flex().flex_wrap().items_center().justify_between().gap_token(Space::M).child(nav).child(actions);
 
     let title = crate::shared::title_input(app, &app.task_in.title, done, p);
 
@@ -362,7 +362,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         "Estado",
         None,
         Some(div().text_xs().text_color(p.muted).child(task_status_label(&t.status).to_string()).into_any_element()),
-        div().mx(px(-4.0)).overflow_hidden().px(px(4.0)).child(stepper(
+        div().mx(px(-4.0)).overflow_hidden().px_token(Space::Xs).child(stepper(
             "tk-step",
             steps,
             if done { TASK_ORDER.len() } else { status_ix },
@@ -375,7 +375,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     );
 
     /* Lo que hay que hacer */
-    let description = div().flex().flex_col().gap(px(8.0)).child(eyebrow("Descripción", p)).child(rich_text(app, "task-desc", &app.task_in.desc, 180.0, p, cx));
+    let description = div().flex().flex_col().gap_token(Space::S).child(eyebrow("Descripción", p)).child(rich_text(app, "task-desc", &app.task_in.desc, 180.0, p, cx));
 
     let checks = &t.checklist;
     let done_checks = checks.iter().filter(|c| c.done).count();
@@ -395,10 +395,10 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 .group(group.clone())
                 .flex()
                 .items_center()
-                .gap(px(8.0))
-                .rounded(px(12.0))
-                .px(px(4.0))
-                .py(px(4.0))
+                .gap_token(Space::S)
+                .rounded_token(Radius::Control)
+                .px_token(Space::Xs)
+                .py_token(Space::Xs)
                 .hover(move |s| s.bg(hover))
                 .child(
                     div()
@@ -429,13 +429,13 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         );
     }
     let check_empty = app.task_in.check.read(cx).value().trim().is_empty();
-    let check_input = Input::new(&app.task_in.check).appearance(false).px(px(12.0)).py(px(8.0)).size_full();
+    let check_input = Input::new(&app.task_in.check).appearance(false).px_token(Space::M).py_token(Space::S).size_full();
     let check_field = hero_field_secondary(check_input.into_any_element(), app.focused_input == Some(app.task_in.check.entity_id()), p);
     let mut add = button("tkchk-add", "Añadir", BtnVariant::Tertiary, BtnSize::Sm, Some(IconName::Plus), None, check_empty, false, p);
     if !check_empty {
         add = add.on_click(cx.listener(|this, _ev, window, cx| this.task_add_check(window, cx)));
     }
-    check_body = check_body.child(list).child(div().mt(px(8.0)).flex().items_center().gap(px(8.0)).child(div().flex_1().min_w(px(0.0)).child(check_field)).child(add));
+    check_body = check_body.child(list).child(div().mt(px(8.0)).flex().items_center().gap_token(Space::S).child(div().flex_1().min_w(px(0.0)).child(check_field)).child(add));
     let checklist = panel(
         "Checklist",
         Some(if checks.is_empty() { "Los pasos pequeños de la tarea.".to_string() } else { format!("{done_checks} de {} hechos", checks.len()) }),
@@ -468,10 +468,10 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                     .id(ElementId::Name(format!("tk-sub-{}", st.id).into()))
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
-                    .rounded(px(12.0))
-                    .px(px(8.0))
-                    .py(px(8.0))
+                    .gap_token(Space::M)
+                    .rounded_token(Radius::Control)
+                    .px_token(Space::S)
+                    .py_token(Space::S)
                     .text_sm()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -510,11 +510,11 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         div()
             .flex()
             .items_end()
-            .gap(px(8.0))
+            .gap_token(Space::S)
             .rounded(px(20.0))
             .bg(p.surface_secondary)
-            .p(px(8.0))
-            .child(div().flex_1().min_w(px(0.0)).px(px(12.0)).py(px(6.0)).text_sm().child(Textarea::new(&app.task_in.comment).appearance(false)))
+            .p_token(Space::S)
+            .child(div().flex_1().min_w(px(0.0)).px_token(Space::M).py(px(6.0)).text_sm().child(Textarea::new(&app.task_in.comment).appearance(false)))
             .child(send),
     );
     let conversation = panel(
@@ -525,7 +525,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         p,
     );
 
-    let left = div().flex().min_w(px(0.0)).flex_col().gap(px(24.0)).child(description).child(checklist).child(subtasks).child(conversation);
+    let left = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::Xl).child(description).child(checklist).child(subtasks).child(conversation);
 
     /* Lo que la define */
     let field_w = 292.0;
@@ -585,10 +585,10 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         .w_full()
         .grid()
         .grid_cols(2)
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(date_field(app, "task-start", "Empieza", &t.start_date, p, cx))
         .child(date_field(app, "task-due", "Vence", &t.due_date, p, cx));
-    let mut details = div().flex().flex_col().gap(px(16.0)).child(hero_text_field(Some("Proyecto".into()), false, None, None, select, p)).child(priority).child(dates);
+    let mut details = div().flex().flex_col().gap_token(Space::L).child(hero_text_field(Some("Proyecto".into()), false, None, None, select, p)).child(priority).child(dates);
     if crate::tasks::is_overdue(t, &schwarck_core::models::today_iso()) {
         details = details.child(div().mt(px(-8.0)).text_xs().text_color(p.danger).child(format!("Venció el {}.", short_date_es(&t.due_date))));
     }
@@ -613,7 +613,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             .flex()
             .items_end()
             .justify_between()
-            .gap(px(12.0))
+            .gap_token(Space::M)
             .child(
                 div()
                     .flex()
@@ -671,7 +671,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     let more = div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .child(
             button("tk-copy-key", format!("Copiar la clave ({key})"), BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
                 .w_full()
@@ -709,14 +709,14 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         );
     let more = panel("Más", None, None, more, p);
 
-    let aside = div().flex().min_w(px(0.0)).flex_col().gap(px(16.0)).child(details).child(time).child(more);
+    let aside = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::L).child(details).child(time).child(more);
     let grid = if lg {
-        div().w_full().flex().items_start().gap(px(24.0)).child(left.flex_1()).child(aside.w(px(340.0)).flex_none())
+        div().w_full().flex().items_start().gap_token(Space::Xl).child(left.flex_1()).child(aside.w(px(340.0)).flex_none())
     } else {
-        div().w_full().flex().flex_col().gap(px(24.0)).child(left).child(aside)
+        div().w_full().flex().flex_col().gap_token(Space::Xl).child(left).child(aside)
     };
 
-    div().w_full().flex().flex_col().gap(px(24.0)).child(top).child(title).child(estado).child(grid).into_any_element()
+    div().w_full().flex().flex_col().gap_token(Space::Xl).child(top).child(title).child(estado).child(grid).into_any_element()
 }
 
 /* ── Lo que se guarda ──────────────────────────────────────────────────── */

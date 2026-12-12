@@ -513,7 +513,7 @@ pub(crate) fn sm_btn_colors(id: impl Into<ElementId>, colors: (Hsla, Hsla, Hsla,
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .rounded_full()
         .bg(bg)
         .text_color(fg)
@@ -523,7 +523,7 @@ pub(crate) fn sm_btn_colors(id: impl Into<ElementId>, colors: (Hsla, Hsla, Hsla,
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-    b = if icon_only { b.w(px(32.0)) } else { b.px(px(12.0)) };
+    b = if icon_only { b.w(px(32.0)) } else { b.px_token(Space::M) };
     if let Some(c) = border {
         b = b.border_1().border_color(c);
     }
@@ -594,12 +594,12 @@ pub(crate) fn ed_item_rich(
         .relative()
         .w_full()
         .min_h(px(36.0))
-        .px(px(8.0))
+        .px_token(Space::S)
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .text_sm()
         .text_color(p.fg)
         .whitespace_nowrap()
@@ -637,7 +637,7 @@ pub(crate) fn ed_item(
 
 /// `Separator` de un menú.
 pub(crate) fn ed_sep(p: Palette) -> AnyElement {
-    div().py(px(4.0)).child(separator_h(p)).into_any_element()
+    div().py_token(Space::Xs).child(separator_h(p)).into_any_element()
 }
 
 /* ── El editor ─────────────────────────────────────────────────────────── */
@@ -1338,7 +1338,7 @@ impl SchwarckApp {
         let p = self.theme.palette();
         if self.doc_edit.doc.is_null() {
             return div()
-                .pt(px(24.0))
+                .pt_token(Space::Xl)
                 .child(empty_state(
                     IconName::FileText,
                     "Ese documento ya no existe",
@@ -1427,7 +1427,7 @@ impl SchwarckApp {
             grid = grid.child(self.render_aside(panel, window, cx));
         }
 
-        let mut col = div().relative().w_full().flex().flex_col().gap(px(16.0)).child(sky).child(div().h(px(bar_h)));
+        let mut col = div().relative().w_full().flex().flex_col().gap_token(Space::L).child(sky).child(div().h(px(bar_h)));
         if !lg {
             let controls = self.ed_meta_controls(false, window, cx);
             col = col.child(ScrollArea::horizontal_on_bg("ed-meta-strip", p).child(div().flex().items_center().gap(px(6.0)).py(px(2.0)).children(controls)));
@@ -1492,10 +1492,10 @@ impl SchwarckApp {
                     .rounded(px(28.0))
                     .bg(p.surface)
                     .shadow(p.surface_shadow())
-                    .p(px(16.0))
+                    .p_token(Space::L)
                     .flex()
                     .flex_col()
-                    .gap(px(16.0))
+                    .gap_token(Space::L)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(canvas(move |b, _w, _cx| aside_cell.set(f32::from(b.size.height)), |_, _, _, _| {}).absolute().size_full())
                     .child(
@@ -1503,7 +1503,7 @@ impl SchwarckApp {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(8.0))
+                            .gap_token(Space::S)
                             .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(
                                 sm_btn("ed-aside-x", BtnVariant::Ghost, true, p)
@@ -1676,10 +1676,10 @@ impl SchwarckApp {
                 }))
                 .into_any_element()
         });
-        let input = Input::new(&self.doc_edit.pick_q).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
+        let input = Input::new(&self.doc_edit.pick_q).appearance(false).pl(px(8.0)).pr(px(8.0)).py_token(Space::S).size_full().into_any_element();
         let hover_row = p.surface_secondary;
         let list: Vec<AnyElement> = if rows.is_empty() {
-            vec![div().px(px(10.0)).py(px(16.0)).text_center().text_sm().text_color(p.muted).child("Nada coincide.").into_any_element()]
+            vec![div().px(px(10.0)).py_token(Space::L).text_center().text_sm().text_color(p.muted).child("Nada coincide.").into_any_element()]
         } else {
             rows.into_iter()
                 .enumerate()
@@ -1697,9 +1697,9 @@ impl SchwarckApp {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .rounded(px(12.0))
+                        .rounded_token(Radius::Control)
                         .px(px(10.0))
-                        .py(px(8.0))
+                        .py_token(Space::S)
                         .text_sm()
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1758,7 +1758,7 @@ impl SchwarckApp {
                 }
                 _ => {}
             }))
-            .p(px(8.0))
+            .p_token(Space::S)
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -1769,10 +1769,10 @@ impl SchwarckApp {
                     .id("ed-pick-extra")
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(12.0))
+                    .gap_token(Space::S)
+                    .rounded_token(Radius::Control)
                     .px(px(10.0))
-                    .py(px(8.0))
+                    .py_token(Space::S)
                     .text_sm()
                     .text_color(p.fg)
                     .cursor_pointer()
@@ -1861,7 +1861,7 @@ impl SchwarckApp {
         }
 
         // Derecha: paneles, imprimir y la acción principal.
-        let mut right = div().flex().flex_none().items_center().gap(px(4.0));
+        let mut right = div().flex().flex_none().items_center().gap_token(Space::Xs);
         let panels = self.ed_panels();
         let open = self.doc_edit.panel.filter(|x| panels.contains(x));
         if lg {
@@ -1969,7 +1969,7 @@ impl SchwarckApp {
             .block_mouse_except_scroll()
             .flex()
             .items_center()
-            .map(|d| if lg { d.flex_wrap().gap(px(8.0)).rounded(px(28.0)).p(px(8.0)) } else { d.gap(px(6.0)).rounded_full().p(px(6.0)) })
+            .map(|d| if lg { d.flex_wrap().gap_token(Space::S).rounded(px(28.0)).p_token(Space::S) } else { d.gap(px(6.0)).rounded_full().p(px(6.0)) })
             .child(canvas(move |b, _w, _cx| bar_cell.set(f32::from(b.size.height)), |_, _, _, _| {}).absolute().size_full())
             .child(left)
             .child(right);
@@ -2018,7 +2018,7 @@ impl SchwarckApp {
                 .block_mouse_except_scroll()
                 .flex()
                 .items_center()
-                .gap(px(4.0));
+                .gap_token(Space::Xs);
             for panel in panels.iter().copied() {
                 let active = open == Some(panel);
                 let variant = if active { BtnVariant::Primary } else { BtnVariant::Ghost };
@@ -2037,7 +2037,7 @@ impl SchwarckApp {
                     .child("PDF")
                     .on_click(cx.listener(|this, _ev, _w, cx| this.ed_print(cx))),
             );
-            root = root.child(div().absolute().bottom(px(10.0)).left_0().right_0().px(px(12.0)).flex().justify_center().child(pill));
+            root = root.child(div().absolute().bottom(px(10.0)).left_0().right_0().px_token(Space::M).flex().justify_center().child(pill));
         }
 
         // En ventanas sin sitio al lado, el panel sale como una hoja desde abajo (`Sheet`).
@@ -2053,21 +2053,21 @@ impl SchwarckApp {
                 .shadow(p.overlay_shadow())
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .px(px(16.0))
-                .pt(px(8.0))
+                .px_token(Space::L)
+                .pt_token(Space::S)
                 .flex()
                 .flex_col()
-                .child(div().w_full().flex().justify_center().pb(px(8.0)).child(div().w(px(36.0)).h(px(4.0)).rounded_full().bg(p.muted.opacity(0.35))))
+                .child(div().w_full().flex().justify_center().pb_token(Space::S).child(div().w(px(36.0)).h(px(4.0)).rounded_full().bg(p.muted.opacity(0.35))))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .pb(px(12.0))
+                        .pb_token(Space::M)
                         .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(title))
                         .child(close_button("ed-sheet-x", p).on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx)))),
                 )
-                .child(scroll_shadow("ed-sheet-ss", div().id("ed-sheet-body").flex_1().min_h(px(0.0)).overflow_y_scroll().pb(px(20.0)).flex().flex_col().gap(px(16.0)).child(body), ScrollAxis::Vertical, p.overlay));
+                .child(scroll_shadow("ed-sheet-ss", div().id("ed-sheet-body").flex_1().min_h(px(0.0)).overflow_y_scroll().pb(px(20.0)).flex().flex_col().gap_token(Space::L).child(body), ScrollAxis::Vertical, p.overlay));
             root = root.child(
                 deferred(
                     div()

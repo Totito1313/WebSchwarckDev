@@ -217,7 +217,7 @@ fn render_tab_buttons(
     div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(widget(
             "Botones HeroUI v3 (variantes, tamaños, estados e iconos @gravity-ui/icons)",
             Some("Medidas exactas de escritorio: Sm 32px, Md 36px, Lg 40px".into()),
@@ -231,7 +231,7 @@ fn render_tab_buttons(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(button("cb-pri", "Nueva factura", BtnVariant::Primary, BtnSize::Md, Some(IconName::Plus), None, false, false, p))
                         .child(button("cb-sec", "Secundario", BtnVariant::Secondary, BtnSize::Md, None, None, false, false, p))
                         .child(button("cb-ter", "Terciario", BtnVariant::Tertiary, BtnSize::Md, None, None, false, false, p))
@@ -245,7 +245,7 @@ fn render_tab_buttons(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(hero_button_ex("cs-sm", "Pequeño (32px)", BtnVariant::Primary, BtnSize::Sm, false, false, p))
                         .child(hero_button_ex("cs-md", "Mediano (36px)", BtnVariant::Primary, BtnSize::Md, false, false, p))
                         .child(hero_button_ex("cs-lg", "Grande (40px)", BtnVariant::Primary, BtnSize::Lg, false, false, p))
@@ -271,7 +271,7 @@ fn render_tab_buttons(
                 .flex()
                 .flex_wrap()
                 .items_start()
-                .gap(px(24.0))
+                .gap_token(Space::Xl)
                 .child(split)
                 .child(select_demo)
                 .child(date_demo)
@@ -308,7 +308,7 @@ fn render_tab_controls(
     div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(widget(
             "Switch HeroUI v3 (perilla 1.375:1, animación fluida e iconos interactivos)",
             Some("Toca cualquiera para ver el deslizamiento suave 120 FPS y el cambio de icono".into()),
@@ -316,7 +316,7 @@ fn render_tab_controls(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     switch_field(
                         "cat-sw-theme",
@@ -361,7 +361,7 @@ fn render_tab_controls(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(
                                     hero_switch(
                                         "cat-sw-sm",
@@ -385,7 +385,7 @@ fn render_tab_controls(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(hero_switch("cat-sw-dis", true, SwitchSize::Md, SwitchIcons::check_xmark(), true, 0, p))
                                 .child(div().text_xs().text_color(p.muted).child("Desactivado")),
                         ),
@@ -395,7 +395,7 @@ fn render_tab_controls(
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     div().flex_1().child(widget(
                         "Checkbox y RadioGroup",
@@ -464,7 +464,7 @@ fn render_tab_controls(
                                     .child(hero_tag("tg-3", "Identidad", false, true, p)),
                             )
                             .child(
-                                div().flex().items_center().gap(px(8.0)).children(brand_hex.into_iter().enumerate().map(|(i, hx)| {
+                                div().flex().items_center().gap_token(Space::S).children(brand_hex.into_iter().enumerate().map(|(i, hx)| {
                                     color_swatch(ElementId::Name(format!("sw-col-{i}").into()), color_from_hex(hx), 26.0, i == app.catalog_color_idx, p)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.catalog_color_idx = i;
@@ -535,7 +535,7 @@ fn render_tab_charts_pro(
             div()
                 .id(ElementId::Name(format!("cd-leg-{i}").into()))
                 .px(px(6.0))
-                .py(px(4.0))
+                .py_token(Space::Xs)
                 .rounded(px(9.0))
                 .bg(if foc { p.surface_secondary } else { Palette::transparent() })
                 .cursor_pointer()
@@ -546,7 +546,7 @@ fn render_tab_charts_pro(
                 }))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .child(div().w(px(10.0)).h(px(10.0)).rounded(px(3.0)).bg(*col))
                 .child(div().flex_1().text_xs().text_color(p.fg).child(lbl.clone()))
                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(format!("${val:.0}")))
@@ -572,7 +572,7 @@ fn render_tab_charts_pro(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("DataGrid Pro interactivo"))
                         .child(soft_chip(format!("{} marcadas", app.catalog_grid_selected.len()), Tone::Accent, p)),
                 )
@@ -628,7 +628,7 @@ fn render_tab_charts_pro(
     div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(kpi_group_widget(
             "KpiGroup con TrendChip y Sparklines vectoriales de línea",
             Some("Curvas suaves 2 px con área degradada y punto terminal".into()),
@@ -644,7 +644,7 @@ fn render_tab_charts_pro(
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     div().flex_1().child(widget(
                         "ComposedChart interactivo (toca un mes para ver el globo)",
@@ -687,7 +687,7 @@ fn render_tab_charts_pro(
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     div().flex_1().child(widget(
                         "Tendencia pura (Area + Line Chart)",
@@ -747,7 +747,7 @@ fn render_tab_charts_pro(
                 .child(
                     div()
                         .flex()
-                        .gap(px(16.0))
+                        .gap_token(Space::L)
                         .child(div().flex_1().child(hero_timeline(
                             &[
                                 TimelineEvent { icon: IconName::FileText, tone: Tone::Default, title: "FAC-2026-0041 creada".into(), description: Some("Desde COT-2026-0017".into()), trailing: "09:12".into() },
@@ -783,7 +783,7 @@ fn render_tab_data_layers(
     div()
         .flex()
         .flex_col()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(widget(
             "Capas HeroUI v3: Drawer lateral y AlertDialog destructivo (Fase P3)",
             Some("Prueba en vivo el panel deslizable derecho y la confirmación de borrado".into()),
@@ -827,7 +827,7 @@ fn render_tab_data_layers(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(status_chip("paid", p))
                         .child(status_chip("partial", p))
                         .child(status_chip("pending", p))
@@ -853,7 +853,7 @@ fn render_tab_data_layers(
         .child(
             div()
                 .flex()
-                .gap(px(16.0))
+                .gap_token(Space::L)
                 .child(
                     div().flex_1().child(widget(
                         "Alertas HeroUI v3 y Skeleton",
@@ -871,8 +871,8 @@ fn render_tab_data_layers(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(12.0))
-                                    .pt(px(4.0))
+                                    .gap_token(Space::M)
+                                    .pt_token(Space::Xs)
                                     .child(skeleton_box("sk-av", 38.0, 38.0, 19.0, p))
                                     .child(div().flex().flex_col().gap(px(6.0)).child(skeleton_box("sk-l1", 130.0, 10.0, 5.0, p)).child(skeleton_box("sk-l2", 220.0, 10.0, 5.0, p))),
                             ),

@@ -284,9 +284,9 @@ pub(crate) fn legend_rows_max(
                 .id(ElementId::Name(format!("{prefix}-row-{i}").into()))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .px(px(6.0))
-                .py(px(4.0))
+                .py_token(Space::Xs)
                 .rounded(px(8.0))
                 .text_sm()
                 .when(active == Some(i), |d| d.bg(p.surface_secondary))
@@ -647,9 +647,9 @@ fn sales_charts(app: &SchwarckApp, doc_type: &str, rows: &[DocRow], p: Palette, 
 
     // `grid gap-4 lg:grid-cols-3` con el gráfico en `lg:col-span-2`.
     if wide {
-        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(chart_card.col_span(2)).child(donut_card)
+        div().w_full().grid().grid_cols(3).gap_token(Space::L).child(chart_card.col_span(2)).child(donut_card)
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(chart_card).child(donut_card)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(chart_card).child(donut_card)
     }
 }
 
@@ -746,7 +746,7 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, too
                     .px(px(14.0))
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap_token(Space::S)
                     .child(person_avatar(&r.name, p))
                     .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg).child(r.name.clone()))
                     .into_any_element(),
@@ -1029,7 +1029,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         Some(e) if e.rate != 0.0 => format!("1 {cur} = {} {}", js_number(e.rate), e.currency),
         _ => cur.clone(),
     };
-    let mut stats = div().w_full().grid().grid_cols(if wide { 4 } else { 2 }).gap(px(12.0)).child(stat("Total", money(t.total, &cur), total_sub, None, p));
+    let mut stats = div().w_full().grid().grid_cols(if wide { 4 } else { 2 }).gap_token(Space::M).child(stat("Total", money(t.total, &cur), total_sub, None, p));
     if d.doc_type == "invoice" {
         let due_date = d.due_date.clone().unwrap_or_default();
         stats = stats
@@ -1063,7 +1063,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     let mut client_body = div()
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap_token(Space::Xs)
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
         .child(div().text_sm().text_color(p.muted).child(if contact.is_empty() { "Sin datos de contacto".to_string() } else { contact.join(" · ") }));
     if !d.customer_id.is_empty() {
@@ -1082,7 +1082,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
                 .child("Ver ficha"),
         );
     }
-    let mut side = div().flex().flex_col().gap(px(16.0)).min_w(px(0.0)).child(panel("Cliente", None, None, client_body, p));
+    let mut side = div().flex().flex_col().gap_token(Space::L).min_w(px(0.0)).child(panel("Cliente", None, None, client_body, p));
 
     if d.doc_type == "invoice" {
         let body: AnyElement = if d.payments.is_empty() {
@@ -1091,19 +1091,19 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap_token(Space::S)
                 .text_sm()
                 .children(d.payments.iter().map(|pay| {
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.0))
+                        .gap_token(Space::S)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .text_color(p.fg)
                                 .child(icon(IconName::CircleCheck, 16.0, p.success))
                                 .child(short_date_es(&pay.date))
@@ -1155,16 +1155,16 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     }
 
     let grid = if wide {
-        div().w_full().grid().grid_cols(3).gap(px(16.0)).child(lines_panel.col_span(2)).child(side)
+        div().w_full().grid().grid_cols(3).gap_token(Space::L).child(lines_panel.col_span(2)).child(side)
     } else {
-        div().w_full().flex().flex_col().gap(px(16.0)).child(lines_panel).child(side)
+        div().w_full().flex().flex_col().gap_token(Space::L).child(lines_panel).child(side)
     };
 
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
+        .gap_token(Space::Xl)
         
         .child(header)
         .child(stats)
@@ -1178,9 +1178,9 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
 fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) -> Div {
     let cur = d.currency.as_str();
     // Hijos directos de `Card.Content` (`flex-col gap-1`): la tabla y el resumen (`mt-4`).
-    let mut body = div().flex().flex_col().gap(px(4.0)).min_w(px(0.0));
+    let mut body = div().flex().flex_col().gap_token(Space::Xs).min_w(px(0.0));
     if lines.is_empty() {
-        body = body.child(div().text_sm().text_color(p.muted).child("Sin líneas todavía."));
+        body = body.child(muted_text("Sin líneas todavía.", p));
     } else {
         const W_QTY: f32 = 80.0;
         const W_AMT: f32 = 132.0;
@@ -1190,7 +1190,7 @@ fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocT
             let mut c = div()
                 .relative()
                 .h(px(36.0))
-                .px(px(16.0))
+                .px_token(Space::L)
                 .flex()
                 .items_center()
                 .text_xs()
@@ -1227,7 +1227,7 @@ fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocT
         let photos = lines.iter().any(|it| !it.image().is_empty());
         let rows = lines.iter().enumerate().map(|(i, it)| {
             let cell = |w: Option<f32>, end: bool| {
-                let c = div().px(px(16.0)).py(px(12.0)).text_sm().text_color(p.fg).flex().items_center();
+                let c = div().px_token(Space::L).py_token(Space::M).text_sm().text_color(p.fg).flex().items_center();
                 let c = match w {
                     Some(w) => c.w(px(w)).flex_none(),
                     None => c.flex_1().min_w(px(0.0)),
@@ -1279,7 +1279,7 @@ fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocT
             .child(div().flex_1().font_weight(weight).text_color(if strong { p.fg } else { p.muted }).child(label.to_string()))
             .child(div().flex_1().flex().justify_end().font_weight(weight).text_color(p.fg).child(value))
     };
-    let mut dl = div().self_end().mt(px(16.0)).w_full().max_w(px(320.0)).flex().flex_col().gap(px(4.0)).text_sm();
+    let mut dl = div().self_end().mt(px(16.0)).w_full().max_w(px(320.0)).flex().flex_col().gap_token(Space::Xs).text_sm();
     for (label, x) in entries {
         if x.abs() > 0.004 || x == t.subtotal {
             dl = dl.child(line(label, money(x, cur), false));
