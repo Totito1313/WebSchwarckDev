@@ -200,3 +200,69 @@ pub fn segmented(
         .collect();
     div().flex_none().child(sliding_tabs(&app.tabs_reg, key, idx, TabsVariant::Track, els, p))
 }
+
+/// Una cifra corta para [`mini_stats`]: el nombre, el valor, una línea debajo y, si hace falta,
+/// un color de estado para el valor.
+pub struct MiniStat {
+    pub label: &'static str,
+    pub value: String,
+    pub sub: String,
+    pub tone: Option<Tone>,
+}
+
+impl MiniStat {
+    pub fn new(label: &'static str, value: impl Into<String>, sub: impl Into<String>) -> Self {
+        Self { label, value: value.into(), sub: sub.into(), tone: None }
+    }
+    pub fn tone(mut self, t: Tone) -> Self {
+        self.tone = Some(t);
+        self
+    }
+}
+
+/// La tira de mini widgets bajo el título de una pantalla (Leads, Catálogo): tarjetas bajas, todas
+/// del mismo alto, en una fila a lo ancho y en dos columnas en estrecho. Para ver las cifras sin
+/// cambiar de pestaña.
+pub fn mini_stats(id: &'static str, cells: Vec<MiniStat>, view_w: f32, p: Palette) -> Div {
+    let n = cells.len().max(1);
+    let cols = if view_w >= 1100.0 { n } else { 2.min(n) };
+    div()
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .grid()
+        .grid_cols(cols as u16)
+        .gap(px(12.0))
+        .children(cells.into_iter().map(|c| {
+            let value_color = c.tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg);
+            div()
+                .min_w(px(0.0))
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .px(px(16.0))
+                .py(px(12.0))
+                .rounded(px(16.0))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border.opacity(0.5))
+                .child(div().truncate().text_xs().text_color(p.muted).child(c.label))
+                .child(div().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(value_color).child(c.value))
+                .child(div().truncate().text_xs().text_color(p.muted).child(c.sub))
+        }))
+}
+
+/// La fila de las pestañas de una pantalla con sus controles a la derecha (filtros, orden y
+/// buscador), en una sola línea; en estrecho los controles bajan debajo.
+pub fn tabs_row(id: &'static str, tabs: impl IntoElement, controls: Vec<AnyElement>) -> Div {
+    div()
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(div().min_w(px(0.0)).max_w_full().child(tabs))
+        .child(div().flex().flex_wrap().items_center().justify_end().gap(px(8.0)).children(controls))
+}

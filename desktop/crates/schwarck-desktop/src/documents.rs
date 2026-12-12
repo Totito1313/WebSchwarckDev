@@ -387,7 +387,7 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
                 .into_any_element()
         })
         .collect();
-    page = page.child(sliding_tabs(&app.tabs_reg, "docs-filter-tabs", f_idx, TabsVariant::Track, tab_items, p));
+    let tabs = sliding_tabs(&app.tabs_reg, "docs-filter-tabs", f_idx, TabsVariant::Track, tab_items, p);
 
     let q = app.in_ventas_search.read(cx).value().to_string();
     let rows = shown_rows(app, doc_type, &q);
@@ -402,17 +402,13 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_combobox(key, cx))),
         );
         if let Some(m) = menu {
-            wrap = wrap.child(div().absolute().top(px(38.0)).left(px(0.0)).child(m));
+            // A la derecha de la fila: el menú se abre hacia la izquierda para no salirse.
+            wrap = wrap.child(div().absolute().top(px(38.0)).right(px(0.0)).child(m));
         }
         wrap
     };
-    let mut toolbar = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(crate::views::ventas_search_field(app, "dc-q-clr", 256.0, p, cx));
+    // Las pestañas de estado, «Moneda», «Orden», «Columnas» y el buscador, todo en una fila.
+    let mut toolbar: Vec<AnyElement> = Vec::new();
 
     if currencies.len() > 1 {
         let cur_menu = (app.active_combobox == Some("docs-moneda")).then(|| {
@@ -427,12 +423,12 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
                 .collect();
             context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
         });
-        toolbar = toolbar.child(dropdown(
+        toolbar.push(dropdown(
             "docs-moneda",
             data_grid_filter_button("dc-btn-cur", IconName::Funnel, "Moneda", cur_n > 0, cur_n, p),
             cur_menu,
             cx,
-        ));
+        ).into_any_element());
     }
 
     let sortable: [(&'static str, &'static str); 6] =
@@ -454,7 +450,7 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
         }
         context_menu_popover(app.combobox_seq, None, items, 224.0, p).into_any_element()
     });
-    toolbar = toolbar.child(dropdown("docs-orden", data_grid_filter_button("dc-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p), ord_menu, cx));
+    toolbar.push(dropdown("docs-orden", data_grid_filter_button("dc-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p), ord_menu, cx).into_any_element());
 
     let col_menu = (app.active_combobox == Some("docs-columnas")).then(|| {
         let items: Vec<AnyElement> = vec![
@@ -473,19 +469,21 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
         ];
         context_menu_popover(app.combobox_seq, Some("Mostrar".into()), items, 208.0, p).into_any_element()
     });
-    toolbar = toolbar.child(dropdown(
+    toolbar.push(dropdown(
         "docs-columnas",
         data_grid_filter_button("dc-btn-col", IconName::LayoutColumns, "Columnas", false, 0, p),
         col_menu,
         cx,
-    ));
+    ).into_any_element());
     if cur_n > 0 || !q.is_empty() {
-        toolbar = toolbar.child(hero_button("dc-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
+        toolbar.push(hero_button("dc-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
             this.docs_currency_picked.clear();
             this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
             cx.notify();
-        })));
+        })).into_any_element());
     }
+    toolbar.push(crate::views::ventas_search_field(app, "dc-q-clr", 240.0, p, cx).into_any_element());
+    let toolbar = crate::shared::tabs_row("dc-toolbar", tabs, toolbar);
 
     let table = if rows.is_empty() {
         div()

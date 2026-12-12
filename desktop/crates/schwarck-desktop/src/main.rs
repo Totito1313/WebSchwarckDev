@@ -696,6 +696,10 @@ pub struct SchwarckApp {
     pub project_wizard: Option<projects::ProjectWizard>,
     pub wiz: projects::WizardInputs,
     pub docs_filter: &'static str,
+    /// Catálogo: la pestaña («all», «used», «unused») y el orden («name», «price_asc»,
+    /// «price_desc», «used», «recent»).
+    pub catalog_filter: &'static str,
+    pub catalog_sort: &'static str,
     pub docs_chart_focus: Option<usize>,
     pub docs_donut_focus: Option<usize>,
     /// Ficha abierta de un documento (`#/documentos/<id>`): ocupa la lista de su tipo.
@@ -1191,6 +1195,8 @@ impl SchwarckApp {
             project_wizard: None,
             wiz,
             docs_filter: "all",
+            catalog_filter: "all",
+            catalog_sort: "name",
             docs_chart_focus: None,
             docs_donut_focus: None,
             doc_page: None,
@@ -2149,6 +2155,46 @@ impl SchwarckApp {
         let sec = if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas };
         self.go_section(sec, cx);
         self.ed_put_new(doc, cx);
+    }
+
+    /// Catálogo › «Facturar» / «Cotizar»: un documento nuevo con el servicio ya puesto como línea
+    /// (avisa si su moneda no es la del documento).
+    pub fn catalog_use(&mut self, item_id: &str, doc_type: &'static str, cx: &mut Context<Self>) {
+        let Some(item) = self.snapshot.catalog.iter().find(|x| x.id == item_id).cloned() else {
+            return self.push_toast("Ese servicio ya no está en el catálogo", Tone::Danger, cx);
+        };
+        // El documento nace con la línea puesta (como «Añadir del catálogo» en la hoja).
+        let mut doc = self.ed_new_doc(doc_type);
+        self.stamp_space_json(&mut doc);
+        let cur = schwarck_core::editor::text_of(doc.get("currency"));
+        doc["items"] = serde_json::json!([{
+            "id": schwarck_core::editor::uid(),
+            "name": item.name,
+            "description": item.description,
+            "qty": 1,
+            "price": item.price,
+            "image": item.image,
+        }]);
+        if !item.currency.is_empty() && item.currency != cur {
+            self.push_toast(format!("Ese precio está en {} y el documento en {cur}. Revísalo.", item.currency), Tone::Warning, cx);
+        }
+        self.go_section(if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas }, cx);
+        self.ed_put_new(doc, cx);
+    }
+
+    /// Catálogo › «Duplicar»: una copia con «(copia)» en el nombre, para variar precio o detalle.
+    pub fn catalog_duplicate(&mut self, item_id: &str, cx: &mut Context<Self>) {
+        let Some(mut item) = self.snapshot.catalog.iter().find(|x| x.id == item_id).cloned() else {
+            return;
+        };
+        item.id = String::new();
+        item.extra.clear();
+        item.name = format!("{} (copia)", item.name);
+        let name = item.name.clone();
+        match self.db.save_catalog_item(item) {
+            Ok(_) => self.reload(format!("{name} está en el catálogo"), Tone::Success, cx),
+            Err(e) => self.push_toast(format!("No se pudo duplicar: {e}"), Tone::Danger, cx),
+        }
     }
 
     /// Factura o cotización nueva ya a nombre del cliente (desde su ficha): moneda y datos del cliente
@@ -7529,6 +7575,71 @@ mod create_panel_tests {
             a.refresh_data();
         });
         tour(cx);
+        // Ventas: los mini widgets bajo el título y las pestañas con filtros, orden y buscador en
+        // una sola fila (Leads, Facturas y Catálogo). El catálogo cuenta dónde sale cada servicio y
+        // «Facturar» abre una factura con el servicio ya puesto.
+        app.update(cx, |a, _| {
+            use schwarck_core::models::{CatalogItem, DocLineItem, DocRecord};
+            let _ = a.db.save_catalog_item(CatalogItem { name: "Landing page".into(), description: "Una página".into(), price: 300.0, currency: "USD".into(), ..Default::default() }).expect("servicio");
+            let _ = a.db.save_catalog_item(CatalogItem { name: "Logo".into(), price: 120.0, currency: "USD".into(), ..Default::default() }).expect("servicio");
+            let _ = a
+                .db
+                .save_doc(DocRecord {
+                    doc_type: "invoice".into(),
+                    status: "sent".into(),
+                    number: "F-0001".into(),
+                    currency: "USD".into(),
+                    issue_date: today_iso(),
+                    items: vec![DocLineItem { name: "landing page".into(), qty: 2.0, price: 280.0, ..Default::default() }],
+                    ..Default::default()
+                })
+                .expect("factura");
+            a.refresh_data();
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        let one_row = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            let b = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(f32::from(b.size.height) < 60.0, "{id} en una fila: {b:?}");
+        };
+        app.update(cx, |a, cx| a.go_section(Section::Leads, cx));
+        frames(cx);
+        assert!(cx.debug_bounds("ld-mini").is_some(), "mini widgets en Embudo");
+        one_row(cx, "ld-toolbar");
+        app.update(cx, |a, cx| a.set_leads_view(1, cx));
+        frames(cx);
+        one_row(cx, "ld-toolbar");
+        app.update(cx, |a, cx| a.go_section(Section::Facturas, cx));
+        frames(cx);
+        one_row(cx, "dc-toolbar");
+        app.update(cx, |a, cx| a.go_section(Section::Catalogo, cx));
+        frames(cx);
+        assert!(cx.debug_bounds("cat-mini").is_some());
+        one_row(cx, "cat-toolbar");
+        let landing = app.read_with(cx, |a, _| a.snapshot.catalog.iter().find(|c| c.name == "Landing page").map(|c| c.id.clone()).expect("landing"));
+        app.update(cx, |a, cx| {
+            a.catalog_filter = "unused";
+            cx.notify();
+        });
+        frames(cx);
+        app.update(cx, |a, cx| {
+            a.catalog_filter = "all";
+            a.catalog_sort = "used";
+            a.catalog_duplicate(&landing, cx);
+        });
+        frames(cx);
+        assert!(app.read_with(cx, |a, _| a.snapshot.catalog.iter().any(|c| c.name == "Landing page (copia)")));
+        app.update(cx, |a, cx| a.catalog_use(&landing, "invoice", cx));
+        frames(cx);
+        app.read_with(cx, |a, _| {
+            let id = a.editing_doc_id.clone().expect("factura nueva abierta");
+            let d = a.snapshot.docs.iter().find(|d| d.id == id).expect("guardada");
+            assert_eq!((d.doc_type.as_str(), d.items.len(), d.items[0].name.as_str(), d.items[0].price), ("invoice", 1, "Landing page", 300.0));
+        });
+        app.update(cx, |a, cx| {
+            a.catalog_sort = "name";
+            a.go_section(Section::Resumen, cx);
+        });
+        frames(cx);
         // Inicio con los widgets de las funciones nuevas (sin red: conversaciones y portal sin
         // cargar, y luego Conexiones con su informe).
         app.update(cx, |a, cx| {

@@ -4472,11 +4472,60 @@ pub fn render_leads(
     let weighted_other = open_all.iter().filter(|l| !in_base(l)).count();
     let due_today = all.iter().filter(|l| l.is_due(&today)).count();
 
+    // El contador va aquí, sin una línea propia: cuántos hay y, filtrando, cuántos se ven.
+    let filtering = stages_picked > 0 || src_filter.is_some() || !q.is_empty();
     let subtitle = format!(
-        "{} abiertos · {} en el embudo (ponderado){}",
+        "{} leads · {} abiertos · {} en el embudo (ponderado){}{}",
+        all.len(),
         open_all.len(),
         schwarck_core::models::money(weighted_sum, "USD"),
-        if due_today > 0 { format!(" · {due_today} para hoy") } else { String::new() }
+        if due_today > 0 { format!(" · {due_today} para hoy") } else { String::new() },
+        if filtering && app.leads_view != 2 { format!(" · se ven {} de {}", filtered.len(), all.len()) } else { String::new() }
+    );
+
+    // `periodRange('month')`: del día 1 a hoy, y el mismo tramo del mes pasado.
+    let from = format!("{}-01", &today[..7]);
+    let last_prev = schwarck_core::models::add_days_iso(&from, -1);
+    let same_day = format!("{}{}", &last_prev[..7], &today[7..]);
+    let prev_from = format!("{}-01", &last_prev[..7]);
+    let prev_to = if same_day < last_prev { same_day } else { last_prev.clone() };
+    let within = |iso: &str, a: &str, b: &str| !iso.is_empty() && iso >= a && iso <= b;
+    let day = |iso: &str| iso.get(..10).unwrap_or(iso).to_string();
+    let now_new = all.iter().filter(|l| within(&l.created_on, &from, &today)).count();
+    let prev_new = all.iter().filter(|l| within(&l.created_on, &prev_from, &prev_to)).count();
+    let won_in = |l: &&schwarck_core::models::Lead, a: &str, b: &str| l.stage == "won" && within(&day(&l.won_at), a, b);
+    let now_won = all.iter().filter(|l| won_in(l, &from, &today)).count();
+    let prev_won = all.iter().filter(|l| won_in(l, &prev_from, &prev_to)).count();
+    // `change(now, before)`: null si antes no había nada con qué comparar.
+    let change = |now: usize, before: usize| (before > 0).then(|| (now as f64 - before as f64) / before as f64);
+    let won_n = all.iter().filter(|l| l.stage == "won").count();
+    let closed_n = all.iter().filter(|l| l.stage == "won" || l.stage == "lost").count();
+    let conv_txt = if closed_n > 0 { format!("{} %", ((won_n as f64 / closed_n as f64) * 100.0).round() as u32) } else { "—".into() };
+
+    // Los mini widgets de Análisis, debajo del título, para verlos desde Embudo y Lista.
+    let delta_txt = |now: usize, before: usize| match change(now, before) {
+        Some(d) => format!("{}{} % vs. el mes pasado", if d >= 0.0 { "+" } else { "" }, (d * 100.0).round() as i64),
+        None => "Sin datos del mes pasado".to_string(),
+    };
+    let delta_tone = |now: usize, before: usize| change(now, before).map(|d| if d > 0.0 { Tone::Success } else if d < 0.0 { Tone::Danger } else { Tone::Default });
+    let mut new_stat = crate::shared::MiniStat::new("Nuevos este mes", now_new.to_string(), delta_txt(now_new, prev_new));
+    if let Some(t) = delta_tone(now_new, prev_new) {
+        new_stat = new_stat.tone(t);
+    }
+    let mini = crate::shared::mini_stats(
+        "ld-mini",
+        vec![
+            new_stat,
+            crate::shared::MiniStat::new("Ganados este mes", now_won.to_string(), delta_txt(now_won, prev_won)),
+            crate::shared::MiniStat::new("Conversión", conv_txt.clone(), format!("{closed_n} cerrados")),
+            crate::shared::MiniStat::new(
+                "Valor del embudo",
+                schwarck_core::models::money(weighted_sum, "USD"),
+                if due_today > 0 { format!("{due_today} con paso para hoy") } else { "Ponderado por la probabilidad".into() },
+            ),
+        ],
+        app.view_w,
+        p,
     );
 
     let view_idx = app.leads_view.min(2);
@@ -4536,17 +4585,95 @@ pub fn render_leads(
         ));
     }
 
-    let mut toolbar = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .child(view_tabs);
-    if view_idx != 2 {
-        toolbar = toolbar.child(ventas_search_field(app, "ld-q-clr", 288.0, p, cx));
+    let st_open = app.active_combobox == Some("leads-etapa");
+    let src_open = app.active_combobox == Some("leads-fuente");
+
+    let mut st_wrap = div().relative().child(
+        data_grid_filter_button("ld-btn-st", IconName::Funnel, "Etapa", stages_picked > 0, stages_picked, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-etapa", cx))),
+    );
+    if st_open {
+        let items: Vec<AnyElement> = schwarck_core::models::LEAD_STAGES
+            .iter()
+            .map(|&(k, lbl, _)| {
+                let on = app.leads_filter_stages.contains(k);
+                dropdown_check_item(ElementId::Name(format!("ld-flt-st-{k}").into()), lbl, None, on, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_lead_stage_filter(k, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        st_wrap = st_wrap.child(
+            div()
+                .absolute()
+                .top(px(38.0))
+                .right(px(0.0))
+                .child(combobox_popover(app.combobox_seq, "Etapa", vec![], items, 224.0, p)),
+        );
     }
+
+    let src_btn_label = src_filter.map(schwarck_core::models::lead_source_label).unwrap_or_else(|| "Fuente".into());
+    let mut src_wrap = div().relative().child(
+        data_grid_filter_button("ld-btn-src", IconName::Globe, src_btn_label, src_filter.is_some(), 0, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx))),
+    );
+    if src_open {
+        let mut items: Vec<AnyElement> = vec![
+            dropdown_check_item("ld-flt-src-all", "Todas las fuentes", None, src_filter.is_none(), p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.leads_filter_source = None;
+                    this.active_combobox = None;
+                    this.selected_ids.clear();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        for &(s, label) in crate::forms::LEAD_SOURCES {
+            let on = src_filter == Some(s);
+            items.push(
+                dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), label, None, on, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.leads_filter_source = Some(s.to_string());
+                        this.active_combobox = None;
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        src_wrap = src_wrap.child(
+            div()
+                .absolute()
+                .top(px(38.0))
+                .right(px(0.0))
+                .child(combobox_popover(app.combobox_seq, "Fuente", vec![], items, 224.0, p)),
+        );
+    }
+
+    // Embudo y Lista: los filtros, «Quitar filtros» y el buscador van a la derecha de las pestañas,
+    // en la misma fila (pedido de Alan). Análisis mira todos los leads y no lleva controles.
+    let has_filters = stages_picked > 0 || src_filter.is_some() || !q.is_empty();
+    let mut controls: Vec<AnyElement> = Vec::new();
+    if view_idx != 2 {
+        controls.push(st_wrap.into_any_element());
+        controls.push(src_wrap.into_any_element());
+        if has_filters {
+            controls.push(
+                hero_button("ld-clr-all", "Quitar filtros", BtnVariant::Ghost, p)
+                    .on_click(cx.listener(|this, _ev, w, cx| {
+                        this.leads_filter_stages.clear();
+                        this.leads_filter_source = None;
+                        this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                        this.selected_ids.clear();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        controls.push(ventas_search_field(app, "ld-q-clr", 240.0, p, cx).into_any_element());
+    }
+    let toolbar = crate::shared::tabs_row("ld-toolbar", view_tabs, controls);
 
     let body: AnyElement = match view_idx {
         /* ── Embudo (`Leads.jsx:214-259` + `Kanban.jsx`): una columna de 264 px por etapa ── */
@@ -4628,109 +4755,6 @@ pub fn render_leads(
             let all_ids: Vec<String> = sorted.iter().map(|l| l.id.clone()).collect();
             let visible_sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
             let all_sel = !all_ids.is_empty() && visible_sel_n == all_ids.len();
-
-            let st_open = app.active_combobox == Some("leads-etapa");
-            let src_open = app.active_combobox == Some("leads-fuente");
-
-            let mut st_wrap = div().relative().child(
-                data_grid_filter_button("ld-btn-st", IconName::Funnel, "Etapa", stages_picked > 0, stages_picked, p)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-etapa", cx))),
-            );
-            if st_open {
-                let items: Vec<AnyElement> = LEAD_STAGES
-                    .iter()
-                    .map(|&(k, lbl, _)| {
-                        let on = app.leads_filter_stages.contains(k);
-                        dropdown_check_item(ElementId::Name(format!("ld-flt-st-{k}").into()), lbl, None, on, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_lead_stage_filter(k, cx)))
-                            .into_any_element()
-                    })
-                    .collect();
-                st_wrap = st_wrap.child(
-                    div()
-                        .absolute()
-                        .top(px(38.0))
-                        .left(px(0.0))
-                        .child(combobox_popover(app.combobox_seq, "Etapa", vec![], items, 224.0, p)),
-                );
-            }
-
-            let src_btn_label = src_filter.map(lead_source_label).unwrap_or_else(|| "Fuente".into());
-            let mut src_wrap = div().relative().child(
-                data_grid_filter_button("ld-btn-src", IconName::Globe, src_btn_label, src_filter.is_some(), 0, p)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx))),
-            );
-            if src_open {
-                let mut items: Vec<AnyElement> = vec![
-                    dropdown_check_item("ld-flt-src-all", "Todas las fuentes", None, src_filter.is_none(), p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                            this.leads_filter_source = None;
-                            this.active_combobox = None;
-                            this.selected_ids.clear();
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ];
-                for &(s, label) in crate::forms::LEAD_SOURCES {
-                    let on = src_filter == Some(s);
-                    items.push(
-                        dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), label, None, on, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.leads_filter_source = Some(s.to_string());
-                                this.active_combobox = None;
-                                this.selected_ids.clear();
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                src_wrap = src_wrap.child(
-                    div()
-                        .absolute()
-                        .top(px(38.0))
-                        .left(px(0.0))
-                        .child(combobox_popover(app.combobox_seq, "Fuente", vec![], items, 224.0, p)),
-                );
-            }
-
-            let has_filters = stages_picked > 0 || src_filter.is_some() || !q.is_empty();
-            let list_bar = div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(st_wrap)
-                        .child(src_wrap)
-                        .children(has_filters.then(|| {
-                            hero_button("ld-clr-all", "Quitar filtros", BtnVariant::Ghost, p)
-                                .on_click(cx.listener(|this, _ev, w, cx| {
-                                    this.leads_filter_stages.clear();
-                                    this.leads_filter_source = None;
-                                    this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-                                    this.selected_ids.clear();
-                                    cx.notify();
-                                }))
-                        })),
-                )
-                .child(soft_chip(
-                    if sorted.len() == all.len() {
-                        format!("{} leads", all.len())
-                    } else {
-                        format!("{} de {} leads", sorted.len(), all.len())
-                    },
-                    Tone::Default,
-                    p,
-                ));
 
             let sorted_by = |c: &str| (sort_col == c).then_some(dir);
             let headers = vec![
@@ -5002,33 +5026,13 @@ pub fn render_leads(
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(list_bar)
                 .child(scroll_shadow("ld-list-ss", div().id("ld-list-x").w_full().overflow_x_scroll().child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, rows, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0))
                 .into_any_element()
         }
 
         /* ── Análisis (`Analysis` de `Leads.jsx:335-429`) ───────────────────── */
         _ => {
-            use schwarck_core::models::{LEAD_STAGES, OPEN_STAGES, add_days_iso, lead_source_key, lead_source_label};
-            // `periodRange('month')`: del día 1 a hoy, y el mismo tramo del mes pasado.
-            let from = format!("{}-01", &today[..7]);
-            let last_prev = add_days_iso(&from, -1);
-            let same_day = format!("{}{}", &last_prev[..7], &today[7..]);
-            let prev_from = format!("{}-01", &last_prev[..7]);
-            let prev_to = if same_day < last_prev { same_day } else { last_prev.clone() };
-            let within = |iso: &str, a: &str, b: &str| !iso.is_empty() && iso >= a && iso <= b;
-            let day = |iso: &str| iso.get(..10).unwrap_or(iso).to_string();
-            let now_new = all.iter().filter(|l| within(&l.created_on, &from, &today)).count();
-            let prev_new = all.iter().filter(|l| within(&l.created_on, &prev_from, &prev_to)).count();
-            let won_in = |l: &&schwarck_core::models::Lead, a: &str, b: &str| l.stage == "won" && within(&day(&l.won_at), a, b);
-            let now_won = all.iter().filter(|l| won_in(l, &from, &today)).count();
-            let prev_won = all.iter().filter(|l| won_in(l, &prev_from, &prev_to)).count();
-            // `change(now, before)`: null si antes no había nada con qué comparar.
-            let change = |now: usize, before: usize| (before > 0).then(|| (now as f64 - before as f64) / before as f64);
-            let won_n = all.iter().filter(|l| l.stage == "won").count();
-            let closed_n = all.iter().filter(|l| l.stage == "won" || l.stage == "lost").count();
-            let conv_txt = if closed_n > 0 { format!("{} %", ((won_n as f64 / closed_n as f64) * 100.0).round() as u32) } else { "—".into() };
-
+            use schwarck_core::models::{LEAD_STAGES, OPEN_STAGES, lead_source_key, lead_source_label};
             // Mes a mes (`monthKeys(12)`): los que entraron y los que se ganaron.
             let labels: Vec<String> = app.snapshot.monthly_12m.iter().map(|m| m.label.clone()).collect();
             let new_by_m: Vec<f64> = app.snapshot.monthly_12m.iter().map(|m| all.iter().filter(|l| l.created_on.starts_with(&m.key)).count() as f64).collect();
@@ -5198,7 +5202,45 @@ pub fn render_leads(
     };
 
     // `Tabs` > `Tabs.Panel className="pt-4"`: 16 px entre la barra y la vista.
-    page.child(div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(body))
+    page.when(view_idx != 2, |pg| pg.child(mini)).child(div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(body))
+}
+
+/// Lo que el catálogo sabe de cada servicio mirando los documentos emitidos: en cuántos sale, lo
+/// facturado con él este año (en su moneda), la última vez y el último precio cobrado.
+#[derive(Default, Clone)]
+struct CatalogUse {
+    docs: usize,
+    billed_year: f64,
+    last: String,
+    last_price: Option<f64>,
+}
+
+fn catalog_usage(app: &SchwarckApp) -> std::collections::HashMap<String, CatalogUse> {
+    let year = &today_iso()[..4];
+    let key = |s: &str| crate::forms::plain(s.trim());
+    let mut by_name: std::collections::HashMap<String, CatalogUse> = std::collections::HashMap::new();
+    for d in app.snapshot.docs.iter().filter(|d| d.doc_type != "receipt" && !matches!(d.status.as_str(), "draft" | "void")) {
+        let mut seen: Vec<String> = Vec::new();
+        for line in &d.items {
+            let k = key(&line.name);
+            if k.is_empty() {
+                continue;
+            }
+            let u = by_name.entry(k.clone()).or_default();
+            if !seen.contains(&k) {
+                u.docs += 1;
+                seen.push(k.clone());
+            }
+            if d.issue_date >= u.last {
+                u.last = d.issue_date.clone();
+                u.last_price = Some(line.price);
+            }
+            if d.doc_type == "invoice" && d.issue_date.starts_with(year) {
+                u.billed_year += line.qty.max(0.0) * line.price;
+            }
+        }
+    }
+    app.snapshot.catalog.iter().map(|it| (it.id.clone(), by_name.get(&key(&it.name)).cloned().unwrap_or_default())).collect()
 }
 
 pub fn render_catalog(
@@ -5206,21 +5248,16 @@ pub fn render_catalog(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
-    // `Catalogo.jsx`: filtra por nombre y descripción sin acentos ni mayúsculas (`plain`) y ordena
-    // por nombre con `localeCompare`.
+    use crate::shared::MiniStat;
+    use schwarck_core::models::{money, short_date_es};
+    // `Catalogo.jsx`: filtra por nombre y descripción sin acentos ni mayúsculas (`plain`).
     let query = app.in_ventas_search.read(cx).value().to_string();
     let q = crate::forms::plain(query.trim());
     let total_n = app.snapshot.catalog.len();
-    let mut items: Vec<_> = app
-        .snapshot
-        .catalog
-        .iter()
-        .filter(|it| q.is_empty() || crate::forms::plain(&format!("{} {}", it.name, it.description)).contains(&q))
-        .cloned()
-        .collect();
-    items.sort_by(|a, b| schwarck_core::models::locale_cmp_es(&a.name, &b.name));
+    let usage = catalog_usage(app);
+    let used = |id: &str| usage.get(id).is_some_and(|u| u.docs > 0);
+    let used_n = app.snapshot.catalog.iter().filter(|it| used(&it.id)).count();
 
-    // `flex flex-col gap-6`.
     let page = div()
         .w_full()
         .flex()
@@ -5239,7 +5276,6 @@ pub fn render_catalog(
         ));
 
     if app.snapshot.catalog.is_empty() {
-        // `Empty` con un `Button` normal (sin icono) como acción.
         return page.child(empty_state(
             IconName::Box,
             "El catálogo está vacío",
@@ -5253,10 +5289,97 @@ pub fn render_catalog(
         ));
     }
 
-    // `SearchField … className="w-full sm:max-w-sm"`.
-    let search_bar = ventas_search_field(app, "cat-q-clr", 384.0, p, cx);
+    // Mini widgets: cuántos hay y cuántos se usan, el más pedido, lo facturado este año con el
+    // catálogo (en USD) y lo que lleva tiempo sin salir.
+    let top = app.snapshot.catalog.iter().filter(|it| used(&it.id)).max_by_key(|it| usage.get(&it.id).map_or(0, |u| u.docs));
+    let billed_usd: f64 = app.snapshot.catalog.iter().filter(|it| it.currency.is_empty() || it.currency == "USD").map(|it| usage.get(&it.id).map_or(0.0, |u| u.billed_year)).sum();
+    let cutoff = schwarck_core::models::add_days_iso(&today_iso(), -90);
+    let stale = app.snapshot.catalog.iter().filter(|it| usage.get(&it.id).is_none_or(|u| u.last.is_empty() || u.last < cutoff)).count();
+    let mini = crate::shared::mini_stats(
+        "cat-mini",
+        vec![
+            MiniStat::new("Servicios", total_n.to_string(), format!("{used_n} ya salieron en documentos")),
+            match top {
+                Some(it) => MiniStat::new("El más pedido", it.name.clone(), format!("En {} documentos", usage.get(&it.id).map_or(0, |u| u.docs))),
+                None => MiniStat::new("El más pedido", "—", "Ninguno usado todavía"),
+            },
+            MiniStat::new("Facturado este año", money(billed_usd, "USD"), "Con servicios del catálogo"),
+            if stale > 0 { MiniStat::new("Sin salir en 90 días", stale.to_string(), "Revisa si siguen vigentes").tone(Tone::Warning) } else { MiniStat::new("Sin salir en 90 días", "0", "Todo se está usando") },
+        ],
+        app.view_w,
+        p,
+    );
 
-    // `grid gap-3 sm:grid-cols-2 xl:grid-cols-3`.
+    // Pestañas (todos, en uso, sin usar) y a la derecha el orden y el buscador.
+    let defs: [(&'static str, &'static str, usize); 3] = [("all", "Todos", total_n), ("used", "En uso", used_n), ("unused", "Sin usar", total_n - used_n)];
+    let f_idx = defs.iter().position(|d| d.0 == app.catalog_filter).unwrap_or(0);
+    let tabs = sliding_tabs(
+        &app.tabs_reg,
+        "cat-filter-tabs",
+        f_idx,
+        TabsVariant::Track,
+        defs.iter()
+            .enumerate()
+            .map(|(i, &(k, label, n))| {
+                tab_item(ElementId::Name(format!("cat-f-{k}").into()), None, label, i == f_idx, TabsVariant::Track, p)
+                    .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(n.to_string()))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.catalog_filter = k;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect(),
+        p,
+    );
+    const SORTS: [(&str, &str); 5] = [("name", "Nombre"), ("price_asc", "Precio, de menor a mayor"), ("price_desc", "Precio, de mayor a menor"), ("used", "Los más usados"), ("recent", "Usados hace poco")];
+    let sort_label = SORTS.iter().find(|s| s.0 == app.catalog_sort).map_or("Nombre", |s| s.1);
+    let mut sort_wrap = div().relative().child(
+        data_grid_filter_button("cat-btn-ord", IconName::ArrowUpArrowDown, "Orden", app.catalog_sort != "name", 0, p)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cat-orden", cx))),
+    );
+    if app.active_combobox == Some("cat-orden") {
+        let items: Vec<AnyElement> = SORTS
+            .iter()
+            .map(|&(k, label)| {
+                dropdown_check_item(ElementId::Name(format!("cat-ord-{k}").into()), label, None, app.catalog_sort == k, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.catalog_sort = k;
+                        this.active_combobox = None;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        sort_wrap = sort_wrap.child(div().absolute().top(px(38.0)).right(px(0.0)).child(context_menu_popover(app.combobox_seq, Some(format!("Orden: {sort_label}").into()), items, 240.0, p)));
+    }
+    let toolbar = crate::shared::tabs_row("cat-toolbar", tabs, vec![sort_wrap.into_any_element(), ventas_search_field(app, "cat-q-clr", 240.0, p, cx).into_any_element()]);
+
+    let mut items: Vec<_> = app
+        .snapshot
+        .catalog
+        .iter()
+        .filter(|it| match app.catalog_filter {
+            "used" => used(&it.id),
+            "unused" => !used(&it.id),
+            _ => true,
+        })
+        .filter(|it| q.is_empty() || crate::forms::plain(&format!("{} {}", it.name, it.description)).contains(&q))
+        .cloned()
+        .collect();
+    let u_of = |id: &str| usage.get(id).cloned().unwrap_or_default();
+    items.sort_by(|a, b| {
+        let by_name = schwarck_core::models::locale_cmp_es(&a.name, &b.name);
+        match app.catalog_sort {
+            "price_asc" => a.price.partial_cmp(&b.price).unwrap_or(std::cmp::Ordering::Equal).then(by_name),
+            "price_desc" => b.price.partial_cmp(&a.price).unwrap_or(std::cmp::Ordering::Equal).then(by_name),
+            "used" => u_of(&b.id).docs.cmp(&u_of(&a.id).docs).then(by_name),
+            "recent" => u_of(&b.id).last.cmp(&u_of(&a.id).last).then(by_name),
+            _ => by_name,
+        }
+    });
+
     let cols = if app.view_w >= 1280.0 {
         3
     } else if app.view_w >= 640.0 {
@@ -5270,75 +5393,124 @@ pub fn render_catalog(
         .grid_cols(cols)
         .gap(px(12.0))
         .children(items.iter().map(|it| {
-            let id_ed = it.id.clone();
-            let id_del = it.id.clone();
+            let (id_ed, id_del, id_dup, id_inv, id_quo) = (it.id.clone(), it.id.clone(), it.id.clone(), it.id.clone(), it.id.clone());
             let nm = it.name.clone();
-            // `Card className="flex-row items-start gap-3 p-4"`.
+            let u = u_of(&it.id);
+            let cur = if it.currency.is_empty() { "USD" } else { it.currency.as_str() };
+            // Lo que dicen los documentos: en cuántos sale, la última vez y, si se cobró distinto
+            // a lo que pone el catálogo, el último precio.
+            let use_line = if u.docs == 0 {
+                "Todavía no sale en ningún documento".to_string()
+            } else {
+                format!("En {} {} · última vez el {}", u.docs, if u.docs == 1 { "documento" } else { "documentos" }, short_date_es(&u.last))
+            };
+            let price_note = u.last_price.filter(|lp| (lp - it.price).abs() > 0.004).map(|lp| format!("La última vez se cobró {}", money(lp, cur)));
             hero_card(CardVariant::Default, p)
-                .flex_row()
-                .items_start()
                 .min_w(px(0.0))
+                .h_full()
+                .gap(px(12.0))
                 .child(
-                    // `size-14 shrink-0 rounded-2xl bg-surface-secondary` con `Box size-5 text-muted`.
                     div()
-                        .size(px(56.0))
-                        .flex_none()
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .rounded(px(16.0))
-                        .bg(p.surface_secondary)
-                        .child(icon(IconName::Box, 20.0, p.muted)),
+                        .items_start()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .size(px(48.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(14.0))
+                                .bg(p.surface_secondary)
+                                .child(icon(IconName::Box, 20.0, p.muted)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(div().truncate().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(it.name.clone()))
+                                .child(
+                                    div()
+                                        .line_clamp(2)
+                                        .text_xs()
+                                        .line_height(px(16.0))
+                                        .text_color(p.muted)
+                                        .child(if it.description.is_empty() { "Sin descripción".to_string() } else { it.description.clone() }),
+                                ),
+                        )
+                        .child(button_group(
+                            vec![
+                                group_segment_left(ElementId::Name(format!("cat-ed-{}", it.id).into()), Some(IconName::Pencil), None, BtnVariant::Ghost, BtnSize::Sm, p)
+                                    .tip("Editar", p)
+                                    .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_catalog(&id_ed, w, cx)))
+                                    .into_any_element(),
+                                button_group_separator(false, p).into_any_element(),
+                                schwarck_ui::group_segment_button(ElementId::Name(format!("cat-dup-{}", it.id).into()), Some(IconName::Copy), None, BtnVariant::Ghost, BtnSize::Sm, p)
+                                    .tip("Duplicar", p)
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.catalog_duplicate(&id_dup, cx)))
+                                    .into_any_element(),
+                                button_group_separator(false, p).into_any_element(),
+                                group_segment_right(ElementId::Name(format!("cat-del-{}", it.id).into()), Some(IconName::TrashBin), None, BtnVariant::Ghost, BtnSize::Sm, p)
+                                    .tip("Quitar del catálogo", p)
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.request_delete(
+                                            ConfirmDelete {
+                                                table: "crm_catalog",
+                                                ids: vec![id_del.clone()],
+                                                heading: format!("¿Quitar {nm} del catálogo?"),
+                                                message: "Las facturas que ya lo llevan no cambian.".into(),
+                                                close_editor: false,
+                                            },
+                                            cx,
+                                        );
+                                    }))
+                                    .into_any_element(),
+                            ],
+                            BtnVariant::Ghost,
+                            p,
+                        )),
                 )
                 .child(
-                    // `flex min-w-0 flex-1 flex-col gap-0.5`.
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
+                        .flex()
+                        .items_end()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(sw_figure(money(it.price, cur), 22.0, p.fg))
+                        .children((u.billed_year > 0.0).then(|| div().text_xs().text_color(p.muted).child(format!("{} facturado este año", money(u.billed_year, cur))))),
+                )
+                // Empuja el uso y los botones al pie, para que las tarjetas de una fila acaben igual.
+                .child(div().flex_1())
+                .child(
+                    div()
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
-                        .child(div().truncate().text_base().line_height(px(24.0)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(it.name.clone()))
-                        .child(
-                            div()
-                                .line_clamp(2)
-                                .text_xs()
-                                .line_height(px(16.0))
-                                .text_color(p.muted)
-                                .child(if it.description.is_empty() { "Sin descripción".to_string() } else { it.description.clone() }),
-                        )
-                        .child(sw_figure(money(it.price, &it.currency), 20.0, p.fg).mt(px(4.0))),
+                        .child(div().truncate().text_xs().text_color(if u.docs == 0 { p.muted } else { p.fg }).child(use_line))
+                        .children(price_note.map(|n| div().truncate().text_xs().text_color(p.tone_fg(Tone::Warning)).child(n))),
                 )
-                .child(button_group(
-                    vec![
-                        group_segment_left(ElementId::Name(format!("cat-ed-{}", it.id).into()), Some(IconName::Pencil), None, BtnVariant::Ghost, BtnSize::Sm, p)
-                            .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_catalog(&id_ed, w, cx)))
-                            .into_any_element(),
-                        button_group_separator(false, p).into_any_element(),
-                        group_segment_right(ElementId::Name(format!("cat-del-{}", it.id).into()), Some(IconName::TrashBin), None, BtnVariant::Ghost, BtnSize::Sm, p)
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.request_delete(
-                                    ConfirmDelete {
-                                        table: "crm_catalog",
-                                        ids: vec![id_del.clone()],
-                                        heading: format!("¿Quitar {nm} del catálogo?"),
-                                        message: "Las facturas que ya lo llevan no cambian.".into(),
-                                        close_editor: false,
-                                    },
-                                    cx,
-                                );
-                            }))
-                            .into_any_element(),
-                    ],
-                    BtnVariant::Ghost,
-                    p,
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child(
+                            hero_button_icon(ElementId::Name(format!("cat-inv-{}", it.id).into()), IconName::Receipt, "Facturar", BtnVariant::Secondary, p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.catalog_use(&id_inv, "invoice", cx))),
+                        )
+                        .child(
+                            hero_button_icon(ElementId::Name(format!("cat-quo-{}", it.id).into()), IconName::FileText, "Cotizar", BtnVariant::Ghost, p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.catalog_use(&id_quo, "quote", cx))),
+                        ),
+                )
         }));
 
-    let mut out = page.child(search_bar).child(grid);
+    let mut out = page.child(mini).child(div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(grid));
     if items.is_empty() {
-        out = out.child(div().text_sm().text_color(p.muted).child(format!("Nada coincide con «{query}».")));
+        out = out.child(div().text_sm().text_color(p.muted).child(if q.is_empty() { "No hay servicios en esta pestaña.".to_string() } else { format!("Nada coincide con «{query}».") }));
     }
     out
 }
