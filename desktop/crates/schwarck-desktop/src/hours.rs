@@ -100,12 +100,29 @@ const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio
 pub fn week_report(w: &Work, monday: &str, scope: &str) -> String {
     let Ok(start) = chrono::NaiveDate::parse_from_str(monday, "%Y-%m-%d") else { return String::new() };
     let end = start + chrono::Duration::days(6);
-    let range = if start.month() == end.month() {
+    period_report(w, start, end, &week_range(monday), scope)
+}
+
+/// «del 7 al 13 de diciembre de 2026» para la semana que empieza el lunes `monday`.
+pub fn week_range(monday: &str) -> String {
+    let Ok(start) = chrono::NaiveDate::parse_from_str(monday, "%Y-%m-%d") else { return String::new() };
+    let end = start + chrono::Duration::days(6);
+    if start.month() == end.month() {
         format!("del {} al {} de {} de {}", start.day(), end.day(), MONTHS[end.month0() as usize], end.year())
     } else {
         format!("del {} de {} al {} de {} de {}", start.day(), MONTHS[start.month0() as usize], end.day(), MONTHS[end.month0() as usize], end.year())
-    };
-    period_report(w, start, end, &range, scope)
+    }
+}
+
+/// «de diciembre de 2026»: el mes que está `offset_months` meses de hoy.
+pub fn month_range(offset_months: i32) -> String {
+    month_day(offset_months).map(|d| format!("de {} de {}", MONTHS[d.month0() as usize], d.year())).unwrap_or_default()
+}
+
+fn month_day(offset_months: i32) -> Option<chrono::NaiveDate> {
+    let today = chrono::NaiveDate::parse_from_str(&today_iso(), "%Y-%m-%d").ok()?;
+    let total = today.year() * 12 + today.month0() as i32 + offset_months;
+    chrono::NaiveDate::from_ymd_opt(total.div_euclid(12), total.rem_euclid(12) as u32 + 1, 1)
 }
 
 /// Las horas de un mes entero (el de `day`), para cobrar por horas o cerrar el mes con un cliente.
@@ -573,6 +590,32 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
 
 /* ── La pantalla (`Horas`) ─────────────────────────────────────────────── */
 
+/// «Copiar ▾» de Horas: semana pasada, esta semana, este mes y el mes pasado, cada una con su periodo.
+fn hours_copy_menu(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    use crate::shared::{MenuChoice, copy_menu_button};
+    let monday = week_start(today);
+    let choices = vec![
+        MenuChoice::new("week", "Horas de esta semana", format!("Por proyecto, tarea y día, {}", week_range(&monday))),
+        MenuChoice::new("week-prev", "Horas de la semana pasada", format!("Por proyecto, tarea y día, {}", week_range(&add_days_iso(&monday, -7)))),
+        MenuChoice::new("month", "Horas de este mes", format!("Por proyecto y semana, {}", month_range(0))),
+        MenuChoice::new("month-prev", "Horas del mes pasado", format!("Por proyecto y semana, {}", month_range(-1))),
+    ];
+    copy_menu_button(
+        app,
+        "hours-copy",
+        "Copiar",
+        choices,
+        |this, k, cx| match k {
+            "week" => this.copy_week_report(0, cx),
+            "week-prev" => this.copy_week_report(-7, cx),
+            "month" => this.copy_month_report(0, cx),
+            _ => this.copy_month_report(-1, cx),
+        },
+        p,
+        cx,
+    )
+}
+
 pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let w = app.work();
     let today = today_iso();
@@ -586,18 +629,7 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                 .flex()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(
-                    hero_button_md("hr-week-prev", Some(IconName::Copy), "Semana pasada", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(-7, cx))),
-                )
-                .child(
-                    hero_button_md("hr-week", Some(IconName::Copy), "Esta semana", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_week_report(0, cx))),
-                )
-                .child(
-                    hero_button_md("hr-month", Some(IconName::Copy), "Este mes", BtnVariant::Ghost, p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_report(0, cx))),
-                )
+                .child(hours_copy_menu(app, &today, p, cx))
                 .child(
                     hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Secondary, p)
                         .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx))),
@@ -624,21 +656,19 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     }
     // Todas, por facturar o ya facturadas.
     let views: [(&'static str, &str); 3] = [("all", "Todas"), ("unbilled", "Por facturar"), ("billed", "Facturadas")];
-    let tabs = toggle_button_group(
-        views
-            .into_iter()
-            .map(|(k, label)| {
-                toggle_group_item(ElementId::Name(format!("hr-view-{k}").into()), None, Some(label.into()), app.hours_view == k, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.hours_view = k;
-                        this.hours_days = 30;
-                        this.selected_ids.clear();
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect(),
+    let items: Vec<(&'static str, Option<IconName>, String)> = views.iter().map(|(k, l)| (*k, None, l.to_string())).collect();
+    let tabs = crate::shared::segmented(
+        app,
+        "hr-view",
+        &items,
+        app.hours_view,
+        |this, k, _cx| {
+            this.hours_view = k;
+            this.hours_days = 30;
+            this.selected_ids.clear();
+        },
         p,
+        cx,
     );
     page = page.child(
         div()
@@ -1082,8 +1112,7 @@ impl SchwarckApp {
         let monday = add_days_iso(&week_start(&today_iso()), offset_days);
         let scope = self.current_space().map(|s| if s.key.is_empty() { s.name.clone() } else { s.key.clone() }).unwrap_or_default();
         let text = week_report(&self.work(), &monday, &scope);
-        let msg = if offset_days == 0 { "Resumen de esta semana copiado" } else { "Resumen de la semana pasada copiado" };
-        self.copy_with_toast(text, msg.into(), cx);
+        self.copy_text_toast(text, format!("Copiaste las horas {}", week_range(&monday)), cx);
     }
 
     /// «Parar y corregir» de un temporizador olvidado: lo guarda y abre su registro para ajustar
@@ -1105,8 +1134,7 @@ impl SchwarckApp {
         let day = chrono::NaiveDate::from_ymd_opt(total.div_euclid(12), total.rem_euclid(12) as u32 + 1, 1).unwrap_or(today);
         let scope = self.current_space().map(|s| if s.key.is_empty() { s.name.clone() } else { s.key.clone() }).unwrap_or_default();
         let text = month_report(&self.work(), &day.format("%Y-%m-%d").to_string(), &scope);
-        let msg = if offset_months == 0 { "Resumen de este mes copiado" } else { "Resumen del mes pasado copiado" };
-        self.copy_with_toast(text, msg.into(), cx);
+        self.copy_text_toast(text, format!("Copiaste las horas {}", month_range(offset_months)), cx);
     }
 
     pub fn hours_start_timer(&mut self, window: &mut Window, cx: &mut Context<Self>) {

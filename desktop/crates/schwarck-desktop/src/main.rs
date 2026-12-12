@@ -33,10 +33,10 @@ mod marketing_view;
 mod negocio_view;
 mod pages_view;
 mod portal_view;
-mod shortcuts_view;
 mod spaces_view;
 mod projects;
 mod richtext;
+mod shared;
 mod task_page;
 mod tasks;
 mod views;
@@ -452,8 +452,6 @@ pub enum PaletteCommand {
     MonthClose(i32),
     Timer,
     Theme,
-    /// La hoja de atajos de teclado (Ctrl+/ o F1).
-    Shortcuts,
 }
 
 /// Un `ListBox.Item` del buscador: `Label` + `Description`.
@@ -569,8 +567,9 @@ pub struct SchwarckApp {
     pub snapshot_all: DashboardSnapshot,
     /// Los espacios por frente (GTC, PBR, FFH, TSM, Estudio) y el que se está viendo.
     pub spaces: Vec<Space>,
-    /// La hoja de atajos (Ctrl+/ o F1) está abierta.
-    pub shortcuts_open: bool,
+    /// El desplegable compartido abierto (`shared::copy_menu_button`), por su clave.
+    pub shared_menu: Option<&'static str>,
+    pub shared_menu_seq: u64,
     /// Tamaño y estado de la ventana, para abrirla igual la próxima vez (se guarda al salir).
     pub win_bounds: Option<WindowBounds>,
     /// Envuelve la ventana abierta encima: Tab no sale de ella hacia la pantalla de detrás.
@@ -829,7 +828,7 @@ pub struct SchwarckApp {
     /// Sección para la que está preparado el buscador de Ventas: al cambiar se vacía y toma su
     /// `placeholder` (cada pantalla web monta su propio `SearchField`).
     pub ventas_search_for: Option<Section>,
-    /// Buscador de la paleta de comandos (Ctrl+K).
+    /// Buscador de la paleta de comandos (botón de la lupa).
     in_1: Entity<InputState>,
     /// La fila del buscador elegida con las flechas.
     palette_sel: usize,
@@ -1088,7 +1087,8 @@ impl SchwarckApp {
             snapshot,
             snapshot_all,
             spaces,
-            shortcuts_open: false,
+            shared_menu: None,
+            shared_menu_seq: 0,
             win_bounds: None,
             modal_scope: cx.focus_handle(),
             space_filter,
@@ -2126,6 +2126,7 @@ impl SchwarckApp {
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open
+            || self.shared_menu.is_some()
     }
 
     pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
@@ -2150,6 +2151,7 @@ impl SchwarckApp {
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
+            self.shared_menu = None;
             cx.notify();
         }
     }
@@ -3009,10 +3011,9 @@ impl SchwarckApp {
         let timer_label = if self.running_entry().is_some() { "Parar el temporizador" } else { "Iniciar el temporizador" };
         let theme_label = if self.theme.is_dark() { "Cambiar a tema claro" } else { "Cambiar a tema oscuro" };
         for (cmd, lbl, extra) in [
-            (PaletteCommand::Sync, "Sincronizar ahora", "sync subir bajar F5"),
+            (PaletteCommand::Sync, "Sincronizar ahora", "sync subir bajar actualizar"),
             (PaletteCommand::Timer, timer_label, "cronometro horas pausar"),
             (PaletteCommand::Theme, theme_label, "tema oscuro claro modo"),
-            (PaletteCommand::Shortcuts, "Ver atajos de teclado", "teclas combinaciones ayuda ctrl F1"),
             (PaletteCommand::WeekHours(0), "Copiar horas de esta semana", "resumen informe semanal reporte"),
             (PaletteCommand::WeekHours(-7), "Copiar horas de la semana pasada", "resumen informe semanal reporte anterior"),
             (PaletteCommand::MonthHours(0), "Copiar horas de este mes", "resumen informe mensual reporte cobrar"),
@@ -3063,7 +3064,6 @@ impl SchwarckApp {
             PaletteTarget::Command(PaletteCommand::MonthHours(offset)) => self.copy_month_report(offset, cx),
             PaletteTarget::Command(PaletteCommand::MonthClose(offset)) => self.copy_month_close(offset, cx),
             PaletteTarget::Command(PaletteCommand::Timer) => self.toggle_timer(cx),
-            PaletteTarget::Command(PaletteCommand::Shortcuts) => self.set_shortcuts_open(true, cx),
             PaletteTarget::Command(PaletteCommand::Theme) => {
                 let next = if self.theme.is_dark() { AppTheme::Light } else { AppTheme::Dark };
                 self.set_theme(next, window, cx);
@@ -5142,13 +5142,6 @@ impl SchwarckApp {
         self.reload("Sesión Supabase cerrada", Tone::Default, cx);
     }
 
-    pub fn set_shortcuts_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.shortcuts_open = open;
-        if open {
-            self.active_popover = None;
-        }
-        cx.notify();
-    }
 
     pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
         if self.syncing { return; }
@@ -5203,15 +5196,10 @@ impl SchwarckApp {
         .detach();
     }
 
-    /// Las pantallas con el buscador `in_ventas_search` (Ctrl+F).
-    fn section_has_search(&self) -> bool {
-        matches!(
-            self.active_section,
-            Section::Leads | Section::Clientes | Section::Propuestas | Section::Cotizaciones | Section::Facturas | Section::Catalogo | Section::Tareas | Section::Gastos | Section::Archivos
-        )
-    }
 
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // La app no tiene atajos de teclado (Alan los quitó el 12 dic: Alt+número chocaba con la
+        // @ de su teclado). Solo quedan Tab para moverse entre campos y Esc para cerrar.
         let key = ev.keystroke.key.as_str();
         let ctrl = ev.keystroke.modifiers.control;
         // Tab y Mayús+Tab pasan de un campo al siguiente (o al anterior), en los formularios y en
@@ -5233,58 +5221,8 @@ impl SchwarckApp {
             }
             return;
         }
-        // Con un formulario abierto, Ctrl+K no lo cambia por el buscador (se perdería lo escrito).
-        let form_open = self.active_modal.is_some_and(|k| k != ModalKind::CommandPalette);
-        if ctrl && key.eq_ignore_ascii_case("k") && !form_open {
-            if self.active_modal == Some(ModalKind::CommandPalette) {
-                self.close_modal(cx);
-            } else {
-                self.open_modal(ModalKind::CommandPalette, window, cx);
-            }
-            return;
-        }
-        // Atajos de la app (como Linear), solo sin ventanas encima.
-        if !form_open && self.active_modal.is_none() {
-            if ctrl && key.eq_ignore_ascii_case("n") {
-                let (_, kind) = self.resolve_primary_create();
-                self.open_modal(kind, window, cx);
-                return;
-            }
-            if ctrl && let Some(i) = key.parse::<usize>().ok().filter(|i| (1..=6).contains(i)) {
-                self.go_area(Area::ALL[i - 1], cx);
-                return;
-            }
-            // Alt+0 = todos los espacios; Alt+1..5 = GTC, PBR, FFH, TSM, Estudio (en su orden).
-            if ev.keystroke.modifiers.alt && !ctrl && let Some(n) = key.parse::<usize>().ok().filter(|n| *n <= 9) {
-                let next = if n == 0 {
-                    Some(SpaceFilter::All)
-                } else {
-                    spaces::by_shortcut(&self.spaces, n).map(|s| SpaceFilter::One(s.id.clone()))
-                };
-                if let Some(f) = next {
-                    self.set_space_filter(f, cx);
-                }
-                return;
-            }
-            // Ctrl+F: al buscador de la lista abierta (Leads, Clientes, documentos, Catálogo, Tareas, Gastos).
-            if ctrl && key.eq_ignore_ascii_case("f") && self.section_has_search() {
-                self.in_ventas_search.update(cx, |s, cx| s.focus(window, cx));
-                cx.notify();
-                return;
-            }
-            if key == "f1" || (ctrl && key == "/") {
-                self.set_shortcuts_open(!self.shortcuts_open, cx);
-                return;
-            }
-            if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
-                self.trigger_sync(cx);
-                return;
-            }
-        }
         if key == "escape" {
-            if self.shortcuts_open {
-                self.set_shortcuts_open(false, cx);
-            } else if self.doc_edit.ask.is_some() {
+            if self.doc_edit.ask.is_some() {
                 self.doc_edit.ask = None;
                 cx.notify();
             } else if self.confirm_void.is_some() {
@@ -5396,14 +5334,14 @@ impl SchwarckApp {
                             Some(if self.space_filter.is_all() { IconName::CircleCheck } else { IconName::Circle }),
                             "Todos los espacios",
                             None,
-                            Some("Alt+0".into()),
+                            None,
                             false,
                             p,
                         )
                         .on_click(cx.listener(|this, _ev, _w, cx| this.set_space_filter(SpaceFilter::All, cx))),
                     )
                     .child(div().my(px(3.0)).child(separator_h(p)));
-                for (i, (s, depth)) in spaces::tree(&self.spaces, false).into_iter().enumerate() {
+                for (s, depth) in spaces::tree(&self.spaces, false) {
                     let id = s.id.clone();
                     let on = self.space_filter == SpaceFilter::One(id.clone());
                     let desc: Option<SharedString> = if !s.invoicing {
@@ -5421,7 +5359,7 @@ impl SchwarckApp {
                             Some(div().relative().child(marks::space_mark(s, 24.0)).when(on, |d| d.child(div().absolute().right(px(-3.0)).bottom(px(-3.0)).size(px(12.0)).rounded_full().bg(p.overlay).flex().items_center().justify_center().child(icon(IconName::CircleCheck, 12.0, p.accent)))).into_any_element()),
                             format!("{} · {}", s.key, s.name),
                             desc,
-                            (i < 9).then(|| format!("Alt+{}", i + 1).into()),
+                            None,
                             false,
                             p,
                         )
@@ -5568,10 +5506,6 @@ impl SchwarckApp {
                     .child(
                         dropdown_item("acc-open-settings", Some(IconName::Gear), "Mi negocio y ajustes", None, None, false, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::MiNegocio, cx))),
-                    )
-                    .child(
-                        dropdown_item("acc-shortcuts", Some(IconName::Thunderbolt), "Atajos de teclado", Some("Ctrl+/ o F1".into()), None, false, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| this.set_shortcuts_open(true, cx))),
                     )
                     .child(
                         dropdown_item("acc-open-catalog", Some(IconName::Palette), "Catálogo de componentes", Some("HeroUI v3 · Desarrollador".into()), None, false, p)
@@ -6081,7 +6015,7 @@ impl Render for SchwarckApp {
             .on_click(cx.listener(|this, _ev, w, cx| {
                 if this.session_email.is_some() { this.trigger_sync(cx); } else { this.open_modal(ModalKind::Login, w, cx); }
             }))
-            .tip_kbd(
+            .tip(
                 if self.session_email.is_none() {
                     "Iniciar sesión para sincronizar"
                 } else if self.syncing {
@@ -6091,7 +6025,6 @@ impl Render for SchwarckApp {
                 } else {
                     "Sincronizar ahora"
                 },
-                "F5",
                 p,
             )
             .child(if self.syncing || self.files_flushing {
@@ -6244,14 +6177,14 @@ impl Render for SchwarckApp {
                                 // Controles de la derecha: igual que el slider, se quedan con el clic.
                                 .child(
                                     claim_island_clicks(div().id("island-right").flex().items_center().gap(px(8.0)))
-                                    // El espacio que se ve: Todos, GTC, PBR, FFH, TSM o Estudio (Alt+0..5).
+                                    // El espacio que se ve: Todos, GTC, PBR, FFH, TSM o Estudio.
                                     .child(
                                         icon_pill_lead("isl-space", space_lead, Some(space_label.into()), self.active_popover == Some(IslandPopover::Spaces), p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Spaces, cx))),
                                     )
                                     .child(
-                                        icon_pill("isl-search", IconName::Magnifier, None, false, p).tip_kbd("Buscar y acciones", "Ctrl+K", p)
+                                        icon_pill("isl-search", IconName::Magnifier, None, false, p).tip("Buscar y acciones", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::CommandPalette, w, cx))),
                                     )
@@ -6604,9 +6537,6 @@ impl Render for SchwarckApp {
                 |this, delta| this.opacity(delta),
             );
             root = root.child(deferred(scope).with_priority(45));
-        }
-        if self.shortcuts_open {
-            root = root.child(deferred(shortcuts_view::render(self, p, vh, cx)).with_priority(46));
         }
 
         // Fase P3: AlertDialog destructivo (prioridad 50 sobre modales y drawers)

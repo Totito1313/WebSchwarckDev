@@ -48,7 +48,7 @@ impl TaskInputs {
         let check = cx.new(|cx| InputState::new(window, cx).placeholder("Añadir un punto y pulsar Intro…"));
         let value = cx.new(|cx| InputState::new(window, cx));
         let rate = cx.new(|cx| InputState::new(window, cx));
-        let comment = cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder("Escribe un comentario… (Ctrl+Intro para enviar)"));
+        let comment = cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder("Escribe un comentario…"));
         let desc = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(7)
@@ -89,12 +89,7 @@ impl TaskInputs {
             })
             .detach();
         }
-        // Ctrl+Intro envía el comentario.
-        cx.subscribe_in(&comment, window, |this, _st, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { secondary: true, .. } => this.task_add_comment(window, cx),
-            _ => cx.notify(),
-        })
-        .detach();
+        cx.subscribe_in(&comment, window, |_this, _st, _ev: &InputEvent, _window, cx| cx.notify()).detach();
         // La descripción se guarda al escribir (hasta 8000 caracteres).
         cx.subscribe_in(&desc, window, |this, _st, ev: &InputEvent, _window, cx| match ev {
             InputEvent::Change => this.save_task_desc(cx),

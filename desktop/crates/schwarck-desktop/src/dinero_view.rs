@@ -140,21 +140,20 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let months = dinero::billed_and_collected(docs, 12, &today);
     let aging = dinero::aging(&rec.open, &today);
 
-    let close_btn = div()
-        .flex()
-        .flex_wrap()
-        .gap(px(8.0))
-        .child(
-            hero_button_md("cb-close-prev", Some(IconName::Copy), "Cierre del mes pasado", BtnVariant::Ghost, p)
-                .tip("Copia horas, facturado, cobrado y gastado del mes pasado, por espacio", p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_close(-1, cx))),
-        )
-        .child(
-            hero_button_md("cb-close", Some(IconName::Copy), "Cierre de este mes", BtnVariant::Ghost, p)
-                .tip("Copia horas, facturado, cobrado y gastado de este mes, por espacio", p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.copy_month_close(0, cx))),
-        )
-        .into_any_element();
+    let all = app.space_filter.is_all();
+    let per = if all { "por espacio" } else { "de este espacio" };
+    let close_btn = crate::shared::copy_menu_button(
+        app,
+        "cobros-close",
+        "Copiar cierre",
+        vec![
+            crate::shared::MenuChoice::new("now", "Cierre de este mes", format!("Horas, facturado, cobrado, gastado y lo que queda, {per}, {}", crate::hours::month_range(0))),
+            crate::shared::MenuChoice::new("prev", "Cierre del mes pasado", format!("Horas, facturado, cobrado y gastado, {per}, {}", crate::hours::month_range(-1))),
+        ],
+        |this, k, cx| this.copy_month_close(if k == "prev" { -1 } else { 0 }, cx),
+        p,
+        cx,
+    );
     let header = page_header("DINERO", "Cobros", "Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.", Some(close_btn), p);
 
     // «Cobrado y facturado»: `ComposedChart` de barras con «Este mes» y «Este año» arriba.
@@ -463,7 +462,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
             .iter()
             .enumerate()
             .map(|(i, &(key, label))| {
-                tab_item(ElementId::Name(format!("gs-per-{key}").into()), None, label, i == pidx, TabsVariant::Underline, p)
+                tab_item(ElementId::Name(format!("gs-per-{key}").into()), None, label, i == pidx, TabsVariant::Track, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.home_period = key;
                         this.save_period();
@@ -472,7 +471,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                     .into_any_element()
             })
             .collect();
-        bar = bar.child(sliding_tabs(&app.tabs_reg, "gastos-period-tabs", pidx, TabsVariant::Underline, items, p));
+        bar = bar.child(sliding_tabs(&app.tabs_reg, "gastos-period-tabs", pidx, TabsVariant::Track, items, p));
     }
     let page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(bar);
     if cats_view {
@@ -891,8 +890,7 @@ impl SchwarckApp {
         let scope = self.current_space().map(|s| s.name.clone()).unwrap_or_default();
         let by_space: &[schwarck_core::spaces::Space] = if self.space_filter.is_all() { &self.spaces } else { &[] };
         let text = schwarck_core::spaces::month_close_text(&self.snapshot, by_space, &self.biz, &key, &today, &scope);
-        let msg = if offset < 0 { "Cierre del mes pasado copiado" } else { "Cierre de este mes copiado" };
-        self.copy_with_toast(text, msg.into(), cx);
+        self.copy_text_toast(text, format!("Copiaste el cierre {}", crate::hours::month_range(offset)), cx);
     }
 
     /// `useEffect(() => ensureCategories(), [])`: la primera vez se proponen las categorías de

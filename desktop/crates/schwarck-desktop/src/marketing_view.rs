@@ -534,7 +534,7 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         .iter()
         .enumerate()
         .map(|(i, &(k, l, ico))| {
-            tab_item(ElementId::Name(format!("mk-cal-mode-{k}").into()), Some(ico), l, i == mode_idx, TabsVariant::Bare, p)
+            tab_item(ElementId::Name(format!("mk-cal-mode-{k}").into()), Some(ico), l, i == mode_idx, TabsVariant::Track, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.mk.cal_mode = k;
                     cx.notify();
@@ -548,7 +548,7 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .child(div().flex().items_center().gap(px(16.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym))).child(sliding_tabs(&app.tabs_reg, "mk-cal-mode", mode_idx, TabsVariant::Bare, mode_items, p)))
+        .child(div().flex().items_center().gap(px(16.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym))).child(sliding_tabs(&app.tabs_reg, "mk-cal-mode", mode_idx, TabsVariant::Track, mode_items, p)))
         .child(nav);
     let out = div().w_full().flex().flex_col().gap(px(16.0)).child(head);
     if app.mk.cal_mode == "copys" {

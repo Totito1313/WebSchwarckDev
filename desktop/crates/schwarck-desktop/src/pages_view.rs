@@ -1005,7 +1005,6 @@ fn text_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Conte
         return wrap.child(
             div()
                 .w_full()
-                .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| this.page_block_key(ev, window, cx)))
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::Backspace, window, cx| this.page_block_backspace(window, cx)))
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::MoveUp, window, cx| this.page_block_arrow(true, window, cx)))
                 .capture_action(cx.listener(|this, _a: &gpui_component::input::MoveDown, window, cx| this.page_block_arrow(false, window, cx)))
@@ -2861,26 +2860,6 @@ impl SchwarckApp {
         let sel = st.selected_range();
         let (s, e) = (sel.start.min(value.len()), sel.end.min(value.len()));
         Some((page, i, kind, value, s, e))
-    }
-
-    /// Ctrl+B y Ctrl+I: `**negrita**` y `*cursiva*` alrededor de lo elegido (o de «texto»).
-    fn page_block_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = ev.keystroke.key.as_str();
-        let m = ev.keystroke.modifiers;
-        if !((m.control || m.platform) && (key == "b" || key == "i")) {
-            return;
-        }
-        let Some((_, _, _, value, s, e)) = self.page_active_state(cx) else { return };
-        cx.stop_propagation();
-        let mark = if key == "b" { "**" } else { "*" };
-        let inner = if s < e { value[s..e].to_string() } else { "texto".to_string() };
-        let next = format!("{}{mark}{inner}{mark}{}", &value[..s], &value[e..]);
-        let start = s + mark.len();
-        self.pages_ui.block.update(cx, |st, cx| {
-            st.set_value(next.clone(), window, cx);
-            st.set_selected_range(start..start + inner.len(), cx);
-        });
-        self.page_block_input(next, window, cx);
     }
 
     /// Tab en un bloque de código: dos espacios.

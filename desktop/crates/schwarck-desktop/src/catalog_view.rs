@@ -152,7 +152,7 @@ fn render_tab_buttons(
                             })),
                     )
                     .child(
-                        dropdown_item("cat-di-dup", Some(IconName::Copy), "Duplicar", None, Some("Ctrl D".into()), false, p)
+                        dropdown_item("cat-di-dup", Some(IconName::Copy), "Duplicar", None, None, false, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.catalog_dropdown_open = false;
                                 this.push_toast("Dropdown: Duplicar", Tone::Accent, cx);

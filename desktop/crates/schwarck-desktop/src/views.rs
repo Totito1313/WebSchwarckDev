@@ -5797,14 +5797,10 @@ pub fn render_desktop_settings(
             .child(folder_row("set-dir-bk", "Copias de seguridad", Some(backups), String::new()))
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
                     .pt(px(8.0))
-                    .child(div().text_xs().text_color(p.muted).child(format!("Schwarck Desktop {}", env!("CARGO_PKG_VERSION"))))
-                    .child(hero_button_icon("set-keys", IconName::Sliders, "Ver atajos de teclado", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.set_shortcuts_open(true, cx)))),
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(format!("Schwarck Desktop {}", env!("CARGO_PKG_VERSION"))),
             ),
     );
 

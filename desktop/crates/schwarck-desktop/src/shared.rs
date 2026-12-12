@@ -1,0 +1,110 @@
+//! Piezas de pantalla compartidas: se escriben una vez aquí y todas las pantallas las llaman,
+//! para que un mismo control se vea y se comporte igual en toda la app (pedido de Alan, 12 dic).
+//!
+//! - [`copy_menu_button`]: botón «Copiar» con desplegable; cada opción dice qué copia y de qué
+//!   periodo, y al elegir sale un aviso con lo copiado.
+//! - [`segmented`]: el selector en píldora con la píldora activa que se desliza (`Segment` de
+//!   Hero UI). Es el único selector de vista o periodo dentro de una pantalla.
+
+use crate::SchwarckApp;
+use crate::pages_view::{below_end, menu_row, panel_box};
+use gpui::{AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use schwarck_ui::*;
+use std::rc::Rc;
+
+/// Una opción de un desplegable compartido.
+pub struct MenuChoice {
+    pub key: &'static str,
+    pub icon: Option<IconName>,
+    pub label: String,
+    pub desc: String,
+}
+
+impl MenuChoice {
+    pub fn new(key: &'static str, label: impl Into<String>, desc: impl Into<String>) -> Self {
+        Self { key, icon: Some(IconName::Copy), label: label.into(), desc: desc.into() }
+    }
+}
+
+/// `Button` + `Dropdown` de Hero UI: «Copiar ▾». Cada fila lleva lo que copia y su periodo;
+/// `on_pick` recibe la clave de la fila (y es quien copia y avisa con el toast).
+pub fn copy_menu_button(
+    app: &SchwarckApp,
+    menu: &'static str,
+    label: &str,
+    choices: Vec<MenuChoice>,
+    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let open = app.shared_menu == Some(menu);
+    let btn = button(
+        ElementId::Name(format!("sm-{menu}").into()),
+        label.to_string(),
+        BtnVariant::Secondary,
+        BtnSize::Md,
+        Some(IconName::Copy),
+        Some(IconName::ChevronDown),
+        false,
+        false,
+        p,
+    )
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .on_click(cx.listener(move |this, _ev, _w, cx| {
+        let was = this.shared_menu == Some(menu);
+        this.close_floating_menus(cx);
+        this.shared_menu = if was { None } else { Some(menu) };
+        this.shared_menu_seq += 1;
+        cx.notify();
+    }));
+    let mut wrap = div().relative().flex_none().child(btn);
+    if open {
+        let on_pick = Rc::new(on_pick);
+        let rows: Vec<AnyElement> = choices
+            .into_iter()
+            .map(|c| {
+                let f = on_pick.clone();
+                let key = c.key;
+                menu_row(format!("sm-{menu}-{key}"), c.icon, &c.label, Some(&c.desc), false, false, p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.shared_menu = None;
+                        f(this, key, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        wrap = wrap.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.shared_menu_seq, 44.0, panel_box(320.0, rows, p))));
+    }
+    wrap.into_any_element()
+}
+
+/// El selector en píldora de toda la app (`Segment` de Hero UI, variante con bandeja): una
+/// bandeja gris y la píldora activa que se desliza. `items` = (clave, icono, texto).
+pub fn segmented(
+    app: &SchwarckApp,
+    key: &'static str,
+    items: &[(&'static str, Option<IconName>, String)],
+    active: &str,
+    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> Div {
+    let idx = items.iter().position(|(k, _, _)| *k == active).unwrap_or(0);
+    let on_pick = Rc::new(on_pick);
+    let els: Vec<AnyElement> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (k, ico, label))| {
+            let f = on_pick.clone();
+            let k = *k;
+            tab_item(ElementId::Name(format!("seg-{key}-{k}").into()), *ico, label.clone(), i == idx, TabsVariant::Track, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    f(this, k, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    div().flex_none().child(sliding_tabs(&app.tabs_reg, key, idx, TabsVariant::Track, els, p))
+}

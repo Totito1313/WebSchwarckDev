@@ -441,7 +441,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .copied()
             .enumerate()
             .map(|(i, c)| {
-                tab_item(ElementId::Name(format!("lib-cat-{c}").into()), None, if c.is_empty() { "Todos los tipos" } else { c }, i == cat_idx, TabsVariant::Bare, p)
+                tab_item(ElementId::Name(format!("lib-cat-{c}").into()), None, if c.is_empty() { "Todos los tipos" } else { c }, i == cat_idx, TabsVariant::Track, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.lib.cat = c;
                         cx.notify();
@@ -449,7 +449,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .into_any_element()
             })
             .collect();
-        col = col.child(sliding_tabs(&app.tabs_reg, "lib-cats", cat_idx, TabsVariant::Bare, cat_items, p));
+        col = col.child(sliding_tabs(&app.tabs_reg, "lib-cats", cat_idx, TabsVariant::Track, cat_items, p));
     }
 
     if all.is_empty() {
