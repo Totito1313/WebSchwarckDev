@@ -3238,7 +3238,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
             .collect();
         docs.sort_by(|a, b| b.issue_date.cmp(&a.issue_date));
         let mut attach = div().relative().child(
-            icon_button("pt-chat-attach", IconName::Paperclip, BtnVariant::Secondary, BtnSize::Md, p).tip("Adjuntar", p).on_click(cx.listener(|this, _ev, _w, cx| {
+            icon_button("pt-chat-attach", IconName::Paperclip, BtnVariant::Secondary, BtnSize::Md, p).debug_selector(|| "pt-chat-attach".into()).tip("Adjuntar", p).on_click(cx.listener(|this, _ev, _w, cx| {
                 this.portal.chat_attach = !this.portal.chat_attach;
                 cx.notify();
             })),
@@ -3258,7 +3258,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                     rows.push(menu_row(format!("pt-chat-at-doc-{}", d.id), Some(if d.doc_type == "invoice" { IconName::Receipt } else { IconName::FileText }), &label, Some("Se publica en Documentos"), false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_send_doc(&did, cx))).into_any_element());
                 }
             }
-            attach = attach.child(div().absolute().bottom(px(44.0)).left_0().child(panel_box(280.0, rows, p)));
+            attach = attach.child(div().absolute().bottom(px(44.0)).left_0().child(panel_box(280.0, rows, p).debug_selector(|| "pt-chat-menu".into())));
         }
         let composer = div()
             .flex()

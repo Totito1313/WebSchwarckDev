@@ -355,7 +355,8 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         .collect();
     let segment = div().id("mk-seg-scroll").max_w_full().overflow_x_scroll().child(sliding_tabs(&app.tabs_reg, "mk-views", vidx, TabsVariant::Track, items, p));
     let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(segment);
-    if matches!(app.mk.view, "resumen" | "resultados" | "campanas" | "feed") {
+    // Solo donde cambia lo que se ve: las campañas tienen sus fechas y el feed enseña todo el perfil.
+    if matches!(app.mk.view, "resumen" | "resultados") {
         let mut right = div().flex().flex_wrap().items_center().gap(px(8.0)).child(period_tabs(app, p, cx));
         if app.mk.view == "resumen" {
             right = right.child(crate::board::edit_button(app, "marketing", p, cx));
@@ -377,8 +378,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(24.0)).child(header).child(bar).child(div().w_full().min_w(px(0.0)).child(body)).into_any_element()
 }
 
-/// El periodo de Marketing (Resumen, Resultados, Campañas y Feed), a la derecha de las vistas y
-/// con su misma altura: pestañas con el indicador que se desliza.
+/// El periodo de Marketing (Resumen y Resultados), a la derecha de las vistas y con su misma altura: pestañas con el indicador que se desliza.
 fn period_tabs(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let idx = mk::PERIODS.iter().position(|(k, _)| *k == app.mk.period).unwrap_or(2);
     let items: Vec<AnyElement> = mk::PERIODS
@@ -433,6 +433,7 @@ fn brand_switcher(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
     let sec = resolve_button_colors(BtnVariant::Secondary, p);
     let trigger = div()
         .id("mk-br-pick")
+        .debug_selector(|| "mk-br-pick".into())
         .h(px(36.0))
         .pl(px(6.0))
         .pr(px(12.0))
@@ -470,6 +471,7 @@ fn brand_switcher(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 false,
                 p,
             )
+            .debug_selector(move || format!("mk-br-o-{k}"))
             .children((*id == cur.0).then(|| div().flex_none().child(icon(IconName::Check, 16.0, p.accent))))
             .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_set_brand(&pick, cx)));
             rows.push(row.into_any_element());

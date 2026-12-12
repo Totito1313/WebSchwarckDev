@@ -4373,6 +4373,7 @@ impl SchwarckApp {
                         grid = grid.child(
                             div()
                                 .id(ElementId::Name(format!("fmk-{key}-{k}").into()))
+                                .debug_selector(move || format!("fmk-{key}-{k}"))
                                 .size(px(36.0))
                                 .flex()
                                 .items_center()
@@ -7170,6 +7171,40 @@ mod create_panel_tests {
         use crate::marketing_hub::{HUB_DEFAULT, HUB_WIDGETS};
         app.update(cx, |a, cx| a.wb_toggle_edit("marketing", cx));
         frames(cx);
+        // Con el ratón de verdad: se coge «Campañas», se lleva sobre «Este mes» y se suelta.
+        {
+            let left = gpui::MouseButton::Left;
+            let none = gpui::Modifiers::default();
+            let (from, to) = (bounds(cx, "mk-hub-campaigns").center(), bounds(cx, "mk-hub-month").center());
+            cx.simulate_mouse_move(from, None, none);
+            cx.simulate_mouse_down(from, left, none);
+            for i in 1..=6 {
+                let t = i as f32 / 6.0;
+                cx.simulate_mouse_move(gpui::point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t), Some(left), none);
+                cx.run_until_parked();
+            }
+            cx.simulate_mouse_up(to, left, none);
+            frames(cx);
+            let first = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT).first().map(|s| s.id.clone()));
+            assert_eq!(first.as_deref(), Some("campaigns"), "arrastrar un widget lo lleva a su sitio nuevo");
+            // Soltarlo no abre nada de lo que hay dentro.
+            assert!(app.read_with(cx, |a, _| a.mk.view == "resumen" && a.mk.campaign.is_none() && a.mk.post.is_none()));
+            app.update(cx, |a, cx| a.wb_reset("marketing", HUB_DEFAULT, cx));
+            frames(cx);
+            // El tamaño desde su esquina, también con un clic.
+            real_click(cx, "board-sz-marketing-feed-m");
+            let size = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT).into_iter().find(|s| s.id == "feed").map(|s| s.size));
+            assert_eq!(size.as_deref(), Some("m"));
+            app.update(cx, |a, cx| a.wb_reset("marketing", HUB_DEFAULT, cx));
+            frames(cx);
+            // El desplegable de marcas: se abre, se elige la primera marca y se cierra.
+            real_click(cx, "mk-br-pick");
+            assert!(app.read_with(cx, |a, _| a.mk.menu.is_some()), "se abre la lista de marcas");
+            real_click(cx, "mk-br-o-1");
+            assert!(app.read_with(cx, |a, _| a.mk.brand != "all" && a.mk.menu.is_none()), "elige la marca y se cierra");
+            app.update(cx, |a, cx| a.mk_set_brand("all", cx));
+            frames(cx);
+        }
         app.update(cx, |a, cx| {
             a.wb_remove("marketing", HUB_WIDGETS, HUB_DEFAULT, "week", cx);
             a.wb_move("marketing", HUB_WIDGETS, HUB_DEFAULT, "next", "month", cx);
@@ -7230,6 +7265,9 @@ mod create_panel_tests {
         frames(cx);
         app.update(cx, |a, cx| a.mk_open_campaign(&campaign, cx));
         frames(cx);
+        // «+» de un formato del plan, con un clic.
+        real_click(cx, "mk-plan-f-reel-inc");
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).and_then(|c| c.plan.formats.get("reel").copied())), Some(1));
         // El plan de la campaña: ritmo, redes y reparto; «Crear las que faltan» pone las ideas.
         let before = app.read_with(cx, |a, _| a.snapshot.posts.len());
         app.update(cx, |a, cx| {
@@ -7394,9 +7432,12 @@ mod create_panel_tests {
             {
                 a.portal_chat_open(&t.client_id, &t.target, &t.target_id, cx);
             }
-            a.portal.chat_attach = true;
         });
         frames(cx);
+        real_click(cx, "pt-chat-attach");
+        assert!(app.read_with(cx, |a, _| a.portal.chat_attach), "el clip abre el menú");
+        let menu = cx.debug_bounds("pt-chat-menu").expect("menú de adjuntar");
+        assert!(f32::from(menu.top()) > 0.0 && f32::from(menu.left()) > 0.0, "cabe en la ventana: {menu:?}");
         app.update(cx, |a, _| a.portal.chat_attach = false);
         let brand = app.update(cx, |a, _| {
             let b = a.db.save_brand(schwarck_core::models::Brand { name: "Física".into(), ..schwarck_core::marketing::new_brand(0) }).expect("marca");
@@ -7548,8 +7589,7 @@ mod create_panel_tests {
         app.update(cx, |a, cx| a.go_section(Section::Espacios, cx));
         app.update_in(cx, |a, w, cx| a.space_open_new(None, w, cx));
         frames(cx);
-        app.update_in(cx, |a, w, cx| a.set_form_value("icon", crate::marks::icon_mark("rocket"), w, cx));
-        frames(cx);
+        real_click(cx, "fmk-icon-rocket");
         app.update(cx, |a, _| assert_eq!(a.form_values.get("icon").map(String::as_str), Some("i:rocket")));
         app.update(cx, |a, cx| a.close_modal(cx));
         frames(cx);
@@ -7578,6 +7618,19 @@ mod create_panel_tests {
         frames(cx);
         app.update(cx, |a, _| assert!(a.portal.claude.is_none() && a.active_modal.is_none()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un clic de verdad en el centro de lo marcado con `debug_selector`: mover, pulsar y soltar.
+    fn real_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("sin pintar: {selector}")).center();
+        let none = gpui::Modifiers::default();
+        cx.simulate_mouse_move(at, None, none);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, none);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, none);
+        for _ in 0..3 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
     }
 
     fn set_path_for_test(d: &mut serde_json::Value, ptr: &str, v: serde_json::Value) {

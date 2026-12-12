@@ -749,6 +749,7 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
     // Una fila del reparto: nombre, «hay / se quieren», su barra y − / +.
     let row = |group: &'static str, r: &mk::PlanRow, bar: gpui::Hsla, cx: &mut Context<SchwarckApp>| {
         let (k1, k2, cid1, cid2) = (r.key, r.key, c.id.clone(), c.id.clone());
+        let inc_sel = format!("mk-plan-{group}-{}-inc", r.key);
         let pct = if r.planned == 0 { if r.actual > 0 { 1.0 } else { 0.0 } } else { (r.actual as f32 / r.planned as f32).min(1.0) };
         let done = r.planned > 0 && r.actual >= r.planned as usize;
         div()
@@ -774,7 +775,7 @@ fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette
                             }
                         })
                     })))
-                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-inc", r.key).into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| {
+                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-inc", r.key).into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p).debug_selector(move || inc_sel).on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.mk_plan(&cid2, cx, |plan| {
                             let map = if group == "f" { &mut plan.formats } else { &mut plan.roles };
                             let v = (map.get(k2).copied().unwrap_or(0) + 1).min(200);

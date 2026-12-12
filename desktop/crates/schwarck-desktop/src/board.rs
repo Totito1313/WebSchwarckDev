@@ -261,10 +261,11 @@ pub fn board_view(
             let mut sizes = div().flex().items_center().rounded_full().bg(p.surface_secondary).p(px(2.0));
             for &sz in meta.sizes {
                 let on = slot.size == sz;
-                let rid = id.clone();
+                let (rid, sel) = (id.clone(), format!("board-sz-{board}-{id}-{sz}"));
                 sizes = sizes.child(
                     div()
-                        .id(ElementId::Name(format!("board-sz-{board}-{id}-{sz}").into()))
+                        .id(ElementId::Name(sel.clone().into()))
+                        .debug_selector(move || sel)
                         .h(px(24.0))
                         .px(px(8.0))
                         .flex()
@@ -303,17 +304,26 @@ pub fn board_view(
                 .border_2()
                 .border_dashed()
                 .border_color(p.border)
-                .cursor_grab()
-                .on_drag(DraggedSlot { board, id: drag_id, title, icon: ico, p }, |d, _offset, _w, cx| cx.new(|_| d.clone()))
-                .drag_over::<DraggedSlot>(move |s, d, _w, _cx| if d.board == board { s.border_color(p.accent).bg(p.accent.opacity(0.06)) } else { s })
-                .on_drop(cx.listener(move |this, d: &DraggedSlot, _w, cx| {
-                    if d.board == board {
-                        this.wb_move(board, catalog, default, &d.id, &drop_id, cx);
-                    }
-                }))
-                // Personalizando, lo de dentro no se pulsa: solo se mueve.
-                .child(div().relative().w_full().h_full().flex().flex_col().opacity(0.92).child(body).child(div().absolute().inset_0().occlude()))
-                .child(tools);
+                .child(div().relative().w_full().h_full().flex().flex_col().opacity(0.92).child(body))
+                // Personalizando, lo de dentro no se pulsa: una capa encima se queda con el ratón, y
+                // por eso es ella la que se arrastra y la que recibe (a lo de debajo no le llega).
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("board-grab-{board}-{id}").into()))
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(26.0))
+                        .occlude()
+                        .cursor_grab()
+                        .on_drag(DraggedSlot { board, id: drag_id, title, icon: ico, p }, |d, _offset, _w, cx| cx.new(|_| d.clone()))
+                        .drag_over::<DraggedSlot>(move |s, d, _w, _cx| if d.board == board { s.border_2().border_color(p.accent).bg(p.accent.opacity(0.08)) } else { s })
+                        .on_drop(cx.listener(move |this, d: &DraggedSlot, _w, cx| {
+                            if d.board == board {
+                                this.wb_move(board, catalog, default, &d.id, &drop_id, cx);
+                            }
+                        })),
+                )
+                .child(tools.occlude());
         } else {
             cell = cell.child(body);
         }
