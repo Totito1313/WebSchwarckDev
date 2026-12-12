@@ -175,6 +175,7 @@ pub fn edit_button(app: &SchwarckApp, board: &'static str, p: Palette, cx: &mut 
     let on = app.boards.editing == Some(board);
     hero_button_icon(ElementId::Name(format!("board-edit-{board}").into()), if on { IconName::Check } else { IconName::Sliders }, if on { "Listo" } else { "Personalizar" }, if on { BtnVariant::Primary } else { BtnVariant::Secondary }, p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.wb_toggle_edit(board, cx)))
+        .debug_selector(move || format!("board-edit-{board}"))
         .into_any_element()
 }
 

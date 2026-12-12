@@ -257,19 +257,13 @@ pub fn render_home(
         .items_center()
         .gap(px(8.0))
         .child(period_tabs)
-        .child(
-            hero_button_icon(
-                "home-edit-toggle",
-                if app.home_editing { IconName::Check } else { IconName::Sliders },
-                if app.home_editing { "Listo" } else { "Personalizar" },
-                if app.home_editing { BtnVariant::Primary } else { BtnVariant::Secondary },
-                p,
-            )
-            .on_click(cx.listener(|this, _ev, _w, cx| {
-                this.home_editing = !this.home_editing;
+        // Personalizando, «Listo» vive en la barra de ayuda: aquí no se repite.
+        .when(!app.home_editing, |d| {
+            d.child(hero_button_icon("home-edit-toggle", IconName::Sliders, "Personalizar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                this.home_editing = true;
                 cx.notify();
-            })),
-        )
+            })))
+        })
         .into_any_element();
 
     let mut page = div()
@@ -5447,6 +5441,33 @@ pub fn render_desktop_settings(
             .child(div().flex().flex_col().child(sw_figure(format!("1 USD = Bs. {:.2}", app.bcv_rate).replace('.', ","), 24.0, p.fg)).child(div().text_xs().text_color(p.muted).child("Tasa BCV")))
             .child(hero_button_icon("set-bcv", IconName::Sliders, "Cambiar la tasa", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::SetBcvRate, w, cx)))),
     );
+    // Debajo, las cuentas rápidas con la tasa de hoy (lo que más se pregunta al cobrar).
+    let bs = |usd: f64| {
+        let v = usd * app.bcv_rate;
+        let whole = format!("{:.2}", v);
+        let (int, dec) = whole.split_once('.').unwrap_or((&whole, "00"));
+        let mut grouped = String::new();
+        for (i, ch) in int.chars().enumerate() {
+            if i > 0 && (int.len() - i) % 3 == 0 {
+                grouped.push('.');
+            }
+            grouped.push(ch);
+        }
+        format!("Bs. {grouped},{dec}")
+    };
+    let quick = div().w_full().grid().grid_cols(2).gap(px(8.0)).children([10.0, 50.0, 100.0, 500.0].into_iter().map(|usd| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .rounded(px(14.0))
+            .bg(p.surface_secondary)
+            .px(px(12.0))
+            .py(px(8.0))
+            .child(div().text_xs().text_color(p.muted).child(format!("{usd:.0} USD")))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if app.bcv_rate > 0.0 { bs(usd) } else { "—".into() }))
+    }));
+    let money = money.child(quick);
 
     // Avisos y no molestar.
     let quiet = section(
@@ -5571,8 +5592,9 @@ pub fn render_desktop_settings(
         .flex()
         .flex_col()
         .gap(px(16.0))
-        .child(div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(account).child(money))
-        .child(div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(quiet).child(look))
+        // Cada pareja mide lo mismo: la tarjeta más corta se estira, sin hueco negro debajo.
+        .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(account).child(money.debug_selector(|| "set-money".into())))
+        .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(quiet).child(look))
         .child(device)
 }
 

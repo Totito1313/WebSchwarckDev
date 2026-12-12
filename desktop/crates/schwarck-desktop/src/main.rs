@@ -7377,11 +7377,16 @@ mod create_panel_tests {
         });
         frames(cx);
         assert_eq!(app.read_with(cx, |a, _| a.wb_layout("portal", PORTAL_WIDGETS, PORTAL_DEFAULT).first().map(|s| s.id.clone())), Some("brands".to_string()));
+        // Personalizando, «Listo» sale una sola vez (en la barra de ayuda), no también arriba.
+        assert!(cx.debug_bounds("board-edit-portal").is_none(), "sin «Listo» repetido arriba");
         app.update(cx, |a, cx| {
             a.wb_reset("portal", PORTAL_DEFAULT, cx);
             a.wb_toggle_edit("portal", cx);
         });
         frames(cx);
+        // «Personalizar» va en la fila de las pestañas, sin una línea propia encima del tablero.
+        let (bar, edit) = (cx.debug_bounds("pt-bar").expect("barra"), cx.debug_bounds("board-edit-portal").expect("Personalizar"));
+        assert!(edit.top() >= bar.top() && edit.bottom() <= bar.bottom(), "Personalizar en la barra: {bar:?} {edit:?}");
         // El chat con su menú de adjuntar abierto, y «Crear portal» de una marca (la marca y su
         // nombre quedan puestos en el asistente).
         app.update(cx, |a, cx| {
@@ -7405,6 +7410,9 @@ mod create_panel_tests {
             cx.notify();
         });
         frames(cx);
+        // Los filtros de Conversaciones y «Escribir a un portal», a la derecha de las pestañas.
+        let (bar, ctl) = (cx.debug_bounds("pt-bar").expect("barra"), cx.debug_bounds("pt-chat-controls").expect("filtros"));
+        assert!(ctl.top() >= bar.top() && ctl.bottom() <= bar.bottom() && ctl.right() > bar.center().x, "filtros en la barra: {bar:?} {ctl:?}");
         let photo = cx.debug_bounds("pt-chat-photo").expect("foto del mensaje");
         assert_eq!((f32::from(photo.size.width), f32::from(photo.size.height)), (240.0, 180.0));
         real_click(cx, "pt-chat-attach");

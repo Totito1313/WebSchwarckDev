@@ -363,7 +363,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     // Solo donde cambia lo que se ve: las campañas tienen sus fechas y el feed enseña todo el perfil.
     if matches!(app.mk.view, "resumen" | "resultados") {
         let mut right = div().flex().flex_wrap().items_center().gap(px(8.0)).child(period_tabs(app, p, cx));
-        if app.mk.view == "resumen" {
+        if app.mk.view == "resumen" && app.boards.editing != Some("marketing") {
             right = right.child(crate::board::edit_button(app, "marketing", p, cx));
         }
         bar = bar.child(right);

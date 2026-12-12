@@ -3002,6 +3002,14 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                         .into_any_element()
                 })
                 .collect();
+            let (controls, view): (Option<AnyElement>, AnyElement) = match ui.tab {
+                "chat" => conversaciones(app, p, cx),
+                "clientes" => (None, portales(app, p, cx)),
+                "accesos" => (None, accesos(app, email, p, cx)),
+                "identidad" => (None, identidad(app, p, cx)),
+                // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
+                _ => ((app.boards.editing != Some("portal")).then(|| crate::board::edit_button(app, "portal", p, cx)), resumen(app, p, cx)),
+            };
             let bar = div()
                 .w_full()
                 .flex()
@@ -3013,10 +3021,12 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
                         .text_xs()
                         .text_color(p.muted)
+                        .children(controls)
                         .child(soft_chip("Conectado", Tone::Success, p))
                         .child(email.clone())
                         .child(
@@ -3026,14 +3036,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                                 .when(ui.loading, |b| b.opacity(0.5)),
                         ),
                 );
-            let view = match ui.tab {
-                "chat" => conversaciones(app, p, cx),
-                "clientes" => portales(app, p, cx),
-                "accesos" => accesos(app, email, p, cx),
-                "identidad" => identidad(app, p, cx),
-                _ => resumen(app, p, cx),
-            };
-            div().flex().flex_col().gap(px(16.0)).child(bar).child(view).into_any_element()
+            div().flex().flex_col().gap(px(16.0)).child(bar.debug_selector(|| "pt-bar".to_string())).child(view).into_any_element()
         }
     };
     div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(body).into_any_element()
@@ -3099,13 +3102,15 @@ fn chat_portal(app: &SchwarckApp, client_id: &str, p: Palette) -> (String, gpui:
 /// El chat de la app desde el escritorio: todas las conversaciones de todos los portales (el chat
 /// directo y los comentarios de piezas, peticiones, anuncios, trabajos y reuniones), para leerlas
 /// y contestar como estudio.
-fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+/// Conversaciones: devuelve sus controles (los filtros y «Escribir a un portal», que van a la
+/// derecha de las pestañas, como «Personalizar» en el Resumen) y la vista.
+fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Option<AnyElement>, AnyElement) {
     let ui = &app.portal;
     if !ui.chat_error.is_empty() && ui.chat.is_none() {
-        return div().text_sm().text_color(p.danger).child(ui.chat_error.clone()).into_any_element();
+        return (None, div().text_sm().text_color(p.danger).child(ui.chat_error.clone()).into_any_element());
     }
     let Some(data) = &ui.chat else {
-        return skeleton_box("pt-sk-chat", 1100.0, 420.0, 24.0, p).into_any_element();
+        return (None, skeleton_box("pt-sk-chat", 1100.0, 420.0, 24.0, p).into_any_element());
     };
     let now = now_ms();
     let all = data.threads();
@@ -3154,7 +3159,6 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         .flex()
         .flex_wrap()
         .items_center()
-        .justify_between()
         .gap(px(8.0))
         .child(sliding_tabs(&app.tabs_reg, "pt-chat-filter", filter_idx, TabsVariant::Track, filter_items, p))
         .child(new_cell);
@@ -3380,7 +3384,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
             None => div().w_full().child(list),
         }
     };
-    div().flex().flex_col().gap(px(16.0)).child(top).child(body).into_any_element()
+    (Some(top.debug_selector(|| "pt-chat-controls".to_string()).into_any_element()), body.into_any_element())
 }
 
 /* ── Resumen ───────────────────────────────────────────────────────────── */
@@ -3402,7 +3406,6 @@ pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"),
 
 fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    let head = div().w_full().flex().justify_end().child(crate::board::edit_button(app, "portal", p, cx));
     let board = crate::board::board_view(app, "portal", PORTAL_WIDGETS, PORTAL_DEFAULT, p, cx, |id, size, cx| {
         let needs_summary = matches!(id, "kpis" | "activity" | "people" | "ratings");
         if needs_summary && ui.summary.is_none() {
@@ -3530,7 +3533,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
         };
         Some(w)
     });
-    div().w_full().flex().flex_col().gap(px(12.0)).child(head).child(board).into_any_element()
+    board.into_any_element()
 }
 
 /// «Marcas y portales»: cada marca de Marketing con su portal (un portal por marca) o «Crear

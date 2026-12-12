@@ -60,7 +60,17 @@ fn service(ico: IconName, title: &str, desc: &str, chip: Div, body: Div, p: Pale
                 .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.to_string())).child(div().text_xs().text_color(p.muted).child(desc.to_string())))
                 .child(chip),
         )
-        .child(body)
+        .child(body.flex_1())
+}
+
+/// Lo que traerá un servicio que aún no está: una línea por cosa, con su marca.
+fn soon_list(items: &[&str], note: &str, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .children(items.iter().map(|t| div().flex().items_start().gap(px(8.0)).child(div().pt(px(2.0)).child(icon(IconName::Check, 14.0, p.muted))).child(div().text_sm().text_color(p.fg).child(t.to_string()))))
+        .child(div().pt(px(4.0)).text_xs().text_color(p.muted).child(note.to_string()))
 }
 
 fn probe_level(p: &Option<Probe>) -> Option<Level> {
@@ -176,7 +186,15 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         "La web",
         "schwarckdev.com: tu página y los enlaces públicos que compartes.",
         level_chip(probe_level(&web), p),
-        div().flex().flex_col().child(line("Dirección", health::WEB_URL.trim_start_matches("https://"), p)).child(line("Estado", probe_text(&web), p)).child(line("Código", web.as_ref().map(|w| if w.status == 0 { "—".to_string() } else { w.status.to_string() }).unwrap_or_else(|| "—".into()), p)),
+        div()
+            .flex()
+            .flex_col()
+            .child(line("Dirección", health::WEB_URL.trim_start_matches("https://"), p))
+            .child(line("Estado", probe_text(&web), p))
+            .child(line("Código", web.as_ref().map(|w| if w.status == 0 { "—".to_string() } else { w.status.to_string() }).unwrap_or_else(|| "—".into()), p))
+            .child(line("Enlaces públicos", "Documentos, propuestas y portal", p))
+            .children(web.as_ref().filter(|w| !w.ok && !w.detail.is_empty()).map(|w| hero_alert(Tone::Warning, "No responde", Some(w.detail.clone().into()), None, p)))
+            .child(div().flex().pt(px(4.0)).child(hero_button_icon("conn-web-open", IconName::Globe, "Abrir la web", BtnVariant::Secondary, p).on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(health::WEB_URL))))),
         p,
     );
 
@@ -222,6 +240,11 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         (None, Some(_)) => (hero_chip("Sin conectar", Tone::Default, ChipVariant::Soft, None, false, p), div().text_sm().text_color(p.muted).child("Crea la dirección y pégala en Claude: verá tus marcas y cargará el calendario del mes.")),
         (None, None) => (hero_chip("Sin mirar", Tone::Default, ChipVariant::Soft, None, false, p), div()),
     };
+    let month = schwarck_core::models::today_iso();
+    let month = &month[..7];
+    let by_claude: Vec<&schwarck_core::models::Post> = app.snapshot.posts.iter().filter(|x| x.extra.get("origin").and_then(Value::as_str) == Some("claude")).collect();
+    let claude_month = by_claude.iter().filter(|x| x.date.starts_with(month)).count();
+    let mcp_lines = mcp_lines.child(line("Cargó este mes", format!("{claude_month} de {} publicaciones", by_claude.len()), p));
     let claude = service(
         IconName::Sparkles,
         "Claude (MCP de Negocio)",
@@ -232,30 +255,26 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     );
 
     // Lo que viene (plan F12): la API de Negocio y Meta.
-    let soon = |ico: IconName, title: &str, desc: &str, what: &str| {
-        service(
-            ico,
-            title,
-            desc,
-            hero_chip("Próximamente", Tone::Accent, ChipVariant::Soft, None, false, p),
-            div().text_sm().text_color(p.muted).child(what.to_string()),
-            p,
-        )
+    let soon = |ico: IconName, title: &str, desc: &str, items: &[&str], note: &str| {
+        service(ico, title, desc, hero_chip("Próximamente", Tone::Accent, ChipVariant::Soft, None, false, p), soon_list(items, note, p), p)
     };
     let api = soon(
         IconName::Code,
         "API de Negocio",
         "Para conectar otras apps con llaves por integración y permisos por recurso.",
-        "En el plan (F12): llaves propias, lectura y escritura de publicaciones, campañas y marcas, y después OAuth para apps de terceros.",
+        &["Una llave por cada app que conectes, con sus permisos", "Leer y escribir publicaciones, campañas y marcas", "Después, OAuth para apps de terceros"],
+        "En el plan (F12).",
     );
     let meta = soon(
         IconName::Megaphone,
         "Meta: Instagram y Facebook",
         "Publicar lo programado y traer los resultados de cada publicación.",
-        "Falta la app de Meta verificada (Business Login). Cuando esté, aquí verás la cuenta conectada, sus permisos y cuándo caduca el acceso.",
+        &["Publicar a su hora lo que está programado", "Traer alcance, interacción y leads de cada publicación", "Ver la cuenta conectada, sus permisos y cuándo caduca"],
+        "Falta la app de Meta verificada (Business Login).",
     );
 
-    let grid = div().w_full().flex().flex_wrap().items_start().gap(px(16.0)).child(supabase).child(web_card).child(functions).child(claude).child(api).child(meta);
+    // Las tarjetas de una misma fila miden lo mismo.
+    let grid = div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(supabase).child(web_card).child(functions).child(claude).child(api).child(meta);
     div().w_full().flex().flex_col().gap(px(16.0)).child(head).when(report.is_some_and(|r| !r.session_error.is_empty() && r.email.is_none()), |d| {
         d.child(hero_alert(Tone::Default, "Sin sesión del estudio", Some("Lo que necesita tu cuenta (la base y Claude) se mira al iniciar sesión.".into()), None, p))
     }).child(grid).into_any_element()
