@@ -6,6 +6,7 @@
 //! - `sync`: cliente Supabase Auth + RPCs delta (`crm_sync_pull`, `crm_sync_push`, `crm_issue_doc_number`).
 //! - `storage`: archivos en Supabase Storage (buckets privados + `crm_files`), con cola sin conexión.
 
+pub mod api_keys;
 pub mod backup;
 pub mod chat;
 pub mod campaigns;

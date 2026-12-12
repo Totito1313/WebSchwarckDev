@@ -4,7 +4,7 @@
 //! - La web (`schwarckdev.com`).
 //! - Las funciones de Supabase de las que depende la app (MCP de Negocio y de los portales, la
 //!   página pública de documentos y el portal), con un `OPTIONS` que no cambia nada.
-//! - El MCP de Negocio: si tiene dirección y cuándo la usó Claude.
+//! - El MCP de Negocio: si tiene dirección y cuándo la usó Claude. Y las llaves de la API.
 //!
 //! Cada prueba lleva su tiempo de respuesta y un límite de 8 s para no dejar la pantalla esperando.
 
@@ -19,8 +19,9 @@ use std::time::{Duration, Instant};
 pub const WEB_URL: &str = "https://schwarckdev.com";
 
 /// Las funciones de Supabase que se comprueban: (nombre, para qué sirve).
-pub const FUNCTIONS: [(&str, &str); 4] = [
+pub const FUNCTIONS: [(&str, &str); 5] = [
     ("negocio-mcp", "Claude y el calendario de tus marcas"),
+    ("negocio-api", "Las aplicaciones que conectas con una llave"),
     ("portal-mcp", "Claude y el calendario de cada portal"),
     ("public-doc", "La página pública de cada documento"),
     ("portal", "La app de tus clientes"),
@@ -82,6 +83,8 @@ pub struct Report {
     pub functions: Vec<(&'static str, Probe)>,
     /// `{ active, created_at, last_used_at }` del MCP de Negocio, o nada si no tiene dirección.
     pub negocio_mcp: Option<Value>,
+    /// Las llaves de la API de Negocio; nada si no se pudieron leer.
+    pub api_keys: Option<Vec<crate::api_keys::ApiKey>>,
     /// El correo de la sesión, si hay.
     pub email: Option<String>,
     /// Por qué no se pudo mirar lo que pide sesión.
@@ -160,6 +163,7 @@ pub async fn check_all(db: &LocalDb, anon_key: &str) -> Report {
             report.email = Some(conn.email.clone());
             report.database = Some(database_probe(&conn.client).await);
             report.negocio_mcp = crate::portal_io::negocio_mcp_status(&conn).await.ok().flatten();
+            report.api_keys = crate::api_keys::list(&conn).await.ok();
         }
         Err(e) => report.session_error = e.to_string(),
     }
@@ -171,7 +175,12 @@ async fn futures_join_all(http: &Client, urls: &[String]) -> Vec<Probe> {
     let mut out = Vec::with_capacity(urls.len());
     let pending: Vec<_> = urls.iter().map(|u| probe(http, Method::OPTIONS, u, &[("origin", WEB_URL)], false)).collect();
     for f in pending {
-        out.push(f.await);
+        let mut p = f.await;
+        // Un 404 aquí es del servidor, no de la función: no está publicada.
+        if p.status == 404 {
+            (p.ok, p.detail) = (false, "No está publicada".into());
+        }
+        out.push(p);
     }
     out
 }

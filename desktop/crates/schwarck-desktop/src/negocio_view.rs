@@ -72,6 +72,9 @@ pub struct NegocioUi {
     /// Conexiones: lo último que se comprobó (nada: aún sin mirar).
     pub health: Option<schwarck_core::health::Report>,
     pub health_busy: bool,
+    /// La llave de la API recién creada (nombre y llave): se ve una vez, hasta que se guarda.
+    pub api_token: Option<(String, String)>,
+    pub api_busy: bool,
 }
 
 impl NegocioUi {
@@ -145,6 +148,8 @@ impl NegocioUi {
             logo_busy: false,
             logo_cache: RefCell::new(None),
             health: None,
+            api_token: None,
+            api_busy: false,
             health_busy: false,
         }
     }

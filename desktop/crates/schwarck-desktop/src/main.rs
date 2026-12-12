@@ -514,6 +514,8 @@ pub enum ModalKind {
     /// Un anuncio de una campaña (`MkUi::editing_ad`).
     NewAd,
     EditAd,
+    /// Una llave de la API de Negocio (Mi negocio › Conexiones).
+    NewApiKey,
     /// `AssetForm` y `SvgForm` de la ficha de una marca.
     AddBrandAsset,
     AddBrandSvg,
@@ -3075,6 +3077,13 @@ impl SchwarckApp {
             }
             return;
         }
+        // Conexiones: revocar una llave de la API.
+        if req.table == "__api_key__" {
+            if let Some(id) = req.ids.first().cloned() {
+                self.api_key_revoke(id, cx);
+            }
+            return;
+        }
         // Mi negocio: quitar un documento de marca.
         if self.neg_confirmed(req.table, &req.ids, cx) {
             return;
@@ -3658,6 +3667,7 @@ impl SchwarckApp {
             ModalKind::RecatExpenses => self.submit_recat(&v, cx),
             ModalKind::NewCampaign | ModalKind::EditCampaign => self.submit_campaign(&v, cx),
             ModalKind::NewAd | ModalKind::EditAd => self.submit_ad(&v, cx),
+            ModalKind::NewApiKey => self.submit_api_key(&v, cx),
             ModalKind::AddBrandAsset => self.submit_brand_asset(&v, cx),
             ModalKind::AddBrandSvg => self.submit_brand_svg(&v, cx),
             ModalKind::NewPage => {
@@ -7678,6 +7688,7 @@ mod create_panel_tests {
                 server: Some(ok.clone()),
                 database: Some(slow),
                 web: Some(down.clone()),
+                api_keys: Some(vec![schwarck_core::api_keys::ApiKey { id: "k1".into(), name: "Panel".into(), prefix: "nk_abcde".into(), scopes: vec!["marcas:leer".into()], created_at: "2026-12-11T10:00:00Z".into(), last_used_at: None }]),
                 functions: vec![("negocio-mcp", ok.clone()), ("portal-mcp", ok.clone()), ("public-doc", down), ("portal", ok)],
                 negocio_mcp: Some(serde_json::json!({"active": true, "created_at": "2026-12-11T10:00:00Z", "last_used_at": null})),
                 email: Some("estudio@schwarck.dev".into()),
@@ -7691,6 +7702,32 @@ mod create_panel_tests {
             frames(cx);
         }
         app.update(cx, |a, _| assert_eq!(a.neg.health.as_ref().map(|r| r.score()), Some((5, 7))));
+        // La API: sin sesión no hay llaves que crear; con «Elegir los permisos» hace falta alguno, y
+        // la recién creada se enseña hasta que se guarda.
+        app.update(cx, |a, cx| a.neg_go_tab("conexiones", cx));
+        app.update_in(cx, |a, w, cx| a.api_key_open_form(w, cx));
+        assert_eq!(app.read_with(cx, |a, _| a.active_modal), Some(ModalKind::Login));
+        app.update(cx, |a, cx| a.close_modal(cx));
+        app.update_in(cx, |a, w, cx| {
+            a.session_email = Some("estudio@schwarck.dev".into());
+            a.api_key_open_form(w, cx);
+        });
+        frames(cx);
+        let fields = |a: &SchwarckApp| a.current_form_spec().map(|s| s.fields.len()).unwrap_or(0);
+        assert_eq!(app.read_with(cx, |a, _| (a.active_modal, fields(a))), (Some(ModalKind::NewApiKey), 2));
+        app.update_in(cx, |a, w, cx| a.set_form_value("preset", "custom".into(), w, cx));
+        frames(cx);
+        assert_eq!(app.read_with(cx, |a, _| fields(a)), 2 + schwarck_core::api_keys::SCOPES.len());
+        app.update(cx, |a, cx| a.submit_api_key(&std::collections::BTreeMap::from([("name", "Panel".to_string()), ("preset", "custom".to_string())]), cx));
+        assert!(app.read_with(cx, |a, _| a.form_error.is_some() && a.active_modal.is_some() && !a.neg.api_busy), "sin permisos no se crea");
+        app.update(cx, |a, cx| {
+            a.close_modal(cx);
+            a.session_email = None;
+            a.neg.api_token = Some(("Panel".into(), format!("nk_{}", "x".repeat(43))));
+            cx.notify();
+        });
+        frames(cx);
+        app.update(cx, |a, _| a.neg.api_token = None);
         // Facturación: la moneda se elige con un clic en su pestaña.
         app.update(cx, |a, cx| a.neg_go_tab("facturacion", cx));
         frames(cx);

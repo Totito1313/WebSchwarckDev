@@ -21,7 +21,7 @@ pub struct PortalConn {
     pub admin: bool,
 }
 
-fn human(e: CoreError) -> CoreError {
+pub(crate) fn human(e: CoreError) -> CoreError {
     match e {
         CoreError::Api { status, message } => CoreError::Api { status, message: friendly(&message) },
         CoreError::Http(err) => CoreError::Other(friendly(&err.to_string())),

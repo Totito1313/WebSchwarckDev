@@ -327,6 +327,29 @@ fn shots() {
             s.shot(&format!("negocio-{tab}"), 3000.0);
         }
     }
+    // Conexiones con su informe y una llave de la API recién creada (todo de mentira).
+    if s.wanted("negocio-conexiones-con-datos") {
+        s.app(|a, _, cx| {
+            use schwarck_core::{api_keys::ApiKey, health};
+            let ok = health::Probe { ok: true, status: 200, ms: 140, detail: String::new() };
+            let key = |id: &str, name: &str, preset: &str, used: Option<&str>| ApiKey { id: id.into(), name: name.into(), prefix: "nk_demo1".into(), scopes: schwarck_core::api_keys::preset_scopes(preset).into_iter().map(String::from).collect(), created_at: "2026-12-10T10:00:00Z".into(), last_used_at: used.map(String::from) };
+            a.neg.health = Some(health::Report {
+                server: Some(ok.clone()),
+                database: Some(ok.clone()),
+                web: Some(ok.clone()),
+                functions: health::FUNCTIONS.map(|(n, _)| (n, ok.clone())).into(),
+                negocio_mcp: Some(serde_json::json!({ "active": true, "created_at": "2026-12-11T10:00:00Z", "last_used_at": null })),
+                api_keys: Some(vec![key("k1", "Panel de resultados", "read", Some("2026-12-12T09:00:00Z")), key("k2", "Programador de redes", "publish", None)]),
+                email: Some("estudio@schwarck.dev".into()),
+                checked_at: chrono::Utc::now().timestamp_millis(),
+                ..Default::default()
+            });
+            a.neg.api_token = Some(("Programador de redes".into(), format!("nk_{}", "demo".repeat(11).get(..43).unwrap_or_default())));
+            a.neg_go_tab("conexiones", cx);
+        });
+        s.shot("negocio-conexiones-con-datos", 3000.0);
+        s.app(|a, _, _| (a.neg.health, a.neg.api_token) = (None, None));
+    }
     // Ventanas y menús abiertos.
     if s.wanted("ventana-servicio") {
         s.app(|a, w, cx| {

@@ -1745,7 +1745,7 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
 }
 
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
-fn block<T>(f: impl std::future::Future<Output = schwarck_core::Result<T>>) -> Result<T, String> {
+pub(crate) fn block<T>(f: impl std::future::Future<Output = schwarck_core::Result<T>>) -> Result<T, String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     rt.block_on(f).map_err(|e| match e {
         schwarck_core::CoreError::Api { message, .. } => message,
@@ -1753,7 +1753,7 @@ fn block<T>(f: impl std::future::Future<Output = schwarck_core::Result<T>>) -> R
     })
 }
 
-fn conn_of(db: &LocalDb) -> Result<pio::PortalConn, String> {
+pub(crate) fn conn_of(db: &LocalDb) -> Result<pio::PortalConn, String> {
     block(pio::connect(db, crate::DEFAULT_SUPABASE_KEY))
 }
 
@@ -1763,7 +1763,7 @@ fn now_ms() -> i64 {
 
 impl SchwarckApp {
     /// Hace un trabajo con la red sin parar la ventana y vuelve con el resultado.
-    fn portal_job<R: Send + 'static>(
+    pub(crate) fn portal_job<R: Send + 'static>(
         &mut self,
         cx: &mut Context<Self>,
         work: impl FnOnce(LocalDb, DashboardSnapshot) -> Result<R, String> + Send + 'static,
