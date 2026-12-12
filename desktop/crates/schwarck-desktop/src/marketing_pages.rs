@@ -898,7 +898,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .border_color(p.border)
         .px(px(16.0))
         .py(px(12.0))
-        .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(p.surface_secondary).child(icon(IconName::Smartphone, 16.0, p.muted)))
+        .child(icon_tile(IconName::Smartphone, 36.0, None, p))
         .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(match &portal {
             Some(c) => format!("Portal del cliente: {}", c.name),
             None if known.is_none() => "Portal del cliente".to_string(),

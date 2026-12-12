@@ -4,7 +4,7 @@
 // cuando el documento ya está firmado y no se puede cambiar. Es la misma hoja
 // que se edita en el panel, con texto en vez de campos.
 
-import { totals, money, amountText, numText, dateText, round2, strongest, unitName, safeLink, qr, el, icon, DEFAULT_STYLE } from './negocio-core.js';
+import { totals, money, amountText, numText, unitText, dateText, round2, strongest, unitName, safeLink, qr, el, icon, DEFAULT_STYLE } from './negocio-core.js';
 import { renderBlocks } from './negocio-propuesta.js';
 
 export const ACCENTS = { ink: '#16181b', cyan: '#0096b0', blue: '#0071bc', green: '#1f9d46', violet: '#7c4dc9', orange: '#e0620c' };
@@ -53,7 +53,7 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
         it.image && el('div', { class: 'sh-item-media' }, el('img', { src: it.image, alt: '' })),
         el('div', { class: 'sh-item-fields' }, el('span', { class: 'sh-line is-strong', text: it.name }), it.description && el('span', { class: 'sh-line is-soft', text: it.description })),
       ),
-      el('span', { class: 'sh-num', text: doc.type === 'receipt' ? '' : numText(it.qty) }),
+      el('span', { class: 'sh-num', text: doc.type === 'receipt' ? '' : [numText(it.qty), it.unit && unitText(it.unit, it.qty)].filter(Boolean).join(' ') }),
       el('span', { class: 'sh-num', text: doc.type === 'receipt' ? '' : amountText(it.price) }),
       el('span', { class: 'sh-amount', text: money((Number(it.qty) || 0) * (Number(it.price) || 0), cur) }),
     )),

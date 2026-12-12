@@ -3,7 +3,10 @@
 //! Ningún componente visual se dibuja aquí: todo vive en `schwarck-ui`.
 
 use crate::SchwarckApp;
-use gpui::{AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, px};
+use gpui::{
+    AnyElement, App, Context, Corners, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, px,
+};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_ui::*;
 
@@ -23,10 +26,13 @@ pub fn stat(label: &'static str, value: impl Into<SharedString>, sub: impl Into<
 }
 
 /// Rejilla de tarjetas: las columnas que caben (cada una de `min` px como poco), todas del mismo
-/// ancho y, en cada fila, del mismo alto.
+/// ancho y, en cada fila, del mismo alto. Si hay menos tarjetas que columnas se reparten el ancho,
+/// sin pasar de unos 560 px cada una.
 pub fn card_grid(app: &SchwarckApp, min: f32, cards: Vec<AnyElement>) -> Div {
     let gap = Space::L.f32();
-    let cols = (((app.content_w() + gap) / (min + gap)).floor() as u16).clamp(1, 6);
+    let fit = (((app.content_w() + gap) / (min + gap)).floor() as u16).clamp(1, 6);
+    let wide = (app.content_w() / 560.0).ceil() as u16;
+    let cols = fit.min((cards.len() as u16).max(wide)).max(1);
     div().w_full().grid().grid_cols(cols).gap_token(Space::L).children(cards)
 }
 
@@ -235,6 +241,93 @@ pub fn split_menu(
             cx.notify();
         }))
         .into_any_element()
+}
+
+/// Un botón con su lista: elegir el portal, filtrar las cuentas… Enseña lo elegido y una flecha.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_menu(
+    app: &SchwarckApp,
+    id: &'static str,
+    ico: Option<IconName>,
+    label: impl Into<SharedString>,
+    items: Vec<MenuItem>,
+    width: f32,
+    placement: MenuPlacement,
+    on_pick: impl Fn(&mut SchwarckApp, &str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let key: SharedString = format!("pick:{id}").into();
+    let (open, seq) = (app.menu.is_open(&key), app.menu.seq());
+    let mut btn = MenuButton::new(id, label, p).size(ControlSize::Md).placement(placement).menu_width(width).items(items).open(open, seq);
+    if let Some(i) = ico {
+        btn = btn.icon(i);
+    }
+    btn.on_toggle(cb0(cx, move |this, _w, cx| this.toggle_menu(key.clone(), cx)))
+        .on_pick(cb_str(cx, move |this, k, w, cx| {
+            this.menu.close();
+            on_pick(this, k, w, cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// «⋮» con su menú, conectado al [`MenuState`] único de la app: el de las tarjetas y las filas.
+#[allow(clippy::too_many_arguments)]
+pub fn more_menu(
+    app: &SchwarckApp,
+    id: impl Into<SharedString>,
+    variant: BtnVariant,
+    items: Vec<MenuItem>,
+    width: f32,
+    on_pick: impl Fn(&mut SchwarckApp, &str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let id: SharedString = id.into();
+    let key: SharedString = format!("more:{id}").into();
+    let open = app.menu.is_open(&key);
+    let (sel, toggle) = (id.to_string(), cb0(cx, move |this, _w, cx| this.toggle_menu(key.clone(), cx)));
+    let btn = icon_button(ElementId::Name(id.clone()), IconName::EllipsisVertical, variant, BtnSize::Sm, p)
+        .debug_selector(move || sel)
+        .tip("Más acciones", p)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_ev, w, cx| {
+            cx.stop_propagation();
+            toggle(w, cx);
+        });
+    let mut wrap = div().relative().flex_none().child(btn);
+    if open {
+        let menu = Menu::new(format!("{id}-m"), app.menu.seq(), p)
+            .width(width)
+            .flip_span(32.0)
+            .placement(MenuPlacement::BelowEnd)
+            .items(items)
+            .on_pick(cb_str(cx, move |this, k, w, cx| {
+                this.menu.close();
+                on_pick(this, k, w, cx);
+                cx.notify();
+            }));
+        wrap = wrap.child(div().absolute().top(px(36.0)).right_0().child(menu));
+    }
+    wrap.into_any_element()
+}
+
+/// La foto guardada en `uri`, llenando su hueco. Lleva las esquinas porque GPUI no recorta a los
+/// hijos con las de su caja. `None` si no hay o su copia aún no está en este equipo.
+pub fn photo_fill(app: &SchwarckApp, uri: &str, r: Corners<Pixels>) -> Option<AnyElement> {
+    let path = app.local_copy_of(uri)?;
+    let img = gpui::img(path).size_full().rounded_tl(r.top_left).rounded_tr(r.top_right).rounded_bl(r.bottom_left).rounded_br(r.bottom_right);
+    Some(gpui::StyledImage::object_fit(img, gpui::ObjectFit::Cover).into_any_element())
+}
+
+/// La foto de un servicio en miniatura; sin ella, su icono.
+pub fn photo_tile(app: &SchwarckApp, uri: &str, side: f32, p: Palette) -> Div {
+    let r = px((side * 0.35).min(Radius::Card.f32()));
+    match photo_fill(app, uri, Corners::all(r)) {
+        Some(img) => div().size(px(side)).flex_none().child(img),
+        None => icon_tile(IconName::Box, side, None, p),
+    }
 }
 
 /// `MenuButton::filter` conectado al [`MenuState`] único de la app.

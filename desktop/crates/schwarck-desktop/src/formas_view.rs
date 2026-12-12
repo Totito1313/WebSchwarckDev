@@ -5,7 +5,6 @@
 //! defecto en las facturas nuevas».
 
 use crate::doc_editor::AfterForm;
-use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
@@ -237,10 +236,6 @@ impl SchwarckApp {
         }
     }
 
-    fn pay_toggle_menu(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.toggle_menu(format!("pay:{id}"), cx);
-    }
-
     fn pay_action(&mut self, t: &PayTemplate, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.menu.close();
         match action {
@@ -322,7 +317,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .flex_1()
             .items_center()
             .gap(px(14.0))
-            .child(div().size(px(44.0)).flex_none().flex().items_center().justify_center().rounded(px(16.0)).bg(p.tone_soft_bg(Tone::Warning)).child(icon(IconName::Star, 20.0, p.tone_fg(Tone::Warning))))
+            .child(icon_tile(IconName::Star, 44.0, Some(Tone::Warning), p))
             .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Ninguna por defecto")).child(div().text_xs().text_color(p.muted).child("Marca una con «Usar por defecto» para que salga sola en cada factura."))),
     };
     let figure = |value: String, label: &str| div().flex().flex_col().items_start().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string()));
@@ -356,7 +351,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .p(px(24.0))
             .cursor_pointer()
             .hover(|s| s.bg(p.surface_secondary))
-            .child(div().size(px(44.0)).flex().items_center().justify_center().rounded(px(16.0)).bg(p.surface_secondary).child(icon(IconName::Plus, 20.0, p.fg)))
+            .child(icon_tile(IconName::Plus, 44.0, None, p))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nueva forma de cobro"))
             .child(div().max_w(px(224.0)).text_center().text_sm().text_color(p.muted).child("Pago Móvil, Zelle, Binance, USDT, Wise…"))
             .on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx)))
@@ -368,29 +363,14 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
 fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let shown = shown_fields(t);
     let name = shown_name(t);
-    let menu_open = app.menu.is_open(&format!("pay:{}", t.id));
-    let tid = t.id.clone();
-    let mut more = div().relative().child(
-        icon_button(ElementId::Name(format!("pay-more-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.pay_toggle_menu(&tid, cx))),
-    );
-    if menu_open {
-        let actions: [(&'static str, IconName, &'static str, bool, bool); 4] = [
-            ("edit", IconName::Pencil, "Editar", false, false),
-            ("default", IconName::Star, "Usar por defecto", false, t.is_default),
-            ("copy", IconName::Copy, "Copiar los datos", false, false),
-            ("remove", IconName::TrashBin, "Eliminar", true, false),
-        ];
-        let rows: Vec<AnyElement> = actions
-            .into_iter()
-            .map(|(a, ico, label, danger, disabled)| {
-                let tc = t.clone();
-                let row = menu_row(format!("pay-act-{a}-{}", t.id), Some(ico), label, None, danger, disabled, p);
-                if disabled { row.into_any_element() } else { row.on_click(cx.listener(move |this, _ev, w, cx| this.pay_action(&tc, a, w, cx))).into_any_element() }
-            })
-            .collect();
-        more = more.child(below_end(app.menu.seq(), 32.0, panel_box(224.0, rows, p)));
-    }
+    let tm = t.clone();
+    let menu = vec![
+        MenuItem::new("edit", "Editar").icon(IconName::Pencil),
+        MenuItem::new("default", "Usar por defecto").icon(IconName::Star).disabled(t.is_default),
+        MenuItem::new("copy", "Copiar los datos").icon(IconName::Copy),
+        MenuItem::new("remove", "Eliminar").icon(IconName::TrashBin).danger(true),
+    ];
+    let more = crate::shared::more_menu(app, format!("pay-more-{}", t.id), BtnVariant::Ghost, menu, 224.0, move |this, a, w, cx| this.pay_action(&tm, a, w, cx), p, cx);
     let mut dl = div().flex().flex_1().flex_col().gap(px(6.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm();
     if shown.is_empty() {
         dl = dl.child(div().text_xs().text_color(p.muted).child("Sin datos. El cliente solo verá el nombre."));

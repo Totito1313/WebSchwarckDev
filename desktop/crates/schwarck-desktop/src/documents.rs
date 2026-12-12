@@ -1055,7 +1055,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     stats = stats.child(stat("El cliente", "Sin abrir", if d.has_share() { "Tiene enlace" } else { "Sin enlace compartido" }, None, p).icon(IconName::Eye));
 
     let lines: Vec<&DocLineItem> = d.items.iter().filter(|it| !it.name.is_empty() || it.price != 0.0).collect();
-    let lines_panel = panel("Líneas", None, None, lines_body(&d, &lines, &t, p), p);
+    let lines_panel = panel("Líneas", None, None, lines_body(app, &d, &lines, &t, p), p);
 
     // Panel «Cliente»: nombre, contacto de la copia del documento y «Ver ficha».
     let snap = d.customer.clone().unwrap_or_default();
@@ -1175,7 +1175,7 @@ pub fn render_doc_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
 }
 
 /// Panel «Líneas»: la `Table variant="secondary"` (`min-w-[480px]`) y el resumen de importes.
-fn lines_body(d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) -> Div {
+fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) -> Div {
     let cur = d.currency.as_str();
     // Hijos directos de `Card.Content` (`flex-col gap-1`): la tabla y el resumen (`mt-4`).
     let mut body = div().flex().flex_col().gap(px(4.0)).min_w(px(0.0));
@@ -1223,6 +1223,8 @@ fn lines_body(d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) 
             .child(col("Precio", Some(W_AMT), true, false, false))
             .child(col("Importe", Some(W_AMT), true, false, true));
         let hover = p.surface_tertiary.opacity(0.5);
+        // Con alguna foto, todas las líneas dejan su hueco y los conceptos quedan alineados.
+        let photos = lines.iter().any(|it| !it.image().is_empty());
         let rows = lines.iter().enumerate().map(|(i, it)| {
             let cell = |w: Option<f32>, end: bool| {
                 let c = div().px(px(16.0)).py(px(12.0)).text_sm().text_color(p.fg).flex().items_center();
@@ -1236,6 +1238,9 @@ fn lines_body(d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) 
             if !it.description.is_empty() {
                 concept = concept.child(div().text_xs().text_color(p.muted).child(it.description.clone()));
             }
+            let concept = if photos { div().flex().items_center().gap_token(Space::M).min_w(px(0.0)).child(crate::shared::photo_tile(app, it.image(), 44.0, p)).child(concept) } else { concept };
+            let unit = it.unit_text();
+            let qty = div().flex().flex_col().items_end().child(js_number(it.qty)).when(!unit.is_empty(), |d| d.child(div().text_xs().text_color(p.muted).child(unit)));
             div()
                 .id(ElementId::Name(format!("dc-line-{i}").into()))
                 .w_full()
@@ -1245,7 +1250,7 @@ fn lines_body(d: &DocRecord, lines: &[&DocLineItem], t: &DocTotals, p: Palette) 
                 .border_color(p.separator.opacity(0.5))
                 .hover(move |s| s.bg(hover))
                 .child(cell(None, false).child(concept))
-                .child(cell(Some(W_QTY), true).child(js_number(it.qty)))
+                .child(cell(Some(W_QTY), true).child(qty))
                 .child(cell(Some(W_AMT), true).child(money(it.price, cur)))
                 .child(cell(Some(W_AMT), true).child(money(it.qty * it.price, cur)))
         });
@@ -1369,6 +1374,7 @@ impl SchwarckApp {
         self.doc_page = Some(id.to_string());
         // «App del cliente» se vuelve a mirar al abrir (pudo crearse su portal mientras tanto).
         self.doc_edit.portal = None;
+        self.fetch_line_photos(id, cx);
         cx.notify();
     }
 

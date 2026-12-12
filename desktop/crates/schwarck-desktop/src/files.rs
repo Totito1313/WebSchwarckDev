@@ -267,11 +267,21 @@ impl SchwarckApp {
     }
 
     /// La copia local de un `storage://…` (para enseñar la imagen), si está en este equipo.
+    ///
+    /// Se pregunta en cada fotograma por cada foto a la vista: dónde está se recuerda, y solo se
+    /// comprueba que el archivo siga ahí.
     pub fn local_copy_of(&self, uri: &str) -> Option<PathBuf> {
+        if let Some(known) = self.media_paths.borrow().get(uri) {
+            return known.exists().then(|| known.clone());
+        }
         let (bucket, path) = st::parse_uri(uri)?;
         let file = st::find_by_location(&self.db, bucket, path)?;
         let local = st::local_path(&st::media_dir(), &file);
-        local.exists().then_some(local)
+        if !local.exists() {
+            return None;
+        }
+        self.media_paths.borrow_mut().insert(uri.to_string(), local.clone());
+        Some(local)
     }
 
     /// Baja a la carpeta `media` la copia de los `storage://…` que falten (subidos desde otro equipo

@@ -469,6 +469,8 @@ pub struct PickRow {
 pub enum PickLead {
     Person(String),
     Briefcase,
+    /// La foto de un servicio (o su icono, si no tiene).
+    Photo(String),
     None,
 }
 
@@ -1060,11 +1062,12 @@ impl SchwarckApp {
                 .snapshot
                 .catalog
                 .iter()
+                .filter(|it| !it.archived)
                 .map(|it| PickRow {
                     id: it.id.clone(),
                     label: if it.name.is_empty() { "Sin nombre".into() } else { it.name.clone() },
-                    sub: [money(it.price, &it.currency), it.description.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
-                    lead: PickLead::None,
+                    sub: [schwarck_core::catalog::price_text(it), it.category.clone(), it.description.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · "),
+                    lead: PickLead::Photo(it.image.clone()),
                 })
                 .collect(),
             EdPick::Library => self
@@ -1145,40 +1148,24 @@ impl SchwarckApp {
 
     /// `addItem(from)`: una línea nueva (o el servicio del catálogo, que ocupa la única línea vacía).
     pub(crate) fn ed_add_item(&mut self, from: Option<CatalogItem>, cx: &mut Context<Self>) {
-        let cur = self.doc_edit.text("/currency");
-        let warn = from
-            .as_ref()
-            .filter(|f| !f.currency.is_empty() && f.currency != cur)
-            .map(|f| format!("Ese precio está en {} y el documento en {}. Revísalo.", f.currency, cur));
-        let item = json!({
-            "id": ed::uid(),
-            "name": from.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
-            "description": from.as_ref().map(|f| f.description.clone()).unwrap_or_default(),
-            "qty": 1,
-            "price": num_value(from.as_ref().map(|f| f.price).unwrap_or(0.0)),
-            "image": from.as_ref().map(|f| f.image.clone()).unwrap_or_default(),
-        });
-        let is_from = from.is_some();
-        self.ed_change(cx, move |d, _| {
-            if !d.get("items").is_some_and(Value::is_array) {
-                d["items"] = json!([]);
-            }
-            let Some(items) = d["items"].as_array_mut() else { return };
-            let blank = items.len() == 1
-                && ed::text_of(items[0].get("name")).is_empty()
-                && ed::number_of(items[0].get("price")).unwrap_or(0.0) == 0.0;
-            if is_from && blank {
-                *items = vec![item];
-            } else {
-                items.push(item);
-            }
-        });
-        if !is_from {
+        let Some(it) = from else {
+            self.ed_change(cx, |d, _| {
+                if !d.get("items").is_some_and(Value::is_array) {
+                    d["items"] = json!([]);
+                }
+                if let Some(items) = d["items"].as_array_mut() {
+                    items.push(json!({ "id": ed::uid(), "name": "", "description": "", "qty": 1, "price": 0, "image": "" }));
+                }
+            });
             let n = self.doc_edit.doc["items"].as_array().map_or(0, Vec::len);
             self.doc_edit.pending_focus = Some(format!("/items/{}/name", n.saturating_sub(1)));
-        }
-        if let Some(w) = warn {
-            self.push_toast(w, Tone::Warning, cx);
+            return;
+        };
+        let mut notes = Vec::new();
+        self.ed_change(cx, |d, s| notes = schwarck_core::catalog::add_to_doc(d, &it, &ed::tax_of(s)));
+        self.catalog_tell(notes, cx);
+        if !it.image.is_empty() {
+            self.fetch_local_copies(vec![it.image.clone()], cx);
         }
     }
 
@@ -1700,6 +1687,7 @@ impl SchwarckApp {
                     let lead: Option<AnyElement> = match &r.lead {
                         PickLead::Person(name) => Some(person_avatar_sized(name, 32.0, p).into_any_element()),
                         PickLead::Briefcase => Some(icon(IconName::Briefcase, 16.0, p.muted).into_any_element()),
+                        PickLead::Photo(uri) => Some(crate::shared::photo_tile(self, uri, 36.0, p).into_any_element()),
                         PickLead::None => None,
                     };
                     let id = r.id.clone();

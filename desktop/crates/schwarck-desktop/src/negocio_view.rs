@@ -842,7 +842,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .py(px(8.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_secondary))
-                .child(div().size(px(36.0)).flex_none().flex().items_center().justify_center().rounded(px(12.0)).bg(p.surface_secondary).child(icon(ico, 16.0, p.muted)))
+                .child(icon_tile(ico, 36.0, None, p))
                 .child(
                     div()
                         .flex()

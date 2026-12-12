@@ -33,6 +33,8 @@ import {
   totals,
   uid,
   unitName,
+  unitText,
+  catalogItems,
 } from '../../../negocio-core.js';
 import { acceptance, accentColor } from '../../../negocio-sheet.js';
 import { BLOCKS, block } from '../../../negocio-propuesta.js';
@@ -215,12 +217,14 @@ export function Hoja({ doc, touch, redraw }) {
 
   /* Líneas */
   const addItem = (from) => {
-    const item = { id: uid(), name: from?.name || '', description: from?.description || '', qty: 1, price: from?.price || 0, image: from?.image || '' };
+    const item = { id: uid(), name: from?.name || '', description: from?.description || '', qty: 1, price: from?.price || 0, image: from?.image || '', ...(from?.id && { catalogId: from.id }), ...(from?.unit && { unit: from.unit }) };
     // Si la única línea está vacía, el servicio del catálogo ocupa su lugar.
     const blank = doc.items.length === 1 && !doc.items[0].name && !doc.items[0].price;
     change(() => {
       if (from && blank) doc.items = [item];
       else doc.items.push(item);
+      // Un servicio con impuesto lo trae a un documento que no tiene ninguno.
+      if (from?.taxed && !doc.tax) doc.tax = taxOf();
     });
     if (from?.currency && from.currency !== doc.currency) toast.warning(`Ese precio está en ${from.currency} y el documento en ${doc.currency}. Revísalo.`);
     // La hoja se vuelve a montar: el cursor va a la línea nueva cuando ya está pintada.
@@ -229,7 +233,7 @@ export function Hoja({ doc, touch, redraw }) {
   const openCatalog = (anchor) =>
     openPick(anchor, {
       placeholder: 'Buscar en el catálogo…',
-      items: state.catalog.map((it) => ({ id: it.id, label: it.name || 'Sin nombre', sub: [money(it.price, it.currency), it.description].filter(Boolean).join(' · '), item: it })),
+      items: catalogItems().map((it) => ({ id: it.id, label: it.name || 'Sin nombre', sub: [money(it.price, it.currency) + (it.unit ? ` / ${unitText(it.unit)}` : ''), it.category, it.description].filter(Boolean).join(' · '), item: it })),
       onPick: (x) => addItem(x.item),
       extra: (close) => (
         <button type="button" className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-start text-sm hover:bg-default" onClick={() => { close(); setForm({ kind: 'service', then: (it) => addItem(it) }); }}>

@@ -83,6 +83,19 @@ impl Studio {
     }
 }
 
+/// Una foto de mentira (un degradado) guardada como las de verdad. Devuelve su `storage://…`.
+fn photo(app: &SchwarckApp, name: &str, a: [u8; 3], b: [u8; 3]) -> String {
+    let (w, h) = (640u32, 360u32);
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        let t = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
+        image::Rgb([0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t) as u8))
+    });
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).expect("png");
+    let file = schwarck_core::storage::NewFile { kind: "photo".into(), bucket: schwarck_core::storage::BUCKET_FILES.into(), name: name.into(), mime: "image/png".into(), bytes, ..Default::default() };
+    schwarck_core::storage::stage_file(&app.db, &schwarck_core::storage::media_dir(), file).expect("foto").uri()
+}
+
 /// Un estudio con algo de todo: marcas, campañas, clientes, proyectos, páginas, biblioteca…
 pub(crate) fn fill(app: &mut SchwarckApp) {
     let today = today_iso();
@@ -125,8 +138,18 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     for i in 0..14i64 {
         app.db.save_expense(Expense { title: ["Figma", "Hosting", "Anuncios", "Taxi"][i as usize % 4].into(), category_id: cats[i as usize % 4].clone(), amount: 18.0 + 11.0 * i as f64, currency: "USD".into(), date: day(-i * 21), ..Default::default() }).expect("gasto");
     }
-    app.db.save_catalog_item(CatalogItem { name: "Página web".into(), description: "Diseño y desarrollo de una página con formulario de contacto.".into(), price: 600.0, currency: "USD".into(), ..Default::default() }).expect("servicio");
-    app.db.save_catalog_item(CatalogItem { name: "Logo".into(), description: "Tres propuestas y dos rondas de cambios.".into(), price: 180.0, currency: "EUR".into(), ..Default::default() }).expect("servicio");
+    let shot = |name: &str, a: [u8; 3], b: [u8; 3]| photo(app, name, a, b);
+    let photos = [shot("web.png", [14, 116, 144], [99, 102, 241]), shot("logo.png", [190, 24, 93], [251, 146, 60]), shot("fotos.png", [21, 128, 61], [250, 204, 21])];
+    for (name, description, price, currency, category, unit, image, taxed, archived) in [
+        ("Página web", "Diseño y desarrollo de una página con formulario de contacto.", 600.0, "USD", "Desarrollo", "", photos[0].as_str(), true, false),
+        ("Logo", "Tres propuestas y dos rondas de cambios.", 180.0, "EUR", "Diseño", "", photos[1].as_str(), false, false),
+        ("Soporte", "Arreglos, dudas y cambios pequeños.", 25.0, "USD", "Desarrollo", "hora", "", true, false),
+        ("Sesión de fotos", "Media jornada en tu local, con 30 fotos editadas.", 140.0, "USD", "Contenido", "sesion", photos[2].as_str(), false, false),
+        ("Tarjetas de visita", "", 40.0, "USD", "Diseño", "", "", false, true),
+    ] {
+        let it = CatalogItem { name: name.into(), description: description.into(), price, currency: currency.into(), category: category.into(), unit: unit.into(), image: image.into(), taxed, archived, ..Default::default() };
+        app.db.save_catalog_item(it).expect("servicio");
+    }
     for (i, (name, method, link)) in [("Zelle del estudio", "zelle", ""), ("Pago Móvil", "pagomovil", ""), ("Binance Pay", "binance", "https://pay.binance.com/x")].into_iter().enumerate() {
         let fields = vec![serde_json::json!({ "label": "Titular", "value": "Schwarck Developer" }), serde_json::json!({ "label": "Correo", "value": "pagos@schwarck.dev" })];
         app.db.save_pay_template(PayTemplate { name: name.into(), method: method.into(), link: link.into(), fields, is_default: i == 0, ..Default::default() }).expect("forma de cobro");
@@ -151,7 +174,16 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
                 currency: "USD".into(),
                 issue_date: day(-i * 24),
                 due_date: Some(day(-i * 24 + 12)),
-                items: vec![DocLineItem { name: "Página web".into(), qty: 1.0, price: total, ..Default::default() }],
+                items: {
+                    let mut lines = vec![DocLineItem { name: "Página web".into(), description: "Diseño y desarrollo, con formulario de contacto.".into(), qty: 1.0, price: total, ..Default::default() }];
+                    lines[0].extra.insert("image".into(), serde_json::json!(photos[0]));
+                    if i % 2 == 1 {
+                        let mut s = DocLineItem { name: "Soporte".into(), qty: 3.0, price: 25.0, ..Default::default() };
+                        s.extra.insert("unit".into(), serde_json::json!("hora"));
+                        lines.push(s);
+                    }
+                    lines
+                },
                 payments: if paid && i % 5 != 4 { vec![DocPaymentRecord { amount: total, date: day(-i * 24 + 5), method: "Transferencia".into(), ..Default::default() }] } else { Vec::new() },
                 ..Default::default()
             })
@@ -247,12 +279,15 @@ fn shots() {
     }
     // Todas las secciones.
     for (name, sec) in [
-        ("leads", Section::Leads), ("clientes", Section::Clientes), ("propuestas", Section::Propuestas), ("cotizaciones", Section::Cotizaciones), ("facturas", Section::Facturas), ("catalogo", Section::Catalogo),
+        ("leads", Section::Leads), ("clientes", Section::Clientes), ("propuestas", Section::Propuestas), ("cotizaciones", Section::Cotizaciones), ("facturas", Section::Facturas), ("catalogo", Section::Catalogo), ("catalogo-lista", Section::Catalogo),
         ("proyectos", Section::Proyectos), ("tareas", Section::Tareas), ("horas", Section::Horas), ("paginas", Section::Paginas), ("cobros", Section::Cobros), ("gastos", Section::Gastos),
         ("espacios", Section::Espacios), ("formas", Section::FormasCobro), ("biblioteca", Section::Biblioteca), ("archivos", Section::Archivos), ("copia", Section::Copia),
     ] {
         if s.wanted(&format!("sec-{name}")) {
-            s.app(|a, _, cx| a.go_section(sec, cx));
+            s.app(|a, _, cx| {
+                a.set_catalog_list(name.ends_with("-lista"), cx);
+                a.go_section(sec, cx);
+            });
             s.shot(&format!("sec-{name}"), 3000.0);
         }
     }
@@ -273,6 +308,28 @@ fn shots() {
             });
             s.shot(&format!("negocio-{tab}"), 3000.0);
         }
+    }
+    // Ventanas y menús abiertos.
+    if s.wanted("ventana-servicio") {
+        s.app(|a, w, cx| {
+            a.go_section(Section::Catalogo, cx);
+            let id = a.snapshot.catalog.iter().find(|x| x.name == "Página web").map(|x| x.id.clone()).expect("servicio");
+            a.open_edit_catalog(&id, w, cx);
+        });
+        s.shot("ventana-servicio", 3000.0);
+        s.app(|a, _, cx| a.close_modal(cx));
+    }
+    if s.wanted("menu-servicio") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Catalogo, cx);
+            let id = a.snapshot.catalog.iter().find(|x| x.name == "Logo").map(|x| x.id.clone()).expect("servicio");
+            let d = DocRecord { doc_type: "quote".into(), status: "draft".into(), currency: "USD".into(), customer_id: a.snapshot.customers[0].id.clone(), ..Default::default() };
+            a.db.save_doc(d).expect("borrador");
+            a.refresh_data();
+            a.toggle_menu(format!("split:cat-use-{id}"), cx);
+        });
+        s.shot("menu-servicio", 3000.0);
+        s.app(|a, _, cx| a.close_floating_menus(cx));
     }
     // Las fichas.
     for what in ["ficha-cliente", "ficha-proyecto", "ficha-tarea", "ficha-factura", "editor-factura", "ficha-publicacion", "ficha-campana", "ficha-marca"] {

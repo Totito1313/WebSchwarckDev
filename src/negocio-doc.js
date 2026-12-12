@@ -8,7 +8,7 @@ import {
   state, find, put, remove, uid, bus, saving, flushNow, totals, docStatus, money, amountText, numText, parseNum, round2,
   convert, dateText, todayISO, addDays, strongest, unitName, snapshotCustomer, snapshotBusiness, snapshotPayment, el, icon, iconButton, avatar, tag, empty, seg,
   toggle, menu, picker, confirmBox, toast, qr, autosize, safeLink, input, select, CURRENCIES, CURRENCY_CODES, METHODS,
-  methodLabel, DOC_WORD, DEFAULT_STYLE, api, pubOf, isSignable, isLocked, field,
+  methodLabel, DOC_WORD, DEFAULT_STYLE, api, pubOf, isSignable, isLocked, field, catalogItems,
 } from './negocio-core.js';
 import { go, customerForm, templateForm, catalogForm } from './negocio-views.js';
 import { ACCENTS, renderSheet, acceptance, stampText } from './negocio-sheet.js';
@@ -310,7 +310,7 @@ export function docEditor(id, { backTo } = {}) {
   }
 
   function addItem(from) {
-    const item = { id: uid(), name: from?.name || '', description: from?.description || '', qty: 1, price: from?.price || 0, image: from?.image || '' };
+    const item = { id: uid(), name: from?.name || '', description: from?.description || '', qty: 1, price: from?.price || 0, image: from?.image || '', ...(from?.id && { catalogId: from.id }), ...(from?.unit && { unit: from.unit }) };
     // Si la única línea está vacía, el servicio del catálogo ocupa su lugar.
     const blank = doc.items.length === 1 && !doc.items[0].name && !doc.items[0].price;
     if (from && blank) doc.items = [item];
@@ -324,7 +324,7 @@ export function docEditor(id, { backTo } = {}) {
   function pickFromCatalog(anchor) {
     picker(anchor, {
       placeholder: 'Buscar en el catálogo…',
-      items: () => state.catalog,
+      items: () => catalogItems(),
       label: (it) => it.name,
       sub: (it) => [money(it.price, it.currency), it.description].filter(Boolean).join(' · '),
       onPick: (it) => addItem(it),

@@ -20,6 +20,8 @@ pub enum Options {
     ExpenseCategories,
     /// Los proveedores guardados (el `ComboBox` de «Proveedor»).
     Vendors,
+    /// Las categorías que ya se usan en el catálogo (el `ComboBox` de «Categoría»).
+    CatalogCategories,
     /// `brands()`: las marcas de Marketing.
     Brands,
     /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
@@ -503,13 +505,18 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         ModalKind::NewCatalogItem | ModalKind::EditCatalogItem => base(
             if editing { "Editar servicio" } else { "Nuevo servicio" },
             if editing { "Guardar" } else { "Añadir al catálogo" },
-            560.0,
+            600.0,
             vec![
+                FieldSpec::new("image", "Foto", Photo).full(),
                 FieldSpec::new("name", "Nombre", Text).req("").full().ph("Diseño de interfaz"),
                 FieldSpec::new("description", "Descripción", Area(2)).full().ph("Lo que incluye, en una línea."),
+                FieldSpec::new("category", "Categoría", Combo(Options::CatalogCategories)).ph("Diseño"),
+                FieldSpec::new("unit", "Cómo se cobra", Select(Options::Static(schwarck_core::catalog::UNIT_OPTIONS))),
                 FieldSpec::new("price", "Precio", Amount),
                 FieldSpec::new("currency", "Moneda", Currency).full(),
-                FieldSpec::new("image", "Foto", Photo).full(),
+                FieldSpec::new("taxed", values.get("__tax").map_or("Lleva impuesto".to_string(), |t| format!("Lleva {t}")), Switch)
+                    .full()
+                    .desc("Al ponerlo en una factura o cotización sin impuesto, se le añade solo."),
             ],
         ),
         // `ProjectForm` (`Proyectos.jsx:77-164`): solo para editar; crear es el asistente `NuevoProyecto`.
@@ -1020,12 +1027,17 @@ mod tests {
         assert_eq!(new.title.as_ref(), "Nuevo servicio");
         assert_eq!(new.submit.as_ref(), "Añadir al catálogo");
         let keys: Vec<&str> = new.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, ["name", "description", "price", "currency", "image"]);
-        // La foto ocupa las dos columnas y vive fuera de los `InputState` (no gasta una ranura).
-        let photo = new.fields.last().unwrap();
+        assert_eq!(keys, ["image", "name", "description", "category", "unit", "price", "currency", "taxed"]);
+        // La foto abre la ventana, ocupa las dos columnas y vive fuera de los `InputState` (no gasta
+        // una ranura); lo mismo la unidad y el impuesto.
+        let photo = &new.fields[0];
         assert_eq!(photo.kind, FieldKind::Photo);
         assert!(photo.full);
+        assert_eq!(slots(&new)[0], Slot::Value);
         assert_eq!(slots(&new).last(), Some(&Slot::Value));
+        assert_eq!(new.fields[3].kind, FieldKind::Combo(Options::CatalogCategories));
+        let with_tax = form_spec(ModalKind::NewCatalogItem, false, &BTreeMap::from([("__tax", "IVA 16 %".to_string())]));
+        assert_eq!(with_tax.fields.last().unwrap().label.as_ref(), "Lleva IVA 16 %");
         let edit = form_spec(ModalKind::EditCatalogItem, true, &v);
         assert_eq!(edit.title.as_ref(), "Editar servicio");
         assert_eq!(edit.submit.as_ref(), "Guardar");

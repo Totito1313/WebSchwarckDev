@@ -841,6 +841,16 @@ impl DocLineItem {
     pub fn image(&self) -> &str {
         self.extra.get("image").and_then(Value::as_str).map(str::trim).unwrap_or("")
     }
+
+    /// El servicio del catálogo del que salió, si salió de uno.
+    pub fn catalog_id(&self) -> &str {
+        self.extra.get("catalogId").and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// Cómo se cobra (`catalog::UNITS`), escrito para esta cantidad: «2 horas» → `horas`.
+    pub fn unit_text(&self) -> String {
+        crate::catalog::unit_text(self.extra.get("unit").and_then(Value::as_str).unwrap_or(""), self.qty)
+    }
 }
 
 /// La copia de los datos del cliente que guarda cada documento (`snapshotCustomer`).
@@ -1650,6 +1660,18 @@ pub struct CatalogItem {
     /// La foto del servicio (`ServiceForm`): una URL o `''`. Sale junto a la línea en los documentos.
     #[serde(default, deserialize_with = "de_str")]
     pub image: String,
+    /// La categoría (texto libre: «Diseño», «Desarrollo»).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    /// Cómo se cobra (`catalog::UNITS`): vacío es precio fijo.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// Lleva impuesto: al ponerlo en un documento sin impuesto, se le añade el del negocio.
+    #[serde(default, deserialize_with = "de_bool", skip_serializing_if = "std::ops::Not::not")]
+    pub taxed: bool,
+    /// Archivado: no se ofrece al facturar, pero se conserva con su historial.
+    #[serde(default, deserialize_with = "de_bool", skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
     #[serde(rename = "updatedAt", default)]
     pub updated_at: String,
     /// Lo que la web guarde y aquí no se usa (`createdAt`, campos futuros) se conserva al guardar.

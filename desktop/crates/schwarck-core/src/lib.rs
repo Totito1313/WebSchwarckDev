@@ -8,6 +8,7 @@
 
 pub mod backup;
 pub mod chat;
+pub mod catalog;
 pub mod db;
 pub mod editor;
 pub mod inicio;

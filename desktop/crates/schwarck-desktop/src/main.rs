@@ -36,6 +36,7 @@ mod portal_view;
 mod spaces_view;
 mod projects;
 mod richtext;
+mod servicios_view;
 mod shared;
 mod widget_grid;
 mod task_page;
@@ -698,6 +699,11 @@ pub struct SchwarckApp {
     /// «price_desc», «used», «recent»).
     pub catalog_filter: &'static str,
     pub catalog_sort: &'static str,
+    /// La categoría que se ve (vacía: todas) y si el catálogo va en lista en vez de en tarjetas.
+    pub catalog_category: String,
+    pub catalog_list: bool,
+    /// Dónde está en este equipo cada `storage://…` ya encontrado (`files.rs`).
+    pub media_paths: std::cell::RefCell<std::collections::HashMap<String, std::path::PathBuf>>,
     pub docs_chart_focus: Option<usize>,
     pub docs_donut_focus: Option<usize>,
     /// Ficha abierta de un documento (`#/documentos/<id>`): ocupa la lista de su tipo.
@@ -982,18 +988,19 @@ impl SchwarckApp {
                     {
                         this.payment_field_changed(key, cx);
                     }
-                    if matches!(this.active_modal, Some(ModalKind::NewExpense | ModalKind::EditExpense))
+                    if matches!(this.active_modal, Some(ModalKind::NewExpense | ModalKind::EditExpense | ModalKind::NewCatalogItem | ModalKind::EditCatalogItem))
                         && let Some(key) = this.form_key_of(st.entity_id())
                     {
                         // Lo que pone el código (al abrir, al elegir uno) ya está guardado: solo lo
                         // escrito a mano abre la lista.
                         let typed = st.read(cx).value().to_string();
-                        if key == "vendor" && this.form_values.get("vendor").map(String::as_str) != Some(typed.as_str()) {
-                            this.form_values.insert("vendor", typed);
-                            if this.form_open_select != Some("vendor") {
+                        let combo = key == "vendor" || (key == "category" && matches!(this.active_modal, Some(ModalKind::NewCatalogItem | ModalKind::EditCatalogItem)));
+                        if combo && this.form_values.get(key).map(String::as_str) != Some(typed.as_str()) {
+                            this.form_values.insert(key, typed);
+                            if this.form_open_select != Some(key) {
                                 this.form_seq += 1;
                             }
-                            this.form_open_select = Some("vendor");
+                            this.form_open_select = Some(key);
                             this.form_combo_all = false;
                         }
                         if this.form_error.is_some() {
@@ -1080,6 +1087,7 @@ impl SchwarckApp {
         .detach();
         // `localStorage['negocio-tareas-vista']`: el tablero salvo que se eligiera la lista.
         let tasks_board = db.get_meta(tasks::VIEW_META).ok().flatten().as_deref() != Some("list");
+        let catalog_list = db.get_meta(servicios_view::VIEW_META).ok().flatten().as_deref() == Some("list");
 
         copia_view::startup(&db);
         let mut app = Self {
@@ -1188,6 +1196,9 @@ impl SchwarckApp {
             docs_filter: "all",
             catalog_filter: "all",
             catalog_sort: "name",
+            catalog_category: String::new(),
+            catalog_list,
+            media_paths: Default::default(),
             docs_chart_focus: None,
             docs_donut_focus: None,
             doc_page: None,
@@ -1734,6 +1745,11 @@ impl SchwarckApp {
         if section == Section::Gastos {
             self.gastos_ensure_categories();
         }
+        // El catálogo enseña las fotos: las subidas desde otro equipo se bajan al entrar.
+        self.catalog_category.clear();
+        if section == Section::Catalogo {
+            self.catalog_fetch_photos(cx);
+        }
         // Marketing abre en su vista (sin pieza, campaña ni marca abiertas) y trae sus marcas.
         self.mk.post = None;
         self.mk.campaign = None;
@@ -2064,46 +2080,6 @@ impl SchwarckApp {
         self.ed_put_new(doc, cx);
     }
 
-    /// Catálogo › «Facturar» / «Cotizar»: un documento nuevo con el servicio ya puesto como línea
-    /// (avisa si su moneda no es la del documento).
-    pub fn catalog_use(&mut self, item_id: &str, doc_type: &'static str, cx: &mut Context<Self>) {
-        let Some(item) = self.snapshot.catalog.iter().find(|x| x.id == item_id).cloned() else {
-            return self.push_toast("Ese servicio ya no está en el catálogo", Tone::Danger, cx);
-        };
-        // El documento nace con la línea puesta (como «Añadir del catálogo» en la hoja).
-        let mut doc = self.ed_new_doc(doc_type);
-        self.stamp_space_json(&mut doc);
-        let cur = schwarck_core::editor::text_of(doc.get("currency"));
-        doc["items"] = serde_json::json!([{
-            "id": schwarck_core::editor::uid(),
-            "name": item.name,
-            "description": item.description,
-            "qty": 1,
-            "price": item.price,
-            "image": item.image,
-        }]);
-        if !item.currency.is_empty() && item.currency != cur {
-            self.push_toast(format!("Ese precio está en {} y el documento en {cur}. Revísalo.", item.currency), Tone::Warning, cx);
-        }
-        self.go_section(if doc_type == "quote" { Section::Cotizaciones } else { Section::Facturas }, cx);
-        self.ed_put_new(doc, cx);
-    }
-
-    /// Catálogo › «Duplicar»: una copia con «(copia)» en el nombre, para variar precio o detalle.
-    pub fn catalog_duplicate(&mut self, item_id: &str, cx: &mut Context<Self>) {
-        let Some(mut item) = self.snapshot.catalog.iter().find(|x| x.id == item_id).cloned() else {
-            return;
-        };
-        item.id = String::new();
-        item.extra.clear();
-        item.name = format!("{} (copia)", item.name);
-        let name = item.name.clone();
-        match self.db.save_catalog_item(item) {
-            Ok(_) => self.reload(format!("{name} está en el catálogo"), Tone::Success, cx),
-            Err(e) => self.push_toast(format!("No se pudo duplicar: {e}"), Tone::Danger, cx),
-        }
-    }
-
     /// Factura o cotización nueva ya a nombre del cliente (desde su ficha): moneda y datos del cliente
     /// copiados como en `newDoc(type, customer)`.
     pub fn create_doc_for_customer(&mut self, doc_type: &'static str, customer_id: &str, cx: &mut Context<Self>) {
@@ -2133,7 +2109,7 @@ impl SchwarckApp {
     }
 
     /// Guarda el borrador recién creado y lo abre en el editor.
-    fn ed_put_new(&mut self, doc: serde_json::Value, cx: &mut Context<Self>) {
+    pub(crate) fn ed_put_new(&mut self, doc: serde_json::Value, cx: &mut Context<Self>) {
         match self.db.save_doc_value(&doc) {
             Ok(rec) => {
                 self.editing_doc_id = Some(rec.id);
@@ -2718,6 +2694,10 @@ impl SchwarckApp {
             ("price", forms::amount_text_es(it.price)),
             ("currency", if it.currency.is_empty() { "USD".to_string() } else { it.currency }),
             ("image", it.image),
+            ("category", it.category),
+            ("unit", it.unit),
+            ("taxed", if it.taxed { "1".into() } else { String::new() }),
+            ("__tax", self.tax_label()),
         ]);
         self.prefill_form(ModalKind::EditCatalogItem, values, window, cx);
     }
@@ -2997,6 +2977,14 @@ impl SchwarckApp {
         self.palette_scroll.scroll_to_item(self.palette_sel.min(last));
         cx.notify();
         true
+    }
+
+    /// Baja las fotos de las líneas de un documento que no estén en este equipo.
+    pub(crate) fn fetch_line_photos(&mut self, doc_id: &str, cx: &mut Context<Self>) {
+        let uris: Vec<String> = self.snapshot.docs.iter().filter(|d| d.id == doc_id).flat_map(|d| d.items.iter().map(|it| it.image().to_string())).filter(|u| !u.is_empty()).collect();
+        if !uris.is_empty() {
+            self.fetch_local_copies(uris, cx);
+        }
     }
 
     pub fn open_doc_editor(&mut self, doc_id: &str, cx: &mut Context<Self>) {
@@ -3357,6 +3345,8 @@ impl SchwarckApp {
             ModalKind::NewCatalogItem => {
                 v.insert("price", "0".into());
                 v.insert("currency", "USD".into());
+                v.insert("unit", String::new());
+                v.insert("__tax", self.tax_label());
             }
             ModalKind::NewTask => {
                 v.insert("priority", "medium".into());
@@ -3600,6 +3590,9 @@ impl SchwarckApp {
                 it.price = amount("price");
                 it.currency = cur("currency");
                 it.image = text("image");
+                it.category = text("category");
+                it.unit = text("unit");
+                it.taxed = !text("taxed").is_empty();
                 let name = it.name.clone();
                 let saved = self.db.save_catalog_item(it);
                 if let Err(e) = &saved {
@@ -4077,6 +4070,7 @@ impl SchwarckApp {
                         let q = forms::plain(&typed);
                         let all: Vec<(String, String)> = match opts {
                             forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
+                            forms::Options::CatalogCategories => schwarck_core::catalog::categories(&self.snapshot.catalog).into_iter().map(|(c, _)| (c.clone(), c)).collect(),
                             _ => Vec::new(),
                         };
                         let shown: Vec<(String, String)> =
@@ -4090,7 +4084,15 @@ impl SchwarckApp {
                                 .map(|(n, (id, name))| {
                                     let selected = name.eq_ignore_ascii_case(&typed);
                                     hero_listbox_item(ElementId::Name(format!("fcbo-{key}-{n}").into()), name, None, selected, false, p)
-                                        .on_click(cx.listener(move |this, _ev, window, cx| this.expense_vendor_picked(&id, window, cx)))
+                                        .on_click(cx.listener(move |this, _ev, window, cx| {
+                                            if key == "vendor" {
+                                                this.expense_vendor_picked(&id, window, cx);
+                                            } else {
+                                                this.form_set_text(key, &id, window, cx);
+                                                this.form_open_select = None;
+                                                cx.notify();
+                                            }
+                                        }))
                                         .into_any_element()
                                 })
                                 .collect()
@@ -4194,7 +4196,8 @@ impl SchwarckApp {
                         .gap(px(12.0))
                         .child(
                             div()
-                                .size(px(64.0))
+                                .w(px(112.0))
+                                .aspect_ratio(4.0 / 3.0)
                                 .flex_none()
                                 .flex()
                                 .items_center()
@@ -4203,7 +4206,7 @@ impl SchwarckApp {
                                 .rounded(px(16.0))
                                 .bg(p.surface_secondary)
                                 .child(match self.form_values.get(key).and_then(|v| self.local_copy_of(v)) {
-                                    Some(path) => gpui::img(path).size(px(64.0)).into_any_element(),
+                                    Some(path) => gpui::StyledImage::object_fit(gpui::img(path), gpui::ObjectFit::Cover).size_full().rounded(px(16.0)).into_any_element(),
                                     None => icon(IconName::Box, 24.0, p.muted).into_any_element(),
                                 }),
                         )
@@ -4213,7 +4216,7 @@ impl SchwarckApp {
                                 .flex_col()
                                 .gap(px(4.0))
                                 .child(buttons)
-                                .child(div().text_xs().text_color(p.muted).child("Sale junto a la línea en facturas, cotizaciones y propuestas.")),
+                                .child(div().text_xs().text_color(p.muted).child("Se ve en su tarjeta, al elegirlo en una factura, en la línea del documento y en el PDF.")),
                         )
                         .into_any_element()
                 }
@@ -4502,6 +4505,7 @@ impl SchwarckApp {
                 schwarck_core::dinero::sorted_categories(&self.snapshot.categories, false).into_iter().map(|c| (c.id.clone(), c.name.clone())).collect()
             }
             forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
+            forms::Options::CatalogCategories => Vec::new(),
             forms::Options::Brands => schwarck_core::marketing::sorted_brands(&self.snapshot.brands).into_iter().map(|b| (b.id.clone(), b.name.clone())).collect(),
             forms::Options::PayMethods => self.pay_method_options(),
             forms::Options::Spaces => self.space_options(true),
@@ -5186,7 +5190,7 @@ impl SchwarckApp {
             Section::Propuestas => documents::render_documents(self, "proposal", p, cx),
             Section::Cotizaciones => documents::render_documents(self, "quote", p, cx),
             Section::Facturas => documents::render_documents(self, "invoice", p, cx),
-            Section::Catalogo => views::render_catalog(self, p, cx).into_any_element(),
+            Section::Catalogo => servicios_view::render(self, p, cx),
             Section::Proyectos => projects::render_projects(self, p, cx),
             Section::Tareas => tasks::render_tasks(self, p, cx),
             Section::Horas => hours::render_hours(self, p, cx),
@@ -7751,6 +7755,72 @@ mod create_panel_tests {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
+    }
+
+    /// El catálogo: la categoría filtra, la lista y las tarjetas se recuerdan, lo archivado deja de
+    /// ofrecerse al facturar y un servicio entra en un borrador desde su tarjeta, con su unidad, su
+    /// foto y su impuesto.
+    #[gpui::test]
+    fn the_catalog_feeds_the_documents(cx: &mut TestAppContext) {
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("catalog", cx);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(1000.0)));
+        app.update(cx, |a, cx| {
+            crate::shots::fill(a);
+            a.go_section(Section::Catalogo, cx);
+        });
+        repaint(cx);
+        let id_of = |app: &gpui::Entity<SchwarckApp>, cx: &mut gpui::VisualTestContext, name: &str| app.read_with(cx, |a, _| a.snapshot.catalog.iter().find(|x| x.name == name).map(|x| x.id.clone()).expect("servicio"));
+        let (web, soporte) = (id_of(&app, cx, "Página web"), id_of(&app, cx, "Soporte"));
+        // La foto llena el ancho de la tarjeta.
+        let web_photo: &'static str = Box::leak(format!("cat-photo-{web}").into_boxed_str());
+        let b = cx.debug_bounds(web_photo).expect("la foto en su tarjeta");
+        assert!(f32::from(b.size.width) > 280.0 && f32::from(b.size.height) > 150.0, "{b:?}");
+        // Por categoría solo quedan los suyos.
+        app.update(cx, |a, cx| {
+            a.catalog_category = "Contenido".into();
+            cx.notify();
+        });
+        repaint(cx);
+        assert!(cx.debug_bounds(web_photo).is_none(), "fuera de su categoría no sale");
+        app.update(cx, |a, cx| {
+            a.catalog_category.clear();
+            a.catalog_archive(&web, true, cx);
+        });
+        repaint(cx);
+        assert!(cx.debug_bounds(web_photo).is_none(), "archivado, sale de la lista");
+        let offered = app.update(cx, |a, cx| {
+            a.doc_edit.pick = Some(doc_editor::EdPick::Catalog);
+            let rows = a.ed_pick_rows(cx);
+            a.doc_edit.pick = None;
+            rows.into_iter().map(|r| r.label).collect::<Vec<_>>()
+        });
+        assert!(!offered.iter().any(|n| n == "Página web") && offered.iter().any(|n| n == "Soporte"), "{offered:?}");
+        // A un borrador, desde la flecha de «Facturar».
+        let draft = app.update(cx, |a, cx| {
+            a.catalog_archive(&web, false, cx);
+            let d = a.db.save_doc(DocRecord { doc_type: "quote".into(), status: "draft".into(), currency: "USD".into(), ..Default::default() }).expect("borrador");
+            a.refresh_data();
+            d.id
+        });
+        repaint(cx);
+        assert!(cx.debug_bounds(web_photo).is_some(), "vuelve al catálogo");
+        real_click(cx, &format!("cat-use-{soporte}-more"));
+        app.update(cx, |a, cx| a.catalog_add_to(&soporte, &draft, cx));
+        repaint(cx);
+        app.read_with(cx, |a, _| {
+            assert_eq!(a.editing_doc_id.as_deref(), Some(draft.as_str()), "se abre el borrador");
+            let d = a.snapshot.docs.iter().find(|d| d.id == draft).expect("guardado");
+            assert_eq!((d.items.len(), d.items[0].catalog_id(), d.items[0].unit_text().as_str()), (1, soporte.as_str(), "hora"));
+            assert_eq!(d.tax.as_ref().map(|t| t.rate), Some(16.0), "lleva su impuesto");
+        });
+        app.update(cx, |a, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Catalogo, cx);
+            a.set_catalog_list(true, cx);
+        });
+        repaint(cx);
+        assert_eq!(app.read_with(cx, |a, _| a.db.get_meta(servicios_view::VIEW_META).ok().flatten()).as_deref(), Some("list"));
     }
 
     /// Todas las secciones y todas las fichas se pintan con datos dentro, en ancho y en estrecho. Una

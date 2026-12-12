@@ -29,6 +29,11 @@
     "receipt": "REC",
     "proposal": "PRO"
   },
+  "catalog": {
+    "fields": { "category": "texto libre", "unit": "clave de units; vacía es precio fijo", "taxed": "lleva el impuesto del negocio", "archived": "no se ofrece al facturar" },
+    "units": ["", "hora", "dia", "mes", "año", "pieza", "pagina", "sesion"],
+    "line": { "catalogId": "el servicio del que salió la línea", "unit": "la unidad del servicio" }
+  },
   "widgets": {
     "sizes": ["xs", "s", "m", "l", "xl"],
     "boardsInSettings": {

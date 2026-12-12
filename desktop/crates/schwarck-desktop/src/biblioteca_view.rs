@@ -3,7 +3,6 @@
 //! reutilizan en las facturas, cotizaciones y propuestas. Las reglas están en
 //! `schwarck_core::negocio` (`library`, `lib_filter`, `lib_save_*`…).
 
-use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::shared::labeled;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
@@ -304,10 +303,6 @@ impl SchwarckApp {
         self.lib_close(cx);
     }
 
-    fn lib_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
-        self.toggle_menu(format!("lib:{key}"), cx);
-    }
-
     fn lib_action(&mut self, x: &LibItem, action: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.menu.close();
         match action {
@@ -445,36 +440,19 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
 }
 
 fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, uses: &std::collections::HashMap<String, usize>, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let key = format!("item:{}:{}", if x.section { "s" } else { "b" }, x.id);
     let total = if x.section { n_sections } else { n_blocks };
-    let menu_open = app.menu.is_open(&format!("lib:{key}"));
     let tag = format!("{}-{}", if x.section { "s" } else { "b" }, x.id);
     let (tone, ico) = if x.section { (Tone::Accent, IconName::SquareArticle) } else { (Tone::Warning, IconName::LayoutHeaderCellsLarge) };
     let (xo, xe, xb) = (x.clone(), x.clone(), x.clone());
-    let mut more = div().relative().child(
-        icon_button(ElementId::Name(format!("lib-more-{tag}").into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p).on_click(cx.listener({
-            let key = key.clone();
-            move |this, _ev, _w, cx| this.lib_toggle_menu(key.clone(), cx)
-        })),
-    );
-    if menu_open {
-        let actions: [(&'static str, IconName, &'static str, bool, bool); 5] = [
-            ("edit", IconName::Pencil, "Editar", false, false),
-            ("dup", IconName::Copy, "Duplicar", false, false),
-            ("up", IconName::ArrowUp, "Subir", false, x.i == 0),
-            ("down", IconName::ArrowDown, "Bajar", false, x.i + 1 >= total),
-            ("remove", IconName::TrashBin, "Quitar de la biblioteca", true, false),
-        ];
-        let rows: Vec<AnyElement> = actions
-            .into_iter()
-            .map(|(a, ico, label, danger, disabled)| {
-                let xa = x.clone();
-                let row = menu_row(format!("lib-act-{a}-{tag}"), Some(ico), label, None, danger, disabled, p);
-                if disabled { row.into_any_element() } else { row.on_click(cx.listener(move |this, _ev, w, cx| this.lib_action(&xa, a, w, cx))).into_any_element() }
-            })
-            .collect();
-        more = more.child(below_end(app.menu.seq(), 32.0, panel_box(208.0, rows, p)));
-    }
+    let xm = x.clone();
+    let menu = vec![
+        MenuItem::new("edit", "Editar").icon(IconName::Pencil),
+        MenuItem::new("dup", "Duplicar").icon(IconName::Copy),
+        MenuItem::new("up", "Subir").icon(IconName::ArrowUp).disabled(x.i == 0),
+        MenuItem::new("down", "Bajar").icon(IconName::ArrowDown).disabled(x.i + 1 >= total),
+        MenuItem::new("remove", "Quitar de la biblioteca").icon(IconName::TrashBin).danger(true),
+    ];
+    let more = crate::shared::more_menu(app, format!("lib-more-{tag}"), BtnVariant::Ghost, menu, 208.0, move |this, a, w, cx| this.lib_action(&xm, a, w, cx), p, cx);
     let excerpt = {
         let t = x.excerpt().trim().to_string();
         if t.is_empty() { "Sin texto todavía.".to_string() } else { t }

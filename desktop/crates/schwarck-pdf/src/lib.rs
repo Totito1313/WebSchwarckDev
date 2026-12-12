@@ -186,6 +186,14 @@ fn decode_thumb(bytes: &[u8]) -> Option<PdfImage> {
     Some(PdfImage { w, h, rgb, alpha: (!opaque).then_some(alpha) })
 }
 
+/// La cantidad de una línea: «2.00», o «2 horas» si se cobra por unidad.
+fn qty_text(item: &schwarck_core::models::DocLineItem) -> String {
+    match item.unit_text() {
+        u if u.is_empty() => format!("{:.2}", item.qty),
+        u => truncate(&format!("{} {u}", schwarck_core::models::js_number(item.qty).replace('.', ",")), 11),
+    }
+}
+
 /// El hueco que ocupa una imagen dentro de un cuadrado de `side` sin deformarla.
 fn fit_box(w: u32, h: u32, side: f32) -> (f32, f32) {
     let (w, h) = (w as f32, h as f32);
@@ -421,7 +429,7 @@ pub fn render_doc_pdf_bytes_with_images(doc: &DocRecord, customer: Option<&Custo
         }
         let line_total = item.qty * item.price;
         draw_text(&mut c, f_reg, 9.5, label_x, y + 1.0, text_dark, &truncate(item.label(), label_chars));
-        draw_text(&mut c, f_reg, 9.5, 345.0, y + 1.0, text_dark, &format!("{:.2}", item.qty));
+        draw_text(&mut c, f_reg, 9.5, 345.0, y + 1.0, text_dark, &qty_text(item));
         draw_text(&mut c, f_reg, 9.5, 405.0, y + 1.0, text_dark, &format!("{:.2}", item.price));
         draw_text(&mut c, f_bold, 9.5, 480.0, y + 1.0, text_dark, &format!("{:.2}", line_total));
         stroke_line(&mut c, 44.0, y - 5.0, 551.0, y - 5.0, 0.4, line);
@@ -734,6 +742,18 @@ mod tests {
     /// Cuántas veces sale `needle` en el PDF.
     fn count(hay: &[u8], needle: &[u8]) -> usize {
         hay.windows(needle.len()).filter(|w| *w == needle).count()
+    }
+
+    #[test]
+    fn the_quantity_carries_its_unit() {
+        let line = |qty: f64, unit: &str| {
+            let mut it = schwarck_core::models::DocLineItem { qty, ..Default::default() };
+            it.extra.insert("unit".into(), serde_json::json!(unit));
+            qty_text(&it)
+        };
+        assert_eq!(line(2.0, ""), "2.00");
+        assert_eq!(line(1.0, "hora"), "1 hora");
+        assert_eq!(line(2.5, "hora"), "2,5 horas");
     }
 
     #[test]

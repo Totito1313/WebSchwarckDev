@@ -331,14 +331,21 @@ fn has_obj(doc: &Value, key: &str) -> bool {
 
 /// Aviso de las imágenes: aquí todavía no se suben (se ven y se cambian en la web).
 
+/// La cantidad con su unidad debajo («2 / horas») cuando la línea se cobra por unidad.
+fn with_unit(field: impl IntoElement, item: &Value, qty: f64) -> Div {
+    let unit = schwarck_core::catalog::unit_text(&ed::text_of(item.get("unit")), qty);
+    let d = div().flex().flex_col().min_w(px(0.0)).child(field);
+    if unit.is_empty() { d } else { d.child(div().text_right().text_size(px(11.0)).text_color(hx(FAINT)).child(unit)) }
+}
+
 /* ── La hoja ───────────────────────────────────────────────────────────── */
 
 impl SchwarckApp {
     /// La imagen de la hoja (`storage://…`): su copia en este equipo, recortada para llenar su
     /// hueco; si todavía no está (se baja al abrir la hoja) o no es de Storage, el icono.
-    fn sheet_image(&self, uri: &str, icon_px: f32) -> AnyElement {
-        match self.local_copy_of(uri) {
-            Some(local) => gpui::StyledImage::object_fit(gpui::img(local), gpui::ObjectFit::Cover).size_full().into_any_element(),
+    fn sheet_image(&self, uri: &str, icon_px: f32, radius: f32) -> AnyElement {
+        match crate::shared::photo_fill(self, uri, gpui::Corners::all(px(radius))) {
+            Some(img) => img,
             None => icon(IconName::Picture, icon_px, hx(FAINT)).into_any_element(),
         }
     }
@@ -613,7 +620,7 @@ impl SchwarckApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(self.sheet_image(&image, 20.0))
+                    .child(self.sheet_image(&image, 20.0, 12.0))
                     .child(
                         div()
                             .id(ElementId::Name(format!("sh-media-x-{ver}-{i}").into()))
@@ -706,7 +713,7 @@ impl SchwarckApp {
                     .absolute()
                     .size_full(),
                 )
-                .child(sh_cols(desc, sh_in(qty_el, qf), sh_in(price_el, pf), amount, del))
+                .child(sh_cols(desc, with_unit(sh_in(qty_el, qf), item, qty), sh_in(price_el, pf), amount, del))
                 .child(handle);
             sec = sec.child(row);
         }
@@ -848,6 +855,8 @@ impl SchwarckApp {
                 v.insert("price", forms::amount_text_es(ed::number_of(it.get("price")).unwrap_or(0.0)));
                 v.insert("currency", cur);
                 v.insert("image", ed::text_of(it.get("image")));
+                v.insert("unit", ed::text_of(it.get("unit")));
+                v.insert("__tax", this.tax_label());
                 this.ed_open_form(ModalKind::NewCatalogItem, AfterForm::CatalogSave, Some(v), w, cx);
             }))
             .into_any_element()
@@ -1726,7 +1735,7 @@ impl SchwarckApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(self.sheet_image(&shot_uri, 28.0));
+                        .child(self.sheet_image(&shot_uri, 28.0, 14.0));
                     let shot_ptr = it_ptr(j, "image");
                     let pick = div().absolute().top(px(10.0)).left(px(10.0)).child(
                         sh_button(ElementId::Name(format!("pb-shot-pick-{ver}-{i}-{j}").into()), true, false, IconName::Picture, if has { "Cambiar imagen" } else { "Poner imagen" }, false)
@@ -1768,7 +1777,7 @@ impl SchwarckApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(self.sheet_image(&fig_uri, 28.0)),
+                                .child(self.sheet_image(&fig_uri, 28.0, 18.0)),
                         )
                         .child(
                             div().absolute().top(px(12.0)).left(px(12.0)).child({

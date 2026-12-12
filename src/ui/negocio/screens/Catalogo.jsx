@@ -3,12 +3,12 @@
 import { useMemo, useState } from 'react';
 import { Box, Pencil, Plus, TrashBin } from '@gravity-ui/icons';
 import { Button, ButtonGroup, Card, Input, Label, SearchField, TextArea, TextField, toast } from '@heroui/react';
-import { money, put, remove, uid } from '../../../negocio-core.js';
+import { money, put, remove, uid, UNITS, unitText } from '../../../negocio-core.js';
 import { Empty, PageHeader } from '../../kit/parts.jsx';
 import { go, useCrm } from '../store.js';
 import { base } from '../domain.js';
 import { CurrencyPicker } from '../currency.jsx';
-import { AmountField, ConfirmButton, FormModal } from '../fields.jsx';
+import { AmountField, ConfirmButton, FormModal, SelectField } from '../fields.jsx';
 import { UploadButton } from '../upload.jsx';
 
 const plain = (s = '') => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -19,6 +19,7 @@ export function ServiceForm({ item, prefill, onClose, onSaved }) {
   const [price, setPrice] = useState(Number(it.price) || 0);
   const [currency, setCurrency] = useState(it.currency || base());
   const [image, setImage] = useState(it.image || '');
+  const [unit, setUnit] = useState(it.unit || '');
   return (
     <FormModal
       title={item ? 'Editar servicio' : 'Nuevo servicio'}
@@ -27,7 +28,7 @@ export function ServiceForm({ item, prefill, onClose, onSaved }) {
       onSubmit={(f) => {
         const name = String(f.name || '').trim();
         if (!name) return false;
-        const saved = { ...it, name, description: String(f.description || '').trim(), price, currency, image };
+        const saved = { ...it, name, description: String(f.description || '').trim(), category: String(f.category || '').trim(), unit, price, currency, image };
         put('catalog', saved);
         toast.success(item ? 'Servicio guardado' : `${name} está en el catálogo`);
         onSaved?.(saved);
@@ -42,6 +43,11 @@ export function ServiceForm({ item, prefill, onClose, onSaved }) {
         <Label>Descripción</Label>
         <TextArea rows={2} placeholder="Lo que incluye, en una línea." />
       </TextField>
+      <TextField name="category" defaultValue={it.category || ''} maxLength={60}>
+        <Label>Categoría</Label>
+        <Input placeholder="Diseño" />
+      </TextField>
+      <SelectField label="Cómo se cobra" value={unit || 'fijo'} onChange={(v) => setUnit(v === 'fijo' ? '' : v)} options={UNITS.map(([id, label]) => [id || 'fijo', label])} />
       <AmountField label="Precio" value={price} onChange={setPrice} />
       <CurrencyPicker label="Moneda" value={currency} onChange={setCurrency} showName={false} className="sm:col-span-2" />
       <div className="flex items-center gap-3 sm:col-span-2">
@@ -71,7 +77,7 @@ export function Catalogo({ isNew }) {
   const [adding, setAdding] = useState(false);
   const items = useMemo(() => {
     const q = plain(query.trim());
-    return [...state.catalog].filter((it) => !q || plain(`${it.name} ${it.description}`).includes(q)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    return state.catalog.filter((it) => !it.archived && (!q || plain(`${it.name} ${it.description} ${it.category || ''}`).includes(q))).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [state, v, query]);
   const close = () => {
     setAdding(false);
@@ -112,7 +118,10 @@ export function Catalogo({ isNew }) {
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="truncate font-medium">{it.name}</span>
                   <span className="line-clamp-2 text-xs text-muted">{it.description || 'Sin descripción'}</span>
-                  <span className="sw-figure mt-1 text-xl">{money(Number(it.price) || 0, it.currency)}</span>
+                  <span className="mt-1 flex items-baseline gap-1">
+                    <span className="sw-figure text-xl">{money(Number(it.price) || 0, it.currency)}</span>
+                    {it.unit && <span className="text-xs text-muted">/ {unitText(it.unit)}</span>}
+                  </span>
                 </div>
                 <ButtonGroup size="sm" variant="ghost">
                   <Button isIconOnly aria-label={`Editar ${it.name}`} onPress={() => setEditing(it)}>

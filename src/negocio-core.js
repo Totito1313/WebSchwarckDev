@@ -287,6 +287,26 @@ const nfFree = new Intl.NumberFormat('es-VE', { maximumFractionDigits: 4, useGro
 export const amountText = (v) => nf2.format(v || 0);
 export const numText = (v) => nfFree.format(v || 0);
 
+/** Cómo se cobra un servicio del catálogo: [clave, nombre, singular, plural] (`schwarck_core::catalog::UNITS`). */
+export const UNITS = [
+  ['', 'Precio fijo', '', ''],
+  ['hora', 'Por hora', 'hora', 'horas'],
+  ['dia', 'Por día', 'día', 'días'],
+  ['mes', 'Por mes', 'mes', 'meses'],
+  ['año', 'Por año', 'año', 'años'],
+  ['pieza', 'Por pieza', 'pieza', 'piezas'],
+  ['pagina', 'Por página', 'página', 'páginas'],
+  ['sesion', 'Por sesión', 'sesión', 'sesiones'],
+];
+/** La unidad escrita para una cantidad: «hora», «horas» o nada si es precio fijo. */
+export const unitText = (unit, qty = 1) => {
+  const u = UNITS.find(([k]) => k === (unit || ''));
+  if (!u) return String(unit);
+  return Number(qty) === 1 ? u[2] : u[3];
+};
+/** Lo que se ofrece al facturar: el catálogo sin lo archivado. */
+export const catalogItems = () => state.catalog.filter((it) => !it.archived);
+
 export function money(value, code = 'USD') {
   const c = CURRENCIES[code] || { sign: code, after: true };
   const n = nf2.format(Math.abs(value) || 0);
