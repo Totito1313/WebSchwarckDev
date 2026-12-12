@@ -99,7 +99,7 @@ impl SchwarckApp {
     }
 
     /// «Hacer copia ahora».
-    fn bk_make_now(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn bk_make_now(&mut self, cx: &mut Context<Self>) {
         self.copia.busy = "make";
         match bk::make_backup(&self.db, &bk::backups_dir(), "manual", false) {
             Ok(_) => {

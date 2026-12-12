@@ -1229,7 +1229,8 @@ impl SchwarckApp {
             neg,
             lib,
             formas: formas_view::FormasUi::default(),
-            copia: copia_view::CopiaUi::default(),
+            // La lista de copias de este equipo, para el widget de Inicio y la pantalla.
+            copia: copia_view::CopiaUi { list: Some(schwarck_core::backup::list_backups(&schwarck_core::backup::backups_dir())), ..Default::default() },
             editing_campaign: None,
             hours_note,
             hours_t_project: String::new(),
@@ -7466,6 +7467,17 @@ mod create_panel_tests {
             a.refresh_data();
         });
         tour(cx);
+        // Inicio con los widgets de las funciones nuevas (sin red: conversaciones y portal sin
+        // cargar, y luego Conexiones con su informe).
+        app.update(cx, |a, cx| {
+            for id in ["chat", "mk_week", "campaigns", "portal", "claude", "spaces", "backup", "health"] {
+                let size = schwarck_core::models::HOME_WIDGET_SIZES.iter().find(|(w, _, _)| *w == id).map(|(_, _, d)| d.to_string()).expect("tamaño");
+                a.home_layout.push(schwarck_core::models::HomeWidgetSlot { id: id.into(), size });
+            }
+            a.go_section(Section::Resumen, cx);
+        });
+        frames(cx);
+        assert!(crate::views::HOME_WIDGETS_CATALOG.iter().all(|w| schwarck_core::models::HOME_WIDGET_SIZES.iter().any(|(id, _, _)| *id == w.id)), "cada widget tiene sus tamaños");
         // Mi negocio: cada pestaña, Conexiones con un informe sin red (bien, lenta y caída).
         app.update(cx, |a, cx| {
             use schwarck_core::health::{Probe, Report};
@@ -7489,6 +7501,9 @@ mod create_panel_tests {
             frames(cx);
         }
         app.update(cx, |a, _| assert_eq!(a.neg.health.as_ref().map(|r| r.score()), Some((5, 7))));
+        // Inicio otra vez, ya con el informe de Conexiones.
+        app.update(cx, |a, cx| a.go_section(Section::Resumen, cx));
+        frames(cx);
         // Espacios: el formulario con su icono (de la lista y sin icono) y la marca en la lista.
         app.update(cx, |a, cx| a.go_section(Section::Espacios, cx));
         app.update_in(cx, |a, w, cx| a.space_open_new(None, w, cx));

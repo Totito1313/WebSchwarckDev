@@ -66,6 +66,14 @@ pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
     WidgetMeta { id: "docs", title: "Documentos recientes", desc: "Lo último que tocaste en facturas, cotizaciones y propuestas.", icon: IconName::SquareArticle, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: &["s", "m", "l"], default_size: "s" },
     WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Cobros, firmas, documentos, gastos y clientes nuevos.", icon: IconName::LayoutHeaderCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
+    WidgetMeta { id: "chat", title: "Conversaciones", desc: "Los hilos de tus clientes en el portal y lo que falta por leer.", icon: IconName::Comment, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "mk_week", title: "Marketing esta semana", desc: "Lo que sale en los próximos siete días y lo que espera aprobación.", icon: IconName::Megaphone, sizes: &["s", "m", "l"], default_size: "m" },
+    WidgetMeta { id: "campaigns", title: "Campañas en marcha", desc: "Su avance en publicaciones y en leads.", icon: IconName::Flag, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "portal", title: "Portal de clientes", desc: "Portales activos, lo que te enviaron y las peticiones.", icon: IconName::Smartphone, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: &["s"], default_size: "s" },
+    WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: &["m", "l"], default_size: "m" },
+    WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: &["s"], default_size: "s" },
+    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: &["s", "m"], default_size: "s" },
 ];
 
 pub struct ShortcutMeta {
@@ -979,6 +987,243 @@ fn widget_header_with_ctx(
         row = row.child(el);
     }
     Some(row.child(ctx_btn).into_any_element())
+}
+
+/// Una fila pulsable dentro de un widget de Inicio (no responde mientras se personaliza).
+fn feature_row(id: String, p: Palette) -> gpui::Stateful<gpui::Div> {
+    div().id(ElementId::Name(id.into())).w_full().flex().items_center().gap(px(10.0)).rounded(px(14.0)).px(px(8.0)).py(px(7.0)).cursor_pointer().hover(move |s| s.bg(p.surface_secondary))
+}
+
+/// Vacío dentro de un widget de Inicio: el texto y una acción.
+fn feature_empty(text: &str, action: AnyElement, p: Palette) -> gpui::Div {
+    div().w_full().h_full().flex().flex_col().items_center().justify_center().gap(px(10.0)).px(px(12.0)).py(px(16.0)).text_center().child(div().text_sm().text_color(p.muted).child(text.to_string())).child(action)
+}
+
+/// Los widgets de Inicio de las funciones de Crecer y Negocio.
+fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let today = today_iso();
+    let month = today[..7].to_string();
+    let go = |sec: Section, label: &'static str, key: &'static str, cx: &mut Context<SchwarckApp>| -> AnyElement {
+        widget_more_link(ElementId::Name(format!("hw-more-{key}").into()), label, p).on_click(cx.listener(move |this, _ev, _w, cx| {
+            if !this.home_editing {
+                this.go_section(sec, cx);
+            }
+        })).into_any_element()
+    };
+    match id {
+        "chat" => {
+            let open_chat = |id: &'static str, label: &'static str, cx: &mut Context<SchwarckApp>| {
+                hero_button_icon(id, IconName::Comment, label, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    if !this.home_editing {
+                        this.go_section(Section::Portal, cx);
+                        this.portal_go_tab("chat", cx);
+                    }
+                })).into_any_element()
+            };
+            let act = widget_header_with_ctx("chat", editing, None, p, cx);
+            let body: AnyElement = match app.portal.chat.as_ref() {
+                None => feature_empty("Las conversaciones se cargan al abrirlas.", open_chat("hw-chat-open", "Abrir conversaciones", cx), p).into_any_element(),
+                Some(data) => {
+                    let threads = data.threads();
+                    let unread: usize = threads.iter().map(|t| t.unread).sum();
+                    if threads.is_empty() {
+                        feature_empty("Todavía nadie te ha escrito.", open_chat("hw-chat-open", "Escribir a un portal", cx), p).into_any_element()
+                    } else {
+                        let mut list = div().flex().flex_col();
+                        for t in threads.iter().take(4) {
+                            list = list.child(
+                                feature_row(format!("hw-chat-{}", t.key), p)
+                                    .child(div().size(px(8.0)).flex_none().rounded_full().bg(if t.unread > 0 { p.accent } else { p.surface_tertiary }))
+                                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(if t.unread > 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).text_color(p.fg).child(t.title.clone())).child(div().truncate().text_xs().text_color(p.muted).child(t.last.text())))
+                                    .when(t.unread > 0, |d| d.child(schwarck_ui::hero_chip_sized(t.unread.to_string(), Tone::Accent, ChipVariant::Soft, schwarck_ui::ChipSize::Sm, None, false, p)))
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        if !this.home_editing {
+                                            this.go_section(Section::Portal, cx);
+                                            this.portal_go_tab("chat", cx);
+                                        }
+                                    })),
+                            );
+                        }
+                        div().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(if unread == 0 { "Todo leído".to_string() } else if unread == 1 { "1 mensaje sin leer".to_string() } else { format!("{unread} mensajes sin leer") })).child(list).into_any_element()
+                    }
+                }
+            };
+            widget_pro("Conversaciones", None, act, false, body, p).into_any_element()
+        }
+        "mk_week" => {
+            let act = widget_header_with_ctx("mk_week", editing, Some(go(Section::Marketing, "Marketing", "mkw", cx)), p, cx);
+            let horizon = schwarck_core::models::add_days_iso(&today, 6);
+            let mut week: Vec<&schwarck_core::models::Post> = app.snapshot.posts.iter().filter(|x| x.status != "publicado" && x.date.as_str() >= today.as_str() && x.date <= horizon).collect();
+            week.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
+            let to_approve = app.snapshot.posts.iter().filter(|x| matches!(x.status.as_str(), "guion" | "diseno")).count();
+            let body: AnyElement = if week.is_empty() {
+                feature_empty("Nada en los próximos siete días.", hero_button_icon("hw-mk-new", IconName::Plus, "Nueva publicación", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    if !this.home_editing {
+                        this.go_section(Section::Marketing, cx);
+                        this.mk_new_post(None, None, None, None, cx);
+                    }
+                })).into_any_element(), p).into_any_element()
+            } else {
+                let mut list = div().flex().flex_col();
+                for x in week.iter().take(5) {
+                    let pid = x.id.clone();
+                    let b = app.snapshot.brands.iter().find(|b| b.id == x.brand_id);
+                    list = list.child(
+                        feature_row(format!("hw-mk-{}", x.id), p)
+                            .child(crate::marketing_view::brand_mark(b, 22.0, 6.0))
+                            .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", if x.date == today { "Hoy".to_string() } else { crate::marketing_view::weekday_date(&x.date) }, schwarck_core::marketing::format_label(&x.format)))))
+                            .child(crate::marketing_view::post_status_chip(&x.status, p))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                if !this.home_editing {
+                                    this.go_section(Section::Marketing, cx);
+                                    this.mk_open_post(&pid, cx);
+                                }
+                            })),
+                    );
+                }
+                div().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("{} en 7 días · {} por aprobar", week.len(), to_approve))).child(list).into_any_element()
+            };
+            widget_pro("Marketing esta semana", None, act, false, body, p).into_any_element()
+        }
+        "campaigns" => {
+            let act = widget_header_with_ctx("campaigns", editing, Some(go(Section::Marketing, "Campañas", "cmp", cx)), p, cx);
+            let active: Vec<&schwarck_core::models::Campaign> = app.snapshot.campaigns.iter().filter(|c| c.status == "active").collect();
+            let body: AnyElement = if active.is_empty() {
+                div().p(px(12.0)).text_sm().text_color(p.muted).child("Ninguna campaña en marcha.").into_any_element()
+            } else {
+                let mut list = div().flex().flex_col().gap(px(10.0)).px(px(8.0));
+                for c in active.iter().take(3) {
+                    let s = schwarck_core::marketing::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
+                    let share = if s.posts.is_empty() { 0.0 } else { s.published.len() as f32 / s.posts.len() as f32 };
+                    let color = crate::marketing_view::hexc(if c.color.is_empty() { schwarck_core::marketing::CAMPAIGN_COLORS[0] } else { &c.color });
+                    list = list.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(div().flex().items_center().gap(px(8.0)).child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), color, 22.0)).child(div().flex_1().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone())).child(div().text_xs().text_color(p.muted).child(format!("{} leads", s.leads.len()))))
+                            .child(crate::marketing_view::meter_row("Publicadas", format!("{}/{}", s.published.len(), s.posts.len()), share, color, p)),
+                    );
+                }
+                list.into_any_element()
+            };
+            widget_pro("Campañas en marcha", None, act, false, body, p).into_any_element()
+        }
+        "portal" => {
+            let act = widget_header_with_ctx("portal", editing, Some(go(Section::Portal, "Portal", "ptl", cx)), p, cx);
+            let body: AnyElement = match app.portal.summary.as_ref() {
+                None => feature_empty("El portal se carga al abrirlo con tu cuenta.", go(Section::Portal, "Abrir el portal", "ptl2", cx), p).into_any_element(),
+                Some(s) => {
+                    let asks = app.portal.asks.as_ref().map(Vec::len).unwrap_or(0);
+                    let figure = |label: &str, value: usize| div().flex_1().flex().flex_col().rounded(px(14.0)).bg(p.surface_secondary).p(px(10.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string())).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+                    div().flex().flex_col().gap(px(8.0)).px(px(8.0)).child(div().flex().gap(px(8.0)).child(figure("Portales activos", s.active())).child(figure("Peticiones", asks))).child(div().flex().gap(px(8.0)).child(figure("Sin ver", s.unseen)).child(figure("Te enviaron", s.sent))).into_any_element()
+                }
+            };
+            widget_pro("Portal de clientes", None, act, false, body, p).into_any_element()
+        }
+        "claude" => {
+            let act = widget_header_with_ctx("claude", editing, None, p, cx);
+            let by_claude = app.snapshot.posts.iter().filter(|x| x.extra.get("origin").and_then(serde_json::Value::as_str) == Some("claude") && x.date.starts_with(&month)).count();
+            let connected = app.neg.health.as_ref().and_then(|r| r.negocio_mcp.as_ref()).is_some();
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .px(px(8.0))
+                .child(hero_chip(if connected { "Conectado" } else { "Sin comprobar" }, if connected { Tone::Success } else { Tone::Default }, ChipVariant::Soft, None, false, p))
+                .child(div().flex().items_baseline().gap(px(6.0)).child(sw_figure(by_claude.to_string(), 26.0, p.fg)).child(div().text_xs().text_color(p.muted).child("cargadas este mes")))
+                .child(hero_button_icon("hw-claude", IconName::Sparkles, "Conectar Claude", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    if !this.home_editing {
+                        this.mk_open_claude(cx);
+                    }
+                })));
+            widget_pro("Claude", None, act, false, body, p).into_any_element()
+        }
+        "spaces" => {
+            let act = widget_header_with_ctx("spaces", editing, Some(go(Section::Espacios, "Espacios", "sps", cx)), p, cx);
+            let sn = &app.snapshot_all;
+            let mut list = div().flex().flex_col();
+            for (s, depth) in schwarck_core::spaces::tree(&app.spaces, false).into_iter().filter(|(_, d)| *d == 0).take(6) {
+                let _ = depth;
+                let ids = schwarck_core::spaces::with_descendants(&app.spaces, &s.id);
+                let open = sn.tasks.iter().filter(|t| t.status != "done" && ids.contains(&schwarck_core::spaces::task_space(t, &sn.projects))).count();
+                let hours: f64 = sn.time_entries.iter().filter(|e| e.date.starts_with(&month) && ids.contains(&schwarck_core::spaces::entry_space(e, &sn.tasks, &sn.projects))).map(|e| e.minutes).sum::<f64>() / 60.0;
+                let sid = s.id.clone();
+                list = list.child(
+                    feature_row(format!("hw-sp-{}", s.id), p)
+                        .child(crate::marks::space_mark(s, 26.0))
+                        .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(s.name.clone())).child(div().text_xs().text_color(p.muted).child(s.key.clone())))
+                        .child(div().flex_none().flex().flex_col().items_end().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("{:.0} h", hours))).child(div().text_xs().text_color(p.muted).child(format!("{open} abiertas"))))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !this.home_editing {
+                                this.set_space_filter(schwarck_core::spaces::SpaceFilter::One(sid.clone()), cx);
+                                this.go_section(Section::Proyectos, cx);
+                            }
+                        })),
+                );
+            }
+            widget_pro("Espacios", Some("Tareas abiertas y horas de este mes".into()), act, false, list, p).into_any_element()
+        }
+        "backup" => {
+            let act = widget_header_with_ctx("backup", editing, Some(go(Section::Copia, "Copias", "bk", cx)), p, cx);
+            let now = schwarck_core::work::now_ms();
+            let latest = app.copia.list.as_ref().and_then(|l| l.first());
+            let safe = latest.and_then(|b| schwarck_core::portal::parse_ms(&b.at)).is_some_and(|t| now - t < 3 * 86_400_000);
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .px(px(8.0))
+                .child(div().flex().items_center().gap(px(10.0)).child(crate::copia_view::round_icon(if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation }, 40.0, 14.0, if safe { p.tone_soft_bg(Tone::Success) } else { p.tone_soft_bg(Tone::Warning) }, if safe { p.tone_fg(Tone::Success) } else { p.tone_fg(Tone::Warning) })).child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if safe { "A salvo" } else { "Hace días sin copia" })).child(div().text_xs().text_color(p.muted).child(latest.map(|b| format!("Última {}", schwarck_core::backup::ago(&b.at, now))).unwrap_or_else(|| "Todavía ninguna".into())))))
+                .child(hero_button_icon("hw-bk-make", IconName::FloppyDisk, "Hacer copia ahora", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    if !this.home_editing {
+                        this.bk_make_now(cx);
+                    }
+                })));
+            widget_pro("Copia de seguridad", None, act, false, body, p).into_any_element()
+        }
+        _ => {
+            let act = widget_header_with_ctx("health", editing, None, p, cx);
+            let body: AnyElement = match app.neg.health.as_ref() {
+                None => feature_empty("Mide Supabase, la web y Claude.", hero_button_icon("hw-health-check", IconName::ArrowsRotateRight, if app.neg.health_busy { "Comprobando…" } else { "Comprobar" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    if !this.home_editing {
+                        this.neg_check_health(cx);
+                    }
+                })).into_any_element(), p).into_any_element(),
+                Some(r) => {
+                    let (good, total) = r.score();
+                    let dot = |probe: Option<&schwarck_core::health::Probe>| {
+                        let c = match probe.map(|x| x.level()) {
+                            Some(schwarck_core::health::Level::Ok) => p.success,
+                            Some(schwarck_core::health::Level::Slow) => p.warning,
+                            Some(schwarck_core::health::Level::Down) => p.danger,
+                            None => p.muted,
+                        };
+                        div().size(px(8.0)).flex_none().rounded_full().bg(c)
+                    };
+                    let line = |label: &str, probe: Option<&schwarck_core::health::Probe>| div().flex().items_center().gap(px(8.0)).py(px(3.0)).child(dot(probe)).child(div().flex_1().text_sm().text_color(p.fg).child(label.to_string())).child(div().text_xs().text_color(p.muted).child(probe.map(|x| x.text()).unwrap_or_else(|| "Sin sesión".into())));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .px(px(8.0))
+                        .child(div().text_xs().text_color(p.muted).child(format!("{good} de {total} bien")))
+                        .child(line("Servidor de Supabase", r.server.as_ref()))
+                        .child(line("Tu base de datos", r.database.as_ref()))
+                        .child(line("La web", r.web.as_ref()))
+                        .into_any_element()
+                }
+            };
+            let more = widget_more_link("hw-more-health", "Conexiones", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                if !this.home_editing {
+                    this.go_section(Section::MiNegocio, cx);
+                    this.neg_go_tab("conexiones", cx);
+                }
+            })).into_any_element();
+            let act = act.or(Some(more));
+            widget_pro("Conexiones", None, act, false, body, p).into_any_element()
+        }
+    }
 }
 
 fn render_home_widget_slot(
@@ -4119,6 +4364,9 @@ fn render_home_widget_slot(
                 .child(Textarea::new(&app.in_home_notes).appearance(false));
             widget_pro("Notas", None, act, false, div().w_full().h_full().child(area), p).into_any_element()
         }
+
+        /* ── Las funciones nuevas: conversaciones, marketing, portal, Claude, espacios, copia y conexiones ── */
+        "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" => feature_widget(app, slot.id.as_str(), editing, p, cx),
 
         /* ── 15. Lo último que pasó (`Actividad`: `activity(8)` en un `Timeline`) ── */
         _ => {

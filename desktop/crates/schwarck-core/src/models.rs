@@ -1749,6 +1749,14 @@ pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
     ("docs", &["s", "m", "l"], "m"),
     ("notes", &["s", "m", "l"], "s"),
     ("activity", &["s", "m", "l"], "s"),
+    ("chat", &["s", "m"], "s"),
+    ("mk_week", &["s", "m", "l"], "m"),
+    ("campaigns", &["s", "m"], "s"),
+    ("portal", &["s", "m"], "s"),
+    ("claude", &["s"], "s"),
+    ("spaces", &["m", "l"], "m"),
+    ("backup", &["s"], "s"),
+    ("health", &["s", "m"], "s"),
 ];
 
 /// `readLayout`: quita widgets que no existen y corrige tamaños que no admiten; vacía, la de siempre.
