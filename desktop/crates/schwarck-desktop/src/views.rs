@@ -4842,11 +4842,15 @@ pub fn render_leads(
             scroll_shadow("leads-kanban-ss", div()
                 .id("leads-kanban-scroll")
                 .track_scroll(&app.kanban_scroll)
+                .debug_selector(|| "leads-kanban-scroll".into())
                 .w_full()
+                .min_w(px(0.0))
+                .flex()
                 .overflow_x_scroll()
                 .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
                 .pb(px(12.0))
-                .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
+                .child(div().debug_selector(|| "leads-kanban-cols".into()).flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
+                .depth(crate::shared::BOARD_SHADOW)
                 .into_any_element()
         }
 

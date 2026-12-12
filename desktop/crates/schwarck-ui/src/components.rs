@@ -1054,51 +1054,51 @@ fn toast_card(seq: u64, msg: SharedString, tone: Tone, p: Palette) -> Div {
     };
     let fg = p.tone_fg(tone);
     let badge_bg = p.tone_soft_bg(tone);
-    // Línea de tiempo restante: se vacía de derecha a izquierda mientras el aviso sigue visible.
-    let timer = div()
-        .absolute()
-        .left_0()
-        .bottom_0()
-        .h(px(2.0))
-        .w_full()
-        .bg(fg.opacity(0.45))
+    // `Toast` de Hero UI: tarjeta `overlay` redondeada, icono en su insignia y el texto. El tiempo
+    // que le queda va en una pista fina DENTRO del relleno (con sus esquinas redondas), no pegada
+    // al borde, donde el radio de la tarjeta la cortaba.
+    let fill = div()
+        .h_full()
+        .rounded_full()
+        .bg(fg.opacity(0.55))
         .with_animation(
             ElementId::Name(format!("toast-timer-{seq}").into()),
             gpui::Animation::new(std::time::Duration::from_millis(TOAST_MS)),
             |this, delta| this.w(gpui::relative(1.0 - delta)),
         );
+    let track = div().w_full().h(px(3.0)).rounded_full().bg(p.surface_tertiary).child(fill);
     div()
-        .relative()
-        .overflow_hidden()
-        .rounded(px(18.0))
+        .min_w(px(280.0))
+        .max_w(px(420.0))
+        .rounded(px(20.0))
         .bg(p.overlay)
-        .border_1()
-        .border_color(p.border)
         .shadow(p.overlay_shadow())
         .px(px(14.0))
-        .py(px(10.0))
+        .pt(px(12.0))
+        .pb(px(10.0))
         .flex()
-        .items_center()
+        .flex_col()
         .gap(px(10.0))
         .child(
             div()
-                .w(px(24.0))
-                .h(px(24.0))
-                .rounded_full()
-                .bg(badge_bg)
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(icon(ico, 14.0, fg)),
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(badge_bg)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(ico, 15.0, fg)),
+                )
+                .child(div().flex_1().min_w(px(0.0)).text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(msg)),
         )
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.fg)
-                .child(msg),
-        )
-        .child(timer)
+        .child(track)
 }
 
 /// Compatibilidad simple de píldora sin registro (para usos estáticos puntuales).

@@ -193,3 +193,19 @@ Solo visual, sin atajos nuevos. Probado en Linux (cargo test: 105 + 74 + 22); en
 - **Formularios de creación** con el icono y el color de su zona en la cabecera.
 - **Espacio de lo nuevo**: tareas sin proyecto, documentos, gastos, leads, publicaciones y páginas creados con un espacio a la vista se quedan en él. Con «Todos» no cambia.
 - Arreglo: un dato no finito (0/0) en una gráfica ya no rompe el trazo.
+
+## Lista de Alan de problemas de UX, primera tanda (12 de diciembre)
+
+**La app ya no tiene atajos de teclado.** Alan lo pidió porque Alt+2 escribe @ en su teclado. Quedan solo Tab (mover el foco en formularios) y Esc (cerrar). Fuera: Ctrl+K, Ctrl+N, Ctrl+1..6, Alt+0..9, Ctrl+F, F1/Ctrl+/ (y su hoja, `shortcuts_view.rs` borrado), F5/Ctrl+R, Ctrl+B/I en Páginas y Ctrl+Intro en comentarios. Lo que dicen las secciones de arriba sobre atajos ya no vale. **No añadir atajos ni nada de teclado.**
+
+Componentes compartidos en `shared.rs` (usarlos en vez de dibujar otro):
+- `segmented(...)`: selector en píldora deslizante (Track). Ya en Horas, Calendario/Copys, Gastos y Biblioteca.
+- `copy_menu_button(...)`: un botón «Copiar ▾» con desplegable que dice qué copia y de qué fechas, y aviso al copiar. Ya en Horas (semana, semana pasada, mes, mes pasado) y en Cobros (cierre de este mes y del pasado).
+- `BOARD_SHADOW`: ancho de la sombra de los tableros que se deslizan de lado.
+
+Arreglos:
+- **Tableros que no se deslizaban** (Marketing › Tablero, Leads › Embudo, Tareas en tablero y la tira del repaso del mes): la fila de columnas tomaba el ancho de la caja, así que el scroll medía cero y no había ni deslizamiento ni sombra. Ahora la caja es `flex()` y la fila `flex_none()`. Prueba: `mk-board-cols` más ancho que `mk-board-scroll`.
+- Aviso (toast): la línea de progreso va dentro de la tarjeta como barra fina, no pegada al borde y cortada por la esquina.
+- El stepper (`number_stepper`) ya no se estira a todo el ancho (copias automáticas).
+
+Probar en Windows: que Alt+2 escribe @ en cualquier campo; que Marketing › Tablero y Leads › Embudo se deslizan con la rueda (con Shift) y el touchpad, con sombra a los lados; «Copiar ▾» en Horas y en Cobros, y el aviso al copiar; las píldoras de Calendario/Copys y de Gastos.

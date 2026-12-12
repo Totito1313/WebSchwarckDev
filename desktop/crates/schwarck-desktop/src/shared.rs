@@ -12,6 +12,11 @@ use gpui::{AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement,
 use schwarck_ui::*;
 use std::rc::Rc;
 
+/// Ancho de la sombra de los tableros que se deslizan de lado (Marketing › Tablero, Leads ›
+/// Embudo): ancha, como el `ScrollShadow` de Hero UI, para que la columna cortada se vea a medias
+/// a propósito y no como un corte seco.
+pub const BOARD_SHADOW: f32 = 72.0;
+
 /// Una opción de un desplegable compartido.
 pub struct MenuChoice {
     pub key: &'static str,

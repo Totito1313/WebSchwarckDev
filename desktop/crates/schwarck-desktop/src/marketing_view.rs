@@ -736,7 +736,7 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
 fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let mut list: Vec<&Post> = month_posts.iter().map(|x| **x).collect();
     list.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
-    let mut strip = div().flex().gap(px(8.0)).pb(px(4.0));
+    let mut strip = div().flex().flex_none().gap(px(8.0)).pb(px(4.0));
     for x in &list {
         let id = x.id.clone();
         let color = hexc(if x.color.is_empty() { "#00b8d4" } else { &x.color });
@@ -797,7 +797,7 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, p: Palette,
     let body: AnyElement = if list.is_empty() {
         div().text_sm().text_color(p.muted).child("Cuando planifiques el mes verás aquí sus portadas en orden.").into_any_element()
     } else {
-        scroll_shadow("mk-rv-ss", div().id("mk-rv-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(strip), ScrollAxis::Horizontal, p.surface).into_any_element()
+        scroll_shadow("mk-rv-ss", div().id("mk-rv-scroll").w_full().min_w(px(0.0)).flex().overflow_x_scroll().child(strip), ScrollAxis::Horizontal, p.surface).into_any_element()
     };
     surface_card(p)
         .w_full()
@@ -914,14 +914,18 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
     }
     // `min_w(0)`: sin él, el contenedor crecía hasta el ancho de las seis columnas y no había ni
     // scroll ni sombra; así se queda del ancho de la página y lo que no cabe se desliza.
+    // `flex()` + `flex_none()` en la fila: sin ellos la fila tomaba el ancho de la caja, las
+    // columnas se salían por encima y el scroll medía cero (ni deslizaba ni pintaba sombra).
     scroll_shadow("mk-board-ss", div()
         .id("mk-board-scroll")
         .debug_selector(|| "mk-board-scroll".into())
         .w_full()
         .min_w(px(0.0))
+        .flex()
         .overflow_x_scroll()
         .pb(px(12.0))
-        .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg)
+        .child(div().debug_selector(|| "mk-board-cols".into()).flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg)
+        .depth(crate::shared::BOARD_SHADOW)
         .into_any_element()
 }
 

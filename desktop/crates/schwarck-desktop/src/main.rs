@@ -7174,6 +7174,9 @@ mod create_panel_tests {
         frames(cx);
         let board = bounds(cx, "mk-board-scroll");
         assert!(f32::from(board.size.width) < 1100.0, "el tablero cabe en la ventana: {board:?}");
+        // Y sus columnas sí son más anchas que la caja, así que hay algo que deslizar (y sombra a la derecha).
+        let cols = bounds(cx, "mk-board-cols");
+        assert!(f32::from(cols.size.width) > f32::from(board.size.width) + 100.0, "las columnas desbordan la caja: {cols:?} vs {board:?}");
         // El calendario con sus copys como modo.
         app.update(cx, |a, cx| {
             a.mk_go_view("calendario", cx);

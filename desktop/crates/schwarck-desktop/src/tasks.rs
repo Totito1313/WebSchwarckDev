@@ -1015,10 +1015,13 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
         .id("tk-board-scroll")
         .track_scroll(&app.kanban_scroll)
         .w_full()
+        .min_w(px(0.0))
+        .flex()
         .overflow_x_scroll()
         .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
         .pb(px(12.0))
-        .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).pt(px(6.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
+        .child(div().flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).pt(px(6.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
+        .depth(crate::shared::BOARD_SHADOW)
         .into_any_element()
 }
 

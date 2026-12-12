@@ -424,7 +424,10 @@ pub fn number_stepper(
                 .child(label.into()),
         )
         .child(
+            // `self_start`: el control mide lo que su contenido, nunca el ancho de la tarjeta.
             div()
+                .self_start()
+                .flex_none()
                 .p(px(4.0))
                 .rounded_full()
                 .bg(p.surface_tertiary)
