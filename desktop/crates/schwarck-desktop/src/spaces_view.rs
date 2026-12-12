@@ -31,7 +31,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let header = page_header(
         "Negocio",
         "Espacios",
-        "Dónde se trabaja: cada cliente o frente en su espacio, con subdivisiones si hace falta. Elegir uno arriba (Alt+1…9) muestra solo lo suyo y lo de sus subdivisiones.",
+        "Dónde se trabaja: cada cliente o frente en su espacio, con subdivisiones si hace falta. Elegir uno arriba muestra solo lo suyo y lo de sus subdivisiones.",
         Some(new_btn),
         p,
     );

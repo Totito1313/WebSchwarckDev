@@ -20,7 +20,7 @@ use schwarck_ui::{
     hero_button, hero_button_ex,
     hero_button_icon, hero_card, hero_checkbox, hero_chip, hero_loader, hero_radio, hero_slider,
     hero_stepper_horizontal, hero_switch, hero_tag, hero_timeline, icon, icon_button, kanban_card,
-    kanban_column, kbd, kpi_group_widget, number_stepper, page_header,
+    kanban_column, kpi_group_widget, number_stepper, page_header,
     pagination_bar, person_avatar, popover_surface, progress_circle, progress_meter,
     separator_h, skeleton_box, sliding_tabs, soft_chip, split_button_shell,
     status_chip, step_month, stepper_btn, switch_field, tab_item, toggle_button,
@@ -145,7 +145,7 @@ fn render_tab_buttons(
                     .gap(px(2.0))
                     .child(dropdown_section_header("Documento", p))
                     .child(
-                        dropdown_item("cat-di-edit", Some(IconName::Pencil), "Editar documento", None, Some("E".into()), false, p)
+                        dropdown_item("cat-di-edit", Some(IconName::Pencil), "Editar documento", None, None, false, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.catalog_dropdown_open = false;
                                 this.push_toast("Dropdown: Editar", Tone::Accent, cx);
@@ -338,8 +338,7 @@ fn render_tab_buttons(
                         toggle_group_item("fmt-u", Some(IconName::Underline), None, false, p).into_any_element(),
                     ],
                     p,
-                ))
-                .child(kbd("Ctrl K", p)),
+                )),
             p,
         ))
 }
