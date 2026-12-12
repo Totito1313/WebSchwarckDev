@@ -369,18 +369,29 @@ pub async fn send_comment(c: &PortalConn, client_id: &str, target: &str, target_
     saved.first().map(portal::ChatMsg::from_row).ok_or_else(|| CoreError::Other("La base no devolvió el mensaje.".into()))
 }
 
-/// Un mensaje del estudio con fotos (`attachments` como las del teléfono: `{ path, name, mime }`).
-pub async fn send_photos(c: &PortalConn, client_id: &str, target: &str, target_id: &str, body: &str, author: &str, files: &[(String, String, String)]) -> Result<portal::ChatMsg> {
+/// La fila de un mensaje con fotos. La base no admite un mensaje vacío: sin texto lleva «Foto
+/// adjunta», como el teléfono.
+fn photos_row(client_id: &str, target: &str, target_id: &str, body: &str, author: &str, files: &[(String, String, String)]) -> Value {
     let attachments: Vec<Value> = files.iter().map(|(path, name, mime)| json!({ "path": path, "name": name, "mime": mime })).collect();
-    let row = json!({
+    let text = match body.trim() {
+        "" if files.len() > 1 => "Fotos adjuntas",
+        "" => "Foto adjunta",
+        t => t,
+    };
+    json!({
         "client_id": client_id,
         "target": target,
         "target_id": target_id,
-        "body": body.trim().chars().take(4000).collect::<String>(),
+        "body": text.chars().take(4000).collect::<String>(),
         "from_studio": true,
         "author": author.chars().take(120).collect::<String>(),
         "attachments": attachments,
-    });
+    })
+}
+
+/// Un mensaje del estudio con fotos (`attachments` como las del teléfono: `{ path, name, mime }`).
+pub async fn send_photos(c: &PortalConn, client_id: &str, target: &str, target_id: &str, body: &str, author: &str, files: &[(String, String, String)]) -> Result<portal::ChatMsg> {
+    let row = photos_row(client_id, target, target_id, body, author, files);
     let saved = c.client.rest_insert("portal_comments", &row, None).await.map_err(human)?;
     saved.first().map(portal::ChatMsg::from_row).ok_or_else(|| CoreError::Other("La base no devolvió el mensaje.".into()))
 }
@@ -572,4 +583,20 @@ pub async fn mcp_key(c: &PortalConn, client_id: &str) -> Result<String> {
 /// `mcp_revoke`: «Desconectar».
 pub async fn mcp_revoke(c: &PortalConn, client_id: &str) -> Result<()> {
     portal_fn(c, "mcp_revoke", json!({"client_id": client_id})).await.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_photo_without_text_still_has_a_body() {
+        let one = [("c1/chat/estudio/a.jpg".to_string(), "a.jpg".to_string(), "image/jpeg".to_string())];
+        let row = photos_row("c1", "portal", "c1", "  ", "Estudio", &one);
+        assert_eq!(row["body"], "Foto adjunta");
+        assert_eq!(row["attachments"][0]["path"], "c1/chat/estudio/a.jpg");
+        let two = [one[0].clone(), one[0].clone()];
+        assert_eq!(photos_row("c1", "portal", "c1", "", "Estudio", &two)["body"], "Fotos adjuntas");
+        assert_eq!(photos_row("c1", "portal", "c1", " Mira esto ", "Estudio", &one)["body"], "Mira esto");
+    }
 }

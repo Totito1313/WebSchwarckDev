@@ -49,6 +49,10 @@ pub const MARK_ICONS: [(&str, IconName, &str); 28] = [
 /// Lado de la imagen que se guarda (en píxeles).
 pub const FAVICON_SIDE: u32 = 96;
 
+/// Lo más que ocupa una marca guardada. La ficha de un espacio admite 40 000 bytes en Supabase
+/// (`crm_spaces_data_check`): con esto queda sitio de sobra para el resto de sus datos.
+pub const MARK_MAX: usize = 20_000;
+
 /// Qué es una marca guardada.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
@@ -107,10 +111,19 @@ pub fn favicon_from_bytes(bytes: &[u8]) -> Result<String, String> {
     let side = pic.width().min(pic.height()).max(1);
     let (x, y) = ((pic.width() - side) / 2, (pic.height() - side) / 2);
     let square = pic.crop_imm(x, y, side, side);
-    let small = if side > FAVICON_SIDE { square.resize_exact(FAVICON_SIDE, FAVICON_SIDE, image::imageops::FilterType::Lanczos3) } else { square };
-    let mut png = Vec::new();
-    small.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|_| "No se pudo leer esa imagen.".to_string())?;
-    Ok(format!("img:{}", ng::data_url("image/png", &png)))
+    // Una foto con mucho detalle pesa más: se achica hasta que quepa en su ficha.
+    for target in [FAVICON_SIDE, 80, 64, 48, 32] {
+        let small = if side > target { square.resize_exact(target, target, image::imageops::FilterType::Lanczos3) } else { square.clone() };
+        // Sin transparencia, el PNG no guarda ese canal.
+        let small = if small.to_rgba8().pixels().all(|px| px.0[3] == 255) { image::DynamicImage::ImageRgb8(small.to_rgb8()) } else { small };
+        let mut png = Vec::new();
+        small.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|_| "No se pudo leer esa imagen.".to_string())?;
+        let mark = format!("img:{}", ng::data_url("image/png", &png));
+        if mark.len() <= MARK_MAX {
+            return Ok(mark);
+        }
+    }
+    Err("Esa imagen pesa demasiado para un icono: prueba con otra.".into())
 }
 
 thread_local! {
@@ -214,7 +227,22 @@ mod tests {
         let (_, png) = ng::parse_data_url(&url).unwrap();
         let back = image::load_from_memory(&png).unwrap();
         assert_eq!((back.width(), back.height()), (FAVICON_SIDE, FAVICON_SIDE));
-        assert!(mark.len() < 40_000, "la marca tiene que viajar ligera");
+        assert!(mark.len() <= MARK_MAX, "la marca tiene que viajar ligera");
+        // Lo peor: ruido puro, que el PNG no puede comprimir. Se achica hasta que cabe.
+        let mut seed = 7u32;
+        let mut noise = image::RgbaImage::new(400, 400);
+        for px in noise.pixels_mut() {
+            let mut next = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            };
+            *px = image::Rgba([next(), next(), next(), next()]);
+        }
+        let mut raw = Vec::new();
+        image::DynamicImage::ImageRgba8(noise).write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png).unwrap();
+        let heavy = favicon_from_bytes(&raw).unwrap();
+        assert!(heavy.len() <= MARK_MAX, "{} caracteres", heavy.len());
+        assert!(matches!(parse(&heavy), Mark::Image(_)));
         assert!(favicon_from_bytes(b"no es una imagen").is_err());
     }
 
