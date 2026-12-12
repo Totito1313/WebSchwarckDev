@@ -18,7 +18,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb};
 use gpui_component::input::{Input, InputEvent, InputState};
 use schwarck_core::dinero::{self, Paid};
-use schwarck_core::models::{BASE_CURRENCY, Category, DocRecord, Expense, csv_text, date_text_es, js_number, money, short_date_es, today_iso};
+use schwarck_core::models::{BASE_CURRENCY, Category, DocRecord, Expense, csv_text, js_number, money, short_date_es, today_iso};
 use schwarck_ui::*;
 use serde_json::Value;
 
@@ -548,7 +548,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let donut_card = widget_pro("Por categoría", Some(top.map(|t| format!("La mayor: {t}")).unwrap_or_else(|| "En el periodo".into()).into()), None, false, donut_body, p);
 
     let search_w = if app.view_w >= 640.0 { 384.0 } else { (app.view_w - 56.0).max(200.0) };
-    let mut page = page
+    let page = page
         .child(charts_row(app, chart_card, donut_card))
         .when_some(budget_card(app, &today, p), |d, card| d.child(card))
         .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card))
@@ -563,16 +563,78 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
             .child(empty_state(IconName::Wallet, title, "Apunta lo que pagas con su recibo y sabrás cuánto te queda de verdad.", Some(action), p))
             .into_any_element();
     }
-    let wide = app.view_w >= 640.0;
-    for (key, list) in &data.months {
+    page.child(expenses_grid(app, &data.months, p, cx)).into_any_element()
+}
+
+const GS_W_CAT: f32 = 150.0;
+const GS_W_DATE: f32 = 104.0;
+const GS_W_AMOUNT: f32 = 148.0;
+const GS_W_END: f32 = 48.0;
+
+/// La lista de gastos con la misma tabla que Ventas › Facturas (`data_grid_shell`): cabecera con
+/// «marcar todos», casilla en cada fila y el importe a la derecha. Los meses van dentro de la misma
+/// tabla como filas de grupo, con su total, en vez de una tarjeta por mes.
+fn expenses_grid(app: &SchwarckApp, months: &[(String, Vec<&Expense>)], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let all_ids: Vec<String> = months.iter().flat_map(|(_, l)| l.iter().map(|e| e.id.clone())).collect();
+    let sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
+    let all_state = if sel_n > 0 && sel_n == all_ids.len() {
+        CheckState::Checked
+    } else if sel_n > 0 {
+        CheckState::Indeterminate
+    } else {
+        CheckState::Unchecked
+    };
+    let headers: Vec<AnyElement> = vec![
+        div()
+            .w(px(40.0))
+            .flex()
+            .justify_center()
+            .child(hero_checkbox("gs-sel-all", "", None, all_state, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))))
+            .into_any_element(),
+        th("Gasto", None, false, p),
+        th("Categoría", Some(GS_W_CAT), false, p),
+        th("Fecha", Some(GS_W_DATE), false, p),
+        th("Importe", Some(GS_W_AMOUNT), true, p),
+        div().w(px(GS_W_END)).flex_none().into_any_element(),
+    ];
+    let n_rows: usize = months.iter().map(|(_, l)| l.len() + 1).sum();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut ri = 0usize;
+    for (key, list) in months {
         let total: f64 = list.iter().map(|e| dinero::expense_base(e).unwrap_or(0.0)).sum();
-        let mut rows = div().mx(px(-8.0)).flex().flex_col();
+        let n = list.len();
+        rows.push(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .px(px(18.0))
+                .py(px(8.0))
+                .bg(p.surface_secondary.opacity(0.6))
+                .when(ri == 0, |d| d.rounded_tl(px(15.0)).rounded_tr(px(15.0)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.fg)
+                        .child(dinero::month_text(key))
+                        .child(div().font_weight(FontWeight::NORMAL).text_color(p.muted).child(if n == 1 { "1 gasto".to_string() } else { format!("{n} gastos") })),
+                )
+                .child(div().pr(px(GS_W_END - 4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(money(-total, BASE_CURRENCY)))
+                .into_any_element(),
+        );
+        ri += 1;
         for e in list {
-            rows = rows.child(expense_row(app, e, wide, p, cx));
+            rows.push(expense_row(app, e, ri, n_rows, p, cx));
+            ri += 1;
         }
-        page = page.child(panel(&dinero::month_text(key), Some(fmt(total)), None, rows, p));
     }
-    page.into_any_element()
+    table_scroll("gs-list-x", 680.0, data_grid_shell(None, headers, rows, p), p)
 }
 
 /// «Se repiten cada mes»: los gastos de los dos meses anteriores que aún no están en este, con
@@ -650,56 +712,67 @@ pub fn budget_text(spent: f64, budget: f64) -> (String, Tone) {
     }
 }
 
-/// Una fila del `ListView` de un mes: la casilla, el proveedor, el concepto con lo de debajo y, a
-/// la derecha, la categoría, el clip del recibo y el importe (con lo que vale en la principal).
-fn expense_row(app: &SchwarckApp, e: &Expense, wide: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+/// Una fila de la tabla de gastos: la casilla, el proveedor con el concepto y lo de debajo, la
+/// categoría, la fecha, el importe (con lo que vale en la principal) y el clip del recibo.
+fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let sel = app.selected_ids.contains(&e.id);
     let vendor = app.snapshot.vendors.iter().find(|v| !e.vendor_id.is_empty() && v.id == e.vendor_id);
     let vendor_name = vendor.map(|v| v.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.vendor.clone());
-    let desc: Vec<String> = [vendor_name.clone(), e.method.clone(), date_text_es(&e.date)].into_iter().filter(|s| !s.is_empty()).collect();
+    let desc: Vec<String> = [vendor_name.clone(), e.method.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     let mark_name = if !vendor_name.is_empty() { vendor_name.clone() } else { e.title.clone() };
-    let group: SharedString = format!("gs-row-{}", e.id).into();
-    let border = if sel { p.accent } else { p.surface_tertiary };
-    let mut boxed = div()
-        .size(px(18.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_2()
-        .border_color(border)
-        .when(sel, |d| d.bg(p.accent).child(icon(IconName::Check, 12.0, p.accent_fg)));
-    if !sel {
-        boxed = boxed.group_hover(group.clone(), |s| s.border_color(p.muted));
-    }
     let id_sel = e.id.clone();
     let check = div()
-        .id(ElementId::Name(format!("gs-chk-{}", e.id).into()))
+        .w(px(40.0))
         .flex_none()
-        .m(px(-6.0))
-        .p(px(6.0))
-        .cursor_pointer()
-        .child(boxed)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&id_sel, cx)));
-    let mut end = div().flex().flex_none().items_center().gap(px(8.0)).text_sm();
-    if wide && let Some(c) = app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id) {
-        end = end.child(
+        .flex()
+        .justify_center()
+        .child(
+            hero_checkbox(ElementId::Name(format!("gs-chk-{}", e.id).into()), "", None, if sel { CheckState::Checked } else { CheckState::Unchecked }, false, false, p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&id_sel, cx))),
+        );
+    let name = td(None, false)
+        .gap(px(10.0))
+        .child(vendor_mark(&mark_name, p))
+        .child(
             div()
                 .flex()
+                .min_w(px(0.0))
+                .flex_1()
+                .flex_col()
+                .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.title.clone()))
+                .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
+        );
+    let cat_cell = match app.snapshot.categories.iter().find(|c| !e.category_id.is_empty() && c.id == e.category_id) {
+        Some(c) => td(Some(GS_W_CAT), false).child(
+            div()
+                .flex()
+                .min_w(px(0.0))
                 .items_center()
                 .gap(px(4.0))
                 .rounded_full()
                 .bg(p.surface_tertiary)
-                .px(px(4.0))
-                .h(px(20.0))
+                .px(px(6.0))
+                .h(px(22.0))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
-                .child(div().size(px(6.0)).rounded_full().bg(cat_color(c)))
-                .child(div().px(px(2.0)).child(c.name.clone())),
-        );
+                .child(div().flex_none().size(px(6.0)).rounded_full().bg(cat_color(c)))
+                .child(div().truncate().child(c.name.clone())),
+        ),
+        None => td(Some(GS_W_CAT), false).text_sm().text_color(p.muted).child("—"),
+    };
+    let date_cell = td(Some(GS_W_DATE), false).text_sm().text_color(p.muted).child(short_date_es(&e.date));
+    let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
+    let mut amount = div().flex().flex_col().items_end().text_sm().child(div().text_color(p.fg).child(money(-e.amount, cur)));
+    if cur != BASE_CURRENCY {
+        amount = amount.child(div().text_xs().text_color(p.muted).child(match dinero::expense_base(e) {
+            Some(b) => format!("≈ {}", money(-b, BASE_CURRENCY)),
+            None => "Sin tasa".to_string(),
+        }));
     }
+    let amount_cell = td(Some(GS_W_AMOUNT), true).child(amount);
+    let mut end = div().w(px(GS_W_END)).flex_none().flex().justify_end();
     if let Some(rid) = e.receipt_id() {
         // El clip abre el recibo sin entrar al gasto: la copia de este equipo o un enlace firmado.
         let stored = schwarck_core::storage::FileRef::from_value(&e.receipt);
@@ -717,42 +790,18 @@ fn expense_row(app: &SchwarckApp, e: &Expense, wide: bool, p: Palette, cx: &mut 
                 })),
         );
     }
-    let cur = if e.currency.is_empty() { BASE_CURRENCY } else { e.currency.as_str() };
-    let mut amount = div().w(px(112.0)).flex().flex_col().items_end().child(div().text_color(p.fg).child(money(-e.amount, cur)));
-    if cur != BASE_CURRENCY {
-        amount = amount.child(div().text_xs().text_color(p.muted).child(match dinero::expense_base(e) {
-            Some(b) => format!("≈ {}", money(-b, BASE_CURRENCY)),
-            None => "Sin tasa".to_string(),
-        }));
-    }
-    end = end.child(amount);
-    let hover = p.surface_secondary;
+    let cells = vec![
+        check.into_any_element(),
+        name.into_any_element(),
+        cat_cell.into_any_element(),
+        date_cell.into_any_element(),
+        amount_cell.into_any_element(),
+        end.into_any_element(),
+    ];
     let id_open = e.id.clone();
-    div()
-        .id(ElementId::Name(format!("gs-row-{}", e.id).into()))
-        .group(group)
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .rounded(px(17.6))
-        .px(px(12.0))
-        .py(px(10.0))
+    data_grid_row_at(ri, n_rows, ElementId::Name(format!("gs-row-{}", e.id).into()), sel, cells, p)
         .cursor_pointer()
-        .when(sel, |d| d.bg(p.accent.opacity(0.08)))
-        .when(!sel, |d| d.hover(move |s| s.bg(hover)))
-        .child(check)
-        .child(vendor_mark(&mark_name, p))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .flex_1()
-                .flex_col()
-                .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.title.clone()))
-                .when(!desc.is_empty(), |d| d.child(div().truncate().text_xs().text_color(p.muted).child(desc.join(" · ")))),
-        )
-        .child(end)
-        .on_click(cx.listener(move |this, _ev, window, cx| this.open_expense(Some(&id_open), window, cx))).pressable(None, 17.6, p)
+        .on_click(cx.listener(move |this, _ev, window, cx| this.open_expense(Some(&id_open), window, cx)))
         .into_any_element()
 }
 

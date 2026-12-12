@@ -207,5 +207,6 @@ Arreglos:
 - **Tableros que no se deslizaban** (Marketing › Tablero, Leads › Embudo, Tareas en tablero y la tira del repaso del mes): la fila de columnas tomaba el ancho de la caja, así que el scroll medía cero y no había ni deslizamiento ni sombra. Ahora la caja es `flex()` y la fila `flex_none()`. Prueba: `mk-board-cols` más ancho que `mk-board-scroll`.
 - Aviso (toast): la línea de progreso va dentro de la tarjeta como barra fina, no pegada al borde y cortada por la esquina.
 - El stepper (`number_stepper`) ya no se estira a todo el ancho (copias automáticas).
+- **Gastos** usa la misma tabla que Ventas › Facturas (`data_grid_shell`, `expenses_grid` en `dinero_view.rs`): cabecera con «marcar todos», columnas Gasto, Categoría, Fecha e Importe, y los meses como filas de grupo con su total.
 
-Probar en Windows: que Alt+2 escribe @ en cualquier campo; que Marketing › Tablero y Leads › Embudo se deslizan con la rueda (con Shift) y el touchpad, con sombra a los lados; «Copiar ▾» en Horas y en Cobros, y el aviso al copiar; las píldoras de Calendario/Copys y de Gastos.
+Probar en Windows: que Alt+2 escribe @ en cualquier campo; que Marketing › Tablero y Leads › Embudo se deslizan con la rueda (con Shift) y el touchpad, con sombra a los lados; «Copiar ▾» en Horas y en Cobros, y el aviso al copiar; las píldoras de Calendario/Copys y de Gastos; la tabla de Gastos (marcar, abrir, el clip del recibo).
