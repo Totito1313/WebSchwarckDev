@@ -5,7 +5,8 @@
 //! ```text
 //! SCHWARCK_SHOTS=C:/ruta/de/salida cargo test -p schwarck-desktop shots -- --ignored --nocapture
 //! ```
-//! Con `SCHWARCK_SHOTS_ONLY=marketing,inicio` solo salen las que empiezan así.
+//! Con `SCHWARCK_SHOTS_ONLY=marketing,inicio` solo salen las que empiezan así, y con
+//! `SCHWARCK_SHOTS_W=1900` la ventana mide ese ancho.
 
 use crate::{AppTheme, SchwarckApp, Section};
 use gpui::{AppContext, HeadlessAppContext, WindowHandle, px, size};
@@ -39,7 +40,7 @@ impl Studio {
             gpui_component::init(cx);
             schwarck_ui::load_fonts(cx);
         });
-        let win = cx.open_window(size(px(1440.0), px(PAGE)), |window, cx| cx.new(|cx| SchwarckApp::new(window, cx))).expect("ventana");
+        let win = cx.open_window(size(px(std::env::var("SCHWARCK_SHOTS_W").ok().and_then(|w| w.parse().ok()).unwrap_or(1440.0)), px(PAGE)), |window, cx| cx.new(|cx| SchwarckApp::new(window, cx))).expect("ventana");
         cx.simulate_window_scale_factor_change(win.into(), 1.0);
         let only = std::env::var("SCHWARCK_SHOTS_ONLY").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         Some(Self { cx, win, out, only })
@@ -74,7 +75,9 @@ impl Studio {
         }
         self.settle();
         let img = self.cx.capture_screenshot(self.win.into()).expect("retrato");
-        let img = image::imageops::crop_imm(&img, 0, 0, img.width(), img.height().min(h as u32)).to_image();
+        // Hasta la última línea con algo dibujado.
+        let last = img.rows().rposition(|r| r.into_iter().any(|p| p.0[..3].iter().any(|c| *c > 14))).unwrap_or(0) as u32;
+        let img = image::imageops::crop_imm(&img, 0, 0, img.width(), (last + 24).min(h as u32).min(img.height())).to_image();
         img.save(self.out.join(format!("{name}.png"))).expect("png");
         println!("retrato {name}");
     }
@@ -163,6 +166,51 @@ fn all_in(s: &mut Studio, b: &'static crate::board::BoardDef, size: &str, h: f32
     s.shot(&name, h);
 }
 
+/// El Portal con dos clientes, sin red.
+fn portal(s: &mut Studio) {
+    use schwarck_core::portal::{Ask, AskKind, ChatMsg, PortalClient, Rating, Week};
+    if !s.wanted("portal") {
+        return;
+    }
+    s.app(|a, _, cx| {
+        a.go_section(Section::Portal, cx);
+        let client = |id: &str, name: &str| PortalClient::from_row(&serde_json::json!({ "id": id, "name": name, "industry": "Cafetería", "accent": "#b45309", "archived": false }));
+        let clients = vec![client("c1", "Café Aroma"), client("c2", "Estudio Norte")];
+        let members = vec![serde_json::json!({ "user_id": "u1", "client_id": "c1", "role": "owner" }), serde_json::json!({ "user_id": "u2", "client_id": "c2", "role": "editor" })];
+        let ask = |r: &str, kind: AskKind, title: &str| Ask { r#ref: r.into(), client_id: "c1".into(), client: "Café Aroma".into(), customer_id: String::new(), at: schwarck_core::models::now_iso(), kind, what: "Cambios".into(), title: title.into(), detail: "Un poco más grande, por favor.".into(), route: "/".into(), task_id: None };
+        let msg = |id: &str, target: &str, studio: bool, at: &str, body: &str| ChatMsg { id: id.into(), client_id: "c1".into(), target: target.into(), target_id: if target == "portal" { "c1" } else { "k1" }.into(), author: if studio { "Estudio" } else { "Laura" }.into(), from_studio: studio, body: body.into(), created_at: at.into(), photos: 0, files: Vec::new() };
+        a.portal.conn = crate::portal_view::Conn::Ready("estudio@schwarck.dev".into());
+        a.portal.summary = Some(schwarck_core::portal_io::Summary {
+            clients: clients.clone(),
+            members: members.clone(),
+            people: 2,
+            unseen: 2,
+            sent: 3,
+            meetings: Some(1),
+            ratings: vec![Rating { client_id: "c1".into(), month: "2026-12".into(), avg: 4.5, count: 2 }, Rating { client_id: "c2".into(), month: "2026-11".into(), avg: 3.5, count: 1 }],
+            weeks: (0..8).map(|i| Week { label: format!("S{i}"), subs: i, tasks: 8 - i }).collect(),
+        });
+        a.portal.asks = Some(vec![ask("r1", AskKind::Changes, "Cambiar el logo"), ask("r2", AskKind::Meeting, "Reunión el jueves"), ask("r3", AskKind::Idea, "Un sorteo en enero")]);
+        a.portal.portals = Some((clients.clone(), members.clone()));
+        a.portal.access = Some((clients, members, Vec::new()));
+        a.portal.chat = Some(schwarck_core::portal_io::ChatData {
+            msgs: vec![msg("m3", "content", false, "2026-12-11T10:00:00Z", "¿Podemos poner el precio más grande?"), msg("m2", "portal", true, "2026-12-10T10:00:00Z", "Listo, ya está subido."), msg("m1", "portal", false, "2026-12-10T09:00:00Z", "Hola, ¿cómo va?")],
+            reads: Default::default(),
+            titles: [("k1".to_string(), "Reel del lanzamiento".to_string())].into_iter().collect(),
+            portal_names: [("c1".to_string(), "Café Aroma".to_string())].into_iter().collect(),
+        });
+        a.portal_ident_pick("c1", cx);
+    });
+    for (tab, _) in crate::portal_view::TABS {
+        s.app(|a, _, cx| a.portal_go_tab(tab, cx));
+        s.shot(&format!("portal-{tab}"), 2600.0);
+    }
+    s.app(|a, _, cx| a.portal_go_tab("resumen", cx));
+    for (size, h) in [("xs", 2600.0), ("s", 2600.0), ("m", 2600.0), ("xl", 3600.0)] {
+        all_in(s, &crate::portal_view::PORTAL_BOARD, size, h);
+    }
+}
+
 #[test]
 #[ignore = "dibuja con la tarjeta gráfica; se pide a mano con SCHWARCK_SHOTS"]
 fn shots() {
@@ -179,12 +227,73 @@ fn shots() {
     for (size, h) in [("xs", 2600.0), ("s", 3000.0), ("m", 4000.0), ("l2", 7600.0), ("xl", 6800.0)] {
         all_in(&mut s, &crate::views::HOME_BOARD, size, h);
     }
+    // Todas las secciones.
+    for (name, sec) in [
+        ("leads", Section::Leads), ("clientes", Section::Clientes), ("propuestas", Section::Propuestas), ("cotizaciones", Section::Cotizaciones), ("facturas", Section::Facturas), ("catalogo", Section::Catalogo),
+        ("proyectos", Section::Proyectos), ("tareas", Section::Tareas), ("horas", Section::Horas), ("paginas", Section::Paginas), ("cobros", Section::Cobros), ("gastos", Section::Gastos),
+        ("espacios", Section::Espacios), ("formas", Section::FormasCobro), ("biblioteca", Section::Biblioteca), ("archivos", Section::Archivos), ("copia", Section::Copia),
+    ] {
+        if s.wanted(&format!("sec-{name}")) {
+            s.app(|a, _, cx| a.go_section(sec, cx));
+            s.shot(&format!("sec-{name}"), 3000.0);
+        }
+    }
+    for (tab, name) in [(0, "embudo"), (1, "lista"), (2, "analisis")] {
+        if s.wanted(&format!("leads-{name}")) {
+            s.app(|a, _, cx| {
+                a.go_section(Section::Leads, cx);
+                a.leads_view = tab;
+            });
+            s.shot(&format!("leads-{name}"), 3000.0);
+        }
+    }
+    for (tab, _) in crate::negocio_view::TABS {
+        if s.wanted(&format!("negocio-{tab}")) {
+            s.app(|a, _, cx| {
+                a.go_section(Section::MiNegocio, cx);
+                a.neg_go_tab(tab, cx);
+            });
+            s.shot(&format!("negocio-{tab}"), 3000.0);
+        }
+    }
+    // Las fichas.
+    for what in ["ficha-cliente", "ficha-proyecto", "ficha-tarea", "ficha-factura", "editor-factura", "ficha-publicacion", "ficha-campana", "ficha-marca"] {
+        if !s.wanted(what) {
+            continue;
+        }
+        s.app(|a, _, cx| {
+            let sn = a.snapshot.clone();
+            if matches!(what, "ficha-publicacion" | "ficha-campana" | "ficha-marca") {
+                a.go_section(Section::Marketing, cx);
+            }
+            match what {
+                "ficha-cliente" => a.open_customer(&sn.customers[0].id, cx),
+                "ficha-proyecto" => a.open_project(&sn.projects[0].id, cx),
+                "ficha-tarea" => a.open_task_page(&sn.tasks[0].id, cx),
+                "ficha-factura" => a.open_doc(&sn.docs[0].id, cx),
+                "editor-factura" => a.open_doc_editor(&sn.docs[0].id, cx),
+                "ficha-publicacion" => a.mk_open_post(&sn.posts[0].id, cx),
+                "ficha-campana" => a.mk_open_campaign(&sn.campaigns[0].id, cx),
+                _ => a.mk_open_brand(&sn.brands[0].id, cx),
+            }
+        });
+        s.shot(what, 3600.0);
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
     s.app(|a, _, cx| a.go_section(Section::Marketing, cx));
     for (view, _) in mk::VIEWS {
         s.app(|a, _, cx| a.mk_go_view(view, cx));
         s.shot(&format!("marketing-{view}"), 1800.0);
     }
     s.app(|a, _, cx| a.mk_go_view("resumen", cx));
+    portal(&mut s);
+    s.app(|a, _, cx| {
+        a.go_section(Section::Marketing, cx);
+        a.mk_go_view("resumen", cx);
+    });
     for (size, h) in [("xs", 2600.0), ("s", 2800.0), ("m", 3600.0), ("l2", 7000.0), ("xl", 4600.0)] {
         all_in(&mut s, &crate::marketing_hub::HUB, size, h);
     }

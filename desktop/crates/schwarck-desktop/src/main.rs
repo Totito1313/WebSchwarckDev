@@ -856,9 +856,7 @@ pub struct SchwarckApp {
 
 impl SchwarckApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // `SCHWARCK_DB_PATH` abre otra base local (pruebas y capturas sin tocar la de verdad).
-        let path = std::env::var_os("SCHWARCK_DB_PATH").map(std::path::PathBuf::from).map(Ok).unwrap_or_else(default_db_path);
-        let (db, db_path) = match path.and_then(|p| {
+        let (db, db_path) = match default_db_path().and_then(|p| {
             let s = p.display().to_string();
             let db = LocalDb::open(&p)?;
             Ok((db, s))
@@ -6537,10 +6535,7 @@ fn main() {
         // Inter y Anton, incrustadas: la misma letra que la web sin depender del equipo.
         schwarck_ui::load_fonts(cx);
         // Abre con el tamaño (y el maximizado) con que se cerró la última vez.
-        let saved = std::env::var_os("SCHWARCK_DB_PATH")
-            .map(std::path::PathBuf::from)
-            .map(Ok)
-            .unwrap_or_else(default_db_path)
+        let saved = default_db_path()
             .ok()
             .and_then(|p| LocalDb::open(&p).ok())
             .and_then(|db| db.get_meta(WINDOW_META).ok().flatten())

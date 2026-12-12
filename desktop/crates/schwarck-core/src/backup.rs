@@ -107,6 +107,22 @@ pub struct BackupMeta {
     pub bytes: u64,
     #[serde(default)]
     pub counts: BTreeMap<String, usize>,
+    /// De qué base es ([`db_id`]): la copia de otra no cuenta como la de hoy.
+    #[serde(default)]
+    pub db: String,
+}
+
+/// El nombre propio de una base, fijo desde la primera vez que se pide.
+pub fn db_id(db: &LocalDb) -> String {
+    const KEY: &str = "db:id";
+    if let Ok(Some(id)) = db.get_meta(KEY)
+        && !id.is_empty()
+    {
+        return id;
+    }
+    let id = crate::models::gen_crm_id("db");
+    let _ = db.set_meta(KEY, &id);
+    id
 }
 
 impl BackupMeta {
@@ -203,7 +219,7 @@ pub fn make_backup(db: &LocalDb, dir: &Path, kind: &str, only_if_changed: bool) 
         id = backup_id(&at);
     }
     let body = format!("{{\"version\":1,\"kind\":\"{kind}\",\"at\":\"{at}\",\"data\":{text}}}");
-    let meta = BackupMeta { id: id.clone(), at, kind: kind.to_string(), hash, bytes: text.len() as u64, counts: counts_of(&data) };
+    let meta = BackupMeta { id: id.clone(), at, kind: kind.to_string(), hash, bytes: text.len() as u64, counts: counts_of(&data), db: db_id(db) };
     std::fs::write(backup_path(dir, &id), body)?;
     std::fs::write(dir.join(format!("{id}.meta.json")), serde_json::to_string(&meta)?)?;
     // La misma copia va a Supabase (bucket `negocio-backups`) en la siguiente sincronía.
@@ -290,7 +306,8 @@ pub fn scheduled_backup(db: &LocalDb, dir: &Path) -> Result<Option<BackupMeta>> 
     }
     let today = today_iso();
     let local_day = |iso: &str| chrono::DateTime::parse_from_rfc3339(iso).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()).unwrap_or_default();
-    if list_backups(dir).iter().any(|b| b.kind == "auto" && local_day(&b.at) == today) {
+    let own = db_id(db);
+    if list_backups(dir).iter().any(|b| b.kind == "auto" && b.db == own && local_day(&b.at) == today) {
         return Ok(None);
     }
     make_backup(db, dir, "auto", true)
@@ -506,6 +523,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("dir");
         d
+    }
+
+    /// La copia del día es de cada base: la de otra (unas pruebas, otro equipo en la misma carpeta) no
+    /// impide hacer la propia.
+    #[test]
+    fn the_daily_copy_belongs_to_its_database() {
+        let dir = std::env::temp_dir().join(format!("schwarck-bk-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b) = (LocalDb::open_in_memory().unwrap(), LocalDb::open_in_memory().unwrap());
+        assert_eq!(db_id(&a), db_id(&a));
+        assert_ne!(db_id(&a), db_id(&b));
+        b.save_customer(crate::models::Customer { name: "Ana".into(), ..Default::default() }).unwrap();
+        assert!(scheduled_backup(&a, &dir).unwrap().is_some());
+        assert!(scheduled_backup(&a, &dir).unwrap().is_none(), "una al día");
+        assert!(scheduled_backup(&b, &dir).unwrap().is_some(), "la de otra base no cuenta");
+        assert!(scheduled_backup(&b, &dir).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

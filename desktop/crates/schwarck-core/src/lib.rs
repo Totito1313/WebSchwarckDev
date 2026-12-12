@@ -63,7 +63,13 @@ pub fn downloads_dir() -> PathBuf {
 }
 
 /// Devuelve la ruta estándar del archivo SQLite en `%LOCALAPPDATA%\Schwarck\Desktop\schwarck_v2.db`.
+///
+/// `SCHWARCK_DB_PATH` abre otra base (pruebas y retratos). Las carpetas de copias y de archivos
+/// cuelgan de esta ruta, así que van con ella: si no, las pruebas escribían en las de verdad.
 pub fn default_db_path() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("SCHWARCK_DB_PATH") {
+        return Ok(PathBuf::from(path));
+    }
     let dirs = directories::ProjectDirs::from("dev", "Schwarck", "SchwarckDesktop")
         .ok_or_else(|| CoreError::Other("No se pudo resolver el directorio de datos local".into()))?;
     let data_dir = dirs.data_local_dir();
