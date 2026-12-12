@@ -30,6 +30,21 @@ pub fn muted_text(text: impl Into<SharedString>, p: Palette) -> Div {
     div().text_sm().text_color(p.muted).child(text.into())
 }
 
+/// Un dato de una ficha: cómo se llama a la izquierda y lo que vale a la derecha.
+pub fn detail_row(label: impl Into<SharedString>, value: impl IntoElement, p: Palette) -> Div {
+    div()
+        .w_full()
+        .min_h(px(36.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_token(Space::M)
+        .text_sm()
+        .text_color(p.fg)
+        .child(div().flex_none().text_color(p.muted).child(label.into()))
+        .child(div().min_w(px(0.0)).flex().justify_end().text_right().child(value))
+}
+
 #[derive(IntoElement)]
 pub struct ListRow {
     id: SharedString,

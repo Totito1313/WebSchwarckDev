@@ -46,6 +46,7 @@ pub fn create_meta(kind: ModalKind) -> Option<(IconName, Tone, &'static str)> {
     }
     match kind {
         ModalKind::NewCampaign => Some((IconName::Megaphone, Tone::Purple, "Agrupa publicaciones con un objetivo")),
+        ModalKind::NewAd => Some((IconName::Megaphone, Tone::Purple, "De pago: su red, su enlace, lo que cuesta y lo que trae")),
         ModalKind::NewSpace => Some((IconName::Folder, Tone::Default, "Un frente de trabajo: una empresa o un cliente")),
         _ => None,
     }

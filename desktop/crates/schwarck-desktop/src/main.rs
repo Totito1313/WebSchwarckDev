@@ -27,6 +27,7 @@ mod hours;
 mod lead_dialogs;
 mod markdown;
 mod marks;
+mod marketing_campaigns;
 mod marketing_hub;
 mod marketing_pages;
 mod marketing_view;
@@ -510,6 +511,9 @@ pub enum ModalKind {
     NewPost,
     /// `CampaignForm` con una campaña.
     EditCampaign,
+    /// Un anuncio de una campaña (`MkUi::editing_ad`).
+    NewAd,
+    EditAd,
     /// `AssetForm` y `SvgForm` de la ficha de una marca.
     AddBrandAsset,
     AddBrandSvg,
@@ -3653,6 +3657,7 @@ impl SchwarckApp {
             }
             ModalKind::RecatExpenses => self.submit_recat(&v, cx),
             ModalKind::NewCampaign | ModalKind::EditCampaign => self.submit_campaign(&v, cx),
+            ModalKind::NewAd | ModalKind::EditAd => self.submit_ad(&v, cx),
             ModalKind::AddBrandAsset => self.submit_brand_asset(&v, cx),
             ModalKind::AddBrandSvg => self.submit_brand_svg(&v, cx),
             ModalKind::NewPage => {
@@ -4507,6 +4512,8 @@ impl SchwarckApp {
             forms::Options::Vendors => self.snapshot.vendors.iter().map(|v| (v.id.clone(), v.name.clone())).collect(),
             forms::Options::CatalogCategories => Vec::new(),
             forms::Options::Brands => schwarck_core::marketing::sorted_brands(&self.snapshot.brands).into_iter().map(|b| (b.id.clone(), b.name.clone())).collect(),
+            forms::Options::Objectives => schwarck_core::campaigns::OBJECTIVES.iter().map(|(k, l, _)| (k.to_string(), l.to_string())).collect(),
+            forms::Options::CampaignPosts => self.mk_ad_post_options(),
             forms::Options::PayMethods => self.pay_method_options(),
             forms::Options::Spaces => self.space_options(true),
             forms::Options::SpaceTargets => self.space_options(false),
@@ -5826,6 +5833,10 @@ impl Render for SchwarckApp {
         let area_sections = active_area.sections();
         let active_sec_idx = area_sections.iter().position(|s| *s == active_sec).unwrap_or(0);
         let (create_label, create_kind) = self.resolve_primary_create();
+        // La barra en una ventana estrecha: primero «Nueva publicación» se queda en «Nueva» y después
+        // las zonas, en su icono (menos la abierta).
+        let create_label = if self.view_w < 1180.0 { create_label.split(' ').next().unwrap_or(create_label) } else { create_label };
+        let zone_names = self.view_w >= 1090.0;
         let alerts_count = self.notifications.len();
         let space_label = self.current_space().map(|s| s.key.clone()).unwrap_or_else(|| "Todos".into());
         // La marca del espacio que se ve (o la carpeta de «Todos»).
@@ -5848,7 +5859,9 @@ impl Render for SchwarckApp {
                 .copied()
                 .enumerate()
                 .map(|(i, area)| {
-                    tab_item(ElementId::Name(format!("zone-{}", area.label()).into()), Some(area.icon()), area.label(), i == active_area_idx, TabsVariant::Track, p)
+                    let on = i == active_area_idx;
+                    tab_item(ElementId::Name(format!("zone-{}", area.label()).into()), Some(area.icon()), if on || zone_names { area.label() } else { "" }, on, TabsVariant::Track, p)
+                        .when(!on && !zone_names, |d| d.tip(area.label(), p))
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.go_area(area, cx)))
                         .into_any_element()
                 })
@@ -6568,6 +6581,8 @@ fn main() {
                 // desde sus márgenes y su hueco, doble clic maximiza o restaura) y se sigue
                 // pudiendo redimensionar y encajar con el «snap» de Windows.
                 titlebar: Some(gpui::TitlebarOptions { title: Some("Schwarck".into()), appears_transparent: true, traffic_light_position: None }),
+                // Por debajo de esto la barra y las tarjetas ya no caben.
+                window_min_size: Some(size(px(900.0), px(560.0))),
                 ..Default::default()
             },
             |window, cx| {
@@ -7128,9 +7143,60 @@ mod create_panel_tests {
         real_click(cx, pill);
         real_click(cx, active);
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.status.clone())), Some("active".into()));
+        // La ficha es más alta que la ventana: se agranda para poder pulsar lo de abajo.
+        let before_size = app.read_with(cx, |a, _| (a.view_w, a.view_h));
+        cx.simulate_resize(gpui::size(gpui::px(before_size.0), gpui::px(2600.0)));
+        frames(cx);
+        // Una publicación de fuera entra con un toque y sale desde su menú.
+        let outside = app.read_with(cx, |a, _| {
+            let c = a.snapshot.campaigns.iter().find(|c| c.id == campaign).cloned().expect("campaña");
+            schwarck_core::campaigns::posts_outside(&c, &a.snapshot.posts).first().map(|x| x.id.clone()).expect("una fuera")
+        });
+        let inside = |a: &SchwarckApp| a.snapshot.posts.iter().filter(|x| x.campaign_id == campaign).count();
+        let had = app.read_with(cx, |a, _| inside(a));
+        app.update(cx, |a, cx| a.mk_post_campaign(&outside, &campaign, cx));
+        assert_eq!(app.read_with(cx, |a, _| inside(a)), had + 1);
+        app.update(cx, |a, cx| a.mk_post_campaign(&outside, "", cx));
+        assert_eq!(app.read_with(cx, |a, _| inside(a)), had);
+        // Un anuncio de una de sus piezas: lo gastado entra en la campaña y, al quitarlo, sale.
+        let camp = |a: &SchwarckApp| a.snapshot.campaigns.iter().find(|c| c.id == campaign).cloned().expect("campaña");
+        let submit_ad = |url: &str, spent: &str| std::collections::BTreeMap::from([("name", "Reel".to_string()), ("post", post.clone()), ("channel", "tiktok".to_string()), ("status", "active".to_string()), ("url", url.to_string()), ("spent", spent.to_string()), ("clicks", "20".to_string())]);
+        app.update_in(cx, |a, w, cx| a.mk_open_ad_form(&campaign, None, Some(&post), w, cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.submit_ad(&submit_ad("javascript:alert(1)", "12,5"), cx));
+        assert!(app.read_with(cx, |a, _| a.form_errors.contains_key("url") && a.mk.editing_ad.is_some()), "una dirección que no es web no pasa");
+        app.update(cx, |a, cx| a.submit_ad(&submit_ad("uno.co/reel", "12,5"), cx));
+        frames(cx);
+        let c = app.read_with(cx, |a, _| camp(a));
+        assert_eq!((c.spent, c.ads.len(), c.ads[0].url.as_str(), c.ads[0].clicks), (62.5, 1, "https://uno.co/reel", 20.0));
+        assert!(app.read_with(cx, |a, _| a.mk.camp_view == "anuncios" && a.active_modal.is_none()));
+        let ad = c.ads[0].id.clone();
+        let state: &'static str = Box::leak(format!("stm-ad-{ad}").into_boxed_str());
+        let paused: &'static str = Box::leak(format!("stm-ad-{ad}-paused").into_boxed_str());
+        real_click(cx, state);
+        assert!(app.read_with(cx, |a, _| a.active_modal.is_none()), "el estado se cambia sin abrir el anuncio");
+        real_click(cx, paused);
+        assert_eq!(app.read_with(cx, |a, _| (camp(a).ads[0].status.clone(), a.active_modal.is_none())), ("paused".to_string(), true));
+        // Tocar la fila sí lo abre, con sus datos.
+        let row: &'static str = Box::leak(format!("mk-ad-{ad}").into_boxed_str());
+        real_click(cx, row);
+        assert_eq!(app.read_with(cx, |a, _| (a.active_modal, a.form_values.get("spent").cloned())), (Some(ModalKind::EditAd), Some("12,5".to_string())));
+        app.update(cx, |a, cx| a.close_modal(cx));
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_ask_remove_ad(&campaign, &ad, cx));
+        app.update(cx, |a, cx| a.confirm_delete_now(cx));
+        frames(cx);
+        assert_eq!(app.read_with(cx, |a, _| (camp(a).spent, camp(a).ads.len())), (50.0, 0));
         // «+» de un formato del plan, con un clic.
+        app.update(cx, |a, cx| {
+            a.mk.camp_view = "plan";
+            cx.notify();
+        });
+        frames(cx);
         real_click(cx, "mk-plan-f-reel-inc");
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).and_then(|c| c.plan.formats.get("reel").copied())), Some(1));
+        cx.simulate_resize(gpui::size(gpui::px(before_size.0), gpui::px(before_size.1)));
+        frames(cx);
         // El plan de la campaña: ritmo, redes y reparto; «Crear las que faltan» pone las ideas.
         let before = app.read_with(cx, |a, _| a.snapshot.posts.len());
         app.update(cx, |a, cx| {
@@ -7868,6 +7934,15 @@ mod create_panel_tests {
                 repaint(cx);
             }
             app.update(cx, |a, cx| a.go_section(Section::Marketing, cx));
+            for c in &sn.campaigns {
+                for view in ["piezas", "anuncios", "leads", "plan"] {
+                    app.update(cx, |a, cx| {
+                        a.mk_open_campaign(&c.id, cx);
+                        a.mk.camp_view = view;
+                    });
+                    repaint(cx);
+                }
+            }
             for (view, _) in schwarck_core::marketing::VIEWS {
                 app.update(cx, |a, cx| a.mk_go_view(view, cx));
                 repaint(cx);

@@ -42,6 +42,8 @@ async function sb(path: string, { method = 'GET', body, headers = {} }: { method
 }
 const rest = (table: string, query = '', opts = {}) => sb(`/rest/v1/${table}${query}`, opts);
 const rpc = (name: string, args: Record<string, unknown>) => sb(`/rest/v1/rpc/${name}`, { method: 'POST', body: args });
+/** Qué busca una campaña (los objetivos de Meta, como los guarda el escritorio). */
+const OBJECTIVES: Record<string, string> = { awareness: 'Reconocimiento', traffic: 'Tráfico', engagement: 'Interacción', leads: 'Clientes potenciales', app: 'Promoción de la app', sales: 'Ventas' };
 /** El valor de un filtro sencillo (`id=eq.…`). Sin comillas: PostgREST las toma como parte del valor
  *  y no encuentra nada (solo envuelven dentro de `in.(…)` y de `or=(…)`). */
 const q = (v: string) => encodeURIComponent(v);
@@ -358,6 +360,7 @@ export async function callTool(name: string, args: Row): Promise<Row> {
         })),
         campanas: campaigns.filter((c: Row) => c.status !== 'done').map((c: Row) => ({
           id: c.id, nombre: c.name, marca: brands.find((b: Row) => b.id === c.brand_id)?.name ?? null, estado: c.status, desde: c.start_date || null, hasta: c.end_date || null, objetivo: c.data?.goal || null,
+          tipo: OBJECTIVES[c.data?.objective] ?? null, enlace: c.data?.url || brands.find((b: Row) => b.id === c.brand_id)?.data?.link || null, mensaje_clave: c.data?.plan?.message || null, por_semana: Number(c.data?.plan?.perWeek) || null,
         })),
         este_mes_por_etapa: count,
         proximas: next.map((c: Row) => summary(c, brands)),

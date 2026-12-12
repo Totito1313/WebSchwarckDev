@@ -34,6 +34,11 @@
     "units": ["", "hora", "dia", "mes", "año", "pieza", "pagina", "sesion"],
     "line": { "catalogId": "el servicio del que salió la línea", "unit": "la unidad del servicio" }
   },
+  "campaigns": {
+    "fields": { "objective": "clave de objectives", "url": "la página a la que lleva; vacía, la de su marca", "ads": "sus anuncios de pago", "spent": "todo lo gastado, con lo de los anuncios dentro" },
+    "objectives": ["awareness", "traffic", "engagement", "leads", "app", "sales"],
+    "ad": { "fields": ["id", "name", "postId", "channel", "status", "url", "budget", "spent", "reach", "clicks", "leads"], "status": ["draft", "active", "paused", "done"] }
+  },
   "widgets": {
     "sizes": ["xs", "s", "m", "l", "xl"],
     "boardsInSettings": {

@@ -1318,10 +1318,21 @@ pub struct Campaign {
     pub start: String,
     #[serde(default, deserialize_with = "de_str")]
     pub end: String,
+    /// Lo que se quiere conseguir, con sus palabras.
     #[serde(default, deserialize_with = "de_str")]
     pub goal: String,
+    /// Qué tipo de resultado busca (`campaigns::OBJECTIVES`, los mismos objetivos de Meta).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub objective: String,
+    /// La página a la que llevan sus publicaciones y sus anuncios.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// Los anuncios de pago que lleva dentro.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ads: Vec<CampaignAd>,
     #[serde(default, deserialize_with = "de_num")]
     pub budget: f64,
+    /// Todo lo gastado, con lo de los anuncios dentro (`campaigns::put_ad` lo lleva al día).
     #[serde(default, deserialize_with = "de_num")]
     pub spent: f64,
     #[serde(default, deserialize_with = "de_str")]
@@ -1340,6 +1351,39 @@ pub struct Campaign {
     pub notes: String,
     #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// Un anuncio de una campaña: en qué red, qué publicación promociona (si sale de una), a dónde
+/// lleva, lo que cuesta y lo que ha traído.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CampaignAd {
+    #[serde(default, deserialize_with = "de_str")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub name: String,
+    /// La publicación que promociona; vacío si el anuncio va por su cuenta.
+    #[serde(rename = "postId", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub post_id: String,
+    #[serde(default, deserialize_with = "de_str")]
+    pub channel: String,
+    /// `draft` | `active` | `paused` | `done`.
+    #[serde(default, deserialize_with = "de_str")]
+    pub status: String,
+    /// Su enlace, si no es el de la campaña.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub budget: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub spent: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub reach: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub clicks: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub leads: f64,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }

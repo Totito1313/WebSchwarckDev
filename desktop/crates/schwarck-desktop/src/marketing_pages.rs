@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use crate::customers::eyebrow;
-use crate::shared::{area_box, count_text, input_box, labeled, stat};
-use crate::marketing_view::{MkMenu, brand_mark, brand_of, hexc, post_status_chip};
+use crate::shared::{area_box, input_box, labeled};
+use crate::marketing_view::{MkMenu, brand_mark, brand_of, hexc};
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
@@ -14,7 +14,7 @@ use gpui::{linear_color_stop, linear_gradient};
 use gpui::{AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
 use gpui_component::input::Input;
 use schwarck_core::marketing::{self as mk};
-use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
+use schwarck_core::models::{Lead, Post, js_number};
 use schwarck_ui::*;
 
 /// `RATIO` de la vista previa: el alto sobre el ancho.
@@ -502,314 +502,6 @@ fn relative_w(f: f32) -> gpui::DefiniteLength {
     gpui::relative(f)
 }
 
-/* ── La campaña ────────────────────────────────────────────────────────── */
-
-pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let Some(c) = app.snapshot.campaigns.iter().find(|c| c.id == id) else {
-        let action = hero_button_md("mk-cmp-back", None, "Ver campañas", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("campanas", cx))).into_any_element();
-        return empty_state(IconName::Flag, "Esa campaña ya no existe", "", Some(action), p).into_any_element();
-    };
-    let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
-    let b = brand_of(app, &c.brand_id);
-    let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
-    let when = (!c.start.is_empty()).then(|| format!("{} → {}", date_text_es(&c.start), if c.end.is_empty() { "sin final".to_string() } else { date_text_es(&c.end) }));
-    let sub: Vec<String> = [b.map(|b| b.name.clone()), when].into_iter().flatten().collect();
-    let status_btn = crate::marketing_view::campaign_status_menu(app, c, p, cx);
-    let cid_edit = c.id.clone();
-    let cid_lead = c.id.clone();
-    let cid_post = c.id.clone();
-    let group = button_group(
-        vec![
-            group_segment_button_edge("mk-cmp-edit", Some(IconName::Pencil), Some("Editar".into()), BtnVariant::Secondary, BtnSize::Md, SegmentEdge::Left, p)
-                .on_click(cx.listener(move |this, _ev, window, cx| this.mk_open_campaign_form(Some(&cid_edit), window, cx)))
-                .into_any_element(),
-            button_group_separator(false, p).into_any_element(),
-            group_segment_button_edge("mk-cmp-lead", Some(IconName::Funnel), Some("Nuevo lead".into()), BtnVariant::Secondary, BtnSize::Md, SegmentEdge::Right, p)
-                .on_click(cx.listener(move |this, _ev, window, cx| this.mk_campaign_lead(&cid_lead, window, cx)))
-                .into_any_element(),
-        ],
-        BtnVariant::Secondary,
-        p,
-    );
-    let new_post = hero_button_md("mk-cmp-post", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_campaign_post(&cid_post, cx)));
-    let head = PageHeader::new(c.name.clone(), p)
-        .back("mk-cmp-x", "Campañas", crate::shared::cb0(cx, |this, _w, cx| this.mk_go_view("campanas", cx)))
-        .leading(div().size(px(56.0)).flex().items_center().justify_center().rounded_token(Radius::Card).bg(hexc(&color)).child(icon(IconName::Flag, 24.0, gpui::white())))
-        .eyebrow("Campaña")
-        .description(sub.join(" · "))
-        .below(div().flex().flex_wrap().items_center().gap_token(Space::S).child(status_btn).when(!c.goal.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(c.goal.clone()))))
-        .action(group)
-        .action(new_post);
-    let cur = if c.currency.is_empty() { BASE_CURRENCY } else { c.currency.as_str() };
-    let stats = div()
-        .w_full()
-        .grid()
-        .grid_cols(if app.view_w >= 1024.0 { 4 } else { 2 })
-        .gap_token(Space::M)
-        .child(stat(
-            "Publicaciones",
-            format!("{} / {}", s.published.len(), s.posts.len()),
-            if s.reach > 0.0 { format!("{} de alcance", mk::big_num(s.reach)) } else { "Publicadas del total".into() },
-            None,
-            p,
-        ).icon(IconName::Calendar))
-        .child(stat(
-            "Leads",
-            if s.target > 0.0 { format!("{} / {}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() },
-            count_text(s.won.len(), "ganado", "ganados"),
-            None,
-            p,
-        ).icon(IconName::Funnel))
-        .child(stat(
-            "Coste por lead",
-            s.cpl.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()),
-            if s.spent != 0.0 {
-                format!("{} gastados", money(s.spent, cur))
-            } else if c.budget != 0.0 {
-                format!("Con el presupuesto de {}", money(c.budget, cur))
-            } else {
-                "Sin presupuesto".into()
-            },
-            None,
-            p,
-        ))
-        .child(stat(
-            "Ventas",
-            money(s.won_value, cur),
-            s.roi.map(|r| format!("Retorno del {} %", (r * 100.0).round() as i64)).unwrap_or_else(|| "De los leads ganados".into()),
-            s.roi.filter(|r| *r < 0.0).map(|_| Tone::Danger),
-            p,
-        ).icon(IconName::ChartColumn));
-
-    let row_link = |key: String, title: String, sub: String, chip: Div| {
-        let hover = p.surface_secondary;
-        div()
-            .id(ElementId::Name(key.into()))
-            .flex()
-            .items_center()
-            .gap_token(Space::M)
-            .rounded_token(Radius::Card)
-            .px_token(Space::S)
-            .py_token(Space::S)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .child(row_text(title, sub, p))
-            .child(chip)
-    };
-    let posts_body: AnyElement = if s.posts.is_empty() {
-        div().text_sm().text_color(p.muted).child("Crea una publicación en esta campaña o elígela en la ficha de una existente.").into_any_element()
-    } else {
-        let mut list: Vec<&Post> = s.posts.clone();
-        list.sort_by(|a, b| mk::by_date(a, b));
-        let mut ul = div().flex().flex_col();
-        for x in list {
-            let e = mk::engagement(x);
-            let n = mk::leads_of(x, &app.snapshot.leads).len();
-            let sub: Vec<String> = [Some(date_text_es(&x.date)).filter(|d| !d.is_empty()), e.map(|_| format!("Interacción {}", mk::pct_text(e))), (n > 0).then(|| count_text(n, "lead", "leads"))].into_iter().flatten().collect();
-            let pid = x.id.clone();
-            ul = ul.child(
-                row_link(format!("mk-cmp-p-{}", x.id), if x.title.is_empty() { "Sin título".into() } else { x.title.clone() }, sub.join(" · "), post_status_chip(&x.status, p))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&pid, cx))),
-            );
-        }
-        ul.into_any_element()
-    };
-    let leads_body: AnyElement = if s.leads.is_empty() {
-        div().text_sm().text_color(p.muted).child("Al apuntar un lead, elige esta campaña en «De dónde vino».").into_any_element()
-    } else {
-        let mut ul = div().flex().flex_col();
-        for l in &s.leads {
-            let (label, tone) = crate::forms::lead_stage(&l.stage);
-            let sub: Vec<String> = [Some(l.interest.clone()).filter(|x| !x.is_empty()), (l.value != 0.0).then(|| money(l.value, if l.currency.is_empty() { BASE_CURRENCY } else { &l.currency }))].into_iter().flatten().collect();
-            let lid = l.id.clone();
-            let name = if !l.name.is_empty() { l.name.clone() } else if !l.company.is_empty() { l.company.clone() } else { "Sin nombre".into() };
-            ul = ul.child(
-                row_link(format!("mk-cmp-l-{}", l.id), name, if sub.is_empty() { "Sin detalle".into() } else { sub.join(" · ") }, hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p))
-                    .on_click(cx.listener(move |this, _ev, window, cx| {
-                        this.go_section(crate::Section::Leads, cx);
-                        this.open_lead(&lid, window, cx);
-                    })),
-            );
-        }
-        ul.into_any_element()
-    };
-    let two = div().w_full().gap_token(Space::L);
-    let two = if app.view_w >= 1024.0 { two.grid().grid_cols(2) } else { two.flex().flex_col() };
-    let mut page = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_token(Space::Xl)
-        .child(head)
-        .child(stats)
-        .child(plan_panel(app, c, p, cx))
-        .child(
-            two.child(panel("Publicaciones", Some(if s.posts.is_empty() { "Ninguna todavía." } else { "Por fecha." }.into()), None, posts_body, p))
-                .child(panel("Leads", Some(if s.leads.is_empty() { "Ninguno todavía." } else { "Los que llegaron por esta campaña." }.into()), None, leads_body, p)),
-        );
-    if !c.notes.is_empty() {
-        page = page.child(panel("Notas", None, None, div().text_sm().text_color(p.fg).child(c.notes.clone()), p));
-    }
-    page.into_any_element()
-}
-
-/// «Plan y reparto»: el ritmo, las redes, el mensaje y cuántas de cada formato y de cada papel en
-/// el embudo, frente a lo que ya tiene la campaña, y cómo caen sus semanas. «Crear las que faltan»
-/// pone como ideas lo que el reparto pide y todavía no existe.
-fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let (formats, roles) = mk::plan_rows(c, &app.snapshot.posts);
-    let weeks = mk::plan_weeks(c, &app.snapshot.posts);
-    let n_weeks = mk::campaign_weeks(c);
-    let planned_total: u32 = formats.iter().map(|r| r.planned).sum();
-    let missing: usize = formats.iter().map(|r| (r.planned as usize).saturating_sub(r.actual)).sum();
-    let color = hexc(if c.color.is_empty() { mk::CAMPAIGN_COLORS[0] } else { &c.color });
-
-    // Una fila del reparto: nombre, «hay / se quieren», su barra y − / +.
-    let row = |group: &'static str, r: &mk::PlanRow, bar: gpui::Hsla, cx: &mut Context<SchwarckApp>| {
-        let (k1, k2, cid1, cid2) = (r.key, r.key, c.id.clone(), c.id.clone());
-        let inc_sel = format!("mk-plan-{group}-{}-inc", r.key);
-        let pct = if r.planned == 0 { if r.actual > 0 { 1.0 } else { 0.0 } } else { (r.actual as f32 / r.planned as f32).min(1.0) };
-        let done = r.planned > 0 && r.actual >= r.planned as usize;
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .py_token(Space::Xs)
-            .child(div().w(px(96.0)).flex_none().truncate().text_sm().text_color(p.fg).child(r.label))
-            .child(div().flex_1().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(if done { p.success } else { bar })))
-            .child(div().w(px(56.0)).flex_none().text_right().text_xs().text_color(if done { p.success } else { p.muted }).child(if r.planned == 0 { format!("{}", r.actual) } else { format!("{} / {}", r.actual, r.planned) }))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-dec", r.key).into()), IconName::Minus, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.mk_plan(&cid1, cx, |plan| {
-                            let map = if group == "f" { &mut plan.formats } else { &mut plan.roles };
-                            let v = map.get(k1).copied().unwrap_or(0).saturating_sub(1);
-                            if v == 0 {
-                                map.remove(k1);
-                            } else {
-                                map.insert(k1.to_string(), v);
-                            }
-                        })
-                    })))
-                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-inc", r.key).into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p).debug_selector(move || inc_sel).on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.mk_plan(&cid2, cx, |plan| {
-                            let map = if group == "f" { &mut plan.formats } else { &mut plan.roles };
-                            let v = (map.get(k2).copied().unwrap_or(0) + 1).min(200);
-                            map.insert(k2.to_string(), v);
-                        })
-                    }))),
-            )
-    };
-    let mut fmt_col = div().flex().flex_col().child(div().pb_token(Space::Xs).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR FORMATO"));
-    for r in &formats {
-        fmt_col = fmt_col.child(row("f", r, color, cx));
-    }
-    let mut role_col = div().flex().flex_col().child(div().pb_token(Space::Xs).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR PAPEL EN EL EMBUDO"));
-    for r in &roles {
-        role_col = role_col.child(row("r", r, hexc(&format!("#{:06x}", mk::role_hex(r.key))), cx));
-    }
-
-    // Las redes.
-    let mut chans = div().flex().flex_wrap().gap(px(6.0));
-    for (k, label) in mk::CHANNELS {
-        let on = c.plan.channels.iter().any(|x| x == k);
-        let cid = c.id.clone();
-        chans = chans.child(
-            div()
-                .id(ElementId::Name(format!("mk-plan-ch-{k}").into()))
-                .h(px(28.0))
-                .px_token(Space::M)
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .rounded_full()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(on, |d| d.bg(p.fg).text_color(p.bg))
-                .when(!on, |d| d.bg(p.surface_secondary).text_color(p.muted).hover(|s| s.text_color(p.fg)))
-                .when(on, |d| d.child(icon(IconName::Check, 12.0, p.bg)))
-                .child(label)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.mk_plan(&cid, cx, |plan| {
-                        if let Some(i) = plan.channels.iter().position(|x| x == k) {
-                            plan.channels.remove(i);
-                        } else {
-                            plan.channels.push(k.to_string());
-                        }
-                    })
-                }))
-                .pressable(None, 999.0, p),
-        );
-    }
-
-    // Las semanas: cuántas caen en cada una frente al ritmo.
-    let per = c.plan.per_week;
-    let top = weeks.iter().map(|(_, n)| *n as f64).fold(per.max(1.0), f64::max) as f32;
-    let mut strip = div().w_full().h(px(96.0)).flex().items_end().gap(px(6.0));
-    for (from, n) in &weeks {
-        let met = per > 0.0 && *n as f64 >= per;
-        strip = strip.child(
-            div()
-                .flex_1()
-                .min_w(px(18.0))
-                .h_full()
-                .flex()
-                .flex_col()
-                .justify_end()
-                .items_center()
-                .gap_token(Space::Xs)
-                .child(div().text_xs().text_color(p.muted).child(n.to_string()))
-                .child(div().w_full().h(gpui::relative((*n as f32 / top).max(0.05))).rounded(px(6.0)).bg(if met { p.success } else if *n > 0 { color } else { p.surface_tertiary }))
-                .child(div().text_size(px(10.0)).text_color(p.muted).child(schwarck_core::models::short_date_es(from))),
-        );
-    }
-    let rhythm = if per > 0.0 && n_weeks > 0 {
-        format!("{} por semana · unas {} en {} semanas", forms::amount_text_es(per), (per * n_weeks as f64).round() as i64, n_weeks)
-    } else if n_weeks > 0 {
-        format!("{n_weeks} semanas · ponle un ritmo en «Editar»")
-    } else {
-        "Ponle fechas de inicio y final para ver sus semanas".to_string()
-    };
-    let cid = c.id.clone();
-    let fill = button(
-        "mk-plan-fill",
-        if missing == 0 { "Nada que crear".to_string() } else { format!("Crear las {missing} que faltan como idea") },
-        BtnVariant::Secondary,
-        BtnSize::Sm,
-        Some(IconName::Sparkles),
-        None,
-        missing == 0,
-        false,
-        p,
-    )
-    .when(missing > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_plan_fill(&cid, cx))));
-    let head = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_token(Space::M)
-        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Plan y reparto")).child(div().text_xs().text_color(p.muted).child(if planned_total == 0 { "Elige cuántas quieres de cada formato y de cada papel".to_string() } else { format!("{planned_total} piezas en el plan · {rhythm}") })))
-        .child(fill);
-    let mut body = surface_card(p).w_full().flex().flex_col().gap_token(Space::L).p(px(20.0)).child(head);
-    if !c.plan.message.is_empty() {
-        body = body.child(div().flex().items_start().gap_token(Space::S).rounded(px(14.0)).bg(color.opacity(0.08)).p_token(Space::M).child(icon(IconName::Megaphone, 16.0, color)).child(div().flex().flex_col().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("MENSAJE CLAVE")).child(div().text_sm().text_color(p.fg).child(c.plan.message.clone()))));
-    }
-    let lg = app.view_w >= 1024.0;
-    let cols = div().w_full().gap_token(Space::Xl);
-    let cols = if lg { cols.grid().grid_cols(2) } else { cols.flex().flex_col() };
-    body = body
-        .child(div().flex().flex_col().gap_token(Space::S).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("REDES")).child(chans))
-        .child(cols.child(fmt_col).child(role_col));
-    if !weeks.is_empty() {
-        body = body.child(div().flex().flex_col().gap_token(Space::S).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SEMANA A SEMANA")).child(strip));
-    }
-    body.into_any_element()
-}
-
 /* ── La marca ──────────────────────────────────────────────────────────── */
 
 pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -1289,60 +981,6 @@ impl SchwarckApp {
         self.mk_post_field("copyFb", text, cx);
     }
 
-    /// El botón de estado de la campaña la pasa a la siguiente.
-    pub fn mk_cycle_campaign(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        let i = mk::CAMPAIGN_STATUS.iter().position(|(k, _)| *k == c.status).map(|i| i as isize).unwrap_or(-1);
-        c.status = mk::CAMPAIGN_STATUS[((i + 1) as usize) % mk::CAMPAIGN_STATUS.len()].0.into();
-        let _ = self.db.save_campaign(c);
-        self.refresh_data();
-        cx.notify();
-    }
-
-    /// Elegir el estado de la campaña en su menú.
-    pub fn mk_set_campaign_status(&mut self, id: &str, status: &str, cx: &mut Context<Self>) {
-        let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        if c.status == status {
-            return;
-        }
-        c.status = status.into();
-        let _ = self.db.save_campaign(c);
-        self.refresh_data();
-        cx.notify();
-    }
-
-    /// «Nuevo lead» de la campaña: se crea con la campaña y su marca, y se abre.
-    pub fn mk_campaign_lead(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        let today = today_iso();
-        let l = Lead {
-            source: "instagram".into(),
-            brand_id: c.brand_id.clone(),
-            campaign_id: c.id.clone(),
-            currency: BASE_CURRENCY.into(),
-            stage: "new".into(),
-            next_at: Some(today.clone()),
-            next_note: "Primer contacto".into(),
-            created_on: today,
-            stage_at: now_iso(),
-            ..Default::default()
-        };
-        if let Ok(saved) = self.db.save_lead(l) {
-            self.refresh_data();
-            self.go_section(crate::Section::Leads, cx);
-            self.open_lead(&saved.id, window, cx);
-        }
-    }
-
-    /// «Nueva publicación» de la campaña: de su marca, en ella y desde su inicio (si es futuro).
-    pub fn mk_campaign_post(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        let today = today_iso();
-        let date = if !c.start.is_empty() && c.start > today { c.start.clone() } else { today };
-        let brand = if c.brand_id.is_empty() { mk::sorted_brands(&self.snapshot.brands).first().map(|b| b.id.clone()).unwrap_or_default() } else { c.brand_id.clone() };
-        self.mk_new_post(Some(&date), None, Some(&brand), Some(&c.id), cx);
-    }
-
     /// «Subir logo» de una marca: a Supabase Storage y la marca guarda `storage://negocio/logos/…`.
     pub fn mk_upload_logo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.mk.brand_page.clone() else { return };
@@ -1514,86 +1152,6 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    /// `CampaignForm`: guarda la campaña (y, nueva, abre su ficha).
-    pub fn submit_campaign(&mut self, v: &std::collections::BTreeMap<&'static str, String>, cx: &mut Context<Self>) {
-        let text = |k: &str| v.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
-        let num = |k: &str| forms::parse_amount_es(v.get(k).map(String::as_str).unwrap_or("")).unwrap_or(0.0);
-        let Some(mut c) = self.editing_campaign.take() else { return };
-        let is_new = !self.snapshot.campaigns.iter().any(|x| x.id == c.id);
-        c.name = text("name").chars().take(120).collect();
-        c.brand_id = text("brand");
-        c.status = Some(text("status")).filter(|s| !s.is_empty()).unwrap_or_else(|| "planned".into());
-        c.color = Some(text("color")).filter(|s| !s.is_empty()).unwrap_or_else(|| mk::CAMPAIGN_COLORS[0].into());
-        c.icon = v.get("icon").cloned().unwrap_or_default();
-        c.start = text("start");
-        c.end = text("end");
-        c.goal = text("goal").chars().take(1000).collect();
-        c.budget = num("budget");
-        c.spent = num("spent");
-        c.currency = Some(text("currency")).filter(|s| !s.is_empty()).unwrap_or_else(|| BASE_CURRENCY.into());
-        c.leads_target = num("target");
-        c.plan.per_week = num("per_week").clamp(0.0, 50.0);
-        c.plan.message = text("message").chars().take(500).collect();
-        c.notes = text("notes").chars().take(4000).collect();
-        let id = c.id.clone();
-        let _ = self.db.save_campaign(c);
-        self.close_modal(cx);
-        self.refresh_data();
-        if is_new {
-            self.mk_open_campaign(&id, cx);
-        }
-        cx.notify();
-    }
-
-    /// Cambia el plan de una campaña y lo guarda (viaja con ella a Supabase).
-    pub fn mk_plan(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut schwarck_core::models::CampaignPlan)) {
-        let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        f(&mut c.plan);
-        let _ = self.db.save_campaign(c);
-        self.refresh_data();
-        cx.notify();
-    }
-
-    /// «Crear las que faltan»: las ideas que pide el reparto y todavía no existen.
-    pub fn mk_plan_fill(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
-        let made = mk::missing_posts(&c, &self.snapshot.brands, &self.snapshot.posts, &today_iso());
-        let n = made.len();
-        for x in made {
-            let _ = self.db.save_post(x);
-        }
-        self.refresh_data();
-        self.push_toast(if n == 1 { "1 idea creada en la campaña".to_string() } else { format!("{n} ideas creadas en la campaña") }, Tone::Success, cx);
-        cx.notify();
-    }
-
-    /// La papelera del formulario de campaña.
-    pub fn mk_ask_delete_campaign(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = self.editing_campaign.clone() else { return };
-        self.request_delete(
-            ConfirmDelete { table: "crm_campaigns", ids: vec![c.id.clone()], heading: format!("¿Eliminar «{}»?", c.name), message: "Sus publicaciones y leads se quedan, sin campaña.".into(), close_editor: true },
-            cx,
-        );
-    }
-
-    /// `unlinkCampaign` y borrar: sus publicaciones y leads se quedan, sin campaña.
-    pub fn mk_delete_campaign_now(&mut self, id: &str, cx: &mut Context<Self>) {
-        for mut x in self.snapshot.posts.iter().filter(|x| x.campaign_id == id).cloned().collect::<Vec<_>>() {
-            x.campaign_id.clear();
-            let _ = self.db.save_post(x);
-        }
-        for mut l in self.snapshot.leads.iter().filter(|l| l.campaign_id == id).cloned().collect::<Vec<_>>() {
-            l.campaign_id.clear();
-            let _ = self.db.save_lead(l);
-        }
-        let _ = self.db.delete_campaign(id);
-        self.editing_campaign = None;
-        self.close_modal(cx);
-        self.refresh_data();
-        self.push_toast("Campaña eliminada", Tone::Default, cx);
-        self.mk_go_view("campanas", cx);
-    }
-
     /// Lo que pasa al confirmar en Marketing (pieza, marca, recursos, campaña).
     pub fn mk_confirm(&mut self, req: &ConfirmDelete, cx: &mut Context<Self>) -> bool {
         match req.table {
@@ -1615,6 +1173,11 @@ impl SchwarckApp {
             "crm_campaigns" => {
                 if let Some(id) = req.ids.first() {
                     self.mk_delete_campaign_now(id, cx);
+                }
+            }
+            "__campaign_ad__" => {
+                if let [campaign, ad] = req.ids.as_slice() {
+                    self.mk_remove_ad(campaign, ad, cx);
                 }
             }
             "__brand_asset__" | "__brand_svg__" => {

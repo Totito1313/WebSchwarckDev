@@ -170,7 +170,9 @@ pub fn tab_item(
     if let Some(i) = ico {
         el = el.child(icon(i, 15.0, fg));
     }
-    el.child(label.into())
+    // Sin texto queda el icono solo, centrado.
+    let label: SharedString = label.into();
+    el.children((!label.is_empty()).then_some(label))
         .ripple(ripple_color(p), f32::MAX)
 }
 

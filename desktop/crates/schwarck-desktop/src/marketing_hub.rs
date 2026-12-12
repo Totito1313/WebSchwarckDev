@@ -5,7 +5,8 @@
 
 use crate::SchwarckApp;
 use crate::board::{BoardDef, Shown, board_view};
-use crate::marketing_view::{brand_mark, brand_of, campaign_chip, feed_brand, hexc, meter_row, post_status_chip, weekday_date};
+use crate::marketing_campaigns::{campaign_mark, campaign_meters, campaign_name};
+use crate::marketing_view::{brand_mark, brand_of, feed_brand, hexc, meter_row, post_status_chip, weekday_date};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, linear_color_stop, linear_gradient, px};
 use schwarck_core::marketing::{self as mk};
@@ -517,10 +518,6 @@ pub(crate) fn campaign_when(c: &Campaign, today: &str) -> String {
 fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, compact: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
     let b = brand_of(app, &c.brand_id);
-    let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
-    let share = if s.posts.is_empty() { 0.0 } else { s.published.len() as f32 / s.posts.len() as f32 };
-    let leads_value = if s.target > 0.0 { format!("{}/{}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() };
-    let leads_pct = if s.target > 0.0 { (s.leads.len() as f32 / s.target as f32).min(1.0) } else if s.leads.is_empty() { 0.0 } else { 1.0 };
     let sub: Vec<String> = [b.map(|b| b.name.clone()), Some(campaign_when(c, today))].into_iter().flatten().filter(|t| !t.is_empty()).collect();
     let figures = [
         ("Coste por lead", s.cpl.map(|v| money(v, &c.currency)).unwrap_or_else(|| "—".into()), false),
@@ -537,23 +534,11 @@ fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, compact: bool, p: 
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 32.0))
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex_col()
-                        .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if c.name.is_empty() { "Sin nombre".to_string() } else { c.name.clone() }))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(sub.join(" · "))),
-                )
-                .child(campaign_chip(&c.status, p)),
+                .child(campaign_mark(c, 32.0))
+                .child(row_text(campaign_name(c), sub.join(" · "), p))
+                .child(crate::views::tag_chip(crate::forms::campaign_status(&c.status), p)),
         )
-        .child(
-            widget_columns(if compact { 1 } else { 2 }, Space::M)
-                .child(meter_row("Publicaciones", format!("{}/{}", s.published.len(), s.posts.len()), share, p.accent, p))
-                .child(meter_row("Leads", leads_value, leads_pct, p.success, p)),
-        )
+        .child(widget_columns(if compact { 1 } else { 2 }, Space::M).children(campaign_meters(c, &s, p).into_iter().take(2)))
         .child(div().flex().flex_wrap().gap_token(if compact { Space::S } else { Space::L }).text_xs().children(figures.into_iter().map(|(label, value, bad)| {
             div().flex().items_baseline().gap_token(Space::Xs).child(div().text_color(p.muted).child(label)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(if bad { p.danger } else { p.fg }).child(value))
         })))

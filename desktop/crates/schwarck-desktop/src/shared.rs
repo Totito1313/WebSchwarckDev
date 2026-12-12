@@ -36,6 +36,20 @@ pub fn card_grid(app: &SchwarckApp, min: f32, cards: Vec<AnyElement>) -> Div {
     div().w_full().grid().grid_cols(cols).gap_token(Space::L).children(cards)
 }
 
+/// Como [`card_grid`], pero las tarjetas llenan siempre el ancho: con menos de las que caben se
+/// estiran, y la última ocupa lo que sobre en su fila. Para las que son pocas y dicen mucho.
+pub fn fill_grid(app: &SchwarckApp, min: f32, cards: Vec<AnyElement>) -> Div {
+    let (gap, n) = (Space::L.f32(), cards.len());
+    let fit = (((app.content_w() + gap) / (min + gap)).floor() as usize).clamp(1, 6);
+    // Entre las columnas posibles, las que dejan la última fila completa; si ninguna, las que caben.
+    let cols = if n <= fit { n.max(1) } else { (2..=fit).rev().find(|c| n.is_multiple_of(*c)).unwrap_or(fit) };
+    let spare = (cols - n % cols) % cols;
+    div().w_full().grid().grid_cols(cols as u16).gap_token(Space::L).children(cards.into_iter().enumerate().map(|(i, card)| {
+        let last = i + 1 == n && spare > 0;
+        div().min_w_0().h_full().col_span(if last { spare as u16 + 1 } else { 1 }).child(card)
+    }))
+}
+
 /// Pestañas con cuántos hay en cada una, conectadas a la app. `n` en `None` no enseña la cuenta.
 pub fn count_tabs(
     app: &SchwarckApp,

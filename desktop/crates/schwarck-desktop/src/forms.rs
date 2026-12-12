@@ -24,6 +24,10 @@ pub enum Options {
     CatalogCategories,
     /// `brands()`: las marcas de Marketing.
     Brands,
+    /// Los objetivos de una campaña (`campaigns::OBJECTIVES`).
+    Objectives,
+    /// Las publicaciones de la campaña del anuncio que se edita, con «Ninguna» delante.
+    CampaignPosts,
     /// Formas de cobro guardadas (`tpl:<id>`) y después los métodos (`PaymentForm`).
     PayMethods,
     /// Dónde va un espacio: «Ninguno (primer nivel)» y los demás en árbol, sin el propio ni sus
@@ -710,13 +714,15 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("name", "Nombre", Text).req("").full().ph("Lanzamiento de la versión 2"),
                         FieldSpec::new("brand", "Marca", Select(Options::Brands)),
                         FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
+                        FieldSpec::new("goal", "Qué quieres conseguir", Area(2)).full().ph("50 descargas, 10 clientes nuevos…"),
+                        FieldSpec::new("objective", "Objetivo", Select(Options::Objectives)).ph("Elegir…").desc("Los mismos de Meta Ads."),
+                        FieldSpec::new("url", "Enlace", Text).ph("schwarck.com/app").desc("A dónde llevan sus publicaciones y anuncios."),
                         FieldSpec::new("color", "Color", Swatches(&schwarck_core::marketing::CAMPAIGN_COLORS)).full(),
                         FieldSpec::new("icon", "Icono", Mark).full().desc("Para reconocerla en el calendario, el tablero y el feed."),
                         FieldSpec::new("start", "Empieza", Date),
                         FieldSpec::new("end", "Termina", Date),
-                        FieldSpec::new("goal", "Objetivo", Area(2)).full().ph("Qué quieres conseguir: 50 descargas, 10 clientes nuevos…"),
                         FieldSpec::new("budget", "Presupuesto", Amount),
-                        FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("En anuncios, diseño…"),
+                        FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("Todo: anuncios, diseño…"),
                         FieldSpec::new("currency", "Moneda", Currency).full(),
                         FieldSpec::new("target", "Leads que esperas", Amount).desc("Para ver el avance y el coste por lead."),
                         FieldSpec::new("per_week", "Publicaciones por semana", Amount).desc("El ritmo de la campaña; el reparto se ajusta en su ficha."),
@@ -726,6 +732,24 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 )
             }
         }
+        // Un anuncio de una campaña. Los números son los de su panel (Meta, TikTok…).
+        ModalKind::NewAd | ModalKind::EditAd => base(
+            if kind == ModalKind::EditAd { "Editar anuncio" } else { "Nuevo anuncio" },
+            if kind == ModalKind::EditAd { "Guardar" } else { "Crear anuncio" },
+            640.0,
+            vec![
+                FieldSpec::new("name", "Nombre", Text).req("").full().ph("Reel de lanzamiento, 25 a 40 años"),
+                FieldSpec::new("post", "Publicación que promociona", Select(Options::CampaignPosts)).full(),
+                FieldSpec::new("channel", "Red", Select(Options::Static(&schwarck_core::marketing::CHANNELS))),
+                FieldSpec::new("status", "Estado", Select(Options::Static(&schwarck_core::campaigns::AD_STATUS))),
+                FieldSpec::new("url", "Enlace", Text).full().ph("El de la campaña").desc("Solo si este anuncio lleva a otra página."),
+                FieldSpec::new("budget", "Presupuesto", Amount),
+                FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("Se suma solo a lo gastado en la campaña."),
+                FieldSpec::new("reach", "Alcance", Amount).desc("Personas que lo vieron."),
+                FieldSpec::new("clicks", "Clics", Amount).desc("Veces que tocaron el enlace."),
+                FieldSpec::new("leads", "Leads", Amount).desc("Los que cuenta la red."),
+            ],
+        ),
         // `AssetForm` de la ficha de una marca.
         ModalKind::AddBrandAsset => base(
             "Añadir imagen por dirección",
@@ -1083,10 +1107,13 @@ mod tests {
     fn campaign_and_brand_forms_follow_marketing_mas() {
         let spec = form_spec(ModalKind::NewCampaign, false, &BTreeMap::new());
         let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, vec!["name", "brand", "status", "color", "icon", "start", "end", "goal", "budget", "spent", "currency", "target", "per_week", "message", "notes"]);
+        assert_eq!(keys, vec!["name", "brand", "status", "goal", "objective", "url", "color", "icon", "start", "end", "budget", "spent", "currency", "target", "per_week", "message", "notes"]);
         assert_eq!((spec.title.as_ref(), spec.submit.as_ref(), spec.width), ("Nueva campaña", "Crear campaña", 640.0));
         assert!(spec.delete.is_none());
-        assert_eq!(spec.fields[9].description.as_ref(), "En anuncios, diseño…");
+        assert_eq!(spec.fields[11].description.as_ref(), "Todo: anuncios, diseño…");
+        let ad = form_spec(ModalKind::NewAd, false, &BTreeMap::new());
+        assert_eq!(ad.fields.iter().map(|f| f.key).collect::<Vec<_>>(), vec!["name", "post", "channel", "status", "url", "budget", "spent", "reach", "clicks", "leads"]);
+        assert_eq!(form_spec(ModalKind::EditAd, false, &BTreeMap::new()).submit.as_ref(), "Guardar");
         let edit = form_spec(ModalKind::EditCampaign, true, &BTreeMap::new());
         assert_eq!((edit.title.as_ref(), edit.submit.as_ref()), ("Editar campaña", "Guardar"));
         assert!(edit.delete.is_some());

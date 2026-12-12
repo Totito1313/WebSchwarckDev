@@ -6,7 +6,7 @@
 //! `marketing_pages.rs`. Las reglas son las de `schwarck_core::marketing`.
 
 use crate::pages_view::{below_end, menu_row, panel_box};
-use crate::{SchwarckApp, forms};
+use crate::SchwarckApp;
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
 use gpui::{
@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use schwarck_core::marketing::{self as mk};
-use schwarck_core::models::{BASE_CURRENCY, Brand, Campaign, Post, date_text_es, money, short_date_es, today_iso};
+use schwarck_core::models::{Brand, Post, date_text_es, short_date_es, today_iso};
 use schwarck_ui::*;
 
 /// `MARCA_KEY`, `negocio-marketing-vista` y `negocio-marketing-periodo`.
@@ -66,6 +66,12 @@ pub struct MkUi {
     pub feed_over: Option<String>,
     /// La marca del feed (el del Resumen y la vista Feed) cuando arriba están «Todas las marcas».
     pub feed_brand: String,
+    /// Las campañas que se ven (`all` o un estado), la pestaña de la ficha abierta, si enseña todas
+    /// las publicaciones de fuera y el anuncio que se edita, con su campaña.
+    pub camp_tab: &'static str,
+    pub camp_view: &'static str,
+    pub camp_all: bool,
+    pub editing_ad: Option<(String, schwarck_core::models::CampaignAd)>,
     /// La campaña cuyas piezas se resaltan en el visor del feed del Resumen.
     pub feed_campaign: Option<String>,
     // La pieza.
@@ -187,6 +193,10 @@ impl MkUi {
             feed_over: None,
             feed_brand: String::new(),
             feed_campaign: None,
+            camp_tab: "all",
+            camp_view: "piezas",
+            camp_all: false,
+            editing_ad: None,
             title,
             time,
             hashtags,
@@ -308,7 +318,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         return crate::marketing_pages::render_post(app, &id, p, cx);
     }
     if let Some(id) = app.mk.campaign.clone() {
-        return crate::marketing_pages::render_campaign(app, &id, p, cx);
+        return crate::marketing_campaigns::render_campaign(app, &id, p, cx);
     }
     if let Some(id) = app.mk.brand_page.clone() {
         return crate::marketing_pages::render_brand(app, &id, p, cx);
@@ -347,12 +357,16 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         bar = bar.actions(crate::board::edit_button(app, &crate::marketing_hub::HUB, p, cx));
     }
 
+    if app.mk.view == "campanas" {
+        bar = bar.actions(crate::marketing_campaigns::list_actions(app, &app.mk.brand, p, cx));
+    }
+
     let chosen = app.mk.brand.clone();
     let posts: Vec<&Post> = app.snapshot.posts.iter().filter(|x| chosen == "all" || x.brand_id == chosen).collect();
     let body: AnyElement = match app.mk.view {
         "calendario" => calendario(app, &posts, &today, p, cx),
         "tablero" => tablero(app, &posts, p, cx),
-        "campanas" => campanas(app, &chosen, p, cx),
+        "campanas" => crate::marketing_campaigns::render_list(app, &chosen, p, cx),
         "resultados" => resultados(app, &chosen, &today, p, cx),
         "feed" => feed(app, &chosen, &today, p, cx),
         "marcas" => marcas(app, &today, p, cx),
@@ -1238,140 +1252,6 @@ fn copias(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &mut 
         out = out.child(animate_row_enter(ElementId::Name(format!("mk-cp-in-{}", x.id).into()), ix, hero_card(CardVariant::Default, p).p_token(Space::L).gap_token(Space::M).child(head).child(grid)));
     }
     out.into_any_element()
-}
-
-/* ── Campañas ──────────────────────────────────────────────────────────── */
-
-fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let all: Vec<&Campaign> = mk::sorted_campaigns(&app.snapshot.campaigns).into_iter().filter(|c| brand == "all" || c.brand_id == brand).collect();
-    let new_btn = hero_button_icon("mk-cmp-new", IconName::Plus, "Nueva campaña", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, window, cx| this.mk_open_campaign_form(None, window, cx)));
-    let mut out = div().w_full().flex().flex_col().gap(px(20.0)).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_token(Space::M)
-            .child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child("Una campaña junta las publicaciones y los leads de un objetivo: así sabes cuánto costó cada lead y cuánto vendiste."))
-            .child(new_btn),
-    );
-    if all.is_empty() {
-        let action = hero_button_md("mk-cmp-empty", None, "Nueva campaña", BtnVariant::Primary, p)
-            .on_click(cx.listener(|this, _ev, window, cx| this.mk_open_campaign_form(None, window, cx)))
-            .into_any_element();
-        return out
-            .child(empty_state(
-                IconName::Flag,
-                "Todavía no hay campañas",
-                "Crea una para un lanzamiento, una promoción o un mes de contenido, con su presupuesto y los leads que esperas.",
-                Some(action),
-                p,
-            ))
-            .into_any_element();
-    }
-    let wide = app.view_w >= 1024.0;
-    let today = today_iso();
-    let mut ix = 0;
-    for (key, label) in [("active", "En marcha"), ("planned", "Planificadas"), ("done", "Terminadas")] {
-        let items: Vec<&&Campaign> = all.iter().filter(|c| (if c.status.is_empty() { "planned" } else { c.status.as_str() }) == key).collect();
-        if items.is_empty() {
-            continue;
-        }
-        let n = items.len();
-        let mut grid = div().w_full().gap_token(Space::M);
-        grid = if wide { grid.grid().grid_cols(2) } else { grid.flex().flex_col() };
-        for (i, c) in items.into_iter().enumerate() {
-            let card = campaign_card(app, c, ix, &today, p, cx);
-            // Sin huecos: si una campaña queda sola en su fila, ocupa la fila entera.
-            let alone = wide && i + 1 == n && n % 2 == 1;
-            grid = grid.child(div().min_w(px(0.0)).when(alone, |d| d.col_span(2)).child(card));
-            ix += 1;
-        }
-        out = out.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_token(Space::M)
-                .child(div().flex().items_center().gap_token(Space::S).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label)).child(hero_chip_sized(n.to_string(), Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p)))
-                .child(grid),
-        );
-    }
-    out.into_any_element()
-}
-
-/// `CAMPAIGN_CHIP`: el estado de una campaña.
-/// Los estados de una campaña para su menú (`shared::status_menu`).
-pub(crate) const CAMPAIGN_STATES: [(&str, &str, Tone); 3] = [("planned", "Planificada", Tone::Default), ("active", "En marcha", Tone::Accent), ("done", "Terminada", Tone::Success)];
-
-/// El estado de la campaña, que se cambia en su sitio.
-pub(crate) fn campaign_status_menu(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let id = c.id.clone();
-    let current = if c.status.is_empty() { "planned" } else { c.status.as_str() };
-    crate::shared::status_menu(app, format!("cmp-{}", c.id), current, &CAMPAIGN_STATES, move |this, k, cx| this.mk_set_campaign_status(&id, k, cx), p, cx)
-}
-
-pub(crate) fn campaign_chip(status: &str, p: Palette) -> Div {
-    let (label, tone) = forms::campaign_status(status);
-    hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)
-}
-
-fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
-    let b = brand_of(app, &c.brand_id);
-    let share = if s.posts.is_empty() { 0.0 } else { s.published.len() as f32 / s.posts.len() as f32 };
-    let when = (!c.start.is_empty()).then(|| format!("{} → {}", short_date_es(&c.start), if c.end.is_empty() { "sin final".to_string() } else { date_text_es(&c.end) }));
-    let left = (c.status != "done").then(|| crate::marketing_hub::campaign_when(c, today)).filter(|t| !t.is_empty());
-    let sub: Vec<String> = [when, left, b.map(|b| b.name.clone())].into_iter().flatten().collect();
-    let leads_value = if s.target > 0.0 { format!("{}/{}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() };
-    let leads_pct = if s.target > 0.0 { (s.leads.len() as f32 / s.target as f32).min(1.0) } else if s.leads.is_empty() { 0.0 } else { 1.0 };
-    let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
-    let boxes = [
-        ("Coste por lead", s.cpl.map(|v| money(v, &c.currency)).unwrap_or_else(|| "—".into()), false),
-        ("Ventas", money(s.won_value, &c.currency), false),
-        ("Retorno", mk::roi_text(s.roi), s.roi.is_some_and(|r| r < 0.0)),
-    ];
-    let id = c.id.clone();
-    let card = hero_card(CardVariant::Default, p)
-        .id(ElementId::Name(format!("mk-cmp-{}", c.id).into()))
-        .relative()
-        .h_full()
-        .p_token(Space::L)
-        .gap_token(Space::M)
-        .cursor_pointer()
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap_token(Space::S)
-                .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 36.0))
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex_col()
-                        .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if c.name.is_empty() { "Sin nombre".to_string() } else { c.name.clone() }))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(sub.join(" · "))),
-                )
-                .child(campaign_status_menu(app, c, p, cx)),
-        )
-        .child(meter_row("Publicaciones", format!("{}/{}", s.published.len(), s.posts.len()), share, p.accent, p))
-        .child(meter_row("Leads", leads_value, leads_pct, p.success, p))
-        .child(div().grid().grid_cols(3).gap_token(Space::S).children(boxes.into_iter().map(|(label, value, bad)| {
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .rounded_token(Radius::Card)
-                .bg(p.surface_secondary)
-                .p_token(Space::S)
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if bad { p.danger } else { p.fg }).child(value))
-                .child(div().text_size(px(10.0)).text_color(p.muted).child(label))
-        })))
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_campaign(&id, cx)))
-        .pressable(None, 24.0, p);
-    animate_row_enter(ElementId::Name(format!("mk-cmp-in-{}", c.id).into()), ix, card).into_any_element()
 }
 
 /// `Meter size="sm"` con la etiqueta a la izquierda y la cifra en negrita a la derecha.
@@ -2352,36 +2232,5 @@ impl SchwarckApp {
                 self.mk.b_loaded = Some(b.id);
             }
         }
-    }
-
-    /// Lo que se pide al formulario de campaña (`CampaignForm`).
-    pub fn mk_open_campaign_form(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let found = id.and_then(|id| self.snapshot.campaigns.iter().find(|c| c.id == id)).cloned();
-        let c = found.clone().unwrap_or_else(|| {
-            let mut c = mk::new_campaign(&self.snapshot.brands, self.snapshot.campaigns.len(), &today_iso());
-            if self.mk.brand != "all" {
-                c.brand_id = self.mk.brand.clone();
-            }
-            c
-        });
-        let mut v = std::collections::BTreeMap::new();
-        v.insert("name", c.name.clone());
-        v.insert("brand", c.brand_id.clone());
-        v.insert("status", if c.status.is_empty() { "planned".into() } else { c.status.clone() });
-        v.insert("color", if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].into() } else { c.color.clone() });
-        v.insert("icon", c.icon.clone());
-        v.insert("start", c.start.clone());
-        v.insert("end", c.end.clone());
-        v.insert("goal", c.goal.clone());
-        v.insert("budget", forms::amount_text_es(c.budget));
-        v.insert("spent", forms::amount_text_es(c.spent));
-        v.insert("currency", if c.currency.is_empty() { BASE_CURRENCY.into() } else { c.currency.clone() });
-        v.insert("target", forms::amount_text_es(c.leads_target));
-        v.insert("per_week", forms::amount_text_es(c.plan.per_week));
-        v.insert("message", c.plan.message.clone());
-        v.insert("notes", c.notes.clone());
-        self.editing_campaign = Some(c);
-        let kind = if found.is_some() { crate::ModalKind::EditCampaign } else { crate::ModalKind::NewCampaign };
-        self.prefill_form(kind, v, window, cx);
     }
 }

@@ -103,7 +103,7 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     let b2 = app.db.save_brand(Brand { name: "Física".into(), handle: "@fisica".into(), cadence: 2.0, followers: 830.0, ..mk::new_brand(1) }).expect("marca");
     let c1 = app
         .db
-        .save_campaign(Campaign { name: "Lanzamiento de la app".into(), brand_id: b1.id.clone(), status: "active".into(), start: add_days_iso(&today, -9), end: add_days_iso(&today, 18), goal: "Descargas de la app".into(), spent: 120.0, budget: 400.0, leads_target: 20.0, ..Default::default() })
+        .save_campaign(Campaign { name: "Lanzamiento de la app".into(), brand_id: b1.id.clone(), status: "active".into(), start: add_days_iso(&today, -9), end: add_days_iso(&today, 18), goal: "200 descargas antes de fin de año y que la gente deje de apuntar lo fiado en un cuaderno.".into(), objective: "app".into(), url: "https://cerofiao.com/descargar".into(), spent: 60.0, budget: 400.0, leads_target: 20.0, ..Default::default() })
         .expect("campaña");
     app.db.save_campaign(Campaign { name: "Navidad".into(), brand_id: b2.id.clone(), start: add_days_iso(&today, 6), end: add_days_iso(&today, 16), budget: 150.0, ..Default::default() }).expect("campaña");
     let plan = [(-8, "publicado", "reel", "tof"), (-6, "publicado", "carrusel", "mof"), (-3, "publicado", "imagen", "bof"), (0, "programado", "reel", "tof"), (0, "aprobado", "historia", "com"), (1, "diseno", "carrusel", "mof"), (2, "guion", "reel", "tof"), (4, "idea", "video", "tof"), (7, "idea", "reel", "bof"), (9, "guion", "imagen", "com"), (12, "idea", "carrusel", "tof")];
@@ -111,7 +111,7 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     for (i, (offset, status, format, role)) in plan.into_iter().enumerate() {
         let brand = if i % 3 == 2 { &b2 } else { &b1 };
         let mut x = Post { title: titles[i].into(), brand_id: brand.id.clone(), date: add_days_iso(&today, offset), time: format!("{:02}:00", 9 + i), status: status.into(), format: format.into(), role: role.into(), category: "Educativo".into(), color: mk::brand_color(Some(brand)), ..Default::default() };
-        if i % 3 != 2 {
+        if i % 3 != 2 && i != 7 && i != 10 {
             x.campaign_id = c1.id.clone();
         }
         if status == "publicado" {
@@ -121,10 +121,28 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
         }
         app.db.save_post(x).expect("pieza");
     }
+    app.refresh_data();
+    // La campaña en marcha, con su plan, dos anuncios de sus piezas y uno suelto.
+    let mut c = app.snapshot.campaigns.iter().find(|c| c.id == c1.id).cloned().expect("campaña");
+    c.plan.per_week = 3.0;
+    c.plan.channels = vec!["instagram".into(), "tiktok".into()];
+    c.plan.message = "Deja de fiar a ciegas".into();
+    c.plan.formats = [("reel".to_string(), 5), ("carrusel".to_string(), 3), ("imagen".to_string(), 2)].into();
+    c.plan.roles = [("tof".to_string(), 5), ("bof".to_string(), 3)].into();
+    let mine: Vec<Post> = app.snapshot.posts.iter().filter(|x| x.campaign_id == c.id).cloned().collect();
+    for (i, (status, budget, spent, reach, clicks, leads)) in [("active", 80.0, 34.5, 5200.0, 148.0, 3.0), ("paused", 40.0, 25.5, 2100.0, 37.0, 0.0), ("draft", 60.0, 0.0, 0.0, 0.0, 0.0)].into_iter().enumerate() {
+        let mut ad = schwarck_core::campaigns::new_ad(&c, if i < 2 { mine.get(i) } else { None });
+        if i == 2 {
+            (ad.name, ad.channel, ad.url) = ("Vídeo corto para TikTok".into(), "tiktok".into(), "https://cerofiao.com/tiktok".into());
+        }
+        (ad.status, ad.budget, ad.spent, ad.reach, ad.clicks, ad.leads) = (status.into(), budget, spent, reach, clicks, leads);
+        schwarck_core::campaigns::put_ad(&mut c, ad);
+    }
+    app.db.save_campaign(c).expect("campaña");
     let day = |n: i64| add_days_iso(&today, n);
     let people = ["Patricio Fernández", "Estudio Norte", "Cristina Salas", "Panadería La Espiga"].map(|n| app.db.save_customer(Customer { name: n.into(), company: n.into(), currency: "USD".into(), ..Default::default() }).expect("cliente").id);
     for (i, (name, stage, source, value)) in [("Ana Ruiz", "new", "instagram", 400.0), ("Gimnasio Vital", "contacted", "referral", 900.0), ("Clínica Sur", "qualified", "web", 1500.0), ("Tienda Olmo", "proposal", "instagram", 700.0), ("Café Central", "new", "other", 250.0), ("Academia Faro", "won", "instagram", 1200.0), ("Taller Río", "lost", "web", 300.0)].into_iter().enumerate() {
-        app.db.save_lead(Lead { name: name.into(), stage: stage.into(), source: source.into(), value, currency: "USD".into(), created_on: day(-(i as i64) * 3), next_at: (i % 2 == 0).then(|| day(i as i64 - 2)), next_note: "Llamar".into(), ..Default::default() }).expect("lead");
+        app.db.save_lead(Lead { name: name.into(), stage: stage.into(), source: source.into(), value, currency: "USD".into(), campaign_id: if source == "instagram" { c1.id.clone() } else { String::new() }, created_on: day(-(i as i64) * 3), next_at: (i % 2 == 0).then(|| day(i as i64 - 2)), next_note: "Llamar".into(), ..Default::default() }).expect("lead");
     }
     for (i, (name, status)) in [("Web de Total Safety", "active"), ("Identidad de Estudio Norte", "active"), ("App de reservas", "pending"), ("Campaña de invierno", "active"), ("Rediseño del catálogo", "pending")].into_iter().enumerate() {
         let code = ["WEB", "IEN", "APP", "INV", "CAT"][i].to_string();
@@ -362,6 +380,14 @@ fn shots() {
         });
     }
     s.app(|a, _, cx| a.go_section(Section::Marketing, cx));
+    for (view, name) in [("piezas", "campana-piezas"), ("anuncios", "campana-anuncios"), ("leads", "campana-leads"), ("plan", "campana-plan")] {
+        s.app(|a, _, cx| {
+            let id = a.snapshot.campaigns.iter().find(|c| !c.ads.is_empty()).map(|c| c.id.clone()).expect("campaña");
+            a.mk_open_campaign(&id, cx);
+            a.mk.camp_view = view;
+        });
+        s.shot(name, 2400.0);
+    }
     for (view, _) in mk::VIEWS {
         s.app(|a, _, cx| a.mk_go_view(view, cx));
         s.shot(&format!("marketing-{view}"), 1800.0);
