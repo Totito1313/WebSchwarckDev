@@ -438,16 +438,22 @@ impl SupabaseClient {
     }
 }
 
-/// Un valor dentro de un filtro de PostgREST (`eq.<v>`, `in.(<a>,<b>)`): entre comillas y con
-/// lo que rompería la dirección escapado.
+/// El valor de un filtro sencillo de PostgREST (`id=eq.<v>`, `server_updated_at=gt.<v>`), con lo
+/// que rompería la dirección escapado. Va **sin comillas**: ahí PostgREST las toma como parte del
+/// valor, así que no encuentra nada y un cambio o un borrado «sale bien» sin tocar ninguna fila.
 pub fn rest_value(v: &str) -> String {
+    url_escape(v)
+}
+
+/// Un valor dentro de una lista (`in.(…)`), donde las comillas sí lo envuelven.
+fn rest_quoted(v: &str) -> String {
     let quoted = format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""));
     url_escape(&quoted)
 }
 
 /// `in.(a,b,c)` ya escapado.
 pub fn rest_in(values: &[&str]) -> String {
-    format!("in.({})", values.iter().map(|v| rest_value(v)).collect::<Vec<_>>().join(","))
+    format!("in.({})", values.iter().map(|v| rest_quoted(v)).collect::<Vec<_>>().join(","))
 }
 
 fn url_escape(s: &str) -> String {
@@ -565,9 +571,11 @@ mod rest_tests {
     }
 
     #[test]
-    fn filter_values_are_quoted_and_escaped() {
-        assert_eq!(rest_value("abc-1"), "%22abc-1%22");
-        assert_eq!(rest_value("a,b&c"), "%22a%2Cb%26c%22");
+    fn filter_values_are_escaped_and_only_lists_are_quoted() {
+        assert_eq!(rest_value("abc-1"), "abc-1");
+        assert_eq!(rest_value("a,b&c"), "a%2Cb%26c");
+        assert_eq!(rest_value("2026-12-11T10:00:00+00:00"), "2026-12-11T10%3A00%3A00%2B00%3A00");
+        assert_eq!(rest_quoted("a\"b"), "%22a%5C%22b%22");
         assert_eq!(rest_in(&["x", "y"]), "in.(%22x%22,%22y%22)");
     }
 }

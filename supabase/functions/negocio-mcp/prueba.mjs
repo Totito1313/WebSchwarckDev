@@ -1,0 +1,85 @@
+// Prueba de negocio-mcp sin red: `node supabase/functions/negocio-mcp/prueba.mjs`.
+// Llama a las herramientas como Claude, con la base de mentira de `_pruebas/postgrest.mjs`.
+import assert from 'node:assert/strict';
+import { install, row } from '../_pruebas/postgrest.mjs';
+
+const BASE = 'https://x.supabase.co';
+globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: BASE, SUPABASE_SERVICE_ROLE_KEY: 'svc' })[k] ?? '' }, serve: () => {} };
+const TOKEN = 'A'.repeat(43);
+const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+const post = (id, brand, status, data = {}) => row(id, { origin: 'claude', time: '10:00', format: 'reel', ...data }, { title: id, brand_id: brand, campaign_id: '', status, date: day });
+const db = {
+  crm_brands: [row('mbrd_001', { name: 'CeroFiao', hashtags: '#CeroFiao', spaceId: 'sp_sch', pillars: 'Tasas\nAhorro', cadence: 3 }, { name: 'CeroFiao' }), row('mbrd_002', { name: 'Lion' }, { name: 'Lion' })],
+  crm_campaigns: [row('mcmp_001', { name: 'Lanzamiento', goal: 'Leads' }, { name: 'Lanzamiento', brand_id: 'mbrd_001', status: 'active', start_date: '2026-12-01', end_date: '' })],
+  crm_posts: [post('mpst_diseno', 'mbrd_001', 'diseno'), post('mpst_idea1', 'mbrd_001', 'idea'), post('mpst_lion1', 'mbrd_002', 'idea'), post('mpst_mia01', 'mbrd_001', 'idea', { origin: undefined })],
+};
+const fake = install(db, { negocio_mcp_check: ({ token }) => token === TOKEN });
+const { handle, serve } = await import('./index.ts');
+const call = async (name, args = {}) => {
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  return { bad: !!result.isError, text: result.content[0].text };
+};
+const find = (id) => db.crm_posts.find((x) => x.id === id);
+let n = 0;
+const it = async (what, fn) => {
+  await fn();
+  n += 1;
+  console.log(`OK  ${what}`);
+};
+
+await it('arranca y ofrece sus ocho herramientas', async () => {
+  const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
+  assert.deepEqual([init.result.serverInfo.name, init.result.protocolVersion], ['schwarck-negocio', '2025-06-18']);
+  const { result } = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.deepEqual(result.tools.map((t) => t.name), ['ver_negocio', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'crear_marcas', 'editar_marca', 'borrar_publicacion']);
+});
+await it('ver el negocio, el calendario de una marca y una publicación', async () => {
+  const biz = JSON.parse((await call('ver_negocio')).text);
+  assert.deepEqual([biz.marcas.length, biz.campanas.length, biz.proximas.length], [2, 1, 4]);
+  const lion = await call('ver_calendario', { marca: 'lion' });
+  assert.match(lion.text, /^1 publicaciones/);
+  assert.match(lion.text, /mpst_lion1/);
+  const one = await call('ver_publicacion', { id: 'mpst_idea1' });
+  assert.deepEqual([one.bad, JSON.parse(one.text).marca], [false, 'CeroFiao']);
+  assert.ok((await call('ver_publicacion', { id: 'mpst_nada1' })).bad);
+});
+await it('crear: con los datos del escritorio, y todo o nada', async () => {
+  const before = db.crm_posts.length;
+  const ok = await call('crear_publicaciones', { publicaciones: [{ marca: 'cerofiao', titulo: 'Tasa', fecha: '2026-12-15', formato: 'reel', campana: 'Lanzamiento', estado: 'guion', papel: 'atraccion' }, { marca: 'mbrd_001', titulo: 'Ahorro', fecha: '2026-12-17', hora: '9:30', formato: 'carrusel' }] });
+  assert.equal(ok.bad, false, ok.text);
+  const [a, b] = db.crm_posts.slice(-2);
+  assert.deepEqual([a.status, a.campaign_id, a.data.spaceId, a.data.role, a.data.origin, a.data.time], ['guion', 'mcmp_001', 'sp_sch', 'tof', 'claude', '12:00']);
+  assert.deepEqual([b.status, b.data.time, b.data.hashtags], ['idea', '09:30', '#CeroFiao']);
+  const bad = await call('crear_publicaciones', { publicaciones: [{ marca: 'CeroFiao', titulo: 'Bien', fecha: '2026-12-18', formato: 'reel' }, { marca: 'Nadie', titulo: 'Mal', fecha: '2026-13-40', formato: 'reel' }] });
+  assert.ok(bad.bad && /#2/.test(bad.text));
+  assert.equal(db.crm_posts.length, before + 2);
+});
+await it('editar: solo en idea o guion, y solo lo que viene', async () => {
+  const r = await call('editar_publicacion', { id: 'mpst_idea1', cambios: { copy: 'Nuevo' } });
+  assert.equal(r.bad, false, r.text);
+  assert.deepEqual([find('mpst_idea1').data.copyIg, find('mpst_idea1').title, find('mpst_idea1').data.origin], ['Nuevo', 'mpst_idea1', 'claude']);
+  const no = await call('editar_publicacion', { id: 'mpst_diseno', cambios: { titulo: 'X' } });
+  assert.ok(no.bad && /escritorio/.test(no.text));
+});
+await it('borrar: solo las ideas que cargó Claude, con baja suave', async () => {
+  assert.equal((await call('borrar_publicacion', { id: 'mpst_lion1' })).bad, false);
+  assert.equal(typeof find('mpst_lion1').deleted_at, 'string');
+  for (const id of ['mpst_diseno', 'mpst_mia01']) assert.ok((await call('borrar_publicacion', { id })).bad, id);
+  assert.equal(find('mpst_mia01').deleted_at, null);
+});
+await it('marcas: importar sin duplicar y completar una', async () => {
+  const r = await call('crear_marcas', { marcas: [{ nombre: 'Física', usuario: 'fisica', colores: { acento: '#F59E0B' }, icono: 'bolt' }, { nombre: 'cerofiao' }] });
+  assert.ok(!r.bad && /Ya existían.*cerofiao/.test(r.text), r.text);
+  const made = db.crm_brands.at(-1).data;
+  assert.deepEqual([db.crm_brands.length, made.handle, made.colors.accent, made.icon], [3, '@fisica', '#f59e0b', 'i:bolt']);
+  assert.ok((await call('crear_marcas', { marcas: [{ nombre: 'Rara', colores: { principal: 'rojo' } }] })).bad);
+  const e = await call('editar_marca', { marca: 'CeroFiao', cambios: { tono: 'Cercano' } });
+  assert.equal(e.bad, false, e.text);
+  assert.deepEqual([db.crm_brands[0].data.tone, db.crm_brands[0].data.hashtags, db.crm_brands[1].data.tone], ['Cercano', '#CeroFiao', undefined]);
+});
+await it('la dirección: una inventada no entra', async () => {
+  const ping = (t) => serve(new Request(`${BASE}/functions/v1/negocio-mcp/${t}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' }) }));
+  assert.deepEqual([(await ping('B'.repeat(43))).status, (await ping(TOKEN)).status], [404, 200]);
+});
+assert.ok(fake.calls.length > 0);
+console.log(`TODO OK: ${n} grupos`);

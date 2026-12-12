@@ -42,7 +42,9 @@ async function sb(path: string, { method = 'GET', body, headers = {} }: { method
 }
 const rest = (table: string, query = '', opts = {}) => sb(`/rest/v1/${table}${query}`, opts);
 const rpc = (name: string, args: Record<string, unknown>) => sb(`/rest/v1/rpc/${name}`, { method: 'POST', body: args });
-const q = (v: string) => encodeURIComponent(`"${v.replaceAll('"', '\\"')}"`);
+/** El valor de un filtro sencillo (`id=eq.…`). Sin comillas: PostgREST las toma como parte del valor
+ *  y no encuentra nada (solo envuelven dentro de `in.(…)` y de `or=(…)`). */
+const q = (v: string) => encodeURIComponent(v);
 
 // ── Las publicaciones (las mismas claves que guardan el escritorio y el teléfono) ──
 
