@@ -10,7 +10,7 @@ use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
-use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, img, px, rgb};
+use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, rgb};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
@@ -922,6 +922,10 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     );
     let new_post = hero_button_md("mk-brd-post", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_new_post(None, None, Some(&bid_post), None, cx)));
+    let bid_brief = b.id.clone();
+    let brief_btn = hero_button_md("mk-brd-brief", Some(IconName::Copy), "Copiar ficha", BtnVariant::Secondary, p)
+        .tip("La marca en texto, para pegarla en Claude o pasarla a quien diseña", p)
+        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy_brand_brief(&bid_brief, cx)));
     let head = div()
         .w_full()
         .flex()
@@ -929,7 +933,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .items_start()
         .gap(px(12.0))
         .child(icon_button("mk-brd-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))))
-        .child(brand_mark(Some(b), 56.0, 16.0))
+        .child(brand_logo_tile(app, b, 56.0, p))
         .child(
             div()
                 .flex()
@@ -942,7 +946,36 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                 .child(div().text_sm().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos abajo.".to_string() } else { sub.join(" · ") })),
         )
         .child(group)
+        .child(brief_btn)
         .child(new_post);
+
+    // Sus cifras: este mes, lo que viene, leads y seguidores.
+    let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, &schwarck_core::models::today_iso());
+    let figure = |label: &str, value: String, ico: IconName| {
+        div()
+            .flex_1()
+            .min_w(px(150.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded(px(18.0))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .p(px(12.0))
+            .child(div().size(px(32.0)).flex_none().flex().items_center().justify_center().rounded(px(10.0)).bg(p.surface_secondary).child(icon(ico, 15.0, p.muted)))
+            .child(div().flex().flex_col().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string())))
+    };
+    let figures = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .gap(px(12.0))
+        .child(figure("Este mes", pulse.month.to_string(), IconName::Calendar))
+        .child(figure(if b.cadence > 0.0 { "Esta semana, de su cadencia" } else { "Esta semana" }, if b.cadence > 0.0 { format!("{} de {}", pulse.week, schwarck_core::models::js_number(b.cadence)) } else { pulse.week.to_string() }, IconName::ChartColumn))
+        .child(figure("Por publicar", pulse.upcoming.to_string(), IconName::Clock))
+        .child(figure("Leads este mes", pulse.leads_month.to_string(), IconName::Funnel))
+        .child(figure("Seguidores", if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, IconName::Persons));
 
     let input = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_input(app, app.mk.b_input(key), p), p);
     let area = |key: &str, label: &str, hint: Option<&str>| labeled(label, hint, field_area(app, app.mk.b_area(key), p), p);
@@ -961,7 +994,48 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .flex_col()
         .gap(px(6.0))
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Logo"))
-        .child(div().flex().items_center().gap(px(12.0)).child(brand_mark(Some(b), 64.0, 16.0)).child(logo_btns));
+        .child(div().flex().items_center().gap(px(12.0)).child(brand_logo_tile(app, b, 64.0, p)).child(logo_btns));
+    // Su icono: el que la identifica en la barra, los menús, el calendario y el feed.
+    let brand_color = hexc(&mk::brand_color(Some(b)));
+    let first: String = b.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    let mut icons = div().flex().flex_wrap().gap(px(6.0));
+    for (k, ico, _) in crate::marks::MARK_ICONS {
+        let on = b.icon == crate::marks::icon_mark(k);
+        let bid = b.id.clone();
+        icons = icons.child(
+            div()
+                .id(ElementId::Name(format!("mk-brd-ico-{k}").into()))
+                .size(px(32.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(9.0))
+                .bg(if on { brand_color } else { p.surface_secondary })
+                .cursor_pointer()
+                .when(!on, |d| d.hover(|s| s.bg(p.surface_tertiary)))
+                .child(icon(ico, 16.0, if on { crate::marks::ink_on(brand_color) } else { p.muted }))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_brand_icon(&bid, crate::marks::icon_mark(k), cx))),
+        );
+    }
+    let (bid_up, bid_rm) = (b.id.clone(), b.id.clone());
+    let icon_field = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Icono"))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(12.0))
+                .child(crate::marks::mark_view(&b.icon, &first, brand_color, 40.0))
+                .child(crate::marks::mark_view(&b.icon, &first, brand_color, 22.0))
+                .child(hero_button_icon("mk-brd-ico-up", IconName::Picture, "Subir imagen", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, window, cx| this.mk_brand_icon_upload(&bid_up, window, cx))))
+                .when(!b.icon.is_empty(), |d| d.child(hero_button("mk-brd-ico-rm", "Quitar", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_brand_icon(&bid_rm, String::new(), cx))))),
+        )
+        .child(icons)
+        .child(div().text_xs().text_color(p.muted).child("Sale junto a su nombre en el selector de marcas, el calendario, el tablero y el feed."));
     let colors = div().w_full().grid().grid_cols(if app.view_w >= 640.0 { 3 } else { 1 }).gap(px(12.0)).children(
         [("primary", "Principal", &b.colors.primary), ("secondary", "Secundario", &b.colors.secondary), ("accent", "Acento", &b.colors.accent)]
             .into_iter()
@@ -978,6 +1052,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .child(two(input("name", "Nombre", None), input("handle", "Usuario", None)))
             .child(input("industry", "A qué se dedica", None))
             .child(logo)
+            .child(icon_field)
             .child(colors)
             .child(input("fonts", "Tipografía", None))
             .child(area("tone", "Tono de voz", None)),
@@ -1080,7 +1155,8 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .hover(move |s| s.bg(hover))
                             .overflow_hidden()
                             .child(match app.local_copy_of(&src) {
-                                Some(local) => gpui::img(local).size_full().into_any_element(),
+                                // Entera dentro de su casilla, sin estirarse.
+                                Some(local) => gpui::img(local).size_full().p(px(6.0)).rounded(px(12.0)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
                                 None => icon(IconName::Picture, 24.0, p.muted).into_any_element(),
                             })
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored_uri(&open, cx))),
@@ -1148,7 +1224,23 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             cx,
         )
     })));
-    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
+    div().w_full().flex().flex_col().gap(px(24.0)).child(head).child(figures).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
+}
+
+/// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), entera y
+/// con sus esquinas; sin ella, su icono o su inicial.
+pub(crate) fn brand_logo_tile(app: &SchwarckApp, b: &schwarck_core::models::Brand, side: f32, p: Palette) -> AnyElement {
+    let radius = (side * 0.28).round();
+    let local = (!b.logo.is_empty()).then(|| app.local_copy_of(&b.logo)).flatten();
+    if let Some(path) = local {
+        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().bg(gpui::white()).border_1().border_color(p.border).flex().items_center().justify_center().child(gpui::img(path).size(px(side - 8.0)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
+    }
+    if b.logo.starts_with("data:image/")
+        && let Some(image) = crate::marks::data_image(&b.logo)
+    {
+        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().bg(gpui::white()).border_1().border_color(p.border).flex().items_center().justify_center().child(img(image).size(px(side - 8.0)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
+    }
+    brand_mark(Some(b), side, radius).into_any_element()
 }
 
 /// `ColorField`: la muestra, el código en hexadecimal y «Copiar».
@@ -1315,6 +1407,12 @@ impl SchwarckApp {
         self.pick_and_stage(crate::files::UploadSpec::new("logo").images().owner("crm_brands", id.clone()), window, cx, move |this, file, _w, cx| {
             if let Some(mut b) = this.snapshot.brands.iter().find(|b| b.id == id).cloned() {
                 b.logo = file.uri();
+                // Sin icono propio, el logo hace de icono (recortado a 96 px) en toda la app.
+                if b.icon.is_empty()
+                    && let Some(mark) = this.local_copy_of(&b.logo).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| crate::marks::favicon_from_bytes(&bytes).ok())
+                {
+                    b.icon = mark;
+                }
                 let _ = this.db.save_brand(b);
                 this.refresh_data();
             }
@@ -1334,6 +1432,41 @@ impl SchwarckApp {
             }
             cx.notify();
         });
+    }
+
+    /// El icono de una marca (de la lista, una imagen o ninguno).
+    pub fn mk_brand_icon(&mut self, id: &str, mark: String, cx: &mut Context<Self>) {
+        if let Some(mut b) = self.snapshot.brands.iter().find(|b| b.id == id).cloned() {
+            b.icon = mark;
+            let _ = self.db.save_brand(b);
+            self.refresh_data();
+        }
+        cx.notify();
+    }
+
+    /// «Subir imagen» del icono: se recorta al cuadrado del centro y se guarda a 96 px.
+    pub fn mk_brand_icon_upload(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let read = cx.background_executor().spawn(async move { crate::marks::read_favicon(&path) }).await;
+            let _ = weak.update_in(cx, move |this, _w, cx| match read {
+                Ok(mark) => this.mk_brand_icon(&id, mark, cx),
+                Err(e) => this.push_toast(e, Tone::Danger, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// «Copiar ficha»: la marca en texto, para Claude o para quien diseña.
+    pub fn mk_copy_brand_brief(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(b) = self.snapshot.brands.iter().find(|b| b.id == id) {
+            let text = mk::brand_brief(b);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            self.push_toast("Ficha de la marca copiada", Tone::Success, cx);
+        }
     }
 
     pub fn mk_brand_logo_clear(&mut self, id: &str, cx: &mut Context<Self>) {

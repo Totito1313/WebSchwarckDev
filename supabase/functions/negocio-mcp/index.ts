@@ -8,10 +8,10 @@
 // lo planificado para el mes.
 //
 // MCP por HTTP («Streamable HTTP») sin sesión: cada POST trae un mensaje JSON-RPC y la respuesta va
-// en JSON. Solo toca crm_posts. Lo que crea entra como «Idea» o «Guion» (las mismas etapas del
-// escritorio y del teléfono) y llega a los dos en la siguiente sincronización. Nunca aprueba,
-// programa, publica ni borra lo que no creó él. Se despliega con verify_jwt = false: la dirección
-// secreta es la llave.
+// en JSON. Toca crm_posts y crm_brands. Lo que crea entra como «Idea» o «Guion» (las mismas etapas
+// del escritorio y del teléfono) y llega a los dos en la siguiente sincronización; las marcas que
+// importa no duplican las que ya hay. Nunca aprueba, programa, publica ni borra lo que no creó él,
+// ni borra marcas. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
 const env = (k: string) => (globalThis as any).Deno?.env.get(k) ?? '';
 const SUPABASE_URL = env('SUPABASE_URL');
@@ -71,6 +71,27 @@ const PIECE_PROPS: Row = {
   notas: { type: 'string', description: 'Notas para producir la pieza.' },
 };
 
+// Las marcas, con las claves que guardan el escritorio y el teléfono (`crm_brands.data`).
+const BRAND_ICONS = ['briefcase', 'rocket', 'megaphone', 'heart', 'star', 'bulb', 'globe', 'house', 'persons', 'shield', 'bolt', 'palette', 'code', 'book', 'chart', 'box', 'phone', 'wallet', 'flag', 'sparkles', 'tag', 'display', 'money', 'calendar', 'picture', 'wrench', 'thumbs', 'pin'];
+const BRAND_PROPS: Row = {
+  nombre: { type: 'string', description: 'El nombre de la marca (máx. 80).' },
+  usuario: { type: 'string', description: 'Su usuario en redes, con @ (p. ej. @cerofiao).' },
+  sector: { type: 'string', description: 'A qué se dedica, en una línea.' },
+  tono: { type: 'string', description: 'Su tono de voz: cómo habla y cómo no.' },
+  publico: { type: 'string', description: 'Su público (buyer persona).' },
+  pilares: { type: 'array', items: { type: 'string' }, description: 'Sus pilares de contenido, uno por elemento.' },
+  hashtags: { type: 'string', description: 'Los hashtags de la marca, separados por espacios.' },
+  grupos_hashtags: { type: 'array', items: { type: 'string' }, description: 'Grupos con nombre: «Finanzas: #ahorro #presupuesto».' },
+  cadencia: { type: 'number', description: 'Publicaciones por semana.' },
+  seguidores: { type: 'number' },
+  cta: { type: 'string', description: 'Su llamada a la acción habitual.' },
+  enlace: { type: 'string', description: 'El enlace del perfil (https://…).' },
+  colores: { type: 'object', properties: { principal: { type: 'string' }, secundario: { type: 'string' }, acento: { type: 'string' } }, additionalProperties: false, description: 'En hexadecimal: #1d2126.' },
+  tipografia: { type: 'string' },
+  pautas: { type: 'string', description: 'Pautas de diseño: qué imágenes, qué evitar.' },
+  icono: { type: 'string', enum: BRAND_ICONS, description: 'Un icono para reconocerla en la app.' },
+};
+
 const TOOLS = [
   {
     name: 'ver_negocio',
@@ -120,6 +141,26 @@ const TOOLS = [
     },
   },
   {
+    name: 'crear_marcas',
+    description: 'Importa al estudio las marcas que ya conoces (hasta 20 de una vez), con su tono, público, pilares, hashtags, cadencia, colores y pautas. Una con el mismo nombre que otra que ya existe no se duplica: usa editar_marca para completarla.',
+    inputSchema: {
+      type: 'object',
+      properties: { marcas: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: BRAND_PROPS, required: ['nombre'], additionalProperties: false } } },
+      required: ['marcas'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'editar_marca',
+    description: 'Completa o corrige una marca: solo los campos que mandes; el resto queda igual. No borra marcas.',
+    inputSchema: {
+      type: 'object',
+      properties: { marca: { type: 'string', description: 'Su id o su nombre.' }, cambios: { type: 'object', properties: BRAND_PROPS, additionalProperties: false } },
+      required: ['marca', 'cambios'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'borrar_publicacion',
     description: 'Quita una publicación que creó este conector y sigue en «Idea». No borra nada del estudio.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
@@ -127,7 +168,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (tono, pilares y cadencia de cada marca) y ver_calendario para no repetir fechas ni ideas. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion) y el estudio lo lleva desde su app. Fechas en AAAA-MM-DD, hora de Venezuela.';
+const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (tono, pilares y cadencia de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion) y el estudio lo lleva desde su app. Fechas en AAAA-MM-DD, hora de Venezuela.';
 
 // ── De lo que manda Claude a una fila de crm_posts ──
 
@@ -201,6 +242,65 @@ export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row): Row
   const id = prev?.id ?? newId();
   d.id = id;
   return { id, title: d.title, brand_id: d.brandId, campaign_id: d.campaignId ?? '', status: d.status, date: d.date, data: d };
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+export const newBrandId = () => `mbrd_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 0xffffff)).toString(16)}`;
+
+/** Lo que manda Claude, como `data` de `crm_brands`; `prev` es la de antes cuando se edita. */
+export function toBrand(p: Row, prev?: Row, order = 0): Row {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
+  const d: Row = { ...(prev?.data ?? {}) };
+  if (!prev || has('nombre')) {
+    const n = text(p.nombre, 80);
+    if (!n) throw new Fail('Le falta el nombre.');
+    d.name = n;
+  }
+  const str = (k: string, key: string, max: number) => {
+    if (has(k)) d[key] = text(p[k], max);
+  };
+  str('usuario', 'handle', 60);
+  str('sector', 'industry', 200);
+  str('tono', 'tone', 1500);
+  str('publico', 'audience', 1500);
+  str('hashtags', 'hashtags', 600);
+  str('cta', 'cta', 300);
+  str('tipografia', 'fonts', 200);
+  str('pautas', 'guidelines', 2000);
+  if (has('usuario') && d.handle && !String(d.handle).startsWith('@')) d.handle = `@${d.handle}`;
+  if (has('enlace')) {
+    const link = text(p.enlace, 300);
+    if (link && !/^https?:\/\//.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
+    d.link = link;
+  }
+  if (has('pilares')) d.pillars = (Array.isArray(p.pilares) ? p.pilares : []).map((x: unknown) => text(x, 160)).filter(Boolean).slice(0, 12).join('\n');
+  if (has('grupos_hashtags')) d.hashtagSets = (Array.isArray(p.grupos_hashtags) ? p.grupos_hashtags : []).map((x: unknown) => text(x, 300)).filter(Boolean).slice(0, 12).join('\n');
+  if (has('cadencia')) d.cadence = Math.max(0, Math.min(30, Number(p.cadencia) || 0));
+  if (has('seguidores')) d.followers = Math.max(0, Number(p.seguidores) || 0);
+  if (has('colores')) {
+    const c = p.colores ?? {};
+    const colors: Row = { ...(d.colors ?? {}) };
+    for (const [from, to] of [['principal', 'primary'], ['secundario', 'secondary'], ['acento', 'accent']]) {
+      if (c[from] === undefined) continue;
+      if (c[from] && !HEX.test(String(c[from]))) throw new Fail(`El color «${c[from]}» tiene que ir en hexadecimal (#1d2126).`);
+      colors[to] = c[from] ? String(c[from]).toLowerCase() : '';
+    }
+    d.colors = colors;
+  }
+  if (has('icono')) d.icon = p.icono && BRAND_ICONS.includes(p.icono) ? `i:${p.icono}` : '';
+  if (!prev) {
+    d.colors ??= { primary: '#1d2126', secondary: '#00b8d4', accent: '#1f9d46' };
+    d.cadence ??= 3;
+    d.order = order;
+    d.origin = 'claude';
+    for (const k of ['handle', 'industry', 'tone', 'fonts', 'guidelines', 'audience', 'pillars', 'hashtags', 'hashtagSets', 'cta', 'link', 'logo']) d[k] ??= '';
+    d.assets ??= [];
+    d.svgs ??= [];
+  }
+  d.updatedAt = new Date().toISOString();
+  const id = prev?.id ?? newBrandId();
+  d.id = id;
+  return { id, name: d.name, data: d };
 }
 
 export function summary(c: Row, brands: Row[]): string {
@@ -308,6 +408,44 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       const [saved] = await rest('crm_posts', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: patch, headers: { prefer: 'return=representation' } });
       return reply(`Actualizada: ${summary(saved, brands)}`);
     }
+    case 'crear_marcas': {
+      const items = Array.isArray(args.marcas) ? args.marcas : [];
+      if (!items.length) throw new Fail('Manda al menos una marca.');
+      if (items.length > 20) throw new Fail('Como mucho 20 por vez.');
+      const brands = await loadBrands();
+      const taken = new Set(brands.map((b) => norm(b.name || b.data?.name)));
+      const rows: Row[] = [];
+      const skipped: string[] = [];
+      const errors: string[] = [];
+      items.forEach((m: Row, i: number) => {
+        const key = norm(m?.nombre);
+        if (key && taken.has(key)) {
+          skipped.push(String(m.nombre));
+          return;
+        }
+        try {
+          rows.push(toBrand(m, undefined, brands.length + rows.length));
+          taken.add(key);
+        } catch (e) {
+          errors.push(`#${i + 1} «${String(m?.nombre ?? '').slice(0, 60)}»: ${(e as Error).message}`);
+        }
+      });
+      if (errors.length) throw new Fail(`No se importó nada. Corrige esto y vuelve a intentarlo:\n${errors.join('\n')}`);
+      const saved = rows.length ? await rest('crm_brands', '', { method: 'POST', body: rows, headers: { prefer: 'return=representation' } }) : [];
+      const lines = saved.map((b: Row) => `${b.name} · id ${b.id}`);
+      const tail = skipped.length ? `\nYa existían (usa editar_marca para completarlas): ${skipped.join(', ')}.` : '';
+      return reply(saved.length ? `Importadas ${saved.length} marcas (llegan al escritorio y al teléfono al sincronizar):\n${lines.join('\n')}${tail}` : `No había marcas nuevas que importar.${tail}`);
+    }
+    case 'editar_marca': {
+      const brands = await loadBrands();
+      const prev = pick(brands, args.marca, 'marca');
+      const changes = args.cambios ?? {};
+      if (!Object.keys(changes).length) throw new Fail('No mandaste ningún cambio.');
+      if (changes.nombre && norm(changes.nombre) !== norm(prev.name) && brands.some((b) => b.id !== prev.id && norm(b.name) === norm(changes.nombre))) throw new Fail(`Ya hay otra marca llamada «${changes.nombre}».`);
+      const next = toBrand(changes, prev);
+      const [saved] = await rest('crm_brands', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: { name: next.name, data: next.data }, headers: { prefer: 'return=representation' } });
+      return reply(`Actualizada: ${saved?.name ?? next.name} · id ${prev.id}`);
+    }
     case 'borrar_publicacion': {
       if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
       const [prev] = await rest('crm_posts', `?id=eq.${q(args.id)}&${ALIVE}&select=id,title,status,data`);
@@ -341,7 +479,7 @@ export async function handle(msg: Row) {
       return ok(msg.id, {
         protocolVersion: VERSIONS.includes(asked) || /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '1.0.0' },
+        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '1.1.0' },
         instructions: INSTRUCTIONS,
       });
     }

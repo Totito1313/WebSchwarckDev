@@ -1678,18 +1678,29 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
             .child(tabs)
             .child(grid),
     );
-    let drafts_switch = switch_field("mk-feed-drafts", "Borradores", None, app.mk.drafts, SwitchSize::Sm, SwitchIcons::default(), 0, p).on_click(cx.listener(|this, _ev, _w, cx| {
+    // La barra de arriba, a todo el ancho: así el interruptor no queda debajo de los widgets.
+    let drafts_switch = switch_field("mk-feed-drafts", "Ver ideas y borradores", None, app.mk.drafts, SwitchSize::Sm, SwitchIcons::default(), if app.last_toggled_switch == Some("mk-feed-drafts") { app.switch_seq } else { 0 }, p).on_click(cx.listener(|this, _ev, _w, cx| {
+        this.last_toggled_switch = Some("mk-feed-drafts");
+        this.switch_seq += 1;
         this.mk.drafts = !this.mk.drafts;
         cx.notify();
     }));
-    let left = div()
+    let toolbar = div()
         .w_full()
-        .max_w(px(380.0))
         .flex()
-        .flex_col()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
         .gap(px(12.0))
-        .child(div().flex().items_center().justify_between().gap(px(12.0)).px(px(8.0)).child(div().text_xs().text_color(p.muted).child("Arrastra una casilla sobre otra para cambiar sus fechas.")).child(drafts_switch))
-        .child(phone);
+        .rounded(px(20.0))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .px(px(14.0))
+        .py(px(10.0))
+        .child(div().flex().min_w(px(0.0)).flex_1().items_center().gap(px(10.0)).child(brand_mark(Some(b), 28.0, 8.0)).child(div().flex().min_w(px(0.0)).flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(format!("El perfil de {}", b.name))).child(div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(icon(IconName::Grip, 12.0, p.muted)).child(div().min_w(px(0.0)).truncate().child("Arrastra una casilla sobre otra para intercambiar sus fechas")))))
+        .child(div().flex_none().child(drafts_switch));
+    let left = div().w_full().max_w(px(380.0)).flex().flex_col().gap(px(12.0)).child(phone);
 
     // A la derecha: cifras, ritmo, embudo y lo próximo.
     let spec = |label: &'static str, value: String, sub: String| KpiSpec { label, value, sub, tone: None, delta: None, spark: Vec::new(), spark_color: None };
@@ -1764,17 +1775,70 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         ul.into_any_element()
     };
     let upcoming = widget_pro("Lo próximo", None, None, true, div().p(px(8.0)).child(next), p);
+
+    // La armonía de lo primero que se ve: sus colores en orden y lo que conviene cambiar.
+    let notes = mk::grid_notes(&f.grid);
+    let mut palette = div().flex().gap(px(4.0));
+    for x in f.grid.iter().take(9) {
+        palette = palette.child(div().flex_1().h(px(28.0)).rounded(px(6.0)).bg(hexc(if x.color.is_empty() { &color } else { &x.color })));
+    }
+    let mut note_list = div().flex().flex_col().gap(px(6.0));
+    if notes.is_empty() {
+        note_list = note_list.child(div().flex().items_center().gap(px(8.0)).text_sm().text_color(p.success).child(icon(IconName::CircleCheck, 16.0, p.success)).child(if f.grid.is_empty() { "Aún no hay casillas que revisar" } else { "Las primeras nueve se ven variadas" }));
+    }
+    for n in &notes {
+        note_list = note_list.child(div().flex().items_start().gap(px(8.0)).text_sm().text_color(p.fg).child(div().pt(px(2.0)).child(icon(IconName::CircleInfo, 14.0, p.warning))).child(n.clone()));
+    }
+    let harmony = widget_pro("Armonía del perfil", Some("Las nueve casillas que se ven al entrar".into()), None, false, div().flex().flex_col().gap(px(12.0)).child(palette).child(note_list), p);
+
+    // Los huecos: los próximos 14 días sin nada de la marca, para rellenarlos con un toque.
+    let gaps = mk::feed_gaps(&app.snapshot.posts, &b.id, today, 14);
+    let need = if cadence > 0.0 { (cadence * 2.0).round() as usize } else { 0 };
+    let planned_14 = 14 - gaps.len();
+    let mut gap_row = div().flex().flex_wrap().gap(px(6.0));
+    for d in gaps.iter().take(14) {
+        let (d2, bid) = (d.clone(), b.id.clone());
+        gap_row = gap_row.child(
+            div()
+                .id(ElementId::Name(format!("mk-gap-{d}").into()))
+                .h(px(30.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded_full()
+                .border_1()
+                .border_dashed()
+                .border_color(p.border)
+                .text_xs()
+                .text_color(p.fg)
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_secondary))
+                .child(icon(IconName::Plus, 12.0, p.muted))
+                .child(weekday_date(d))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_new_post(Some(&d2), None, Some(&bid), None, cx)))
+                .pressable(None, 999.0, p),
+        );
+    }
+    let gap_text = if need > 0 {
+        if planned_14 >= need { format!("{planned_14} días con algo de {need} que pide tu cadencia: vas bien") } else { format!("{planned_14} días con algo; tu cadencia pide {need}: rellena {}", need - planned_14) }
+    } else {
+        format!("{planned_14} de los próximos 14 días tienen algo")
+    };
+    let holes = widget_pro("Huecos de las próximas dos semanas", Some(gap_text.into()), None, false, if gaps.is_empty() { div().text_sm().text_color(p.muted).child("Ningún hueco: todos los días tienen algo.") } else { gap_row }, p);
+
     let xl = app.view_w >= 1280.0;
     let right = if xl {
-        div().w_full().min_w(px(0.0)).grid().grid_cols(2).gap(px(16.0)).child(kpis.col_span(2)).child(ritmo.col_span(2)).child(balance).child(upcoming)
+        div().w_full().min_w(px(0.0)).grid().grid_cols(2).gap(px(16.0)).child(kpis.col_span(2)).child(harmony).child(holes).child(ritmo.col_span(2)).child(balance).child(upcoming)
     } else {
-        div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(16.0)).child(kpis).child(ritmo).child(balance).child(upcoming)
+        div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(16.0)).child(kpis).child(harmony).child(holes).child(ritmo).child(balance).child(upcoming)
     };
-    if app.view_w >= 1024.0 {
-        div().w_full().flex().items_start().gap(px(20.0)).child(div().w(px(380.0)).flex_none().child(left)).child(div().flex_1().min_w(px(0.0)).child(right)).into_any_element()
+    let body = if app.view_w >= 1024.0 {
+        div().w_full().flex().items_start().gap(px(20.0)).child(div().w(px(380.0)).flex_none().child(left)).child(div().flex_1().min_w(px(0.0)).child(right))
     } else {
-        div().w_full().flex().flex_col().items_center().gap(px(20.0)).child(left).child(right).into_any_element()
-    }
+        div().w_full().flex().flex_col().items_center().gap(px(20.0)).child(left).child(right)
+    };
+    div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(body).into_any_element()
 }
 
 /* ── Marcas ────────────────────────────────────────────────────────────── */
@@ -1826,7 +1890,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(brand_mark(Some(b), 48.0, 12.0))
+                    .child(crate::marketing_pages::brand_logo_tile(app, b, 48.0, p))
                     .child(
                         div()
                             .flex()

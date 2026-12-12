@@ -186,6 +186,42 @@ pub fn new_brand(count: usize) -> Brand {
     }
 }
 
+/// La ficha de una marca en texto, para pegarla en Claude o pasarla a quien diseña.
+pub fn brand_brief(b: &Brand) -> String {
+    let mut out = format!("Marca: {}", if b.name.is_empty() { "Sin nombre" } else { &b.name });
+    if !b.handle.is_empty() {
+        out.push_str(&format!(" ({})", b.handle));
+    }
+    let pillars = pillars_of(Some(b));
+    let colors: Vec<String> = [("principal", &b.colors.primary), ("secundario", &b.colors.secondary), ("acento", &b.colors.accent)].iter().filter(|(_, c)| !c.is_empty()).map(|(k, c)| format!("{k} {c}")).collect();
+    let rows: Vec<(&str, String)> = vec![
+        ("A qué se dedica", b.industry.clone()),
+        ("Tono de voz", b.tone.clone()),
+        ("Público", b.audience.clone()),
+        ("Pilares de contenido", if pillars.is_empty() { String::new() } else { format!("\n{}", pillars.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n")) }),
+        ("Cadencia", if b.cadence > 0.0 { format!("{} publicaciones por semana", crate::models::js_number(b.cadence)) } else { String::new() }),
+        ("Llamada a la acción", b.cta.clone()),
+        ("Enlace", b.link.clone()),
+        ("Hashtags", b.hashtags.clone()),
+        ("Grupos de hashtags", b.hashtag_sets.clone()),
+        ("Colores", colors.join(", ")),
+        ("Tipografía", b.fonts.clone()),
+        ("Pautas de diseño", b.guidelines.clone()),
+    ];
+    for (label, v) in rows {
+        let v = v.trim_end();
+        if v.trim().is_empty() {
+            continue;
+        }
+        if v.starts_with('\n') {
+            out.push_str(&format!("\n{label}:{v}"));
+        } else {
+            out.push_str(&format!("\n{label}: {}", v.trim()));
+        }
+    }
+    out
+}
+
 /// `brands()`: por orden y luego por nombre.
 pub fn sorted_brands(list: &[Brand]) -> Vec<&Brand> {
     let mut v: Vec<&Brand> = list.iter().collect();
@@ -750,6 +786,43 @@ pub fn by_brand<'a>(published: &[&'a Post]) -> Vec<(String, usize, f64, Option<f
 
 /* ── Feed ──────────────────────────────────────────────────────────────── */
 
+/// Lo que se nota en las nueve primeras casillas del perfil (las que se ven al entrar): formatos
+/// repetidos seguidos, portadas del mismo color juntas y piezas sin imagen.
+pub fn grid_notes(grid: &[&Post]) -> Vec<String> {
+    let first: Vec<&Post> = grid.iter().copied().take(9).collect();
+    let mut out = Vec::new();
+    let mut run = 1;
+    for w in first.windows(2) {
+        if w[0].format == w[1].format && !w[0].format.is_empty() {
+            run += 1;
+            if run == 3 {
+                out.push(format!("Tres {} seguidos: alterna con otro formato", format_label(&w[0].format).to_lowercase()));
+            }
+        } else {
+            run = 1;
+        }
+    }
+    // En la cuadrícula de 3 en 3, una casilla toca la de al lado y la de debajo.
+    let same_color = (0..first.len()).any(|i| {
+        let c = first[i].color.to_lowercase();
+        !c.is_empty() && ((i % 3 != 2 && first.get(i + 1).is_some_and(|n| n.color.to_lowercase() == c)) || first.get(i + 3).is_some_and(|n| n.color.to_lowercase() == c))
+    });
+    if same_color {
+        out.push("Hay portadas del mismo color juntas: cambia una para que el perfil respire".into());
+    }
+    let no_image = first.iter().filter(|p| p.asset_url.is_empty()).count();
+    if no_image > 0 {
+        out.push(format!("{no_image} de las primeras nueve todavía no tienen imagen"));
+    }
+    out
+}
+
+/// Los próximos `days` días sin nada de la marca (para rellenar los huecos de su cadencia).
+pub fn feed_gaps(posts: &[Post], brand_id: &str, today: &str, days: i64) -> Vec<String> {
+    (0..days).map(|i| add_days_iso(today, i)).filter(|d| !posts.iter().any(|p| p.brand_id == brand_id && p.date == *d)).collect()
+}
+
+
 /// Una semana del «Ritmo»: desde el lunes, publicadas, programadas y la cadencia.
 pub struct Week {
     pub from: String,
@@ -1185,6 +1258,34 @@ mod tests {
         let brands = by_brand(&published);
         assert_eq!(brands.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["b2", "b1"]);
         assert_eq!(brands[1].1, 2);
+    }
+
+
+    #[test]
+    fn the_grid_notes_repeats_colors_and_missing_images() {
+        let tile = |id: &str, format: &str, color: &str, asset: &str| Post { id: id.into(), format: format.into(), color: color.into(), asset_url: asset.into(), ..Default::default() };
+        let a = [tile("1", "reel", "#111111", "x"), tile("2", "reel", "#222222", "x"), tile("3", "reel", "#111111", ""), tile("4", "carrusel", "#111111", "x")];
+        let grid: Vec<&Post> = a.iter().collect();
+        let notes = grid_notes(&grid);
+        assert!(notes.iter().any(|n| n.starts_with("Tres reel")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("mismo color")), "1 y 4 se tocan en vertical");
+        assert!(notes.iter().any(|n| n.starts_with("1 de las primeras")));
+        let clean = [tile("1", "reel", "#111111", "x"), tile("2", "carrusel", "#222222", "x"), tile("3", "imagen", "#333333", "x")];
+        assert!(grid_notes(&clean.iter().collect::<Vec<_>>()).is_empty());
+        let posts = vec![Post { brand_id: "b".into(), date: "2026-12-12".into(), ..Default::default() }];
+        assert_eq!(feed_gaps(&posts, "b", "2026-12-11", 3), vec!["2026-12-11".to_string(), "2026-12-13".to_string()]);
+    }
+
+
+    #[test]
+    fn a_brand_brief_reads_like_a_sheet() {
+        let b = Brand { name: "CeroFiao".into(), handle: "@cerofiao".into(), tone: "Claro".into(), pillars: "Tasas\nAhorro".into(), cadence: 3.0, colors: BrandColors { primary: "#111111".into(), ..Default::default() }, ..Default::default() };
+        let t = brand_brief(&b);
+        assert!(t.starts_with("Marca: CeroFiao (@cerofiao)\nTono de voz: Claro"), "{t}");
+        assert!(t.contains("Pilares de contenido:\n- Tasas\n- Ahorro"), "{t}");
+        assert!(t.contains("Cadencia: 3 publicaciones por semana"));
+        assert!(t.contains("Colores: principal #111111"));
+        assert!(!t.contains("Público"));
     }
 
 }
