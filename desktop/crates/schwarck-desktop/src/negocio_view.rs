@@ -879,12 +879,18 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 "conexiones" => IconName::CloudCheck,
                 _ => IconName::Briefcase,
             };
-            tab_item(ElementId::Name(format!("neg-tab-{k}").into()), Some(ico), l, i == idx, TabsVariant::Underline, p)
+            tab_item(ElementId::Name(format!("neg-tab-{k}").into()), Some(ico), l, i == idx, TabsVariant::Track, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_go_tab(k, cx)))
                 .into_any_element()
         })
         .collect();
-    let tabs = div().px(px(20.0)).child(sliding_tabs(&app.tabs_reg, "neg-tabs", idx, TabsVariant::Underline, items, p));
+    // La píldora con la que se cambia de vista en toda la app (decisión de Alan, 12 dic); en
+    // estrecho se desliza de lado en vez de cortarse.
+    let tabs = div()
+        .px(px(20.0))
+        .pt(px(4.0))
+        .pb(px(16.0))
+        .child(div().id("neg-tabs-scroll").max_w_full().flex().overflow_x_scroll().child(div().flex_none().child(sliding_tabs(&app.tabs_reg, "neg-tabs", idx, TabsVariant::Track, items, p))));
 
     hero_card(CardVariant::Default, p).p(px(0.0)).gap(px(0.0)).overflow_hidden().child(cover).child(head).child(row).child(tabs).into_any_element()
 }
