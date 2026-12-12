@@ -522,7 +522,7 @@ fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, p: Palette, cx: &m
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .child(div().w(px(4.0)).h(px(32.0)).flex_none().rounded_full().bg(hexc(&color)))
+                .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 32.0))
                 .child(
                     div()
                         .flex()

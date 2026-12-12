@@ -443,6 +443,93 @@ pub fn new_campaign(brands: &[Brand], count: usize, today: &str) -> Campaign {
     }
 }
 
+/* ── El plan de una campaña ──────────────────────────────────────────────── */
+
+/// Las redes que se pueden elegir para una campaña: (clave, nombre).
+pub const CHANNELS: [(&str, &str); 6] = [("instagram", "Instagram"), ("tiktok", "TikTok"), ("facebook", "Facebook"), ("youtube", "YouTube"), ("linkedin", "LinkedIn"), ("whatsapp", "WhatsApp")];
+
+/// Las semanas que dura una campaña (al menos una; sin fechas, ninguna).
+pub fn campaign_weeks(c: &Campaign) -> usize {
+    let (Ok(a), Ok(b)) = (chrono::NaiveDate::parse_from_str(&c.start, "%Y-%m-%d"), chrono::NaiveDate::parse_from_str(&c.end, "%Y-%m-%d")) else { return 0 };
+    if b < a {
+        return 0;
+    }
+    (((b - a).num_days() + 1) as usize).div_ceil(7).max(1)
+}
+
+/// Una fila del reparto: lo que se quiere y lo que ya hay en la campaña.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanRow {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub planned: u32,
+    pub actual: usize,
+}
+
+/// El reparto por formato y por papel en el embudo de una campaña, frente a sus publicaciones.
+pub fn plan_rows(c: &Campaign, posts: &[Post]) -> (Vec<PlanRow>, Vec<PlanRow>) {
+    let mine: Vec<&Post> = posts.iter().filter(|p| p.campaign_id == c.id).collect();
+    let formats = FORMATS.iter().map(|(k, l)| PlanRow { key: k, label: l, planned: c.plan.formats.get(*k).copied().unwrap_or(0), actual: mine.iter().filter(|p| p.format == *k).count() }).collect();
+    let roles = ROLES.iter().map(|(k, l, ..)| PlanRow { key: k, label: l, planned: c.plan.roles.get(*k).copied().unwrap_or(0), actual: mine.iter().filter(|p| p.role == *k).count() }).collect();
+    (formats, roles)
+}
+
+/// Cuántas publicaciones de la campaña caen en cada una de sus semanas (desde su inicio).
+pub fn plan_weeks(c: &Campaign, posts: &[Post]) -> Vec<(String, usize)> {
+    let n = campaign_weeks(c);
+    (0..n)
+        .map(|i| {
+            let from = add_days_iso(&c.start, (i * 7) as i64);
+            let to = add_days_iso(&from, 6);
+            let count = posts.iter().filter(|p| p.campaign_id == c.id && p.date >= from && p.date <= to).count();
+            (from, count)
+        })
+        .collect()
+}
+
+/// «Crear las que faltan»: una idea por cada pieza del reparto por formato que todavía no existe,
+/// repartidas en días seguidos desde `max(hoy, inicio)` hasta el final, con su marca y su campaña.
+/// El papel en el embudo se reparte con lo que falte de cada uno.
+pub fn missing_posts(c: &Campaign, brands: &[Brand], posts: &[Post], today: &str) -> Vec<Post> {
+    let (formats, roles) = plan_rows(c, posts);
+    let mut wanted: Vec<&'static str> = Vec::new();
+    for r in &formats {
+        for _ in r.actual..r.planned as usize {
+            wanted.push(r.key);
+        }
+    }
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut role_pool: Vec<&'static str> = Vec::new();
+    for r in &roles {
+        for _ in r.actual..r.planned as usize {
+            role_pool.push(r.key);
+        }
+    }
+    let start = if c.start.as_str() > today { c.start.clone() } else { today.to_string() };
+    let end = if c.end.is_empty() || c.end < start { add_days_iso(&start, 27) } else { c.end.clone() };
+    let span = chrono::NaiveDate::parse_from_str(&end, "%Y-%m-%d").ok().zip(chrono::NaiveDate::parse_from_str(&start, "%Y-%m-%d").ok()).map(|(e, s)| (e - s).num_days().max(0)).unwrap_or(0);
+    let n = wanted.len() as i64;
+    wanted
+        .into_iter()
+        .enumerate()
+        .map(|(i, format)| {
+            let day = add_days_iso(&start, if n <= 1 { 0 } else { span * i as i64 / (n - 1).max(1) });
+            let mut post = new_post(brands, Some(&c.brand_id).filter(|b| !b.is_empty()).map(String::as_str), Some(&day), None, Some(&c.id), today);
+            post.format = format.into();
+            post.title = format!("{} · {}", if c.name.is_empty() { "Campaña" } else { &c.name }, format_label(format));
+            if let Some(role) = role_pool.get(i) {
+                post.role = (*role).into();
+            }
+            if !c.plan.message.is_empty() {
+                post.notes = format!("Mensaje clave: {}", c.plan.message);
+            }
+            post
+        })
+        .collect()
+}
+
 /// `campaignStats`: publicaciones, leads, ventas y coste por lead.
 pub struct CampaignStats<'a> {
     pub posts: Vec<&'a Post>,
@@ -578,6 +665,87 @@ pub fn results<'a>(posts: &'a [Post], leads: &'a [Lead], brand: &str, period: &s
         top,
         published,
     }
+}
+
+/// Un tramo de la evolución de los resultados (una semana o un mes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bucket {
+    pub label: String,
+    pub posts: usize,
+    pub reach: f64,
+    pub eng: Option<f64>,
+}
+
+/// La evolución de lo publicado en el periodo: por semanas (desde el lunes) si dura dos meses o
+/// menos; si no, por meses. En «Todo» empieza en la primera publicada.
+pub fn results_series(posts: &[Post], brand: &str, period: &str, today: &str) -> Vec<Bucket> {
+    let in_brand = |id: &str| brand == "all" || id == brand;
+    let published: Vec<&Post> = posts.iter().filter(|p| in_brand(&p.brand_id) && p.status == "publicado" && !p.date.is_empty()).collect();
+    let mut r = period_range(period, today).range;
+    if period == "all" {
+        match published.iter().map(|p| p.date.as_str()).min() {
+            Some(first) => r.from = first.to_string(),
+            None => return Vec::new(),
+        }
+        r.to = today.to_string();
+    }
+    let (Ok(from), Ok(to)) = (chrono::NaiveDate::parse_from_str(&r.from, "%Y-%m-%d"), chrono::NaiveDate::parse_from_str(&r.to, "%Y-%m-%d")) else { return Vec::new() };
+    let bucket = |list: Vec<&Post>, label: String| Bucket { posts: list.len(), reach: list.iter().map(|p| p.metric("reach")).sum(), eng: avg_eng(&list), label };
+    let mut out = Vec::new();
+    if (to - from).num_days() <= 62 {
+        let mut start = monday_of(&r.from);
+        while start.as_str() <= r.to.as_str() {
+            let end = add_days_iso(&start, 6);
+            let list: Vec<&Post> = published.iter().copied().filter(|p| p.date >= start && p.date <= end && p.date >= r.from && p.date <= r.to).collect();
+            out.push(bucket(list, crate::models::short_date_es(&start)));
+            start = add_days_iso(&start, 7);
+        }
+    } else {
+        let mut ym = r.from.get(..7).unwrap_or("").to_string();
+        let last = r.to.get(..7).unwrap_or("").to_string();
+        while ym <= last && out.len() < 60 {
+            let list: Vec<&Post> = published.iter().copied().filter(|p| p.date.starts_with(&ym) && p.date >= r.from && p.date <= r.to).collect();
+            out.push(bucket(list, crate::dinero::month_text(&ym)));
+            ym = shift_month(&ym, 1);
+        }
+    }
+    out
+}
+
+/// Qué día de la semana funciona mejor: (día, publicadas, interacción media) de lunes a domingo.
+pub fn by_weekday<'a>(published: &[&'a Post]) -> Vec<(&'static str, usize, Option<f64>)> {
+    use chrono::Datelike;
+    const WD: [&str; 7] = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+    (0..7)
+        .map(|i| {
+            let list: Vec<&Post> = published
+                .iter()
+                .copied()
+                .filter(|p| chrono::NaiveDate::parse_from_str(&p.date, "%Y-%m-%d").map(|d| d.weekday().num_days_from_monday() as usize == i).unwrap_or(false))
+                .collect();
+            (WD[i], list.len(), avg_eng(&list))
+        })
+        .collect()
+}
+
+/// Lo publicado por marca: (id de la marca, publicadas, alcance, interacción media), de más a menos alcance.
+pub fn by_brand<'a>(published: &[&'a Post]) -> Vec<(String, usize, f64, Option<f64>)> {
+    let mut ids: Vec<String> = Vec::new();
+    for p in published {
+        if !ids.contains(&p.brand_id) {
+            ids.push(p.brand_id.clone());
+        }
+    }
+    let mut out: Vec<(String, usize, f64, Option<f64>)> = ids
+        .into_iter()
+        .map(|id| {
+            let list: Vec<&Post> = published.iter().copied().filter(|p| p.brand_id == id).collect();
+            let reach = list.iter().map(|p| p.metric("reach")).sum();
+            (id, list.len(), reach, avg_eng(&list))
+        })
+        .collect();
+    out.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    out
 }
 
 /* ── Feed ──────────────────────────────────────────────────────────────── */
@@ -959,4 +1127,64 @@ mod tests {
         assert_eq!((p.date.as_str(), p.time.as_str(), p.format.as_str(), p.status.as_str()), ("2026-12-20", "12:00", "reel", "idea"));
         assert_eq!(p.hashtags, list[0].hashtags);
     }
+
+    #[test]
+    fn a_campaign_plan_counts_and_fills_what_is_missing() {
+        use crate::models::CampaignPlan;
+        let mut c = Campaign { id: "c1".into(), name: "Verano".into(), brand_id: "b1".into(), start: "2026-12-14".into(), end: "2026-12-27".into(), ..Default::default() };
+        assert_eq!(campaign_weeks(&c), 2);
+        assert_eq!(campaign_weeks(&Campaign::default()), 0);
+        c.plan = CampaignPlan { per_week: 3.0, formats: [("reel".to_string(), 3), ("carrusel".to_string(), 1)].into_iter().collect(), roles: [("tof".to_string(), 2), ("bof".to_string(), 2)].into_iter().collect(), message: "Ahorra sin pensarlo".into(), ..Default::default() };
+        let brands = vec![Brand { id: "b1".into(), name: "Uno".into(), ..Default::default() }];
+        let posts = vec![Post { id: "p1".into(), campaign_id: "c1".into(), format: "reel".into(), role: "tof".into(), date: "2026-12-15".into(), ..Default::default() }];
+        let (formats, roles) = plan_rows(&c, &posts);
+        let reel = formats.iter().find(|r| r.key == "reel").unwrap();
+        assert_eq!((reel.planned, reel.actual), (3, 1));
+        assert_eq!(roles.iter().find(|r| r.key == "tof").map(|r| (r.planned, r.actual)), Some((2, 1)));
+        assert_eq!(plan_weeks(&c, &posts), vec![("2026-12-14".to_string(), 1), ("2026-12-21".to_string(), 0)]);
+        // Faltan 2 reels y 1 carrusel: tres ideas entre hoy (o el inicio) y el final, con su papel.
+        let made = missing_posts(&c, &brands, &posts, "2026-12-11");
+        assert_eq!(made.len(), 3);
+        assert_eq!(made.iter().filter(|p| p.format == "reel").count(), 2);
+        assert!(made.iter().all(|p| p.status == "idea" && p.campaign_id == "c1" && p.brand_id == "b1" && p.date.as_str() >= "2026-12-14" && p.date.as_str() <= "2026-12-27"));
+        assert_eq!(made.first().map(|p| p.date.as_str()), Some("2026-12-14"));
+        assert_eq!(made.last().map(|p| p.date.as_str()), Some("2026-12-27"));
+        assert_eq!(made.iter().filter(|p| p.role == "bof").count(), 2);
+        assert!(made[0].notes.contains("Ahorra sin pensarlo"));
+        // Con todo hecho, nada que crear; y el plan vacío no se guarda.
+        c.plan.formats.clear();
+        assert!(missing_posts(&c, &brands, &posts, "2026-12-11").is_empty());
+        let v = serde_json::to_value(Campaign { id: "x".into(), ..Default::default() }).unwrap();
+        assert!(v.get("plan").is_none());
+    }
+
+
+    #[test]
+    fn results_are_grouped_by_week_weekday_and_brand() {
+        let mk_post = |id: &str, brand: &str, date: &str, reach: f64, likes: f64| {
+            let mut p = Post { id: id.into(), brand_id: brand.into(), date: date.into(), status: "publicado".into(), ..Default::default() };
+            p.metrics.insert("reach".into(), serde_json::json!(reach));
+            p.metrics.insert("likes".into(), serde_json::json!(likes));
+            p
+        };
+        // 2026-12-07 es lunes.
+        let posts = vec![mk_post("a", "b1", "2026-12-07", 1000.0, 100.0), mk_post("b", "b1", "2026-12-09", 500.0, 10.0), mk_post("c", "b2", "2026-12-14", 2000.0, 40.0), Post { id: "d".into(), brand_id: "b1".into(), date: "2026-12-10".into(), status: "idea".into(), ..Default::default() }];
+        let weeks = results_series(&posts, "all", "month", "2026-12-15");
+        assert_eq!(weeks.iter().map(|b| b.posts).collect::<Vec<_>>(), vec![0, 2, 1]);
+        assert_eq!(weeks[1].reach, 1500.0);
+        assert_eq!(results_series(&posts, "b2", "month", "2026-12-15").iter().map(|b| b.posts).sum::<usize>(), 1);
+        // En «Todo», desde la primera publicada; con más de dos meses, por meses.
+        let all = results_series(&posts, "all", "all", "2026-12-15");
+        assert_eq!(all.iter().map(|b| b.posts).sum::<usize>(), 3);
+        assert!(results_series(&[], "all", "all", "2026-12-15").is_empty());
+        assert!(results_series(&posts, "all", "year", "2026-12-15").len() == 12);
+        let published: Vec<&Post> = posts.iter().filter(|p| p.status == "publicado").collect();
+        let days = by_weekday(&published);
+        assert_eq!((days[0].0, days[0].1), ("Lunes", 2));
+        assert_eq!(days[2].1, 1);
+        let brands = by_brand(&published);
+        assert_eq!(brands.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["b2", "b1"]);
+        assert_eq!(brands[1].1, 2);
+    }
+
 }

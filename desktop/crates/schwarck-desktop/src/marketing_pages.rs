@@ -612,7 +612,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         .items_start()
         .gap(px(12.0))
         .child(back)
-        .child(div().size(px(48.0)).flex_none().rounded(px(16.0)).bg(hexc(&color)).flex().items_center().justify_center().child(icon(IconName::Flag, 20.0, gpui::white())))
+        .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 48.0))
         .child(text)
         .child(group)
         .child(new_post);
@@ -724,6 +724,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         .gap(px(24.0))
         .child(head)
         .child(stats)
+        .child(plan_panel(app, c, p, cx))
         .child(
             two.child(panel("Publicaciones", Some(if s.posts.is_empty() { "Ninguna todavía." } else { "Por fecha." }.into()), None, posts_body, p))
                 .child(panel("Leads", Some(if s.leads.is_empty() { "Ninguno todavía." } else { "Los que llegaron por esta campaña." }.into()), None, leads_body, p)),
@@ -732,6 +733,162 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
         page = page.child(panel("Notas", None, None, div().text_sm().text_color(p.fg).child(c.notes.clone()), p));
     }
     page.into_any_element()
+}
+
+/// «Plan y reparto»: el ritmo, las redes, el mensaje y cuántas de cada formato y de cada papel en
+/// el embudo, frente a lo que ya tiene la campaña, y cómo caen sus semanas. «Crear las que faltan»
+/// pone como ideas lo que el reparto pide y todavía no existe.
+fn plan_panel(app: &SchwarckApp, c: &schwarck_core::models::Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let (formats, roles) = mk::plan_rows(c, &app.snapshot.posts);
+    let weeks = mk::plan_weeks(c, &app.snapshot.posts);
+    let n_weeks = mk::campaign_weeks(c);
+    let planned_total: u32 = formats.iter().map(|r| r.planned).sum();
+    let missing: usize = formats.iter().map(|r| (r.planned as usize).saturating_sub(r.actual)).sum();
+    let color = hexc(if c.color.is_empty() { mk::CAMPAIGN_COLORS[0] } else { &c.color });
+
+    // Una fila del reparto: nombre, «hay / se quieren», su barra y − / +.
+    let row = |group: &'static str, r: &mk::PlanRow, bar: gpui::Hsla, cx: &mut Context<SchwarckApp>| {
+        let (k1, k2, cid1, cid2) = (r.key, r.key, c.id.clone(), c.id.clone());
+        let pct = if r.planned == 0 { if r.actual > 0 { 1.0 } else { 0.0 } } else { (r.actual as f32 / r.planned as f32).min(1.0) };
+        let done = r.planned > 0 && r.actual >= r.planned as usize;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .py(px(4.0))
+            .child(div().w(px(96.0)).flex_none().truncate().text_sm().text_color(p.fg).child(r.label))
+            .child(div().flex_1().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(if done { p.success } else { bar })))
+            .child(div().w(px(56.0)).flex_none().text_right().text_xs().text_color(if done { p.success } else { p.muted }).child(if r.planned == 0 { format!("{}", r.actual) } else { format!("{} / {}", r.actual, r.planned) }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-dec", r.key).into()), IconName::Minus, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.mk_plan(&cid1, cx, |plan| {
+                            let map = if group == "f" { &mut plan.formats } else { &mut plan.roles };
+                            let v = map.get(k1).copied().unwrap_or(0).saturating_sub(1);
+                            if v == 0 {
+                                map.remove(k1);
+                            } else {
+                                map.insert(k1.to_string(), v);
+                            }
+                        })
+                    })))
+                    .child(icon_button(ElementId::Name(format!("mk-plan-{group}-{}-inc", r.key).into()), IconName::Plus, BtnVariant::Ghost, BtnSize::Sm, p).on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.mk_plan(&cid2, cx, |plan| {
+                            let map = if group == "f" { &mut plan.formats } else { &mut plan.roles };
+                            let v = (map.get(k2).copied().unwrap_or(0) + 1).min(200);
+                            map.insert(k2.to_string(), v);
+                        })
+                    }))),
+            )
+    };
+    let mut fmt_col = div().flex().flex_col().child(div().pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR FORMATO"));
+    for r in &formats {
+        fmt_col = fmt_col.child(row("f", r, color, cx));
+    }
+    let mut role_col = div().flex().flex_col().child(div().pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR PAPEL EN EL EMBUDO"));
+    for r in &roles {
+        role_col = role_col.child(row("r", r, hexc(&format!("#{:06x}", mk::role_hex(r.key))), cx));
+    }
+
+    // Las redes.
+    let mut chans = div().flex().flex_wrap().gap(px(6.0));
+    for (k, label) in mk::CHANNELS {
+        let on = c.plan.channels.iter().any(|x| x == k);
+        let cid = c.id.clone();
+        chans = chans.child(
+            div()
+                .id(ElementId::Name(format!("mk-plan-ch-{k}").into()))
+                .h(px(28.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .rounded_full()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(on, |d| d.bg(p.fg).text_color(p.bg))
+                .when(!on, |d| d.bg(p.surface_secondary).text_color(p.muted).hover(|s| s.text_color(p.fg)))
+                .when(on, |d| d.child(icon(IconName::Check, 12.0, p.bg)))
+                .child(label)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.mk_plan(&cid, cx, |plan| {
+                        if let Some(i) = plan.channels.iter().position(|x| x == k) {
+                            plan.channels.remove(i);
+                        } else {
+                            plan.channels.push(k.to_string());
+                        }
+                    })
+                }))
+                .pressable(None, 999.0, p),
+        );
+    }
+
+    // Las semanas: cuántas caen en cada una frente al ritmo.
+    let per = c.plan.per_week;
+    let top = weeks.iter().map(|(_, n)| *n as f64).fold(per.max(1.0), f64::max) as f32;
+    let mut strip = div().w_full().h(px(96.0)).flex().items_end().gap(px(6.0));
+    for (from, n) in &weeks {
+        let met = per > 0.0 && *n as f64 >= per;
+        strip = strip.child(
+            div()
+                .flex_1()
+                .min_w(px(18.0))
+                .h_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .items_center()
+                .gap(px(4.0))
+                .child(div().text_xs().text_color(p.muted).child(n.to_string()))
+                .child(div().w_full().h(gpui::relative((*n as f32 / top).max(0.05))).rounded(px(6.0)).bg(if met { p.success } else if *n > 0 { color } else { p.surface_tertiary }))
+                .child(div().text_size(px(10.0)).text_color(p.muted).child(schwarck_core::models::short_date_es(from))),
+        );
+    }
+    let rhythm = if per > 0.0 && n_weeks > 0 {
+        format!("{} por semana · unas {} en {} semanas", forms::amount_text_es(per), (per * n_weeks as f64).round() as i64, n_weeks)
+    } else if n_weeks > 0 {
+        format!("{n_weeks} semanas · ponle un ritmo en «Editar»")
+    } else {
+        "Ponle fechas de inicio y final para ver sus semanas".to_string()
+    };
+    let cid = c.id.clone();
+    let fill = button(
+        "mk-plan-fill",
+        if missing == 0 { "Nada que crear".to_string() } else { format!("Crear las {missing} que faltan como idea") },
+        BtnVariant::Secondary,
+        BtnSize::Sm,
+        Some(IconName::Sparkles),
+        None,
+        missing == 0,
+        false,
+        p,
+    )
+    .when(missing > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_plan_fill(&cid, cx))));
+    let head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Plan y reparto")).child(div().text_xs().text_color(p.muted).child(if planned_total == 0 { "Elige cuántas quieres de cada formato y de cada papel".to_string() } else { format!("{planned_total} piezas en el plan · {rhythm}") })))
+        .child(fill);
+    let mut body = surface_card(p).w_full().flex().flex_col().gap(px(16.0)).p(px(20.0)).child(head);
+    if !c.plan.message.is_empty() {
+        body = body.child(div().flex().items_start().gap(px(8.0)).rounded(px(14.0)).bg(color.opacity(0.08)).p(px(12.0)).child(icon(IconName::Megaphone, 16.0, color)).child(div().flex().flex_col().child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("MENSAJE CLAVE")).child(div().text_sm().text_color(p.fg).child(c.plan.message.clone()))));
+    }
+    let lg = app.view_w >= 1024.0;
+    let cols = div().w_full().gap(px(24.0));
+    let cols = if lg { cols.grid().grid_cols(2) } else { cols.flex().flex_col() };
+    body = body
+        .child(div().flex().flex_col().gap(px(8.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("REDES")).child(chans))
+        .child(cols.child(fmt_col).child(role_col));
+    if !weeks.is_empty() {
+        body = body.child(div().flex().flex_col().gap(px(8.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("SEMANA A SEMANA")).child(strip));
+    }
+    body.into_any_element()
 }
 
 /* ── La marca ──────────────────────────────────────────────────────────── */
@@ -1300,6 +1457,8 @@ impl SchwarckApp {
         c.spent = num("spent");
         c.currency = Some(text("currency")).filter(|s| !s.is_empty()).unwrap_or_else(|| BASE_CURRENCY.into());
         c.leads_target = num("target");
+        c.plan.per_week = num("per_week").clamp(0.0, 50.0);
+        c.plan.message = text("message").chars().take(500).collect();
         c.notes = text("notes").chars().take(4000).collect();
         let id = c.id.clone();
         let _ = self.db.save_campaign(c);
@@ -1308,6 +1467,28 @@ impl SchwarckApp {
         if is_new {
             self.mk_open_campaign(&id, cx);
         }
+        cx.notify();
+    }
+
+    /// Cambia el plan de una campaña y lo guarda (viaja con ella a Supabase).
+    pub fn mk_plan(&mut self, id: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut schwarck_core::models::CampaignPlan)) {
+        let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
+        f(&mut c.plan);
+        let _ = self.db.save_campaign(c);
+        self.refresh_data();
+        cx.notify();
+    }
+
+    /// «Crear las que faltan»: las ideas que pide el reparto y todavía no existen.
+    pub fn mk_plan_fill(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
+        let made = mk::missing_posts(&c, &self.snapshot.brands, &self.snapshot.posts, &today_iso());
+        let n = made.len();
+        for x in made {
+            let _ = self.db.save_post(x);
+        }
+        self.refresh_data();
+        self.push_toast(if n == 1 { "1 idea creada en la campaña".to_string() } else { format!("{n} ideas creadas en la campaña") }, Tone::Success, cx);
         cx.notify();
     }
 

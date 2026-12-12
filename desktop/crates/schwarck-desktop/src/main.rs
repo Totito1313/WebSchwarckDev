@@ -7229,6 +7229,22 @@ mod create_panel_tests {
         frames(cx);
         app.update(cx, |a, cx| a.mk_open_campaign(&campaign, cx));
         frames(cx);
+        // El plan de la campaña: ritmo, redes y reparto; «Crear las que faltan» pone las ideas.
+        let before = app.read_with(cx, |a, _| a.snapshot.posts.len());
+        app.update(cx, |a, cx| {
+            a.mk_plan(&campaign, cx, |plan| {
+                plan.per_week = 2.0;
+                plan.channels.push("instagram".into());
+                plan.formats.insert("carrusel".into(), 2);
+                plan.roles.insert("bof".into(), 1);
+            });
+        });
+        frames(cx);
+        app.update(cx, |a, cx| a.mk_plan_fill(&campaign, cx));
+        frames(cx);
+        let (after, planned) = app.read_with(cx, |a, _| (a.snapshot.posts.len(), a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.plan.clone()).unwrap_or_default()));
+        assert_eq!(after, before + 1, "ya tenía un carrusel: falta uno, que entra como idea");
+        assert_eq!((planned.per_week, planned.channels.len()), (2.0, 1));
         app.update(cx, |a, cx| a.mk_open_brand(&brand, cx));
         frames(cx);
         app.update(cx, |a, cx| a.mk_close_page(cx));

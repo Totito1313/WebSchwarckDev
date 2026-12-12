@@ -1282,10 +1282,12 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
                 .items_start()
                 .justify_between()
                 .gap(px(8.0))
+                .child(crate::marks::mark_view(if c.icon.is_empty() { "i:flag" } else { &c.icon }, &crate::marks::letters("", &c.name), hexc(&color), 36.0))
                 .child(
                     div()
                         .flex()
                         .min_w(px(0.0))
+                        .flex_1()
                         .flex_col()
                         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if c.name.is_empty() { "Sin nombre".to_string() } else { c.name.clone() }))
                         .child(div().truncate().text_xs().text_color(p.muted).child(sub.join(" · "))),
@@ -1324,8 +1326,13 @@ pub(crate) fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Pa
 
 fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let d = mk::results(&app.snapshot.posts, &app.snapshot.leads, brand, app.mk.period, today);
+    let series = mk::results_series(&app.snapshot.posts, brand, app.mk.period, today);
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let spec = |label: &'static str, value: String, delta: Option<f64>, sub: String| KpiSpec { label, value, sub, tone: None, delta: delta.map(|v| (v, true)), spark: Vec::new(), spark_color: None };
+    let spark = |f: &dyn Fn(&mk::Bucket) -> f64| {
+        let v: Vec<f64> = series.iter().map(f).collect();
+        if v.iter().any(|x| *x > 0.0) { v } else { Vec::new() }
+    };
+    let spec = |label: &'static str, value: String, delta: Option<f64>, sub: String, sp: Vec<f64>| KpiSpec { label, value, sub, tone: None, delta: delta.map(|v| (v, true)), spark: sp, spark_color: None };
     let kpis = kpi_group_widget(
         "En el periodo",
         None,
@@ -1336,67 +1343,108 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                 d.published.len().to_string(),
                 d.delta_posts(),
                 if d.missing > 0 { format!("{} sin resultados apuntados", d.missing) } else { "Con sus resultados".into() },
+                spark(&|b| b.posts as f64),
             ),
-            spec("Alcance", mk::big_num(d.reach), d.delta_reach(), if d.follows > 0.0 { format!("{} seguidores nuevos", mk::big_num(d.follows)) } else { "Personas a las que llegaste".into() }),
-            spec("Interacción media", mk::pct_text(d.avg_eng), None, if d.measured > 0 { format!("De {} con alcance", d.measured) } else { "Apunta el alcance y los me gusta".into() }),
-            spec("Leads de redes", d.social.to_string(), None, format!("{} de {} en total", plural(d.won, "ganado", "ganados"), d.leads)),
+            spec("Alcance", mk::big_num(d.reach), d.delta_reach(), "Personas a las que llegaste".into(), spark(&|b| b.reach)),
+            spec("Interacción media", mk::pct_text(d.avg_eng), None, if d.measured > 0 { format!("De {} con alcance", d.measured) } else { "Apunta el alcance y los me gusta".into() }, spark(&|b| b.eng.unwrap_or(0.0))),
+            spec("Seguidores nuevos", mk::big_num(d.follows), None, "Los que llegaron por lo publicado".into(), Vec::new()),
+            spec("Leads de redes", d.social.to_string(), None, format!("{} de {} en total", plural(d.won, "ganado", "ganados"), d.leads), Vec::new()),
         ],
         p,
     );
-    // «Las que mejor funcionaron».
-    let wide = app.view_w >= 640.0;
+
+    // Cómo fue: el alcance de cada tramo y lo publicado.
+    let evolution: AnyElement = if series.iter().all(|b| b.posts == 0) {
+        div().h(px(220.0)).flex().items_center().justify_center().text_sm().text_color(p.muted).child("Nada publicado en este periodo.").into_any_element()
+    } else {
+        composed_chart(
+            series.iter().map(|b| b.label.clone()).collect(),
+            vec![
+                ChartSeries { name: "Alcance".into(), kind: SeriesKind::Area, color: p.accent, values: series.iter().map(|b| b.reach).collect() },
+            ],
+            220.0,
+            false,
+            p,
+        )
+        .into_any_element()
+    };
+    let posts_line = div().flex().flex_wrap().gap(px(6.0)).children(series.iter().filter(|b| b.posts > 0).take(8).map(|b| hero_chip_sized(format!("{}: {}", b.label, plural(b.posts, "publicada", "publicadas")), Tone::Default, ChipVariant::Secondary, ChipSize::Sm, None, false, p)));
+
+    // El mejor día para publicar.
+    let days = mk::by_weekday(&d.published);
+    let best_day = days.iter().filter(|(_, n, e)| *n > 0 && e.is_some()).max_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal)).map(|(l, ..)| *l);
+    let top_eng = days.iter().filter_map(|(_, _, e)| *e).fold(0.0001_f64, f64::max);
+    let mut day_rows = div().flex().flex_col().gap(px(8.0));
+    for (label, n, e) in &days {
+        let best = Some(*label) == best_day;
+        day_rows = day_rows.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_sm()
+                .child(div().w(px(84.0)).flex_none().text_color(if best { p.fg } else { p.muted }).when(best, |d| d.font_weight(FontWeight::SEMIBOLD)).child(*label))
+                .child(div().flex_1().h(px(8.0)).rounded_full().bg(p.surface_tertiary).child(div().h_full().w(gpui::relative(e.map(|v| (v / top_eng) as f32).unwrap_or(0.0))).rounded_full().bg(if best { p.success } else { p.accent.opacity(0.6) })))
+                .child(div().w(px(84.0)).flex_none().text_right().text_xs().text_color(p.muted).child(if *n == 0 { "—".to_string() } else { format!("{} · {}", mk::pct_text(*e), n) })),
+        );
+    }
+    let day_note = match best_day {
+        Some(day) => format!("Lo del {} engancha más: prueba a reservarle tus mejores piezas.", day.to_lowercase()),
+        None => "Apunta el alcance de lo publicado para saber qué día funciona mejor.".to_string(),
+    };
+
+    // Las que mejor funcionaron: tarjetas con su portada.
     let best: AnyElement = if d.ranked.is_empty() {
         div().text_sm().text_color(p.muted).child("Ninguna publicada en este periodo.").into_any_element()
     } else {
-        let mut list = div().flex().flex_col();
-        for (ix, (x, e, n)) in d.ranked.iter().take(8).enumerate() {
+        let mut grid = div().w_full().flex().flex_wrap().gap(px(12.0));
+        for (ix, (x, e, n)) in d.ranked.iter().take(6).enumerate() {
             let b = brand_of(app, &x.brand_id);
-            let sub: Vec<String> = [b.map(|b| b.name.clone()), Some(date_text_es(&x.date)), Some(mk::format_label(&x.format)).filter(|_| !x.format.is_empty())].into_iter().flatten().filter(|s| !s.is_empty()).collect();
-            let thumb = if x.color.is_empty() { mk::brand_color(b) } else { x.color.clone() };
             let reach = x.metric("reach");
             let id = x.id.clone();
-            let hover = p.surface_secondary;
-            let mut row = div()
-                .id(ElementId::Name(format!("mk-best-{}", x.id).into()))
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .rounded(px(16.0))
-                .px(px(8.0))
-                .py(px(8.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(div().size(px(44.0)).flex_none().rounded(px(12.0)).bg(hexc(&thumb)))
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex_col()
-                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(sub.join(" · "))),
-                );
-            if wide {
-                for (label, value) in [("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() }), ("Interacción", mk::pct_text(*e)), ("Leads", n.to_string())] {
-                    row = row.child(
+            let color = if x.color.is_empty() { hexc(&mk::brand_color(b)) } else { hexc(&x.color) };
+            let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+            let cover: AnyElement = match local {
+                Some(path) => gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
+                None => div().size_full().flex().items_center().justify_center().text_size(px(28.0)).font_weight(FontWeight::BOLD).text_color(gpui::white().opacity(0.9)).child(format!("{}", ix + 1)).into_any_element(),
+            };
+            let figure = |label: &str, value: String| div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+            grid = grid.child(animate_row_enter(
+                ElementId::Name(format!("mk-best-in-{}", x.id).into()),
+                ix,
+                div()
+                    .id(ElementId::Name(format!("mk-best-{}", x.id).into()))
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .max_w(px(360.0))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(20.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .cursor_pointer()
+                    .hover(|s| s.shadow(p.overlay_shadow()))
+                    .child(div().relative().w_full().h(px(140.0)).bg(color).overflow_hidden().child(cover).child(div().absolute().top(px(8.0)).left(px(8.0)).child(brand_mark(b, 24.0, 6.0))))
+                    .child(
                         div()
-                            .w(px(80.0))
-                            .flex_none()
                             .flex()
                             .flex_col()
-                            .items_end()
-                            .child(div().text_size(px(11.0)).text_color(p.muted).child(label))
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)),
-                    );
-                }
-            }
-            list = list.child(animate_row_enter(ElementId::Name(format!("mk-best-in-{}", x.id).into()), ix, row.on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)))));
+                            .gap(px(8.0))
+                            .p(px(12.0))
+                            .child(div().flex().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", date_text_es(&x.date), mk::format_label(&x.format)))))
+                            .child(div().flex().justify_between().gap(px(8.0)).child(figure("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() })).child(figure("Interacción", mk::pct_text(*e))).child(figure("Leads", n.to_string()))),
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
+            ));
         }
-        list.into_any_element()
+        grid.into_any_element()
     };
-    let bars = |rows: Vec<(String, Option<String>, Hsla, f32, String, String)>| {
+
+    let bars = |rows: Vec<(String, Hsla, f32, String, String)>| {
         let mut ul = div().flex().flex_col().gap(px(10.0));
-        for (label, _title, color, pct, value, note) in rows {
+        for (label, color, pct, value, note) in rows {
             ul = ul.child(
                 div()
                     .flex()
@@ -1405,15 +1453,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
                     .text_sm()
                     .child(div().w(px(144.0)).flex_none().flex().items_center().gap(px(8.0)).child(div().size(px(10.0)).flex_none().rounded_full().bg(color)).child(div().truncate().text_color(p.fg).child(label)))
                     .child(div().flex_1().h(px(8.0)).rounded_full().bg(p.surface_tertiary).child(schwarck_ui::animate_fill("mk-bar", pct / 100.0, div().h_full().rounded_full().bg(color))))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.0))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value))
-                            .when(!note.is_empty(), |d| d.child(div().text_xs().text_color(p.muted).child(note))),
-                    ),
+                    .child(div().flex_none().flex().items_baseline().gap(px(8.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).when(!note.is_empty(), |d| d.child(div().text_xs().text_color(p.muted).child(note)))),
             );
         }
         ul
@@ -1424,38 +1464,71 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
             .iter()
             .map(|x| {
                 let r = mk::role(x.key).expect("rol");
-                (format!("{} ({})", r.1, x.posts), Some(r.3.to_string()), hexc(&format!("#{:06x}", mk::role_hex(x.key))), pct(x.eng), mk::pct_text(x.eng), plural(x.leads, "lead", "leads"))
+                (format!("{} ({})", r.1, x.posts), hexc(&format!("#{:06x}", mk::role_hex(x.key))), pct(x.eng), mk::pct_text(x.eng), plural(x.leads, "lead", "leads"))
             })
             .collect(),
     );
     let formats: AnyElement = if d.formats.is_empty() {
         div().text_sm().text_color(p.muted).child("Sin publicaciones en este periodo.").into_any_element()
     } else {
-        bars(
-            d.formats
-                .iter()
-                .map(|x| (format!("{} ({})", mk::format_label(x.key), x.posts), None, p.fg, pct(x.eng), mk::pct_text(x.eng), if x.reach > 0.0 { format!("{} alcance", mk::big_num(x.reach)) } else { String::new() }))
-                .collect(),
-        )
-        .into_any_element()
+        bars(d.formats.iter().map(|x| (format!("{} ({})", mk::format_label(x.key), x.posts), p.fg, pct(x.eng), mk::pct_text(x.eng), if x.reach > 0.0 { format!("{} alcance", mk::big_num(x.reach)) } else { String::new() })).collect()).into_any_element()
     };
     let lg = app.view_w >= 1024.0;
-    let two = div().w_full().gap(px(16.0));
-    let two = if lg { two.grid().grid_cols(2) } else { two.flex().flex_col() };
-    div()
+    let two = |a: AnyElement, b: AnyElement| {
+        let row = div().w_full().gap(px(16.0));
+        let row = if lg { row.grid().grid_cols(2) } else { row.flex().flex_col() };
+        row.child(a).child(b)
+    };
+    let mut page = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(20.0))
         .child(kpis)
-        .child(panel("Las que mejor funcionaron", Some("Primero las que trajeron leads; luego, por interacción.".into()), None, best, p))
-        .child(
-            two.child(panel("Por papel en el embudo", Some("Interacción media y leads de cada tipo de publicación.".into()), None, roles, p))
-                .child(panel("Por formato", Some("Qué formato engancha más.".into()), None, formats, p)),
-        )
-        .child(div().text_xs().text_color(p.muted).child(
-            "Los resultados se apuntan en cada publicación (alcance, me gusta, comentarios…). Instagram y Facebook los enseñan en sus estadísticas.",
+        .child(two(
+            panel("Cómo fue", Some("El alcance de lo publicado en el periodo.".into()), None, div().flex().flex_col().gap(px(10.0)).child(evolution).child(posts_line), p).into_any_element(),
+            panel("El mejor día para publicar", Some(day_note.into()), None, day_rows, p).into_any_element(),
         ))
+        .child(panel("Las que mejor funcionaron", Some("Primero las que trajeron leads; luego, por interacción.".into()), None, best, p))
+        .child(two(
+            panel("Por papel en el embudo", Some("Interacción media y leads de cada tipo de publicación.".into()), None, roles, p).into_any_element(),
+            panel("Por formato", Some("Qué formato engancha más.".into()), None, formats, p).into_any_element(),
+        ));
+    // Con todas las marcas: cuál llega más lejos.
+    if brand == "all" {
+        let per_brand = mk::by_brand(&d.published);
+        if per_brand.len() > 1 {
+            let top_reach = per_brand.iter().map(|b| b.2).fold(1.0_f64, f64::max);
+            let rows: Vec<(String, Hsla, f32, String, String)> = per_brand
+                .iter()
+                .map(|(id, n, reach, e)| {
+                    let b = brand_of(app, id);
+                    (format!("{} ({n})", b.map(|b| b.name.clone()).unwrap_or_else(|| "Sin marca".into())), hexc(&mk::brand_color(b)), ((reach / top_reach) * 100.0).max(3.0) as f32, mk::big_num(*reach), mk::pct_text(*e))
+                })
+                .collect();
+            page = page.child(panel("Por marca", Some("El alcance de cada una y su interacción media.".into()), None, bars(rows), p));
+        }
+    }
+    // Lo que falta por apuntar.
+    let pending: Vec<&Post> = d.published.iter().copied().filter(|x| !mk::has_metrics(x)).collect();
+    if !pending.is_empty() {
+        let mut list = div().flex().flex_col();
+        for x in pending.iter().take(8) {
+            let id = x.id.clone();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .py(px(6.0))
+                    .child(brand_mark(brand_of(app, &x.brand_id), 24.0, 6.0))
+                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().text_xs().text_color(p.muted).child(date_text_es(&x.date))))
+                    .child(hero_button(ElementId::Name(format!("mk-res-note-{}", x.id).into()), "Apuntar resultados", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)))),
+            );
+        }
+        page = page.child(panel(&format!("Por apuntar ({})", pending.len()), Some("Publicadas sin alcance ni interacciones: apúntalos para que cuenten.".into()), None, list, p));
+    }
+    page.child(div().text_xs().text_color(p.muted).child("Los resultados se apuntan en cada publicación (alcance, me gusta, comentarios…). Cuando la app de Meta esté conectada llegarán solos."))
         .into_any_element()
 }
 
@@ -2161,6 +2234,8 @@ impl SchwarckApp {
         v.insert("spent", forms::amount_text_es(c.spent));
         v.insert("currency", if c.currency.is_empty() { BASE_CURRENCY.into() } else { c.currency.clone() });
         v.insert("target", forms::amount_text_es(c.leads_target));
+        v.insert("per_week", forms::amount_text_es(c.plan.per_week));
+        v.insert("message", c.plan.message.clone());
         v.insert("notes", c.notes.clone());
         self.editing_campaign = Some(c);
         let kind = if found.is_some() { crate::ModalKind::EditCampaign } else { crate::ModalKind::NewCampaign };

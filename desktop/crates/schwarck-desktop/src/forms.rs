@@ -682,6 +682,8 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("En anuncios, diseño…"),
                         FieldSpec::new("currency", "Moneda", Currency).full(),
                         FieldSpec::new("target", "Leads que esperas", Amount).desc("Para ver el avance y el coste por lead."),
+                        FieldSpec::new("per_week", "Publicaciones por semana", Amount).desc("El ritmo de la campaña; el reparto se ajusta en su ficha."),
+                        FieldSpec::new("message", "Mensaje clave", Area(2)).full().ph("La idea que repiten todas las piezas: «Ahorra sin pensarlo»."),
                         FieldSpec::new("notes", "Notas", Area(2)).full(),
                     ],
                 )
@@ -1039,7 +1041,7 @@ mod tests {
     fn campaign_and_brand_forms_follow_marketing_mas() {
         let spec = form_spec(ModalKind::NewCampaign, false, &BTreeMap::new());
         let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, vec!["name", "brand", "status", "color", "icon", "start", "end", "goal", "budget", "spent", "currency", "target", "notes"]);
+        assert_eq!(keys, vec!["name", "brand", "status", "color", "icon", "start", "end", "goal", "budget", "spent", "currency", "target", "per_week", "message", "notes"]);
         assert_eq!((spec.title.as_ref(), spec.submit.as_ref(), spec.width), ("Nueva campaña", "Crear campaña", 640.0));
         assert!(spec.delete.is_none());
         assert_eq!(spec.fields[9].description.as_ref(), "En anuncios, diseño…");

@@ -1323,12 +1323,40 @@ pub struct Campaign {
     /// Su icono o imagen (`""`, `i:<icono>` o `img:data:…`), como los espacios y las marcas.
     #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// El plan de contenido: cuántas por semana, en qué redes y el reparto por formato y embudo.
+    #[serde(default, skip_serializing_if = "CampaignPlan::is_empty")]
+    pub plan: CampaignPlan,
     #[serde(default, deserialize_with = "de_str")]
     pub notes: String,
     #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
     pub updated_at: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
+}
+
+/// El plan de contenido de una campaña: el ritmo, las redes y cuántas piezas de cada formato y de
+/// cada papel en el embudo se quieren en toda la campaña.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CampaignPlan {
+    #[serde(rename = "perWeek", default)]
+    pub per_week: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<String>,
+    /// Formato (`reel`, `carrusel`…) → cuántas.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub formats: std::collections::BTreeMap<String, u32>,
+    /// Papel en el embudo (`tof`, `mof`, `bof`, `com`) → cuántas.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub roles: std::collections::BTreeMap<String, u32>,
+    /// El mensaje clave que repiten todas las piezas.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+impl CampaignPlan {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Una publicación (`newPost`): marca, fecha y hora, formato, categoría, papel en el embudo,
