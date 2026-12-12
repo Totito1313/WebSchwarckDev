@@ -4,34 +4,38 @@
 //! Checkbox, Radio, NumberStepper, Slider, Tags, ColorSwatch, Sparklines, ComposedChart interactivo
 //! con globo, DonutChart enfocable, DataGrid + ActionBar, Drawer lateral y AlertDialog destructivo.
 
+use crate::shared::{cb0, cb1, cb_str, search_field};
 use crate::{ConfirmDelete, DrawerTarget, SchwarckApp};
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
 use schwarck_ui::{
-    BtnSize, BtnVariant, CardVariant, ChartSeries, CheckState, ChipVariant, DonutPart, IconName,
-    KpiSpec, LoaderVariant, Palette, SeriesKind, SwitchIcons, SwitchSize, TabsVariant,
-    TimelineEvent, Tone, accordion_item, avatar_group, badge_anchor, breadcrumbs, button,
-    button_group, calendar_month_days, format_date_es, hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_listbox_item, hero_select_popover, hero_select_trigger, hero_text_field, color_from_hex, close_button, color_swatch,
-    composed_chart_interactive, data_grid_row_at, data_grid_shell, days_in_month,
-    donut_chart_interactive, dropdown_item, dropdown_section_header, empty_state, fold_parts,
-    grid_col_header, group_segment_button, group_segment_left, group_segment_right, hero_alert,
-    hero_button, hero_button_ex,
-    hero_button_icon, hero_card, hero_checkbox, hero_chip, hero_loader, hero_radio, hero_slider,
-    hero_stepper_horizontal, hero_switch, hero_tag, hero_timeline, icon, icon_button, kanban_card,
-    kanban_column, kpi_group_widget, number_stepper, page_header,
-    pagination_bar, person_avatar, popover_surface, progress_circle, progress_meter,
-    separator_h, skeleton_box, sliding_tabs, soft_chip, split_button_shell,
-    status_chip, step_month, stepper_btn, switch_field, tab_item, toggle_button,
-    toggle_button_group, toggle_group_item, trend_chip, widget,
+    BtnSize, BtnVariant, Card, CardSurface, CardVariant, ChartSeries, CheckState, ChipVariant,
+    ControlSize, CopyButton, CopyOption, DonutPart, IconName, KpiSpec, LoaderVariant, MenuButton,
+    MenuItem, MenuPlacement, PageHeader, Palette, Radius, ScrollArea, SearchWidth, Segmented,
+    SegmentedItem, SeriesKind, Space, SplitButton, Stat, StatSize, StatusOption, StatusPill,
+    Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TimelineEvent, Toast, Tone, UiTokenExt,
+    accordion_item, avatar_group, badge_anchor, breadcrumbs, button, button_group,
+    calendar_month_days, close_button, color_from_hex, color_swatch, composed_chart_interactive,
+    data_grid_row_at, data_grid_shell, days_in_month, donut_chart_interactive, empty_state,
+    fold_parts, format_date_es, grid_col_header, group_segment_button, group_segment_left,
+    group_segment_right, hero_alert, hero_button, hero_button_ex, hero_button_icon,
+    hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_card, hero_checkbox, hero_chip,
+    hero_date_popover, hero_date_trigger, hero_listbox_item, hero_loader, hero_radio,
+    hero_select_popover, hero_select_trigger, hero_slider, hero_stepper_horizontal, hero_switch,
+    hero_tag, hero_text_field, hero_timeline, icon, icon_button, kanban_card, kanban_column,
+    kpi_group_widget, pagination_bar, person_avatar, progress_circle, progress_meter,
+    skeleton_box, soft_chip, status_chip, step_month, switch_field, toggle_button,
+    toggle_button_group, toggle_group_item, trend_chip, widget, Toolbar,
 };
 
-const CAT_TABS: [(&str, IconName); 4] = [
-    ("Botones y Selectores", IconName::Sliders),
-    ("Controles HeroUI", IconName::Check),
-    ("Gráficos y DataGrid", IconName::ChartLine),
-    ("Datos y Capas", IconName::LayoutHeaderCellsLarge),
+const CAT_TABS: [(&str, &str, IconName); 5] = [
+    ("kit", "Kit base (Fase 2)", IconName::Sparkles),
+    ("buttons", "Botones y Selectores", IconName::Sliders),
+    ("controls", "Controles HeroUI", IconName::Check),
+    ("charts", "Gráficos y DataGrid", IconName::ChartLine),
+    ("layers", "Datos y Capas", IconName::LayoutHeaderCellsLarge),
 ];
 
 pub fn render_ui_catalog(
@@ -40,57 +44,48 @@ pub fn render_ui_catalog(
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
     let tab_idx = app.catalog_tab.min(CAT_TABS.len() - 1);
+    let active_key = CAT_TABS[tab_idx].0;
 
-    let tabs_bar = sliding_tabs(
+    let tabs_bar = Tabs::new(
         &app.tabs_reg,
-        "catalog-underline-tabs",
-        tab_idx,
-        TabsVariant::Underline,
+        "catalog-pill-tabs",
         CAT_TABS
             .iter()
-            .enumerate()
-            .map(|(i, (lbl, ico))| {
-                tab_item(
-                    ElementId::Name(format!("cat-tab-{i}").into()),
-                    Some(*ico),
-                    *lbl,
-                    i == tab_idx,
-                    TabsVariant::Underline,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.catalog_tab = i;
-                    cx.notify();
-                }))
-                .into_any_element()
-            })
+            .map(|(k, lbl, ico)| TabSpec::new(*k, *lbl).icon(*ico))
             .collect(),
+        active_key,
         p,
-    );
+    )
+    .scrollable("catalog-tabs-scroll", p.bg)
+    .on_pick(cb1(cx, |this, key, _w, cx| {
+        if let Some(i) = CAT_TABS.iter().position(|(k, _, _)| *k == key) {
+            this.catalog_tab = i;
+            cx.notify();
+        }
+    }));
 
-    let header_actions = div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .child(
+    let header = PageHeader::new("Catálogo de componentes (Rust + GPUI)", p)
+        .eyebrow("CONFIGURACIÓN · SISTEMA DE DISEÑO SCHWARCK HEROUI V3")
+        .description("Componentes cerrados de schwarck-ui con tokens Space/Radius/TextStyle/ControlSize, menús unificados, pestañas en píldora y animaciones 120 FPS.")
+        .action(
             hero_button_icon("cat-back-settings", IconName::ArrowLeft, "Volver a Mi negocio", BtnVariant::Secondary, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.show_ui_catalog = false;
                     cx.notify();
                 })),
         )
-        .child(
+        .action(
             hero_button_icon("cat-test-toast", IconName::Sparkles, "Probar Toast", BtnVariant::Primary, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| {
                     this.push_toast("Toast HeroUI v3 verificado a 120 FPS", Tone::Success, cx);
                 })),
-        )
-        .into_any_element();
+        );
 
     let body = match tab_idx {
-        0 => render_tab_buttons(app, p, cx).into_any_element(),
-        1 => render_tab_controls(app, p, cx).into_any_element(),
-        2 => render_tab_charts_pro(app, p, cx).into_any_element(),
+        0 => render_tab_kit_base(app, p, cx).into_any_element(),
+        1 => render_tab_buttons(app, p, cx).into_any_element(),
+        2 => render_tab_controls(app, p, cx).into_any_element(),
+        3 => render_tab_charts_pro(app, p, cx).into_any_element(),
         _ => render_tab_data_layers(app, p, cx).into_any_element(),
     };
 
@@ -98,15 +93,9 @@ pub fn render_ui_catalog(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(18.0))
+        .gap_token(Space::L)
         .child(breadcrumbs(&["Negocio", "Mi negocio", "Catálogo de componentes"], p))
-        .child(page_header(
-            "CONFIGURACIÓN · SISTEMA DE DISEÑO SCHWARCK HEROUI V3",
-            "Catálogo de componentes (Rust + GPUI)",
-            "Paridad HeroUI v3 + Pro: 93 SVGs @gravity-ui/icons, Select, Calendar, DataGrid, Drawer, AlertDialog y gráficos interactivos.",
-            Some(header_actions),
-            p,
-        ))
+        .child(header)
         .child(tabs_bar)
         .child(body)
 }
@@ -116,66 +105,30 @@ fn render_tab_buttons(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
-    let split = div()
-        .relative()
-        .flex()
-        .flex_col()
-        .items_start()
-        .child(split_button_shell(
-            group_segment_left("cat-split-main", Some(IconName::PaperPlane), Some("Enviar al cliente".into()), BtnVariant::Primary, BtnSize::Md, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Acción principal: Enviar al cliente", Tone::Accent, cx)))
-                .into_any_element(),
-            group_segment_right("cat-split-drop", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.catalog_dropdown_open = !this.catalog_dropdown_open;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            true,
-            BtnVariant::Primary,
-            p,
-        ))
-        .children(app.catalog_dropdown_open.then(|| {
-            div().mt(px(6.0)).child(popover_surface(
-                "cat-split-popover",
-                240.0,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(dropdown_section_header("Documento", p))
-                    .child(
-                        dropdown_item("cat-di-edit", Some(IconName::Pencil), "Editar documento", None, None, false, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.catalog_dropdown_open = false;
-                                this.push_toast("Dropdown: Editar", Tone::Accent, cx);
-                            })),
-                    )
-                    .child(
-                        dropdown_item("cat-di-dup", Some(IconName::Copy), "Duplicar", None, None, false, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.catalog_dropdown_open = false;
-                                this.push_toast("Dropdown: Duplicar", Tone::Accent, cx);
-                            })),
-                    )
-                    .child(
-                        dropdown_item("cat-di-link", Some(IconName::ArrowUpRightFromSquare), "Abrir enlace público", Some("Lo que ve el cliente".into()), None, false, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.catalog_dropdown_open = false;
-                                this.push_toast("Dropdown: Abrir enlace", Tone::Success, cx);
-                            })),
-                    )
-                    .child(div().my(px(4.0)).child(separator_h(p)))
-                    .child(
-                        dropdown_item("cat-di-del", Some(IconName::TrashBin), "Anular factura", None, None, true, p)
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.catalog_dropdown_open = false;
-                                this.push_toast("Acción destructiva demostrativa", Tone::Danger, cx);
-                            })),
-                    )
-                    .into_any_element(),
-                p,
-            ))
+    let split = SplitButton::new("cat-split", "Enviar al cliente", p)
+        .icon(IconName::PaperPlane)
+        .variant(BtnVariant::Primary)
+        .size(ControlSize::Md)
+        .placement(MenuPlacement::BelowStart)
+        .open(app.menu.is_open("cat:split-legacy"), app.menu.seq())
+        .menu_heading("Documento")
+        .menu_items(vec![
+            MenuItem::new("edit", "Editar documento").icon(IconName::Pencil),
+            MenuItem::new("dup", "Duplicar").icon(IconName::Copy),
+            MenuItem::new("link", "Abrir enlace público").icon(IconName::ArrowUpRightFromSquare).description("Lo que ve el cliente"),
+            MenuItem::new("void", "Anular factura").icon(IconName::TrashBin).danger(true).divider_before(true),
+        ])
+        .on_primary(cb0(cx, |this, _w, cx| this.push_toast("Acción principal: Enviar al cliente", Tone::Accent, cx)))
+        .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:split-legacy", cx)))
+        .on_pick(cb_str(cx, |this, k, _w, cx| {
+            this.menu.close();
+            let (msg, tone) = match k {
+                "edit" => ("Dropdown: Editar", Tone::Accent),
+                "dup" => ("Dropdown: Duplicar", Tone::Accent),
+                "link" => ("Dropdown: Abrir enlace", Tone::Success),
+                _ => ("Acción destructiva demostrativa", Tone::Danger),
+            };
+            this.push_toast(msg, tone, cx);
         }));
 
     // Select + ListBox interactivo (Fase P3)
@@ -485,13 +438,19 @@ fn render_tab_controls(
                             .flex()
                             .flex_col()
                             .gap(px(14.0))
-                            .child(number_stepper(
-                                "Precio unitario (USD)",
-                                format!("${:.0}", app.catalog_stepper),
-                                stepper_btn("cat-st-dec", IconName::Minus, p).on_click(cx.listener(|this, _ev, _w, cx| { this.catalog_stepper = (this.catalog_stepper - 25.0).max(0.0); cx.notify(); })).into_any_element(),
-                                stepper_btn("cat-st-inc", IconName::Plus, p).on_click(cx.listener(|this, _ev, _w, cx| { this.catalog_stepper += 25.0; cx.notify(); })).into_any_element(),
-                                p,
-                            ))
+                            .child(
+                                Stepper::new("cat-st", format!("${:.0}", app.catalog_stepper), p)
+                                    .label("Precio unitario (USD)")
+                                    .can_decrement(app.catalog_stepper > 0.0)
+                                    .on_decrement(cb0(cx, |this, _w, cx| {
+                                        this.catalog_stepper = (this.catalog_stepper - 25.0).max(0.0);
+                                        cx.notify();
+                                    }))
+                                    .on_increment(cb0(cx, |this, _w, cx| {
+                                        this.catalog_stepper += 25.0;
+                                        cx.notify();
+                                    })),
+                            )
                             .child(hero_slider("Probabilidad de cierre", "65 %", 0.65, 290.0, p))
                             .child(
                                 div()
@@ -977,4 +936,319 @@ fn render_tab_data_layers(
                     )),
                 ),
         )
+}
+
+/// Ficha interactiva de todos los componentes cerrados creados en Fase 2 (`PLAN_UX_COMPONENTES.md`):
+/// `Toolbar`, `SearchField`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`,
+/// `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast` y `ScrollArea`.
+fn render_tab_kit_base(
+    app: &SchwarckApp,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> impl IntoElement {
+    const DEMO_STATUSES: [StatusOption; 4] = [
+        StatusOption::new("draft", "Borrador", Tone::Default),
+        StatusOption::new("active", "En curso", Tone::Accent),
+        StatusOption::new("review", "Revisión", Tone::Warning),
+        StatusOption::new("done", "Completada", Tone::Success),
+    ];
+    let cur_status = match app.catalog_radio {
+        0 => "draft",
+        1 => "active",
+        2 => "review",
+        _ => "done",
+    };
+
+    let demo_seg = Segmented::new(
+        &app.tabs_reg,
+        "cat-kit-seg",
+        vec![
+            SegmentedItem::new("all", "Todos"),
+            SegmentedItem::new("open", "Activos").icon(IconName::CircleCheck),
+            SegmentedItem::new("done", "Cerrados"),
+        ],
+        match app.catalog_currency {
+            "EUR" => "open",
+            "USDT" => "done",
+            _ => "all",
+        },
+        p,
+    )
+    .on_pick(cb1(cx, |this, k, _w, cx| {
+        this.catalog_currency = match k {
+            "open" => "EUR",
+            "done" => "USDT",
+            _ => "USD",
+        };
+        cx.notify();
+    }));
+
+    let demo_filter = MenuButton::filter("cat-kit-flt", IconName::Funnel, "Estado", true, 2, p)
+        .open(app.menu.is_open("cat:flt"), app.menu.seq())
+        .heading("Filtrar por estado")
+        .items(vec![
+            MenuItem::new("active", "En curso").dot_tone(Tone::Accent).selected(true),
+            MenuItem::new("review", "En revisión").dot_tone(Tone::Warning).selected(true),
+            MenuItem::new("done", "Hechas").dot_tone(Tone::Success),
+        ])
+        .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:flt", cx)))
+        .on_pick(cb_str(cx, |this, k, _w, cx| {
+            this.menu.close();
+            this.push_toast(format!("Filtro elegido: {k}"), Tone::Accent, cx);
+        }));
+
+    let demo_edge_menu = MenuButton::new("cat-kit-edge", "Menú borde", p)
+        .icon(IconName::EllipsisVertical)
+        .variant(BtnVariant::Secondary)
+        .size(ControlSize::Sm)
+        .open(app.menu.is_open("cat:edge"), app.menu.seq())
+        .heading("Prueba de bordes")
+        .placement(MenuPlacement::BelowEnd)
+        .items(vec![
+            MenuItem::new("dup", "Duplicar elemento").icon(IconName::Copy).description("Conserva el tamaño y las etiquetas"),
+            MenuItem::new("open", "Abrir en nueva vista").icon(IconName::ArrowUpRightFromSquare),
+            MenuItem::new("rm", "Eliminar").icon(IconName::TrashBin).danger(true).divider_before(true),
+        ])
+        .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:edge", cx)))
+        .on_pick(cb_str(cx, |this, k, _w, cx| {
+            this.menu.close();
+            this.push_toast(format!("Menú borde: {k}"), Tone::Default, cx);
+        }));
+
+    let toolbar_card = Card::new(p)
+        .header(
+            "Toolbar + Segmented + MenuButton + SearchField (Sm 240 px / Md 320 px)",
+            Some("Una sola fila a 1280 px que baja a dos al estrechar la ventana; los menús del borde derecho se ajustan sin cortarse.".into()),
+            None,
+        )
+        .child(
+            Toolbar::new("cat-demo-toolbar")
+                .left(demo_seg)
+                .filter(demo_filter)
+                .search(search_field(app, "cat-kit-q-sm", SearchWidth::Sm, p, cx))
+                .action(demo_edge_menu),
+        )
+        .child(search_field(app, "cat-kit-q-md", SearchWidth::Md, p, cx));
+
+    let status_pill = StatusPill::new("cat-kit-st", cur_status, &DEMO_STATUSES, p)
+        .placement(MenuPlacement::BelowStart)
+        .open(app.menu.is_open("cat:status"), app.menu.seq())
+        .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:status", cx)))
+        .on_pick(cb1(cx, |this, k, _w, cx| {
+            this.menu.close();
+            this.catalog_radio = match k {
+                "draft" => 0,
+                "active" => 1,
+                "review" => 2,
+                _ => 3,
+            };
+            this.push_toast(format!("Estado cambiado a {k}"), Tone::Success, cx);
+        }));
+
+    let split_btn = SplitButton::new("cat-kit-split", "Crear factura", p)
+        .icon(IconName::Plus)
+        .variant(BtnVariant::Primary)
+        .size(ControlSize::Md)
+        .placement(MenuPlacement::BelowStart)
+        .open(app.menu.is_open("cat:split"), app.menu.seq())
+        .menu_heading("Otros documentos")
+        .menu_items(vec![
+            MenuItem::new("quote", "Nueva cotización").icon(IconName::FileText).description("Con validez configurable"),
+            MenuItem::new("proposal", "Nueva propuesta").icon(IconName::Sparkles).description("Plantillas del estudio"),
+            MenuItem::new("void", "Anular borrador").icon(IconName::TrashBin).danger(true).divider_before(true),
+        ])
+        .on_primary(cb0(cx, |this, _w, cx| this.push_toast("SplitButton: acción principal", Tone::Accent, cx)))
+        .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:split", cx)))
+        .on_pick(cb_str(cx, |this, k, _w, cx| {
+            this.menu.close();
+            this.push_toast(format!("SplitButton opción: {k}"), Tone::Accent, cx);
+        }));
+
+    let copy_btn = CopyButton::new(
+        "cat-kit-copy",
+        "Copiar",
+        vec![
+            CopyOption::new("week", "Resumen de esta semana", "Horas facturables del lunes a hoy"),
+            CopyOption::new("month", "Cierre del mes", "Facturado, cobrado y pendiente"),
+        ],
+        p,
+    )
+    .open(app.menu.is_open("cat:copy"), app.menu.seq())
+    .on_toggle(cb0(cx, |this, _w, cx| this.toggle_menu("cat:copy", cx)))
+    .on_copy(cb1(cx, |this, k, _w, cx| {
+        this.menu.close();
+        this.push_toast(format!("Copiado ({k}) al portapapeles"), Tone::Success, cx);
+    }));
+
+    let actions_card = Card::new(p)
+        .header(
+            "StatusPill, SplitButton, CopyButton y Stepper (MenuState único)",
+            Some("Abrir cualquiera cierra el anterior automáticamente; Stepper nunca se estira.".into()),
+            None,
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_token(Space::M)
+                .child(status_pill)
+                .child(split_btn)
+                .child(copy_btn),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_end()
+                .gap_token(Space::L)
+                .child(
+                    Stepper::new("cat-kit-step-md", format!("{:.0}", app.catalog_stepper), p)
+                        .label("Días de validez (Md)")
+                        .suffix("días")
+                        .can_decrement(app.catalog_stepper > 0.0)
+                        .on_decrement(cb0(cx, |this, _w, cx| {
+                            this.catalog_stepper = (this.catalog_stepper - 5.0).max(0.0);
+                            cx.notify();
+                        }))
+                        .on_increment(cb0(cx, |this, _w, cx| {
+                            this.catalog_stepper += 5.0;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Stepper::new("cat-kit-step-dis", "15", p)
+                        .label("Deshabilitado")
+                        .size(ControlSize::Sm)
+                        .disabled(true),
+                ),
+        );
+
+    let stats_card = Card::new(p)
+        .header(
+            "Stat (Sm, Md, Lg) y Card (Default, Secondary, Outline)",
+            Some("Todas las tarjetas de una fila igualan su alto sin dejar huecos negros.".into()),
+            None,
+        )
+        .child(
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(3)
+                .gap_token(Space::M)
+                .child(
+                    Stat::new("Mini (Sm)", "$4.820", p)
+                        .size(StatSize::Sm)
+                        .hint("Ponderado en embudo")
+                        .tone(Tone::Accent),
+                )
+                .child(
+                    Stat::new("Estándar (Md)", "38 h 20 m", p)
+                        .size(StatSize::Md)
+                        .icon(IconName::Clock)
+                        .trend(0.142, true)
+                        .hint("vs. semana anterior"),
+                )
+                .child(
+                    Stat::new("Interactivo (clic)", "$12.400", p)
+                        .size(StatSize::Md)
+                        .tone(Tone::Success)
+                        .hint("Toca para probar la onda")
+                        .on_click("cat-kit-stat-click", cb0(cx, |this, _w, cx| {
+                            this.push_toast("Stat pulsado con onda HeroUI", Tone::Success, cx);
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(3)
+                .gap_token(Space::M)
+                .child(Card::new(p).variant(CardSurface::Default).padding(Space::M).fill_height().header("Card Default", Some("Superficie principal".into()), None))
+                .child(Card::new(p).variant(CardSurface::Secondary).padding(Space::M).fill_height().header("Card Secondary", Some("Superficie anidada".into()), None))
+                .child(Card::new(p).variant(CardSurface::Outline).padding(Space::M).fill_height().header("Card Outline", Some("Borde sutil sin sombra".into()), None)),
+        );
+
+    let scroll_v = ScrollArea::vertical("cat-kit-scroll-v", p.surface_secondary)
+        .max_height(px(124.0))
+        .radius(Radius::Card)
+        .gap(Space::Xs)
+        .children((1..=8).map(|i| {
+            div()
+                .w_full()
+                .px_token(Space::M)
+                .py_token(Space::S)
+                .rounded_token(Radius::Control)
+                .bg(p.surface)
+                .text_xs()
+                .text_color(p.fg)
+                .child(format!("Elemento desplazable #{i} — mueve la rueda para ver la sombra arriba y abajo"))
+        }));
+
+    let scroll_h = ScrollArea::horizontal("cat-kit-scroll-h", p.surface_secondary)
+        .shadow_depth(48.0)
+        .gap(Space::S)
+        .children((1..=10).map(|i| {
+            div()
+                .flex_none()
+                .w(px(140.0))
+                .p_token(Space::M)
+                .rounded_token(Radius::Card)
+                .bg(p.surface)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.fg)
+                .child(format!("Columna #{i}"))
+        }));
+
+    let toast_and_scroll = Card::new(p)
+        .header(
+            "Toast HeroUI v3 y ScrollArea (con sombra siempre)",
+            Some("La pista de progreso queda dentro de la tarjeta y todo contenedor con scroll pinta sombra.".into()),
+            None,
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_token(Space::M)
+                .child(
+                    Toast::new(9001, "Factura FAC-2026-0041 copiada", p)
+                        .tone(Tone::Success)
+                        .body("Enlace público listo para enviar por WhatsApp"),
+                )
+                .child(
+                    hero_button("cat-kit-t-ok", "Lanzar Éxito", BtnVariant::Soft(Tone::Success), p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Guardado sin errores", Tone::Success, cx))),
+                )
+                .child(
+                    hero_button("cat-kit-t-warn", "Lanzar Aviso", BtnVariant::Soft(Tone::Warning), p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("Hay 2 facturas próximas a vencer", Tone::Warning, cx))),
+                )
+                .child(
+                    hero_button("cat-kit-t-err", "Lanzar Error", BtnVariant::DangerSoft, p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.push_toast("No se pudo conectar con el servidor", Tone::Danger, cx))),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(2)
+                .gap_token(Space::M)
+                .child(Card::new(p).variant(CardSurface::Secondary).padding(Space::M).child(scroll_v))
+                .child(Card::new(p).variant(CardSurface::Secondary).padding(Space::M).child(scroll_h)),
+        );
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_token(Space::L)
+        .child(toolbar_card)
+        .child(actions_card)
+        .child(stats_card)
+        .child(toast_and_scroll)
 }

@@ -628,7 +628,7 @@ fn pick_task_menu(this: &mut SchwarckApp, action: &str, window: &mut Window, cx:
 
 /// `onAction` de la `ActionBar`: «Todas» marca todas las que se ven; lo demás, sobre las marcadas.
 fn pick_bar(this: &mut SchwarckApp, action: &str, window: &mut Window, cx: &mut Context<SchwarckApp>) {
-    this.tasks_bar_menu = None;
+    this.menu.close();
     if action == "all" {
         for id in this.tasks_visible_ids(cx) {
             this.selected_ids.insert(id);
@@ -1468,7 +1468,7 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
         .items_end()
         .gap(px(12.0))
         .child(select)
-        .child(crate::views::ventas_search_field(app, "tk-q-clr", 256.0, p, cx))
+        .child(crate::shared::search_field(app, "tk-q-clr", SearchWidth::Sm, p, cx))
         .child(div().flex_1())
         .child(hide)
         .child(view)
@@ -1566,7 +1566,7 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
             }
             Node::Sub { id, label, icon: ico, items } => {
                 let sid: &'static str = *id;
-                let open = app.tasks_bar_menu == Some(sid);
+                let open = app.menu.is_open(&format!("tkbar:{sid}"));
                 let btn = div()
                     .id(ElementId::Name(format!("tkb-sub-{sid}").into()))
                     .flex_none()
@@ -1615,7 +1615,7 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
     let clear = action_bar_clear("tkb-clear", p)
         .on_click(cx.listener(|this, _ev, _w, cx| {
             this.selected_ids.clear();
-            this.tasks_bar_menu = None;
+            this.menu.close();
             cx.notify();
         }))
         .into_any_element();
@@ -1661,7 +1661,7 @@ impl SchwarckApp {
     pub fn open_task_page(&mut self, id: &str, cx: &mut Context<Self>) {
         self.tasks_menu = None;
         self.tasks_sub = None;
-        self.tasks_bar_menu = None;
+        self.menu.close();
         self.active_combobox = None;
         self.rich_link = None;
         self.task_page = Some(id.to_string());
@@ -1717,7 +1717,7 @@ impl SchwarckApp {
         self.selected_ids.clear();
         self.tasks_menu = None;
         self.tasks_sub = None;
-        self.tasks_bar_menu = None;
+        self.menu.close();
         cx.notify();
     }
 
@@ -1768,13 +1768,7 @@ impl SchwarckApp {
     }
 
     pub fn toggle_tasks_bar_menu(&mut self, which: &'static str, cx: &mut Context<Self>) {
-        let open = self.tasks_bar_menu != Some(which);
-        self.close_floating_menus(cx);
-        self.tasks_bar_menu = open.then_some(which);
-        if open {
-            self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
-        }
-        cx.notify();
+        self.toggle_menu(format!("tkbar:{which}"), cx);
     }
 
     /// Soltar una tarjeta: va a la columna y al sitio que marcaba el hueco.

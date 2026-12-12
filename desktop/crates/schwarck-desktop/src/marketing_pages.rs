@@ -10,7 +10,7 @@ use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
-use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
+use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
@@ -264,18 +264,16 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     let copy = widget_pro("Copy", None, Some(copy_tabs.into_any_element()), false, copy_body, p);
 
     // «Resultados».
-    let mut steppers = div().w_full().grid().grid_cols(if big { 4 } else { 2 }).gap_x(px(16.0)).gap_y(px(20.0));
+    let mut steppers = div().w_full().grid().grid_cols(if big { 4 } else { 2 }).gap_x(Space::L.px()).gap_y(px(20.0));
     for (k, label) in mk::METRICS {
         let v = x.metric(k);
-        // Con Mayús va de 10 en 10, para pasar el alcance de una publicación sin cien clics.
-        let step = |ev: &ClickEvent| if ev.modifiers().shift { 10.0 } else { 1.0 };
-        let dec = stepper_btn(ElementId::Name(format!("mk-m-dec-{k}").into()), IconName::Minus, p)
-            .tip("Restar (Mayús: de 10 en 10)", p)
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, -step(ev), cx)));
-        let inc = stepper_btn(ElementId::Name(format!("mk-m-inc-{k}").into()), IconName::Plus, p)
-            .tip("Sumar (Mayús: de 10 en 10)", p)
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.mk_metric(k, step(ev), cx)));
-        steppers = steppers.child(number_stepper(label, js_number(v), dec.into_any_element(), inc.into_any_element(), p));
+        steppers = steppers.child(
+            Stepper::new(format!("mk-m-{k}"), js_number(v), p)
+                .label(label)
+                .can_decrement(v > 0.0)
+                .on_decrement(crate::shared::cb0(cx, move |this, _w, cx| this.mk_metric(k, -1.0, cx)))
+                .on_increment(crate::shared::cb0(cx, move |this, _w, cx| this.mk_metric(k, 1.0, cx))),
+        );
     }
     let leads_box: AnyElement = if leads.is_empty() {
         div().text_sm().text_color(p.muted).child("Ninguno todavía.").into_any_element()

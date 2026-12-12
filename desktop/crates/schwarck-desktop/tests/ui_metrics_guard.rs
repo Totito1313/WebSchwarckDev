@@ -8,10 +8,10 @@ use std::path::Path;
 
 // Topes actuales en código de producción de `schwarck-desktop/src/*.rs`
 // (se actualizan hacia abajo al cerrar cada fase).
-const MAX_DIV_CALLS: usize = 3_094;
-const MAX_PX_CALLS: usize = 4_025;
+const MAX_DIV_CALLS: usize = 3_076;
+const MAX_PX_CALLS: usize = 3_987;
 const MAX_RAW_COLORS: usize = 0;
-const MAX_FIXED_HEIGHTS: usize = 119;
+const MAX_FIXED_HEIGHTS: usize = 117;
 
 #[derive(Default)]
 struct FileMetrics {
@@ -21,6 +21,7 @@ struct FileMetrics {
     colors: usize,
     fixed_h: usize,
     shortcuts: Vec<(usize, String)>,
+    underline_tabs: Vec<(usize, String)>,
 }
 
 /// Quita bloques `#[cfg(test)]` (desde esa línea hasta el final si el módulo de pruebas está al
@@ -150,6 +151,10 @@ fn scan_desktop_src() -> Vec<FileMetrics> {
                     m.shortcuts.push((*line_no, code.trim().to_string()));
                 }
             }
+            // Regla fija (#41): todas las pestañas usan el estilo de píldora, nunca subrayado.
+            if code.contains("TabsVariant::Underline") {
+                m.underline_tabs.push((*line_no, code.trim().to_string()));
+            }
         }
         all.push(m);
     }
@@ -198,6 +203,22 @@ fn desktop_has_no_keyboard_shortcuts_in_ui() {
     assert!(
         found.is_empty(),
         "Se encontraron referencias a atajos de teclado en schwarck-desktop (Regla 6):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn desktop_uses_only_pill_tabs() {
+    let files = scan_desktop_src();
+    let mut found = Vec::new();
+    for f in files {
+        for (line_no, snippet) in f.underline_tabs {
+            found.push(format!("{}:{}: {}", f.name, line_no, snippet));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "Se encontraron pestañas subrayadas en schwarck-desktop (todas deben usar píldora):\n{}",
         found.join("\n")
     );
 }

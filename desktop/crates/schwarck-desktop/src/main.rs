@@ -69,14 +69,14 @@ use schwarck_core::spaces::{self, Space, SpaceFilter};
 use schwarck_core::work::TimerStop;
 use schwarck_core::{DEFAULT_SUPABASE_KEY, default_db_path};
 use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
-    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
+    AppTheme, BtnSize, BtnVariant, ChartHoverRegistry, ControlSize, MenuState, SplitButton, Toast, action_bar_button, action_bar_clear, hero_button_md, ChipVariant, IconName, Palette, SortDir, TabsRegistry,
     TabsVariant, Tone, WidgetBoundsRegistry, alert_dialog_shell, animate_live_dot,
     animate_modal_enter, animate_screen_fade_in, animate_screen_fade_out, badge_anchor,
     button_group, button_group_separator, close_button, drawer_right_shell, dropdown_item, dropdown_item_lead,
-    dropdown_section_header, floating_action_bar, group_segment_left, group_segment_right,
+    dropdown_section_header, floating_action_bar, group_segment_right,
     hero_button, hero_button_icon, hero_stepper_horizontal, icon, icon_button, icon_pill, icon_pill_lead,
     popover_surface, separator_h, sliding_tabs, spinner_icon,
-    split_button_shell, tab_item, toast_banner, toggle_button_group,
+    tab_item, toggle_button_group,
     toggle_group_item, CURRENCY_CODES, SwitchIcons, SwitchSize, calendar_month_days,
     currency_segment_content, form_grid, format_date_es, hero_calendar, hero_calendar_cell,
     hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_description, hero_field_frame,
@@ -568,11 +568,8 @@ pub struct SchwarckApp {
     pub snapshot_all: DashboardSnapshot,
     /// Los espacios por frente (GTC, PBR, FFH, TSM, Estudio) y el que se está viendo.
     pub spaces: Vec<Space>,
-    /// El desplegable compartido abierto (`shared::copy_menu_button`), por su clave.
-    pub shared_menu: Option<&'static str>,
-    /// El menú de estado abierto (`shared::status_menu`), por su clave.
-    pub status_menu: Option<String>,
-    pub shared_menu_seq: u64,
+    /// Estado único de menús desplegables de toda la app (`schwarck_ui::MenuState`).
+    pub menu: MenuState,
     /// Tamaño y estado de la ventana, para abrirla igual la próxima vez (se guarda al salir).
     pub win_bounds: Option<WindowBounds>,
     /// Envuelve la ventana abierta encima: Tab no sale de ella hacia la pantalla de detrás.
@@ -688,8 +685,6 @@ pub struct SchwarckApp {
     pub project_page: Option<String>,
     /// Pestaña de la lista de proyectos (`useState('open')`).
     pub projects_filter: &'static str,
-    /// Menú abierto en la ficha: `status` (el estado) o `more` (la flecha de «Nueva tarea»).
-    pub project_menu: Option<&'static str>,
     pub editing_project_id: Option<String>,
     pub billing_project_id: Option<String>,
     /// El asistente «Nuevo proyecto» abierto y sus campos de texto.
@@ -730,7 +725,6 @@ pub struct SchwarckApp {
     pub tasks_hide_done: bool,
     pub tasks_menu: Option<tasks::TaskMenu>,
     pub tasks_sub: Option<&'static str>,
-    pub tasks_bar_menu: Option<&'static str>,
     pub tasks_sort: Option<(&'static str, SortDir)>,
     pub tasks_f_status: BTreeSet<String>,
     pub tasks_f_prio: BTreeSet<String>,
@@ -1094,9 +1088,7 @@ impl SchwarckApp {
             snapshot,
             snapshot_all,
             spaces,
-            shared_menu: None,
-            status_menu: None,
-            shared_menu_seq: 0,
+            menu: MenuState::new(),
             win_bounds: None,
             modal_scope: cx.focus_handle(),
             space_filter,
@@ -1189,7 +1181,6 @@ impl SchwarckApp {
             page_scope_project: None,
             project_page: None,
             projects_filter: "open",
-            project_menu: None,
             editing_project_id: None,
             billing_project_id: None,
             project_wizard: None,
@@ -1216,7 +1207,6 @@ impl SchwarckApp {
             tasks_hide_done: false,
             tasks_menu: None,
             tasks_sub: None,
-            tasks_bar_menu: None,
             tasks_sort: None,
             tasks_f_status: BTreeSet::new(),
             tasks_f_prio: BTreeSet::new(),
@@ -1721,14 +1711,13 @@ impl SchwarckApp {
         }
         self.customer_page = None;
         self.project_page = None;
-        self.project_menu = None;
+        self.menu.close();
         // Tareas se monta de nuevo: todos los proyectos, el tablero o la lista que se eligió.
         self.task_page = None;
         self.tasks_project = "all".into();
         self.tasks_hide_done = false;
         self.tasks_menu = None;
         self.tasks_sub = None;
-        self.tasks_bar_menu = None;
         self.tasks_sort = None;
         self.tasks_f_status.clear();
         self.tasks_f_prio.clear();
@@ -1755,7 +1744,6 @@ impl SchwarckApp {
             self.mk_ensure_brands();
         }
         // Portal de clientes: la cuenta del estudio, el resumen y lo que piden.
-        self.portal.menu = None;
         self.portal.sending = None;
         if section == Section::Portal {
             self.portal_open(cx);
@@ -2048,12 +2036,21 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// Abre o cierra un menú del [`MenuState`] único, cerrando cualquier otro flotante antes.
+    pub fn toggle_menu(&mut self, key: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let key: SharedString = key.into();
+        let was_open = self.menu.is_open(&key);
+        self.close_floating_menus(cx);
+        if !was_open {
+            self.menu.open(key);
+        }
+        cx.notify();
+    }
+
     pub fn toggle_home_context_menu(&mut self, target: HomeContextMenu, cx: &mut Context<Self>) {
-        self.active_combobox = None;
-        self.timer_picker_open = false;
-        if self.home_context_menu.as_ref() == Some(&target) {
-            self.home_context_menu = None;
-        } else {
+        let was_open = self.home_context_menu.as_ref() == Some(&target);
+        self.close_floating_menus(cx);
+        if !was_open {
             self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
             self.home_context_menu = Some(target);
         }
@@ -2088,52 +2085,38 @@ impl SchwarckApp {
 
     /// Hay algún menú flotante abierto (los que cierra `close_floating_menus`).
     fn floating_menu_open(&self) -> bool {
-        self.active_combobox.is_some()
+        self.menu.is_any_open()
+            || self.active_combobox.is_some()
             || self.home_context_menu.is_some()
             || self.customer_row_menu.is_some()
             || self.lead_row_menu.is_some()
             || self.doc_row_menu.is_some()
             || self.doc_actions_open
-            || self.project_menu.is_some()
             || self.tasks_menu.is_some()
-            || self.tasks_bar_menu.is_some()
             || self.pages_ui.menu.is_some()
             || self.mk.menu.is_some()
-            || self.portal.menu.is_some()
-            || self.neg.menu.is_some()
-            || self.lib.menu.is_some()
-            || self.formas.menu.is_some()
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open
-            || self.shared_menu.is_some()
-            || self.status_menu.is_some()
     }
 
     pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
         let changed = self.floating_menu_open();
         if changed {
+            self.menu.close();
             self.active_combobox = None;
             self.home_context_menu = None;
             self.customer_row_menu = None;
             self.lead_row_menu = None;
             self.doc_row_menu = None;
             self.doc_actions_open = false;
-            self.project_menu = None;
             self.tasks_menu = None;
             self.tasks_sub = None;
-            self.tasks_bar_menu = None;
             self.pages_ui.menu = None;
             self.mk.menu = None;
-            self.portal.menu = None;
-            self.neg.menu = None;
-            self.lib.menu = None;
-            self.formas.menu = None;
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
-            self.shared_menu = None;
-            self.status_menu = None;
             cx.notify();
         }
     }
@@ -6009,20 +5992,13 @@ impl Render for SchwarckApp {
                 .into_any_element()
         };
 
-        let create_split = split_button_shell(
-            group_segment_left("isl-create-main", Some(IconName::Plus), Some(create_label.into()), BtnVariant::Primary, BtnSize::Sm, p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, w, cx| this.open_modal(create_kind, w, cx)))
-                .into_any_element(),
-            group_segment_right("isl-create-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Sm, p)
-                .tip("Todo lo que puedes crear", p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Create, cx)))
-                .into_any_element(),
-            true,
-            BtnVariant::Primary,
-            p,
-        );
+        let create_split = SplitButton::new("isl-create", create_label, p)
+            .icon(IconName::Plus)
+            .variant(BtnVariant::Primary)
+            .size(ControlSize::Sm)
+            .chevron_tip("Todo lo que puedes crear")
+            .on_primary(shared::cb0(cx, move |this, w, cx| this.open_modal(create_kind, w, cx)))
+            .on_toggle(shared::cb0(cx, |this, _w, cx| this.toggle_popover(IslandPopover::Create, cx)));
 
         let sync_btn = div()
             .id("isl-sync")
@@ -6640,13 +6616,7 @@ impl Render for SchwarckApp {
                             this.toast = None;
                             cx.notify();
                         }))
-                        .map(|d| {
-                            if self.toast_leaving {
-                                d.child(schwarck_ui::toast_banner_leaving(seq, msg.clone(), tone, p).into_any_element())
-                            } else {
-                                d.child(toast_banner(seq, msg.clone(), tone, p).into_any_element())
-                            }
-                        }),
+                        .child(Toast::new(seq, msg.clone(), p).tone(tone).leaving(self.toast_leaving)),
                 )
                 .with_priority(55),
             );
@@ -6940,11 +6910,7 @@ mod motion_render_tests {
             let rows: Vec<AnyElement> = (0..20)
                 .map(|i| data_grid_row_at(i, 20, ElementId::Name(format!("r-{i}").into()), i == 3, vec![div().child(format!("fila {i}")).into_any_element()], p).into_any_element())
                 .collect();
-            let toast = if self.leaving {
-                toast_banner_leaving(1, "Guardado", Tone::Success, p).into_any_element()
-            } else {
-                toast_banner(1, "Guardado", Tone::Success, p).into_any_element()
-            };
+            let toast = Toast::new(1, "Guardado", p).tone(Tone::Success).leaving(self.leaving).into_any_element();
             div()
                 .w(px(900.0))
                 .flex()
@@ -7239,7 +7205,7 @@ mod create_panel_tests {
         real_click(cx, pill);
         real_click(cx, done);
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.status.clone())), Some("done".into()));
-        assert!(app.read_with(cx, |a, _| a.status_menu.is_none()));
+        assert!(app.read_with(cx, |a, _| !a.menu.is_any_open()));
         real_click(cx, pill);
         real_click(cx, active);
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.status.clone())), Some("active".into()));

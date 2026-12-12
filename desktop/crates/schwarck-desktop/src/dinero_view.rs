@@ -547,12 +547,12 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     };
     let donut_card = widget_pro("Por categoría", Some(top.map(|t| format!("La mayor: {t}")).unwrap_or_else(|| "En el periodo".into()).into()), None, false, donut_body, p);
 
-    let search_w = if app.view_w >= 640.0 { 384.0 } else { (app.view_w - 56.0).max(200.0) };
+    let search_w = if app.view_w >= 640.0 { SearchWidth::Md } else { SearchWidth::Full };
     let page = page
         .child(charts_row(app, chart_card, donut_card))
         .when_some(budget_card(app, &today, p), |d, card| d.child(card))
         .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card))
-        .child(crate::views::ventas_search_field(app, "gs-search-x", search_w, p, cx));
+        .child(crate::shared::search_field(app, "gs-search-x", search_w, p, cx));
 
     if data.months.is_empty() {
         let action = hero_button_md("gs-empty-new", None, "Nuevo gasto", BtnVariant::Primary, p)

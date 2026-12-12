@@ -58,9 +58,6 @@ pub struct PortalUi {
     /// «Mandar al portal»: el cliente y lo marcado.
     pub sending: Option<(String, HashSet<String>)>,
     pub send_busy: bool,
-    /// El menú abierto: «open» (las demos), «filter», «add» o el id de un portal.
-    pub menu: Option<String>,
-    pub seq: u64,
     /* Accesos */
     pub access: Option<AccessData>,
     pub access_error: String,
@@ -262,8 +259,6 @@ impl PortalUi {
             portals_error: String::new(),
             sending: None,
             send_busy: false,
-            menu: None,
-            seq: 0,
             access: None,
             access_error: String::new(),
             access_filter: "todos".into(),
@@ -335,7 +330,7 @@ impl SchwarckApp {
                 (format!("{who} en {}", client.name), role, pt::perms_draft(m))
             }
         };
-        self.portal.menu = None;
+        self.menu.close();
         self.modal_seq += 1;
         self.portal.perms = Some(PermsEdit {
             client_id: client.id.clone(),
@@ -526,17 +521,25 @@ pub fn render_perms_dialog(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Cont
             .child(div().text_color(p.muted).child(format!("de {} permitidos", all.len()))),
     );
 
-    let tabs: Vec<AnyElement> = pt::PERMS
+    const PERM_KEYS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
+    let tabs: Vec<TabSpec> = pt::PERMS
         .iter()
         .enumerate()
         .map(|(i, (title, list))| {
             let n = list.iter().filter(|x| pt::draft_allows(&e.draft, member, &e.portal_row, x.0)).count();
-            tab_item(ElementId::Name(format!("pt-pr-tab-{i}").into()), None, format!("{title}  {n}/{}", list.len()), i == e.group, TabsVariant::Underline, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_perm_group(i, cx)))
-                .into_any_element()
+            TabSpec::new(PERM_KEYS.get(i).copied().unwrap_or("0"), *title).badge(format!("{n}/{}", list.len()))
         })
         .collect();
-    body = body.child(sliding_tabs(&app.tabs_reg, "pt-perms-tabs", e.group, TabsVariant::Underline, tabs, p));
+    let active_perm = PERM_KEYS.get(e.group).copied().unwrap_or("0");
+    body = body.child(
+        Tabs::new(&app.tabs_reg, "pt-perms-tabs", tabs, active_perm, p)
+            .scrollable("pt-perms-scroll", p.overlay)
+            .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
+                if let Ok(i) = k.parse::<usize>() {
+                    this.portal_perm_group(i, cx);
+                }
+            })),
+    );
 
     let (_, list) = pt::PERMS[e.group.min(pt::PERMS.len() - 1)];
     let switches: Vec<AnyElement> = list
@@ -620,7 +623,7 @@ impl SchwarckApp {
     }
 
     pub fn portal_open_new(&mut self, cx: &mut Context<Self>) {
-        self.portal.menu = None;
+        self.menu.close();
         self.modal_seq += 1;
         self.portal.new_portal = Some(NewPortal {
             step: 0,
@@ -835,14 +838,14 @@ impl SchwarckApp {
     /// `go('#/portal/identidad/<id>')`.
     pub(crate) fn portal_to_identity(&mut self, id: &str, cx: &mut Context<Self>) {
         self.portal.tab = "identidad";
-        self.portal.menu = None;
+        self.menu.close();
         self.portal_ident_go(id, cx);
     }
 
     /// «Identidad» en la tarjeta de un portal: abre la suya (con cambios sin guardar, pregunta).
     pub fn portal_open_identity(&mut self, id: &str, cx: &mut Context<Self>) {
         self.portal.tab = "identidad";
-        self.portal.menu = None;
+        self.menu.close();
         self.portal_ident_pick(id, cx);
     }
 
@@ -948,12 +951,12 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
             let mut customers: Vec<_> = app.snapshot.customers.iter().collect();
             customers.sort_by_key(|c| c.name.to_lowercase());
             let shown = customers.into_iter().filter(|c| q.is_empty() || format!("{} {}", c.name, c.company).to_lowercase().contains(&q)).take(30);
-            let search = div().w(px(240.0)).child(hero_search_field(
-                Input::new(&ui.np_query).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element(),
-                None,
-                app.focused_input == Some(ui.np_query.entity_id()),
+            let search = SearchField::new(
+                Input::new(&ui.np_query).appearance(false).px_token(Space::S).py_token(Space::S).size_full(),
                 p,
-            ));
+            )
+            .width(SearchWidth::Sm)
+            .focused(app.focused_input == Some(ui.np_query.entity_id()));
             let mut grid = div().flex().flex_wrap().gap(px(8.0)).child(
                 pick_card("pt-np-none".into(), n.crm.is_empty(), p)
                     .w(px(212.0))
@@ -1263,7 +1266,7 @@ impl SchwarckApp {
         let active = self.nu_clients();
         let f = self.portal.access_filter.clone();
         let portal = if active.iter().any(|c| c.id == f) { f } else { active.first().map(|c| c.id.clone()).unwrap_or_default() };
-        self.portal.menu = None;
+        self.menu.close();
         self.modal_seq += 1;
         self.portal.new_user = Some(NewUser { kind: "client", pass_mode: "auto", role: "owner", perms: pt::PermDraft::new(), portal, busy: false, seq: self.modal_seq });
         self.portal.np_fill = [NpField::Person, NpField::Email, NpField::Pass].into_iter().map(|f| (f, String::new())).collect();
@@ -1274,7 +1277,7 @@ impl SchwarckApp {
 
     pub fn portal_close_new_user(&mut self, cx: &mut Context<Self>) {
         self.portal.new_user = None;
-        self.portal.menu = None;
+        self.menu.close();
         self.close_modal(cx);
     }
 
@@ -1292,7 +1295,7 @@ impl SchwarckApp {
         let Some(n) = self.portal.new_user.as_ref() else { return };
         let Some(client) = self.nu_clients().into_iter().find(|c| c.id == n.portal) else { return };
         let who = [self.np_text(&self.portal.np_person, cx), self.np_text(&self.portal.np_email, cx)].into_iter().find(|x| !x.is_empty()).unwrap_or_else(|| "Nueva cuenta".into());
-        self.portal.menu = None;
+        self.menu.close();
         self.modal_seq += 1;
         self.portal.perms = Some(PermsEdit {
             client_id: client.id.clone(),
@@ -1427,7 +1430,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
             hero_button_md("pt-nu-portal", Some(IconName::ChevronDown), current, BtnVariant::Secondary, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("nu-portal".into(), cx))),
         );
-        if ui.menu.as_deref() == Some("nu-portal") {
+        if app.menu.is_open("pt:nu-portal") {
             let rows: Vec<AnyElement> = clients
                 .iter()
                 .map(|c| {
@@ -1435,7 +1438,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
                     menu_row(format!("pt-nu-p-{}", c.id), (c.id == n.portal).then_some(IconName::Check), &c.name, None, false, false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             let id = id.clone();
-                            this.portal.menu = None;
+                            this.menu.close();
                             this.portal_nu_set(move |n| {
                                 if n.portal != id {
                                     n.perms.clear();
@@ -1446,7 +1449,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
                         .into_any_element()
                 })
                 .collect();
-            select = select.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+            select = select.child(div().absolute().top(px(40.0)).left_0().child(below_end(app.menu.seq(), 0.0, panel_box(260.0, rows, p))));
         }
         let roles: Vec<AnyElement> = pt::ROLES
             .iter()
@@ -1503,7 +1506,7 @@ pub fn render_new_user(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<
 impl SchwarckApp {
     pub fn portal_open_claude(&mut self, client_id: &str, cx: &mut Context<Self>) {
         let Some(name) = self.portal.portals.as_ref().and_then(|(c, _)| c.iter().find(|x| x.id == client_id)).map(|x| x.name.clone()) else { return };
-        self.portal.menu = None;
+        self.menu.close();
         self.modal_seq += 1;
         self.portal.claude = Some(ClaudeEdit { client_id: client_id.into(), name, status: None, url: None, error: String::new(), busy: false, seq: self.modal_seq });
         self.active_popover = None;
@@ -1783,7 +1786,7 @@ impl SchwarckApp {
         if self.portal.tab.is_empty() {
             self.portal.tab = "resumen";
         }
-        self.portal.menu = None;
+        self.menu.close();
         self.portal_refresh(cx);
         if self.portal.tab == "accesos" {
             self.portal_load_access(cx);
@@ -1864,7 +1867,7 @@ impl SchwarckApp {
 
     pub fn portal_go_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         self.portal.tab = tab;
-        self.portal.menu = None;
+        self.menu.close();
         if tab == "chat" {
             self.portal_load_chat(cx);
         }
@@ -1954,13 +1957,7 @@ impl SchwarckApp {
     }
 
     pub fn portal_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
-        if self.portal.menu.as_deref() == Some(key.as_str()) {
-            self.portal.menu = None;
-        } else {
-            self.portal.seq += 1;
-            self.portal.menu = Some(key);
-        }
-        cx.notify();
+        self.toggle_menu(format!("pt:{key}"), cx);
     }
 
     /// `askToTask`: la tarea «Solicitud» en el proyecto activo del cliente.
@@ -2088,7 +2085,7 @@ impl SchwarckApp {
 
     pub fn portal_archive(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(archived) = self.portal.portals.as_ref().and_then(|(l, _)| l.iter().find(|x| x.id == id)).map(|x| x.archived) else { return };
-        self.portal.menu = None;
+        self.menu.close();
         let id = id.to_string();
         self.portal_job(
             cx,
@@ -2109,7 +2106,7 @@ impl SchwarckApp {
 
     pub fn portal_ask_delete(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(name) = self.portal.portals.as_ref().and_then(|(l, _)| l.iter().find(|x| x.id == id)).map(|x| x.name.clone()) else { return };
-        self.portal.menu = None;
+        self.menu.close();
         self.alert_seq += 1;
         self.confirm_delete = Some(ConfirmDelete {
             table: "__portal__",
@@ -2208,13 +2205,13 @@ impl SchwarckApp {
             self.portal.add_role = "member";
         }
         self.portal.password_shown = None;
-        self.portal.menu = None;
+        self.menu.close();
         cx.notify();
     }
 
     pub fn portal_set_filter(&mut self, f: String, cx: &mut Context<Self>) {
         self.portal.access_filter = f;
-        self.portal.menu = None;
+        self.menu.close();
         cx.notify();
     }
 
@@ -2241,7 +2238,7 @@ impl SchwarckApp {
         if cid.is_empty() {
             return;
         }
-        self.portal.menu = None;
+        self.menu.close();
         self.portal_access_do(cx, move |c| {
             block(pio::add_member(c, &cid, &u, role))?;
             Ok("Añadido al portal".into())
@@ -2384,7 +2381,7 @@ impl SchwarckApp {
 
     /// Cambiar de portal; con cambios sin guardar, pregunta antes.
     pub fn portal_ident_pick(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.portal.menu = None;
+        self.menu.close();
         if id == self.portal.ident_id {
             cx.notify();
             return;
@@ -2579,7 +2576,7 @@ impl SchwarckApp {
 
     /// Abre una conversación (y la marca como leída, como al entrar en ella en la app).
     pub fn portal_chat_open(&mut self, client_id: &str, target: &str, target_id: &str, cx: &mut Context<Self>) {
-        self.portal.menu = None;
+        self.menu.close();
         self.portal.chat_open = Some((client_id.to_string(), target.to_string(), target_id.to_string()));
         self.portal_chat_mark_read(cx);
         self.portal_fetch_images(cx);
@@ -2958,20 +2955,20 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("open".into(), cx)));
     let split = button_group(vec![open_btn.into_any_element(), button_group_separator(true, p).into_any_element(), more.into_any_element()], BtnVariant::Primary, p);
     let mut actions = div().relative().flex().items_center().child(split);
-    if ui.menu.as_deref() == Some("open") {
+    if app.menu.is_open("pt:open") {
         let rows: Vec<AnyElement> = pt::demo_links()
             .into_iter()
             .enumerate()
             .map(|(i, (url, label, desc))| {
                 menu_row(format!("pt-demo-{i}"), Some(if i == 0 { IconName::Star } else { IconName::Smartphone }), label, Some(desc), false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.portal.menu = None;
+                        this.menu.close();
                         cx.open_url(&url);
                     }))
                     .into_any_element()
             })
             .collect();
-        actions = actions.child(div().absolute().top(px(40.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+        actions = actions.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(260.0, rows, p))));
     }
     let header = page_header("CRECER", "Portal de clientes", "La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.", Some(actions.into_any_element()), p);
 
@@ -3137,7 +3134,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("chat-new".into(), cx))),
     );
-    if ui.menu.as_deref() == Some("chat-new") {
+    if app.menu.is_open("pt:chat-new") {
         let mut names: Vec<(&String, &String)> = data.portal_names.iter().collect();
         names.sort_by(|a, b| a.1.cmp(b.1));
         let rows: Vec<AnyElement> = if names.is_empty() {
@@ -3153,7 +3150,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 })
                 .collect()
         };
-        new_cell = new_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+        new_cell = new_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(260.0, rows, p))));
     }
     let top = div()
         .flex()
@@ -3913,13 +3910,13 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_toggle_menu(id.clone(), cx))),
         );
-        if ui.menu.as_deref() == Some(x.id.as_str()) {
+        if app.menu.is_open(&format!("pt:{}", x.id)) {
             let (a, d, o) = (x.id.clone(), x.id.clone(), open_url.clone());
             let (pid, cid) = (x.id.clone(), x.id.clone());
             let rows = vec![
                 menu_row(format!("pt-m-open-{}", x.id), Some(IconName::ArrowUpRightFromSquare), "Abrir su app", None, false, false, p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.portal.menu = None;
+                        this.menu.close();
                         cx.open_url(&o);
                     }))
                     .into_any_element(),
@@ -3936,7 +3933,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Any
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_delete(&d, cx)))
                     .into_any_element(),
             ];
-            menu_cell = menu_cell.child(div().absolute().top(px(36.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(260.0, rows, p))));
+            menu_cell = menu_cell.child(div().absolute().top(px(36.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(260.0, rows, p))));
         }
         let names: Vec<&str> = people.iter().map(|m| [pt::str_of(m, "name"), pt::str_of(m, "email")].into_iter().find(|s| !s.is_empty()).unwrap_or("?")).collect();
         let who: AnyElement = if names.is_empty() { div().text_xs().text_color(p.muted).child("Nadie con acceso").into_any_element() } else { avatar_group(&names, 5, p).into_any_element() };
@@ -4031,7 +4028,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         hero_button_md("pt-acc-filter", Some(IconName::ChevronDown), filter_label, BtnVariant::Secondary, p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("filter".into(), cx))),
     );
-    if ui.menu.as_deref() == Some("filter") {
+    if app.menu.is_open("pt:filter") {
         let mut rows: Vec<AnyElement> = Vec::new();
         let opts: Vec<(String, String)> =
             pt::ACCESS_FILTERS.iter().map(|(k, l)| (k.to_string(), l.to_string())).chain(clients.iter().map(|c| (c.id.clone(), c.name.clone()))).collect();
@@ -4043,7 +4040,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
                     .into_any_element(),
             );
         }
-        filter_cell = filter_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(ui.seq, 0.0, panel_box(240.0, rows, p))));
+        filter_cell = filter_cell.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(240.0, rows, p))));
     }
     let q = ui.search.read(cx).value().trim().to_string();
     let focused = app.focused_input == Some(ui.search.entity_id());
@@ -4067,7 +4064,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         )
         .child(div().flex_1())
         .child(filter_cell)
-        .child(div().w(px(256.0)).child(hero_search_field(input, clear, focused, p)));
+        .child(SearchField::new(input, p).width(SearchWidth::Sm).focused(focused).clear_button(clear));
 
     // La lista.
     let shown = pt::access_shown(users, members, &ui.access_filter, &q);
@@ -4250,7 +4247,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
             hero_button_md("pt-add-pick", Some(IconName::ChevronDown), pick_name, BtnVariant::Secondary, p)
                 .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("add".into(), cx))),
         );
-        if ui.menu.as_deref() == Some("add") {
+        if app.menu.is_open("pt:add") {
             let rows: Vec<AnyElement> = free
                 .iter()
                 .map(|c| {
@@ -4258,13 +4255,13 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
                     menu_row(format!("pt-add-{}", c.id), (c.id == ui.add_portal).then_some(IconName::Check), &c.name, None, false, false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.portal.add_portal = id.clone();
-                            this.portal.menu = None;
+                            this.menu.close();
                             cx.notify();
                         }))
                         .into_any_element()
                 })
                 .collect();
-            pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(240.0, rows, p))));
+            pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(app.menu.seq(), 0.0, panel_box(240.0, rows, p))));
         }
         let seg: Vec<AnyElement> = pt::ROLES
             .iter()
@@ -4464,7 +4461,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
         hero_button_md("pt-id-pick", Some(IconName::ChevronDown), pick_label, BtnVariant::Secondary, p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("ident".into(), cx))),
     );
-    if ui.menu.as_deref() == Some("ident") {
+    if app.menu.is_open("pt:ident") {
         let rows: Vec<AnyElement> = clients
             .iter()
             .map(|c| {
@@ -4475,7 +4472,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> An
                     .into_any_element()
             })
             .collect();
-        pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(ui.seq, 0.0, panel_box(280.0, rows, p))));
+        pick = pick.child(div().absolute().top(px(40.0)).left_0().child(below_end(app.menu.seq(), 0.0, panel_box(280.0, rows, p))));
     }
     let open_url = pt::portal_url(&current.id, "");
     let saving = ui.ident_saving;

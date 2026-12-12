@@ -66,9 +66,6 @@ pub struct NegocioUi {
     pub fill: bool,
     /// El campo al que hay que llevar el foco en el próximo dibujo.
     pub focus: Option<&'static str>,
-    /// El menú abierto: `color:<id>`, `edit:<id>`, `font:heading` o `font:body`.
-    pub menu: Option<String>,
-    pub seq: u64,
     pub logo_busy: bool,
     /// El logo ya leído (la `data:` URL y su imagen), para no descodificarlo en cada dibujo.
     logo_cache: RefCell<Option<(String, Option<Arc<Image>>)>>,
@@ -129,7 +126,7 @@ impl NegocioUi {
         cx.subscribe_in(&color_hex, window, |this, st, ev: &InputEvent, _w, cx| {
             if matches!(ev, InputEvent::Change)
                 && let Some(hex) = ng::normalize_hex(&st.read(cx).value())
-                && let Some(id) = this.neg.menu.as_deref().and_then(|m| m.strip_prefix("edit:")).map(str::to_string)
+                && let Some(id) = this.menu.current().and_then(|m| m.strip_prefix("neg:edit:")).map(str::to_string)
             {
                 this.neg_color_set(&id, |c| c.hex = hex, cx);
             }
@@ -145,8 +142,6 @@ impl NegocioUi {
             color_hex,
             fill: true,
             focus: None,
-            menu: None,
-            seq: 0,
             logo_busy: false,
             logo_cache: RefCell::new(None),
             health: None,
@@ -263,7 +258,7 @@ impl SchwarckApp {
 
     /// Al entrar en Mi negocio: los campos con lo guardado.
     pub fn neg_open(&mut self) {
-        self.neg.menu = None;
+        self.menu.close();
         self.neg.fill = true;
     }
 
@@ -344,7 +339,7 @@ impl SchwarckApp {
 
     pub fn neg_go_tab(&mut self, tab: &'static str, cx: &mut Context<Self>) {
         self.neg.tab = tab;
-        self.neg.menu = None;
+        self.menu.close();
         // Conexiones se mira al entrar (y luego con «Comprobar ahora»).
         if tab == "conexiones" && self.neg.health.is_none() {
             self.neg_check_health(cx);
@@ -394,8 +389,8 @@ impl SchwarckApp {
         }
         if c.tab == "marca" && c.key == "fonts" {
             self.neg.tab = "marca";
-            self.neg.seq += 1;
-            self.neg.menu = Some("font:heading".into());
+            self.close_floating_menus(cx);
+            self.menu.open("neg:font:heading");
             cx.notify();
             return;
         }
@@ -469,7 +464,7 @@ impl SchwarckApp {
     }
 
     fn neg_color_menu(&mut self, id: &str, action: &str, cx: &mut Context<Self>) {
-        self.neg.menu = None;
+        self.menu.close();
         let Some(c) = ng::brand_colors(&self.biz).into_iter().find(|c| c.id == id) else { return };
         match action {
             "doc" => {
@@ -499,31 +494,25 @@ impl SchwarckApp {
 
     /// Abre el cambio de color de uno de la paleta, con su código en el campo.
     fn neg_color_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let key = format!("edit:{id}");
-        if self.neg.menu.as_deref() == Some(key.as_str()) {
-            self.neg.menu = None;
+        let key = format!("neg:edit:{id}");
+        if self.menu.is_open(&key) {
+            self.menu.close();
             cx.notify();
             return;
         }
         let hex = ng::brand_colors(&self.biz).into_iter().find(|c| c.id == id).map(|c| c.hex).unwrap_or_default();
         self.neg.color_hex.update(cx, |s, cx| s.set_value(hex, window, cx));
-        self.neg.seq += 1;
-        self.neg.menu = Some(key);
+        self.close_floating_menus(cx);
+        self.menu.open(key);
         cx.notify();
     }
 
     fn neg_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
-        if self.neg.menu.as_deref() == Some(key.as_str()) {
-            self.neg.menu = None;
-        } else {
-            self.neg.seq += 1;
-            self.neg.menu = Some(key);
-        }
-        cx.notify();
+        self.toggle_menu(format!("neg:{key}"), cx);
     }
 
     fn neg_font(&mut self, which: &'static str, key: &'static str, cx: &mut Context<Self>) {
-        self.neg.menu = None;
+        self.menu.close();
         let k = if which == "heading" { "headingFont" } else { "bodyFont" };
         self.neg_put(
             |s| {
@@ -1146,8 +1135,8 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
     let mut list = div().flex().flex_col().gap(px(8.0));
     for (i, c) in colors.iter().enumerate() {
         let id = c.id.clone();
-        let edit_open = app.neg.menu.as_deref() == Some(format!("edit:{id}").as_str());
-        let menu_open = app.neg.menu.as_deref() == Some(format!("color:{id}").as_str());
+        let edit_open = app.menu.is_open(&format!("neg:edit:{id}"));
+        let menu_open = app.menu.is_open(&format!("neg:color:{id}"));
         let id_e = id.clone();
         let mut swatch = div().relative().child(
             div()
@@ -1192,7 +1181,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                 p,
             )
             .p(px(12.0));
-            swatch = swatch.child(crate::pages_view::below_start(app.neg.seq, 40.0, body));
+            swatch = swatch.child(crate::pages_view::below_start(app.menu.seq(), 40.0, body));
         }
         let name_st = app.neg.color_names.iter().find(|(x, _)| *x == id).map(|(_, e)| e.clone());
         let name_el = match name_st {
@@ -1217,7 +1206,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_color_menu(&d, "remove", cx)))
                     .into_any_element(),
             ];
-            more = more.child(below_end(app.neg.seq, 32.0, panel_box(224.0, rows, p)));
+            more = more.child(below_end(app.menu.seq(), 32.0, panel_box(224.0, rows, p)));
         }
         let _ = i;
         list = list.child(
@@ -1241,7 +1230,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
 fn font_select(app: &SchwarckApp, which: &'static str, label: &str, value: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let family = schwarck_core::portal::FONTS.iter().find(|f| f.0 == value).map_or("Elegir…", |f| f.1);
     let key = format!("font:{which}");
-    let open = app.neg.menu.as_deref() == Some(key.as_str());
+    let open = app.menu.is_open(&format!("neg:{key}"));
     let k2 = key.clone();
     let trigger = hero_select_trigger(ElementId::Name(format!("neg-{key}").into()), family, false, open, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_toggle_menu(k2.clone(), cx)));
     let mut wrap = div().relative().w_full().child(trigger);
@@ -1254,7 +1243,7 @@ fn font_select(app: &SchwarckApp, which: &'static str, label: &str, value: &str,
                     .into_any_element()
             })
             .collect();
-        wrap = wrap.child(crate::pages_view::below_start(app.neg.seq, 36.0, panel_box(240.0, rows, p)));
+        wrap = wrap.child(crate::pages_view::below_start(app.menu.seq(), 36.0, panel_box(240.0, rows, p)));
     }
     div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(hero_label(label.to_string(), false, p)).child(wrap)
 }
@@ -1431,10 +1420,11 @@ fn voz(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
 
 /* ── Facturación ─────────────────────────────────────────────────────── */
 
-fn stepper(id: &'static str, label: &str, value: String, k: &'static str, step: f64, min: f64, max: f64, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let dec = stepper_btn(ElementId::Name(format!("{id}-dec").into()), IconName::Minus, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_step(k, -step, min, max, cx))).into_any_element();
-    let inc = stepper_btn(ElementId::Name(format!("{id}-inc").into()), IconName::Plus, p).on_click(cx.listener(move |this, _ev, _w, cx| this.neg_step(k, step, min, max, cx))).into_any_element();
-    number_stepper(label.to_string(), value, dec, inc, p)
+fn stepper(id: &'static str, label: &str, value: String, k: &'static str, step: f64, min: f64, max: f64, p: Palette, cx: &mut Context<SchwarckApp>) -> Stepper {
+    Stepper::new(id, value, p)
+        .label(label.to_string())
+        .on_decrement(crate::shared::cb0(cx, move |this, _w, cx| this.neg_step(k, -step, min, max, cx)))
+        .on_increment(crate::shared::cb0(cx, move |this, _w, cx| this.neg_step(k, step, min, max, cx)))
 }
 
 fn days(n: f64) -> String {

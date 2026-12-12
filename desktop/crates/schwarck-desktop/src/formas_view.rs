@@ -73,7 +73,6 @@ pub struct PayEdit {
 
 #[derive(Default)]
 pub struct FormasUi {
-    pub menu: Option<String>,
     pub seq: u64,
     pub edit: Option<PayEdit>,
 }
@@ -129,7 +128,7 @@ impl SchwarckApp {
             seq: self.formas.seq + 1,
         };
         self.formas.seq += 1;
-        self.formas.menu = None;
+        self.menu.close();
         self.active_popover = None;
         self.formas.edit = Some(edit);
         self.active_modal = Some(ModalKind::PayEdit);
@@ -239,17 +238,11 @@ impl SchwarckApp {
     }
 
     fn pay_toggle_menu(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.formas.menu.as_deref() == Some(id) {
-            self.formas.menu = None;
-        } else {
-            self.formas.seq += 1;
-            self.formas.menu = Some(id.to_string());
-        }
-        cx.notify();
+        self.toggle_menu(format!("pay:{id}"), cx);
     }
 
     fn pay_action(&mut self, t: &PayTemplate, action: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.formas.menu = None;
+        self.menu.close();
         match action {
             "edit" => self.pay_open(Some(t.clone()), window, cx),
             "default" => {
@@ -377,7 +370,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
 fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let shown = shown_fields(t);
     let name = shown_name(t);
-    let menu_open = app.formas.menu.as_deref() == Some(t.id.as_str());
+    let menu_open = app.menu.is_open(&format!("pay:{}", t.id));
     let tid = t.id.clone();
     let mut more = div().relative().child(
         icon_button(ElementId::Name(format!("pay-more-{}", t.id).into()), IconName::EllipsisVertical, BtnVariant::Ghost, BtnSize::Sm, p).tip("Más acciones", p)
@@ -398,7 +391,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                 if disabled { row.into_any_element() } else { row.on_click(cx.listener(move |this, _ev, w, cx| this.pay_action(&tc, a, w, cx))).into_any_element() }
             })
             .collect();
-        more = more.child(below_end(app.formas.seq, 32.0, panel_box(224.0, rows, p)));
+        more = more.child(below_end(app.menu.seq(), 32.0, panel_box(224.0, rows, p)));
     }
     let mut dl = div().flex().flex_1().flex_col().gap(px(6.0)).rounded(px(16.0)).bg(p.surface_secondary).p(px(12.0)).text_sm();
     if shown.is_empty() {

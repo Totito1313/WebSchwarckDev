@@ -48,8 +48,6 @@ pub struct BibliotecaUi {
     pub show: &'static str,
     /// El tipo de sección elegido ("" = todos).
     pub cat: &'static str,
-    /// El menú abierto: `add` o `item:<s|b>:<id>`.
-    pub menu: Option<String>,
     pub seq: u64,
     pub edit: Option<LibEdit>,
 }
@@ -63,7 +61,7 @@ impl BibliotecaUi {
             }
         })
         .detach();
-        Self { search, show: "all", cat: "", menu: None, seq: 0, edit: None }
+        Self { search, show: "all", cat: "", seq: 0, edit: None }
     }
 
     /// Los campos de una línea (para el anillo de foco).
@@ -191,7 +189,7 @@ impl SchwarckApp {
 
     fn lib_show_edit(&mut self, edit: LibEdit, window: &mut Window, cx: &mut Context<Self>) {
         self.lib.seq += 1;
-        self.lib.menu = None;
+        self.menu.close();
         let first = if edit.section { edit.title.clone() } else { edit.label.clone() };
         self.lib.edit = Some(edit);
         self.active_modal = Some(ModalKind::LibEdit);
@@ -306,17 +304,11 @@ impl SchwarckApp {
     }
 
     fn lib_toggle_menu(&mut self, key: String, cx: &mut Context<Self>) {
-        if self.lib.menu.as_deref() == Some(key.as_str()) {
-            self.lib.menu = None;
-        } else {
-            self.lib.seq += 1;
-            self.lib.menu = Some(key);
-        }
-        cx.notify();
+        self.toggle_menu(format!("lib:{key}"), cx);
     }
 
     fn lib_action(&mut self, x: &LibItem, action: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.lib.menu = None;
+        self.menu.close();
         match action {
             "edit" => {
                 if x.section {
@@ -407,7 +399,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let mut add_block = div().relative().child(
         hero_button_icon("lib-add-block", IconName::Plus, "Bloque de propuesta", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.lib_toggle_menu("add".into(), cx))),
     );
-    if ui.menu.as_deref() == Some("add") {
+    if app.menu.is_open("lib:add") {
         let rows: Vec<AnyElement> = BLOCK_KINDS
             .iter()
             .map(|&(k, label)| {
@@ -416,7 +408,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .into_any_element()
             })
             .collect();
-        add_block = add_block.child(below_end(ui.seq, 36.0, panel_box(224.0, rows, p)));
+        add_block = add_block.child(below_end(app.menu.seq(), 36.0, panel_box(224.0, rows, p)));
     }
     let bar = div()
         .w_full()
@@ -473,7 +465,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
 fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, uses: &std::collections::HashMap<String, usize>, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let key = format!("item:{}:{}", if x.section { "s" } else { "b" }, x.id);
     let total = if x.section { n_sections } else { n_blocks };
-    let menu_open = app.lib.menu.as_deref() == Some(key.as_str());
+    let menu_open = app.menu.is_open(&format!("lib:{key}"));
     let tag = format!("{}-{}", if x.section { "s" } else { "b" }, x.id);
     let (tile_bg, tile_fg, ico) = if x.section {
         (p.chip_soft_bg(Tone::Accent), p.accent, IconName::SquareArticle)
@@ -503,7 +495,7 @@ fn lib_card(app: &SchwarckApp, x: &LibItem, n_sections: usize, n_blocks: usize, 
                 if disabled { row.into_any_element() } else { row.on_click(cx.listener(move |this, _ev, w, cx| this.lib_action(&xa, a, w, cx))).into_any_element() }
             })
             .collect();
-        more = more.child(below_end(app.lib.seq, 32.0, panel_box(208.0, rows, p)));
+        more = more.child(below_end(app.menu.seq(), 32.0, panel_box(208.0, rows, p)));
     }
     let excerpt = {
         let t = x.excerpt().trim().to_string();

@@ -845,7 +845,7 @@ fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_project_menu("space", cx)));
     let mut wrap = div().relative().child(trigger);
-    if app.project_menu == Some("space") {
+    if app.menu.is_open("proj:space") {
         let items: Vec<AnyElement> = spaces::ordered(&app.spaces)
             .into_iter()
             .map(|sp| {
@@ -882,7 +882,7 @@ fn status_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_project_menu("status", cx)));
     let mut wrap = div().relative().child(trigger);
-    if app.project_menu == Some("status") {
+    if app.menu.is_open("proj:status") {
         let items: Vec<AnyElement> = work::PROJECT_STATUS
             .iter()
             .map(|&(k, label)| {
@@ -906,7 +906,7 @@ fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: P
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_project_menu("more", cx)));
     let mut wrap = div().relative().child(split_button_shell(primary.into_any_element(), chevron.into_any_element(), true, BtnVariant::Primary, p));
-    if app.project_menu == Some("more") {
+    if app.menu.is_open("proj:more") {
         let (pid_e, pid_h, pid_b) = (pr.id.clone(), pr.id.clone(), pr.id.clone());
         let bill_desc: SharedString = if unbilled != 0.0 { format!("{} pendientes", money(unbilled, cur)).into() } else { "Nada pendiente".into() };
         let invoicing = schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr));
@@ -1571,18 +1571,12 @@ impl SchwarckApp {
     }
 
     pub fn toggle_project_menu(&mut self, which: &'static str, cx: &mut Context<Self>) {
-        let open = self.project_menu != Some(which);
-        self.close_floating_menus(cx);
-        self.project_menu = open.then_some(which);
-        if open {
-            self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
-        }
-        cx.notify();
+        self.toggle_menu(format!("proj:{which}"), cx);
     }
 
     /// Mueve el proyecto (y sus tareas, horas y documentos) a otro espacio.
     pub fn move_project_to_space(&mut self, id: &str, space_id: &str, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.menu.close();
         let name = self.spaces.iter().find(|s| s.id == space_id).map(|s| s.key.clone()).unwrap_or_default();
         match self.db.set_project_space(id, space_id) {
             Ok(_) => {
@@ -1610,7 +1604,7 @@ impl SchwarckApp {
 
     /// `setProjectStatus` desde el menú del estado (sin aviso, como la web).
     pub fn set_project_status_now(&mut self, id: &str, status: &str, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.menu.close();
         self.update_project(id, cx, |pr| work::set_project_status(pr, status));
     }
 
@@ -1642,14 +1636,14 @@ impl SchwarckApp {
 
     /// «Registrar horas» (`#/horas/nueva?p=<id>`): Horas con el formulario abierto en el proyecto.
     pub fn open_hours_for_project(&mut self, project_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.menu.close();
         self.go_section(Section::Horas, cx);
         self.open_hours_form(None, None, Some(project_id), window, cx);
     }
 
     /// «Editar proyecto»: `ProjectForm` con lo guardado.
     pub fn open_edit_project(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.menu.close();
         let Some(pr) = self.snapshot.projects.iter().find(|x| x.id == id).cloned() else {
             return;
         };
@@ -1670,7 +1664,7 @@ impl SchwarckApp {
 
     /// «Facturar horas»: todo lo pendiente, una línea por tarea.
     pub fn open_bill_hours(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.menu.close();
         self.billing_project_id = Some(id.to_string());
         let mut v: BTreeMap<&'static str, String> = BTreeMap::new();
         v.insert("period", "all".into());

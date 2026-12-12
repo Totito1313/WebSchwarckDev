@@ -225,7 +225,7 @@ pub fn render_customers(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         .flex_wrap()
         .items_center()
         .gap(px(8.0))
-        .child(crate::views::ventas_search_field(app, "cu-q-clr", 256.0, p, cx))
+        .child(crate::shared::search_field(app, "cu-q-clr", SearchWidth::Sm, p, cx))
         .child(dropdown(
             "cust-situacion",
             data_grid_filter_button("cu-btn-sit", IconName::Funnel, "Situación", sit_n > 0, sit_n, p),

@@ -420,23 +420,22 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     // Automáticas
     let auto = bk::auto_on(&app.biz);
     let keep = bk::keep_of(&app.biz);
-    let dec = stepper_btn("bk-keep-dec", IconName::Minus, p).on_click(cx.listener(move |this, _ev, _w, cx| {
-        if bk::auto_on(&this.biz) {
-            this.bk_cfg("keep", Value::from((keep.saturating_sub(1)).max(3) as u64), cx);
-        }
-    }));
-    let inc = stepper_btn("bk-keep-inc", IconName::Plus, p).on_click(cx.listener(move |this, _ev, _w, cx| {
-        if bk::auto_on(&this.biz) {
-            this.bk_cfg("keep", Value::from((keep + 1).min(60) as u64), cx);
-        }
-    }));
-    let stepper = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .when(!auto, |d| d.opacity(0.5))
-        .child(number_stepper("Copias automáticas que se guardan", keep.to_string(), dec.into_any_element(), inc.into_any_element(), p))
-        .child(hero_description(format!("Las de los últimos {keep} días con cambios. Las hechas a mano se guardan aparte (hasta 20)."), p));
+    let stepper = Stepper::new("bk-keep", keep.to_string(), p)
+        .label("Copias automáticas que se guardan")
+        .description(format!("Las de los últimos {keep} días con cambios. Las hechas a mano se guardan aparte (hasta 20)."))
+        .disabled(!auto)
+        .can_decrement(keep > 3)
+        .can_increment(keep < 60)
+        .on_decrement(crate::shared::cb0(cx, move |this, _w, cx| {
+            if bk::auto_on(&this.biz) {
+                this.bk_cfg("keep", Value::from((keep.saturating_sub(1)).max(3) as u64), cx);
+            }
+        }))
+        .on_increment(crate::shared::cb0(cx, move |this, _w, cx| {
+            if bk::auto_on(&this.biz) {
+                this.bk_cfg("keep", Value::from((keep + 1).min(60) as u64), cx);
+            }
+        }));
     let autos = hero_card(CardVariant::Default, p)
         .flex_1()
         .min_w(px(320.0))

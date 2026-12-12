@@ -112,7 +112,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 6 | Tablero: la columna Publicado se cortaba sin sombra lateral | Scroll | Corregido (verificado en código: `BOARD_SHADOW`) |
 | 7 | Campañas: barra de color a la izquierda sin sentido | Visual | Corregido (verificado en código) |
 | 8 | Campañas: tarjeta sola con hueco al lado y el estado abajo | Disposición | Corregido (verificado en código: ocupa la fila entera) |
-| 9 | Campañas: el estado debía elegirse en un menú | Componente | Corregido (verificado en código: `campaign_status_menu` con `shared::status_menu`, se migra a `StatusPill` en Fase 2) |
+| 9 | Campañas: el estado debía elegirse en un menú | Componente | Corregido (`StatusPill` + `MenuState` en `schwarck-ui`) |
 | 10 | Marca: cabecera de arriba a la izquierda desordenada | Disposición | Corregido (verificado en código) |
 | 11 | Marca: Identidad y Estrategia con zona negra debajo de la más corta | Hueco negro | Corregido (verificado en código) |
 | 12 | Marcas: barra de color arriba de cada tarjeta | Visual | Corregido (verificado en código) |
@@ -146,7 +146,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 30 | Horas: aviso después de copiar | Componente | Corregido (verificado en código: `push_toast`) |
 | 31 | Tareas: el estado cambia con un clic que da vueltas (`cycle_task`), no con menú (auditoría) | Componente | Pendiente |
 | 32 | Tareas: tablero con tarjeta y columna propias, distintas de Leads y Marketing (auditoría) | Componente | Pendiente |
-| 33 | Horas: `stat_card` propia en vez de la cifra del kit (auditoría) | Componente | Pendiente |
+| 33 | Horas: `stat_card` propia en vez de la cifra del kit (auditoría) | Componente | Corregido (eliminada `hours::stat_card`; ahora usa `schwarck_ui::Stat`) |
 | 34 | Páginas: 11 altos fijos y un scroll horizontal sin sombra (auditoría) | Scroll | Pendiente |
 
 ### Dinero
@@ -163,8 +163,8 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | --- | --- | --- | --- |
 | 38 | Mi negocio: zonas negras bajo Tasas del día y Apariencia | Hueco negro | Corregido (verificado en código) |
 | 39 | Conexiones: tarjetas de distinta altura | Disposición | Corregido (verificado en código) |
-| 40 | Copias automáticas: stepper distinto y a todo lo ancho | Componente | A medias: ya no se estira, pero falta el componente único `Stepper` en `schwarck-ui` |
-| 41 | Pestañas de Negocio y Permisos subrayadas, distintas del resto de la app (auditoría) | Componente | A medias: `7860b69` pasó Negocio a píldora; falta Portal › Permisos (`portal_view.rs:534`) y Catálogo UI (`catalog_view.rs:48`) |
+| 40 | Copias automáticas: stepper distinto y a todo lo ancho | Componente | Corregido (un solo `Stepper` cerrado en `schwarck-ui`, nunca se estira; aplicado en Copias, Negocio, Marketing y Galería) |
+| 41 | Pestañas de Negocio y Permisos subrayadas, distintas del resto de la app (auditoría) | Componente | Corregido (0 usos de `TabsVariant::Underline` en `schwarck-desktop`: Negocio, Portal › Permisos y Galería usan `Tabs` en píldora; blindado con prueba) |
 | 42 | Portal › Conversaciones: filtros Todas y Sin leer en la fila de pestañas | Disposición | Corregido (verificado en código) |
 
 ### Ventas
@@ -180,7 +180,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 49 | Cotizaciones: lo mismo | Disposición | A medias (migrar a `Toolbar` + `SearchField` de `schwarck-ui`) |
 | 50 | Facturas: lo mismo | Disposición | A medias (migrar a `Toolbar` + `SearchField` de `schwarck-ui`) |
 | 51 | Leads y Propuestas: el estado no se elige en menú (auditoría) | Componente | Pendiente |
-| 52 | El buscador mide 240, 256, 288, 384 px o variable según la pantalla (auditoría) | Visual | Pendiente |
+| 52 | El buscador mide 240, 256, 288, 384 px o variable según la pantalla (auditoría) | Visual | Corregido (`SearchField` cerrado con `SearchWidth::Sm` 240 px / `Md` 320 px / `Full`; eliminada `ventas_search_field`) |
 | 53 | Catálogo sin desarrollar: no enseña la foto que sí se guarda, sin categorías, unidad, impuesto, orden, vista de lista ni cuántas facturas lo usan | Lógica | A medias (`168bfe6` añadió mini widgets, uso, orden y Facturar/Cotizar; faltan foto en tarjeta/PDF, categorías, unidad, impuesto, vista de lista y archivar) |
 
 ### Toda la app
@@ -189,11 +189,11 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | --- | --- | --- | --- |
 | 54 | Atajos siempre activos (Alt+2 no escribía @) | Lógica | Corregido (verificado en Windows y limpiados los restos `Alt+1…9` en Espacios y `kbd("Ctrl K")` / `"E"` en la galería; blindado con prueba en Fase 0) |
 | 55 | Avisos (toast): la barra de progreso se salía | Visual | Corregido (verificado en código: pista dentro del relleno) |
-| 56 | Avisos: no se parecen al de Hero UI | Visual | A medias: componente `Toast` en `schwarck-ui` y revisar a ojo en Windows |
-| 57 | Casi no hay botones con desplegable ni divididos (`split_button` tiene 0 usos) | Componente | A medias: hay «Copiar ▾» y menú de estado; faltan `SplitButton`, `MenuButton`, `CopyButton` en `schwarck-ui` |
-| 58 | Sin tokens de espacio y radio: 10 radios distintos y 1.127 separaciones a mano (auditoría) | Visual | Corregido en `schwarck-ui` (`tokens/{space,radius,typography,size}.rs` + `UiTokenExt`; migración de pantallas sigue en Fases 2–8) |
+| 56 | Avisos: no se parecen al de Hero UI | Visual | Corregido (`Toast` cerrado en `schwarck-ui` con insignia de tono, borde fino, barra interior y ficha en galería; revisar en Windows) |
+| 57 | Casi no hay botones con desplegable ni divididos (`split_button` tiene 0 usos) | Componente | Corregido (`SplitButton`, `MenuButton` y `CopyButton` cerrados en `schwarck-ui`; adoptados en barra superior, Horas, Cobros y Galería) |
+| 58 | Sin tokens de espacio y radio: 10 radios distintos y 1.127 separaciones a mano (auditoría) | Visual | Corregido en `schwarck-ui` (`tokens/{space,radius,typography,size}.rs` + `UiTokenExt`; migración de pantallas sigue en Fases 3–8) |
 | 59 | 45 colores escritos a mano fuera de la paleta (auditoría) | Visual | Corregido (0 llamadas `rgb`/`rgba`/`hsla` en producción de `schwarck-desktop`; blindado con `MAX_RAW_COLORS = 0`) |
-| 60 | 10 menús con su propia lógica de abrir y cerrar (auditoría) | Componente | Pendiente |
+| 60 | 10 menús con su propia lógica de abrir y cerrar (auditoría) | Componente | Corregido (`Menu` + `MenuState` único en `schwarck-ui`; unificados `shared_menu`, `status_menu`, Biblioteca, Formas, Negocio, Portal, Proyectos, Tareas barra y coordinados con `close_floating_menus`) |
 
 ## Biblioteca de componentes propuesta
 
@@ -271,7 +271,7 @@ El orden importa: primero tokens y componentes, después pantallas. Si se siguen
 | --- | --- | --- | --- | --- | --- |
 | 0. Medir | Prueba que cuenta `div()`, `px(` y colores en `schwarck-desktop` y falla si suben (`tests/ui_metrics_guard.rs`: base `div()=3094`, `px()=4028`, `colors=61`, `.h(px())=119`) | — | Regla 7, Regla 6 (guard) | Hecha | Nada visual |
 | 1. Tokens | `Space`, `Radius`, `TextStyle`, `ControlSize` (`tokens/{color,space,radius,typography,size}.rs` + `UiTokenExt`); aplicados dentro de `schwarck-ui` y `MAX_RAW_COLORS = 0` en `schwarck-desktop` | 0 | 58 (kit), 59 | Hecha | Capturas antes y después de Inicio, Facturas, Marketing y Mi negocio: deben verse igual |
-| 2. Componentes base | `Toolbar`, `SearchField`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`, `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast`, `ScrollArea`, cada uno con su ficha en la galería | 1 | 33, 40, 41, 52, 56, 57, 60 | Pendiente | La galería en tema claro y oscuro; menús junto al borde derecho e inferior; la onda en las píldoras |
+| 2. Componentes base | `Toolbar`, `SearchField`, `PageHeader`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`, `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast`, `ScrollArea` cerrados en `schwarck-ui`, adoptados y con pestaña «Kit base (Fase 2)» en la galería (`div()=3076`, `px()=3987`, `colors=0`, `.h(px())=117`) | 1 | 33, 40, 41, 52, 56, 57, 60 | Hecha | La galería (pestaña «Kit base (Fase 2)») en tema claro y oscuro; menús junto al borde derecho e inferior; la onda en las píldoras; Portal › Permisos en píldora; buscadores a 240/320 px |
 | 3. Listas de Ventas | `Toolbar` + `ListView` + `StatusPill` en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos y Tareas en lista; mini widgets de Leads en `PageHeader` | 2 | 44 a 50, 51 | Pendiente | Pestañas, filtros y buscador en una fila a 1280 px y en dos en una ventana estrecha; contadores en el subtítulo |
 | 4. Kanban único | `Kanban` + `KanbanCard` con `StatusPill` en Tareas, Leads y Marketing | 2 | 31, 32 | Pendiente | Shift + rueda y touchpad, sombras a los lados, mover tarjetas entre columnas |
 | 5. Motor único de widgets | `WidgetBoard` + `WidgetFrame` + `Density`; migrar Inicio, Marketing y Portal; todo se guarda en los ajustes sincronizados; la web aprende XS | 1, 2 | 21, 24 a 28 | Pendiente | Cada widget en los cinco tamaños junto a un vecino alto; arrastrar uno grande con vista previa; soltar en un hueco |

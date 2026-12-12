@@ -39,6 +39,14 @@ pub trait UiTokenExt: Styled + Sized {
         self.py(s.px())
     }
 
+    fn pt_token(self, s: Space) -> Self {
+        self.pt(s.px())
+    }
+
+    fn pb_token(self, s: Space) -> Self {
+        self.pb(s.px())
+    }
+
     fn rounded_token(self, r: Radius) -> Self {
         match r {
             Radius::Pill => self.rounded_full(),

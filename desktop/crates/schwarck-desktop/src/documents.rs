@@ -482,7 +482,7 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
             cx.notify();
         })).into_any_element());
     }
-    toolbar.push(crate::views::ventas_search_field(app, "dc-q-clr", 240.0, p, cx).into_any_element());
+    toolbar.push(crate::shared::search_field(app, "dc-q-clr", SearchWidth::Sm, p, cx).into_any_element());
     let toolbar = crate::shared::tabs_row("dc-toolbar", tabs, toolbar);
 
     let table = if rows.is_empty() {

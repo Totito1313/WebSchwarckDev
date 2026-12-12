@@ -253,7 +253,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .child(crate::views::ventas_search_field(app, "fl-q-clr", 256.0, p, cx))
+        .child(crate::shared::search_field(app, "fl-q-clr", SearchWidth::Sm, p, cx))
         .child(tabs);
     let mut page = div().w_full().flex().flex_col().gap(px(20.0)).child(header).child(stats).children(usage).child(bar);
 

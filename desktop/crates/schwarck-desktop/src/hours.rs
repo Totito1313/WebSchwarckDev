@@ -349,24 +349,6 @@ impl HoursForm {
 
 /* ── Piezas ────────────────────────────────────────────────────────────── */
 
-/// `Stat` de `parts.jsx` con su icono opcional arriba a la derecha.
-fn stat_card(label: &str, value: String, sub: Option<String>, ico: Option<IconName>, p: Palette) -> Div {
-    hero_card(CardVariant::Default, p)
-        .h_full()
-        .min_w(px(0.0))
-        .child(
-            div()
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(px(8.0))
-                .child(eyebrow(label, p))
-                .children(ico.map(|i| icon(i, 16.0, p.muted))),
-        )
-        .child(sw_figure(value, 36.0, p.fg).truncate())
-        .children(sub.map(|s| div().truncate().text_xs().text_color(p.muted).child(s)))
-}
-
 /// Un `SelectField` con etiqueta (o sin ella) y su lista; `key` es el menú que lo abre.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_field(
@@ -643,11 +625,11 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         .w_full()
         .grid()
         .grid_cols(if lg { 4 } else { 2 })
-        .gap(px(12.0))
-        .child(stat_card("Hoy", duration_text(data.today), None, Some(IconName::Clock), p))
-        .child(stat_card("Esta semana", duration_text(data.week), None, None, p))
-        .child(stat_card("Este mes", duration_text(data.month), None, None, p))
-        .child(stat_card("Sin facturar", money(data.unbilled_value, &w.currency), Some(duration_text(data.unbilled_minutes)), None, p));
+        .gap_token(Space::M)
+        .child(Stat::new("Hoy", duration_text(data.today), p).icon(IconName::Clock))
+        .child(Stat::new("Esta semana", duration_text(data.week), p))
+        .child(Stat::new("Este mes", duration_text(data.month), p))
+        .child(Stat::new("Sin facturar", money(data.unbilled_value, &w.currency), p).hint(duration_text(data.unbilled_minutes)));
     let mut page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(timer_card(app, &w, p, cx)).child(stats);
 
     let any = w.time.iter().any(|e| !e.running);

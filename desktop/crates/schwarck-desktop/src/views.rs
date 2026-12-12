@@ -18,7 +18,7 @@ use gpui::{
     div, px,
 };
 use gpui::prelude::FluentBuilder;
-use gpui_component::input::{Input, Textarea};
+use gpui_component::input::Textarea;
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
 use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
@@ -33,7 +33,7 @@ use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
     kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
-    hero_search_field, search_clear_button, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
+    SearchWidth, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro,
 };
 use std::cell::Cell;
@@ -4671,7 +4671,7 @@ pub fn render_leads(
                     .into_any_element(),
             );
         }
-        controls.push(ventas_search_field(app, "ld-q-clr", 240.0, p, cx).into_any_element());
+        controls.push(crate::shared::search_field(app, "ld-q-clr", SearchWidth::Sm, p, cx).into_any_element());
     }
     let toolbar = crate::shared::tabs_row("ld-toolbar", view_tabs, controls);
 
@@ -5354,7 +5354,7 @@ pub fn render_catalog(
             .collect();
         sort_wrap = sort_wrap.child(div().absolute().top(px(38.0)).right(px(0.0)).child(context_menu_popover(app.combobox_seq, Some(format!("Orden: {sort_label}").into()), items, 240.0, p)));
     }
-    let toolbar = crate::shared::tabs_row("cat-toolbar", tabs, vec![sort_wrap.into_any_element(), ventas_search_field(app, "cat-q-clr", 240.0, p, cx).into_any_element()]);
+    let toolbar = crate::shared::tabs_row("cat-toolbar", tabs, vec![sort_wrap.into_any_element(), crate::shared::search_field(app, "cat-q-clr", SearchWidth::Sm, p, cx).into_any_element()]);
 
     let mut items: Vec<_> = app
         .snapshot
@@ -5768,24 +5768,4 @@ pub fn render_desktop_settings(
         .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(account).child(money.debug_selector(|| "set-money".into())))
         .child(div().w_full().flex().flex_wrap().items_stretch().gap(px(16.0)).child(quiet).child(look))
         .child(device)
-}
-
-/// `SearchField` de Ventas sobre `in_ventas_search` (`search-field.css`): ancho de su pantalla
-/// (`sm:w-64` en los `DataGrid`, `sm:w-72` en Leads, `sm:max-w-sm` en Catálogo).
-pub(crate) fn ventas_search_field(app: &SchwarckApp, clear_id: &'static str, width: f32, p: Palette, cx: &mut Context<SchwarckApp>) -> gpui::Div {
-    let empty = app.in_ventas_search.read(cx).value().is_empty();
-    let clear = (!empty).then(|| {
-        search_clear_button(clear_id, p)
-            .on_click(cx.listener(|this, _ev, w, cx| {
-                this.in_ventas_search.update(cx, |s, cx| {
-                    s.set_value("", w, cx);
-                    s.focus(w, cx);
-                });
-                cx.notify();
-            }))
-            .into_any_element()
-    });
-    let focused = app.focused_input == Some(app.in_ventas_search.entity_id());
-    let input = Input::new(&app.in_ventas_search).appearance(false).pl(px(8.0)).pr(px(8.0)).py(px(8.0)).size_full().into_any_element();
-    div().w(px(width)).flex_none().child(hero_search_field(input, clear, focused, p))
 }

@@ -2130,9 +2130,9 @@ impl SchwarckApp {
     }
 
     pub fn mk_toggle_menu(&mut self, menu: MkMenu, cx: &mut Context<Self>) {
-        if self.mk.menu.as_ref() == Some(&menu) {
-            self.mk.menu = None;
-        } else {
+        let same = self.mk.menu.as_ref() == Some(&menu);
+        self.close_floating_menus(cx);
+        if !same {
             self.mk.seq += 1;
             self.mk.menu = Some(menu);
         }
