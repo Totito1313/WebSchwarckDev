@@ -191,6 +191,36 @@ pub use schwarck_core::models::{LEAD_SOURCES, lead_source_key, lead_source_label
 /// Etiqueta y color de un `StatusChip` (`parts.jsx`: `Chip size="sm" variant="soft"`).
 pub type StatusTag = (&'static str, schwarck_ui::Tone);
 
+/// Opciones de estado para el `StatusPill` de Propuestas y Cotizaciones.
+pub const PROPOSAL_STATUS_CHOICES: &[(&str, &str, schwarck_ui::Tone)] = &[
+    ("draft", "Borrador", schwarck_ui::Tone::Default),
+    ("sent", "Enviada", schwarck_ui::Tone::Accent),
+    ("viewed", "Vista", schwarck_ui::Tone::Accent),
+    ("accepted", "Aceptada", schwarck_ui::Tone::Success),
+    ("declined", "Rechazada", schwarck_ui::Tone::Danger),
+    ("void", "Anulada", schwarck_ui::Tone::Default),
+];
+
+/// Opciones de etapa para el `StatusPill` de Leads (en el orden oficial de `LEAD_STAGES`).
+pub const LEAD_STAGE_CHOICES: &[(&str, &str, schwarck_ui::Tone)] = &[
+    ("new", "Nuevo", schwarck_ui::Tone::Default),
+    ("contacted", "Contactado", schwarck_ui::Tone::Accent),
+    ("qualified", "Calificado", schwarck_ui::Tone::Accent),
+    ("proposal", "Propuesta", schwarck_ui::Tone::Warning),
+    ("negotiation", "Negociación", schwarck_ui::Tone::Warning),
+    ("won", "Ganado", schwarck_ui::Tone::Success),
+    ("lost", "Perdido", schwarck_ui::Tone::Danger),
+];
+
+/// Opciones de estado para el `StatusPill` de Tareas (`TASK_ORDER`).
+pub const TASK_STATUS_CHOICES: &[(&str, &str, schwarck_ui::Tone)] = &[
+    ("request", "Solicitud", schwarck_ui::Tone::Accent),
+    ("todo", "Por hacer", schwarck_ui::Tone::Default),
+    ("doing", "En curso", schwarck_ui::Tone::Accent),
+    ("review", "Revisión", schwarck_ui::Tone::Warning),
+    ("done", "Hecho", schwarck_ui::Tone::Success),
+];
+
 /// `DOC_STATUS` de `domain.js:34`, con el estado calculado de `docStatus` (`finance::doc_status`).
 pub fn doc_status(status: &str) -> StatusTag {
     use schwarck_ui::Tone;

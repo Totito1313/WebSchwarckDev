@@ -98,19 +98,6 @@ fn table_toggle(app: &SchwarckApp, id: &'static str, p: Palette, cx: &mut Contex
         .into_any_element()
 }
 
-/// Una celda de cabecera de `Table` (`px-4 py-2.5 text-xs font-medium text-muted`), sin ordenar.
-fn th(label: &str, width: Option<f32>, end: bool, p: Palette) -> AnyElement {
-    let mut c = div().h(px(36.0)).px(px(14.0)).flex().items_center().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label.to_string());
-    c = match width {
-        Some(w) => c.w(px(w)).flex_none(),
-        None => c.flex_1().min_w(px(0.0)),
-    };
-    if end {
-        c = c.justify_end();
-    }
-    c.into_any_element()
-}
-
 /// Una celda de `Table` (`px-4 py-3 text-sm`).
 fn td(width: Option<f32>, end: bool) -> Div {
     let c = div().px(px(14.0)).flex().items_center().min_w(px(0.0));
@@ -119,11 +106,6 @@ fn td(width: Option<f32>, end: bool) -> Div {
         None => c.flex_1(),
     };
     if end { c.justify_end() } else { c }
-}
-
-/// `Table.ScrollContainer` con su `min-w-[…]`.
-fn table_scroll(id: &'static str, min_w: f32, table: Div, p: Palette) -> AnyElement {
-    scroll_shadow(ElementId::Name(format!("{id}-ss").into()), div().id(id).w_full().overflow_x_scroll().child(div().w_full().min_w(px(min_w)).child(table)), ScrollAxis::Horizontal, p.surface).rounded(16.0).into_any_element()
 }
 
 /* ── Cobros ─────────────────────────────────────────────────────────────── */
@@ -154,7 +136,10 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         p,
         cx,
     );
-    let header = page_header("DINERO", "Cobros", "Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.", Some(close_btn), p);
+    let header = PageHeader::new("Cobros", p)
+        .eyebrow("DINERO")
+        .description("Lo que te deben y lo que ya entró. Cada pago cuenta con su tasa del día.")
+        .action(close_btn);
 
     // «Cobrado y facturado»: `ComposedChart` de barras con «Este mes» y «Este año» arriba.
     let labels: Vec<String> = months.iter().map(|m| m.label.clone()).collect();
@@ -315,12 +300,12 @@ fn by_space(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<Schwarc
 fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer], today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let (w_num, w_due, w_left, w_state, w_pay) = (150.0, 110.0, 140.0, 140.0, 150.0);
     let headers = vec![
-        th("Factura", Some(w_num), false, p),
-        th("Cliente", None, false, p),
-        th("Vence", Some(w_due), false, p),
-        th("Falta", Some(w_left), true, p),
-        th("Estado", Some(w_state), false, p),
-        th("Cobrar", Some(w_pay), true, p),
+        list_plain_header("Factura", Some(w_num), false, p),
+        list_plain_header("Cliente", None, false, p),
+        list_plain_header("Vence", Some(w_due), false, p),
+        list_plain_header("Falta", Some(w_left), true, p),
+        list_plain_header("Estado", Some(w_state), false, p),
+        list_plain_header("Cobrar", Some(w_pay), true, p),
     ];
     let n = open.len();
     let rows: Vec<AnyElement> = open
@@ -368,19 +353,19 @@ fn open_table(open: &[&DocRecord], customers: &[schwarck_core::models::Customer]
                 .into_any_element()
         })
         .collect();
-    table_scroll("cb-open-scroll", 720.0, data_grid_shell(None, headers, rows, p), p)
+    ListView::new("cb-open-scroll", p).min_width(720.0).headers(headers).rows(rows).into_any_element()
 }
 
 /// «Historial de cobros»: Fecha, Cliente, Factura, Forma, Importe y «En USD».
 fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Customer], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let (w_date, w_num, w_method, w_amount, w_base) = (110.0, 150.0, 170.0, 140.0, 150.0);
     let headers = vec![
-        th("Fecha", Some(w_date), false, p),
-        th("Cliente", None, false, p),
-        th("Factura", Some(w_num), false, p),
-        th("Forma", Some(w_method), false, p),
-        th("Importe", Some(w_amount), true, p),
-        th(&format!("En {BASE_CURRENCY}"), Some(w_base), true, p),
+        list_plain_header("Fecha", Some(w_date), false, p),
+        list_plain_header("Cliente", None, false, p),
+        list_plain_header("Factura", Some(w_num), false, p),
+        list_plain_header("Forma", Some(w_method), false, p),
+        list_plain_header("Importe", Some(w_amount), true, p),
+        list_plain_header(format!("En {BASE_CURRENCY}"), Some(w_base), true, p),
     ];
     let n = history.len();
     let rows: Vec<AnyElement> = history
@@ -413,7 +398,7 @@ fn history_table(history: &[Paid<'_>], customers: &[schwarck_core::models::Custo
                 .into_any_element()
         })
         .collect();
-    table_scroll("cb-hist-scroll", 760.0, data_grid_shell(None, headers, rows, p), p)
+    ListView::new("cb-hist-scroll", p).min_width(760.0).headers(headers).rows(rows).into_any_element()
 }
 
 /* ── Gastos ─────────────────────────────────────────────────────────────── */
@@ -444,36 +429,39 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
     let new_btn = hero_button_md("gs-new", Some(IconName::Plus), "Nuevo gasto", BtnVariant::Primary, p)
         .on_click(cx.listener(|this, _ev, window, cx| this.open_expense(None, window, cx)))
         .into_any_element();
-    let header = page_header("DINERO", "Gastos", "Lo que sale, con su recibo. En otra moneda, con la tasa del día.", Some(new_btn), p);
+    let header = PageHeader::new("Gastos", p)
+        .eyebrow("DINERO")
+        .description("Lo que sale, con su recibo. En otra moneda, con la tasa del día.")
+        .action(new_btn);
 
-    // «Gastos» y «Categorías» (`#/gastos` y `#/gastos/categorias`); el periodo solo en «Gastos».
+    // «Gastos» y «Categorías» (`#/gastos` y `#/gastos/categorias`) + selector de periodo en `Toolbar`.
     let cats_view = app.gastos_categories;
-    let vidx = usize::from(cats_view);
-    let view_tab = |i: usize, key: &str, label: &str, cx: &mut Context<SchwarckApp>| {
-        tab_item(ElementId::Name(format!("gs-view-{key}").into()), None, label.to_string(), vidx == i, TabsVariant::Track, p)
-            .on_click(cx.listener(move |this, _ev, window, cx| this.gastos_view(i == 1, window, cx)))
-            .into_any_element()
-    };
-    let view_tabs = sliding_tabs(&app.tabs_reg, "gastos-view-tabs", vidx, TabsVariant::Track, vec![view_tab(0, "list", "Gastos", cx), view_tab(1, "cats", "Categorías", cx)], p);
-    let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(view_tabs);
+    let view_tabs = Tabs::new(
+        &app.tabs_reg,
+        "gastos-view-tabs",
+        vec![TabSpec::new("list", "Gastos"), TabSpec::new("cats", "Categorías")],
+        if cats_view { "cats" } else { "list" },
+        p,
+    )
+    .on_pick(crate::shared::cb1(cx, |this, k: &'static str, window, cx| {
+        this.gastos_view(k == "cats", window, cx);
+    }));
+    let mut bar = Toolbar::new("gs-toolbar").left(view_tabs);
     if !cats_view {
-        let pidx = dinero::PERIODS.iter().position(|(k, _)| *k == app.home_period).unwrap_or(2);
-        let items: Vec<AnyElement> = dinero::PERIODS
+        let per_items: Vec<SegmentedItem> = dinero::PERIODS
             .iter()
-            .enumerate()
-            .map(|(i, &(key, label))| {
-                tab_item(ElementId::Name(format!("gs-per-{key}").into()), None, label, i == pidx, TabsVariant::Track, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.home_period = key;
-                        this.save_period();
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
+            .map(|&(key, label)| SegmentedItem::new(key, label))
             .collect();
-        bar = bar.child(sliding_tabs(&app.tabs_reg, "gastos-period-tabs", pidx, TabsVariant::Track, items, p));
+        bar = bar.action(
+            Segmented::new(&app.tabs_reg, "gastos-period-tabs", per_items, app.home_period, p)
+                .on_pick(crate::shared::cb1(cx, |this, key: &'static str, _w, cx| {
+                    this.home_period = key;
+                    this.save_period();
+                    cx.notify();
+                })),
+        );
     }
-    let page = div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(bar);
+    let page = div().w_full().flex().flex_col().gap_token(Space::Xl).child(header).child(bar);
     if cats_view {
         return page.child(categories_panel(app, p, cx)).into_any_element();
     }
@@ -585,56 +573,39 @@ fn expenses_grid(app: &SchwarckApp, months: &[(String, Vec<&Expense>)], p: Palet
         CheckState::Unchecked
     };
     let headers: Vec<AnyElement> = vec![
-        div()
-            .w(px(40.0))
-            .flex()
-            .justify_center()
-            .child(hero_checkbox("gs-sel-all", "", None, all_state, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))))
-            .into_any_element(),
-        th("Gasto", None, false, p),
-        th("Categoría", Some(GS_W_CAT), false, p),
-        th("Fecha", Some(GS_W_DATE), false, p),
-        th("Importe", Some(GS_W_AMOUNT), true, p),
-        div().w(px(GS_W_END)).flex_none().into_any_element(),
+        list_select_header(
+            "gs-sel-all",
+            all_state,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)),
+            p,
+        ),
+        list_plain_header("Gasto", None, false, p),
+        list_plain_header("Categoría", Some(GS_W_CAT), false, p),
+        list_plain_header("Fecha", Some(GS_W_DATE), false, p),
+        list_plain_header("Importe", Some(GS_W_AMOUNT), true, p),
+        list_actions_header(),
     ];
     let n_rows: usize = months.iter().map(|(_, l)| l.len() + 1).sum();
-    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut list_view = ListView::new("gs-list-x", p).min_width(680.0).headers(headers);
     let mut ri = 0usize;
     for (key, list) in months {
         let total: f64 = list.iter().map(|e| dinero::expense_base(e).unwrap_or(0.0)).sum();
         let n = list.len();
-        rows.push(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .px(px(18.0))
-                .py(px(8.0))
-                .bg(p.surface_secondary.opacity(0.6))
-                .when(ri == 0, |d| d.rounded_tl(px(15.0)).rounded_tr(px(15.0)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child(dinero::month_text(key))
-                        .child(div().font_weight(FontWeight::NORMAL).text_color(p.muted).child(if n == 1 { "1 gasto".to_string() } else { format!("{n} gastos") })),
-                )
-                .child(div().pr(px(GS_W_END - 4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(money(-total, BASE_CURRENCY)))
-                .into_any_element(),
-        );
         ri += 1;
+        let mut group_rows: Vec<AnyElement> = Vec::with_capacity(n);
         for e in list {
-            rows.push(expense_row(app, e, ri, n_rows, p, cx));
+            group_rows.push(expense_row(app, e, ri, n_rows, p, cx));
             ri += 1;
         }
+        list_view = list_view.group(
+            dinero::month_text(key),
+            Some(if n == 1 { "1 gasto".into() } else { format!("{n} gastos").into() }),
+            Some(money(-total, BASE_CURRENCY).into()),
+            GS_W_END - 4.0,
+            group_rows,
+        );
     }
-    table_scroll("gs-list-x", 680.0, data_grid_shell(None, headers, rows, p), p)
+    list_view.into_any_element()
 }
 
 /// «Se repiten cada mes»: los gastos de los dos meses anteriores que aún no están en este, con
@@ -721,16 +692,12 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
     let desc: Vec<String> = [vendor_name.clone(), e.method.clone()].into_iter().filter(|s| !s.is_empty()).collect();
     let mark_name = if !vendor_name.is_empty() { vendor_name.clone() } else { e.title.clone() };
     let id_sel = e.id.clone();
-    let check = div()
-        .w(px(40.0))
-        .flex_none()
-        .flex()
-        .justify_center()
-        .child(
-            hero_checkbox(ElementId::Name(format!("gs-chk-{}", e.id).into()), "", None, if sel { CheckState::Checked } else { CheckState::Unchecked }, false, false, p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&id_sel, cx))),
-        );
+    let check = list_select_cell(
+        ElementId::Name(format!("gs-chk-{}", e.id).into()),
+        sel,
+        crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&id_sel, cx)),
+        p,
+    );
     let name = td(None, false)
         .gap(px(10.0))
         .child(vendor_mark(&mark_name, p))

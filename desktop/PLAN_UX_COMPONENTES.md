@@ -144,7 +144,7 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | --- | --- | --- | --- |
 | 29 | Horas: botones de copiar grises y muy separados | Componente | Corregido (verificado en código: «Copiar ▾» con fechas) |
 | 30 | Horas: aviso después de copiar | Componente | Corregido (verificado en código: `push_toast`) |
-| 31 | Tareas: el estado cambia con un clic que da vueltas (`cycle_task`), no con menú (auditoría) | Componente | Pendiente |
+| 31 | Tareas: el estado cambia con un clic que da vueltas (`cycle_task`), no con menú (auditoría) | Componente | A medias (eliminado `cycle_task`; Inicio y Tareas en lista ya usan `StatusPill` con menú; falta el tablero Kanban en Fase 4) |
 | 32 | Tareas: tablero con tarjeta y columna propias, distintas de Leads y Marketing (auditoría) | Componente | Pendiente |
 | 33 | Horas: `stat_card` propia en vez de la cifra del kit (auditoría) | Componente | Corregido (eliminada `hours::stat_card`; ahora usa `schwarck_ui::Stat`) |
 | 34 | Páginas: 11 altos fijos y un scroll horizontal sin sombra (auditoría) | Scroll | Pendiente |
@@ -172,14 +172,14 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | # | Problema | Tipo | Estado |
 | --- | --- | --- | --- |
 | 43 | Leads › Embudo sin sombra lateral | Scroll | Corregido (verificado en código: `BOARD_SHADOW`) |
-| 44 | Leads: mini widgets de Análisis arriba, visibles en Embudo y Lista | Lógica | A medias (`168bfe6` usó `shared::mini_stats`; migrar a `PageHeader::stats` / `Stat` del kit) |
-| 45 | Leads: filtros de etapa y fuente a la derecha de las pestañas | Disposición | A medias (`168bfe6` usó `shared::tabs_row`; migrar a `Toolbar` de `schwarck-ui`) |
-| 46 | Leads: buscador en la misma fila que las pestañas | Disposición | A medias (`168bfe6` usó `ventas_search_field` 240 px; migrar a `Toolbar` + `SearchField`) |
-| 47 | Leads: el contador sale de la fila de la lista y va al subtítulo, como en Clientes | Disposición | A medias (verificar y cerrar con `Toolbar` en Fase 3) |
-| 48 | Propuestas: orden y buscador en la fila de las pestañas de estado | Disposición | A medias (`168bfe6` usó `shared::tabs_row`; migrar a `Toolbar` + `SearchField` de `schwarck-ui`) |
-| 49 | Cotizaciones: lo mismo | Disposición | A medias (migrar a `Toolbar` + `SearchField` de `schwarck-ui`) |
-| 50 | Facturas: lo mismo | Disposición | A medias (migrar a `Toolbar` + `SearchField` de `schwarck-ui`) |
-| 51 | Leads y Propuestas: el estado no se elige en menú (auditoría) | Componente | Pendiente |
+| 44 | Leads: mini widgets de Análisis arriba, visibles en Embudo y Lista | Lógica | Corregido (`PageHeader::stats` con `Stat` en Embudo y Lista; `ld-mini` verificado en prueba) |
+| 45 | Leads: filtros de etapa y fuente a la derecha de las pestañas | Disposición | Corregido (`Toolbar` + `MenuButton::filter` unificados en `MenuState`) |
+| 46 | Leads: buscador en la misma fila que las pestañas | Disposición | Corregido (`Toolbar` + `SearchField::Sm`, verificado en una fila a 1280 px) |
+| 47 | Leads: el contador sale de la fila de la lista y va al subtítulo, como en Clientes | Disposición | Corregido (contadores en el subtítulo de `PageHeader` en Leads, Clientes, Documentos y Tareas) |
+| 48 | Propuestas: orden y buscador en la fila de las pestañas de estado | Disposición | Corregido (`PageHeader` + `Tabs` + `Toolbar` + `MenuButton::filter` + `SearchField::Sm` + `ListView`, verificado a 1280 px y 760 px) |
+| 49 | Cotizaciones: lo mismo | Disposición | Corregido (comparte `documents.rs` con `Toolbar` + `ListView` + `StatusPill`) |
+| 50 | Facturas: lo mismo | Disposición | Corregido (comparte `documents.rs` con `Toolbar` + `ListView` + `StatusPill` de solo lectura) |
+| 51 | Leads y Propuestas: el estado no se elige en menú (auditoría) | Componente | Corregido (`StatusPill` interactivo en Leads Lista, Propuestas, Cotizaciones y Tareas Lista; verificado con clic real en prueba) |
 | 52 | El buscador mide 240, 256, 288, 384 px o variable según la pantalla (auditoría) | Visual | Corregido (`SearchField` cerrado con `SearchWidth::Sm` 240 px / `Md` 320 px / `Full`; eliminada `ventas_search_field`) |
 | 53 | Catálogo sin desarrollar: no enseña la foto que sí se guarda, sin categorías, unidad, impuesto, orden, vista de lista ni cuántas facturas lo usan | Lógica | A medias (`168bfe6` añadió mini widgets, uso, orden y Facturar/Cotizar; faltan foto en tarjeta/PDF, categorías, unidad, impuesto, vista de lista y archivar) |
 
@@ -272,7 +272,7 @@ El orden importa: primero tokens y componentes, después pantallas. Si se siguen
 | 0. Medir | Prueba que cuenta `div()`, `px(` y colores en `schwarck-desktop` y falla si suben (`tests/ui_metrics_guard.rs`: base `div()=3094`, `px()=4028`, `colors=61`, `.h(px())=119`) | — | Regla 7, Regla 6 (guard) | Hecha | Nada visual |
 | 1. Tokens | `Space`, `Radius`, `TextStyle`, `ControlSize` (`tokens/{color,space,radius,typography,size}.rs` + `UiTokenExt`); aplicados dentro de `schwarck-ui` y `MAX_RAW_COLORS = 0` en `schwarck-desktop` | 0 | 58 (kit), 59 | Hecha | Capturas antes y después de Inicio, Facturas, Marketing y Mi negocio: deben verse igual |
 | 2. Componentes base | `Toolbar`, `SearchField`, `PageHeader`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`, `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast`, `ScrollArea` cerrados en `schwarck-ui`, adoptados y con pestaña «Kit base (Fase 2)» en la galería (`div()=3076`, `px()=3987`, `colors=0`, `.h(px())=117`) | 1 | 33, 40, 41, 52, 56, 57, 60 | Hecha | La galería (pestaña «Kit base (Fase 2)») en tema claro y oscuro; menús junto al borde derecho e inferior; la onda en las píldoras; Portal › Permisos en píldora; buscadores a 240/320 px |
-| 3. Listas de Ventas | `Toolbar` + `ListView` + `StatusPill` en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos y Tareas en lista; mini widgets de Leads en `PageHeader` | 2 | 44 a 50, 51 | Pendiente | Pestañas, filtros y buscador en una fila a 1280 px y en dos en una ventana estrecha; contadores en el subtítulo |
+| 3. Listas de Ventas | `ListView` cerrado en `schwarck-ui` + `PageHeader::stats` + `Toolbar` + `MenuButton::filter` + `StatusPill` en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos, Cobros, Catálogo y Tareas en lista; eliminado `cycle_task` (`div()=3021`, `px()=3918`, `colors=0`, `.h(px())=113`) | 2 | 44 a 50, 51, 31 (lista/inicio) | Hecha | Pestañas, filtros y buscador en una fila a 1280 px y en dos en una ventana estrecha; contadores en el subtítulo; menú de estado (`StatusPill`) en Leads Lista, Propuestas, Cotizaciones, Tareas Lista e Inicio |
 | 4. Kanban único | `Kanban` + `KanbanCard` con `StatusPill` en Tareas, Leads y Marketing | 2 | 31, 32 | Pendiente | Shift + rueda y touchpad, sombras a los lados, mover tarjetas entre columnas |
 | 5. Motor único de widgets | `WidgetBoard` + `WidgetFrame` + `Density`; migrar Inicio, Marketing y Portal; todo se guarda en los ajustes sincronizados; la web aprende XS | 1, 2 | 21, 24 a 28 | Pendiente | Cada widget en los cinco tamaños junto a un vecino alto; arrastrar uno grande con vista previa; soltar en un hueco |
 | 6. Huecos negros | Quitar altos fijos en `marketing_view.rs`, `pages_view.rs`, `negocio_view.rs` y `doc_sheet.rs`; Copys | 2 | 5, 13, 34 | Pendiente | Llenar Calendario, Copys y Páginas con datos de prueba y buscar zonas negras |

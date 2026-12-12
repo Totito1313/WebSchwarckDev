@@ -3,7 +3,7 @@
 //! Ningún componente visual se dibuja aquí: todo vive en `schwarck-ui`.
 
 use crate::SchwarckApp;
-use gpui::{AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{AnyElement, App, Context, IntoElement, SharedString, Styled, Window};
 use gpui_component::input::Input;
 use schwarck_ui::*;
 use std::rc::Rc;
@@ -103,19 +103,90 @@ pub fn status_menu(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
+    status_menu_w(
+        app,
+        key,
+        current,
+        None,
+        choices,
+        MenuPlacement::BelowEnd,
+        move |this, k, _w, cx| on_pick(this, k, cx),
+        p,
+        cx,
+    )
+}
+
+/// Variante de [`status_menu`] que pasa `Window` (p. ej. Leads al pedir motivo o abrir onboarding)
+/// y permite mostrar una etiqueta derivada cuando el estado actual no está en el menú (p. ej. «Caducada»).
+#[allow(clippy::too_many_arguments)]
+pub fn status_menu_w(
+    app: &SchwarckApp,
+    key: String,
+    current: &str,
+    current_override: Option<(&'static str, Tone)>,
+    choices: &[(&'static str, &'static str, Tone)],
+    placement: MenuPlacement,
+    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
     let mkey: SharedString = format!("status:{key}").into();
     let open = app.menu.is_open(&mkey);
     let seq = app.menu.seq();
     let toggle_key = mkey.clone();
-    StatusPill::from_tuples(key, current.to_string(), choices, p)
+    let mut pill = StatusPill::from_tuples(key, current.to_string(), choices, p)
+        .placement(placement)
         .open(open, seq)
         .on_toggle(cb0(cx, move |this, _w, cx| this.toggle_menu(toggle_key.clone(), cx)))
-        .on_pick(cb1(cx, move |this, k, _w, cx| {
+        .on_pick(cb1(cx, move |this, k, w, cx| {
             this.menu.close();
-            on_pick(this, k, cx);
+            on_pick(this, k, w, cx);
             cx.notify();
-        }))
-        .into_any_element()
+        }));
+    if let Some((lbl, tone)) = current_override {
+        pill = pill.current_override(lbl, tone);
+    }
+    pill.into_any_element()
+}
+
+/// `MenuButton::filter` conectado al [`MenuState`] único de la app.
+#[allow(clippy::too_many_arguments)]
+pub fn filter_menu(
+    app: &SchwarckApp,
+    id: &'static str,
+    ico: IconName,
+    label: impl Into<SharedString>,
+    active: bool,
+    badge: usize,
+    heading: Option<SharedString>,
+    placement: MenuPlacement,
+    menu_width: f32,
+    close_on_pick: bool,
+    items: Vec<MenuItem>,
+    on_pick: impl Fn(&mut SchwarckApp, &str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let mkey: SharedString = format!("flt:{id}").into();
+    let open = app.menu.is_open(&mkey);
+    let seq = app.menu.seq();
+    let toggle_key = mkey.clone();
+    let mut btn = MenuButton::filter(id, ico, label, active, badge, p)
+        .open(open, seq)
+        .placement(placement)
+        .menu_width(menu_width)
+        .items(items)
+        .on_toggle(cb0(cx, move |this, _w, cx| this.toggle_menu(toggle_key.clone(), cx)))
+        .on_pick(cb_str(cx, move |this, k, w, cx| {
+            if close_on_pick {
+                this.menu.close();
+            }
+            on_pick(this, k, w, cx);
+        }));
+    if let Some(h) = heading {
+        btn = btn.heading(h);
+    }
+    btn.into_any_element()
 }
 
 /// `Segmented` de `schwarck-ui` (píldora deslizante estándar de toda la app).
@@ -145,52 +216,6 @@ pub fn segmented(
             cx.notify();
         }))
         .into_any_element()
-}
-
-/// Una cifra corta para [`mini_stats`] (delega en [`Stat`] con `StatSize::Sm`).
-pub struct MiniStat {
-    pub label: &'static str,
-    pub value: String,
-    pub sub: String,
-    pub tone: Option<Tone>,
-}
-
-impl MiniStat {
-    pub fn new(label: &'static str, value: impl Into<String>, sub: impl Into<String>) -> Self {
-        Self { label, value: value.into(), sub: sub.into(), tone: None }
-    }
-
-    pub fn tone(mut self, t: Tone) -> Self {
-        self.tone = Some(t);
-        self
-    }
-
-    pub fn into_stat(self, p: Palette) -> Stat {
-        Stat::new(self.label, self.value, p)
-            .size(StatSize::Sm)
-            .hint(self.sub)
-            .tone_opt(self.tone)
-    }
-}
-
-/// Tira de mini widgets con [`Stat`] (`StatSize::Sm`): una fila a >= 1100 px y dos columnas en estrecho.
-pub fn mini_stats(id: &'static str, cells: Vec<MiniStat>, view_w: f32, p: Palette) -> AnyElement {
-    let n = cells.len().max(1);
-    let cols = if view_w >= 1100.0 { n } else { 2.min(n) };
-    let stats: Vec<Stat> = cells.into_iter().map(|c| c.into_stat(p)).collect();
-    div()
-        .debug_selector(move || id.to_string())
-        .w_full()
-        .grid()
-        .grid_cols(cols as u16)
-        .gap_token(Space::M)
-        .children(stats)
-        .into_any_element()
-}
-
-/// `Toolbar` compartido de `schwarck-ui`: pestañas a la izquierda y controles a la derecha.
-pub fn tabs_row(id: &'static str, tabs: impl IntoElement, controls: Vec<AnyElement>) -> Toolbar {
-    Toolbar::new(id).left(tabs).filters(controls)
 }
 
 /// `SearchField` compartido de `schwarck-ui` conectado a `app.in_ventas_search`.

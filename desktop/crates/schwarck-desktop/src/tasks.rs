@@ -1068,95 +1068,161 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
     let n_status = app.tasks_f_status.len();
     let n_prio = app.tasks_f_prio.len();
 
-    // La barra del `DataGrid`: un `Dropdown` por filtro, «Orden», «Columnas» y «Quitar filtros».
-    let dropdown = |key: &'static str, btn: Stateful<Div>, menu: Option<AnyElement>, cx: &mut Context<SchwarckApp>| -> Div {
-        let mut wrap = div().relative().child(
-            btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_combobox(key, cx))),
-        );
-        if let Some(m) = menu {
-            wrap = wrap.child(div().absolute().top(px(38.0)).left(px(0.0)).child(m));
+    // La barra del `DataGrid` con `Toolbar` + `MenuButton::filter` unificados en `MenuState`.
+    let status_items: Vec<MenuItem> = TASK_ORDER
+        .iter()
+        .map(|&st| {
+            MenuItem::new(st, task_status_label(st))
+                .dot_tone(status_tone(st))
+                .selected(app.tasks_f_status.contains(st))
+        })
+        .collect();
+    let prio_items: Vec<MenuItem> = priorities_desc()
+        .chain(std::iter::once(("_none", "Sin prioridad")))
+        .map(|(k, label)| MenuItem::new(k, label).selected(app.tasks_f_prio.contains(k)))
+        .collect();
+    let mut order_items: Vec<MenuItem> = Vec::new();
+    for (col, label) in SORTABLE {
+        for (dir, arrow, tag) in [(SortDir::Asc, "↑", "asc"), (SortDir::Desc, "↓", "desc")] {
+            order_items.push(
+                MenuItem::new(format!("{col}:{tag}"), label)
+                    .trailing(arrow)
+                    .selected(app.tasks_sort == Some((col, dir))),
+            );
         }
-        wrap
-    };
-    let status_menu = (app.active_combobox == Some("tasks-f-status")).then(|| {
-        let items: Vec<AnyElement> = TASK_ORDER
-            .iter()
-            .map(|&st| {
-                dropdown_check_item(ElementId::Name(format!("tk-fs-{st}").into()), task_status_label(st), None, app.tasks_f_status.contains(st), p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_tasks_filter("status", st, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
-    });
-    let prio_menu = (app.active_combobox == Some("tasks-f-prio")).then(|| {
-        let items: Vec<AnyElement> = priorities_desc()
-            .chain(std::iter::once(("_none", "Sin prioridad")))
-            .map(|(k, label)| {
-                dropdown_check_item(ElementId::Name(format!("tk-fp-{k}").into()), label, None, app.tasks_f_prio.contains(k), p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_tasks_filter("prio", k, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
-    });
-    let order_menu = (app.active_combobox == Some("tasks-orden")).then(|| {
-        let mut items: Vec<AnyElement> = Vec::new();
-        for (col, label) in SORTABLE {
-            for (dir, arrow) in [(SortDir::Asc, "↑"), (SortDir::Desc, "↓")] {
-                items.push(
-                    dropdown_check_item(ElementId::Name(format!("tk-ord-{col}-{arrow}").into()), label, Some(arrow.into()), app.tasks_sort == Some((col, dir)), p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.tasks_sort = if this.tasks_sort == Some((col, dir)) { None } else { Some((col, dir)) };
-                            this.active_combobox = None;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-        }
-        context_menu_popover(app.combobox_seq, None, items, 224.0, p).into_any_element()
-    });
-    let cols_menu = (app.active_combobox == Some("tasks-cols")).then(|| {
-        let items: Vec<AnyElement> = HIDEABLE
-            .into_iter()
-            .map(|(col, label)| {
-                dropdown_check_item(ElementId::Name(format!("tk-col-{col}").into()), label, None, !app.tasks_hidden.contains(col), p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_tasks_column(col, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        context_menu_popover(app.combobox_seq, Some("Mostrar".into()), items, 208.0, p).into_any_element()
-    });
-    let mut toolbar = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(dropdown("tasks-f-status", data_grid_filter_button("tk-btn-st", IconName::Funnel, "Estado", n_status > 0, n_status, p), status_menu, cx))
-        .child(dropdown("tasks-f-prio", data_grid_filter_button("tk-btn-pr", IconName::Funnel, "Prioridad", n_prio > 0, n_prio, p), prio_menu, cx))
-        .child(dropdown(
-            "tasks-orden",
-            data_grid_filter_button("tk-btn-ord", IconName::ArrowUpArrowDown, "Orden", app.tasks_sort.is_some(), 0, p),
-            order_menu,
+    }
+    let cols_items: Vec<MenuItem> = HIDEABLE
+        .into_iter()
+        .map(|(col, label)| MenuItem::new(col, label).selected(!app.tasks_hidden.contains(col)))
+        .collect();
+
+    let mut filter_btns: Vec<AnyElement> = vec![
+        crate::shared::filter_menu(
+            app,
+            "tasks-f-status",
+            IconName::Funnel,
+            "Estado",
+            n_status > 0,
+            n_status,
+            None,
+            MenuPlacement::BelowStart,
+            208.0,
+            false,
+            status_items,
+            |this, k, _w, cx| {
+                if let Some(&st) = TASK_ORDER.iter().find(|&&s| s == k) {
+                    this.toggle_tasks_filter("status", st, cx);
+                }
+            },
+            p,
             cx,
-        ))
-        .child(dropdown("tasks-cols", data_grid_filter_button("tk-btn-col", IconName::LayoutColumns, "Columnas", false, 0, p), cols_menu, cx));
+        ),
+        crate::shared::filter_menu(
+            app,
+            "tasks-f-prio",
+            IconName::Funnel,
+            "Prioridad",
+            n_prio > 0,
+            n_prio,
+            None,
+            MenuPlacement::BelowStart,
+            208.0,
+            false,
+            prio_items,
+            |this, k, _w, cx| {
+                let pr = match k {
+                    "high" => "high",
+                    "medium" => "medium",
+                    "low" => "low",
+                    _ => "_none",
+                };
+                this.toggle_tasks_filter("prio", pr, cx);
+            },
+            p,
+            cx,
+        ),
+        crate::shared::filter_menu(
+            app,
+            "tasks-orden",
+            IconName::ArrowUpArrowDown,
+            "Orden",
+            app.tasks_sort.is_some(),
+            0,
+            None,
+            MenuPlacement::BelowStart,
+            224.0,
+            true,
+            order_items,
+            |this, key, _w, cx| {
+                if let Some((col, tag)) = key.split_once(':') {
+                    let c = match col {
+                        "title" => "title",
+                        "status" => "status",
+                        "priority" => "priority",
+                        "project" => "project",
+                        "due" => "due",
+                        "hours" => "hours",
+                        _ => "value",
+                    };
+                    let d = if tag == "asc" { SortDir::Asc } else { SortDir::Desc };
+                    this.tasks_sort = if this.tasks_sort == Some((c, d)) { None } else { Some((c, d)) };
+                    cx.notify();
+                }
+            },
+            p,
+            cx,
+        ),
+        crate::shared::filter_menu(
+            app,
+            "tasks-cols",
+            IconName::LayoutColumns,
+            "Columnas",
+            false,
+            0,
+            Some("Mostrar".into()),
+            MenuPlacement::BelowStart,
+            208.0,
+            false,
+            cols_items,
+            |this, k, _w, cx| {
+                let col = match k {
+                    "project" => "project",
+                    "due" => "due",
+                    "hours" => "hours",
+                    _ => "value",
+                };
+                this.toggle_tasks_column(col, cx);
+            },
+            p,
+            cx,
+        ),
+    ];
     if n_status + n_prio > 0 {
-        toolbar = toolbar.child(
-            hero_button("tk-clr-filters", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.clear_tasks_filters(cx))),
+        filter_btns.push(
+            hero_button("tk-clr-filters", "Quitar filtros", BtnVariant::Ghost, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| this.clear_tasks_filters(cx)))
+                .into_any_element(),
         );
     }
+    let toolbar = Toolbar::new("tk-list-toolbar").filters(filter_btns);
 
     if rows.is_empty() {
-        return div().w_full().flex().flex_col().gap(px(12.0)).child(toolbar).child(dashed_note("Ninguna tarea coincide.", p)).into_any_element();
+        return ListView::new("tk-list-x", p)
+            .toolbar(toolbar)
+            .empty_element(dashed_note("Ninguna tarea coincide.", p))
+            .into_any_element();
     }
 
     let show = |col: &str| !app.tasks_hidden.contains(col);
     let all_ids: Vec<String> = rows.iter().map(|t| t.id.clone()).collect();
     let sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
+    let sel_state = if sel_n > 0 && sel_n == all_ids.len() {
+        CheckState::Checked
+    } else if sel_n > 0 {
+        CheckState::Indeterminate
+    } else {
+        CheckState::Unchecked
+    };
     let sorted_by = |col: &str| app.tasks_sort.filter(|s| s.0 == col).map(|s| s.1);
     let header = |id: &'static str, col: &'static str, label: &'static str, width: Option<f32>, right: bool, cx: &mut Context<SchwarckApp>| {
         grid_col_header(id, label, width, right, sorted_by(col), p)
@@ -1164,31 +1230,14 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
             .into_any_element()
     };
     let mut headers: Vec<AnyElement> = vec![
-        div()
-            .w(px(40.0))
-            .flex()
-            .justify_center()
-            .child(
-                hero_checkbox(
-                    "tk-sel-all",
-                    "",
-                    None,
-                    if sel_n > 0 && sel_n == all_ids.len() {
-                        CheckState::Checked
-                    } else if sel_n > 0 {
-                        CheckState::Indeterminate
-                    } else {
-                        CheckState::Unchecked
-                    },
-                    false,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
-            )
-            .into_any_element(),
+        list_select_header(
+            "tk-sel-all",
+            sel_state,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)),
+            p,
+        ),
         header("tk-h-title", "title", "Tarea", None, false, cx),
-        header("tk-h-status", "status", "Estado", Some(128.0), false, cx),
+        header("tk-h-status", "status", "Estado", Some(144.0), false, cx),
         header("tk-h-prio", "priority", "Prioridad", Some(116.0), false, cx),
     ];
     if show("project") {
@@ -1203,7 +1252,7 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
     if show("value") {
         headers.push(header("tk-h-value", "value", "Valor", Some(124.0), true, cx));
     }
-    headers.push(div().w(px(48.0)).flex_none().into_any_element());
+    headers.push(list_actions_header());
 
     let total = rows.len();
     let limit = app.tasks_limit.max(PAGE);
@@ -1216,25 +1265,25 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
         let mut title = div().min_w(px(0.0)).truncate().child(title_of(t));
         title = if done { title.text_color(p.muted).line_through() } else { title.text_color(p.fg).font_weight(FontWeight::MEDIUM) };
         let tid_sel = t.id.clone();
+        let tid_st = t.id.clone();
+        let status_pill = crate::shared::status_menu_w(
+            app,
+            format!("tk-st-{}", t.id),
+            &t.status,
+            None,
+            crate::forms::TASK_STATUS_CHOICES,
+            MenuPlacement::BelowStart,
+            move |this, k, _w, cx| this.move_task_status(&tid_st, k, cx),
+            p,
+            cx,
+        );
         let mut cells: Vec<AnyElement> = vec![
-            div()
-                .w(px(40.0))
-                .flex()
-                .justify_center()
-                .child(
-                    hero_checkbox(
-                        ElementId::Name(format!("tk-chk-{}", t.id).into()),
-                        "",
-                        None,
-                        if sel { CheckState::Checked } else { CheckState::Unchecked },
-                        false,
-                        false,
-                        p,
-                    )
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&tid_sel, cx))),
-                )
-                .into_any_element(),
+            list_select_cell(
+                ElementId::Name(format!("tk-chk-{}", t.id).into()),
+                sel,
+                crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&tid_sel, cx)),
+                p,
+            ),
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1246,17 +1295,17 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
                         .min_w(px(0.0))
                         .flex()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap_token(Space::Xs)
                         .child(div().flex_none().font_family("Consolas").text_xs().text_color(p.muted).child(key))
                         .child(title),
                 )
                 .children(list_subtitle(t, w.subtasks_of(&t.id).len()).map(|s| div().truncate().text_xs().text_color(p.muted).child(s)))
                 .into_any_element(),
             div()
-                .w(px(128.0))
+                .w(px(144.0))
                 .flex_none()
                 .px(px(14.0))
-                .child(hero_chip_sized(task_status_label(&t.status).to_string(), status_tone(&t.status), ChipVariant::Soft, ChipSize::Sm, None, false, p))
+                .child(status_pill)
                 .into_any_element(),
             if t.priority.is_empty() {
                 div().w(px(116.0)).flex_none().px(px(14.0)).text_color(p.muted).child("—").into_any_element()
@@ -1336,21 +1385,18 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
         );
     }
 
-    // `minWidth={760}`: por debajo, la tabla se desliza de lado.
-    let mut out = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(toolbar)
-        .child(scroll_shadow("tk-list-ss", div().id("tk-list-x").w_full().overflow_x_scroll().child(div().min_w(px(760.0)).child(data_grid_shell(None, headers, row_els, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0));
+    let mut lv = ListView::new("tk-list-x", p)
+        .toolbar(toolbar)
+        .min_width(780.0)
+        .headers(headers)
+        .rows(row_els);
     if total > limit {
-        out = out.child(
+        lv = lv.footer(
             div()
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(12.0))
+                .gap_token(Space::M)
                 .text_sm()
                 .text_color(p.muted)
                 .child(format!("{limit} de {total}"))
@@ -1363,7 +1409,7 @@ fn render_list(app: &SchwarckApp, w: &Work, tasks: Vec<&Task>, p: Palette, cx: &
                 ),
         );
     }
-    out.into_any_element()
+    lv.into_any_element()
 }
 
 /* ── La pantalla (`Tareas`) ────────────────────────────────────────────── */
@@ -1420,7 +1466,7 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
 }
 
 /// La barra: proyecto (`w-64`), búsqueda (`w-64`), «Ocultar hechas» y Tablero / Lista.
-fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let name_of = |pr: &Project| if pr.name.is_empty() { "Sin nombre".to_string() } else { pr.name.clone() };
     let current = match app.tasks_project.as_str() {
         "all" => "Todos los proyectos".to_string(),
@@ -1448,30 +1494,26 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
     }
 
     let hide = toggle_sm("tk-hide-done", "Ocultar hechas", app.tasks_hide_done, p).on_click(cx.listener(|this, _ev, _w, cx| this.toggle_tasks_hide_done(cx)));
-    let seg = |id: &'static str, i: usize, on: bool, ico: IconName, label: &'static str| {
-        hero_toggle_segment(id, i, 2, on, p).h(px(32.0)).px(px(12.0)).child(icon(ico, 16.0, if on { p.accent_soft_fg } else { p.fg })).child(label)
-    };
-    let view = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .child(
-            seg("tk-v-board", 0, app.tasks_kanban, IconName::LayoutColumns, "Tablero")
-                .on_click(cx.listener(|this, _ev, _w, cx| this.set_tasks_view(true, cx))),
-        )
-        .child(seg("tk-v-list", 1, !app.tasks_kanban, IconName::ListUl, "Lista").on_click(cx.listener(|this, _ev, _w, cx| this.set_tasks_view(false, cx))));
+    let view = Segmented::new(
+        &app.tabs_reg,
+        "tasks-view-seg",
+        vec![
+            SegmentedItem::new("board", "Tablero").icon(IconName::LayoutColumns),
+            SegmentedItem::new("list", "Lista").icon(IconName::ListUl),
+        ],
+        if app.tasks_kanban { "board" } else { "list" },
+        p,
+    )
+    .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
+        this.set_tasks_view(k == "board", cx);
+    }));
 
-    div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_end()
-        .gap(px(12.0))
-        .child(select)
-        .child(crate::shared::search_field(app, "tk-q-clr", SearchWidth::Sm, p, cx))
-        .child(div().flex_1())
-        .child(hide)
-        .child(view)
+    Toolbar::new("tk-top-toolbar")
+        .filter(select)
+        .search(crate::shared::search_field(app, "tk-q-clr", SearchWidth::Sm, p, cx))
+        .action(hide)
+        .action(view)
+        .into_any_element()
 }
 
 /// `Tareas`: la cabecera, la barra y el tablero o la lista; una tarea abierta ocupa la pantalla.
@@ -1483,15 +1525,19 @@ pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     let q = app.in_ventas_search.read(cx).value().to_string();
     let tasks = visible_tasks(&w, &app.tasks_project, &q, app.tasks_hide_done);
     let pending = w.tasks.iter().filter(|t| t.status != "done").count();
+    let filtering = app.tasks_project != "all" || !q.trim().is_empty() || app.tasks_hide_done;
+    let subtitle = format!(
+        "{pending} sin terminar en todos los proyectos{}",
+        if filtering && !w.tasks.is_empty() { format!(" · se ven {} de {}", tasks.len(), w.tasks.len()) } else { String::new() }
+    );
     let new_btn = hero_button_md("tk-new", Some(IconName::Plus), "Nueva tarea", BtnVariant::Primary, p)
-        .on_click(cx.listener(|this, _ev, _w, cx| this.add_task("todo", cx)))
-        .into_any_element();
+        .on_click(cx.listener(|this, _ev, _w, cx| this.add_task("todo", cx)));
     let mut page = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
-        .child(page_header("TRABAJO", "Tareas", format!("{pending} sin terminar en todos los proyectos"), Some(new_btn), p))
+        .gap_token(Space::Xl)
+        .child(PageHeader::new("Tareas", p).eyebrow("TRABAJO").description(subtitle).action(new_btn))
         .child(toolbar(app, &w, p, cx));
 
     if w.tasks.is_empty() {

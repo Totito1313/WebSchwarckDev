@@ -34,6 +34,7 @@ type PickStatusFn = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 pub struct StatusPill {
     id: SharedString,
     current: SharedString,
+    current_override: Option<(&'static str, Tone)>,
     options: Vec<StatusOption>,
     open: bool,
     menu_seq: u64,
@@ -53,6 +54,7 @@ impl StatusPill {
         Self {
             id: id.into(),
             current: current.into(),
+            current_override: None,
             options: options.to_vec(),
             open: false,
             menu_seq: 0,
@@ -77,6 +79,7 @@ impl StatusPill {
         Self {
             id: id.into(),
             current: current.into(),
+            current_override: None,
             options: opts,
             open: false,
             menu_seq: 0,
@@ -85,6 +88,23 @@ impl StatusPill {
             on_pick: None,
             p,
         }
+    }
+
+    /// Muestra una etiqueta y tono concretos cuando el estado actual es derivado (p. ej. «Caducada»)
+    /// y no forma parte de las opciones elegibles en el menú.
+    pub fn current_override(mut self, label: &'static str, tone: Tone) -> Self {
+        self.current_override = Some((label, tone));
+        self
+    }
+
+    /// Píldora de estado de solo lectura (sin menú), con el mismo aspecto que la interactiva.
+    pub fn read_only(
+        id: impl Into<SharedString>,
+        label: &'static str,
+        tone: Tone,
+        p: Palette,
+    ) -> Self {
+        Self::new(id, "", &[], p).current_override(label, tone)
     }
 
     pub fn open(mut self, open: bool, seq: u64) -> Self {
@@ -113,13 +133,14 @@ impl RenderOnce for StatusPill {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let p = self.p;
         let current = self.current;
-        let (label, tone) = self
-            .options
-            .iter()
-            .find(|o| o.key == current.as_ref())
-            .or_else(|| self.options.first())
-            .map(|o| (o.label, o.tone))
-            .unwrap_or(("", Tone::Default));
+        let (label, tone) = self.current_override.unwrap_or_else(|| {
+            self.options
+                .iter()
+                .find(|o| o.key == current.as_ref())
+                .or_else(|| self.options.first())
+                .map(|o| (o.label, o.tone))
+                .unwrap_or(("", Tone::Default))
+        });
 
         let dot_color = if tone == Tone::Default { p.muted } else { p.tone_solid(tone) };
         let bg = if tone == Tone::Default { p.surface_tertiary } else { p.tone_soft_bg(tone) };

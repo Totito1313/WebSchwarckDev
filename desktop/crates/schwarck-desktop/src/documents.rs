@@ -331,14 +331,24 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
     let invoice = doc_type == "invoice";
     let all = doc_rows_of(app, doc_type);
 
+    let q = app.in_ventas_search.read(cx).value().to_string();
+    let rows = shown_rows(app, doc_type, &q);
+    let currencies = doc_currencies(&all);
+    let cur_n = if currencies.len() > 1 { app.docs_currency_picked.len() } else { 0 };
+    let due_label = if invoice { "Vence" } else { "Válida hasta" };
+    let filtering = app.docs_filter != "all" || cur_n > 0 || !q.trim().is_empty();
+
     // `${counted} emitidas · ${fmt(total)}` (+ «otras monedas» si alguna no se puede pasar) y, en
-    // facturas, lo que falta por cobrar.
+    // facturas, lo que falta por cobrar; al filtrar, el contador va aquí en el subtítulo.
     let counted: Vec<&DocRow> = all.iter().filter(|r| r.d.status != "draft" && r.d.status != "void").collect();
     let (sum, skipped) = sum_base(counted.iter().map(|r| (&r.d, r.t.total)));
     let mut description = format!("{} emitidas · {}{}", counted.len(), fmt(sum), if skipped > 0 { " + otras monedas" } else { "" });
     if invoice {
         let (due, _) = sum_base(counted.iter().filter(|r| r.t.due > 0.004).map(|r| (&r.d, r.t.due)));
         description.push_str(&format!(" · {} por cobrar", fmt(due)));
+    }
+    if filtering && !all.is_empty() {
+        description.push_str(&format!(" · se ven {} de {}", rows.len(), all.len()));
     }
 
     let new_btn = |id: &'static str, ico: Option<IconName>, cx: &mut Context<SchwarckApp>| -> AnyElement {
@@ -350,8 +360,13 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
-        .child(page_header("VENTAS", plural(doc_type), description, Some(new_btn("dc-new", Some(IconName::Plus), cx)), p));
+        .gap_token(Space::Xl)
+        .child(
+            PageHeader::new(plural(doc_type), p)
+                .eyebrow("VENTAS")
+                .description(description)
+                .action(new_btn("dc-new", Some(IconName::Plus), cx)),
+        );
 
     if all.is_empty() {
         return page
@@ -370,140 +385,134 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
         page = page.child(sales_charts(app, doc_type, &all, p, cx));
     }
 
-    // `Tabs` con la cuenta de cada pestaña (`ms-1 text-xs text-muted`).
+    // `Tabs` en píldora con la cuenta de cada pestaña.
     let defs = filters(doc_type);
-    let f_idx = defs.iter().position(|(k, _)| *k == app.docs_filter).unwrap_or(0);
-    let tab_items: Vec<AnyElement> = defs
+    let tab_specs: Vec<TabSpec> = defs
         .iter()
-        .enumerate()
-        .map(|(i, &(k, label))| {
+        .map(|&(k, label)| {
             let n = all.iter().filter(|r| filter_match(k, &r.s)).count();
-            tab_item(ElementId::Name(format!("df-{doc_type}-{k}").into()), None, label, i == f_idx, TabsVariant::Track, p)
-                .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(n.to_string()))
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.docs_filter = k;
-                    cx.notify();
-                }))
-                .into_any_element()
+            TabSpec::new(k, label).badge(n.to_string())
         })
         .collect();
-    let tabs = sliding_tabs(&app.tabs_reg, "docs-filter-tabs", f_idx, TabsVariant::Track, tab_items, p);
+    let tabs = Tabs::new(&app.tabs_reg, "docs-filter-tabs", tab_specs, app.docs_filter, p)
+        .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
+            this.docs_filter = k;
+            cx.notify();
+        }));
 
-    let q = app.in_ventas_search.read(cx).value().to_string();
-    let rows = shown_rows(app, doc_type, &q);
-    let currencies = doc_currencies(&all);
-    let cur_n = if currencies.len() > 1 { app.docs_currency_picked.len() } else { 0 };
-    let due_label = if invoice { "Vence" } else { "Válida hasta" };
-
-    /* Barra del `DataGrid`: buscador, «Moneda» (con más de una), «Orden», «Columnas» y «Quitar filtros». */
-    let dropdown = |key: &'static str, btn: gpui::Stateful<Div>, menu: Option<AnyElement>, cx: &mut Context<SchwarckApp>| -> Div {
-        let mut wrap = div().relative().child(
-            btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_combobox(key, cx))),
-        );
-        if let Some(m) = menu {
-            // A la derecha de la fila: el menú se abre hacia la izquierda para no salirse.
-            wrap = wrap.child(div().absolute().top(px(38.0)).right(px(0.0)).child(m));
-        }
-        wrap
-    };
-    // Las pestañas de estado, «Moneda», «Orden», «Columnas» y el buscador, todo en una fila.
-    let mut toolbar: Vec<AnyElement> = Vec::new();
+    // Las pestañas de estado, «Moneda», «Orden», «Columnas» y el buscador en `Toolbar`.
+    let mut filter_btns: Vec<AnyElement> = Vec::new();
 
     if currencies.len() > 1 {
-        let cur_menu = (app.active_combobox == Some("docs-moneda")).then(|| {
-            let items: Vec<AnyElement> = currencies
-                .iter()
-                .map(|code| {
-                    let code_c = code.clone();
-                    dropdown_check_item(ElementId::Name(format!("dc-cur-{code}").into()), code.clone(), None, app.docs_currency_picked.contains(code), p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_docs_currency(&code_c, cx)))
-                        .into_any_element()
-                })
-                .collect();
-            context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
-        });
-        toolbar.push(dropdown(
+        let cur_items: Vec<MenuItem> = currencies
+            .iter()
+            .map(|code| MenuItem::new(code.clone(), code.clone()).selected(app.docs_currency_picked.contains(code)))
+            .collect();
+        filter_btns.push(crate::shared::filter_menu(
+            app,
             "docs-moneda",
-            data_grid_filter_button("dc-btn-cur", IconName::Funnel, "Moneda", cur_n > 0, cur_n, p),
-            cur_menu,
+            IconName::Funnel,
+            "Moneda",
+            cur_n > 0,
+            cur_n,
+            None,
+            MenuPlacement::BelowEnd,
+            208.0,
+            false,
+            cur_items,
+            |this, code, _w, cx| this.toggle_docs_currency(code, cx),
+            p,
             cx,
-        ).into_any_element());
+        ));
     }
 
     let sortable: [(&'static str, &'static str); 6] =
         [("number", "Número"), ("client", "Cliente"), ("date", "Fecha"), ("due", due_label), ("total", "Total"), ("status", "Estado")];
-    let ord_menu = (app.active_combobox == Some("docs-orden")).then(|| {
-        let mut items: Vec<AnyElement> = Vec::new();
-        for (col, label) in sortable {
-            for (dir, arrow) in [(SortDir::Asc, "↑"), (SortDir::Desc, "↓")] {
-                items.push(
-                    dropdown_check_item(ElementId::Name(format!("dc-ord-{col}-{arrow}").into()), label, Some(arrow.into()), app.docs_sort == (col, dir), p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.docs_sort = (col, dir);
-                            this.active_combobox = None;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
+    let mut ord_items: Vec<MenuItem> = Vec::new();
+    for (col, label) in sortable {
+        for (dir, arrow, tag) in [(SortDir::Asc, "↑", "asc"), (SortDir::Desc, "↓", "desc")] {
+            ord_items.push(
+                MenuItem::new(format!("{col}:{tag}"), label)
+                    .trailing(arrow)
+                    .selected(app.docs_sort == (col, dir)),
+            );
         }
-        context_menu_popover(app.combobox_seq, None, items, 224.0, p).into_any_element()
-    });
-    toolbar.push(dropdown("docs-orden", data_grid_filter_button("dc-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p), ord_menu, cx).into_any_element());
-
-    let col_menu = (app.active_combobox == Some("docs-columnas")).then(|| {
-        let items: Vec<AnyElement> = vec![
-            dropdown_check_item("dc-col-date", "Fecha", None, app.docs_show_date, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.docs_show_date = !this.docs_show_date;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            dropdown_check_item("dc-col-due", due_label, None, app.docs_show_due, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.docs_show_due = !this.docs_show_due;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ];
-        context_menu_popover(app.combobox_seq, Some("Mostrar".into()), items, 208.0, p).into_any_element()
-    });
-    toolbar.push(dropdown(
-        "docs-columnas",
-        data_grid_filter_button("dc-btn-col", IconName::LayoutColumns, "Columnas", false, 0, p),
-        col_menu,
-        cx,
-    ).into_any_element());
-    if cur_n > 0 || !q.is_empty() {
-        toolbar.push(hero_button("dc-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
-            this.docs_currency_picked.clear();
-            this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-            cx.notify();
-        })).into_any_element());
     }
-    toolbar.push(crate::shared::search_field(app, "dc-q-clr", SearchWidth::Sm, p, cx).into_any_element());
-    let toolbar = crate::shared::tabs_row("dc-toolbar", tabs, toolbar);
+    filter_btns.push(crate::shared::filter_menu(
+        app,
+        "docs-orden",
+        IconName::ArrowUpArrowDown,
+        "Orden",
+        true,
+        0,
+        None,
+        MenuPlacement::BelowEnd,
+        224.0,
+        true,
+        ord_items,
+        |this, key, _w, cx| {
+            if let Some((col, tag)) = key.split_once(':') {
+                let c = match col {
+                    "number" => "number",
+                    "client" => "client",
+                    "due" => "due",
+                    "total" => "total",
+                    "status" => "status",
+                    _ => "date",
+                };
+                let d = if tag == "asc" { SortDir::Asc } else { SortDir::Desc };
+                this.docs_sort = (c, d);
+                cx.notify();
+            }
+        },
+        p,
+        cx,
+    ));
 
-    let table = if rows.is_empty() {
-        div()
-            .w_full()
-            .rounded(px(24.0))
-            .border_1()
-            .border_dashed()
-            .border_color(p.border)
-            .px(px(24.0))
-            .py(px(40.0))
-            .text_center()
-            .text_sm()
-            .text_color(p.muted)
-            .child("No hay nada con esos filtros.")
-            .into_any_element()
-    } else {
-        render_grid(app, doc_type, rows, p, cx)
-    };
+    let col_items = vec![
+        MenuItem::new("date", "Fecha").selected(app.docs_show_date),
+        MenuItem::new("due", due_label).selected(app.docs_show_due),
+    ];
+    filter_btns.push(crate::shared::filter_menu(
+        app,
+        "docs-columnas",
+        IconName::LayoutColumns,
+        "Columnas",
+        false,
+        0,
+        Some("Mostrar".into()),
+        MenuPlacement::BelowEnd,
+        208.0,
+        false,
+        col_items,
+        |this, k, _w, cx| {
+            match k {
+                "date" => this.docs_show_date = !this.docs_show_date,
+                "due" => this.docs_show_due = !this.docs_show_due,
+                _ => {}
+            }
+            cx.notify();
+        },
+        p,
+        cx,
+    ));
+    if cur_n > 0 || !q.is_empty() {
+        filter_btns.push(
+            hero_button("dc-clr-all", "Quitar filtros", BtnVariant::Ghost, p)
+                .on_click(cx.listener(|this, _ev, w, cx| {
+                    this.docs_currency_picked.clear();
+                    this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    let toolbar = Toolbar::new("dc-toolbar")
+        .left(tabs)
+        .filters(filter_btns)
+        .search(crate::shared::search_field(app, "dc-q-clr", SearchWidth::Sm, p, cx));
 
-    page.child(div().w_full().flex().flex_col().gap(px(12.0)).child(toolbar).child(table)).into_any_element()
+    page.child(render_grid(app, doc_type, rows, toolbar, p, cx)).into_any_element()
 }
 
 /// `SalesCharts` de `Documentos.jsx:47`: en facturas, lo facturado y lo cobrado de cada mes y cómo
@@ -661,7 +670,7 @@ fn sales_charts(app: &SchwarckApp, doc_type: &str, rows: &[DocRow], p: Palette, 
     }
 }
 
-fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, toolbar: Toolbar, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let invoice = doc_type == "invoice";
     let all_ids: Vec<String> = rows.iter().map(|r| r.d.id.clone()).collect();
     let sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
@@ -671,32 +680,22 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
     const W_DATE: f32 = 104.0;
     const W_DUE: f32 = 124.0;
     const W_TOTAL: f32 = 148.0;
-    const W_STATUS: f32 = 132.0;
+    const W_STATUS: f32 = 148.0;
 
+    let sel_state = if sel_n > 0 && sel_n == all_ids.len() {
+        CheckState::Checked
+    } else if sel_n > 0 {
+        CheckState::Indeterminate
+    } else {
+        CheckState::Unchecked
+    };
     let mut headers: Vec<AnyElement> = vec![
-        div()
-            .w(px(40.0))
-            .flex()
-            .justify_center()
-            .child(
-                hero_checkbox(
-                    "dc-sel-all",
-                    "",
-                    None,
-                    if sel_n > 0 && sel_n == all_ids.len() {
-                        CheckState::Checked
-                    } else if sel_n > 0 {
-                        CheckState::Indeterminate
-                    } else {
-                        CheckState::Unchecked
-                    },
-                    false,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
-            )
-            .into_any_element(),
+        list_select_header(
+            "dc-sel-all",
+            sel_state,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)),
+            p,
+        ),
         grid_col_header("dc-s-num", "Número", Some(W_NUM), false, sorted_by("number"), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_docs_sort("number", cx)))
             .into_any_element(),
@@ -728,7 +727,7 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_docs_sort("status", cx)))
             .into_any_element(),
     );
-    headers.push(div().w(px(48.0)).flex_none().into_any_element());
+    headers.push(list_actions_header());
 
     let n_rows = rows.len();
     let row_els: Vec<AnyElement> = rows
@@ -741,24 +740,12 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
             let (st_label, st_tone) = forms::doc_status(&r.s);
             let did_sel = d.id.clone();
             let mut cells: Vec<AnyElement> = vec![
-                div()
-                    .w(px(40.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        hero_checkbox(
-                            ElementId::Name(format!("dc-chk-{}", d.id).into()),
-                            "",
-                            None,
-                            if is_sel { CheckState::Checked } else { CheckState::Unchecked },
-                            false,
-                            false,
-                            p,
-                        )
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&did_sel, cx))),
-                    )
-                    .into_any_element(),
+                list_select_cell(
+                    ElementId::Name(format!("dc-chk-{}", d.id).into()),
+                    is_sel,
+                    crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&did_sel, cx)),
+                    p,
+                ),
                 // `font-medium` con el número, o «Borrador» apagado.
                 div()
                     .w(px(W_NUM))
@@ -812,7 +799,36 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
                 total = total.child(div().text_xs().text_color(p.muted).child(format!("faltan {}", money(r.t.due, &d.currency))));
             }
             cells.push(total.into_any_element());
-            cells.push(div().w(px(W_STATUS)).flex_none().px(px(14.0)).child(soft_chip(st_label, st_tone, p)).into_any_element());
+            let status_el: AnyElement = if invoice {
+                StatusPill::read_only(format!("doc-{}", d.id), st_label, st_tone, p).into_any_element()
+            } else {
+                let did_st = d.id.clone();
+                let void_title = format!("¿Anular {}?", if d.number.is_empty() { "el borrador" } else { d.number.as_str() });
+                let cur_override = (r.s == "expired").then_some((st_label, st_tone));
+                crate::shared::status_menu_w(
+                    app,
+                    format!("doc-{}", d.id),
+                    &r.s,
+                    cur_override,
+                    forms::PROPOSAL_STATUS_CHOICES,
+                    MenuPlacement::BelowEnd,
+                    move |this, k, _w, cx| match k {
+                        "void" => this.request_void(
+                            VoidRequest { ids: vec![did_st.clone()], title: void_title.clone(), clear_selection: false },
+                            cx,
+                        ),
+                        "draft" => this.set_doc_status_toast(&did_st, "draft", "Volvió a borrador.", Tone::Default, cx),
+                        "sent" => this.set_doc_status_toast(&did_st, "sent", "Marcada como enviada.", Tone::Accent, cx),
+                        "viewed" => this.set_doc_status_toast(&did_st, "viewed", "Marcada como vista.", Tone::Accent, cx),
+                        "accepted" => this.set_doc_status_toast(&did_st, "accepted", "Marcada como aceptada.", Tone::Success, cx),
+                        "declined" => this.set_doc_status_toast(&did_st, "declined", "Marcada como rechazada.", Tone::Danger, cx),
+                        _ => {}
+                    },
+                    p,
+                    cx,
+                )
+            };
+            cells.push(div().w(px(W_STATUS)).flex_none().px(px(14.0)).child(status_el).into_any_element());
 
             let did_menu = d.id.clone();
             let mut menu_cell = div().relative().w(px(48.0)).flex_none().flex().justify_end().child(
@@ -856,12 +872,12 @@ fn render_grid(app: &SchwarckApp, doc_type: &'static str, rows: Vec<DocRow>, p: 
         })
         .collect();
 
-    // `minWidth = 720` del `DataGrid`: por debajo, la tabla se desliza de lado.
-    scroll_shadow("dc-list-ss", div()
-        .id("dc-list-x")
-        .w_full()
-        .overflow_x_scroll()
-        .child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, row_els, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0)
+    ListView::new("dc-list-x", p)
+        .toolbar(toolbar)
+        .min_width(740.0)
+        .headers(headers)
+        .rows(row_els)
+        .empty_message("No hay nada con esos filtros.")
         .into_any_element()
 }
 

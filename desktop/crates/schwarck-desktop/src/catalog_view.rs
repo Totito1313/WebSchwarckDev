@@ -12,7 +12,7 @@ use gpui::{
 };
 use schwarck_ui::{
     BtnSize, BtnVariant, Card, CardSurface, CardVariant, ChartSeries, CheckState, ChipVariant,
-    ControlSize, CopyButton, CopyOption, DonutPart, IconName, KpiSpec, LoaderVariant, MenuButton,
+    ControlSize, CopyButton, CopyOption, DonutPart, IconName, KpiSpec, ListView, LoaderVariant, MenuButton,
     MenuItem, MenuPlacement, PageHeader, Palette, Radius, ScrollArea, SearchWidth, Segmented,
     SegmentedItem, SeriesKind, Space, SplitButton, Stat, StatSize, StatusOption, StatusPill,
     Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TimelineEvent, Toast, Tone, UiTokenExt,
@@ -25,13 +25,13 @@ use schwarck_ui::{
     hero_date_popover, hero_date_trigger, hero_listbox_item, hero_loader, hero_radio,
     hero_select_popover, hero_select_trigger, hero_slider, hero_stepper_horizontal, hero_switch,
     hero_tag, hero_text_field, hero_timeline, icon, icon_button, kanban_card, kanban_column,
-    kpi_group_widget, pagination_bar, person_avatar, progress_circle, progress_meter,
+    kpi_group_widget, list_plain_header, pagination_bar, person_avatar, progress_circle, progress_meter,
     skeleton_box, soft_chip, status_chip, step_month, switch_field, toggle_button,
     toggle_button_group, toggle_group_item, trend_chip, widget, Toolbar,
 };
 
 const CAT_TABS: [(&str, &str, IconName); 5] = [
-    ("kit", "Kit base (Fase 2)", IconName::Sparkles),
+    ("kit", "Kit base (Fases 2–3)", IconName::Sparkles),
     ("buttons", "Botones y Selectores", IconName::Sliders),
     ("controls", "Controles HeroUI", IconName::Check),
     ("charts", "Gráficos y DataGrid", IconName::ChartLine),
@@ -1242,6 +1242,56 @@ fn render_tab_kit_base(
                 .child(Card::new(p).variant(CardSurface::Secondary).padding(Space::M).child(scroll_h)),
         );
 
+    let list_demo_card = Card::new(p)
+        .header(
+            "ListView (tabla cerrada con grupos, sombra lateral y StatusPill)",
+            Some("Usado en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos, Cobros y Tareas.".into()),
+            None,
+        )
+        .child(
+            ListView::new("cat-kit-lv", p)
+                .min_width(540.0)
+                .headers(vec![
+                    list_plain_header("Concepto", None, false, p),
+                    list_plain_header("Estado", Some(148.0), false, p),
+                    list_plain_header("Importe", Some(120.0), true, p),
+                ])
+                .group(
+                    "Diciembre 2026",
+                    Some("2 elementos".into()),
+                    Some("$1.850".into()),
+                    12.0,
+                    vec![
+                        data_grid_row_at(
+                            0,
+                            2,
+                            "cat-kit-lv-r0",
+                            false,
+                            vec![
+                                div().flex_1().min_w(px(0.0)).px(px(14.0)).truncate().text_color(p.fg).child("Propuesta rediseño web").into_any_element(),
+                                div().w(px(148.0)).flex_none().px(px(14.0)).child(StatusPill::read_only("cat-lv-s0", "Enviada", Tone::Accent, p)).into_any_element(),
+                                div().w(px(120.0)).flex_none().px(px(14.0)).flex().justify_end().text_color(p.fg).child("$1.200").into_any_element(),
+                            ],
+                            p,
+                        )
+                        .into_any_element(),
+                        data_grid_row_at(
+                            1,
+                            2,
+                            "cat-kit-lv-r1",
+                            false,
+                            vec![
+                                div().flex_1().min_w(px(0.0)).px(px(14.0)).truncate().text_color(p.fg).child("Mantenimiento mensual").into_any_element(),
+                                div().w(px(148.0)).flex_none().px(px(14.0)).child(StatusPill::read_only("cat-lv-s1", "Aceptada", Tone::Success, p)).into_any_element(),
+                                div().w(px(120.0)).flex_none().px(px(14.0)).flex().justify_end().text_color(p.fg).child("$650").into_any_element(),
+                            ],
+                            p,
+                        )
+                        .into_any_element(),
+                    ],
+                ),
+        );
+
     div()
         .w_full()
         .flex()
@@ -1250,5 +1300,6 @@ fn render_tab_kit_base(
         .child(toolbar_card)
         .child(actions_card)
         .child(stats_card)
+        .child(list_demo_card)
         .child(toast_and_scroll)
 }

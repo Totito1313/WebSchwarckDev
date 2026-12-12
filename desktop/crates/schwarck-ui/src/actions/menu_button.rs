@@ -148,9 +148,11 @@ impl RenderOnce for MenuButton {
         let p = self.p;
         let trigger_h = if self.filter_style { ControlSize::Sm.height() } else { self.size.height() };
 
+        let trig_id = format!("mb-{}", self.id);
+        let trig_dbg = trig_id.clone();
         let mut trigger = if self.filter_style {
             data_grid_filter_button(
-                ElementId::Name(format!("mb-{}", self.id).into()),
+                ElementId::Name(trig_id.into()),
                 self.icon.unwrap_or(IconName::Funnel),
                 self.label,
                 self.active,
@@ -164,7 +166,7 @@ impl RenderOnce for MenuButton {
                 ControlSize::Lg => BtnSize::Lg,
             };
             button(
-                ElementId::Name(format!("mb-{}", self.id).into()),
+                ElementId::Name(trig_id.into()),
                 self.label,
                 self.variant,
                 btn_size,
@@ -175,6 +177,7 @@ impl RenderOnce for MenuButton {
                 p,
             )
         }
+        .debug_selector(move || trig_dbg.clone())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
         if let Some(cb) = self.on_toggle {

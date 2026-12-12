@@ -161,17 +161,31 @@ pub fn render_customers(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     if let Some(id) = app.customer_page.clone() {
         return render_customer_page(app, &id, p, cx);
     }
-    let page = div().w_full().flex().flex_col().gap(px(24.0)).child(page_header(
-        "VENTAS",
-        "Clientes",
-        "Sus datos se copian en cada documento nuevo.",
-        Some(
-            hero_button_md("cu-new", Some(IconName::PersonPlus), "Nuevo cliente", BtnVariant::Primary, p)
-                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCustomer, w, cx)))
-                .into_any_element(),
-        ),
-        p,
-    ));
+    let total_n = app.snapshot.customers.len();
+    let q = app.in_ventas_search.read(cx).value().to_string();
+    let rows = customer_rows(app, &q);
+    let currencies = customer_currencies(&app.snapshot.customers);
+    let sit_n = app.customers_filters_picked.len();
+    let cur_n = if currencies.len() > 1 { app.customers_currency_picked.len() } else { 0 };
+    let filtering = sit_n + cur_n > 0 || !q.trim().is_empty();
+    let subtitle = if total_n == 0 {
+        "Sus datos se copian en cada documento nuevo.".to_string()
+    } else {
+        format!(
+            "{total_n} {} · Sus datos se copian en cada documento nuevo.{}",
+            if total_n == 1 { "cliente" } else { "clientes" },
+            if filtering { format!(" · se ven {} de {total_n}", rows.len()) } else { String::new() }
+        )
+    };
+    let page = div().w_full().flex().flex_col().gap_token(Space::Xl).child(
+        PageHeader::new("Clientes", p)
+            .eyebrow("VENTAS")
+            .description(subtitle)
+            .action(
+                hero_button_md("cu-new", Some(IconName::PersonPlus), "Nuevo cliente", BtnVariant::Primary, p)
+                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCustomer, w, cx))),
+            ),
+    );
 
     if app.snapshot.customers.is_empty() {
         return page
@@ -189,194 +203,168 @@ pub fn render_customers(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
             .into_any_element();
     }
 
-    let q = app.in_ventas_search.read(cx).value().to_string();
-    let rows = customer_rows(app, &q);
-    let currencies = customer_currencies(&app.snapshot.customers);
-    let sit_n = app.customers_filters_picked.len();
-    let cur_n = if currencies.len() > 1 { app.customers_currency_picked.len() } else { 0 };
-
-    /* Barra del `DataGrid` (`DataGrid.jsx:124-246`): buscador `sm:w-64`, un `Dropdown` por filtro, «Orden»,
-     * «Columnas» y «Quitar filtros». Los de selección múltiple se quedan abiertos al marcar. */
-    let dropdown = |key: &'static str, btn: gpui::Stateful<Div>, menu: Option<AnyElement>, cx: &mut Context<SchwarckApp>| -> Div {
-        let mut wrap = div().relative().child(
-            btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_combobox(key, cx))),
-        );
-        if let Some(m) = menu {
-            wrap = wrap.child(div().absolute().top(px(38.0)).left(px(0.0)).child(m));
-        }
-        wrap
-    };
-
-    let sit_menu = (app.active_combobox == Some("cust-situacion")).then(|| {
-        let items: Vec<AnyElement> = SITUATION
-            .into_iter()
-            .map(|(k, label)| {
-                dropdown_check_item(ElementId::Name(format!("cu-sit-{k}").into()), label, None, app.customers_filters_picked.contains(k), p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_customer_filter_opt(k, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
-    });
-    let mut toolbar = div()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .child(crate::shared::search_field(app, "cu-q-clr", SearchWidth::Sm, p, cx))
-        .child(dropdown(
-            "cust-situacion",
-            data_grid_filter_button("cu-btn-sit", IconName::Funnel, "Situación", sit_n > 0, sit_n, p),
-            sit_menu,
-            cx,
-        ));
+    // Barra del `DataGrid` con `Toolbar` + `MenuButton::filter` + `SearchField::Sm`.
+    let sit_items: Vec<MenuItem> = SITUATION
+        .into_iter()
+        .map(|(k, label)| MenuItem::new(k, label).selected(app.customers_filters_picked.contains(k)))
+        .collect();
+    let mut filter_btns: Vec<AnyElement> = vec![crate::shared::filter_menu(
+        app,
+        "cust-situacion",
+        IconName::Funnel,
+        "Situación",
+        sit_n > 0,
+        sit_n,
+        None,
+        MenuPlacement::BelowStart,
+        208.0,
+        false,
+        sit_items,
+        |this, k, _w, cx| {
+            let key = match k {
+                "due" => "due",
+                "overdue" => "overdue",
+                "projects" => "projects",
+                _ => "none",
+            };
+            this.toggle_customer_filter_opt(key, cx);
+        },
+        p,
+        cx,
+    )];
 
     if currencies.len() > 1 {
-        let cur_menu = (app.active_combobox == Some("cust-moneda")).then(|| {
-            let items: Vec<AnyElement> = currencies
-                .iter()
-                .map(|code| {
-                    let code_c = code.clone();
-                    dropdown_check_item(ElementId::Name(format!("cu-cur-{code}").into()), code.clone(), None, app.customers_currency_picked.contains(code), p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_customer_currency(&code_c, cx)))
-                        .into_any_element()
-                })
-                .collect();
-            context_menu_popover(app.combobox_seq, None, items, 208.0, p).into_any_element()
-        });
-        toolbar = toolbar.child(dropdown(
+        let cur_items: Vec<MenuItem> = currencies
+            .iter()
+            .map(|code| MenuItem::new(code.clone(), code.clone()).selected(app.customers_currency_picked.contains(code)))
+            .collect();
+        filter_btns.push(crate::shared::filter_menu(
+            app,
             "cust-moneda",
-            data_grid_filter_button("cu-btn-cur", IconName::Funnel, "Moneda", cur_n > 0, cur_n, p),
-            cur_menu,
+            IconName::Funnel,
+            "Moneda",
+            cur_n > 0,
+            cur_n,
+            None,
+            MenuPlacement::BelowStart,
+            208.0,
+            false,
+            cur_items,
+            |this, code, _w, cx| this.toggle_customer_currency(code, cx),
+            p,
             cx,
         ));
     }
 
-    let ord_menu = (app.active_combobox == Some("cust-orden")).then(|| {
-        let mut items: Vec<AnyElement> = Vec::new();
-        for (col, label) in SORTABLE {
-            for (dir, arrow) in [(SortDir::Asc, "↑"), (SortDir::Desc, "↓")] {
-                items.push(
-                    dropdown_check_item(
-                        ElementId::Name(format!("cu-ord-{col}-{arrow}").into()),
-                        label,
-                        Some(arrow.into()),
-                        app.customers_sort == (col, dir),
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.customers_sort = (col, dir);
-                        this.active_combobox = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                );
-            }
+    let mut ord_items: Vec<MenuItem> = Vec::new();
+    for (col, label) in SORTABLE {
+        for (dir, arrow, tag) in [(SortDir::Asc, "↑", "asc"), (SortDir::Desc, "↓", "desc")] {
+            ord_items.push(
+                MenuItem::new(format!("{col}:{tag}"), label)
+                    .trailing(arrow)
+                    .selected(app.customers_sort == (col, dir)),
+            );
         }
-        context_menu_popover(app.combobox_seq, None, items, 224.0, p).into_any_element()
-    });
-    toolbar = toolbar.child(dropdown(
+    }
+    filter_btns.push(crate::shared::filter_menu(
+        app,
         "cust-orden",
-        data_grid_filter_button("cu-btn-ord", IconName::ArrowUpArrowDown, "Orden", true, 0, p),
-        ord_menu,
+        IconName::ArrowUpArrowDown,
+        "Orden",
+        true,
+        0,
+        None,
+        MenuPlacement::BelowStart,
+        224.0,
+        true,
+        ord_items,
+        |this, key, _w, cx| {
+            if let Some((col, tag)) = key.split_once(':') {
+                let c = match col {
+                    "email" => "email",
+                    "billed" => "billed",
+                    "due" => "due",
+                    "projects" => "projects",
+                    _ => "name",
+                };
+                let d = if tag == "asc" { SortDir::Asc } else { SortDir::Desc };
+                this.customers_sort = (c, d);
+                cx.notify();
+            }
+        },
+        p,
         cx,
     ));
 
-    let col_menu = (app.active_combobox == Some("cust-columnas")).then(|| {
-        let items: Vec<AnyElement> = vec![
-            dropdown_check_item("cu-col-em", "Correo", None, app.customers_show_email, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.customers_show_email = !this.customers_show_email;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            dropdown_check_item("cu-col-ph", "Teléfono", None, app.customers_show_phone, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.customers_show_phone = !this.customers_show_phone;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            dropdown_check_item("cu-col-pr", "Proyectos", None, app.customers_show_projects, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.customers_show_projects = !this.customers_show_projects;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ];
-        context_menu_popover(app.combobox_seq, Some("Mostrar".into()), items, 208.0, p).into_any_element()
-    });
-    toolbar = toolbar.child(dropdown(
+    let col_items = vec![
+        MenuItem::new("email", "Correo").selected(app.customers_show_email),
+        MenuItem::new("phone", "Teléfono").selected(app.customers_show_phone),
+        MenuItem::new("projects", "Proyectos").selected(app.customers_show_projects),
+    ];
+    filter_btns.push(crate::shared::filter_menu(
+        app,
         "cust-columnas",
-        data_grid_filter_button("cu-btn-col", IconName::LayoutColumns, "Columnas", false, 0, p),
-        col_menu,
+        IconName::LayoutColumns,
+        "Columnas",
+        false,
+        0,
+        Some("Mostrar".into()),
+        MenuPlacement::BelowStart,
+        208.0,
+        false,
+        col_items,
+        |this, k, _w, cx| {
+            match k {
+                "email" => this.customers_show_email = !this.customers_show_email,
+                "phone" => this.customers_show_phone = !this.customers_show_phone,
+                "projects" => this.customers_show_projects = !this.customers_show_projects,
+                _ => {}
+            }
+            cx.notify();
+        },
+        p,
         cx,
     ));
     if sit_n + cur_n > 0 || !q.is_empty() {
-        toolbar = toolbar.child(hero_button("cu-clr-all", "Quitar filtros", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, w, cx| {
-            this.customers_filters_picked.clear();
-            this.customers_currency_picked.clear();
-            this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
-            cx.notify();
-        })));
+        filter_btns.push(
+            hero_button("cu-clr-all", "Quitar filtros", BtnVariant::Ghost, p)
+                .on_click(cx.listener(|this, _ev, w, cx| {
+                    this.customers_filters_picked.clear();
+                    this.customers_currency_picked.clear();
+                    this.in_ventas_search.update(cx, |s, cx| s.set_value("", w, cx));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
     }
 
-    // Sin filas: el aviso ocupa el sitio de la tabla (`DataGrid.jsx:248-249`).
-    let table = if rows.is_empty() {
-        div()
-            .w_full()
-            .rounded(px(24.0))
-            .border_1()
-            .border_dashed()
-            .border_color(p.border)
-            .px(px(24.0))
-            .py(px(40.0))
-            .text_center()
-            .text_sm()
-            .text_color(p.muted)
-            .child("No hay nada con esos filtros.")
-            .into_any_element()
-    } else {
-        render_grid(app, rows, p, cx)
-    };
+    let toolbar = Toolbar::new("cu-toolbar")
+        .search(crate::shared::search_field(app, "cu-q-clr", SearchWidth::Sm, p, cx))
+        .filters(filter_btns);
 
-    page.child(div().w_full().flex().flex_col().gap(px(12.0)).child(toolbar).child(table)).into_any_element()
+    page.child(render_grid(app, rows, toolbar, p, cx)).into_any_element()
 }
 
-fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, toolbar: Toolbar, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let all_ids: Vec<String> = rows.iter().map(|r| r.c.id.clone()).collect();
     let sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
     let (sort_col, sort_dir) = app.customers_sort;
     let sorted_by = |col: &str| (sort_col == col).then_some(sort_dir);
-    let plain_header = |label: &'static str, w: f32| {
-        div().w(px(w)).flex_none().h(px(36.0)).px(px(14.0)).flex().items_center().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(label)
-    };
 
+    let sel_state = if sel_n > 0 && sel_n == all_ids.len() {
+        CheckState::Checked
+    } else if sel_n > 0 {
+        CheckState::Indeterminate
+    } else {
+        CheckState::Unchecked
+    };
     let mut headers: Vec<AnyElement> = vec![
-        div()
-            .w(px(40.0))
-            .flex()
-            .justify_center()
-            .child(
-                hero_checkbox(
-                    "cu-sel-all",
-                    "",
-                    None,
-                    if sel_n > 0 && sel_n == all_ids.len() {
-                        CheckState::Checked
-                    } else if sel_n > 0 {
-                        CheckState::Indeterminate
-                    } else {
-                        CheckState::Unchecked
-                    },
-                    false,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
-            )
-            .into_any_element(),
+        list_select_header(
+            "cu-sel-all",
+            sel_state,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)),
+            p,
+        ),
         grid_col_header("cu-s-name", "Cliente", None, false, sorted_by("name"), p)
             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_customers_sort("name", cx)))
             .into_any_element(),
@@ -389,7 +377,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
         );
     }
     if app.customers_show_phone {
-        headers.push(plain_header("Teléfono", 130.0).into_any_element());
+        headers.push(list_plain_header("Teléfono", Some(130.0), false, p));
     }
     headers.push(
         grid_col_header("cu-s-bil", "Facturado", Some(124.0), true, sorted_by("billed"), p)
@@ -408,7 +396,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
                 .into_any_element(),
         );
     }
-    headers.push(div().w(px(48.0)).flex_none().into_any_element());
+    headers.push(list_actions_header());
 
     let n_rows = rows.len();
     let row_els: Vec<AnyElement> = rows
@@ -422,24 +410,12 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
 
             let cid_sel = c.id.clone();
             let mut cells: Vec<AnyElement> = vec![
-                div()
-                    .w(px(40.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        hero_checkbox(
-                            ElementId::Name(format!("cu-chk-{}", c.id).into()),
-                            "",
-                            None,
-                            if is_sel { CheckState::Checked } else { CheckState::Unchecked },
-                            false,
-                            false,
-                            p,
-                        )
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&cid_sel, cx))),
-                    )
-                    .into_any_element(),
+                list_select_cell(
+                    ElementId::Name(format!("cu-chk-{}", c.id).into()),
+                    is_sel,
+                    crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&cid_sel, cx)),
+                    p,
+                ),
                 // `Person` + nombre `font-medium` y, debajo, la empresa, el correo o el teléfono.
                 div()
                     .flex_1()
@@ -539,12 +515,12 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, p: Palette, cx: &mut C
         })
         .collect();
 
-    // `minWidth={640}`: por debajo, la tabla se desliza de lado.
-    scroll_shadow("cu-list-ss", div()
-        .id("cu-list-x")
-        .w_full()
-        .overflow_x_scroll()
-        .child(div().min_w(px(640.0)).child(data_grid_shell(None, headers, row_els, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0)
+    ListView::new("cu-list-x", p)
+        .toolbar(toolbar)
+        .min_width(640.0)
+        .headers(headers)
+        .rows(row_els)
+        .empty_message("No hay nada con esos filtros.")
         .into_any_element()
 }
 

@@ -90,6 +90,7 @@ pub struct MenuItem {
     pub key: SharedString,
     pub label: SharedString,
     pub description: Option<SharedString>,
+    pub trailing: Option<SharedString>,
     pub icon: Option<IconName>,
     pub dot_tone: Option<Tone>,
     pub selected: bool,
@@ -104,6 +105,7 @@ impl MenuItem {
             key: key.into(),
             label: label.into(),
             description: None,
+            trailing: None,
             icon: None,
             dot_tone: None,
             selected: false,
@@ -117,6 +119,14 @@ impl MenuItem {
         let s: SharedString = text.into();
         if !s.is_empty() {
             self.description = Some(s);
+        }
+        self
+    }
+
+    pub fn trailing(mut self, text: impl Into<SharedString>) -> Self {
+        let s: SharedString = text.into();
+        if !s.is_empty() {
+            self.trailing = Some(s);
         }
         self
     }
@@ -277,6 +287,9 @@ impl RenderOnce for Menu {
 
             row = row.child(text_col);
 
+            if let Some(tr) = item.trailing {
+                row = row.child(div().flex_none().text_token(TextStyle::Caption).text_color(p.muted).child(tr));
+            }
             if item.selected {
                 row = row.child(div().flex_none().child(icon(IconName::Check, 14.0, p.accent_soft_fg)));
             }

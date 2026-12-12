@@ -4749,12 +4749,6 @@ impl SchwarckApp {
         }
     }
 
-    pub fn cycle_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
-        if let Ok(Some(t)) = self.db.cycle_task_status(task_id) {
-            self.reload(format!("Tarea '{}' actualizada", t.title), Tone::Accent, cx);
-        }
-    }
-
     /// `billWork` con todo lo pendiente del proyecto, agrupado por tarea.
     pub fn bill_project_hours(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let (entries, tasks): (Vec<String>, Vec<String>) = {
@@ -7560,12 +7554,27 @@ mod create_panel_tests {
                     ..Default::default()
                 })
                 .expect("factura");
+            let _ = a
+                .db
+                .save_doc(DocRecord {
+                    doc_type: "proposal".into(),
+                    status: "sent".into(),
+                    number: "PRO-2026-0001".into(),
+                    currency: "USD".into(),
+                    issue_date: today_iso(),
+                    items: vec![DocLineItem { name: "Rediseño".into(), qty: 1.0, price: 800.0, ..Default::default() }],
+                    ..Default::default()
+                })
+                .expect("propuesta");
             a.refresh_data();
         });
-        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        // Fase 3: a 1280 px todas las barras (pestañas + filtros + buscador) caben en una sola fila;
+        // en ventana estrecha (760 px) bajan limpiamente a dos filas. Además los `StatusPill` de
+        // Leads, Propuestas y Tareas cambian el estado con menú (sin clic ciego).
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
         let one_row = |cx: &mut gpui::VisualTestContext, id: &'static str| {
             let b = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
-            assert!(f32::from(b.size.height) < 60.0, "{id} en una fila: {b:?}");
+            assert!(f32::from(b.size.height) < 60.0, "{id} en una fila a 1280 px: {b:?}");
         };
         app.update(cx, |a, cx| a.go_section(Section::Leads, cx));
         frames(cx);
@@ -7574,13 +7583,53 @@ mod create_panel_tests {
         app.update(cx, |a, cx| a.set_leads_view(1, cx));
         frames(cx);
         one_row(cx, "ld-toolbar");
+        let lead_id = app.read_with(cx, |a, _| a.snapshot.leads[0].id.clone());
+        real_click(cx, &format!("stm-ld-st-{lead_id}"));
+        real_click(cx, &format!("stm-ld-st-{lead_id}-qualified"));
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.leads.iter().find(|l| l.id == lead_id).unwrap().stage.clone()), "qualified");
+
+        app.update(cx, |a, cx| a.go_section(Section::Clientes, cx));
+        frames(cx);
+        one_row(cx, "cu-toolbar");
+
+        app.update(cx, |a, cx| a.go_section(Section::Propuestas, cx));
+        frames(cx);
+        one_row(cx, "dc-toolbar");
+        let prop_id = app.read_with(cx, |a, _| a.snapshot.docs.iter().find(|d| d.doc_type == "proposal").unwrap().id.clone());
+        real_click(cx, &format!("stm-doc-{prop_id}"));
+        real_click(cx, &format!("stm-doc-{prop_id}-accepted"));
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.docs.iter().find(|d| d.id == prop_id).unwrap().status.clone()), "accepted");
+
+        // En ventana estrecha (760 px) la barra de Propuestas baja limpiamente a dos filas.
+        cx.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(900.0)));
+        frames(cx);
+        let narrow_tb = cx.debug_bounds("dc-toolbar").expect("dc-toolbar en estrecho");
+        assert!(f32::from(narrow_tb.size.height) >= 60.0, "dc-toolbar baja a dos filas en estrecho: {narrow_tb:?}");
+        cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
+
         app.update(cx, |a, cx| a.go_section(Section::Facturas, cx));
         frames(cx);
         one_row(cx, "dc-toolbar");
+
+        app.update(cx, |a, cx| a.go_section(Section::Gastos, cx));
+        frames(cx);
+        one_row(cx, "gs-toolbar");
+
+        app.update(cx, |a, cx| {
+            a.go_section(Section::Tareas, cx);
+            a.set_tasks_view(false, cx);
+        });
+        frames(cx);
+        let task_id = app.read_with(cx, |a, _| a.snapshot.tasks[0].id.clone());
+        real_click(cx, &format!("stm-tk-st-{task_id}"));
+        real_click(cx, &format!("stm-tk-st-{task_id}-review"));
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.tasks.iter().find(|t| t.id == task_id).unwrap().status.clone()), "review");
+
         app.update(cx, |a, cx| a.go_section(Section::Catalogo, cx));
         frames(cx);
         assert!(cx.debug_bounds("cat-mini").is_some());
         one_row(cx, "cat-toolbar");
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
         let landing = app.read_with(cx, |a, _| a.snapshot.catalog.iter().find(|c| c.name == "Landing page").map(|c| c.id.clone()).expect("landing"));
         app.update(cx, |a, cx| {
             a.catalog_filter = "unused";
@@ -7711,8 +7760,9 @@ mod create_panel_tests {
     }
 
     /// Un clic de verdad en el centro de lo marcado con `debug_selector`: mover, pulsar y soltar.
-    fn real_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
-        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("sin pintar: {selector}")).center();
+    fn real_click(cx: &mut gpui::VisualTestContext, selector: &str) {
+        let sel: &'static str = Box::leak(selector.to_string().into_boxed_str());
+        let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("sin pintar: {sel}")).center();
         let none = gpui::Modifiers::default();
         cx.simulate_mouse_move(at, None, none);
         cx.simulate_mouse_down(at, gpui::MouseButton::Left, none);

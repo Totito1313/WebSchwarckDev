@@ -24,16 +24,19 @@ use schwarck_core::work::duration_text;
 use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
     CardVariant, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
-    Palette, SeriesKind, SortDir, SwitchIcons, SwitchSize, TabsVariant, TimelineEvent, Tone,
+    ListView, MenuItem, MenuPlacement, PageHeader, Palette, SearchWidth, SeriesKind, SortDir, Space,
+    Stat, StatSize, StatusPill, SwitchIcons, SwitchSize, TabSpec, Tabs, TabsVariant, TimelineEvent,
+    Tone, Toolbar, UiTokenExt,
     animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
-    composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_filter_button, data_grid_row_at, data_grid_shell,
-    donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
+    composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
+    donut_chart_pro, dot_grid_backdrop, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
     kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
+    list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
-    SearchWidth, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
+    separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro,
 };
 use std::cell::Cell;
@@ -1798,19 +1801,22 @@ fn render_home_widget_slot(
                                                         icon(IconName::Play, 11.0, p.accent_soft_fg).into_any_element()
                                                     }),
                                             )
-                                            // Chip de estado clicable (cicla Por hacer -> En curso -> Revisión -> Hecha)
-                                            .child(
-                                                div()
-                                                    .id(ElementId::Name(format!("ht-st-{}", t.id).into()))
-                                                    .cursor_pointer()
-                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                        if !this.home_editing {
-                                                            this.cycle_task(&tid_cyc, cx);
-                                                        }
-                                                    }))
-                                                    .child(tag_chip(crate::forms::task_status(&t.status), p)),
-                                            )
+                                            // Píldora de estado con menú (Por hacer / En curso / Revisión / Hecho), sin clic ciego.
+                                            .child(if app.home_editing {
+                                                let (lbl, tone) = crate::forms::task_status(&t.status);
+                                                StatusPill::read_only(format!("ht-st-{}", t.id), lbl, tone, p).into_any_element()
+                                            } else {
+                                                let tid_st = tid_cyc.clone();
+                                                crate::shared::status_menu(
+                                                    app,
+                                                    format!("ht-task-{}", t.id),
+                                                    &t.status,
+                                                    crate::forms::TASK_STATUS_CHOICES,
+                                                    move |this, k, cx| this.move_task_status(&tid_st, k, cx),
+                                                    p,
+                                                    cx,
+                                                )
+                                            })
                                             // Botón `⋯` de microasignaciones (prioridad, fecha, estado, timer)
                                             .child(
                                                 icon_button(
@@ -4502,74 +4508,70 @@ pub fn render_leads(
     let closed_n = all.iter().filter(|l| l.stage == "won" || l.stage == "lost").count();
     let conv_txt = if closed_n > 0 { format!("{} %", ((won_n as f64 / closed_n as f64) * 100.0).round() as u32) } else { "—".into() };
 
-    // Los mini widgets de Análisis, debajo del título, para verlos desde Embudo y Lista.
+    // Los mini widgets de Análisis dentro de `PageHeader::stats`, visibles en Embudo y Lista.
     let delta_txt = |now: usize, before: usize| match change(now, before) {
         Some(d) => format!("{}{} % vs. el mes pasado", if d >= 0.0 { "+" } else { "" }, (d * 100.0).round() as i64),
         None => "Sin datos del mes pasado".to_string(),
     };
     let delta_tone = |now: usize, before: usize| change(now, before).map(|d| if d > 0.0 { Tone::Success } else if d < 0.0 { Tone::Danger } else { Tone::Default });
-    let mut new_stat = crate::shared::MiniStat::new("Nuevos este mes", now_new.to_string(), delta_txt(now_new, prev_new));
-    if let Some(t) = delta_tone(now_new, prev_new) {
-        new_stat = new_stat.tone(t);
-    }
-    let mini = crate::shared::mini_stats(
-        "ld-mini",
-        vec![
-            new_stat,
-            crate::shared::MiniStat::new("Ganados este mes", now_won.to_string(), delta_txt(now_won, prev_won)),
-            crate::shared::MiniStat::new("Conversión", conv_txt.clone(), format!("{closed_n} cerrados")),
-            crate::shared::MiniStat::new(
-                "Valor del embudo",
-                schwarck_core::models::money(weighted_sum, "USD"),
-                if due_today > 0 { format!("{due_today} con paso para hoy") } else { "Ponderado por la probabilidad".into() },
-            ),
-        ],
-        app.view_w,
-        p,
-    );
+    let lead_stats = vec![
+        Stat::new("Nuevos este mes", now_new.to_string(), p)
+            .size(StatSize::Sm)
+            .hint(delta_txt(now_new, prev_new))
+            .tone_opt(delta_tone(now_new, prev_new)),
+        Stat::new("Ganados este mes", now_won.to_string(), p)
+            .size(StatSize::Sm)
+            .hint(delta_txt(now_won, prev_won)),
+        Stat::new("Conversión", conv_txt.clone(), p)
+            .size(StatSize::Sm)
+            .hint(format!("{closed_n} cerrados")),
+        Stat::new("Valor del embudo", schwarck_core::models::money(weighted_sum, "USD"), p)
+            .size(StatSize::Sm)
+            .hint(if due_today > 0 { format!("{due_today} con paso para hoy") } else { "Ponderado por la probabilidad".into() }),
+    ];
 
     let view_idx = app.leads_view.min(2);
-    let view_tabs = sliding_tabs(
+    let view_key = match view_idx {
+        1 => "list",
+        2 => "analysis",
+        _ => "kanban",
+    };
+    let view_tabs = Tabs::new(
         &app.tabs_reg,
         "leads-view-tabs",
-        view_idx,
-        TabsVariant::Track,
         vec![
-            tab_item("ld-tab-k", None, "Embudo", view_idx == 0, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.set_leads_view(0, cx);
-                }))
-                .into_any_element(),
-            tab_item("ld-tab-l", None, "Lista", view_idx == 1, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.set_leads_view(1, cx);
-                }))
-                .into_any_element(),
-            tab_item("ld-tab-a", None, "Análisis", view_idx == 2, TabsVariant::Track, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.set_leads_view(2, cx);
-                }))
-                .into_any_element(),
+            TabSpec::new("kanban", "Embudo"),
+            TabSpec::new("list", "Lista"),
+            TabSpec::new("analysis", "Análisis"),
         ],
+        view_key,
         p,
-    );
+    )
+    .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
+        this.set_leads_view(match k {
+            "list" => 1,
+            "analysis" => 2,
+            _ => 0,
+        }, cx);
+    }));
+
+    let mut header = PageHeader::new("Leads", p)
+        .eyebrow("VENTAS")
+        .description(subtitle)
+        .action(
+            hero_button_md("ld-new", Some(IconName::Plus), "Nuevo lead", BtnVariant::Primary, p)
+                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewLead, w, cx))),
+        );
+    if !all.is_empty() && view_idx != 2 {
+        header = header.stats("ld-mini", lead_stats, app.view_w);
+    }
 
     let page = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(24.0))
-        .child(page_header(
-            "VENTAS",
-            "Leads",
-            subtitle,
-            Some(
-                hero_button_md("ld-new", Some(IconName::Plus), "Nuevo lead", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewLead, w, cx)))
-                    .into_any_element(),
-            ),
-            p,
-        ));
+        .gap_token(Space::Xl)
+        .child(header);
 
     if all.is_empty() {
         return page.child(empty_state(
@@ -4585,81 +4587,71 @@ pub fn render_leads(
         ));
     }
 
-    let st_open = app.active_combobox == Some("leads-etapa");
-    let src_open = app.active_combobox == Some("leads-fuente");
-
-    let mut st_wrap = div().relative().child(
-        data_grid_filter_button("ld-btn-st", IconName::Funnel, "Etapa", stages_picked > 0, stages_picked, p)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-etapa", cx))),
+    let stage_items: Vec<MenuItem> = schwarck_core::models::LEAD_STAGES
+        .iter()
+        .map(|&(k, lbl, _)| {
+            let (_, tone) = crate::forms::lead_stage(k);
+            MenuItem::new(k, lbl).dot_tone(tone).selected(app.leads_filter_stages.contains(k))
+        })
+        .collect();
+    let st_btn = crate::shared::filter_menu(
+        app,
+        "ld-etapa",
+        IconName::Funnel,
+        "Etapa",
+        stages_picked > 0,
+        stages_picked,
+        Some("Etapa".into()),
+        MenuPlacement::BelowEnd,
+        224.0,
+        false,
+        stage_items,
+        |this, k, _w, cx| {
+            if let Some(&(st, _, _)) = schwarck_core::models::LEAD_STAGES.iter().find(|s| s.0 == k) {
+                this.toggle_lead_stage_filter(st, cx);
+            }
+        },
+        p,
+        cx,
     );
-    if st_open {
-        let items: Vec<AnyElement> = schwarck_core::models::LEAD_STAGES
-            .iter()
-            .map(|&(k, lbl, _)| {
-                let on = app.leads_filter_stages.contains(k);
-                dropdown_check_item(ElementId::Name(format!("ld-flt-st-{k}").into()), lbl, None, on, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_lead_stage_filter(k, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        st_wrap = st_wrap.child(
-            div()
-                .absolute()
-                .top(px(38.0))
-                .right(px(0.0))
-                .child(combobox_popover(app.combobox_seq, "Etapa", vec![], items, 224.0, p)),
-        );
-    }
 
     let src_btn_label = src_filter.map(schwarck_core::models::lead_source_label).unwrap_or_else(|| "Fuente".into());
-    let mut src_wrap = div().relative().child(
-        data_grid_filter_button("ld-btn-src", IconName::Globe, src_btn_label, src_filter.is_some(), 0, p)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("leads-fuente", cx))),
-    );
-    if src_open {
-        let mut items: Vec<AnyElement> = vec![
-            dropdown_check_item("ld-flt-src-all", "Todas las fuentes", None, src_filter.is_none(), p)
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.leads_filter_source = None;
-                    this.active_combobox = None;
-                    this.selected_ids.clear();
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ];
-        for &(s, label) in crate::forms::LEAD_SOURCES {
-            let on = src_filter == Some(s);
-            items.push(
-                dropdown_check_item(ElementId::Name(format!("ld-flt-src-{s}").into()), label, None, on, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.leads_filter_source = Some(s.to_string());
-                        this.active_combobox = None;
-                        this.selected_ids.clear();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
-        src_wrap = src_wrap.child(
-            div()
-                .absolute()
-                .top(px(38.0))
-                .right(px(0.0))
-                .child(combobox_popover(app.combobox_seq, "Fuente", vec![], items, 224.0, p)),
-        );
+    let mut src_items: Vec<MenuItem> = vec![
+        MenuItem::new("_all", "Todas las fuentes").selected(src_filter.is_none()),
+    ];
+    for &(s, label) in crate::forms::LEAD_SOURCES {
+        src_items.push(MenuItem::new(s, label).selected(src_filter == Some(s)));
     }
+    let src_btn = crate::shared::filter_menu(
+        app,
+        "ld-fuente",
+        IconName::Globe,
+        src_btn_label,
+        src_filter.is_some(),
+        0,
+        Some("Fuente".into()),
+        MenuPlacement::BelowEnd,
+        224.0,
+        true,
+        src_items,
+        |this, k, _w, cx| {
+            this.leads_filter_source = if k == "_all" { None } else { Some(k.to_string()) };
+            this.selected_ids.clear();
+            cx.notify();
+        },
+        p,
+        cx,
+    );
 
-    // Embudo y Lista: los filtros, «Quitar filtros» y el buscador van a la derecha de las pestañas,
-    // en la misma fila (pedido de Alan). Análisis mira todos los leads y no lleva controles.
+    // Embudo y Lista: filtros, «Quitar filtros» y buscador a la derecha de las pestañas en `Toolbar`.
     let has_filters = stages_picked > 0 || src_filter.is_some() || !q.is_empty();
-    let mut controls: Vec<AnyElement> = Vec::new();
+    let mut filters: Vec<AnyElement> = Vec::new();
+    let search = (view_idx != 2).then(|| crate::shared::search_field(app, "ld-q-clr", SearchWidth::Sm, p, cx));
     if view_idx != 2 {
-        controls.push(st_wrap.into_any_element());
-        controls.push(src_wrap.into_any_element());
+        filters.push(st_btn);
+        filters.push(src_btn);
         if has_filters {
-            controls.push(
+            filters.push(
                 hero_button("ld-clr-all", "Quitar filtros", BtnVariant::Ghost, p)
                     .on_click(cx.listener(|this, _ev, w, cx| {
                         this.leads_filter_stages.clear();
@@ -4671,9 +4663,8 @@ pub fn render_leads(
                     .into_any_element(),
             );
         }
-        controls.push(crate::shared::search_field(app, "ld-q-clr", SearchWidth::Sm, p, cx).into_any_element());
     }
-    let toolbar = crate::shared::tabs_row("ld-toolbar", view_tabs, controls);
+    let toolbar = Toolbar::new("ld-toolbar").left(view_tabs).filters(filters).search_opt(search);
 
     let body: AnyElement = match view_idx {
         /* ── Embudo (`Leads.jsx:214-259` + `Kanban.jsx`): una columna de 264 px por etapa ── */
@@ -4756,48 +4747,28 @@ pub fn render_leads(
             let visible_sel_n = all_ids.iter().filter(|id| app.selected_ids.contains(*id)).count();
             let all_sel = !all_ids.is_empty() && visible_sel_n == all_ids.len();
 
+            let sel_state = if all_sel {
+                CheckState::Checked
+            } else if visible_sel_n > 0 {
+                CheckState::Indeterminate
+            } else {
+                CheckState::Unchecked
+            };
             let sorted_by = |c: &str| (sort_col == c).then_some(dir);
             let headers = vec![
-                div()
-                    .w(px(40.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        hero_checkbox(
-                            "ld-sel-all",
-                            "",
-                            None,
-                            if all_sel {
-                                CheckState::Checked
-                            } else if visible_sel_n > 0 {
-                                CheckState::Indeterminate
-                            } else {
-                                CheckState::Unchecked
-                            },
-                            false,
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_all(&all_ids, cx))),
-                    )
-                    .into_any_element(),
+                list_select_header(
+                    "ld-sel-all",
+                    sel_state,
+                    crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_all(&all_ids, cx)),
+                    p,
+                ),
                 grid_col_header("ld-s-nm", "Lead", None, false, sorted_by("name"), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_leads_sort("name", cx)))
                     .into_any_element(),
-                grid_col_header("ld-s-st", "Etapa", Some(128.0), false, sorted_by("stage"), p)
+                grid_col_header("ld-s-st", "Etapa", Some(148.0), false, sorted_by("stage"), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_leads_sort("stage", cx)))
                     .into_any_element(),
-                div()
-                    .w(px(150.0))
-                    .h(px(36.0))
-                    .px(px(14.0))
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.muted)
-                    .child("Fuente")
-                    .into_any_element(),
+                list_plain_header("Fuente", Some(150.0), false, p),
                 grid_col_header("ld-s-val", "Valor", Some(128.0), true, sorted_by("value"), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_leads_sort("value", cx)))
                     .into_any_element(),
@@ -4807,7 +4778,7 @@ pub fn render_leads(
                 grid_col_header("ld-s-cr", "Llegó", Some(96.0), false, sorted_by("created"), p)
                     .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_leads_sort("created", cx)))
                     .into_any_element(),
-                div().w(px(48.0)).into_any_element(),
+                list_actions_header(),
             ];
 
             let n_rows = sorted.len();
@@ -4925,30 +4896,30 @@ pub fn render_leads(
                     let source = lead_source_key(&l.source).map(lead_source_label).unwrap_or_else(|| "Otro".into());
                     let sub = [&l.interest, &l.company].into_iter().find(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| "—".into());
                     let currency = if l.currency.is_empty() { "USD" } else { l.currency.as_str() };
+                    let lid_st = l.id.clone();
+                    let stage_pill = crate::shared::status_menu_w(
+                        app,
+                        format!("ld-st-{}", l.id),
+                        &l.stage,
+                        None,
+                        crate::forms::LEAD_STAGE_CHOICES,
+                        MenuPlacement::BelowStart,
+                        move |this, k, w, cx| this.request_lead_stage(&lid_st, k, w, cx),
+                        p,
+                        cx,
+                    );
                     data_grid_row_at(
                         ri,
                         n_rows,
                         ElementId::Name(format!("ld-row-{}", l.id).into()),
                         is_sel,
                         vec![
-                            div()
-                                .w(px(40.0))
-                                .flex()
-                                .justify_center()
-                                .child(
-                                    hero_checkbox(
-                                        ElementId::Name(format!("ld-chk-{}", l.id).into()),
-                                        "",
-                                        None,
-                                        if is_sel { CheckState::Checked } else { CheckState::Unchecked },
-                                        false,
-                                        false,
-                                        p,
-                                    )
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&lid_sel, cx))),
-                                )
-                                .into_any_element(),
+                            list_select_cell(
+                                ElementId::Name(format!("ld-chk-{}", l.id).into()),
+                                is_sel,
+                                crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&lid_sel, cx)),
+                                p,
+                            ),
                             // `Person` + nombre `font-medium` y, debajo, el interés o la empresa.
                             div()
                                 .flex_1()
@@ -4956,7 +4927,7 @@ pub fn render_leads(
                                 .px(px(14.0))
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap_token(Space::S)
                                 .child(person_avatar(&name, p))
                                 .child(
                                     div()
@@ -4968,7 +4939,7 @@ pub fn render_leads(
                                         .child(div().truncate().text_xs().text_color(p.muted).child(sub)),
                                 )
                                 .into_any_element(),
-                            div().w(px(128.0)).px(px(14.0)).child(tag_chip(crate::forms::lead_stage(&l.stage), p)).into_any_element(),
+                            div().w(px(148.0)).flex_none().px(px(14.0)).child(stage_pill).into_any_element(),
                             div()
                                 .w(px(150.0))
                                 .px(px(14.0))
@@ -5014,19 +4985,12 @@ pub fn render_leads(
                     .into_any_element()
                 })
                 .collect();
-            // `renderEmptyState`: la tabla se queda con su cabecera y avisa dentro.
-            let rows = if rows.is_empty() {
-                vec![div().w_full().p(px(24.0)).text_center().text_sm().text_color(p.muted).child("Ningún lead coincide.").into_any_element()]
-            } else {
-                rows
-            };
-
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(scroll_shadow("ld-list-ss", div().id("ld-list-x").w_full().overflow_x_scroll().child(div().min_w(px(720.0)).child(data_grid_shell(None, headers, rows, p))), ScrollAxis::Horizontal, p.surface).rounded(16.0))
+            ListView::new("ld-list-x", p)
+                .min_width(740.0)
+                .headers(headers)
+                .rows(rows)
+                .keep_headers_on_empty(true)
+                .empty_message("Ningún lead coincide.")
                 .into_any_element()
         }
 
@@ -5202,7 +5166,7 @@ pub fn render_leads(
     };
 
     // `Tabs` > `Tabs.Panel className="pt-4"`: 16 px entre la barra y la vista.
-    page.when(view_idx != 2, |pg| pg.child(mini)).child(div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(body))
+    page.child(div().w_full().flex().flex_col().gap_token(Space::L).child(toolbar).child(body))
 }
 
 /// Lo que el catálogo sabe de cada servicio mirando los documentos emitidos: en cuántos sale, lo
@@ -5248,7 +5212,6 @@ pub fn render_catalog(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> impl IntoElement {
-    use crate::shared::MiniStat;
     use schwarck_core::models::{money, short_date_es};
     // `Catalogo.jsx`: filtra por nombre y descripción sin acentos ni mayúsculas (`plain`).
     let query = app.in_ventas_search.read(cx).value().to_string();
@@ -5258,103 +5221,129 @@ pub fn render_catalog(
     let used = |id: &str| usage.get(id).is_some_and(|u| u.docs > 0);
     let used_n = app.snapshot.catalog.iter().filter(|it| used(&it.id)).count();
 
-    let page = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(24.0))
-        .child(page_header(
-            "VENTAS",
-            "Catálogo",
-            format!("{total_n} {} · lo que vendes, listo para las facturas", if total_n == 1 { "servicio" } else { "servicios" }),
-            Some(
-                hero_button_md("srv-new", Some(IconName::Plus), "Nuevo servicio", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCatalogItem, w, cx)))
-                    .into_any_element(),
-            ),
-            p,
-        ));
+    let mut header = PageHeader::new("Catálogo", p)
+        .eyebrow("VENTAS")
+        .description(format!(
+            "{total_n} {} · lo que vendes, listo para las facturas",
+            if total_n == 1 { "servicio" } else { "servicios" }
+        ))
+        .action(
+            hero_button_md("srv-new", Some(IconName::Plus), "Nuevo servicio", BtnVariant::Primary, p)
+                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCatalogItem, w, cx))),
+        );
 
     if app.snapshot.catalog.is_empty() {
-        return page.child(empty_state(
-            IconName::Box,
-            "El catálogo está vacío",
-            "Guarda lo que vendes con su precio y añádelo a una factura con un clic.",
-            Some(
-                hero_button_md("srv-emp", None, "Nuevo servicio", BtnVariant::Primary, p)
-                    .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCatalogItem, w, cx)))
-                    .into_any_element(),
-            ),
-            p,
-        ));
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_token(Space::Xl)
+            .child(header)
+            .child(empty_state(
+                IconName::Box,
+                "El catálogo está vacío",
+                "Guarda lo que vendes con su precio y añádelo a una factura con un clic.",
+                Some(
+                    hero_button_md("srv-emp", None, "Nuevo servicio", BtnVariant::Primary, p)
+                        .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::NewCatalogItem, w, cx)))
+                        .into_any_element(),
+                ),
+                p,
+            ));
     }
 
-    // Mini widgets: cuántos hay y cuántos se usan, el más pedido, lo facturado este año con el
-    // catálogo (en USD) y lo que lleva tiempo sin salir.
+    // Mini widgets en `PageHeader::stats`: cuántos hay, el más pedido, facturado y sin salir.
     let top = app.snapshot.catalog.iter().filter(|it| used(&it.id)).max_by_key(|it| usage.get(&it.id).map_or(0, |u| u.docs));
     let billed_usd: f64 = app.snapshot.catalog.iter().filter(|it| it.currency.is_empty() || it.currency == "USD").map(|it| usage.get(&it.id).map_or(0.0, |u| u.billed_year)).sum();
     let cutoff = schwarck_core::models::add_days_iso(&today_iso(), -90);
     let stale = app.snapshot.catalog.iter().filter(|it| usage.get(&it.id).is_none_or(|u| u.last.is_empty() || u.last < cutoff)).count();
-    let mini = crate::shared::mini_stats(
-        "cat-mini",
-        vec![
-            MiniStat::new("Servicios", total_n.to_string(), format!("{used_n} ya salieron en documentos")),
-            match top {
-                Some(it) => MiniStat::new("El más pedido", it.name.clone(), format!("En {} documentos", usage.get(&it.id).map_or(0, |u| u.docs))),
-                None => MiniStat::new("El más pedido", "—", "Ninguno usado todavía"),
-            },
-            MiniStat::new("Facturado este año", money(billed_usd, "USD"), "Con servicios del catálogo"),
-            if stale > 0 { MiniStat::new("Sin salir en 90 días", stale.to_string(), "Revisa si siguen vigentes").tone(Tone::Warning) } else { MiniStat::new("Sin salir en 90 días", "0", "Todo se está usando") },
-        ],
-        app.view_w,
-        p,
-    );
+    let cat_stats = vec![
+        Stat::new("Servicios", total_n.to_string(), p)
+            .size(StatSize::Sm)
+            .hint(format!("{used_n} ya salieron en documentos")),
+        match top {
+            Some(it) => Stat::new("El más pedido", it.name.clone(), p)
+                .size(StatSize::Sm)
+                .hint(format!("En {} documentos", usage.get(&it.id).map_or(0, |u| u.docs))),
+            None => Stat::new("El más pedido", "—", p)
+                .size(StatSize::Sm)
+                .hint("Ninguno usado todavía"),
+        },
+        Stat::new("Facturado este año", money(billed_usd, "USD"), p)
+            .size(StatSize::Sm)
+            .hint("Con servicios del catálogo"),
+        if stale > 0 {
+            Stat::new("Sin salir en 90 días", stale.to_string(), p)
+                .size(StatSize::Sm)
+                .hint("Revisa si siguen vigentes")
+                .tone(Tone::Warning)
+        } else {
+            Stat::new("Sin salir en 90 días", "0", p)
+                .size(StatSize::Sm)
+                .hint("Todo se está usando")
+        },
+    ];
+    header = header.stats("cat-mini", cat_stats, app.view_w);
+    let page = div().w_full().flex().flex_col().gap_token(Space::Xl).child(header);
 
-    // Pestañas (todos, en uso, sin usar) y a la derecha el orden y el buscador.
-    let defs: [(&'static str, &'static str, usize); 3] = [("all", "Todos", total_n), ("used", "En uso", used_n), ("unused", "Sin usar", total_n - used_n)];
-    let f_idx = defs.iter().position(|d| d.0 == app.catalog_filter).unwrap_or(0);
-    let tabs = sliding_tabs(
+    // Pestañas (todos, en uso, sin usar) y a la derecha el orden y el buscador en `Toolbar`.
+    let tabs = Tabs::new(
         &app.tabs_reg,
         "cat-filter-tabs",
-        f_idx,
-        TabsVariant::Track,
-        defs.iter()
-            .enumerate()
-            .map(|(i, &(k, label, n))| {
-                tab_item(ElementId::Name(format!("cat-f-{k}").into()), None, label, i == f_idx, TabsVariant::Track, p)
-                    .child(div().ml(px(-2.0)).text_xs().text_color(p.muted).child(n.to_string()))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.catalog_filter = k;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect(),
+        vec![
+            TabSpec::new("all", "Todos").badge(total_n.to_string()),
+            TabSpec::new("used", "En uso").badge(used_n.to_string()),
+            TabSpec::new("unused", "Sin usar").badge((total_n - used_n).to_string()),
+        ],
+        app.catalog_filter,
         p,
-    );
-    const SORTS: [(&str, &str); 5] = [("name", "Nombre"), ("price_asc", "Precio, de menor a mayor"), ("price_desc", "Precio, de mayor a menor"), ("used", "Los más usados"), ("recent", "Usados hace poco")];
+    )
+    .on_pick(crate::shared::cb1(cx, |this, k: &'static str, _w, cx| {
+        this.catalog_filter = k;
+        cx.notify();
+    }));
+
+    const SORTS: [(&str, &str); 5] = [
+        ("name", "Nombre"),
+        ("price_asc", "Precio, de menor a mayor"),
+        ("price_desc", "Precio, de mayor a menor"),
+        ("used", "Los más usados"),
+        ("recent", "Usados hace poco"),
+    ];
     let sort_label = SORTS.iter().find(|s| s.0 == app.catalog_sort).map_or("Nombre", |s| s.1);
-    let mut sort_wrap = div().relative().child(
-        data_grid_filter_button("cat-btn-ord", IconName::ArrowUpArrowDown, "Orden", app.catalog_sort != "name", 0, p)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("cat-orden", cx))),
+    let sort_items: Vec<MenuItem> = SORTS
+        .iter()
+        .map(|&(k, label)| MenuItem::new(k, label).selected(app.catalog_sort == k))
+        .collect();
+    let sort_btn = crate::shared::filter_menu(
+        app,
+        "cat-orden",
+        IconName::ArrowUpArrowDown,
+        "Orden",
+        app.catalog_sort != "name",
+        0,
+        Some(format!("Orden: {sort_label}").into()),
+        MenuPlacement::BelowEnd,
+        240.0,
+        true,
+        sort_items,
+        |this, k, _w, cx| {
+            this.catalog_sort = match k {
+                "price_asc" => "price_asc",
+                "price_desc" => "price_desc",
+                "used" => "used",
+                "recent" => "recent",
+                _ => "name",
+            };
+            cx.notify();
+        },
+        p,
+        cx,
     );
-    if app.active_combobox == Some("cat-orden") {
-        let items: Vec<AnyElement> = SORTS
-            .iter()
-            .map(|&(k, label)| {
-                dropdown_check_item(ElementId::Name(format!("cat-ord-{k}").into()), label, None, app.catalog_sort == k, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.catalog_sort = k;
-                        this.active_combobox = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        sort_wrap = sort_wrap.child(div().absolute().top(px(38.0)).right(px(0.0)).child(context_menu_popover(app.combobox_seq, Some(format!("Orden: {sort_label}").into()), items, 240.0, p)));
-    }
-    let toolbar = crate::shared::tabs_row("cat-toolbar", tabs, vec![sort_wrap.into_any_element(), crate::shared::search_field(app, "cat-q-clr", SearchWidth::Sm, p, cx).into_any_element()]);
+    let toolbar = Toolbar::new("cat-toolbar")
+        .left(tabs)
+        .filter(sort_btn)
+        .search(crate::shared::search_field(app, "cat-q-clr", SearchWidth::Sm, p, cx));
 
     let mut items: Vec<_> = app
         .snapshot
@@ -5508,7 +5497,7 @@ pub fn render_catalog(
                 )
         }));
 
-    let mut out = page.child(mini).child(div().w_full().flex().flex_col().gap(px(16.0)).child(toolbar).child(grid));
+    let mut out = page.child(div().w_full().flex().flex_col().gap_token(Space::L).child(toolbar).child(grid));
     if items.is_empty() {
         out = out.child(div().text_sm().text_color(p.muted).child(if q.is_empty() { "No hay servicios en esta pestaña.".to_string() } else { format!("Nada coincide con «{query}».") }));
     }
