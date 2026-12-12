@@ -14,7 +14,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AbsoluteLength, AnyElement, BoxShadow, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
-    linear_color_stop, linear_gradient, point, px, relative, rgb, rgba,
+    linear_color_stop, linear_gradient, point, px, relative,
 };
 use schwarck_core::editor as ed;
 use schwarck_core::models::money;
@@ -34,11 +34,11 @@ const PLACEHOLDER: u32 = 0xb5bbc1;
 const WHITE: u32 = 0xffffff;
 
 fn hx(v: u32) -> Hsla {
-    rgb(v).into()
+    color_from_hex(v)
 }
 
 fn hxa(v: u32) -> Hsla {
-    rgba(v).into()
+    color_from_rgba(v)
 }
 
 /// `color-mix(in srgb, a pct, b)`.
@@ -1930,7 +1930,7 @@ mod tests {
     fn color_mix_matches_css() {
         // `color-mix(in srgb, #0071bc 12%, #fff)`.
         let c = mix(0x0071bc, 0.12, WHITE);
-        let expect: Hsla = rgb(0xe0eef7).into();
+        let expect: Hsla = color_from_hex(0xe0eef7);
         assert!((c.h - expect.h).abs() < 0.01 && (c.s - expect.s).abs() < 0.02 && (c.l - expect.l).abs() < 0.01);
         assert_eq!(sign_of("VES"), "Bs");
         assert_eq!(sign_of("GBP"), "GBP");

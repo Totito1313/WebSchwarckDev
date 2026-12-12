@@ -9,10 +9,10 @@
 use crate::feedback::{Pressable, ripple_color, ripple_on};
 use crate::tooltip::Tip;
 use crate::icons::{IconName, icon, spinner_icon};
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{ControlSize, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, hsla, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,27 +40,27 @@ impl BtnSize {
     pub fn height(self) -> f32 {
         match self {
             BtnSize::Xs => 24.0,
-            BtnSize::Sm => 32.0,
-            BtnSize::Md => 36.0,
+            BtnSize::Sm => ControlSize::Sm.height(),
+            BtnSize::Md => ControlSize::Md.height(),
             BtnSize::Lg => 40.0,
         }
     }
 
     pub fn pad_x(self) -> f32 {
         match self {
-            BtnSize::Xs => 8.0,
-            BtnSize::Sm => 12.0,
-            BtnSize::Md => 16.0,
-            BtnSize::Lg => 20.0,
+            BtnSize::Xs => Space::S.f32(),
+            BtnSize::Sm => ControlSize::Sm.pad_x(),
+            BtnSize::Md => ControlSize::Md.pad_x(),
+            BtnSize::Lg => ControlSize::Lg.pad_x(),
         }
     }
 
     pub fn icon_px(self) -> f32 {
         match self {
             BtnSize::Xs => 13.0,
-            BtnSize::Sm => 14.0,
-            BtnSize::Md => 16.0,
-            BtnSize::Lg => 18.0,
+            BtnSize::Sm => ControlSize::Sm.icon_px(),
+            BtnSize::Md => ControlSize::Md.icon_px(),
+            BtnSize::Lg => ControlSize::Lg.icon_px(),
         }
     }
 }
@@ -79,12 +79,12 @@ pub fn resolve_button_colors(variant: BtnVariant, p: Palette) -> (Hsla, Hsla, Hs
             None,
         ),
         BtnVariant::Outline => (
-            hsla(0.0, 0.0, 0.0, 0.0),
+            Palette::transparent(),
             p.surface_tertiary.opacity(0.60),
             p.fg,
             Some(p.border),
         ),
-        BtnVariant::Ghost => (hsla(0.0, 0.0, 0.0, 0.0), p.surface_tertiary, p.fg, None),
+        BtnVariant::Ghost => (Palette::transparent(), p.surface_tertiary, p.fg, None),
         BtnVariant::Danger => (p.danger, p.danger.opacity(0.88), p.danger_fg, None),
         BtnVariant::DangerSoft => (
             p.tone_soft_bg(Tone::Danger),
@@ -274,7 +274,7 @@ pub fn close_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .w(px(24.0))
         .h(px(24.0))
         .flex_shrink_0()
-        .rounded(px(12.0))
+        .rounded_token(Radius::Control)
         .bg(p.surface_tertiary)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
@@ -283,7 +283,7 @@ pub fn close_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .child(icon(IconName::Xmark, 16.0, p.muted))
-        .ripple(ripple_color(p), 12.0)
+        .ripple(ripple_color(p), Radius::Control.ripple())
         .tip("Cerrar", p)
 }
 
@@ -532,7 +532,7 @@ pub fn toggle_group_item(
         .bg(if selected {
             p.segment
         } else {
-            hsla(0.0, 0.0, 0.0, 0.0)
+            Palette::transparent()
         })
         .text_color(fg)
         .text_xs()
@@ -581,7 +581,7 @@ pub fn toggle_group_item_compact(
         .bg(if selected {
             p.segment
         } else {
-            hsla(0.0, 0.0, 0.0, 0.0)
+            Palette::transparent()
         })
         .text_color(fg)
         .text_xs()
@@ -623,12 +623,12 @@ pub fn icon_pill_lead(
     let fg = if active { p.accent_soft_fg } else { p.fg };
     let mut el = div()
         .id(id)
-        .h(px(32.0))
+        .h_control(ControlSize::Sm)
         .rounded_full()
         .bg(if active {
             p.tone_soft_bg(Tone::Accent)
         } else {
-            hsla(0.0, 0.0, 0.0, 0.0)
+            Palette::transparent()
         })
         .text_color(fg)
         .text_xs()

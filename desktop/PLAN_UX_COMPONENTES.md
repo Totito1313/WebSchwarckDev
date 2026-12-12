@@ -191,8 +191,8 @@ Son 60 puntos: revisados en Windows sobre `7860b69` (compila y pasan 233 pruebas
 | 55 | Avisos (toast): la barra de progreso se salía | Visual | Corregido (verificado en código: pista dentro del relleno) |
 | 56 | Avisos: no se parecen al de Hero UI | Visual | A medias: componente `Toast` en `schwarck-ui` y revisar a ojo en Windows |
 | 57 | Casi no hay botones con desplegable ni divididos (`split_button` tiene 0 usos) | Componente | A medias: hay «Copiar ▾» y menú de estado; faltan `SplitButton`, `MenuButton`, `CopyButton` en `schwarck-ui` |
-| 58 | Sin tokens de espacio y radio: 10 radios distintos y 1.127 separaciones a mano (auditoría) | Visual | Pendiente |
-| 59 | 45 colores escritos a mano fuera de la paleta (auditoría) | Visual | Pendiente |
+| 58 | Sin tokens de espacio y radio: 10 radios distintos y 1.127 separaciones a mano (auditoría) | Visual | Corregido en `schwarck-ui` (`tokens/{space,radius,typography,size}.rs` + `UiTokenExt`; migración de pantallas sigue en Fases 2–8) |
+| 59 | 45 colores escritos a mano fuera de la paleta (auditoría) | Visual | Corregido (0 llamadas `rgb`/`rgba`/`hsla` en producción de `schwarck-desktop`; blindado con `MAX_RAW_COLORS = 0`) |
 | 60 | 10 menús con su propia lógica de abrir y cerrar (auditoría) | Componente | Pendiente |
 
 ## Biblioteca de componentes propuesta
@@ -270,7 +270,7 @@ El orden importa: primero tokens y componentes, después pantallas. Si se siguen
 | Fase | Qué se hace | Depende de | Cierra | Estado | Qué mirar en Windows |
 | --- | --- | --- | --- | --- | --- |
 | 0. Medir | Prueba que cuenta `div()`, `px(` y colores en `schwarck-desktop` y falla si suben (`tests/ui_metrics_guard.rs`: base `div()=3094`, `px()=4028`, `colors=61`, `.h(px())=119`) | — | Regla 7, Regla 6 (guard) | Hecha | Nada visual |
-| 1. Tokens | `Space`, `Radius`, `TextStyle`, `ControlSize`; aplicarlos primero dentro de `schwarck-ui` | 0 | 58, 59 (base) | Pendiente | Capturas antes y después de Inicio, Facturas, Marketing y Mi negocio: deben verse igual |
+| 1. Tokens | `Space`, `Radius`, `TextStyle`, `ControlSize` (`tokens/{color,space,radius,typography,size}.rs` + `UiTokenExt`); aplicados dentro de `schwarck-ui` y `MAX_RAW_COLORS = 0` en `schwarck-desktop` | 0 | 58 (kit), 59 | Hecha | Capturas antes y después de Inicio, Facturas, Marketing y Mi negocio: deben verse igual |
 | 2. Componentes base | `Toolbar`, `SearchField`, `Card`, `Stat`, `Segmented`, `Tabs`, `Stepper`, `StatusPill`, `SplitButton`, `MenuButton`, `CopyButton`, `Menu` + `MenuState`, `Toast`, `ScrollArea`, cada uno con su ficha en la galería | 1 | 33, 40, 41, 52, 56, 57, 60 | Pendiente | La galería en tema claro y oscuro; menús junto al borde derecho e inferior; la onda en las píldoras |
 | 3. Listas de Ventas | `Toolbar` + `ListView` + `StatusPill` en Leads, Propuestas, Cotizaciones, Facturas, Clientes, Gastos y Tareas en lista; mini widgets de Leads en `PageHeader` | 2 | 44 a 50, 51 | Pendiente | Pestañas, filtros y buscador en una fila a 1280 px y en dos en una ventana estrecha; contadores en el subtítulo |
 | 4. Kanban único | `Kanban` + `KanbanCard` con `StatusPill` en Tareas, Leads y Marketing | 2 | 31, 32 | Pendiente | Shift + rueda y touchpad, sombras a los lados, mover tarjetas entre columnas |

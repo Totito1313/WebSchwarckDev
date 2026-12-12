@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClipboardItem, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, anchored, deferred, div, linear_color_stop, linear_gradient, point, px, relative, rgb, size,
+    Window, anchored, deferred, div, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use schwarck_core::models::{Page, edited_text_es};
@@ -91,11 +91,11 @@ fn hex_color(c: &str) -> Option<u32> {
 
 fn cover_bg(color: &str) -> gpui::Background {
     if color == "sky" {
-        return linear_gradient(160.0, linear_color_stop(rgb(0xcfe9f8), 0.0), linear_color_stop(rgb(0xfff6e6), 1.0));
+        return linear_gradient(160.0, linear_color_stop(color_from_hex(0xcfe9f8), 0.0), linear_color_stop(color_from_hex(0xfff6e6), 1.0));
     }
     let hex = hex_color(color).unwrap_or(0x00b8d4);
     let dark = (((hex >> 16 & 0xff) as f32 * 0.62) as u32) << 16 | (((hex >> 8 & 0xff) as f32 * 0.62) as u32) << 8 | ((hex & 0xff) as f32 * 0.62) as u32;
-    linear_gradient(140.0, linear_color_stop(rgb(hex), 0.0), linear_color_stop(rgb(dark), 1.0))
+    linear_gradient(140.0, linear_color_stop(color_from_hex(hex), 0.0), linear_color_stop(color_from_hex(dark), 1.0))
 }
 
 /// La portada (`CoverArt`): un color, o el sitio de una imagen subida (que se ve en la web).

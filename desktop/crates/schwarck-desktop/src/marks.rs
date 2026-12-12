@@ -182,12 +182,12 @@ fn letters_text(text: &str, side: f32, ink: Hsla) -> AnyElement {
 pub fn ink_on(bg: Hsla) -> Hsla {
     let rgb = bg.to_rgb();
     let lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-    if lum > 0.62 { gpui::rgb(0x16181b).into() } else { gpui::white() }
+    if lum > 0.62 { schwarck_ui::color_from_hex(0x16181b) } else { schwarck_ui::Palette::white() }
 }
 
 /// La marca de un espacio (su icono o imagen, o su clave sobre su color).
 pub fn space_mark(s: &schwarck_core::spaces::Space, side: f32) -> AnyElement {
-    let color: Hsla = gpui::rgb(schwarck_core::marketing::hex(schwarck_core::spaces::color_hex(&s.color))).into();
+    let color: Hsla = schwarck_ui::color_from_hex(schwarck_core::marketing::hex(schwarck_core::spaces::color_hex(&s.color)));
     mark_view(&s.icon, &letters(&s.key, &s.name), color, side)
 }
 

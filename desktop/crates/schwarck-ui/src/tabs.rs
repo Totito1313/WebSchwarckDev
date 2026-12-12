@@ -9,10 +9,10 @@
 use crate::feedback::{Pressable, ripple_color};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_tab_indicator;
-use crate::tokens::Palette;
+use crate::tokens::{ControlSize, Palette, Radius, Space, UiTokenExt};
 use gpui::{
     AnyElement, Bounds, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, SharedString, Stateful, Styled, div, hsla, px,
+    Pixels, SharedString, Stateful, Styled, div, px,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -146,9 +146,9 @@ pub fn tab_item(
 
     let mut el = div()
         .id(id)
-        .h(px(32.0))
-        .px(px(if variant == TabsVariant::Bare { 12.0 } else { 14.0 }))
-        .rounded_full()
+        .h_control(ControlSize::Sm)
+        .px(px(if variant == TabsVariant::Bare { Space::M.f32() } else { 14.0 }))
+        .rounded_token(Radius::Pill)
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
@@ -185,7 +185,7 @@ pub fn sliding_tabs(
 ) -> Div {
     let count = items.len();
     let pad = match variant {
-        TabsVariant::Track => 4.0,
+        TabsVariant::Track => Space::Xs.f32(),
         TabsVariant::Bare | TabsVariant::Underline => 0.0,
     };
     let resolved = registry.resolve(key, active_idx, count);
@@ -208,21 +208,21 @@ pub fn sliding_tabs(
             TabsVariant::Track => div()
                 .absolute()
                 .top(px(pad))
-                .h(px(32.0))
-                .rounded_full()
+                .h_control(ControlSize::Sm)
+                .rounded_token(Radius::Pill)
                 .bg(p.segment)
                 .shadow(p.segment_shadow()),
             TabsVariant::Bare => div()
                 .absolute()
                 .top(px(0.0))
-                .h(px(32.0))
-                .rounded_full()
+                .h_control(ControlSize::Sm)
+                .rounded_token(Radius::Pill)
                 .bg(p.fg),
             TabsVariant::Underline => div()
                 .absolute()
                 .bottom(px(0.0))
                 .h(px(2.0))
-                .rounded_full()
+                .rounded_token(Radius::Pill)
                 .bg(p.accent),
         };
 
@@ -247,7 +247,7 @@ pub fn sliding_tabs(
     } else if active_idx < count {
         // Fallback de primer fotograma antes del primer prepaint: fondo transparente reservado
         // (en el siguiente frame ya tendrá medidas exactas sin saltar).
-        let _ = hsla(0.0, 0.0, 0.0, 0.0);
+        let _ = Palette::transparent();
     }
 
     let reg_cb = registry.clone();

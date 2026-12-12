@@ -9,7 +9,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, BoxShadow, ClipboardItem, Context, Div, ElementId, FontWeight, HighlightStyle, InteractiveElement, InteractiveText, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, StatefulInteractiveElement, StyledText, Styled, UnderlineStyle, Window,
-    canvas, div, point, px, rgb,
+    canvas, div, point, px,
 };
 use gpui_component::input::Input;
 use schwarck_core::editor as ed;
@@ -167,7 +167,7 @@ impl SchwarckApp {
                     .map(|d| if brand { d.rounded(px(12.0)) } else { d.rounded_full() })
                     .border_1()
                     .border_color(p.border)
-                    .bg(rgb(color))
+                    .bg(color_from_hex(color))
                     .cursor_pointer()
                     .when(on, |d| d.shadow(ring.clone()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

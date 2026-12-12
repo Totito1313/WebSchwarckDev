@@ -63,6 +63,17 @@ pub fn color_alpha(hex: u32, alpha: f32) -> Hsla {
     Rgba { a: alpha.clamp(0.0, 1.0), ..c }.into()
 }
 
+/// Convierte un color hexadecimal de datos dinámicos (marca, categoría, acento de documento)
+/// a `Hsla` dentro del sistema de tokens, sin escribir `rgb(..)` en las pantallas.
+pub fn color_from_hex(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+/// Convierte un color hexadecimal con alfa (`0xRRGGBBAA`) a `Hsla`.
+pub fn color_from_rgba(rgba_hex: u32) -> Hsla {
+    rgba(rgba_hex).into()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTheme {
     Light,
@@ -252,6 +263,21 @@ pub enum Tone {
 }
 
 impl Palette {
+    /// Transparente puro sin repetir `hsla(0.0, 0.0, 0.0, 0.0)`.
+    pub fn transparent() -> Hsla {
+        hsla(0.0, 0.0, 0.0, 0.0)
+    }
+
+    /// Blanco puro sobre fondos sólidos de color o controles de interruptor.
+    pub fn white() -> Hsla {
+        rgb(0xffffff).into()
+    }
+
+    /// Tinta oscura de contraste alto (`#0b0b0c`) sobre superficies claras o marcos oscuros.
+    pub fn ink_dark() -> Hsla {
+        rgb(0x0b0b0c).into()
+    }
+
     /// `--surface-hover` de HeroUI v3 (`color-mix(in oklab, var(--surface) 92%, var(--surface-foreground) 8%)`):
     /// el fondo de una `Card` enlazada al pasar (`hover:bg-surface-hover`).
     pub fn card_hover(self) -> Hsla {

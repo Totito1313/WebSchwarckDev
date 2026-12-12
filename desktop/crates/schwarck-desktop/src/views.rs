@@ -15,7 +15,7 @@ use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike};
 use gpui::{
     AnyElement, AppContext, Context, ElementId, FontWeight, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, hsla, px,
+    div, px,
 };
 use gpui::prelude::FluentBuilder;
 use gpui_component::input::{Input, Textarea};
@@ -1184,7 +1184,7 @@ fn render_home_widget_slot(
                         .flex_1()
                         .py(px(3.0))
                         .rounded(px(8.0))
-                        .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                        .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                             if this.home_editing {
@@ -1294,7 +1294,7 @@ fn render_home_widget_slot(
                         .px(px(6.0))
                         .py(px(4.0))
                         .rounded(px(8.0))
-                        .bg(if focused { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                        .bg(if focused { p.surface_secondary } else { Palette::transparent() })
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                             if this.home_editing {
                                 return;
@@ -1379,7 +1379,7 @@ fn render_home_widget_slot(
                         .rounded(px(16.0))
                         .bg(p.surface_secondary)
                         .border_1()
-                        .border_color(hsla(0.0, 0.0, 0.0, 0.0))
+                        .border_color(Palette::transparent())
                         .p(px(12.0))
                         .flex()
                         .flex_col()
@@ -1392,7 +1392,7 @@ fn render_home_widget_slot(
                                 .rounded(px(12.0))
                                 .bg(icon_bg)
                                 .border_1()
-                                .border_color(if is_link { p.border } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                                .border_color(if is_link { p.border } else { Palette::transparent() })
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1692,7 +1692,7 @@ fn render_home_widget_slot(
                                             .bg(if is_checked {
                                                 p.tone_soft_bg(Tone::Accent)
                                             } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
+                                                Palette::transparent()
                                             })
                                             .cursor_pointer()
                                             .hover(move |s| s.bg(p.surface_secondary))
@@ -1772,7 +1772,7 @@ fn render_home_widget_slot(
                                                     .h(px(24.0))
                                                     .flex_none()
                                                     .rounded_full()
-                                                    .bg(if is_timing { p.tone_soft_bg(Tone::Success) } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                                                    .bg(if is_timing { p.tone_soft_bg(Tone::Success) } else { Palette::transparent() })
                                                     .cursor_pointer()
                                                     .hover(move |s| s.bg(p.tone_soft_bg(Tone::Accent)))
                                                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2637,7 +2637,7 @@ fn render_home_widget_slot(
                         .flex_1()
                         .py(px(3.0))
                         .rounded(px(8.0))
-                        .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                        .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                             if !this.home_editing && *hovered && this.home_week_focus != Some(i) {
@@ -3322,7 +3322,7 @@ fn render_home_widget_slot(
                                     .bg(if is_checked {
                                         p.tone_soft_bg(Tone::Accent)
                                     } else {
-                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                        Palette::transparent()
                                     })
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(p.surface_secondary))

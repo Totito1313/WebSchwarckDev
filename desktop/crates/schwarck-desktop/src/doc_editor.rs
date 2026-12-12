@@ -18,7 +18,7 @@ use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Div, Edges, ElementId, Entity, Focusable, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, TextAlign, Window, anchored, canvas, deferred, div, point, px, relative,
-    rgb, rgba, size,
+    size,
 };
 use gpui_base::input::{Input as FlatInput, InputEditorStyle, Textarea as FlatTextarea};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
@@ -446,12 +446,12 @@ fn field_text(doc: &Value, ptr: &str, kind: EdKind) -> String {
 /// Campo plano sobre papel: su color de texto, marcador `#b5bbc1` y selección azul; sin márgenes propios.
 fn paper_style(fg: u32) -> InputEditorStyle {
     InputEditorStyle {
-        foreground: rgb(fg).into(),
-        muted_foreground: rgb(0xb5bbc1).into(),
-        background: rgb(0xffffff).into(),
-        border: rgb(0xe6eaee).into(),
-        selection: rgba(0x0071bc33).into(),
-        caret: rgb(0x16181b).into(),
+        foreground: color_from_hex(fg),
+        muted_foreground: color_from_hex(0xb5bbc1),
+        background: Palette::white(),
+        border: color_from_hex(0xe6eaee),
+        selection: color_from_rgba(0x0071bc33),
+        caret: color_from_hex(0x16181b),
         ..Default::default()
     }
 }
@@ -1374,7 +1374,7 @@ impl SchwarckApp {
         // `sw-sky`: manchas de color muy suaves detrás de la hoja (`blur(70px)`, 45 % / 16 % en oscuro).
         let sky_alpha = if p.dark { 0.16 } else { 0.45 };
         let blob = |top: f32, left: Option<f32>, right: Option<f32>, w: f32, h: f32, color: u32, alpha: f32| {
-            let c: gpui::Hsla = rgb(color).into();
+            let c: gpui::Hsla = color_from_hex(color);
             let mut b = div()
                 .absolute()
                 .top(relative(top))

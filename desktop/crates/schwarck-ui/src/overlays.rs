@@ -8,10 +8,10 @@ use crate::feedback::{Pressable, keep_in_window, ripple_color};
 use crate::icons::{IconName, icon, icon_rotated, spinner_icon};
 use crate::motion::{animate_live_dot, animate_loader_dot, animate_popover_enter};
 use crate::controls::{ChipVariant, hero_chip};
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{ControlSize, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{StatefulInteractiveElement, 
     AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, Styled, deferred, div, hsla, px, rgb,
+    ParentElement, SharedString, Stateful, Styled, deferred, div, px,
 };
 
 /* ── Separator ───────────────────────────────────────────────────────────── */
@@ -38,7 +38,12 @@ pub enum CardVariant {
 /// `min(32px, --radius-3xl)` = 24 px y sin borde; la variante cambia solo el fondo
 /// (`transparent` quita fondo y sombra).
 pub fn hero_card(variant: CardVariant, p: Palette) -> Div {
-    let c = div().rounded(px(24.0)).p(px(16.0)).flex().flex_col().gap(px(12.0));
+    let c = div()
+        .rounded_token(Radius::Panel)
+        .p_token(Space::L)
+        .flex()
+        .flex_col()
+        .gap_token(Space::M);
     match variant {
         CardVariant::Default => c.bg(p.surface).shadow(p.surface_shadow()),
         CardVariant::Secondary => c.bg(p.surface_secondary).shadow(p.surface_shadow()),
@@ -116,17 +121,17 @@ pub fn dropdown_item_lead(
     let mut row = div()
         .id(id)
         .w_full()
-        .min_h(px(36.0))
+        .min_h(ControlSize::Md.height_px())
         .px(px(10.0))
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .cursor_pointer()
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .hover(move |s| s.bg(hover_bg))
         .active(move |s| s.bg(hover_bg).opacity(0.9))
-        .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, 16.0);
+        .ripple(if danger { p.danger.opacity(0.16) } else { ripple_color(p) }, Radius::Card.ripple());
 
     if let Some(l) = lead {
         row = row.child(div().flex_none().flex().items_center().child(l));
@@ -497,7 +502,7 @@ pub fn hero_stepper_horizontal(steps: &[(&str, &str)], current: usize, p: Palett
     // (`gap-2`). La línea entre pasos va de `50% + 1.25rem` a `-50% + 1.25rem`: aquí se parte en dos
     // mitades por celda (derecha del paso i e izquierda del i+1), con 6 px de aire junto a cada punto.
     let last = steps.len().saturating_sub(1);
-    let clear = hsla(0.0, 0.0, 0.0, 0.0);
+    let clear = Palette::transparent();
     let line = |on: bool| if on { p.accent } else { p.surface_tertiary };
     let mut row = div().w_full().flex().items_start();
     for (i, (title, desc)) in steps.iter().enumerate() {
@@ -807,6 +812,5 @@ pub fn hero_timeline(events: &[TimelineEvent], p: Palette) -> Div {
 
         col = col.child(div().flex().items_stretch().gap(px(10.0)).child(rail).child(body));
     }
-    let _ = rgb(0xffffff);
     col
 }

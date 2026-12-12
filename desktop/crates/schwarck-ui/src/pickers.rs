@@ -8,7 +8,7 @@ use crate::feedback::{Pressable, ScrollAxis, keep_in_window, ripple_color, scrol
 use crate::icons::{IconName, icon};
 use crate::motion::{animate_drawer_enter, animate_modal_enter, animate_popover_enter};
 use crate::overlays::separator_h;
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{ControlSize, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, Bounds, Deferred, Div, ElementId, FontWeight,
     InteractiveElement, MouseButton, ParentElement, SharedString, Stateful,
@@ -85,12 +85,12 @@ pub fn drawer_right_shell(
         .shadow(p.overlay_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .p(px(24.0))
+        .p_token(Space::Xl)
         .flex()
         .flex_col()
         .child(
             div()
-                .pr(px(32.0))
+                .pr(Space::Xxl.px())
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -198,16 +198,16 @@ pub fn dropdown_check_item(
         .id(id)
         .relative()
         .w_full()
-        .min_h(px(36.0))
+        .min_h(ControlSize::Md.height_px())
         .pl(px(28.0))
         .pr(px(10.0))
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(
             div()
                 .absolute()
@@ -255,15 +255,15 @@ pub fn combobox_item(
     div()
         .id(id)
         .w_full()
-        .min_h(px(36.0))
-        .px(px(8.0))
+        .min_h(ControlSize::Md.height_px())
+        .px_token(Space::S)
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .cursor_pointer()
         .hover(move |s| s.bg(p.surface_tertiary))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(
             div()
                 .w(px(16.0))

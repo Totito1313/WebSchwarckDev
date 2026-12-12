@@ -1074,7 +1074,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .p(px(16.0))
                         .bg(accent)
                         .text_color(gpui::white())
-                        .child(div().size(px(40.0)).rounded(px(12.0)).bg(gpui::hsla(0.0, 0.0, 1.0, 0.2)).flex().items_center().justify_center().text_sm().font_weight(FontWeight::BOLD).child(pt::initials(&name)))
+                        .child(div().size(px(40.0)).rounded_token(Radius::Control).bg(Palette::white().opacity(0.2)).flex().items_center().justify_center().text_sm().font_weight(FontWeight::BOLD).child(pt::initials(&name)))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if name.is_empty() { "Su negocio".to_string() } else { name.clone() }))
                         .child(div().text_xs().opacity(0.8).child(if industry.is_empty() { "Su sector".to_string() } else { industry })),
                 )

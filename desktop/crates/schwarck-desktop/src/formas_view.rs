@@ -8,7 +8,7 @@ use crate::doc_editor::AfterForm;
 use crate::pages_view::{below_end, menu_row, panel_box};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, rgb};
+use gpui::{AnyElement, AppContext, ClipboardItem, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
 use gpui_component::input::{Input, InputState};
 use schwarck_core::editor::{METHODS, method_label, safe_link};
 use schwarck_core::models::PayTemplate;
@@ -43,9 +43,9 @@ pub fn method_badge(m: &str, small: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(if small { 12.0 } else { 16.0 }))
-        .bg(rgb(bg))
-        .child(icon(ico, if small { 16.0 } else { 20.0 }, rgb(fg).into()))
+        .rounded_token(if small { Radius::Control } else { Radius::Card })
+        .bg(color_from_hex(bg))
+        .child(icon(ico, if small { 16.0 } else { 20.0 }, color_from_hex(fg)))
 }
 
 /// El nombre que se ve: el suyo o el del método.

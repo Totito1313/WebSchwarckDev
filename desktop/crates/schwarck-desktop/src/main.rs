@@ -4347,7 +4347,7 @@ impl SchwarckApp {
                                 .id(ElementId::Name(format!("fsw-{key}-{c}").into()))
                                 .size(px(32.0))
                                 .rounded_full()
-                                .bg(gpui::rgb(schwarck_core::marketing::hex(c)))
+                                .bg(schwarck_ui::color_from_hex(schwarck_core::marketing::hex(c)))
                                 .cursor_pointer()
                                 .when(on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
                                 .on_click(cx.listener(move |this, _ev, window, cx| this.set_form_value(key, c.to_string(), window, cx))).pressable(None, 999.0, p),
@@ -4368,7 +4368,7 @@ impl SchwarckApp {
                     let key = f.key;
                     let current = self.form_values.get(key).cloned().unwrap_or_default();
                     let color_hex = self.form_values.get("color").cloned().unwrap_or_default();
-                    let color: gpui::Hsla = gpui::rgb(schwarck_core::marketing::hex(if color_hex.starts_with('#') { &color_hex } else { schwarck_core::spaces::color_hex(&color_hex) })).into();
+                    let color: gpui::Hsla = schwarck_ui::color_from_hex(schwarck_core::marketing::hex(if color_hex.starts_with('#') { &color_hex } else { schwarck_core::spaces::color_hex(&color_hex) }));
                     let text = marks::letters(self.form_values.get("key").map(String::as_str).unwrap_or(""), self.form_values.get("name").map(String::as_str).unwrap_or(""));
                     let mut grid = div().flex().flex_wrap().gap(px(6.0));
                     let none_on = marks::parse(&current) == marks::Mark::Letters;

@@ -15,7 +15,7 @@ use crate::customers::panel;
 use crate::documents::legend_rows_max;
 use crate::{ConfirmDelete, ModalKind, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb};
+use gpui::{AnyElement, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
 use gpui_component::input::{Input, InputEvent, InputState};
 use schwarck_core::dinero::{self, Paid};
 use schwarck_core::models::{BASE_CURRENCY, Category, DocRecord, Expense, csv_text, js_number, money, short_date_es, today_iso};
@@ -437,7 +437,7 @@ fn vendor_mark(name: &str, p: Palette) -> Div {
 }
 
 fn cat_color(c: &Category) -> gpui::Hsla {
-    rgb(dinero::cat_hex(&c.color)).into()
+    color_from_hex(dinero::cat_hex(&c.color))
 }
 
 pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -536,7 +536,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 DonutPart {
                     label: c.map(|c| c.name.clone()).unwrap_or_else(|| "Sin categoría".into()),
                     value: *sum,
-                    color: c.and_then(|c| dinero::donut_hex(&c.color)).map(|h| rgb(h).into()),
+                    color: c.and_then(|c| dinero::donut_hex(&c.color)).map(color_from_hex),
                 }
             })
             .collect();

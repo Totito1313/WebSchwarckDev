@@ -13,7 +13,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
 use gpui::{
     StyledImage, AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
+    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use schwarck_core::marketing::{self as mk};
@@ -223,7 +223,7 @@ impl MkUi {
 /* ── Piezas comunes ────────────────────────────────────────────────────── */
 
 pub(crate) fn hexc(c: &str) -> Hsla {
-    rgb(mk::hex(c)).into()
+    color_from_hex(mk::hex(c))
 }
 
 pub(crate) fn brand_of<'a>(app: &'a SchwarckApp, id: &str) -> Option<&'a Brand> {
@@ -1703,9 +1703,9 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let handle = if b.handle.is_empty() { b.name.clone() } else { b.handle.clone() };
     let handle = handle.trim_start_matches('@').to_string();
-    let ink = rgb(0x111111);
-    let soft = rgb(0x737373);
-    let line = rgb(0xdbdbdb);
+    let ink = color_from_hex(0x111111);
+    let soft = color_from_hex(0x737373);
+    let line = color_from_hex(0xdbdbdb);
 
     // El teléfono con el perfil.
     let stats = div().grid().grid_cols(3).flex_1().min_w(px(0.0)).text_size(px(10.0)).line_height(px(12.0)).text_color(ink).children(
@@ -1713,7 +1713,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
             .into_iter()
             .map(|(n, l)| div().flex().flex_col().items_center().child(div().text_sm().font_weight(FontWeight::BOLD).child(n)).child(l)),
     );
-    let ring_mark = div().rounded_full().p(px(3.0)).bg(linear_gradient(45.0, linear_color_stop(rgb(0xf9ce34), 0.0), linear_color_stop(rgb(0x6228d7), 1.0))).child(
+    let ring_mark = div().rounded_full().p(px(3.0)).bg(linear_gradient(45.0, linear_color_stop(color_from_hex(0xf9ce34), 0.0), linear_color_stop(color_from_hex(0x6228d7), 1.0))).child(
         div().rounded_full().bg(gpui::white()).p(px(2.0)).child(brand_mark(Some(b), 64.0, 32.0)),
     );
     let link = b.link.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string();
@@ -1722,7 +1722,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         bio = bio.child(b.industry.clone());
     }
     if !b.link.is_empty() {
-        bio = bio.child(div().text_color(rgb(0x00376b)).child(link));
+        bio = bio.child(div().text_color(color_from_hex(0x00376b)).child(link));
     }
     let tabs = div()
         .grid()
@@ -1802,7 +1802,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         }
         g.into_any_element()
     };
-    let phone = div().w_full().rounded(px(40.0)).bg(rgb(0x0b0b0c)).p(px(10.0)).shadow(p.overlay_shadow()).child(
+    let phone = div().w_full().rounded(px(40.0)).bg(Palette::ink_dark()).p(px(10.0)).shadow(p.overlay_shadow()).child(
         div()
             .min_h(px(640.0))
             .flex()
@@ -2014,7 +2014,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
             .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(animate_fill(format!("mk-brand-wk-{}", b.id), ratio, div().h_full().rounded_full().bg(color))));
         let sub: Vec<String> = [b.handle.clone(), b.industry.clone()].into_iter().filter(|s| !s.is_empty()).collect();
         let dots = div().flex().children([&b.colors.primary, &b.colors.secondary, &b.colors.accent].into_iter().enumerate().map(|(i, c)| {
-            div().size(px(20.0)).rounded_full().border_2().border_color(p.surface).when(i > 0, |d| d.ml(px(-6.0))).bg(if c.is_empty() { rgb(0xcccccc).into() } else { hexc(c) })
+            div().size(px(20.0)).rounded_full().border_2().border_color(p.surface).when(i > 0, |d| d.ml(px(-6.0))).bg(if c.is_empty() { color_from_hex(0xcccccc) } else { hexc(c) })
         }));
         let id = b.id.clone();
         let card = hero_card(CardVariant::Default, p)

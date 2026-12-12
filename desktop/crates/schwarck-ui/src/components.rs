@@ -7,11 +7,11 @@ use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
 use crate::motion::{animate_fill, animate_toast_enter};
-use crate::tokens::{FIGURE_FONT, Palette, Tone};
+use crate::tokens::{ControlSize, FIGURE_FONT, Palette, Radius, Space, TextStyle, Tone, UiTokenExt};
 use gpui::{AnimationExt, StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
-    div, hsla, point, px, quad, size,
+    div, point, px, quad, size,
 };
 use gpui::prelude::FluentBuilder;
 
@@ -159,21 +159,6 @@ pub fn trend_chip(value: f64, up_is_good: bool, label: Option<&str>, p: Palette)
     row
 }
 
-/// `Kbd` HeroUI.
-pub fn kbd(label: impl Into<SharedString>, p: Palette) -> Div {
-    div()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(6.0))
-        .bg(p.surface_tertiary)
-        .border_1()
-        .border_color(p.border)
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.muted)
-        .child(label.into())
-}
-
 /// Color determinista de `Person` (`parts.jsx:93-94`): suma de `charCodeAt(0)` de cada punto de
 /// código (unidades UTF-16 altas para los astrales) módulo 5 sobre `accent, success, warning, danger, default`.
 pub fn person_tone(name: &str) -> Tone {
@@ -265,7 +250,7 @@ pub fn dot_grid_backdrop(spacing_px: f32, dot_radius: f32, color: Hsla) -> Div {
                             Corners::all(px(r)),
                             color,
                             Edges::default(),
-                            hsla(0.0, 0.0, 0.0, 0.0),
+                            Palette::transparent(),
                             BorderStyle::Solid,
                         ));
                     }
@@ -388,7 +373,7 @@ pub fn widget(
 pub fn surface_card(p: Palette) -> Div {
     div()
         .w_full()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
@@ -406,17 +391,17 @@ pub fn page_header(
 ) -> Div {
     let eyebrow: SharedString = eyebrow.into();
     let description: SharedString = description.into();
-    let mut text = div().flex().min_w(px(0.0)).flex_col().gap(px(4.0));
+    let mut text = div().flex().min_w(px(0.0)).flex_col().gap_token(Space::Xs);
     if !eyebrow.is_empty() {
         text = text.child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow));
     }
-    text = text.child(div().text_size(px(30.0)).line_height(px(36.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()));
+    text = text.child(div().text_token(TextStyle::Display).text_color(p.fg).child(title.into()));
     if !description.is_empty() {
-        text = text.child(div().max_w(px(672.0)).text_sm().text_color(p.muted).child(description));
+        text = text.child(div().max_w(px(672.0)).text_token(TextStyle::Body).text_color(p.muted).child(description));
     }
-    let mut row = div().w_full().flex().flex_wrap().items_end().justify_between().gap(px(16.0)).child(text);
+    let mut row = div().w_full().flex().flex_wrap().items_end().justify_between().gap_token(Space::L).child(text);
     if let Some(a) = actions {
-        row = row.child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(a));
+        row = row.child(div().flex().flex_wrap().items_center().gap_token(Space::S).child(a));
     }
     row
 }
@@ -476,9 +461,9 @@ pub fn kpi_cell_sized(
         .flex_1()
         .h_full()
         .min_w(px(0.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .border_1()
-        .border_color(hsla(0.0, 0.0, 0.0, 0.0))
+        .border_color(Palette::transparent())
         .p(px(10.0))
         .flex()
         .items_end()
@@ -593,7 +578,7 @@ pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) 
                     Corners::all(px(r)),
                     track,
                     Edges::default(),
-                    hsla(0.0, 0.0, 0.0, 0.0),
+                    Palette::transparent(),
                     BorderStyle::Solid,
                 ));
                 if pct > 0.001 {
@@ -603,7 +588,7 @@ pub fn mini_proportion_bar(ratio: f32, height_px: f32, color: Hsla, p: Palette) 
                         Corners::all(px(r)),
                         color,
                         Edges::default(),
-                        hsla(0.0, 0.0, 0.0, 0.0),
+                        Palette::transparent(),
                         BorderStyle::Solid,
                     ));
                 }
@@ -783,7 +768,7 @@ pub fn milestone_progress_bar(
                         Corners::all(px(bar_h * 0.5)),
                         track,
                         Edges::default(),
-                        hsla(0.0, 0.0, 0.0, 0.0),
+                        Palette::transparent(),
                         BorderStyle::Solid,
                     ));
 
@@ -795,7 +780,7 @@ pub fn milestone_progress_bar(
                             Corners::all(px(bar_h * 0.5)),
                             fill,
                             Edges::default(),
-                            hsla(0.0, 0.0, 0.0, 0.0),
+                            Palette::transparent(),
                             BorderStyle::Solid,
                         ));
                     }
@@ -813,7 +798,7 @@ pub fn milestone_progress_bar(
                             Corners::all(px(hr)),
                             halo,
                             Edges::default(),
-                            hsla(0.0, 0.0, 0.0, 0.0),
+                            Palette::transparent(),
                             BorderStyle::Solid,
                         ));
                     }
@@ -1026,16 +1011,16 @@ pub fn empty_state(
     let text: SharedString = text.into();
     let mut box_el = div()
         .w_full()
-        .rounded(px(24.0))
+        .rounded_token(Radius::Panel)
         .border_1()
         .border_dashed()
         .border_color(p.border)
         .py(px(40.0))
-        .px(px(24.0))
+        .px_token(Space::Xl)
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .text_sm()
         .text_color(p.muted)
         .child(icon(ico, 28.0, p.muted))
@@ -1143,9 +1128,9 @@ pub fn segment_pill_static(
     let fg = if active { p.segment_fg } else { p.muted };
     let mut el = div()
         .id(id)
-        .h(px(32.0))
+        .h_control(ControlSize::Sm)
         .px(px(14.0))
-        .rounded_full()
+        .rounded_token(Radius::Pill)
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
@@ -1157,7 +1142,7 @@ pub fn segment_pill_static(
         el = el.bg(p.segment).shadow(p.segment_shadow());
     } else {
         el = el
-            .bg(hsla(0.0, 0.0, 0.0, 0.0))
+            .bg(Palette::transparent())
             .hover(move |s| s.text_color(p.fg));
     }
     if let Some(i) = ico {

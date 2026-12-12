@@ -899,11 +899,11 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
 fn preview(app: &SchwarckApp, p: Palette) -> Div {
     let s = &app.biz;
     let accent_key = s.get("style").and_then(|v| v.get("accent")).and_then(Value::as_str).unwrap_or("ink").to_string();
-    let accent = gpui::rgb(schwarck_core::editor::accent_color(&accent_key));
-    let ink = gpui::rgb(0x16181b);
-    let body = gpui::rgb(0x3a3f46);
-    let muted = gpui::rgb(0x7a8088);
-    let faint = gpui::rgb(0xa3a8ae);
+    let accent = color_from_hex(schwarck_core::editor::accent_color(&accent_key));
+    let ink = color_from_hex(0x16181b);
+    let body = color_from_hex(0x3a3f46);
+    let muted = color_from_hex(0x7a8088);
+    let faint = color_from_hex(0xa3a8ae);
     let eyebrow = |t: &str| div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(muted).child(t.to_uppercase());
     let name = ng::text(s, "name");
     let tax = ng::text(s, "taxId");
@@ -1295,7 +1295,7 @@ fn logos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         let main_url = ng::text(s, "logo");
         let extra = (slot != "main").then(|| ng::brand_logo(s, slot)).flatten();
         let has = if slot == "main" { !main_url.is_empty() } else { extra.is_some() };
-        let bg = if dark { gpui::rgb(0x16181b).into() } else if has { gpui::white() } else { p.surface_secondary };
+        let bg = if dark { color_from_hex(0x16181b) } else if has { Palette::white() } else { p.surface_secondary };
         let content: AnyElement = if slot == "main" && has {
             logo_view(app, &main_url, 96.0).unwrap_or_else(|| div().into_any_element())
         } else if let Some(local) = extra.as_ref().and_then(|f| f.storage.as_ref()).map(|r| schwarck_core::storage::local_path(&schwarck_core::storage::media_dir(), r)).filter(|l| l.exists()) {

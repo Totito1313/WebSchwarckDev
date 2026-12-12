@@ -10,7 +10,7 @@ use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
-use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px, rgb};
+use gpui::{AnyElement, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Lead, Post, date_text_es, js_number, money, now_iso, today_iso};
@@ -408,9 +408,9 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
     let handle = b.map(|b| if b.handle.is_empty() { b.name.clone() } else { b.handle.clone() }).unwrap_or_else(|| "marca".into());
     let handle = handle.trim_start_matches('@').to_string();
     let text = mk::ig_text(x);
-    let ink = rgb(0x0b0b0c);
-    let soft = rgb(0x6e6e73);
-    let avatar = div().size(px(32.0)).rounded_full().p(px(2.0)).bg(linear_gradient(135.0, linear_color_stop(color, 0.0), linear_color_stop(rgb(0xf97316), 1.0))).child(
+    let ink = Palette::ink_dark();
+    let soft = color_from_hex(0x6e6e73);
+    let avatar = div().size(px(32.0)).rounded_full().p(px(2.0)).bg(linear_gradient(135.0, linear_color_stop(color, 0.0), linear_color_stop(color_from_hex(0xf97316), 1.0))).child(
         div()
             .size_full()
             .rounded_full()
@@ -520,7 +520,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
         .w_full()
         .max_w(px(340.0))
         .rounded(px(36.0))
-        .bg(rgb(0x0b0b0c))
+        .bg(Palette::ink_dark())
         .p(px(10.0))
         .child(
             div()

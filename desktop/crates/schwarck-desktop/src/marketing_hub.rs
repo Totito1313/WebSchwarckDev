@@ -7,7 +7,7 @@ use crate::SchwarckApp;
 use crate::board::{BoardWidget, board_view};
 use crate::marketing_view::{brand_mark, brand_of, campaign_chip, feed_brand, hexc, meter_row, post_status_chip, weekday_date};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, linear_color_stop, linear_gradient, px, rgb};
+use gpui::{AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, linear_color_stop, linear_gradient, px};
 use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Brand, Campaign, Post, add_days_iso, money, short_date_es};
 use schwarck_ui::*;
@@ -721,10 +721,10 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
     }
 
     // El perfil, como en el teléfono.
-    let ink = rgb(0x111111);
-    let soft = rgb(0x737373);
-    let line = rgb(0xdbdbdb);
-    let ring_mark = div().flex_none().rounded_full().p(px(2.0)).bg(linear_gradient(45.0, linear_color_stop(rgb(0xf9ce34), 0.0), linear_color_stop(rgb(0x6228d7), 1.0))).child(
+    let ink = color_from_hex(0x111111);
+    let soft = color_from_hex(0x737373);
+    let line = color_from_hex(0xdbdbdb);
+    let ring_mark = div().flex_none().rounded_full().p(px(2.0)).bg(linear_gradient(45.0, linear_color_stop(color_from_hex(0xf9ce34), 0.0), linear_color_stop(color_from_hex(0x6228d7), 1.0))).child(
         div().rounded_full().bg(gpui::white()).p(px(2.0)).child(brand_mark(Some(b), 44.0, 22.0)),
     );
     let stats = div().grid().grid_cols(3).flex_1().min_w(px(0.0)).text_size(px(10.0)).line_height(px(12.0)).text_color(ink).children(
@@ -782,7 +782,7 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
         }
         g.into_any_element()
     };
-    let phone = div().w_full().rounded(px(30.0)).bg(rgb(0x0b0b0c)).p(px(8.0)).shadow(p.surface_shadow()).child(
+    let phone = div().w_full().rounded(px(30.0)).bg(Palette::ink_dark()).p_token(Space::S).shadow(p.surface_shadow()).child(
         div()
             .flex()
             .flex_col()

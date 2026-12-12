@@ -15,7 +15,7 @@ use crate::feedback::{Pressable, ScrollAxis, ripple_color, ripple_on, scroll_sha
 use crate::icons::{IconName, icon};
 use crate::motion::animate_popover_enter;
 use crate::pickers::{days_in_month, month_name_es, step_month, weekday_monday_zero};
-use crate::tokens::Palette;
+use crate::tokens::{ControlSize, Palette, Radius, Space, UiTokenExt};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, Anchored, AnchoredPositionMode, AnyElement, Bounds, BoxShadow, Deferred, Div,
@@ -24,8 +24,8 @@ use gpui::{
     point, px, rgb, size,
 };
 
-/// Alto de `Input`/`Select.Trigger`/`DateField.Group` (`h-9` / `min-h-9`).
-pub const FIELD_HEIGHT: f32 = 36.0;
+/// Alto de `Input`/`Select.Trigger`/`DateField.Group` (`ControlSize::Md` = 36 px).
+pub const FIELD_HEIGHT: f32 = ControlSize::Md.height();
 /// `--field-radius` del tema Schwarck (`0.875rem`).
 pub const FIELD_RADIUS: f32 = 14.0;
 
@@ -100,7 +100,7 @@ pub fn hero_text_field(
     control: impl IntoElement,
     p: Palette,
 ) -> Div {
-    let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(4.0));
+    let mut col = div().w_full().min_w(px(0.0)).flex().flex_col().gap_token(Space::Xs);
     if let Some(l) = label {
         col = col.child(hero_label(l, required, p));
     }
@@ -247,16 +247,16 @@ pub fn hero_listbox_item(
         .id(id)
         .relative()
         .w_full()
-        .min_h(px(36.0))
+        .min_h(ControlSize::Md.height_px())
         .pl(px(10.0))
         .pr(px(28.0))
         .py(px(6.0))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap_token(Space::M)
         .child(text)
         .children(selected.then(|| {
             div()
@@ -351,7 +351,7 @@ pub fn hero_date_popover(seq: u64, trigger_w: f32, calendar: AnyElement, priorit
 /// Rejilla del cuerpo de `FormModal` (`fields.jsx:56`: `grid gap-4 sm:grid-cols-2`).
 /// Cada celda indica si ocupa las dos columnas (`sm:col-span-2`).
 pub fn form_grid(cells: Vec<(AnyElement, bool)>) -> Div {
-    let mut grid = div().w_full().flex().flex_col().gap(px(16.0));
+    let mut grid = div().w_full().flex().flex_col().gap_token(Space::L);
     let mut pending: Option<AnyElement> = None;
     for (cell, full) in cells {
         if full {
@@ -376,7 +376,7 @@ fn form_row(left: AnyElement, right: Option<AnyElement>) -> Div {
         .w_full()
         .flex()
         .items_start()
-        .gap(px(16.0))
+        .gap_token(Space::L)
         .child(div().flex_1().min_w(px(0.0)).child(left))
         .child(div().flex_1().min_w(px(0.0)).children(right))
 }
@@ -418,7 +418,7 @@ pub fn search_clear_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div
     div()
         .id(id)
         .size_full()
-        .rounded(px(12.0))
+        .rounded_token(Radius::Control)
         .bg(p.surface_tertiary)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
@@ -427,7 +427,7 @@ pub fn search_clear_button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div
         .justify_center()
         .child(icon(IconName::Xmark, 12.0, p.muted))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .ripple(ripple_color(p), 12.0)
+        .ripple(ripple_color(p), Radius::Control.ripple())
 }
 
 /// `ListBox.Item` fuera de un `Select` (`list-box-item.css`): `min-h-9 rounded-2xl px-2 py-1.5 gap-3`,
@@ -467,7 +467,7 @@ pub fn hero_list_item_sel(id: impl Into<ElementId>, label: impl Into<SharedStrin
 
 /// Contenedor invisible para cerrar un `Select`/`DatePicker` al pulsar fuera, sin pintar nada.
 pub fn transparent_hitbox(id: impl Into<ElementId>) -> Stateful<Div> {
-    div().id(id).absolute().inset_0().bg(hsla(0.0, 0.0, 0.0, 0.0))
+    div().id(id).absolute().inset_0().bg(Palette::transparent())
 }
 
 /* ── Calendar (`calendar.css`) con la semana de React Aria en `es-VE` ─────────── */

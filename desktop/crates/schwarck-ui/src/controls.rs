@@ -9,10 +9,10 @@
 use crate::feedback::{Pressable, ripple_color, ripple_on};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_switch_thumb;
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, div, hsla, px, rgb,
+    SharedString, Stateful, Styled, div, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,12 +101,12 @@ pub fn hero_switch(
     let thumb_bg: Hsla = if checked {
         p.accent_fg
     } else {
-        rgb(0xffffff).into()
+        Palette::white()
     };
     let thumb_fg: Hsla = if checked {
         p.accent
     } else {
-        rgb(0x0b0b0c).into()
+        Palette::ink_dark()
     };
 
     let mut thumb = div()
@@ -233,7 +233,7 @@ pub fn hero_checkbox(
     let border_c = if invalid {
         p.danger
     } else if selected {
-        hsla(0.0, 0.0, 0.0, 0.0)
+        Palette::transparent()
     } else {
         p.border
     };
@@ -396,7 +396,7 @@ pub fn hero_slider(
                         .w(px(18.0))
                         .h(px(18.0))
                         .rounded_full()
-                        .bg(rgb(0xffffff))
+                        .bg(Palette::white())
                         .border_2()
                         .border_color(p.accent)
                         .shadow(p.switch_thumb_shadow()),
@@ -428,8 +428,8 @@ pub fn number_stepper(
             div()
                 .self_start()
                 .flex_none()
-                .p(px(4.0))
-                .rounded_full()
+                .p_token(Space::Xs)
+                .rounded_token(Radius::Pill)
                 .bg(p.surface_tertiary)
                 .flex()
                 .items_center()
@@ -526,7 +526,7 @@ pub fn color_swatch(
         .justify_center();
 
     if selected {
-        el = el.child(icon(IconName::Check, (size_px * 0.48).max(10.0), rgb(0xffffff).into()));
+        el = el.child(icon(IconName::Check, (size_px * 0.48).max(10.0), Palette::white()));
     }
     el
 }
@@ -571,7 +571,7 @@ pub fn chip_colors(tone: Tone, variant: ChipVariant, p: Palette) -> (Hsla, Hsla)
     match variant {
         ChipVariant::Primary => (p.tone_solid(tone), p.tone_on_solid(tone)),
         ChipVariant::Secondary => (p.surface_tertiary, p.chip_soft_fg(tone)),
-        ChipVariant::Tertiary => (hsla(0.0, 0.0, 0.0, 0.0), p.chip_soft_fg(tone)),
+        ChipVariant::Tertiary => (Palette::transparent(), p.chip_soft_fg(tone)),
         ChipVariant::Soft => (p.chip_soft_bg(tone), p.chip_soft_fg(tone)),
     }
 }
@@ -606,7 +606,7 @@ pub fn hero_chip_sized(
         .h(px(size.height()))
         .px(px(pad_x))
         .py(px(pad_y))
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .bg(bg)
         .text_size(px(font))
         .line_height(px(20.0))

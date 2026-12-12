@@ -8,7 +8,7 @@ use crate::{ModalKind, SchwarckApp, Section, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, hsla, px,
+    StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px,
 };
 use schwarck_core::finance::{DocTotals, round2};
 use schwarck_core::models::{
@@ -945,7 +945,7 @@ fn row_menu_items(r: &DocRow, invoice: bool, p: Palette, cx: &mut Context<Schwar
     let number = item("num", IconName::Copy, "Copiar el número", false);
     items.push(if d.number.is_empty() {
         // `isDisabled`: opacidad 50 % y sin respuesta al pasar ni al pulsar.
-        number.opacity(0.5).cursor_default().hover(|s| s.bg(hsla(0.0, 0.0, 0.0, 0.0))).into_any_element()
+        number.opacity(0.5).cursor_default().hover(|s| s.bg(Palette::transparent())).into_any_element()
     } else {
         let n = d.number.clone();
         number

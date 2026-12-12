@@ -6,7 +6,7 @@ use crate::{ConfirmDelete, ModalKind, SchwarckApp, Section, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, ClipboardItem, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, hsla, px,
+    StatefulInteractiveElement, Styled, UnderlineStyle, Window, div, px,
 };
 use schwarck_core::models::{
     BASE_CURRENCY, Customer, CustomerStats, DocRecord, csv_text, customer_stats, js_number, money, short_date_es,
@@ -569,7 +569,7 @@ fn row_menu_items(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Ve
     let mail = dropdown_item(ElementId::Name(format!("cum-em-{}", c.id).into()), Some(IconName::Envelope), "Copiar el correo", None, None, false, p);
     items.push(if c.email.is_empty() {
         // `isDisabled`: `status-disabled` (opacidad 50 %, sin respuesta al pasar ni al pulsar).
-        mail.opacity(0.5).cursor_default().hover(|s| s.bg(hsla(0.0, 0.0, 0.0, 0.0))).into_any_element()
+        mail.opacity(0.5).cursor_default().hover(|s| s.bg(Palette::transparent())).into_any_element()
     } else {
         let email = c.email.clone();
         mail.on_click(cx.listener(move |this, _ev, _w, cx| {

@@ -7,10 +7,10 @@ use crate::feedback::{Pressable, ripple_color};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_action_bar_enter;
 use crate::overlays::separator_v;
-use crate::tokens::{Palette, Tone};
+use crate::tokens::{ControlSize, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{
     AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, hsla, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub fn grid_col_header(
     let active = sort.is_some();
     let mut cell = div()
         .id(id)
-        .h(px(36.0))
+        .h_control(ControlSize::Md)
         .px(px(14.0))
         .cursor_pointer()
         .flex()
@@ -90,9 +90,9 @@ pub fn data_grid_filter_button(
     let fg = if active { p.accent_soft_fg } else { p.fg };
     div()
         .id(id)
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded_full()
+        .h_control(ControlSize::Sm)
+        .px_token(Space::M)
+        .rounded_token(Radius::Pill)
         .bg(p.surface_tertiary)
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
@@ -131,7 +131,7 @@ pub fn data_grid_shell(
     rows: Vec<AnyElement>,
     p: Palette,
 ) -> Div {
-    let mut wrap = div().w_full().flex().flex_col().gap(px(12.0));
+    let mut wrap = div().w_full().flex().flex_col().gap_token(Space::M);
     if let Some(tb) = toolbar {
         wrap = wrap.child(tb);
     }
@@ -154,7 +154,7 @@ pub fn data_grid_shell(
     let row_count = rows.len();
     let mut body_card = div()
         .w_full()
-        .rounded(px(16.0))
+        .rounded_token(Radius::Card)
         .overflow_hidden()
         .bg(p.surface)
         .border_1()
@@ -197,7 +197,7 @@ pub fn data_grid_row(
     let bg = if selected {
         p.tone_soft_bg(Tone::Accent)
     } else {
-        hsla(0.0, 0.0, 0.0, 0.0)
+        Palette::transparent()
     };
     let hover_bg = if selected {
         p.tone_soft_bg(Tone::Accent)
@@ -298,12 +298,12 @@ pub fn action_bar_button(id: impl Into<ElementId>, ico: IconName, label: impl In
     div()
         .id(id)
         .flex_none()
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded_full()
+        .h_control(ControlSize::Sm)
+        .px_token(Space::M)
+        .rounded_token(Radius::Pill)
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap_token(Space::S)
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()

@@ -7,13 +7,13 @@
 use crate::{ConfirmDelete, DrawerTarget, SchwarckApp};
 use gpui::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, hsla, px, rgb,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use schwarck_ui::{
     BtnSize, BtnVariant, CardVariant, ChartSeries, CheckState, ChipVariant, DonutPart, IconName,
     KpiSpec, LoaderVariant, Palette, SeriesKind, SwitchIcons, SwitchSize, TabsVariant,
     TimelineEvent, Tone, accordion_item, avatar_group, badge_anchor, breadcrumbs, button,
-    button_group, calendar_month_days, format_date_es, hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_listbox_item, hero_select_popover, hero_select_trigger, hero_text_field, close_button, color_swatch,
+    button_group, calendar_month_days, format_date_es, hero_calendar, hero_calendar_cell, hero_calendar_nav, hero_date_popover, hero_date_trigger, hero_listbox_item, hero_select_popover, hero_select_trigger, hero_text_field, color_from_hex, close_button, color_swatch,
     composed_chart_interactive, data_grid_row_at, data_grid_shell, days_in_month,
     donut_chart_interactive, dropdown_item, dropdown_section_header, empty_state, fold_parts,
     grid_col_header, group_segment_button, group_segment_left, group_segment_right, hero_alert,
@@ -504,7 +504,7 @@ fn render_tab_controls(
                             )
                             .child(
                                 div().flex().items_center().gap(px(8.0)).children(brand_hex.into_iter().enumerate().map(|(i, hx)| {
-                                    color_swatch(ElementId::Name(format!("sw-col-{i}").into()), rgb(hx).into(), 26.0, i == app.catalog_color_idx, p)
+                                    color_swatch(ElementId::Name(format!("sw-col-{i}").into()), color_from_hex(hx), 26.0, i == app.catalog_color_idx, p)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                                             this.catalog_color_idx = i;
                                             cx.notify();
@@ -540,7 +540,7 @@ fn render_tab_charts_pro(
                 .flex_1()
                 .py(px(3.0))
                 .rounded(px(8.0))
-                .bg(if act { p.surface_tertiary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.surface_secondary))
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -576,7 +576,7 @@ fn render_tab_charts_pro(
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded(px(9.0))
-                .bg(if foc { p.surface_secondary } else { hsla(0.0, 0.0, 0.0, 0.0) })
+                .bg(if foc { p.surface_secondary } else { Palette::transparent() })
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.surface_secondary))
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
