@@ -12,7 +12,7 @@ use crate::{SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    StyledImage, AnyElement, AppContext, ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -47,6 +47,8 @@ pub struct MkUi {
     pub campaign: Option<String>,
     pub brand_page: Option<String>,
     pub copy_scope: &'static str,
+    /// El calendario o sus copys (`cal` o `copys`).
+    pub cal_mode: &'static str,
     pub copy_fb: bool,
     pub period: &'static str,
     pub drafts: bool,
@@ -169,6 +171,7 @@ impl MkUi {
             campaign: None,
             brand_page: None,
             copy_scope: "upcoming",
+            cal_mode: "cal",
             copy_fb: false,
             period,
             drafts: false,
@@ -259,10 +262,24 @@ pub(crate) fn post_status_chip(s: &str, p: Palette) -> Div {
 /// `BrandMark`: el logo (se ve en la web) o la inicial blanca sobre el color de la marca.
 pub(crate) fn brand_mark(b: Option<&Brand>, size: f32, radius: f32) -> Div {
     let first: String = b.and_then(|b| b.name.chars().next()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+    // Su icono o su imagen (como los espacios); si no tiene, un logo guardado como imagen; si no, la inicial.
+    if let Some(b) = b {
+        let mark = if !b.icon.is_empty() {
+            b.icon.clone()
+        } else if b.logo.starts_with("data:image/") && !b.logo.starts_with("data:image/svg") {
+            format!("img:{}", b.logo)
+        } else {
+            String::new()
+        };
+        if crate::marks::parse(&mark) != crate::marks::Mark::Letters {
+            return div().flex_none().child(crate::marks::mark_view(&mark, &first, hexc(&mk::brand_color(Some(b))), size));
+        }
+    }
+    let _ = radius;
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(radius))
+        .rounded(px((size * 0.28).round()))
         .bg(hexc(&mk::brand_color(b)))
         .flex()
         .items_center()
@@ -308,17 +325,21 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     // F11: Claude ve tus marcas y carga el calendario del mes (`negocio-mcp`).
     let claude_btn = hero_button_md("mk-claude", Some(IconName::Sparkles), "Conectar Claude", BtnVariant::Secondary, p)
         .on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx)));
-    let actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(claude_btn).child(new_btn).into_any_element();
+    // Arriba a la derecha: la marca (un desplegable con el icono de cada una), Claude y «Nueva».
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0));
+    if app.mk.view != "marcas" {
+        actions = actions.child(brand_switcher(app, p, cx));
+    }
+    let actions = actions.child(claude_btn).child(new_btn).into_any_element();
     let header = page_header("CRECER", "Marketing", "El contenido de tus marcas: planificarlo, escribirlo, publicarlo y medirlo.", Some(actions), p);
 
-    // Las vistas (`Segment`) y el selector de marca. «Este mes» vive en el Resumen.
+    // Las vistas (`Segment`) y, a su derecha y a su altura, el periodo.
     let icon_of = |v: &str| match v {
         "resumen" => IconName::LayoutHeaderCellsLarge,
         "calendario" => IconName::Calendar,
         "tablero" => IconName::LayoutColumns,
         "campanas" => IconName::Flag,
         "resultados" => IconName::ChartColumn,
-        "copias" => IconName::Copy,
         "feed" => IconName::LayoutCellsLarge,
         _ => IconName::Palette,
     };
@@ -334,8 +355,12 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
         .collect();
     let segment = div().id("mk-seg-scroll").max_w_full().overflow_x_scroll().child(sliding_tabs(&app.tabs_reg, "mk-views", vidx, TabsVariant::Track, items, p));
     let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(segment);
-    if app.mk.view != "marcas" {
-        bar = bar.child(brand_switcher(app, p, cx));
+    if matches!(app.mk.view, "resumen" | "resultados" | "campanas" | "feed") {
+        let mut right = div().flex().flex_wrap().items_center().gap(px(8.0)).child(period_tabs(app, p, cx));
+        if app.mk.view == "resumen" {
+            right = right.child(crate::board::edit_button(app, "marketing", p, cx));
+        }
+        bar = bar.child(right);
     }
 
     let chosen = app.mk.brand.clone();
@@ -343,112 +368,122 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     let body: AnyElement = match app.mk.view {
         "calendario" => calendario(app, &posts, &today, p, cx),
         "tablero" => tablero(app, &posts, p, cx),
-        "copias" => copias(app, &posts, &today, p, cx),
         "campanas" => campanas(app, &chosen, p, cx),
         "resultados" => resultados(app, &chosen, &today, p, cx),
         "feed" => feed(app, &chosen, &today, p, cx),
         "marcas" => marcas(app, &today, p, cx),
         _ => crate::marketing_hub::render_hub(app, &chosen, &today, p, cx),
     };
-    div().w_full().flex().flex_col().gap(px(24.0)).child(header).child(bar).child(body).into_any_element()
+    div().w_full().min_w(px(0.0)).flex().flex_col().gap(px(24.0)).child(header).child(bar).child(div().w_full().min_w(px(0.0)).child(body)).into_any_element()
 }
 
-/// `BrandSwitcher`: anterior, la elegida (con su menú) y siguiente. En el feed no hay «Todas».
+/// El periodo de Marketing (Resumen, Resultados, Campañas y Feed), a la derecha de las vistas y
+/// con su misma altura: pestañas con el indicador que se desliza.
+fn period_tabs(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let idx = mk::PERIODS.iter().position(|(k, _)| *k == app.mk.period).unwrap_or(2);
+    let items: Vec<AnyElement> = mk::PERIODS
+        .iter()
+        .enumerate()
+        .map(|(i, &(k, l))| {
+            tab_item(ElementId::Name(format!("mk-per-{k}").into()), None, l, i == idx, TabsVariant::Track, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.mk.period = k;
+                    let _ = this.db.set_meta(PERIOD_META, k);
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    div().flex_none().child(sliding_tabs(&app.tabs_reg, "mk-period", idx, TabsVariant::Track, items, p)).into_any_element()
+}
+
+/// La marca que se ve: un botón con su icono y su nombre que abre la lista de marcas (con «Todas»
+/// salvo en el feed), cada una con su icono, su usuario y una marca en la elegida.
 fn brand_switcher(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let brands = mk::sorted_brands(&app.snapshot.brands);
     let allow_all = app.mk.view != "feed";
-    let mut opts: Vec<(String, String)> = Vec::new();
+    let mut opts: Vec<(String, String, String)> = Vec::new();
     if allow_all {
-        opts.push(("all".into(), "Todas las marcas".into()));
+        opts.push(("all".into(), "Todas las marcas".into(), format!("{} {}", brands.len(), if brands.len() == 1 { "marca" } else { "marcas" })));
     }
-    opts.extend(brands.iter().map(|b| (b.id.clone(), b.name.clone())));
+    opts.extend(brands.iter().map(|b| (b.id.clone(), b.name.clone(), b.handle.clone())));
     if opts.is_empty() {
         return div().into_any_element();
     }
     let value = if !allow_all && app.mk.brand == "all" { feed_brand(app, "all").map(|b| b.id.clone()).unwrap_or_default() } else { app.mk.brand.clone() };
-    let i = opts.iter().position(|(id, _)| *id == value).unwrap_or(0);
-    let n = opts.len();
-    let mark = |id: &str| -> AnyElement {
+    let i = opts.iter().position(|(id, _, _)| *id == value).unwrap_or(0);
+    let mark = |id: &str, side: f32| -> AnyElement {
         if id == "all" {
             div()
-                .size(px(20.0))
+                .size(px(side))
                 .flex_none()
-                .rounded(px(6.0))
+                .rounded(px((side * 0.28).round()))
                 .bg(p.surface_tertiary)
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.fg)
-                .child(brands.len().to_string())
+                .child(icon(IconName::LayoutCellsLarge, (side * 0.55).round(), p.fg))
                 .into_any_element()
         } else {
-            brand_mark(brand_of(app, id), 20.0, 6.0).into_any_element()
+            brand_mark(brand_of(app, id), side, 6.0).into_any_element()
         }
     };
-    let prev_id = opts[(i + n - 1) % n].0.clone();
-    let next_id = opts[(i + 1) % n].0.clone();
-    let sec_hover = resolve_button_colors(BtnVariant::Secondary, p).1;
-    let prev = group_segment_button_edge("mk-br-prev", Some(IconName::ChevronLeft), None, BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Left, p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_set_brand(&prev_id, cx)));
-    let next = group_segment_button_edge("mk-br-next", Some(IconName::ChevronRight), None, BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Right, p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_set_brand(&next_id, cx)));
+    let open = app.mk.menu == Some(MkMenu::Brands);
     let cur = opts[i].clone();
-    let middle = div()
+    let sec = resolve_button_colors(BtnVariant::Secondary, p);
+    let trigger = div()
         .id("mk-br-pick")
-        .h(px(32.0))
-        .px(px(10.0))
+        .h(px(36.0))
+        .pl(px(6.0))
+        .pr(px(12.0))
         .flex()
         .items_center()
         .gap(px(8.0))
+        .rounded_full()
+        .bg(if open { sec.1 } else { sec.0 })
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.fg)
         .cursor_pointer()
-        .hover(move |s| s.bg(sec_hover))
-        .child(mark(&cur.0))
-        .child(div().max_w(px(160.0)).truncate().child(cur.1.clone()))
-        .child(icon(IconName::ChevronDown, 14.0, p.fg))
+        .hover(move |s| s.bg(sec.1))
+        .child(mark(&cur.0, 24.0))
+        .child(div().max_w(px(180.0)).truncate().child(cur.1.clone()))
+        .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }, 14.0, p.muted))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Brands, cx)));
-    let group = button_group(
-        vec![
-            prev.into_any_element(),
-            button_group_separator(false, p).into_any_element(),
-            middle.into_any_element(),
-            button_group_separator(false, p).into_any_element(),
-            next.into_any_element(),
-        ],
-        BtnVariant::Secondary,
-        p,
-    );
-    let mut wrap = div().relative().flex_none().child(group);
-    if app.mk.menu == Some(MkMenu::Brands) {
-        let rows: Vec<AnyElement> = opts
-            .iter()
-            .enumerate()
-            .map(|(k, (id, name))| {
-                let pick = id.clone();
-                let hover = p.surface_tertiary;
-                div()
-                    .id(ElementId::Name(format!("mk-br-o-{k}").into()))
-                    .min_h(px(36.0))
-                    .px(px(8.0))
-                    .rounded(px(16.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(mark(id))
-                    .child(div().flex_1().min_w(px(0.0)).truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
-                    .children((*id == cur.0).then(|| icon(IconName::Check, 16.0, p.fg)))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_set_brand(&pick, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        wrap = wrap.child(div().absolute().top(px(36.0)).right_0().child(below_end(app.mk.seq, 40.0, panel_box(240.0, rows, p))));
+        .on_click(cx.listener(|this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Brands, cx)))
+        .pressable(None, 999.0, p);
+    let mut wrap = div().relative().flex_none().child(trigger);
+    if open {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (k, (id, name, sub)) in opts.iter().enumerate() {
+            if k == 1 && allow_all {
+                rows.push(div().my(px(3.0)).child(separator_h(p)).into_any_element());
+            }
+            let pick = id.clone();
+            let lead = mark(id, 28.0);
+            let row = dropdown_item_lead(
+                ElementId::Name(format!("mk-br-o-{k}").into()),
+                Some(lead),
+                name.clone(),
+                (!sub.is_empty()).then(|| sub.clone().into()),
+                None,
+                false,
+                p,
+            )
+            .children((*id == cur.0).then(|| div().flex_none().child(icon(IconName::Check, 16.0, p.accent))))
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_set_brand(&pick, cx)));
+            rows.push(row.into_any_element());
+        }
+        rows.push(div().my(px(3.0)).child(separator_h(p)).into_any_element());
+        rows.push(
+            dropdown_item("mk-br-manage", Some(IconName::Palette), "Gestionar marcas", None, None, false, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.mk.menu = None;
+                    this.mk_go_view("marcas", cx);
+                }))
+                .into_any_element(),
+        );
+        wrap = wrap.child(div().absolute().top(px(42.0)).right_0().child(below_end(app.mk.seq, 40.0, panel_box(280.0, rows, p))));
     }
     wrap.into_any_element()
 }
@@ -459,7 +494,6 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
     let ym = app.mk.ym.clone();
     let (days, weeks) = mk::month_grid(&ym);
     let month_posts: Vec<&&Post> = posts.iter().filter(|x| x.date.get(..7) == Some(ym.as_str())).collect();
-    let total = month_posts.len().max(1) as f32;
     let nav = button_group(
         vec![
             group_segment_button_edge("mk-cal-prev", Some(IconName::ChevronLeft), None, BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Left, p)
@@ -486,32 +520,41 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         BtnVariant::Secondary,
         p,
     );
-    let mut out = div().w_full().flex().flex_col().gap(px(16.0)).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym)))
-            .child(nav),
-    );
-    if !month_posts.is_empty() {
-        let cols = if app.view_w >= 640.0 { 4 } else { 2 };
-        let mut meters = div().w_full().grid().grid_cols(cols).gap(px(12.0));
-        for (key, label, ..) in mk::ROLES {
-            let n = month_posts.iter().filter(|x| x.role == key).count();
-            meters = meters.child(hero_meter_sm(label, n.to_string(), n as f32 / total, hexc(&format!("#{:06x}", mk::role_hex(key))), p));
-        }
-        out = out.child(meters);
+    // El calendario o los copys del mismo calendario (antes era una vista aparte).
+    const MODES: [(&str, &str, IconName); 2] = [("cal", "Calendario", IconName::Calendar), ("copys", "Copys", IconName::Copy)];
+    let mode_idx = MODES.iter().position(|(k, _, _)| *k == app.mk.cal_mode).unwrap_or(0);
+    let mode_items: Vec<AnyElement> = MODES
+        .iter()
+        .enumerate()
+        .map(|(i, &(k, l, ico))| {
+            tab_item(ElementId::Name(format!("mk-cal-mode-{k}").into()), Some(ico), l, i == mode_idx, TabsVariant::Bare, p)
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.mk.cal_mode = k;
+                    cx.notify();
+                }))
+                .into_any_element()
+        })
+        .collect();
+    let head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(div().flex().items_center().gap(px(16.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(schwarck_core::dinero::month_text(&ym))).child(sliding_tabs(&app.tabs_reg, "mk-cal-mode", mode_idx, TabsVariant::Bare, mode_items, p)))
+        .child(nav);
+    let out = div().w_full().flex().flex_col().gap(px(16.0)).child(head);
+    if app.mk.cal_mode == "copys" {
+        return out.child(copias(app, posts, today, p, cx)).into_any_element();
     }
-    // `grid min-w-[760px] grid-cols-7 gap-1`.
-    let mut grid = div().w_full().min_w(px(760.0)).flex().flex_col().gap(px(4.0));
-    let mut head = div().flex().gap(px(4.0));
+
+    // El mes, en un recuadro: siete columnas que se reparten su ancho.
+    let mut grid = div().w_full().flex().flex_col().gap(px(4.0));
+    let mut week_head = div().flex().gap(px(4.0));
     for d in ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"] {
-        head = head.child(div().flex_1().px(px(4.0)).pb(px(4.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(d.to_uppercase()));
+        week_head = week_head.child(div().flex_1().px(px(4.0)).pb(px(4.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(d.to_uppercase()));
     }
-    grid = grid.child(head);
+    grid = grid.child(week_head);
     for w in 0..weeks {
         let mut row = div().flex().gap(px(4.0));
         for iso in &days[w * 7..w * 7 + 7] {
@@ -549,27 +592,215 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
                 .group(day_group)
                 .flex_1()
                 .min_w(px(0.0))
-                .min_h(px(96.0))
+                .min_h(px(84.0))
                 .flex()
                 .flex_col()
-                .gap(px(4.0))
-                .rounded(px(16.0))
-                .p(px(6.0))
+                .gap(px(3.0))
+                .rounded(px(14.0))
+                .p(px(5.0))
                 .when(out_month, |d| d.opacity(0.4))
                 .when(!out_month, |d| d.bg(p.surface_secondary))
                 .when(is_today, |d| d.border_2().border_color(p.accent))
                 .child(top);
-            for x in list.iter().take(3) {
+            for x in list.iter().take(2) {
                 cell = cell.child(post_chip(app, x, p, cx));
             }
-            if list.len() > 3 {
-                cell = cell.child(div().px(px(4.0)).text_size(px(10.0)).text_color(p.muted).child(format!("+{} más", list.len() - 3)));
+            if list.len() > 2 {
+                cell = cell.child(div().px(px(4.0)).text_size(px(10.0)).text_color(p.muted).child(format!("+{} más", list.len() - 2)));
             }
             row = row.child(cell);
         }
         grid = grid.child(row);
     }
-    out.child(div().id("mk-cal-scroll").w_full().overflow_x_scroll().child(grid)).into_any_element()
+    let calendar = surface_card(p).flex_none().w_full().p(px(12.0)).child(div().id("mk-cal-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(div().min_w(px(520.0)).child(grid)));
+
+    let brief = month_brief(app, &month_posts, &ym, today, p, cx);
+    let wide = app.view_w >= 1180.0;
+    let top = if wide {
+        div().w_full().flex().items_start().gap(px(16.0)).child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).child(calendar)).child(div().flex_1().min_w(px(320.0)).child(brief))
+    } else {
+        div().w_full().flex().flex_col().gap(px(16.0)).child(calendar).child(brief)
+    };
+    out.child(top).child(month_review(app, &month_posts, &ym, p, cx)).into_any_element()
+}
+
+/// Dónde se publica una pieza: la red por su formato y la cuenta de su marca.
+fn where_text(app: &SchwarckApp, x: &Post) -> String {
+    let net = match x.format.as_str() {
+        "video" => "YouTube",
+        "historia" => "Historias",
+        _ => "Instagram",
+    };
+    match brand_of(app, &x.brand_id).map(|b| b.handle.trim().to_string()).filter(|h| !h.is_empty()) {
+        Some(h) => format!("{net} · {h}"),
+        None => net.to_string(),
+    }
+}
+
+/// Al lado del calendario: cómo va el mes (cifras y embudo) y la línea de tiempo de lo que sale.
+fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let total = month_posts.len();
+    let count = |f: &dyn Fn(&Post) -> bool| month_posts.iter().filter(|x| f(x)).count();
+    let published = count(&|x| x.status == "publicado");
+    let ready = count(&|x| matches!(x.status.as_str(), "aprobado" | "programado"));
+    let prep = count(&|x| matches!(x.status.as_str(), "idea" | "guion" | "diseno"));
+    let stat = |value: usize, label: &str, tone: Tone| {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .rounded(px(16.0))
+            .bg(p.surface_secondary)
+            .p(px(10.0))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(if tone == Tone::Default { p.fg } else { p.tone_fg(tone) }).child(value.to_string()))
+            .child(div().truncate().text_xs().text_color(p.muted).child(label.to_string()))
+    };
+    let stats = div().flex().gap(px(8.0)).child(stat(total, "En el mes", Tone::Default)).child(stat(published, "Publicadas", Tone::Success)).child(stat(ready, "Listas", Tone::Accent)).child(stat(prep, "Por preparar", Tone::Warning));
+    let denom = total.max(1) as f32;
+    let mut meters = div().grid().grid_cols(2).gap(px(10.0));
+    for (key, label, ..) in mk::ROLES {
+        let n = month_posts.iter().filter(|x| x.role == key).count();
+        meters = meters.child(hero_meter_sm(label, n.to_string(), n as f32 / denom, hexc(&format!("#{:06x}", mk::role_hex(key))), p));
+    }
+
+    // La línea de tiempo: de hoy (o del día 1 si el mes ya pasó) al final del mes.
+    let from = if today.starts_with(ym) { today.to_string() } else { format!("{ym}-01") };
+    let mut coming: Vec<&Post> = month_posts.iter().map(|x| **x).filter(|x| x.date >= from || !today.starts_with(ym)).collect();
+    coming.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
+    let mut timeline = div().flex().flex_col();
+    let mut last_day = String::new();
+    let shown = coming.len().min(10);
+    for (i, x) in coming.iter().take(shown).enumerate() {
+        if x.date != last_day {
+            last_day = x.date.clone();
+            let label = if x.date == today { "Hoy".to_string() } else { weekday_date(&x.date) };
+            timeline = timeline.child(div().pl(px(22.0)).pt(px(if i == 0 { 0.0 } else { 8.0 })).pb(px(2.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if x.date == today { p.accent } else { p.muted }).child(label.to_uppercase()));
+        }
+        let id = x.id.clone();
+        let last = i + 1 == shown;
+        let dot = hexc(&mk::brand_color(brand_of(app, &x.brand_id)));
+        timeline = timeline.child(
+            div()
+                .id(ElementId::Name(format!("mk-tl-{}", x.id).into()))
+                .relative()
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .py(px(4.0))
+                .cursor_pointer()
+                .rounded(px(12.0))
+                .hover(|s| s.bg(p.surface_secondary))
+                .child(div().relative().w(px(12.0)).flex_none().h(px(40.0)).child(div().absolute().left(px(5.0)).top(px(14.0)).w(px(2.0)).h(px(if last { 0.0 } else { 40.0 })).bg(p.border)).child(div().absolute().left(px(1.0)).top(px(6.0)).size(px(10.0)).rounded_full().border_2().border_color(p.surface).bg(dot)))
+                .child(
+                    div()
+                        .flex()
+                        .min_w(px(0.0))
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(div().flex().items_center().gap(px(6.0)).child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.time.is_empty() { "—".to_string() } else { x.time.clone() })).child(div().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })))
+                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", where_text(app, x), mk::format_label(&x.format)))),
+                )
+                .child(div().flex_none().pt(px(2.0)).child(post_status_chip(&x.status, p)))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
+        );
+    }
+    if coming.is_empty() {
+        timeline = timeline.child(div().py(px(12.0)).text_sm().text_color(p.muted).child(if today.starts_with(ym) { "Nada más este mes. Pulsa un día para planificar." } else { "Sin publicaciones este mes." }));
+    } else if coming.len() > shown {
+        timeline = timeline.child(div().pl(px(22.0)).pt(px(6.0)).text_xs().text_color(p.muted).child(format!("y {} más este mes", coming.len() - shown)));
+    }
+    surface_card(p)
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .p(px(16.0))
+        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("El mes de un vistazo")).child(div().text_xs().text_color(p.muted).child("Cuántas hay, en qué punto y su papel en el embudo")))
+        .child(stats)
+        .child(meters)
+        .child(separator_h(p))
+        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Lo que sale")).child(div().text_xs().text_color(p.muted).child("Cuándo y dónde se publica cada una")))
+        .child(timeline)
+}
+
+/// Debajo del calendario: el repaso visual del mes (sus portadas en orden) y lo más destacado.
+fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+    let mut list: Vec<&Post> = month_posts.iter().map(|x| **x).collect();
+    list.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
+    let mut strip = div().flex().gap(px(8.0)).pb(px(4.0));
+    for x in &list {
+        let id = x.id.clone();
+        let color = hexc(if x.color.is_empty() { "#00b8d4" } else { &x.color });
+        let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+        let face: AnyElement = match local {
+            Some(path) => gpui::img(path).size_full().rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+            None => div().size_full().flex().items_center().justify_center().child(icon(status_icon(&x.status), 18.0, gpui::white().opacity(0.85))).into_any_element(),
+        };
+        strip = strip.child(
+            div()
+                .id(ElementId::Name(format!("mk-rv-{}", x.id).into()))
+                .flex_none()
+                .w(px(96.0))
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .cursor_pointer()
+                .child(div().relative().size(px(96.0)).rounded(px(12.0)).overflow_hidden().bg(color).child(face).child(div().absolute().left(px(6.0)).bottom(px(6.0)).child(post_status_chip(&x.status, p))))
+                .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", short_date_es(&x.date), mk::format_label(&x.format))))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
+        );
+    }
+    // Lo destacado: más interacción, más alcance y más leads de lo publicado en el mes.
+    let published: Vec<&Post> = list.iter().copied().filter(|x| x.status == "publicado").collect();
+    let best_eng = published.iter().copied().filter_map(|x| mk::engagement(x).map(|e| (x, e))).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let best_reach = published.iter().copied().max_by(|a, b| a.metric("reach").partial_cmp(&b.metric("reach")).unwrap_or(std::cmp::Ordering::Equal)).filter(|x| x.metric("reach") > 0.0);
+    let leads_of = |x: &Post| app.snapshot.leads.iter().filter(|l| l.post_id == x.id).count();
+    let best_leads = published.iter().copied().max_by_key(|x| leads_of(x)).filter(|x| leads_of(x) > 0);
+    let highlight = |id: &str, label: &str, x: Option<&Post>, value: String| {
+        let pid = x.map(|x| x.id.clone());
+        div()
+            .id(ElementId::Name(format!("mk-hl-{id}").into()))
+            .flex_1()
+            .min_w(px(200.0))
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .rounded(px(16.0))
+            .bg(p.surface_secondary)
+            .p(px(12.0))
+            .when(pid.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(p.surface_tertiary)))
+            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(label.to_uppercase()))
+            .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(x.map(|x| if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }).unwrap_or_else(|| "Aún sin datos".into())))
+            .child(div().text_xs().text_color(p.muted).child(value))
+            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                if let Some(id) = &pid {
+                    this.mk_open_post(id, cx);
+                }
+            }))
+    };
+    let highlights = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(10.0))
+        .child(highlight("eng", "Más interacción", best_eng.map(|(x, _)| x), best_eng.map(|(_, e)| format!("{} de interacción", mk::pct_text(Some(e)))).unwrap_or_else(|| "Apunta sus resultados".into())))
+        .child(highlight("reach", "Más alcance", best_reach, best_reach.map(|x| format!("{} personas", mk::big_num(x.metric("reach")))).unwrap_or_else(|| "Apunta su alcance".into())))
+        .child(highlight("leads", "Más leads", best_leads, best_leads.map(|x| format!("{} leads", leads_of(x))).unwrap_or_else(|| "Ningún lead aún".into())));
+    let body: AnyElement = if list.is_empty() {
+        div().text_sm().text_color(p.muted).child("Cuando planifiques el mes verás aquí sus portadas en orden.").into_any_element()
+    } else {
+        scroll_shadow("mk-rv-ss", div().id("mk-rv-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(strip), ScrollAxis::Horizontal, p.surface).into_any_element()
+    };
+    surface_card(p)
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .p(px(16.0))
+        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Repaso del mes")).child(div().text_xs().text_color(p.muted).child(format!("Las portadas de {} en orden y lo más destacado", schwarck_core::dinero::month_text(ym))))).child(div().text_xs().text_color(p.muted).child(format!("{} publicadas de {}", published.len(), list.len()))))
+        .child(body)
+        .child(highlights)
 }
 
 /// `PostChip`.
@@ -674,9 +905,13 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
         }
         cols.push(column.into_any_element());
     }
+    // `min_w(0)`: sin él, el contenedor crecía hasta el ancho de las seis columnas y no había ni
+    // scroll ni sombra; así se queda del ancho de la página y lo que no cabe se desliza.
     scroll_shadow("mk-board-ss", div()
         .id("mk-board-scroll")
+        .debug_selector(|| "mk-board-scroll".into())
         .w_full()
+        .min_w(px(0.0))
         .overflow_x_scroll()
         .pb(px(12.0))
         .child(div().flex().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg)
@@ -1088,20 +1323,6 @@ pub(crate) fn meter_row(label: &str, value: String, pct: f32, color: Hsla, p: Pa
 /* ── Resultados ────────────────────────────────────────────────────────── */
 
 fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let idx = schwarck_core::dinero::PERIODS.iter().position(|(k, _)| *k == app.mk.period).unwrap_or(1);
-    let items: Vec<AnyElement> = schwarck_core::dinero::PERIODS
-        .iter()
-        .enumerate()
-        .map(|(i, &(k, l))| {
-            tab_item(ElementId::Name(format!("mk-rp-{k}").into()), None, l, i == idx, TabsVariant::Track, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.mk.period = k;
-                    let _ = this.db.set_meta(PERIOD_META, k);
-                    cx.notify();
-                }))
-                .into_any_element()
-        })
-        .collect();
     let d = mk::results(&app.snapshot.posts, &app.snapshot.leads, brand, app.mk.period, today);
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let spec = |label: &'static str, value: String, delta: Option<f64>, sub: String| KpiSpec { label, value, sub, tone: None, delta: delta.map(|v| (v, true)), spark: Vec::new(), spark_color: None };
@@ -1226,7 +1447,6 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
         .flex()
         .flex_col()
         .gap(px(20.0))
-        .child(sliding_tabs(&app.tabs_reg, "mk-res-period", idx, TabsVariant::Track, items, p))
         .child(kpis)
         .child(panel("Las que mejor funcionaron", Some("Primero las que trajeron leads; luego, por interacción.".into()), None, best, p))
         .child(
@@ -1933,6 +2153,7 @@ impl SchwarckApp {
         v.insert("brand", c.brand_id.clone());
         v.insert("status", if c.status.is_empty() { "planned".into() } else { c.status.clone() });
         v.insert("color", if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].into() } else { c.color.clone() });
+        v.insert("icon", c.icon.clone());
         v.insert("start", c.start.clone());
         v.insert("end", c.end.clone());
         v.insert("goal", c.goal.clone());

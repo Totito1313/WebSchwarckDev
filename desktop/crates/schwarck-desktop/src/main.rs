@@ -9,6 +9,7 @@
 
 mod archivos_view;
 mod biblioteca_view;
+mod board;
 mod catalog_view;
 mod customers;
 mod copia_view;
@@ -594,6 +595,8 @@ pub struct SchwarckApp {
     pub home_layout: Vec<HomeWidgetSlot>,
     pub home_shortcuts: Vec<String>,
     pub home_editing: bool,
+    /// Los tableros que se personalizan como Inicio (Resumen de Marketing y del Portal).
+    pub boards: board::BoardsUi,
     pub home_tasks_filter: &'static str, // "all" | "doing" | "today"
     pub home_bulk_kind: Option<HomeBulkKind>,
     pub active_combobox: Option<&'static str>,
@@ -1061,7 +1064,7 @@ impl SchwarckApp {
             .and_then(|v| schwarck_core::marketing::VIEWS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
             .unwrap_or("resumen");
         let mk_period = mk_meta(marketing_view::PERIOD_META)
-            .and_then(|v| schwarck_core::dinero::PERIODS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
+            .and_then(|v| schwarck_core::marketing::PERIODS.iter().find(|(k, _)| *k == v).map(|(k, _)| *k))
             .unwrap_or("month");
         let mk_brand = mk_meta(marketing_view::BRAND_META).unwrap_or_else(|| "all".into());
         let mk = marketing_view::MkUi::new(window, cx, mk_view, mk_brand, mk_period);
@@ -1106,6 +1109,7 @@ impl SchwarckApp {
             home_layout,
             home_shortcuts,
             home_editing: false,
+            boards: board::BoardsUi::default(),
             home_tasks_filter: "all",
             home_bulk_kind: None,
             active_combobox: None,
@@ -7133,29 +7137,60 @@ mod create_panel_tests {
             (b1.id, c1.id, first)
         });
         app.update(cx, |a, cx| a.go_section(Section::Marketing, cx));
-        // El hub a lo ancho: el feed a la izquierda con el alto de la fila; a la derecha las
-        // campañas con su alto y los resultados hasta abajo; debajo, marcas y lo próximo.
+        // El hub a lo ancho, con la disposición de siempre (rejilla de 12): Este mes arriba; el
+        // feed (S) y las campañas (L) en la misma fila y con el mismo alto; etapas y resultados;
+        // la semana entera; marcas (L) y lo próximo (S).
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
         frames(cx);
         let bounds = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("sin pintar: {s}"));
-        let (month, feed, camps, res, brands, next) = (
+        let (month, feed, camps, stages, res, week, brands, next) = (
             bounds(cx, "mk-hub-month"),
             bounds(cx, "mk-hub-feed"),
             bounds(cx, "mk-hub-campaigns"),
+            bounds(cx, "mk-hub-stages"),
             bounds(cx, "mk-hub-results"),
+            bounds(cx, "mk-hub-week"),
             bounds(cx, "mk-hub-brands"),
             bounds(cx, "mk-hub-next"),
         );
         let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() <= 7.0;
-        assert!(feed.top() > month.bottom() && near(feed.top(), camps.top()), "{feed:?} {camps:?}");
-        assert!(near(feed.size.width, gpui::px(392.0)) && camps.left() > feed.right());
-        assert!(camps.size.height < feed.size.height && res.top() > camps.bottom(), "{camps:?} {res:?}");
-        assert!(near(res.bottom(), feed.bottom()), "{res:?} {feed:?}");
-        assert!(brands.top() > feed.bottom() && near(brands.top(), next.top()) && next.left() > brands.right());
+        assert!(feed.top() > month.bottom() && near(feed.top(), camps.top()) && camps.left() > feed.right(), "{feed:?} {camps:?}");
+        assert!(near(feed.size.height, camps.size.height), "misma fila, mismo alto: {feed:?} {camps:?}");
+        assert!(camps.size.width > feed.size.width * 1.8, "L es el doble de S: {feed:?} {camps:?}");
+        assert!(stages.top() > camps.bottom() && near(stages.top(), res.top()) && near(stages.size.width, res.size.width));
+        assert!(week.top() > res.bottom() && near(week.size.width, month.size.width));
+        assert!(brands.top() > week.bottom() && near(brands.top(), next.top()) && next.left() > brands.right());
         assert!(near(month.size.width, brands.size.width + next.size.width + gpui::px(16.0)));
         // Los pies de Marcas y de Lo próximo, al fondo de su widget aunque tengan menos filas.
         let (bf, nf) = (bounds(cx, "mk-hub-brands-foot"), bounds(cx, "mk-hub-next-foot"));
         assert!(near(bf.bottom(), nf.bottom()) && brands.bottom() - bf.bottom() < gpui::px(30.0), "{bf:?} {nf:?} {brands:?}");
+        // Personalizar: quitar uno, moverlo, cambiarle el tamaño, añadir los que faltan y volver a
+        // la de siempre; todo queda guardado en este equipo.
+        use crate::marketing_hub::{HUB_DEFAULT, HUB_WIDGETS};
+        app.update(cx, |a, cx| a.wb_toggle_edit("marketing", cx));
+        frames(cx);
+        app.update(cx, |a, cx| {
+            a.wb_remove("marketing", HUB_WIDGETS, HUB_DEFAULT, "week", cx);
+            a.wb_move("marketing", HUB_WIDGETS, HUB_DEFAULT, "next", "month", cx);
+            a.wb_resize("marketing", HUB_WIDGETS, HUB_DEFAULT, "feed", "m", cx);
+            for w in HUB_WIDGETS {
+                a.wb_add("marketing", HUB_WIDGETS, HUB_DEFAULT, w.id, cx);
+            }
+        });
+        frames(cx);
+        let saved = app.read_with(cx, |a, _| a.db.get_meta("ui:board:marketing").ok().flatten().unwrap_or_default());
+        let layout = crate::board::read_layout(Some(&saved), HUB_WIDGETS, HUB_DEFAULT);
+        assert_eq!(layout.first().map(|s| s.id.as_str()), Some("next"));
+        assert_eq!(layout.len(), HUB_WIDGETS.len());
+        assert!(layout.iter().any(|s| s.id == "feed" && s.size == "m"));
+        assert!(HUB_WIDGETS.iter().all(|w| layout.iter().any(|s| s.id == w.id)), "están todos tras añadirlos");
+        app.update(cx, |a, cx| {
+            a.wb_reset("marketing", HUB_DEFAULT, cx);
+            a.wb_toggle_edit("marketing", cx);
+        });
+        frames(cx);
+        let back = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT));
+        assert_eq!(back.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), HUB_DEFAULT.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
             cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
             for dark in [false, true] {
@@ -7166,6 +7201,21 @@ mod create_panel_tests {
                 }
             }
         }
+        // El tablero no se sale de la página: sus seis columnas se deslizan dentro (con su sombra).
+        cx.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(800.0)));
+        app.update(cx, |a, cx| a.mk_go_view("tablero", cx));
+        frames(cx);
+        let board = bounds(cx, "mk-board-scroll");
+        assert!(f32::from(board.size.width) < 1100.0, "el tablero cabe en la ventana: {board:?}");
+        // El calendario con sus copys como modo.
+        app.update(cx, |a, cx| {
+            a.mk_go_view("calendario", cx);
+            a.mk.cal_mode = "copys";
+        });
+        frames(cx);
+        app.update(cx, |a, _| a.mk.cal_mode = "cal");
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        frames(cx);
         // Una marca elegida arriba, y una campaña resaltada en el visor del feed.
         let (brand, campaign, post) = ids;
         app.update(cx, |a, cx| {

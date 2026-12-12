@@ -674,6 +674,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("brand", "Marca", Select(Options::Brands)),
                         FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
                         FieldSpec::new("color", "Color", Swatches(&schwarck_core::marketing::CAMPAIGN_COLORS)).full(),
+                        FieldSpec::new("icon", "Icono", Mark).full().desc("Para reconocerla en el calendario, el tablero y el feed."),
                         FieldSpec::new("start", "Empieza", Date),
                         FieldSpec::new("end", "Termina", Date),
                         FieldSpec::new("goal", "Objetivo", Area(2)).full().ph("Qué quieres conseguir: 50 descargas, 10 clientes nuevos…"),
@@ -1038,10 +1039,10 @@ mod tests {
     fn campaign_and_brand_forms_follow_marketing_mas() {
         let spec = form_spec(ModalKind::NewCampaign, false, &BTreeMap::new());
         let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, vec!["name", "brand", "status", "color", "start", "end", "goal", "budget", "spent", "currency", "target", "notes"]);
+        assert_eq!(keys, vec!["name", "brand", "status", "color", "icon", "start", "end", "goal", "budget", "spent", "currency", "target", "notes"]);
         assert_eq!((spec.title.as_ref(), spec.submit.as_ref(), spec.width), ("Nueva campaña", "Crear campaña", 640.0));
         assert!(spec.delete.is_none());
-        assert_eq!(spec.fields[8].description.as_ref(), "En anuncios, diseño…");
+        assert_eq!(spec.fields[9].description.as_ref(), "En anuncios, diseño…");
         let edit = form_spec(ModalKind::EditCampaign, true, &BTreeMap::new());
         assert_eq!((edit.title.as_ref(), edit.submit.as_ref()), ("Editar campaña", "Guardar"));
         assert!(edit.delete.is_some());

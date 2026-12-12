@@ -1292,6 +1292,7 @@ impl SchwarckApp {
         c.brand_id = text("brand");
         c.status = Some(text("status")).filter(|s| !s.is_empty()).unwrap_or_else(|| "planned".into());
         c.color = Some(text("color")).filter(|s| !s.is_empty()).unwrap_or_else(|| mk::CAMPAIGN_COLORS[0].into());
+        c.icon = v.get("icon").cloned().unwrap_or_default();
         c.start = text("start");
         c.end = text("end");
         c.goal = text("goal").chars().take(1000).collect();

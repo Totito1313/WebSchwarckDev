@@ -79,14 +79,17 @@ pub const CAMPAIGN_COLORS: [&str; 8] = ["#00b8d4", "#0071bc", "#8e5bd6", "#1f9d4
 /// `TEMPLATES`: las plantillas de copy.
 pub const TEMPLATES: [(&str, &str, &str); 3] = [("aida", "AIDA", "Atención, interés, deseo y acción"), ("pas", "PAS", "Problema, agitación y solución"), ("launch", "Lanzamiento", "Para anunciar algo nuevo")];
 
-/// Las vistas de Marketing: el resumen (el hub con los widgets) y las siete de trabajo.
-pub const VIEWS: [(&str, &str); 8] = [
+/// Los periodos de Marketing (a la derecha de las vistas): de una semana a todo.
+pub const PERIODS: [(&str, &str); 5] = [("7d", "7 días"), ("30d", "30 días"), ("month", "Este mes"), ("year", "Este año"), ("all", "Todo")];
+
+/// Las vistas de Marketing: el resumen (el hub con los widgets) y las seis de trabajo. Los copys
+/// viven dentro del Calendario.
+pub const VIEWS: [(&str, &str); 7] = [
     ("resumen", "Resumen"),
     ("calendario", "Calendario"),
     ("tablero", "Tablero"),
     ("campanas", "Campañas"),
     ("resultados", "Resultados"),
-    ("copias", "Copias"),
     ("feed", "Feed"),
     ("marcas", "Marcas"),
 ];

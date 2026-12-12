@@ -55,6 +55,7 @@ pub fn period_range(p: &str, today: &str) -> Period {
             let to = if same_day < last_prev { same_day } else { last_prev.clone() };
             Period { range: Range::new(from, today), prev: Some(Range::new(format!("{}-01", last_prev.get(..7).unwrap_or("")), to)) }
         }
+        "7d" => Period { range: Range::new(add_days_iso(today, -6), today), prev: Some(Range::new(add_days_iso(today, -13), add_days_iso(today, -7))) },
         _ => Period {
             range: Range::new(add_days_iso(today, -29), today),
             prev: Some(Range::new(add_days_iso(today, -59), add_days_iso(today, -30))),

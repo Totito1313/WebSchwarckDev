@@ -1320,6 +1320,9 @@ pub struct Campaign {
     pub leads_target: f64,
     #[serde(default, deserialize_with = "de_str")]
     pub color: String,
+    /// Su icono o imagen (`""`, `i:<icono>` o `img:data:…`), como los espacios y las marcas.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     #[serde(default, deserialize_with = "de_str")]
     pub notes: String,
     #[serde(rename = "updatedAt", default, deserialize_with = "de_str")]
@@ -1477,6 +1480,10 @@ pub struct Brand {
     pub link: String,
     #[serde(default, deserialize_with = "de_str")]
     pub logo: String,
+    /// Su marca para reconocerla de un vistazo (como la de los espacios): `""`, `i:<icono>` o
+    /// `img:data:image/png;base64,…`.
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     #[serde(default)]
     pub assets: Vec<BrandAsset>,
     #[serde(default)]
