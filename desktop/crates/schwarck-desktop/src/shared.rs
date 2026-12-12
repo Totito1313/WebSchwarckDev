@@ -8,7 +8,7 @@
 
 use crate::SchwarckApp;
 use crate::pages_view::{below_end, menu_row, panel_box};
-use gpui::{AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{AnyElement, Context, Div, ElementId, FontWeight, prelude::FluentBuilder, InteractiveElement, IntoElement, MouseButton, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use schwarck_ui::*;
 use std::rc::Rc;
 
@@ -80,6 +80,93 @@ pub fn copy_menu_button(
             })
             .collect();
         wrap = wrap.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.shared_menu_seq, 44.0, panel_box(320.0, rows, p))));
+    }
+    wrap.into_any_element()
+}
+
+/// Un estado que se cambia en su sitio: la píldora con su color y una flecha, y al pulsarla un
+/// menú con todos los estados (el actual marcado). `key` identifica el menú abierto
+/// (por ejemplo `cmp-<id>`), así que vale para filas y tarjetas de una lista.
+pub fn status_menu(
+    app: &SchwarckApp,
+    key: String,
+    current: &str,
+    choices: &[(&'static str, &'static str, Tone)],
+    on_pick: impl Fn(&mut SchwarckApp, &'static str, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let open = app.status_menu.as_deref() == Some(key.as_str());
+    let (label, tone) = choices.iter().find(|(k, _, _)| *k == current).map(|(_, l, t)| (*l, *t)).unwrap_or_else(|| choices.first().map(|(_, l, t)| (*l, *t)).unwrap_or(("", Tone::Default)));
+    let dot = |t: Tone| div().size(px(8.0)).flex_none().rounded_full().bg(if t == Tone::Default { p.muted } else { p.tone_solid(t) });
+    let toggle_key = key.clone();
+    let pill = div()
+        .id(ElementId::Name(format!("stm-{key}").into()))
+        .debug_selector({
+            let sel = format!("stm-{key}");
+            move || sel
+        })
+        .h(px(28.0))
+        .pl(px(10.0))
+        .pr(px(6.0))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .bg(if tone == Tone::Default { p.surface_tertiary } else { p.tone_soft_bg(tone) })
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if tone == Tone::Default { p.fg } else { p.tone_fg(tone) })
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.85))
+        .child(dot(tone))
+        .child(label)
+        .child(icon(IconName::ChevronDown, 12.0, if tone == Tone::Default { p.muted } else { p.tone_fg(tone) }))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, _ev, _w, cx| {
+            cx.stop_propagation();
+            let was = this.status_menu.as_deref() == Some(toggle_key.as_str());
+            this.close_floating_menus(cx);
+            this.status_menu = if was { None } else { Some(toggle_key.clone()) };
+            this.shared_menu_seq += 1;
+            cx.notify();
+        }));
+    let mut wrap = div().relative().flex_none().child(pill);
+    if open {
+        let on_pick = Rc::new(on_pick);
+        let rows: Vec<AnyElement> = choices
+            .iter()
+            .map(|&(k, l, t)| {
+                let f = on_pick.clone();
+                let selected = k == current;
+                div()
+                    .id(ElementId::Name(format!("stm-{key}-{k}").into()))
+                    .debug_selector({
+                        let sel = format!("stm-{key}-{k}");
+                        move || sel
+                    })
+                    .w_full()
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .rounded(px(14.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .child(dot(t))
+                    .child(div().flex_1().text_sm().text_color(p.fg).child(l))
+                    .when(selected, |d| d.child(icon(IconName::Check, 14.0, p.accent)))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        cx.stop_propagation();
+                        this.status_menu = None;
+                        f(this, k, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        wrap = wrap.child(div().absolute().top(px(28.0)).right_0().child(below_end(app.shared_menu_seq, 32.0, panel_box(200.0, rows, p))));
     }
     wrap.into_any_element()
 }

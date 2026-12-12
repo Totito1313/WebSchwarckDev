@@ -554,29 +554,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
     let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
     let when = (!c.start.is_empty()).then(|| format!("{} → {}", date_text_es(&c.start), if c.end.is_empty() { "sin final".to_string() } else { date_text_es(&c.end) }));
     let sub: Vec<String> = [b.map(|b| b.name.clone()), when].into_iter().flatten().collect();
-    let dot = match c.status.as_str() {
-        "active" => p.accent,
-        "done" => p.success,
-        _ => p.muted,
-    };
-    let cid = c.id.clone();
-    let status_btn = div()
-        .id("mk-cmp-status")
-        .h(px(32.0))
-        .px(px(12.0))
-        .rounded_full()
-        .bg(p.surface_tertiary)
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.fg)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
-        .child(div().size(px(8.0)).rounded_full().bg(dot))
-        .child(mk::campaign_status_label(&c.status))
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_cycle_campaign(&cid, cx)));
+    let status_btn = crate::marketing_view::campaign_status_menu(app, c, p, cx);
     let text = div()
         .flex()
         .min_w(px(0.0))
@@ -927,12 +905,14 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     let brief_btn = hero_button_md("mk-brd-brief", Some(IconName::Copy), "Copiar ficha", BtnVariant::Secondary, p)
         .tip("La marca en texto, para pegarla en Claude o pasarla a quien diseña", p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy_brand_brief(&bid_brief, cx)));
-    let head = div()
-        .w_full()
+    // Arriba a la izquierda, juntos: volver, el logo y el nombre. Las acciones, a la derecha
+    // (y debajo, alineadas a la izquierda, si no caben).
+    let title = div()
         .flex()
-        .flex_wrap()
-        .items_start()
+        .items_center()
         .gap(px(12.0))
+        .flex_1()
+        .min_w(px(280.0))
         .child(icon_button("mk-brd-x", IconName::ArrowLeft, BtnVariant::Ghost, BtnSize::Md, p).tip("Volver", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))))
         .child(brand_logo_tile(app, b, 56.0, p))
         .child(
@@ -941,14 +921,20 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                 .min_w(px(0.0))
                 .flex_1()
                 .flex_col()
-                .gap(px(4.0))
+                .gap(px(2.0))
                 .child(eyebrow("Marca", p))
-                .child(div().text_size(px(if app.view_w >= 640.0 { 30.0 } else { 24.0 })).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if b.name.is_empty() { "Sin nombre".to_string() } else { b.name.clone() }))
-                .child(div().text_sm().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos abajo.".to_string() } else { sub.join(" · ") })),
-        )
-        .child(group)
-        .child(brief_btn)
-        .child(new_post);
+                .child(div().truncate().text_size(px(if app.view_w >= 640.0 { 28.0 } else { 22.0 })).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if b.name.is_empty() { "Sin nombre".to_string() } else { b.name.clone() }))
+                .child(div().truncate().text_sm().text_color(p.muted).child(if sub.is_empty() { "Completa sus datos abajo.".to_string() } else { sub.join(" · ") })),
+        );
+    let head = div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(px(12.0))
+        .child(title)
+        .child(div().flex().flex_wrap().items_center().gap(px(8.0)).child(group).child(brief_btn).child(new_post));
 
     // Sus cifras: este mes, lo que viene, leads y seguidores.
     let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, &schwarck_core::models::today_iso());
@@ -1121,7 +1107,16 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         p,
     );
     let lg = app.view_w >= 1024.0;
-    let cols = if lg { div().w_full().flex().items_start().gap(px(16.0)).child(div().flex_1().min_w(px(0.0)).child(identity)).child(div().flex_1().min_w(px(0.0)).child(strategy)) } else { div().w_full().flex().flex_col().gap(px(16.0)).child(identity).child(strategy) };
+    // Las dos columnas miden lo mismo: la más corta se estira en vez de dejar un hueco vacío debajo.
+    let cols = if lg {
+        div()
+            .w_full()
+            .flex()
+            .items_stretch()
+            .gap(px(16.0))
+            .child(div().flex_1().min_w(px(0.0)).flex().flex_col().debug_selector(|| "mk-brd-identity".into()).child(identity.flex_1()))
+            .child(div().flex_1().min_w(px(0.0)).flex().flex_col().debug_selector(|| "mk-brd-strategy".into()).child(strategy.flex_1()))
+    } else { div().w_full().flex().flex_col().gap(px(16.0)).child(identity).child(strategy) };
 
     // «Imágenes y capturas».
     let grid_cols = if app.view_w >= 1024.0 {
@@ -1408,6 +1403,18 @@ impl SchwarckApp {
         let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
         let i = mk::CAMPAIGN_STATUS.iter().position(|(k, _)| *k == c.status).map(|i| i as isize).unwrap_or(-1);
         c.status = mk::CAMPAIGN_STATUS[((i + 1) as usize) % mk::CAMPAIGN_STATUS.len()].0.into();
+        let _ = self.db.save_campaign(c);
+        self.refresh_data();
+        cx.notify();
+    }
+
+    /// Elegir el estado de la campaña en su menú.
+    pub fn mk_set_campaign_status(&mut self, id: &str, status: &str, cx: &mut Context<Self>) {
+        let Some(mut c) = self.snapshot.campaigns.iter().find(|c| c.id == id).cloned() else { return };
+        if c.status == status {
+            return;
+        }
+        c.status = status.into();
         let _ = self.db.save_campaign(c);
         self.refresh_data();
         cx.notify();

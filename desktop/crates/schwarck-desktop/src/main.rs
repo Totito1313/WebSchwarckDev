@@ -570,6 +570,8 @@ pub struct SchwarckApp {
     pub spaces: Vec<Space>,
     /// El desplegable compartido abierto (`shared::copy_menu_button`), por su clave.
     pub shared_menu: Option<&'static str>,
+    /// El menú de estado abierto (`shared::status_menu`), por su clave.
+    pub status_menu: Option<String>,
     pub shared_menu_seq: u64,
     /// Tamaño y estado de la ventana, para abrirla igual la próxima vez (se guarda al salir).
     pub win_bounds: Option<WindowBounds>,
@@ -1089,6 +1091,7 @@ impl SchwarckApp {
             snapshot_all,
             spaces,
             shared_menu: None,
+            status_menu: None,
             shared_menu_seq: 0,
             win_bounds: None,
             modal_scope: cx.focus_handle(),
@@ -2098,6 +2101,7 @@ impl SchwarckApp {
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open
             || self.shared_menu.is_some()
+            || self.status_menu.is_some()
     }
 
     pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
@@ -2123,6 +2127,7 @@ impl SchwarckApp {
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
             self.shared_menu = None;
+            self.status_menu = None;
             cx.notify();
         }
     }
@@ -7157,6 +7162,17 @@ mod create_panel_tests {
         app.update(cx, |a, _| a.mk.cal_mode = "cal");
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
         frames(cx);
+        // A lo ancho, el resumen del mes mide lo mismo que el calendario y su lista se desliza dentro;
+        // debajo, el mes por semanas.
+        let wide = app.read_with(cx, |a, _| a.view_w >= 1180.0);
+        if wide {
+            let cal = bounds(cx, "mk-cal");
+            let brief = bounds(cx, "mk-brief");
+            let (ch, bh) = (f32::from(cal.size.height), f32::from(brief.size.height));
+            assert!(bh >= ch - 1.0 && bh <= ch.max(520.0) + 1.0, "resumen a la altura del calendario: {bh} vs {ch}");
+            let _ = bounds(cx, "mk-tl-scroll");
+        }
+        let _ = bounds(cx, "mk-wk-0");
         // Una marca elegida arriba, y una campaña resaltada en el visor del feed.
         let (brand, campaign, post) = ids;
         app.update(cx, |a, cx| {
@@ -7170,6 +7186,17 @@ mod create_panel_tests {
         frames(cx);
         app.update(cx, |a, cx| a.mk_open_campaign(&campaign, cx));
         frames(cx);
+        // El estado de la campaña se elige en su menú, sin dar vueltas.
+        let pill: &'static str = Box::leak(format!("stm-cmp-{campaign}").into_boxed_str());
+        let done: &'static str = Box::leak(format!("stm-cmp-{campaign}-done").into_boxed_str());
+        let active: &'static str = Box::leak(format!("stm-cmp-{campaign}-active").into_boxed_str());
+        real_click(cx, pill);
+        real_click(cx, done);
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.status.clone())), Some("done".into()));
+        assert!(app.read_with(cx, |a, _| a.status_menu.is_none()));
+        real_click(cx, pill);
+        real_click(cx, active);
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).map(|c| c.status.clone())), Some("active".into()));
         // «+» de un formato del plan, con un clic.
         real_click(cx, "mk-plan-f-reel-inc");
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.campaigns.iter().find(|c| c.id == campaign).and_then(|c| c.plan.formats.get("reel").copied())), Some(1));
@@ -7191,6 +7218,11 @@ mod create_panel_tests {
         assert_eq!((planned.per_week, planned.channels.len()), (2.0, 1));
         app.update(cx, |a, cx| a.mk_open_brand(&brand, cx));
         frames(cx);
+        // Identidad y Estrategia miden lo mismo: ninguna deja un hueco negro debajo.
+        if app.read_with(cx, |a, _| a.view_w >= 1024.0) {
+            let (idn, st) = (bounds(cx, "mk-brd-identity"), bounds(cx, "mk-brd-strategy"));
+            assert!((f32::from(idn.size.height) - f32::from(st.size.height)).abs() < 1.0, "mismo alto: {idn:?} {st:?}");
+        }
         app.update(cx, |a, cx| a.mk_close_page(cx));
         frames(cx);
         assert_eq!(app.read_with(cx, |a, _| a.mk.view), "resumen");

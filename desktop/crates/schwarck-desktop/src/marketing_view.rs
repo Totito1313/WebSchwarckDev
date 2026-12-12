@@ -619,16 +619,23 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         }
         grid = grid.child(row);
     }
-    let calendar = surface_card(p).flex_none().w_full().p(px(12.0)).child(div().id("mk-cal-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(div().min_w(px(520.0)).child(grid)));
+    let calendar = surface_card(p).debug_selector(|| "mk-cal".into()).flex_none().w_full().p(px(12.0)).child(div().id("mk-cal-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(div().min_w(px(520.0)).child(grid)));
 
-    let brief = month_brief(app, &month_posts, &ym, today, p, cx);
     let wide = app.view_w >= 1180.0;
+    let brief = month_brief(app, &month_posts, &ym, today, wide, p, cx);
     let top = if wide {
-        div().w_full().flex().items_start().gap(px(16.0)).child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).child(calendar)).child(div().flex_1().min_w(px(320.0)).child(brief))
+        // El resumen se pone a la altura del calendario y su lista se desliza dentro.
+        div()
+            .w_full()
+            .flex()
+            .items_stretch()
+            .gap(px(16.0))
+            .child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).child(calendar))
+            .child(div().flex_1().min_w(px(320.0)).min_h(px(520.0)).relative().child(div().absolute().inset_0().debug_selector(|| "mk-brief".into()).child(brief)))
     } else {
         div().w_full().flex().flex_col().gap(px(16.0)).child(calendar).child(brief)
     };
-    out.child(top).child(month_review(app, &month_posts, &ym, p, cx)).into_any_element()
+    out.child(top).child(month_review(app, &month_posts, &ym, today, p, cx)).into_any_element()
 }
 
 /// Dónde se publica una pieza: la red por su formato y la cuenta de su marca.
@@ -645,7 +652,7 @@ fn where_text(app: &SchwarckApp, x: &Post) -> String {
 }
 
 /// Al lado del calendario: cómo va el mes (cifras y embudo) y la línea de tiempo de lo que sale.
-fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str, fill: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let total = month_posts.len();
     let count = |f: &dyn Fn(&Post) -> bool| month_posts.iter().filter(|x| f(x)).count();
     let published = count(&|x| x.status == "publicado");
@@ -675,51 +682,106 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
     let from = if today.starts_with(ym) { today.to_string() } else { format!("{ym}-01") };
     let mut coming: Vec<&Post> = month_posts.iter().map(|x| **x).filter(|x| x.date >= from || !today.starts_with(ym)).collect();
     coming.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
-    let mut timeline = div().flex().flex_col();
-    let mut last_day = String::new();
-    let shown = coming.len().min(10);
-    for (i, x) in coming.iter().take(shown).enumerate() {
+    // Una sola línea que baja por la izquierda y une los puntos: cada fila estira su carril a
+    // todo su alto, así que dos publicaciones del mismo día (y el cambio de día) quedan unidas.
+    enum Row<'a> {
+        Day(&'a str),
+        Item(&'a Post),
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    let mut last_day = "";
+    for x in &coming {
         if x.date != last_day {
-            last_day = x.date.clone();
-            let label = if x.date == today { "Hoy".to_string() } else { weekday_date(&x.date) };
-            timeline = timeline.child(div().pl(px(22.0)).pt(px(if i == 0 { 0.0 } else { 8.0 })).pb(px(2.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if x.date == today { p.accent } else { p.muted }).child(label.to_uppercase()));
+            last_day = x.date.as_str();
+            rows.push(Row::Day(x.date.as_str()));
         }
-        let id = x.id.clone();
-        let last = i + 1 == shown;
-        let dot = hexc(&mk::brand_color(brand_of(app, &x.brand_id)));
-        timeline = timeline.child(
-            div()
-                .id(ElementId::Name(format!("mk-tl-{}", x.id).into()))
-                .relative()
-                .flex()
-                .items_start()
-                .gap(px(10.0))
-                .py(px(4.0))
-                .cursor_pointer()
-                .rounded(px(12.0))
-                .hover(|s| s.bg(p.surface_secondary))
-                .child(div().relative().w(px(12.0)).flex_none().h(px(40.0)).child(div().absolute().left(px(5.0)).top(px(14.0)).w(px(2.0)).h(px(if last { 0.0 } else { 40.0 })).bg(p.border)).child(div().absolute().left(px(1.0)).top(px(6.0)).size(px(10.0)).rounded_full().border_2().border_color(p.surface).bg(dot)))
-                .child(
+        rows.push(Row::Item(x));
+    }
+    let last_item = rows.iter().rposition(|r| matches!(r, Row::Item(_)));
+    const DOT_Y: f32 = 12.0;
+    let line = |top: Option<f32>, bottom_at_dot: bool| {
+        let l = div().absolute().left(px(5.0)).w(px(2.0)).bg(p.border);
+        let l = match top {
+            Some(t) => l.top(px(t)),
+            None => l.top(px(0.0)),
+        };
+        if bottom_at_dot { l.h(px(DOT_Y)) } else { l.bottom(px(0.0)) }
+    };
+    let mut timeline = div().w_full().flex().flex_col().pr(px(6.0));
+    for (i, r) in rows.iter().enumerate() {
+        match r {
+            Row::Day(day) => {
+                let label = if *day == today { "Hoy".to_string() } else { weekday_date(day) };
+                timeline = timeline.child(
                     div()
                         .flex()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(div().flex().items_center().gap(px(6.0)).child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.time.is_empty() { "—".to_string() } else { x.time.clone() })).child(div().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", where_text(app, x), mk::format_label(&x.format)))),
-                )
-                .child(div().flex_none().pt(px(2.0)).child(post_status_chip(&x.status, p)))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
-        );
+                        .items_stretch()
+                        .gap(px(10.0))
+                        .child(div().relative().w(px(12.0)).flex_none().when(i > 0, |d| d.child(line(None, false))))
+                        .child(div().flex_1().min_w(px(0.0)).pt(px(if i == 0 { 0.0 } else { 10.0 })).pb(px(4.0)).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if *day == today { p.accent } else { p.muted }).child(label.to_uppercase())),
+                );
+            }
+            Row::Item(x) => {
+                let id = x.id.clone();
+                let first = matches!(rows.get(i.wrapping_sub(1)), Some(Row::Day(_))) && i == 1;
+                let last = Some(i) == last_item;
+                let dot = hexc(&mk::brand_color(brand_of(app, &x.brand_id)));
+                let mut rail = div().relative().w(px(12.0)).flex_none();
+                if !(first && last) {
+                    rail = rail.child(if first { line(Some(DOT_Y), false) } else { line(None, last) });
+                }
+                rail = rail.child(div().absolute().left(px(1.0)).top(px(DOT_Y - 5.0)).size(px(10.0)).rounded_full().border_2().border_color(p.surface).bg(dot));
+                timeline = timeline.child(
+                    div()
+                        .flex()
+                        .items_stretch()
+                        .gap(px(10.0))
+                        .child(rail)
+                        .child(
+                            div()
+                                .id(ElementId::Name(format!("mk-tl-{}", x.id).into()))
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .items_start()
+                                .gap(px(8.0))
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .my(px(1.0))
+                                .rounded(px(12.0))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(p.surface_secondary))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .min_w(px(0.0))
+                                        .flex_1()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(div().flex().items_center().gap(px(6.0)).child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.time.is_empty() { "—".to_string() } else { x.time.clone() })).child(div().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })))
+                                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", where_text(app, x), mk::format_label(&x.format)))),
+                                )
+                                .child(div().flex_none().pt(px(2.0)).child(post_status_chip(&x.status, p)))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
+                        ),
+                );
+            }
+        }
     }
     if coming.is_empty() {
         timeline = timeline.child(div().py(px(12.0)).text_sm().text_color(p.muted).child(if today.starts_with(ym) { "Nada más este mes. Pulsa un día para planificar." } else { "Sin publicaciones este mes." }));
-    } else if coming.len() > shown {
-        timeline = timeline.child(div().pl(px(22.0)).pt(px(6.0)).text_xs().text_color(p.muted).child(format!("y {} más este mes", coming.len() - shown)));
     }
+    // Todo el mes, deslizándose dentro de la tarjeta (con su sombra arriba y abajo).
+    let scroller = div().id("mk-tl-scroll").debug_selector(|| "mk-tl-scroll".into()).w_full().h_full().min_h(px(0.0)).overflow_y_scroll().child(timeline);
+    let timeline_box = div()
+        .w_full()
+        .min_h(px(0.0))
+        .when(fill, |d| d.flex_1())
+        .when(!fill, |d| d.h(px(320.0)))
+        .child(scroll_shadow("mk-tl-ss", scroller, ScrollAxis::Vertical, p.surface).rounded(12.0));
     surface_card(p)
         .w_full()
+        .when(fill, |d| d.h_full())
         .flex()
         .flex_col()
         .gap(px(14.0))
@@ -728,36 +790,98 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
         .child(stats)
         .child(meters)
         .child(separator_h(p))
-        .child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Lo que sale")).child(div().text_xs().text_color(p.muted).child("Cuándo y dónde se publica cada una")))
-        .child(timeline)
+        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Lo que sale")).child(div().text_xs().text_color(p.muted).child("Cuándo y dónde se publica cada una"))).child(div().flex_none().text_xs().text_color(p.muted).child(match coming.len() { 0 => String::new(), 1 => "1 pieza".into(), n => format!("{n} piezas") })))
+        .child(timeline_box)
 }
 
-/// Debajo del calendario: el repaso visual del mes (sus portadas en orden) y lo más destacado.
-fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+/// Debajo del calendario: el mes semana a semana frente al ritmo de las marcas, con lo que falta
+/// planificar en cada una, y lo más destacado de lo publicado.
+fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let mut list: Vec<&Post> = month_posts.iter().map(|x| **x).collect();
     list.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
-    let mut strip = div().flex().flex_none().gap(px(8.0)).pb(px(4.0));
-    for x in &list {
-        let id = x.id.clone();
-        let color = hexc(if x.color.is_empty() { "#00b8d4" } else { &x.color });
-        let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
-        let face: AnyElement = match local {
-            Some(path) => gpui::img(path).size_full().rounded(px(12.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
-            None => div().size_full().flex().items_center().justify_center().child(icon(status_icon(&x.status), 18.0, gpui::white().opacity(0.85))).into_any_element(),
+    // El ritmo: publicaciones por semana de las marcas que se ven (la elegida o todas).
+    let cadence: f64 = app.snapshot.brands.iter().filter(|b| app.mk.brand == "all" || b.id == app.mk.brand).map(|b| b.cadence).sum();
+    let (days, weeks) = mk::month_grid(ym);
+    let mut cards = div().w_full().flex().flex_wrap().gap(px(10.0));
+    let mut behind = 0usize;
+    for w in 0..weeks {
+        let in_month: Vec<&String> = days[w * 7..w * 7 + 7].iter().filter(|d| d.get(..7) == Some(ym)).collect();
+        let (Some(first), Some(last)) = (in_month.first(), in_month.last()) else { continue };
+        let of_week: Vec<&Post> = list.iter().copied().filter(|x| in_month.iter().any(|d| **d == x.date)).collect();
+        let n = of_week.len();
+        let published = of_week.iter().filter(|x| x.status == "publicado").count();
+        let ready = of_week.iter().filter(|x| matches!(x.status.as_str(), "aprobado" | "programado")).count();
+        let prep = n - published - ready;
+        // Una semana partida por el cambio de mes pide su parte del ritmo.
+        let target = (cadence * in_month.len() as f64 / 7.0).round() as usize;
+        let past = last.as_str() < today;
+        let current = first.as_str() <= today && today <= last.as_str();
+        let missing = target.saturating_sub(n);
+        if missing > 0 && !past {
+            behind += missing;
+        }
+        // El primer día libre (de hoy en adelante) para planificar ahí lo que falta.
+        let free_day = in_month.iter().find(|d| d.as_str() >= today && !of_week.iter().any(|x| x.date == ***d)).map(|d| (*d).clone());
+        let (note, tone) = if target == 0 {
+            (if n == 0 { "Nada planificado".to_string() } else { "Sin ritmo definido".to_string() }, Tone::Default)
+        } else if n >= target {
+            ("Al día con tu ritmo".to_string(), Tone::Success)
+        } else if past {
+            (format!("Quedó {} por debajo", missing), Tone::Default)
+        } else {
+            (if missing == 1 { "Falta 1 para tu ritmo".to_string() } else { format!("Faltan {missing} para tu ritmo") }, Tone::Warning)
         };
-        strip = strip.child(
-            div()
-                .id(ElementId::Name(format!("mk-rv-{}", x.id).into()))
-                .flex_none()
-                .w(px(96.0))
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .cursor_pointer()
-                .child(div().relative().size(px(96.0)).rounded(px(12.0)).overflow_hidden().bg(color).child(face).child(div().absolute().left(px(6.0)).bottom(px(6.0)).child(post_status_chip(&x.status, p))))
-                .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", short_date_es(&x.date), mk::format_label(&x.format))))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
-        );
+        let denom = n.max(target).max(1) as f32;
+        let seg = |count: usize, color: Hsla| div().h_full().w(gpui::relative(count as f32 / denom)).bg(color);
+        let bar = div()
+            .w_full()
+            .h(px(8.0))
+            .flex()
+            .rounded_full()
+            .overflow_hidden()
+            .bg(p.surface_tertiary)
+            .child(seg(published, p.tone_solid(Tone::Success)))
+            .child(seg(ready, p.tone_solid(Tone::Accent)))
+            .child(seg(prep, p.tone_solid(Tone::Warning)));
+        let range = if first == last { short_date_es(first) } else { format!("{} – {}", short_date_es(first), short_date_es(last)) };
+        let mut card = div()
+            .id(ElementId::Name(format!("mk-wk-{w}").into()))
+            .debug_selector({
+                let sel = format!("mk-wk-{w}");
+                move || sel
+            })
+            .flex_1()
+            .min_w(px(180.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .rounded(px(16.0))
+            .bg(p.surface_secondary)
+            .p(px(12.0))
+            .when(current, |d| d.border_2().border_color(p.accent))
+            .when(past, |d| d.opacity(0.75))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if current { p.accent } else { p.muted }).child(if current { "ESTA SEMANA".to_string() } else { format!("SEMANA {}", w + 1) }))
+                    .child(div().truncate().text_xs().text_color(p.muted).child(range)),
+            )
+            .child(div().flex().items_baseline().gap(px(4.0)).child(div().text_size(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(n.to_string())).when(target > 0, |d| d.child(div().text_sm().text_color(p.muted).child(format!("de {target}")))))
+            .child(bar)
+            .child(div().text_xs().text_color(if tone == Tone::Default { p.muted } else { p.tone_fg(tone) }).child(note));
+        if missing > 0 && !past
+            && let Some(day) = free_day
+        {
+            let label = format!("Planificar el {}", short_date_es(&day));
+            card = card.child(
+                hero_button(ElementId::Name(format!("mk-wk-plan-{w}").into()), label, BtnVariant::Secondary, p).self_start()
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_new_post(Some(&day), None, None, None, cx))),
+            );
+        }
+        cards = cards.child(card);
     }
     // Lo destacado: más interacción, más alcance y más leads de lo publicado en el mes.
     let published: Vec<&Post> = list.iter().copied().filter(|x| x.status == "publicado").collect();
@@ -794,19 +918,14 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, p: Palette,
         .child(highlight("eng", "Más interacción", best_eng.map(|(x, _)| x), best_eng.map(|(_, e)| format!("{} de interacción", mk::pct_text(Some(e)))).unwrap_or_else(|| "Apunta sus resultados".into())))
         .child(highlight("reach", "Más alcance", best_reach, best_reach.map(|x| format!("{} personas", mk::big_num(x.metric("reach")))).unwrap_or_else(|| "Apunta su alcance".into())))
         .child(highlight("leads", "Más leads", best_leads, best_leads.map(|x| format!("{} leads", leads_of(x))).unwrap_or_else(|| "Ningún lead aún".into())));
-    let body: AnyElement = if list.is_empty() {
-        div().text_sm().text_color(p.muted).child("Cuando planifiques el mes verás aquí sus portadas en orden.").into_any_element()
-    } else {
-        scroll_shadow("mk-rv-ss", div().id("mk-rv-scroll").w_full().min_w(px(0.0)).flex().overflow_x_scroll().child(strip), ScrollAxis::Horizontal, p.surface).into_any_element()
-    };
     surface_card(p)
         .w_full()
         .flex()
         .flex_col()
         .gap(px(14.0))
         .p(px(16.0))
-        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Repaso del mes")).child(div().text_xs().text_color(p.muted).child(format!("Las portadas de {} en orden y lo más destacado", schwarck_core::dinero::month_text(ym))))).child(div().text_xs().text_color(p.muted).child(format!("{} publicadas de {}", published.len(), list.len()))))
-        .child(body)
+        .child(div().flex().items_baseline().justify_between().gap(px(8.0)).child(div().flex().flex_col().gap(px(2.0)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("El mes por semanas")).child(div().text_xs().text_color(p.muted).child(if cadence > 0.0 { format!("Cada semana de {} frente a tu ritmo de {} por semana", schwarck_core::dinero::month_text(ym), schwarck_core::models::js_number(cadence)) } else { format!("Cada semana de {}. Pon el ritmo de tus marcas en Marcas para ver lo que falta", schwarck_core::dinero::month_text(ym)) }))).child(div().flex_none().text_xs().text_color(if behind > 0 { p.tone_fg(Tone::Warning) } else { p.muted }).child(if behind > 0 { format!("Faltan {behind} por planificar") } else { format!("{} publicadas de {}", published.len(), list.len()) })))
+        .child(cards)
         .child(highlights)
 }
 
@@ -1240,8 +1359,11 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
         let n = items.len();
         let mut grid = div().w_full().gap(px(12.0));
         grid = if wide { grid.grid().grid_cols(2) } else { grid.flex().flex_col() };
-        for c in items {
-            grid = grid.child(campaign_card(app, c, ix, &today, p, cx));
+        for (i, c) in items.into_iter().enumerate() {
+            let card = campaign_card(app, c, ix, &today, p, cx);
+            // Sin huecos: si una campaña queda sola en su fila, ocupa la fila entera.
+            let alone = wide && i + 1 == n && n % 2 == 1;
+            grid = grid.child(div().min_w(px(0.0)).when(alone, |d| d.col_span(2)).child(card));
             ix += 1;
         }
         out = out.child(
@@ -1257,6 +1379,16 @@ fn campanas(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<Schwarc
 }
 
 /// `CAMPAIGN_CHIP`: el estado de una campaña.
+/// Los estados de una campaña para su menú (`shared::status_menu`).
+pub(crate) const CAMPAIGN_STATES: [(&str, &str, Tone); 3] = [("planned", "Planificada", Tone::Default), ("active", "En marcha", Tone::Accent), ("done", "Terminada", Tone::Success)];
+
+/// El estado de la campaña, que se cambia en su sitio.
+pub(crate) fn campaign_status_menu(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let id = c.id.clone();
+    let current = if c.status.is_empty() { "planned" } else { c.status.as_str() };
+    crate::shared::status_menu(app, format!("cmp-{}", c.id), current, &CAMPAIGN_STATES, move |this, k, cx| this.mk_set_campaign_status(&id, k, cx), p, cx)
+}
+
 pub(crate) fn campaign_chip(status: &str, p: Palette) -> Div {
     let (label, tone) = forms::campaign_status(status);
     hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, None, false, p)
@@ -1284,9 +1416,7 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
         .h_full()
         .p(px(16.0))
         .gap(px(12.0))
-        .overflow_hidden()
         .cursor_pointer()
-        .child(div().absolute().top_0().bottom_0().left_0().w(px(4.0)).bg(hexc(&color)))
         .child(
             div()
                 .flex()
@@ -1303,7 +1433,7 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
                         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if c.name.is_empty() { "Sin nombre".to_string() } else { c.name.clone() }))
                         .child(div().truncate().text_xs().text_color(p.muted).child(sub.join(" · "))),
                 )
-                .child(campaign_chip(&c.status, p)),
+                .child(campaign_status_menu(app, c, p, cx)),
         )
         .child(meter_row("Publicaciones", format!("{}/{}", s.published.len(), s.posts.len()), share, p.accent, p))
         .child(meter_row("Leads", leads_value, leads_pct, p.success, p))
@@ -1893,9 +2023,7 @@ fn marcas(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckA
             .h_full()
             .p(px(20.0))
             .gap(px(12.0))
-            .overflow_hidden()
             .cursor_pointer()
-            .child(div().absolute().top_0().left_0().right_0().h(px(4.0)).bg(color))
             .child(
                 div()
                     .flex()
