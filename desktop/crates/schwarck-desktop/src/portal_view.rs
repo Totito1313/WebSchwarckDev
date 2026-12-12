@@ -3387,15 +3387,15 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 
 /// Los widgets del Resumen del Portal (se ponen, se ordenan y se quitan con «Personalizar»).
 pub const PORTAL_WIDGETS: &[crate::board::BoardWidget] = &[
-    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
-    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: &["m", "l", "xl"], default_size: "l" },
-    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: &["s", "m"], default_size: "s" },
-    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: &["m", "l", "xl"], default_size: "m" },
-    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: &["m", "l"], default_size: "m" },
-    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: &["m", "l", "xl"], default_size: "xl" },
-    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: &["s", "m"], default_size: "s" },
-    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: &["s", "m"], default_size: "s" },
-    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: &["m", "l"], default_size: "m" },
+    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
+    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: &["s", "m", "l", "xl"], default_size: "l" },
+    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: &["s", "m", "l"], default_size: "s" },
+    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: &["s", "m", "l", "xl"], default_size: "m" },
+    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: &["s", "m", "l", "xl"], default_size: "m" },
+    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
+    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: &["xs", "s", "m"], default_size: "s" },
+    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: &["xs", "s", "m"], default_size: "s" },
+    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: &["s", "m", "l"], default_size: "m" },
 ];
 
 pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")];
@@ -3403,7 +3403,7 @@ pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"),
 fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
     let head = div().w_full().flex().justify_end().child(crate::board::edit_button(app, "portal", p, cx));
-    let board = crate::board::board_view(app, "portal", PORTAL_WIDGETS, PORTAL_DEFAULT, p, cx, |id, _size, cx| {
+    let board = crate::board::board_view(app, "portal", PORTAL_WIDGETS, PORTAL_DEFAULT, p, cx, |id, size, cx| {
         let needs_summary = matches!(id, "kpis" | "activity" | "people" | "ratings");
         if needs_summary && ui.summary.is_none() {
             return Some(div().w_full().child(skeleton_box(ElementId::Name(format!("pt-sk-{id}").into()), 1100.0, if id == "kpis" { 144.0 } else { 256.0 }, 24.0, p)));
@@ -3421,7 +3421,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                     }
                 };
                 let avg = s.avg();
-                kpi_group_interactive(
+                kpi_group_cols(
                     "Tus portales",
                     Some(div().text_xs().text_color(p.muted).child(pt::plural(s.archived(), "archivado", "archivados")).into_any_element()),
                     vec![
@@ -3441,6 +3441,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                         ),
                         cell("rate", "Valoración", pt::rating_text(avg), if avg.is_some() { format!("Sobre 5 · media de {}", pt::plural(s.ratings.len(), "cliente", "clientes")) } else { "Sin valoraciones".into() }, None, None, cx),
                     ],
+                    match size { "xl" => 4, "s" | "xs" => 1, _ => 2 },
                     p,
                 )
             }

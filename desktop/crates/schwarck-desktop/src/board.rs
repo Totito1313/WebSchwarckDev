@@ -36,26 +36,14 @@ pub struct Slot {
 pub struct BoardsUi {
     /// El tablero que se está personalizando.
     pub editing: Option<&'static str>,
+    /// Con «Añadir widget» abierto: la tira de los que no están puestos.
+    pub adding: bool,
     layouts: HashMap<&'static str, Vec<Slot>>,
 }
 
-/// Columnas de un tamaño.
+/// Columnas de un tamaño (XS = 3, S = 4, M = 6, L = 8, XL = 12).
 pub fn span(size: &str) -> u16 {
-    match size {
-        "s" => 4,
-        "m" => 6,
-        "l" => 8,
-        _ => 12,
-    }
-}
-
-fn size_label(size: &str) -> &'static str {
-    match size {
-        "s" => "S",
-        "m" => "M",
-        "l" => "L",
-        _ => "XL",
-    }
+    crate::widget_grid::span(size)
 }
 
 fn meta_key(board: &str) -> String {
@@ -93,21 +81,7 @@ pub struct DraggedSlot {
 
 impl Render for DraggedSlot {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.p;
-        div()
-            .px(px(14.0))
-            .py(px(9.0))
-            .rounded_full()
-            .bg(p.overlay)
-            .border_2()
-            .border_color(p.accent)
-            .shadow(p.overlay_shadow())
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(icon(IconName::Grip, 14.0, p.muted))
-            .child(icon(self.icon, 15.0, p.accent_soft_fg))
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(self.title.clone()))
+        crate::widget_grid::drag_preview(self.title.clone(), self.icon, self.p)
     }
 }
 
@@ -129,6 +103,7 @@ impl SchwarckApp {
 
     pub fn wb_toggle_edit(&mut self, board: &'static str, cx: &mut Context<Self>) {
         self.boards.editing = if self.boards.editing == Some(board) { None } else { Some(board) };
+        self.boards.adding = false;
         cx.notify();
     }
 
@@ -153,6 +128,15 @@ impl SchwarckApp {
             return;
         }
         l.swap(i, j as usize);
+        self.wb_store(board, l, cx);
+    }
+
+    /// Lleva `id` al final.
+    pub fn wb_move_to_end(&mut self, board: &'static str, catalog: &[BoardWidget], default: &[(&str, &str)], id: &str, cx: &mut Context<Self>) {
+        let mut l = self.wb_layout(board, catalog, default);
+        let Some(from) = l.iter().position(|s| s.id == id) else { return };
+        let s = l.remove(from);
+        l.push(s);
         self.wb_store(board, l, cx);
     }
 
@@ -206,46 +190,51 @@ pub fn board_view(
     cx: &mut Context<SchwarckApp>,
     mut render: impl FnMut(&str, &str, &mut Context<SchwarckApp>) -> Option<Div>,
 ) -> Div {
+    use crate::widget_grid as wg;
     let editing = app.boards.editing == Some(board);
     let layout = app.wb_layout(board, catalog, default);
     let narrow = app.view_w < 900.0;
     let mut page = div().w_full().flex().flex_col().gap(px(16.0));
 
     if editing {
-        page = page.child(
-            div()
-                .w_full()
-                .rounded_full()
-                .bg(p.glass)
-                .border_1()
-                .border_color(p.border)
-                .shadow(p.overlay_shadow())
-                .px(px(16.0))
-                .py(px(7.0))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Grip, 14.0, p.accent_soft_fg)).child(div().text_xs().text_color(p.muted).child("Arrastra los widgets para ordenarlos; cambia su tamaño o quítalos desde su esquina.")))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(hero_button_icon(ElementId::Name(format!("board-reset-{board}").into()), IconName::ArrowRotateLeft, "Restablecer", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.wb_reset(board, default, cx))))
-                        .child(hero_button_icon(ElementId::Name(format!("board-done-{board}").into()), IconName::Check, "Listo", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.wb_toggle_edit(board, cx)))),
-                ),
-        );
+        page = page.child(wg::edit_banner(
+            &format!("board-{board}"),
+            move |this, _w, cx| this.wb_reset(board, default, cx),
+            |this, _w, cx| {
+                this.boards.adding = !this.boards.adding;
+                cx.notify();
+            },
+            move |this, _w, cx| this.wb_toggle_edit(board, cx),
+            p,
+            cx,
+        ));
+        if app.boards.adding {
+            page = page.child(add_strip(&layout, board, catalog, default, p, cx));
+        }
     }
 
-    let mut grid = div().w_full().grid().grid_cols(12).gap(px(16.0));
-    let n = layout.len();
-    for (i, slot) in layout.iter().enumerate() {
+    // Primero los que se dibujan (un widget sin nada que enseñar no ocupa sitio).
+    let mut items: Vec<(&Slot, &BoardWidget, Div)> = Vec::new();
+    for slot in &layout {
         let Some(meta) = catalog.iter().find(|w| w.id == slot.id) else { continue };
         let Some(body) = render(&slot.id, &slot.size, cx) else { continue };
-        let cols = if narrow { 12 } else { span(&slot.size) };
+        items.push((slot, meta, body));
+    }
+    let n = items.len();
+    let saved: Vec<u16> = items.iter().map(|(s, _, _)| if narrow { 12 } else { span(&s.size) }).collect();
+    let spans = if editing { saved } else { wg::fill_spans(&saved) };
+
+    let mut grid = div().w_full().grid().grid_cols(12).gap(px(16.0));
+    let mut used: u16 = 0;
+    for (i, (slot, meta, body)) in items.into_iter().enumerate() {
+        let cols = spans[i];
         let id = slot.id.clone();
+        // Personalizando, lo que sobra de la fila se ve punteado y admite soltar delante de este.
+        if editing && used > 0 && used + cols > 12 {
+            grid = grid.child(board_gap(board, catalog, default, i, 12 - used, Some(id.clone()), p, cx));
+            used = 0;
+        }
+        used = (used + cols) % 12;
         let mut cell = div()
             .id(ElementId::Name(format!("board-{board}-{id}").into()))
             .relative()
@@ -257,65 +246,35 @@ pub fn board_view(
         if editing {
             let (drag_id, drop_id) = (id.clone(), id.clone());
             let (title, ico) = (SharedString::from(meta.title), meta.icon);
-            // Los controles de la esquina: mover, tamaño y quitar.
-            let mut sizes = div().flex().items_center().rounded_full().bg(p.surface_secondary).p(px(2.0));
-            for &sz in meta.sizes {
-                let on = slot.size == sz;
-                let (rid, sel) = (id.clone(), format!("board-sz-{board}-{id}-{sz}"));
-                sizes = sizes.child(
-                    div()
-                        .id(ElementId::Name(sel.clone().into()))
-                        .debug_selector(move || sel)
-                        .h(px(24.0))
-                        .px(px(8.0))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(p.segment).text_color(p.fg).shadow(p.segment_shadow()))
-                        .when(!on, |d| d.text_color(p.muted).hover(|s| s.text_color(p.fg)))
-                        .child(size_label(sz))
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.wb_resize(board, catalog, default, &rid, sz, cx))),
-                );
-            }
-            let (left_id, right_id, rm_id) = (id.clone(), id.clone(), id.clone());
-            let tools = div()
-                .absolute()
-                .top(px(8.0))
-                .right(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .rounded_full()
-                .bg(p.overlay)
-                .border_1()
-                .border_color(p.border)
-                .shadow(p.overlay_shadow())
-                .p(px(3.0))
-                .child(icon_button(ElementId::Name(format!("board-l-{board}-{id}").into()), IconName::ChevronLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Antes", p).when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.wb_step(board, catalog, default, &left_id, -1, cx)))))
-                .child(icon_button(ElementId::Name(format!("board-r-{board}-{id}").into()), IconName::ChevronRight, BtnVariant::Ghost, BtnSize::Sm, p).tip("Después", p).when(i + 1 < n, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.wb_step(board, catalog, default, &right_id, 1, cx)))))
-                .when(meta.sizes.len() > 1, |d| d.child(sizes))
-                .child(icon_button(ElementId::Name(format!("board-x-{board}-{id}").into()), IconName::Xmark, BtnVariant::Ghost, BtnSize::Sm, p).tip("Quitar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.wb_remove(board, catalog, default, &rm_id, cx))));
-            cell = cell
-                .p(px(3.0))
-                .rounded(px(28.0))
-                .border_2()
-                .border_dashed()
-                .border_color(p.border)
+            let (step_id, size_id, rm_id) = (id.clone(), id.clone(), id.clone());
+            let pill = wg::edit_pill(
+                format!("board-sz-{board}-{id}"),
+                i,
+                n,
+                meta.sizes,
+                &slot.size,
+                "Quitar del tablero",
+                move |this, d, cx| this.wb_step(board, catalog, default, &step_id, d as i64, cx),
+                move |this, sz, cx| this.wb_resize(board, catalog, default, &size_id, sz, cx),
+                move |this, cx| this.wb_remove(board, catalog, default, &rm_id, cx),
+                p,
+                cx,
+            );
+            let cur_idx = meta.sizes.iter().position(|s| *s == slot.size).unwrap_or(0);
+            cell = wg::edit_frame(cell, p)
                 .child(div().relative().w_full().h_full().flex().flex_col().opacity(0.92).child(body))
-                // Personalizando, lo de dentro no se pulsa: una capa encima se queda con el ratón, y
-                // por eso es ella la que se arrastra y la que recibe (a lo de debajo no le llega).
+                // Personalizando, lo de dentro no se pulsa: una capa encima se queda con el ratón (y
+                // por eso es ella la que se arrastra y la que recibe), pero deja pasar la rueda para
+                // que la página siga bajando con el ratón encima de un widget.
                 .child(
                     div()
                         .id(ElementId::Name(format!("board-grab-{board}-{id}").into()))
                         .absolute()
                         .inset_0()
                         .rounded(px(26.0))
-                        .occlude()
+                        .block_mouse_except_scroll()
                         .cursor_grab()
-                        .on_drag(DraggedSlot { board, id: drag_id, title, icon: ico, p }, |d, _offset, _w, cx| cx.new(|_| d.clone()))
+                        .on_drag(DraggedSlot { board, id: drag_id, title: title.clone(), icon: ico, p }, |d, _offset, _w, cx| cx.new(|_| d.clone()))
                         .drag_over::<DraggedSlot>(move |s, d, _w, _cx| if d.board == board { s.border_2().border_color(p.accent).bg(p.accent.opacity(0.08)) } else { s })
                         .on_drop(cx.listener(move |this, d: &DraggedSlot, _w, cx| {
                             if d.board == board {
@@ -323,55 +282,91 @@ pub fn board_view(
                             }
                         })),
                 )
-                .child(tools.occlude());
+                .child(pill)
+                .when(meta.sizes.len() > 1 && !narrow, |c| {
+                    c.child(wg::resize_handle(
+                        format!("board-rz-{board}-{id}"),
+                        wg::ResizingWidget { target: wg::ResizeTarget::Board { board, catalog, default }, id: id.clone(), start_x: std::cell::Cell::new(None), start_size_idx: cur_idx, sizes: meta.sizes },
+                        title,
+                        p,
+                    ))
+                });
         } else {
             cell = cell.child(body);
         }
         grid = grid.child(cell);
     }
-    page = page.child(grid);
-
-    // Los que no están puestos, para añadirlos.
     if editing {
-        let missing: Vec<&BoardWidget> = catalog.iter().filter(|w| !layout.iter().any(|s| s.id == w.id)).collect();
-        let mut strip = div().w_full().flex().flex_wrap().gap(px(10.0));
-        if missing.is_empty() {
-            strip = strip.child(div().text_sm().text_color(p.muted).child("Ya están todos los widgets en el tablero."));
-        }
-        for w in missing {
-            let wid = w.id;
-            strip = strip.child(
-                div()
-                    .id(ElementId::Name(format!("board-add-{board}-{wid}").into()))
-                    .w(px(260.0))
-                    .flex()
-                    .items_start()
-                    .gap(px(10.0))
-                    .rounded(px(20.0))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(p.border)
-                    .p(px(12.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.surface_secondary))
-                    .child(div().size(px(32.0)).flex_none().flex().items_center().justify_center().rounded(px(10.0)).bg(p.surface_secondary).child(icon(w.icon, 16.0, p.fg)))
-                    .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().flex().items_center().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(w.title)).child(icon(IconName::Plus, 12.0, p.accent))).child(div().text_xs().text_color(p.muted).child(w.desc)))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.wb_add(board, catalog, default, wid, cx)))
-                    .pressable(None, 20.0, p),
-            );
-        }
-        page = page.child(
-            surface_card(p)
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .p(px(16.0))
-                .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Plus, 14.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Añadir widgets")))
-                .child(strip),
-        );
+        // El final: lo que queda de la última fila (o una fila entera) para soltar al final o añadir.
+        let rest = if used > 0 { 12 - used } else { 12 };
+        grid = grid.child(board_gap(board, catalog, default, n, rest.max(if narrow { 12 } else { 4 }), None, p, cx));
+        page = page.child(wg::edit_canvas(grid, p));
+    } else {
+        page = page.child(grid);
     }
     page
+}
+
+/// Un hueco punteado del tablero personalizando: soltar un widget ahí lo pone delante de `before`
+/// (o al final) y pulsarlo abre «Añadir widget».
+#[allow(clippy::too_many_arguments)]
+fn board_gap(board: &'static str, catalog: &'static [BoardWidget], default: &'static [(&'static str, &'static str)], seq: usize, span: u16, before: Option<String>, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    crate::widget_grid::dot_gap(format!("board-gap-{board}-{seq}"), span.min(12), true, p)
+        .drag_over::<DraggedSlot>(move |s, d, _w, _cx| if d.board == board { s.border_2().border_color(p.accent).bg(p.accent.opacity(0.09)) } else { s })
+        .on_drop(cx.listener(move |this, d: &DraggedSlot, _w, cx| {
+            if d.board != board {
+                return;
+            }
+            match &before {
+                Some(b) => this.wb_move(board, catalog, default, &d.id, b, cx),
+                None => this.wb_move_to_end(board, catalog, default, &d.id, cx),
+            }
+        }))
+        .on_click(cx.listener(|this, _ev, _w, cx| {
+            this.boards.adding = true;
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
+/// «Añadir widget»: los que no están puestos, cada uno con lo que enseña.
+fn add_strip(layout: &[Slot], board: &'static str, catalog: &'static [BoardWidget], default: &'static [(&'static str, &'static str)], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let missing: Vec<&BoardWidget> = catalog.iter().filter(|w| !layout.iter().any(|s| s.id == w.id)).collect();
+    let mut strip = div().w_full().flex().flex_wrap().gap(px(10.0));
+    if missing.is_empty() {
+        strip = strip.child(div().text_sm().text_color(p.muted).child("Ya están todos los widgets en el tablero."));
+    }
+    for w in missing {
+        let wid = w.id;
+        strip = strip.child(
+            div()
+                .id(ElementId::Name(format!("board-add-{board}-{wid}").into()))
+                .w(px(260.0))
+                .flex()
+                .items_start()
+                .gap(px(10.0))
+                .rounded(px(20.0))
+                .border_1()
+                .border_dashed()
+                .border_color(p.border)
+                .p(px(12.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.surface_secondary))
+                .child(div().size(px(32.0)).flex_none().flex().items_center().justify_center().rounded(px(10.0)).bg(p.surface_secondary).child(icon(w.icon, 16.0, p.fg)))
+                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().gap(px(2.0)).child(div().flex().items_center().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(w.title)).child(icon(IconName::Plus, 12.0, p.accent))).child(div().text_xs().text_color(p.muted).child(w.desc)))
+                .on_click(cx.listener(move |this, _ev, _w, cx| this.wb_add(board, catalog, default, wid, cx)))
+                .pressable(None, 20.0, p),
+        );
+    }
+    surface_card(p)
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .child(div().flex().items_center().gap(px(8.0)).child(icon(IconName::Plus, 14.0, p.muted)).child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Añadir widgets")))
+        .child(strip)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -399,6 +394,6 @@ mod tests {
 
     #[test]
     fn sizes_take_their_columns() {
-        assert_eq!((span("s"), span("m"), span("l"), span("xl")), (4, 6, 8, 12));
+        assert_eq!((span("xs"), span("s"), span("m"), span("l"), span("xl")), (3, 4, 6, 8, 12));
     }
 }

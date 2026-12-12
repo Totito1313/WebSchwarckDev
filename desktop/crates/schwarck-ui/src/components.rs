@@ -355,9 +355,14 @@ pub fn widget_pro(
         .flex_col()
         .child(header)
         .child(
+            // Columna flexible: lo de dentro que quiera crecer (`flex_1`) llena el alto que le da la
+            // fila del tablero, y lo demás se queda como estaba.
             div()
                 .w_full()
                 .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
                 .rounded(px(22.0))
                 .bg(p.surface)
                 .border_1()
@@ -527,14 +532,40 @@ pub fn kpi_group_interactive(
     cells: Vec<AnyElement>,
     p: Palette,
 ) -> Div {
-    let mut row = div().w_full().flex().items_stretch();
-    for (idx, cell) in cells.into_iter().enumerate() {
-        if idx > 0 {
-            row = row.child(div().w(px(1.0)).mx(px(10.0)).my(px(4.0)).bg(p.separator));
+    let n = cells.len();
+    kpi_group_cols(title, action, cells, n, p)
+}
+
+/// `KpiGroup` en `cols` columnas: todas en fila (4), en cuadro de 2×2 (2) o una debajo de otra
+/// (1). Las celdas se reparten el alto que tenga el widget, así junto a un vecino más alto no
+/// queda hueco vacío debajo.
+pub fn kpi_group_cols(
+    title: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    cells: Vec<AnyElement>,
+    cols: usize,
+    p: Palette,
+) -> Div {
+    let cols = cols.max(1);
+    let mut grid = div().w_full().flex_1().flex().flex_col();
+    let mut cells = cells.into_iter().peekable();
+    let mut first_row = true;
+    while cells.peek().is_some() {
+        if !first_row {
+            grid = grid.child(div().h(px(1.0)).mx(px(4.0)).my(px(8.0)).bg(p.separator));
         }
-        row = row.child(cell);
+        first_row = false;
+        let mut row = div().w_full().flex_1().flex().items_stretch();
+        for idx in 0..cols {
+            let Some(cell) = cells.next() else { break };
+            if idx > 0 {
+                row = row.child(div().w(px(1.0)).mx(px(10.0)).my(px(4.0)).bg(p.separator));
+            }
+            row = row.child(cell);
+        }
+        grid = grid.child(row);
     }
-    widget_pro(title, None, action, false, row, p)
+    widget_pro(title, None, action, false, grid, p)
 }
 
 /// Barra proporcional GPU 100 % responsiva al ancho disponible (`w_full()`).

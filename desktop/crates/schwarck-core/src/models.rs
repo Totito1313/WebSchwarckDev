@@ -1733,30 +1733,30 @@ pub fn default_home_shortcuts() -> Vec<String> {
 
 /// Tamaños que admite cada widget y el de siempre (`widgets.jsx:WIDGETS`).
 pub const HOME_WIDGET_SIZES: &[(&str, &[&str], &str)] = &[
-    ("kpis", &["l", "xl"], "xl"),
-    ("cashflow", &["m", "l", "xl"], "l"),
+    ("kpis", &["s", "m", "l", "xl"], "xl"),
+    ("cashflow", &["s", "m", "l", "xl"], "l"),
     ("categories", &["s", "m"], "s"),
     ("shortcuts", &["s", "m", "l", "xl"], "s"),
-    ("tasks", &["s", "m"], "s"),
-    ("timer", &["s", "m"], "s"),
-    ("week", &["m", "l"], "m"),
-    ("followups", &["s", "m"], "s"),
-    ("receivable", &["s", "m"], "s"),
-    ("monthend", &["s", "m"], "s"),
+    ("tasks", &["xs", "s", "m"], "s"),
+    ("timer", &["xs", "s", "m"], "s"),
+    ("week", &["s", "m", "l", "xl"], "m"),
+    ("followups", &["xs", "s", "m"], "s"),
+    ("receivable", &["xs", "s", "m"], "s"),
+    ("monthend", &["xs", "s", "m"], "s"),
     ("pipeline", &["s", "m", "l"], "m"),
     ("projects", &["s", "m", "l"], "m"),
     ("upcoming", &["s", "m", "l"], "m"),
     ("docs", &["s", "m", "l"], "m"),
-    ("notes", &["s", "m", "l"], "s"),
+    ("notes", &["xs", "s", "m", "l"], "s"),
     ("activity", &["s", "m", "l"], "s"),
-    ("chat", &["s", "m"], "s"),
+    ("chat", &["xs", "s", "m"], "s"),
     ("mk_week", &["s", "m", "l"], "m"),
     ("campaigns", &["s", "m"], "s"),
     ("portal", &["s", "m"], "s"),
-    ("claude", &["s"], "s"),
+    ("claude", &["xs", "s"], "s"),
     ("spaces", &["m", "l"], "m"),
-    ("backup", &["s"], "s"),
-    ("health", &["s", "m"], "s"),
+    ("backup", &["xs", "s"], "s"),
+    ("health", &["xs", "s", "m"], "s"),
 ];
 
 /// `readLayout`: quita widgets que no existen y corrige tamaños que no admiten; vacía, la de siempre.
@@ -3566,7 +3566,7 @@ mod tests {
 
         // `readLayout`: fuera lo que no existe y los tamaños que no caben.
         let raro = vec![
-            serde_json::json!({ "id": "kpis", "size": "s" }),
+            serde_json::json!({ "id": "kpis", "size": "xs" }),
             serde_json::json!({ "id": "nada", "size": "m" }),
             serde_json::json!({ "id": "week", "size": "l" }),
         ];

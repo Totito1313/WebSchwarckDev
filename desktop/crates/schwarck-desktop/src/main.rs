@@ -37,12 +37,13 @@ mod spaces_view;
 mod projects;
 mod richtext;
 mod shared;
+mod widget_grid;
 mod task_page;
 mod tasks;
 mod views;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, DragMoveEvent, ElementId, Entity,
+    AnyElement, App, AppContext, Bounds, ClipboardItem, Context, ElementId, Entity,
     EntityId, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, deferred, div, point,
@@ -1692,36 +1693,6 @@ impl SchwarckApp {
                 }
             })
             .detach();
-        }
-    }
-
-    /// Redimensionamiento en vivo de widgets de `Inicio` arrastrando su borde lateral derecho.
-    fn on_widget_resize_move(
-        &mut self,
-        ev: &DragMoveEvent<views::ResizingHomeWidget>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let drag = ev.drag(cx);
-        if drag.sizes.len() <= 1 {
-            return;
-        }
-        let cur_x: f32 = ev.event.position.x.into();
-        let start_x = match drag.start_x.get() {
-            Some(x) => x,
-            None => {
-                drag.start_x.set(Some(cur_x));
-                cur_x
-            }
-        };
-        let dx = cur_x - start_x;
-        let step = (dx / 105.0).round() as isize;
-        let target_idx = (drag.start_size_idx as isize + step)
-            .clamp(0, (drag.sizes.len() - 1) as isize) as usize;
-        let next_sz = drag.sizes[target_idx];
-        let id = drag.id.clone();
-        if self.home_layout.iter().any(|w| w.id == id && w.size != next_sz) {
-            self.resize_home_widget(&id, next_sz, cx);
         }
     }
 
@@ -7561,6 +7532,32 @@ mod create_panel_tests {
         // Inicio otra vez, ya con el informe de Conexiones.
         app.update(cx, |a, cx| a.go_section(Section::Resumen, cx));
         frames(cx);
+        // Cada widget crece al alto de su vecino de fila, y una fila incompleta no deja hueco.
+        app.update(cx, |a, cx| {
+            use schwarck_core::models::HomeWidgetSlot as W;
+            a.home_layout = vec![
+                W { id: "kpis".into(), size: "m".into() },
+                W { id: "week".into(), size: "m".into() },
+                W { id: "cashflow".into(), size: "s".into() },
+                W { id: "tasks".into(), size: "xs".into() },
+                W { id: "timer".into(), size: "xs".into() },
+            ];
+            cx.notify();
+        });
+        frames(cx);
+        let bounds = |cx: &mut gpui::VisualTestContext, s: &'static str| {
+            let b = cx.debug_bounds(s).unwrap_or_else(|| panic!("sin pintar: {s}"));
+            (f32::from(b.origin.x), f32::from(b.size.width), f32::from(b.size.height))
+        };
+        let (kx, kwid, kh) = bounds(cx, "home-slot-kpis");
+        let (wx, ww, wh) = bounds(cx, "home-slot-week");
+        assert!((kh - wh).abs() < 1.0, "Cifras y Horas, mismo alto: {kh} y {wh}");
+        let (_, _, inner) = bounds(cx, "hw-kpis");
+        assert!(inner > kh - 2.0, "Cifras llena su hueco: {inner} de {kh}");
+        let (cx0, cw, _) = bounds(cx, "home-slot-cashflow");
+        let (tx, tw, _) = bounds(cx, "home-slot-timer");
+        assert!((cx0 - kx).abs() < 1.0 && cw > 0.0, "Entradas abre la fila de abajo");
+        assert!((tx + tw - (wx + ww)).abs() < 2.0, "la fila de abajo llega al borde: {} y {} ({kwid})", tx + tw, wx + ww);
         // Espacios: el formulario con su icono (de la lista y sin icono) y la marca en la lista.
         app.update(cx, |a, cx| a.go_section(Section::Espacios, cx));
         app.update_in(cx, |a, w, cx| a.space_open_new(None, w, cx));

@@ -478,9 +478,11 @@ pub fn composed_chart_full(
     let surface = p.surface;
     let band_color = p.surface_secondary;
 
+    // `min_h`: el alto pedido es el mínimo; si quien lo contiene le da más (un widget junto a otro
+    // más alto), el gráfico crece hasta llenarlo en vez de dejar un hueco vacío debajo.
     let mut y_col = div()
         .w(px(46.0))
-        .h(px(height_px))
+        .min_h(px(height_px))
         .flex_none()
         .flex()
         .flex_col()
@@ -730,7 +732,7 @@ pub fn composed_chart_full(
     let mut plot_stage = div()
         .relative()
         .flex_1()
-        .h(px(height_px))
+        .min_h(px(height_px))
         .child(plot.with_animation(
             ElementId::Name(format!("chart-grow-{grow_id:x}").into()),
             Animation::new(Duration::from_millis(560)).with_easing(ease_out_fluid),
@@ -780,11 +782,12 @@ pub fn composed_chart_full(
 
     div()
         .w_full()
+        .flex_1()
         .flex()
         .flex_col()
         .gap(px(8.0))
         .children(head)
-        .child(div().w_full().flex().items_stretch().child(y_col).child(plot_stage))
+        .child(div().w_full().flex_1().flex().items_stretch().child(y_col).child(plot_stage))
         .child(x_row)
 }
 

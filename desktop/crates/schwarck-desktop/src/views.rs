@@ -31,7 +31,7 @@ use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow,
     donut_chart_pro, dot_grid_backdrop, dropdown_check_item, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
-    kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_interactive,
+    kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     hero_search_field, search_clear_button, separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
     toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro,
@@ -50,30 +50,30 @@ pub struct WidgetMeta {
 
 /// Catálogo completo de los **15 widgets oficiales** de `src/ui/negocio/home/widgets.jsx`.
 pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
-    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: &["l", "xl"], default_size: "xl" },
-    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartColumn, sizes: &["m", "l", "xl"], default_size: "l" },
+    WidgetMeta { id: "kpis", title: "Cifras", desc: "Cobrado, gastado, beneficio y por cobrar, con su tendencia.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "xl" },
+    WidgetMeta { id: "cashflow", title: "Entradas y salidas", desc: "Los últimos 12 meses, con el beneficio encima.", icon: IconName::ChartColumn, sizes: &["s", "m", "l", "xl"], default_size: "l" },
     WidgetMeta { id: "categories", title: "En qué se fue", desc: "Los gastos del periodo por categoría.", icon: IconName::Wallet, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "shortcuts", title: "Accesos directos", desc: "Crear o ir a lo que más usas, con un toque.", icon: IconName::Thunderbolt, sizes: &["s", "m", "l", "xl"], default_size: "s" },
-    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: &["m", "l"], default_size: "m" },
-    WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "monthend", title: "Cómo cierra el mes", desc: "Lo que te queda hoy y lo que quedaría si cobras lo que vence y pagas los gastos fijos.", icon: IconName::Calendar, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "tasks", title: "Mis tareas", desc: "Las que están en curso y las que vencen esta semana.", icon: IconName::ListCheck, sizes: &["xs", "s", "m"], default_size: "s" },
+    WidgetMeta { id: "timer", title: "Temporizador", desc: "Las horas de hoy y arrancar con una tarea en curso.", icon: IconName::Clock, sizes: &["xs", "s", "m"], default_size: "s" },
+    WidgetMeta { id: "week", title: "Horas de la semana", desc: "Cada día, facturables y no facturables.", icon: IconName::Clock, sizes: &["s", "m", "l", "xl"], default_size: "m" },
+    WidgetMeta { id: "followups", title: "Para hoy", desc: "Los seguimientos de leads que tocan.", icon: IconName::Bell, sizes: &["xs", "s", "m"], default_size: "s" },
+    WidgetMeta { id: "monthend", title: "Cómo cierra el mes", desc: "Lo que te queda hoy y lo que quedaría si cobras lo que vence y pagas los gastos fijos.", icon: IconName::Calendar, sizes: &["xs", "s", "m"], default_size: "s" },
+    WidgetMeta { id: "receivable", title: "Por cobrar", desc: "Las facturas con saldo, de la que vence antes.", icon: IconName::CircleDollar, sizes: &["xs", "s", "m"], default_size: "s" },
     WidgetMeta { id: "pipeline", title: "Embudo", desc: "Cuántos leads hay en cada paso y cuánto hay en juego.", icon: IconName::Funnel, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "projects", title: "Proyectos en curso", desc: "Su avance, sus horas y lo que falta por cobrar.", icon: IconName::Folder, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "upcoming", title: "Próximos días", desc: "Vencimientos, tareas, seguimientos y publicaciones de las próximas dos semanas.", icon: IconName::Calendar, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "docs", title: "Documentos recientes", desc: "Lo último que tocaste en facturas, cotizaciones y propuestas.", icon: IconName::SquareArticle, sizes: &["s", "m", "l"], default_size: "m" },
-    WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: &["s", "m", "l"], default_size: "s" },
+    WidgetMeta { id: "notes", title: "Notas", desc: "Una libreta rápida que se guarda sola.", icon: IconName::BookOpen, sizes: &["xs", "s", "m", "l"], default_size: "s" },
     WidgetMeta { id: "activity", title: "Lo último que pasó", desc: "Cobros, firmas, documentos, gastos y clientes nuevos.", icon: IconName::LayoutHeaderCellsLarge, sizes: &["s", "m", "l"], default_size: "s" },
-    WidgetMeta { id: "chat", title: "Conversaciones", desc: "Los hilos de tus clientes en el portal y lo que falta por leer.", icon: IconName::Comment, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "chat", title: "Conversaciones", desc: "Los hilos de tus clientes en el portal y lo que falta por leer.", icon: IconName::Comment, sizes: &["xs", "s", "m"], default_size: "s" },
     WidgetMeta { id: "mk_week", title: "Marketing esta semana", desc: "Lo que sale en los próximos siete días y lo que espera aprobación.", icon: IconName::Megaphone, sizes: &["s", "m", "l"], default_size: "m" },
     WidgetMeta { id: "campaigns", title: "Campañas en marcha", desc: "Su avance en publicaciones y en leads.", icon: IconName::Flag, sizes: &["s", "m"], default_size: "s" },
     WidgetMeta { id: "portal", title: "Portal de clientes", desc: "Portales activos, lo que te enviaron y las peticiones.", icon: IconName::Smartphone, sizes: &["s", "m"], default_size: "s" },
-    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: &["s"], default_size: "s" },
+    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: &["xs", "s"], default_size: "s" },
     WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: &["m", "l"], default_size: "m" },
-    WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: &["s"], default_size: "s" },
-    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: &["s", "m"], default_size: "s" },
+    WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: &["xs", "s"], default_size: "s" },
+    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: &["xs", "s", "m"], default_size: "s" },
 ];
 
 pub struct ShortcutMeta {
@@ -108,43 +108,6 @@ pub const HOME_SHORTCUTS_CATALOG: &[ShortcutMeta] = &[
 ];
 
 #[derive(Clone)]
-pub(crate) struct ResizingHomeWidget {
-    pub id: String,
-    pub start_x: Cell<Option<f32>>,
-    pub start_size_idx: usize,
-    pub sizes: &'static [&'static str],
-}
-
-struct WidgetResizePreview {
-    title: SharedString,
-    p: Palette,
-}
-
-impl Render for WidgetResizePreview {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(12.0))
-            .py(px(7.0))
-            .rounded_full()
-            .bg(self.p.overlay)
-            .border_2()
-            .border_color(self.p.accent)
-            .shadow(self.p.overlay_shadow())
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon(IconName::ArrowRightFromSquare, 13.0, self.p.accent_soft_fg))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.p.fg)
-                    .child(format!("Redimensionando {}", self.title)),
-            )
-    }
-}
-
-#[derive(Clone)]
 struct DraggedHomeWidget {
     id: String,
     title: SharedString,
@@ -159,26 +122,7 @@ struct WidgetDragPreview {
 
 impl Render for WidgetDragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px(px(14.0))
-            .py(px(9.0))
-            .rounded_full()
-            .bg(self.p.overlay)
-            .border_2()
-            .border_color(self.p.accent)
-            .shadow(self.p.overlay_shadow())
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(icon(IconName::Grip, 14.0, self.p.muted))
-            .child(icon(self.icon, 15.0, self.p.accent_soft_fg))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(self.p.fg)
-                    .child(self.title.clone()),
-            )
+        crate::widget_grid::drag_preview(self.title.clone(), self.icon, self.p)
     }
 }
 
@@ -236,12 +180,7 @@ fn time_greeting() -> &'static str {
 
 
 fn slot_units(size: &str) -> u16 {
-    match size {
-        "s" => 4,
-        "m" => 6,
-        "l" => 8,
-        _ => 12,
-    }
+    crate::widget_grid::span(size)
 }
 
 fn short_day_es(iso: &str, today: &str) -> String {
@@ -347,50 +286,17 @@ pub fn render_home(
         ));
 
     if app.home_editing {
-        page = page.child(
-            div()
-                .w_full()
-                .rounded_full()
-                .bg(p.glass)
-                .border_1()
-                .border_color(p.border)
-                .shadow(p.overlay_shadow())
-                .px(px(16.0))
-                .py(px(7.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(icon(IconName::Grip, 14.0, p.accent_soft_fg))
-                        .child(div().text_xs().text_color(p.muted).child("Arrastra los widgets para ordenarlos; cambia su tamaño o quítalos desde su esquina.")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            hero_button_icon("home-reset", IconName::ArrowRotateLeft, "Restablecer", BtnVariant::Ghost, p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| this.reset_home_layout(cx))),
-                        )
-                        .child(
-                            hero_button_icon("home-add-w", IconName::Plus, "Añadir widget", BtnVariant::Secondary, p)
-                                .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx))),
-                        )
-                        .child(
-                            hero_button_icon("home-done-w", IconName::Check, "Listo", BtnVariant::Primary, p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    this.home_editing = false;
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        );
+        page = page.child(crate::widget_grid::edit_banner(
+            "home",
+            |this, _w, cx| this.reset_home_layout(cx),
+            |this, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx),
+            |this, _w, cx| {
+                this.home_editing = false;
+                cx.notify();
+            },
+            p,
+            cx,
+        ));
     }
 
     // Rejilla Bento nativa de 12 columnas (`S=4`, `M=6`, `L=8`, `XL=12`) con Drag-and-Drop real
@@ -404,8 +310,10 @@ pub fn render_home(
     let mut col_used: u16 = 0;
     let mut gap_seq: usize = 0;
 
+    // Fuera de «Personalizar» no quedan huecos: el último widget de una fila incompleta crece.
+    let filled = crate::widget_grid::fill_spans(&app.home_layout.iter().map(|s| slot_units(&s.size)).collect::<Vec<_>>());
     for (idx, slot) in app.home_layout.iter().enumerate() {
-        let span = slot_units(&slot.size);
+        let span = if app.home_editing { slot_units(&slot.size) } else { filled[idx] };
 
         // Si este widget salta a la siguiente fila dejando espacio vacío en la anterior,
         // mostramos un bloque de matriz de puntos (`dot-slot`) en el hueco restante.
@@ -446,6 +354,7 @@ pub fn render_home(
 
         let min_h_px = match (slot.id.as_str(), slot.size.as_str()) {
             ("kpis", "xl") => 122.0,
+            ("kpis", "s") => 400.0,
             ("kpis", _) => 240.0,
             ("cashflow", _) => 310.0,
             _ => 260.0,
@@ -465,6 +374,10 @@ pub fn render_home(
                 }
             })
             .id(ElementId::Name(format!("home-slot-{}", slot.id).into()))
+            .debug_selector({
+                let sel = format!("home-slot-{}", slot.id);
+                move || sel
+            })
             .relative()
             .col_span(span)
             .min_w(px(0.0))
@@ -476,13 +389,8 @@ pub fn render_home(
             let cur_size_idx = allowed_sizes.iter().position(|&s| s == slot.size).unwrap_or(0);
             let wid_rz = slot.id.clone();
 
-            cell = cell
-                .p(px(3.0))
-                .border_2()
-                .border_dashed()
-                .border_color(p.border)
+            cell = crate::widget_grid::edit_frame(cell, p)
                 .cursor_grab()
-                .hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.28 } else { 0.22 })))
                 .on_drag(
                     DraggedHomeWidget {
                         id: wid_drag,
@@ -516,40 +424,18 @@ pub fn render_home(
                 .child(render_floating_edit_pill(app, idx, slot, p, cx))
                 // Tirador lateral derecho para redimensionar arrastrando el borde con el cursor
                 .children((allowed_sizes.len() > 1).then(|| {
-                    div()
-                        .id(ElementId::Name(format!("hw-rz-{}", slot.id).into()))
-                        .absolute()
-                        .top(px(48.0))
-                        .bottom(px(18.0))
-                        .right(px(0.0))
-                        .w(px(14.0))
-                        .cursor_col_resize()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_drag(
-                            ResizingHomeWidget {
-                                id: wid_rz,
-                                start_x: Cell::new(None),
-                                start_size_idx: cur_size_idx,
-                                sizes: allowed_sizes,
-                            },
-                            move |_drag, _pos, _w, cx| {
-                                cx.new(|_| WidgetResizePreview {
-                                    title: meta_title.into(),
-                                    p,
-                                })
-                            },
-                        )
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .w(px(4.0))
-                                .h(px(40.0))
-                                .rounded_full()
-                                .bg(p.muted.opacity(0.45))
-                                .hover(move |s| s.bg(p.accent)),
-                        )
+                    crate::widget_grid::resize_handle(
+                        format!("hw-rz-{}", slot.id),
+                        crate::widget_grid::ResizingWidget {
+                            target: crate::widget_grid::ResizeTarget::Home,
+                            id: wid_rz,
+                            start_x: Cell::new(None),
+                            start_size_idx: cur_size_idx,
+                            sizes: allowed_sizes,
+                        },
+                        meta_title.into(),
+                        p,
+                    )
                 }));
         } else {
             let wid_ctx = slot.id.clone();
@@ -726,19 +612,7 @@ pub fn render_home(
 
     // Lienzo de tablero: en modo «Personalizar» se envuelve sobre un fondo sutil de matriz de puntos.
     if app.home_editing {
-        page = page.child(
-            div()
-                .relative()
-                .w_full()
-                .rounded(px(32.0))
-                .overflow_hidden()
-                .border_1()
-                .border_dashed()
-                .border_color(p.border)
-                .p(px(14.0))
-                .child(dot_grid_backdrop(22.0, 1.15, p.muted.opacity(if p.dark { 0.20 } else { 0.18 })))
-                .child(div().relative().w_full().child(bento)),
-        );
+        page = page.child(crate::widget_grid::edit_canvas(bento, p));
     } else {
         page = page.child(bento);
     }
@@ -782,33 +656,10 @@ fn render_bento_dot_gap(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
-    let dot_col = p.muted.opacity(if editing {
-        if p.dark { 0.28 } else { 0.24 }
-    } else if p.dark {
-        0.14
-    } else {
-        0.16
-    });
-
-    let mut slot = div()
-        .id(ElementId::Name(format!("bento-gap-{seq}-{span}").into()))
-        .relative()
-        .overflow_hidden()
-        .col_span(span)
-        .min_h(px(180.0))
-        .rounded(px(28.0))
-        .border_1()
-        .border_dashed()
-        .border_color(if editing { p.border } else { p.border.opacity(0.65) })
-        .child(dot_grid_backdrop(16.0, 1.15, dot_col));
-
+    let mut slot = crate::widget_grid::dot_gap(format!("bento-gap-{seq}-{span}"), span, editing, p);
     if editing {
         slot = slot
-            .cursor_pointer()
-            .hover(move |s| s.border_color(p.accent.opacity(0.65)).bg(p.surface_secondary.opacity(0.55)))
-            .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| {
-                style.border_2().border_color(p.accent).bg(p.accent.opacity(0.09))
-            })
+            .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| style.border_2().border_color(p.accent).bg(p.accent.opacity(0.09)))
             .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
                 if let Some(ref before) = target_before {
                     this.reorder_home_widget_by_id(&dragged.id, before, cx);
@@ -817,44 +668,7 @@ fn render_bento_dot_gap(
                 }
             }))
             .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)));
-
-        if span >= 4 {
-            slot = slot.child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.0))
-                    .child(icon(IconName::Plus, 16.0, p.muted))
-                    .child(div().text_xs().text_color(p.muted).child("Espacio libre · Añadir o soltar")),
-            );
-        }
-    } else if span >= 4 {
-        slot = slot
-            .cursor_pointer()
-            .hover(move |s| s.border_color(p.fg.opacity(if p.dark { 0.20 } else { 0.16 })))
-            .on_click(cx.listener(|this, _ev, _w, cx| {
-                this.home_editing = true;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.0))
-                    .opacity(0.55)
-                    .child(icon(IconName::Plus, 15.0, p.muted))
-                    .child(div().text_xs().text_color(p.muted).child("Personalizar espacio")),
-            );
     }
-
     slot.into_any_element()
 }
 
@@ -870,91 +684,20 @@ fn render_floating_edit_pill(
 ) -> AnyElement {
     let meta = HOME_WIDGETS_CATALOG.iter().find(|m| m.id == slot.id);
     let sizes = meta.map(|m| m.sizes).unwrap_or(&["s", "m", "l", "xl"]);
-    let wid = slot.id.clone();
-    let wid_rm = slot.id.clone();
-    let total = app.home_layout.len();
-
-    let mut pill = div()
-        .absolute()
-        .top(px(10.0))
-        .right(px(10.0))
-        .rounded_full()
-        .bg(p.overlay)
-        .border_1()
-        .border_color(p.border)
-        .shadow(p.overlay_shadow())
-        .px(px(5.0))
-        .py(px(3.0))
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(div().px(px(3.0)).child(icon(IconName::Grip, 13.0, p.muted)))
-        .child(
-            icon_button(
-                ElementId::Name(format!("hw-prev-{idx}").into()),
-                IconName::ArrowLeft,
-                BtnVariant::Ghost,
-                BtnSize::Xs,
-                p,
-            ).tip("Mover antes", p)
-            .opacity(if idx == 0 { 0.35 } else { 1.0 })
-            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                if idx > 0 {
-                    this.move_home_widget(idx, idx - 1, cx);
-                }
-            })),
-        )
-        .child(
-            icon_button(
-                ElementId::Name(format!("hw-next-{idx}").into()),
-                IconName::ArrowRight,
-                BtnVariant::Ghost,
-                BtnSize::Xs,
-                p,
-            ).tip("Mover después", p)
-            .opacity(if idx + 1 >= total { 0.35 } else { 1.0 })
-            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                if idx + 1 < total {
-                    this.move_home_widget(idx, idx + 1, cx);
-                }
-            })),
-        );
-
-    if sizes.len() > 1 {
-        pill = pill.child(toggle_button_group(
-            sizes
-                .iter()
-                .map(|&sz| {
-                    let w_id = wid.clone();
-                    let active = slot.size == sz;
-                    toggle_group_item_compact(
-                        ElementId::Name(format!("hw-sz-{idx}-{sz}").into()),
-                        sz.to_uppercase(),
-                        active,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.resize_home_widget(&w_id, sz, cx);
-                    }))
-                    .into_any_element()
-                })
-                .collect(),
-            p,
-        ));
-    }
-
-    pill.child(
-        icon_button(
-            ElementId::Name(format!("hw-rm-{idx}").into()),
-            IconName::Xmark,
-            BtnVariant::DangerSoft,
-            BtnSize::Xs,
-            p,
-        ).tip("Quitar de Inicio", p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.remove_home_widget(&wid_rm, cx))),
+    let (wid, wid_rm) = (slot.id.clone(), slot.id.clone());
+    crate::widget_grid::edit_pill(
+        format!("hw-sz-{idx}"),
+        idx,
+        app.home_layout.len(),
+        sizes,
+        &slot.size,
+        "Quitar de Inicio",
+        move |this, d, cx| this.move_home_widget(idx, (idx as isize + d).max(0) as usize, cx),
+        move |this, sz, cx| this.resize_home_widget(&wid, sz, cx),
+        move |this, cx| this.remove_home_widget(&wid_rm, cx),
+        p,
+        cx,
     )
-    .into_any_element()
 }
 
 /// Combina la acción principal de cabecera de un widget con el disparador `⋯` del menú contextual
@@ -1401,7 +1144,13 @@ fn render_home_widget_slot(
             }))
             .into_any_element();
 
-            kpi_group_interactive("Cifras", action, vec![c_in, c_out, c_net, c_rec], p).into_any_element()
+            // Cifras se adapta a su ancho: en fila (XL), en cuadro de 2×2 (L y M) o una debajo de otra (S).
+            let cols = match slot.size.as_str() {
+                "xl" => 4,
+                "s" | "xs" => 1,
+                _ => 2,
+            };
+            kpi_group_cols("Cifras", action, vec![c_in, c_out, c_net, c_rec], cols, p).debug_selector(|| "hw-kpis".into()).into_any_element()
         }
 
         /* ── 2. Entradas y salidas (`ComposedChart` 100 % al unísono sin parpadeo) ── */
@@ -1485,6 +1234,9 @@ fn render_home_widget_slot(
             let chart_area = div()
                 .id("hc-chart-outer")
                 .w_full()
+                .flex_1()
+                .flex()
+                .flex_col()
                 .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
                     if !*hovered && this.home_chart_focus.is_some() {
                         this.home_chart_focus = None;
@@ -3071,6 +2823,8 @@ fn render_home_widget_slot(
                 .id("hw-wk-chart-outer")
                 .flex_1()
                 .min_w(px(0.0))
+                .flex()
+                .flex_col()
                 .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
                     if !*hovered && this.home_week_focus.is_some() {
                         this.home_week_focus = None;
@@ -3097,6 +2851,7 @@ fn render_home_widget_slot(
             let body: AnyElement = match mode {
                 0 => div()
                     .w_full()
+                    .flex_1()
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
@@ -3186,6 +2941,7 @@ fn render_home_widget_slot(
                     let content_row = if is_wide {
                         div()
                             .w_full()
+                            .flex_1()
                             .flex()
                             .items_stretch()
                             .gap(px(14.0))
@@ -3194,6 +2950,7 @@ fn render_home_widget_slot(
                     } else {
                         div()
                             .w_full()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .gap(px(10.0))
@@ -3202,6 +2959,7 @@ fn render_home_widget_slot(
                     };
                     div()
                         .w_full()
+                        .flex_1()
                         .flex()
                         .flex_col()
                         .gap(px(8.0))
