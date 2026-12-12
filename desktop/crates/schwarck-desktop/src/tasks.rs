@@ -6,8 +6,8 @@
 use crate::{ConfirmDelete, SchwarckApp, Section};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, BoxShadow, ClickEvent, ClipboardItem, Context, Div, DragMoveEvent, ElementId,
-    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString, Stateful,
+    Anchor, AnchoredPositionMode, AnyElement, AppContext, Bounds, ClickEvent, ClipboardItem, Context, Div, DragMoveEvent, ElementId,
+    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, Stateful,
     StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px, relative, size,
 };
 use schwarck_core::editor::uid;
@@ -229,11 +229,6 @@ pub fn prio_dot(priority: &str, p: Palette) -> Hsla {
         "low" => p.tone_solid(Tone::Accent),
         _ => p.surface_tertiary,
     }
-}
-
-/// `ring-2`: el aro de una tarjeta marcada o de la columna donde caería la tarjeta.
-pub(crate) fn ring(color: Hsla) -> BoxShadow {
-    BoxShadow { color, offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(2.0), inset: false }
 }
 
 /* ── El menú de una tarea (`menuNodes` de `ContextMenu.jsx`) ───────────── */
@@ -765,22 +760,7 @@ impl Render for TaskDragPreview {
     }
 }
 
-/// `sw-drop-slot`: el hueco donde caería, del alto de la tarjeta, con el borde discontinuo.
-fn drop_slot(h: f32, p: Palette) -> AnyElement {
-    div()
-        .w_full()
-        .h(px(h))
-        .flex_none()
-        .rounded(px(20.0))
-        .border_2()
-        .border_dashed()
-        .border_color(p.accent.opacity(0.6))
-        .bg(p.accent.opacity(0.08))
-        .into_any_element()
-}
-
-/// Una tarjeta: abrir al tocarla (o marcarla con Ctrl/⌘/Mayús o si ya hay marcadas), el menú con
-/// el clic derecho o el «⋮», el círculo de la esquina para marcarla y el arrastre.
+/// Una tarjeta del tablero unificado (`KanbanCard`) con selección, menú «⋮», `StatusPill` y arrastre.
 #[allow(clippy::too_many_arguments)]
 fn board_card(
     app: &SchwarckApp,
@@ -796,136 +776,107 @@ fn board_card(
     let sel = app.selected_ids.contains(&t.id);
     let selecting = !app.selected_ids.is_empty();
     let menu_open = app.tasks_menu.as_ref().is_some_and(|m| m.id == t.id && m.board && m.at == MenuAt::Dots);
-    let group: SharedString = format!("tkc-{}", t.id).into();
 
-    let mut shadow = p.surface_shadow();
-    // Al pasar el ratón la tarjeta se eleva con la sombra de superposición.
-    let mut hover_shadow = p.overlay_shadow();
-    if sel {
-        shadow.push(ring(p.accent));
-        hover_shadow.push(ring(p.accent));
+    let chips: Vec<AnyElement> = data
+        .tags
+        .iter()
+        .map(|(label, tone)| hero_chip_sized(label.clone(), *tone, ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element())
+        .collect();
+    let mut meta: Vec<AnyElement> = Vec::new();
+    for (ico, n) in [(IconName::Comment, data.comments), (IconName::ListUl, data.subtasks)] {
+        if n > 0 {
+            meta.push(div().flex().items_center().gap_token(Space::Xs).child(icon(ico, 14.0, p.muted)).child(n.to_string()).into_any_element());
+        }
     }
 
-    // `absolute -top-1.5 -left-1.5 size-6 rounded-full border-2 border-surface-secondary`.
-    let mark_group: SharedString = format!("tkcs-{}", t.id).into();
-    let mark = if sel {
-        div().child(icon(IconName::Check, 14.0, p.accent_fg))
-    } else {
-        div().opacity(0.0).group_hover(mark_group.clone(), |s| s.opacity(1.0)).child(icon(IconName::Check, 14.0, p.muted))
-    };
     let tid_sel = t.id.clone();
-    let mut circle = div()
-        .id(ElementId::Name(format!("tkc-sel-{}", t.id).into()))
-        .group(mark_group)
-        .absolute()
-        .top(px(-6.0))
-        .left(px(-6.0))
-        .size(px(24.0))
-        .rounded_full()
-        .border_2()
-        .border_color(p.surface_secondary)
-        .bg(if sel { p.accent } else { p.surface })
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .child(mark)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_select_id(&tid_sel, cx))).pressable(None, 999.0, p);
-    if !(sel || selecting) {
-        circle = circle.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0));
-    }
-
-    // «⋮»: `absolute top-2 right-2`, `size-7` `tertiary` sobre `bg-surface/90`.
     let tid_dots = t.id.clone();
-    let dots_btn = div()
-        .id(ElementId::Name(format!("tkc-dots-{}", t.id).into()))
-        .size(px(28.0))
-        .rounded_full()
-        .bg(p.surface.opacity(0.9))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .child(icon(IconName::EllipsisVertical, 14.0, p.fg))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_menu(&tid_dots, MenuAt::Dots, true, cx))).pressable(None, 999.0, p);
-    let mut dots = div().absolute().top(px(8.0)).right(px(8.0)).child(dots_btn);
-    if menu_open {
-        let rows = task_menu_rows(app, t, true, p, cx);
-        dots = dots.child(div().absolute().top(px(32.0)).right_0().child(dots_menu(app.context_menu_seq, 36.0, rows, p)));
-    } else {
-        dots = dots.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0));
-    }
-
+    let tid_st = t.id.clone();
     let tid_open = t.id.clone();
     let tid_menu = t.id.clone();
     let tid_move = t.id.clone();
-    div()
-        .id(ElementId::Name(format!("tkc-{}", t.id).into()))
-        .group(group)
-        .relative()
-        .w_full()
-        .rounded(px(20.0))
-        .bg(p.surface)
-        .shadow(shadow)
-        .hover(move |s| s.shadow(hover_shadow))
-        .cursor_pointer()
-        // Un arrastre nuevo empieza sin lo del anterior.
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _ev: &MouseDownEvent, _w, _cx| {
-                this.tasks_drag = None;
-                this.tasks_drop = None;
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
-                cx.stop_propagation();
-                this.open_task_menu(&tid_menu, MenuAt::Point(ev.position), true, cx);
-            }),
-        )
-        .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
-            let m = ev.modifiers();
-            if m.control || m.platform || m.shift || !this.selected_ids.is_empty() {
-                this.toggle_select_id(&tid_open, cx);
-            } else {
-                this.open_task_page(&tid_open, cx);
+    let drag_id = t.id.clone();
+    let drag_data = data.clone();
+    let popover = menu_open.then(|| dots_menu(app.context_menu_seq, 36.0, task_menu_rows(app, t, true, p, cx), p).into_any_element());
+    let status_pill = crate::shared::status_menu_w(
+        app,
+        format!("tkb-st-{}", t.id),
+        &t.status,
+        None,
+        crate::forms::TASK_STATUS_CHOICES,
+        MenuPlacement::BelowStart,
+        move |this, k, _w, cx| this.move_task_status(&tid_st, k, cx),
+        p,
+        cx,
+    );
+
+    let on_down_clear = cx.listener(|this, _ev: &MouseDownEvent, _w, _cx| {
+        this.tasks_drag = None;
+        this.tasks_drop = None;
+    });
+    let on_rclick = cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
+        cx.stop_propagation();
+        this.open_task_menu(&tid_menu, MenuAt::Point(ev.position), true, cx);
+    });
+    let on_click = cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
+        if !this.selected_ids.is_empty() {
+            this.toggle_select_id(&tid_open, cx);
+        } else {
+            this.open_task_page(&tid_open, cx);
+        }
+    });
+    let on_drag_move = cx.listener(move |this, ev: &DragMoveEvent<DraggedTask>, _w, cx| {
+        let b = ev.bounds;
+        if ev.drag(cx).id == tid_move {
+            if this.tasks_drag.as_ref().map(|d| d.0.as_str()) != Some(tid_move.as_str()) {
+                this.tasks_drag = Some((tid_move.clone(), f32::from(b.size.height)));
+                cx.notify();
             }
-        }))
-        .on_drag(DraggedTask { id: t.id.clone(), data: data.clone() }, move |d, _offset, _w, cx| {
-            cx.new(|_| TaskDragPreview { data: d.data.clone(), p })
+            return;
+        }
+        let pos = ev.event.position;
+        if b.contains(&pos) {
+            let at = if pos.y < b.origin.y + b.size.height / 2.0 { ix } else { ix + 1 };
+            if this.tasks_drop != Some((st, at)) {
+                this.tasks_drop = Some((st, at));
+                cx.notify();
+            }
+        }
+    });
+
+    KanbanCard::new(format!("tkc-{}", t.id), data.title, p)
+        .index(ix)
+        .done(data.done)
+        .subtitle(data.desc)
+        .chips(chips)
+        .progress(data.progress)
+        .status(status_pill)
+        .meta(meta)
+        .selectable(
+            format!("tkc-sel-{}", t.id),
+            sel,
+            selecting,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&tid_sel, cx)),
+        )
+        .custom_menu(
+            format!("tkc-dots-{}", t.id),
+            menu_open,
+            crate::shared::cb0(cx, move |this, _w, cx| this.open_task_menu(&tid_dots, MenuAt::Dots, true, cx)),
+            popover,
+        )
+        .on_card(move |c| {
+            c.on_mouse_down(MouseButton::Left, on_down_clear)
+                .on_mouse_down(MouseButton::Right, on_rclick)
+                .on_click(on_click)
+                .on_drag(DraggedTask { id: drag_id, data: drag_data }, move |d, _offset, _w, cx| {
+                    cx.new(|_| TaskDragPreview { data: d.data.clone(), p })
+                })
+                .on_drag_move(on_drag_move)
         })
-        .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTask>, _w, cx| {
-            let b = ev.bounds;
-            // La propia tarjeta: se anota cuál es y su alto (el hueco medirá lo mismo).
-            if ev.drag(cx).id == tid_move {
-                if this.tasks_drag.as_ref().map(|d| d.0.as_str()) != Some(tid_move.as_str()) {
-                    this.tasks_drag = Some((tid_move.clone(), f32::from(b.size.height)));
-                    cx.notify();
-                }
-                return;
-            }
-            // `target`: antes de la primera tarjeta cuya mitad queda por debajo del puntero.
-            let pos = ev.event.position;
-            if b.contains(&pos) {
-                let at = if pos.y < b.origin.y + b.size.height / 2.0 { ix } else { ix + 1 };
-                if this.tasks_drop != Some((st, at)) {
-                    this.tasks_drop = Some((st, at));
-                    cx.notify();
-                }
-            }
-        }))
-        .child(schwarck_ui::animate_row_enter(ElementId::Name(format!("tkc-enter-{}", t.id).into()), ix, card_body(&data, p)))
-        .child(circle)
-        .child(dots).pressable(None, 20.0, p)
         .into_any_element()
 }
 
-/// `Board`: una columna de 280 px por estado (`rounded-[1.75rem] bg-surface-secondary p-2`) con su
-/// cabecera, las tarjetas por su orden, «Suelta aquí» si está vacía y «Nueva tarea» al pie. Al
-/// arrastrar, la tarjeta deja su sitio, el hueco marca dónde caería y la columna lleva el aro.
+/// `Board` sobre el componente cerrado [`Kanban`] + [`KanbanColumn`] de `schwarck-ui`.
 fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let today = today_iso();
     let mut sorted: Vec<&Task> = tasks.to_vec();
@@ -934,7 +885,6 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
     let drag_id = if dragging { app.tasks_drag.as_ref().map(|d| d.0.clone()) } else { None };
     let slot_h = app.tasks_drag.as_ref().map_or(72.0, |d| d.1);
     let drop = if dragging { app.tasks_drop } else { None };
-    let ghost_hover = resolve_button_colors(BtnVariant::Ghost, p).1;
 
     let mut cols: Vec<AnyElement> = Vec::new();
     for &st in TASK_ORDER.iter() {
@@ -949,79 +899,47 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
         if let Some((c, at)) = drop
             && c == st
         {
-            cards.insert(at.min(cards.len()), drop_slot(slot_h, p));
+            cards.insert(at.min(cards.len()), kanban_drop_slot(slot_h, p));
         }
-        if shown == 0 && !dragging {
-            cards.push(kanban_drop_hint(p).into_any_element());
-        }
-        let list = div()
-            .id(ElementId::Name(format!("tk-list-{st}").into()))
-            .flex_1()
-            .min_h(px(64.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children(cards)
-            .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTask>, _w, cx| {
-                if ev.bounds.contains(&ev.event.position) {
-                    if this.tasks_drop.map(|d| d.0) != Some(st) {
-                        this.tasks_drop = Some((st, shown));
-                        cx.notify();
-                    }
-                } else if this.tasks_drop.is_some_and(|d| d.0 == st) {
-                    this.tasks_drop = None;
+
+        let on_move = cx.listener(move |this, ev: &DragMoveEvent<DraggedTask>, _w, cx| {
+            if ev.bounds.contains(&ev.event.position) {
+                if this.tasks_drop.map(|d| d.0) != Some(st) {
+                    this.tasks_drop = Some((st, shown));
                     cx.notify();
                 }
-            }))
-            .on_drop(cx.listener(|this, d: &DraggedTask, _w, cx| this.board_drop(&d.id, cx)));
-        // `columnFooter`: `Button size="sm" variant="ghost" className="w-full justify-start text-muted"`.
-        let add = div()
-            .id(ElementId::Name(format!("tk-add-{st}").into()))
-            .w_full()
-            .h(px(32.0))
-            .px(px(12.0))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_start()
-            .gap(px(8.0))
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.muted)
-            .cursor_pointer()
-            .hover(move |s| s.bg(ghost_hover))
-            .child(icon(IconName::Plus, 16.0, p.muted))
-            .child("Nueva tarea")
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.add_task(st, cx)));
-        let mut column = div()
-            .id(ElementId::Name(format!("tk-col-{st}").into()))
-            .w(px(280.0))
-            .flex_none()
-            .rounded(px(28.0))
-            .bg(p.surface_secondary)
-            .p(px(8.0))
-            .flex()
-            .flex_col()
-            .child(kanban_column_header(task_status_label(st).to_string().into(), count, None, status_icon(st), status_tone(st), p))
-            .child(list)
-            .child(div().pt(px(8.0)).child(add));
-        if drop.is_some_and(|d| d.0 == st) {
-            column = column.shadow(vec![ring(p.accent.opacity(0.5))]);
-        }
-        cols.push(column.into_any_element());
+            } else if this.tasks_drop.is_some_and(|d| d.0 == st) {
+                this.tasks_drop = None;
+                cx.notify();
+            }
+        });
+        let on_drop = cx.listener(|this, d: &DraggedTask, _w, cx| this.board_drop(&d.id, cx));
+        let add = kanban_add_button(
+            ElementId::Name(format!("tk-add-{st}").into()),
+            "Nueva tarea",
+            crate::shared::cb0(cx, move |this, _w, cx| this.add_task(st, cx)),
+            p,
+        );
+        cols.push(
+            KanbanColumn::new(format!("tk-col-{st}"), task_status_label(st), count, status_icon(st), status_tone(st), p)
+                .width(280.0)
+                .dragging(dragging)
+                .drop_active(drop.is_some_and(|d| d.0 == st))
+                .cards(cards)
+                .footer(add)
+                .on_list(move |list| list.on_drag_move(on_move).on_drop(on_drop))
+                .into_any_element(),
+        );
     }
-    // `ScrollShadow orientation="horizontal"` > `flex w-max items-start gap-3 px-1`.
-    scroll_shadow("tk-board-ss", div()
-        .id("tk-board-scroll")
-        .track_scroll(&app.kanban_scroll)
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .overflow_x_scroll()
-        .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
-        .pb(px(12.0))
-        .child(div().flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).pt(px(6.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
-        .depth(crate::shared::BOARD_SHADOW)
+
+    let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+    Kanban::new("tk-board-scroll", p)
+        .scroll_selector("tk-board-scroll")
+        .cols_selector("tk-board-cols")
+        .handle(&app.kanban_scroll)
+        .on_scroll(on_scroll)
+        .top_pad(6.0)
+        .columns(cols)
         .into_any_element()
 }
 
@@ -1564,7 +1482,7 @@ pub fn render_tasks(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
                     .mt(px(-12.0))
                     .text_xs()
                     .text_color(p.muted)
-                    .child("Ctrl o ⌘ + clic marca varias tarjetas para cambiarlas a la vez; clic derecho, para el menú de una."),
+                    .child("Pasa por una tarjeta y toca su círculo para marcar varias; clic derecho, para el menú de una."),
             );
         }
     } else {

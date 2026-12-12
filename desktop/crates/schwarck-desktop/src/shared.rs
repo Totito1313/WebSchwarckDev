@@ -8,9 +8,6 @@ use gpui_component::input::Input;
 use schwarck_ui::*;
 use std::rc::Rc;
 
-/// Ancho de la sombra de los tableros que se deslizan de lado (Marketing › Tablero, Leads › Embudo).
-pub const BOARD_SHADOW: f32 = 72.0;
-
 /// Callback sin argumentos desde un componente cerrado de `schwarck-ui` hacia [`SchwarckApp`].
 pub fn cb0(
     cx: &mut Context<SchwarckApp>,

@@ -12,7 +12,8 @@ use gpui::{
 };
 use schwarck_ui::{
     BtnSize, BtnVariant, Card, CardSurface, CardVariant, ChartSeries, CheckState, ChipVariant,
-    ControlSize, CopyButton, CopyOption, DonutPart, IconName, KpiSpec, ListView, LoaderVariant, MenuButton,
+    ControlSize, CopyButton, CopyOption, DonutPart, IconName, Kanban, KanbanCard, KanbanColumn, KpiSpec,
+    ListView, LoaderVariant, MenuButton,
     MenuItem, MenuPlacement, PageHeader, Palette, Radius, ScrollArea, SearchWidth, Segmented,
     SegmentedItem, SeriesKind, Space, SplitButton, Stat, StatSize, StatusOption, StatusPill,
     Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TimelineEvent, Toast, Tone, UiTokenExt,
@@ -31,7 +32,7 @@ use schwarck_ui::{
 };
 
 const CAT_TABS: [(&str, &str, IconName); 5] = [
-    ("kit", "Kit base (Fases 2–3)", IconName::Sparkles),
+    ("kit", "Kit base (Fases 2–4)", IconName::Sparkles),
     ("buttons", "Botones y Selectores", IconName::Sliders),
     ("controls", "Controles HeroUI", IconName::Check),
     ("charts", "Gráficos y DataGrid", IconName::ChartLine),
@@ -1292,6 +1293,39 @@ fn render_tab_kit_base(
                 ),
         );
 
+    let kanban_demo_card = Card::new(p)
+        .header(
+            "Kanban + KanbanColumn + KanbanCard (tablero único con sombra y StatusPill)",
+            Some("Mismo motor visual en Tareas, Leads (Embudo) y Marketing (Tablero).".into()),
+            None,
+        )
+        .child(
+            Kanban::new("cat-kit-kb", p).columns(vec![
+                KanbanColumn::new("cat-kb-c0", "Por hacer", 1, IconName::CircleDashed, Tone::Default, p)
+                    .width(240.0)
+                    .cards(vec![
+                        KanbanCard::new("cat-kb-1", "Revisar propuesta", p)
+                            .subtitle("WEB-04 · Rediseño")
+                            .status(StatusPill::read_only("cat-kb-s1", "Por hacer", Tone::Default, p))
+                            .into_any_element(),
+                    ])
+                    .into_any_element(),
+                KanbanColumn::new("cat-kb-c1", "En curso", 1, IconName::CirclePlay, Tone::Accent, p)
+                    .width(240.0)
+                    .cards(vec![
+                        KanbanCard::new("cat-kb-2", "Publicar landing", p)
+                            .subtitle("WEB-07 · 60 % checklist")
+                            .progress(Some(0.6))
+                            .status(StatusPill::read_only("cat-kb-s2", "En curso", Tone::Accent, p))
+                            .into_any_element(),
+                    ])
+                    .into_any_element(),
+                KanbanColumn::new("cat-kb-c2", "Hecho", 0, IconName::CircleCheck, Tone::Success, p)
+                    .width(240.0)
+                    .into_any_element(),
+            ]),
+        );
+
     div()
         .w_full()
         .flex()
@@ -1301,5 +1335,6 @@ fn render_tab_kit_base(
         .child(actions_card)
         .child(stats_card)
         .child(list_demo_card)
+        .child(kanban_demo_card)
         .child(toast_and_scroll)
 }

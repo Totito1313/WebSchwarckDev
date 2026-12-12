@@ -21,19 +21,19 @@ use gpui::prelude::FluentBuilder;
 use gpui_component::input::Textarea;
 use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
 use schwarck_core::work::duration_text;
-use schwarck_ui::{Pressable, Tip, ScrollAxis, scroll_shadow, 
+use schwarck_ui::{Pressable, Tip, 
     CardVariant, hero_card,
-    BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, KpiSpec,
-    ListView, MenuItem, MenuPlacement, PageHeader, Palette, SearchWidth, SeriesKind, SortDir, Space,
-    Stat, StatSize, StatusPill, SwitchIcons, SwitchSize, TabSpec, Tabs, TabsVariant, TimelineEvent,
-    Tone, Toolbar, UiTokenExt,
+    BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, Kanban,
+    KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette,
+    SearchWidth, SeriesKind, SortDir, Space, Stat, StatSize, StatusPill, SwitchIcons, SwitchSize,
+    TabSpec, Tabs, TabsVariant, TimelineEvent, Tone, Toolbar, UiTokenExt,
     animate_live_dot, animate_widget_expand_contract, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
     donut_chart_pro, dot_grid_backdrop, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
     grid_col_header, group_segment_left, group_segment_right, hero_alert, hero_button,
     hero_button_icon, hero_button_md, hero_checkbox, hero_chip, hero_timeline_row, icon, icon_button,
-    kanban_column_pro, kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
+    kpi_cell, kpi_cell_sized, kpi_group_cols, kpi_group_interactive,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
@@ -4281,23 +4281,23 @@ fn lead_attribution(app: &SchwarckApp, l: &schwarck_core::models::Lead) -> Optio
         .filter(|n| !n.is_empty())
 }
 
-/// Tarjeta del embudo: `LeadCard` (`Leads.jsx:179-207`) dentro de la tarjeta de `Kanban.jsx:262-310`
-/// (`rounded-[1.25rem] bg-surface shadow`, `cursor-grab`) con el «⋮» de `top-2 right-2` que aparece
-/// al pasar por encima: «Abrir», lo de «Ganado» y «Mover a…» con el icono de cada columna.
+/// Tarjeta del embudo sobre [`KanbanCard`] de `schwarck-ui` con `StatusPill` y menú unificado.
 fn lead_kanban_card(
     app: &SchwarckApp,
     l: &schwarck_core::models::Lead,
     st: &'static str,
+    ix: usize,
     today: &str,
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
     let lid_open = l.id.clone();
     let lid_drag = l.id.clone();
-    let lid_menu = l.id.clone();
+    let lid_st = l.id.clone();
+    let lid_act = l.id.clone();
     let name = l.display_name();
-    let group: SharedString = format!("ld-card-g-{}", l.id).into();
-    let menu_open = app.lead_card_menu.as_deref() == Some(l.id.as_str());
+    let menu_key: SharedString = format!("ld-card:{}", l.id).into();
+    let menu_open = app.menu.is_open(&menu_key);
     let sub = if !l.interest.trim().is_empty() {
         l.interest.clone()
     } else {
@@ -4306,138 +4306,89 @@ fn lead_kanban_card(
     let source = Some(crate::forms::lead_source_label(&l.source)).filter(|s| !s.is_empty()).unwrap_or_else(|| "Otro".into());
     let value = (l.value > 0.0 && (l.currency.is_empty() || l.currency == "USD")).then(|| schwarck_core::models::money(l.value, "USD"));
 
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .p(px(12.0))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .items_center()
-                .gap(px(8.0))
-                .pr(px(24.0))
-                .child(person_avatar(&name, p))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(sub)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .children(value.map(|v| div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(v)))
-                .child(hero_chip(source, Tone::Default, ChipVariant::Tertiary, None, false, p))
-                .children(lead_attribution(app, l).map(|a| hero_chip(a, Tone::Accent, ChipVariant::Soft, None, false, p)))
-                .children(lead_follow_chip(l, today, p)),
-        );
-
-    // «⋮»: `Button isIconOnly size="sm" variant="tertiary" className="size-7 min-w-7 bg-surface/90"`.
-    let mut dots = div()
-        .absolute()
-        .top(px(8.0))
-        .right(px(8.0))
-        .opacity(if menu_open { 1.0 } else { 0.0 })
-        .group_hover(group.clone(), |s| s.opacity(1.0))
-        .child(
-            div()
-                .id(ElementId::Name(format!("ld-card-dots-{}", l.id).into()))
-                .size(px(28.0))
-                .rounded_full()
-                .bg(p.surface.opacity(0.9))
-                .hover(move |s| s.bg(p.default_hover))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    cx.stop_propagation();
-                    this.active_combobox = None;
-                    this.lead_row_menu = None;
-                    this.lead_card_menu = if this.lead_card_menu.as_deref() == Some(lid_menu.as_str()) {
-                        None
-                    } else {
-                        this.context_menu_seq = this.context_menu_seq.wrapping_add(1);
-                        Some(lid_menu.clone())
-                    };
-                    cx.notify();
-                }))
-                .child(icon(IconName::EllipsisVertical, 14.0, p.fg)),
-        );
-
-    if menu_open {
-        let mut items: Vec<AnyElement> = Vec::new();
-        let lid_a = l.id.clone();
-        items.push(
-            dropdown_item(ElementId::Name(format!("ldc-open-{}", l.id).into()), None, "Abrir", None, None, false, p)
-                .on_click(cx.listener(move |this, _ev, window, cx| {
-                    this.lead_card_menu = None;
-                    this.open_lead(&lid_a, window, cx);
-                }))
-                .into_any_element(),
-        );
-        if l.stage == "won" {
-            let lid_onb = l.id.clone();
-            items.push(
-                dropdown_item(ElementId::Name(format!("ldc-onb-{}", l.id).into()), Some(IconName::Rocket), "Onboarding 1-clic", None, None, false, p)
-                    .on_click(cx.listener(move |this, _ev, window, cx| this.open_lead_onboarding(&lid_onb, window, cx)))
-                    .into_any_element(),
-            );
-            if l.converted_customer_id.as_deref().is_none_or(str::is_empty) {
-                let lid_cus = l.id.clone();
-                items.push(
-                    dropdown_item(ElementId::Name(format!("ldc-cus-{}", l.id).into()), Some(IconName::PersonPlus), "Solo pasar a cliente", None, None, false, p)
-                        .on_click(cx.listener(move |this, _ev, _w, cx| this.lead_only_to_customer(&lid_cus, true, cx)))
-                        .into_any_element(),
-                );
-            }
-        }
-        items.push(div().my(px(2.0)).child(separator_h(p)).into_any_element());
-        for &(to, to_lbl, _) in schwarck_core::models::LEAD_STAGES.iter().filter(|s| s.0 != st) {
-            let lid_mv = l.id.clone();
-            items.push(
-                dropdown_item(
-                    ElementId::Name(format!("ldc-mv-{}-{to}", l.id).into()),
-                    Some(crate::forms::lead_stage_icon(to)),
-                    format!("Mover a {to_lbl}"),
-                    None,
-                    None,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _ev, window, cx| this.request_lead_stage(&lid_mv, to, window, cx)))
-                .into_any_element(),
-            );
-        }
-        dots = dots.child(div().absolute().top(px(32.0)).right(px(0.0)).child(context_menu_popover_flip(app.context_menu_seq, None, items, 208.0, 32.0, p)));
+    let mut chips: Vec<AnyElement> = Vec::new();
+    if let Some(v) = value {
+        chips.push(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(v).into_any_element());
+    }
+    chips.push(hero_chip(source, Tone::Default, ChipVariant::Tertiary, None, false, p).into_any_element());
+    if let Some(a) = lead_attribution(app, l) {
+        chips.push(hero_chip(a, Tone::Accent, ChipVariant::Soft, None, false, p).into_any_element());
+    }
+    if let Some(f) = lead_follow_chip(l, today, p) {
+        chips.push(f.into_any_element());
     }
 
-    div()
-        .id(ElementId::Name(format!("ld-card-{}", l.id).into()))
-        .group(group)
-        .relative()
-        .w_full()
-        .rounded(px(20.0))
-        .bg(p.surface)
-        .shadow(p.surface_shadow())
-        .cursor_grab()
-        .on_click(cx.listener(move |this, _ev, window, cx| {
-            this.lead_card_menu = None;
-            this.open_lead(&lid_open, window, cx);
-        }))
-        .on_drag(DraggedLeadCard { id: lid_drag, name: name.into() }, move |d, _pos, _w, cx| cx.new(|_| LeadDragPreview { name: d.name.clone(), p }))
-        .child(body)
-        .child(dots).pressable(None, 20.0, p)
+    let mut m_items: Vec<MenuItem> = vec![MenuItem::new("open", "Abrir")];
+    if l.stage == "won" {
+        m_items.push(MenuItem::new("onb", "Onboarding 1-clic").icon(IconName::Rocket));
+        if l.converted_customer_id.as_deref().is_none_or(str::is_empty) {
+            m_items.push(MenuItem::new("cus", "Solo pasar a cliente").icon(IconName::PersonPlus));
+        }
+    }
+    let mut first_mv = true;
+    for &(to, to_lbl, _) in schwarck_core::models::LEAD_STAGES.iter().filter(|s| s.0 != st) {
+        let mut it = MenuItem::new(format!("mv:{to}"), format!("Mover a {to_lbl}")).icon(crate::forms::lead_stage_icon(to));
+        if first_mv {
+            it = it.divider_before(true);
+            first_mv = false;
+        }
+        m_items.push(it);
+    }
+
+    let stage_pill = crate::shared::status_menu_w(
+        app,
+        format!("ldb-st-{}", l.id),
+        &l.stage,
+        None,
+        crate::forms::LEAD_STAGE_CHOICES,
+        MenuPlacement::BelowStart,
+        move |this, k, w, cx| this.request_lead_stage(&lid_st, k, w, cx),
+        p,
+        cx,
+    );
+
+    let on_click = cx.listener(move |this, _ev, window, cx| {
+        this.menu.close();
+        this.open_lead(&lid_open, window, cx);
+    });
+    let drag_name: SharedString = name.clone().into();
+    let toggle_key = menu_key.clone();
+
+    KanbanCard::new(format!("ld-card-{}", l.id), name.clone(), p)
+        .index(ix)
+        .grab_cursor(true)
+        .leading(person_avatar(&name, p))
+        .subtitle(sub)
+        .chips(chips)
+        .status(stage_pill)
+        .menu(
+            format!("ld-card-dots-{}", l.id),
+            menu_open,
+            app.menu.seq(),
+            212.0,
+            m_items,
+            crate::shared::cb0(cx, move |this, _w, cx| this.toggle_menu(toggle_key.clone(), cx)),
+            crate::shared::cb_str(cx, move |this, k, window, cx| {
+                this.menu.close();
+                match k {
+                    "open" => this.open_lead(&lid_act, window, cx),
+                    "onb" => this.open_lead_onboarding(&lid_act, window, cx),
+                    "cus" => this.lead_only_to_customer(&lid_act, true, cx),
+                    other => {
+                        if let Some(to) = other.strip_prefix("mv:")
+                            && let Some(&(stage, _, _)) = schwarck_core::models::LEAD_STAGES.iter().find(|s| s.0 == to)
+                        {
+                            this.request_lead_stage(&lid_act, stage, window, cx);
+                        }
+                    }
+                }
+            }),
+        )
+        .on_card(move |c| {
+            c.on_click(on_click).on_drag(DraggedLeadCard { id: lid_drag, name: drag_name }, move |d, _pos, _w, cx| {
+                cx.new(|_| LeadDragPreview { name: d.name.clone(), p })
+            })
+        })
         .into_any_element()
 }
 
@@ -4687,40 +4638,31 @@ pub fn render_leads(
 
                     let cards: Vec<AnyElement> = stage_leads
                         .into_iter()
-                        .map(|l| lead_kanban_card(app, l, st, &today, p, cx))
+                        .enumerate()
+                        .map(|(ix, l)| lead_kanban_card(app, l, st, ix, &today, p, cx))
                         .collect();
 
-                    kanban_column_pro(
-                        ElementId::Name(format!("ld-col-{st}").into()),
-                        lbl,
-                        cards.len(),
-                        meta,
-                        crate::forms::lead_stage_icon(st),
-                        tone,
-                        264.0,
-                        cards,
-                        p,
-                    )
-                    .drag_over::<DraggedLeadCard>(move |style, _d, _w, _cx| style.border_2().border_color(p.accent.opacity(0.5)))
-                    .on_drop(cx.listener(move |this, dragged: &DraggedLeadCard, window, cx| {
+                    let on_drop = cx.listener(move |this, dragged: &DraggedLeadCard, window, cx| {
                         this.request_lead_stage(&dragged.id, st, window, cx);
-                    }))
-                    .into_any_element()
+                    });
+                    KanbanColumn::new(format!("ld-col-{st}"), lbl, cards.len(), crate::forms::lead_stage_icon(st), tone, p)
+                        .width(264.0)
+                        .meta(meta)
+                        .cards(cards)
+                        .on_column(move |c| {
+                            c.drag_over::<DraggedLeadCard>(move |style, _d, _w, _cx| style.border_2().border_color(p.accent.opacity(0.5)))
+                                .on_drop(on_drop)
+                        })
+                        .into_any_element()
                 })
                 .collect();
-            // `ScrollShadow orientation="horizontal" className="-mx-1 pb-3"` > `flex w-max gap-3 px-1`.
-            scroll_shadow("leads-kanban-ss", div()
-                .id("leads-kanban-scroll")
-                .track_scroll(&app.kanban_scroll)
-                .debug_selector(|| "leads-kanban-scroll".into())
-                .w_full()
-                .min_w(px(0.0))
-                .flex()
-                .overflow_x_scroll()
-                .on_scroll(cx.listener(SchwarckApp::on_kanban_scroll))
-                .pb(px(12.0))
-                .child(div().debug_selector(|| "leads-kanban-cols".into()).flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg).handle(&app.kanban_scroll)
-                .depth(crate::shared::BOARD_SHADOW)
+            let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+            Kanban::new("leads-kanban-scroll", p)
+                .scroll_selector("leads-kanban-scroll")
+                .cols_selector("leads-kanban-cols")
+                .handle(&app.kanban_scroll)
+                .on_scroll(on_scroll)
+                .columns(cols)
                 .into_any_element()
         }
 

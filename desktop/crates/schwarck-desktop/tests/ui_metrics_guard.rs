@@ -8,10 +8,10 @@ use std::path::Path;
 
 // Topes actuales en código de producción de `schwarck-desktop/src/*.rs`
 // (se actualizan hacia abajo al cerrar cada fase).
-const MAX_DIV_CALLS: usize = 3_021;
-const MAX_PX_CALLS: usize = 3_918;
+const MAX_DIV_CALLS: usize = 2_981;
+const MAX_PX_CALLS: usize = 3_843;
 const MAX_RAW_COLORS: usize = 0;
-const MAX_FIXED_HEIGHTS: usize = 113;
+const MAX_FIXED_HEIGHTS: usize = 110;
 
 #[derive(Default)]
 struct FileMetrics {

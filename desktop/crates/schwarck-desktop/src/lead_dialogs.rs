@@ -427,7 +427,7 @@ impl SchwarckApp {
         };
         self.flush_lead_save(cx);
         self.lead_row_menu = None;
-        self.lead_card_menu = None;
+        self.menu.close();
         self.active_combobox = None;
         self.active_drawer = None;
         let f = &self.lead_form;

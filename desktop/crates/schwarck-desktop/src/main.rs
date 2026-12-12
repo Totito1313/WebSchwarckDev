@@ -643,8 +643,6 @@ pub struct SchwarckApp {
     pub leads_filter_stages: BTreeSet<&'static str>,
     pub leads_filter_source: Option<String>,
     pub lead_row_menu: Option<String>,
-    /// Menú «⋮» de una tarjeta del embudo (`Kanban.jsx:298`).
-    pub lead_card_menu: Option<String>,
     /// `LostDialog`: el lead que se pierde y el motivo marcado (`LOST_REASONS[0]` al abrir).
     pub lost_lead: Option<String>,
     pub lost_reason: usize,
@@ -1152,7 +1150,6 @@ impl SchwarckApp {
             leads_filter_stages: BTreeSet::new(),
             leads_filter_source: None,
             lead_row_menu: None,
-            lead_card_menu: None,
             lost_lead: None,
             lost_reason: 0,
             in_lost_other,
@@ -2309,7 +2306,7 @@ impl SchwarckApp {
     /// `move` del embudo (`Leads.jsx:219-231`): «Perdido» pide el motivo; «Ganado» avisa y abre el
     /// onboarding; el resto cambia la etapa con el aviso «Nombre → Etapa».
     pub fn request_lead_stage(&mut self, lead_id: &str, stage: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.lead_card_menu = None;
+        self.menu.close();
         self.lead_row_menu = None;
         let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
             return;
@@ -2338,7 +2335,7 @@ impl SchwarckApp {
     }
 
     pub fn open_lost_dialog(&mut self, lead_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.lead_card_menu = None;
+        self.menu.close();
         self.lead_row_menu = None;
         self.active_popover = None;
         self.lost_lead = Some(lead_id.to_string());
@@ -2392,7 +2389,7 @@ impl SchwarckApp {
         let Some(lead) = self.snapshot.leads.iter().find(|l| l.id == lead_id).cloned() else {
             return;
         };
-        self.lead_card_menu = None;
+        self.menu.close();
         self.lead_row_menu = None;
         self.active_popover = None;
         let default_name = if !lead.company.trim().is_empty() {
@@ -2511,7 +2508,7 @@ impl SchwarckApp {
     /// «Solo pasar a cliente» (`leadToCustomer`): desde el embudo avisa «ya es cliente» o
     /// «Vinculado a…»; desde la ficha, «ya está en tus clientes» o «ya era cliente: quedó enlazado».
     pub fn lead_only_to_customer(&mut self, lead_id: &str, from_board: bool, cx: &mut Context<Self>) {
-        self.lead_card_menu = None;
+        self.menu.close();
         self.lead_row_menu = None;
         match self.db.lead_to_customer(lead_id) {
             Ok(Some((c, created))) => {
@@ -7580,10 +7577,15 @@ mod create_panel_tests {
         frames(cx);
         assert!(cx.debug_bounds("ld-mini").is_some(), "mini widgets en Embudo");
         one_row(cx, "ld-toolbar");
+        // Fase 4: cambiar etapa desde `StatusPill` en tarjeta del tablero Embudo (`KanbanCard`).
+        let lead_id = app.read_with(cx, |a, _| a.snapshot.leads[0].id.clone());
+        real_click(cx, &format!("stm-ldb-st-{lead_id}"));
+        real_click(cx, &format!("stm-ldb-st-{lead_id}-contacted"));
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.leads.iter().find(|l| l.id == lead_id).unwrap().stage.clone()), "contacted");
+
         app.update(cx, |a, cx| a.set_leads_view(1, cx));
         frames(cx);
         one_row(cx, "ld-toolbar");
-        let lead_id = app.read_with(cx, |a, _| a.snapshot.leads[0].id.clone());
         real_click(cx, &format!("stm-ld-st-{lead_id}"));
         real_click(cx, &format!("stm-ld-st-{lead_id}-qualified"));
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.leads.iter().find(|l| l.id == lead_id).unwrap().stage.clone()), "qualified");
@@ -7617,10 +7619,17 @@ mod create_panel_tests {
 
         app.update(cx, |a, cx| {
             a.go_section(Section::Tareas, cx);
-            a.set_tasks_view(false, cx);
+            a.set_tasks_view(true, cx);
         });
         frames(cx);
+        // Fase 4: cambiar estado desde `StatusPill` en tarjeta del tablero de Tareas (`KanbanCard`).
         let task_id = app.read_with(cx, |a, _| a.snapshot.tasks[0].id.clone());
+        real_click(cx, &format!("stm-tkb-st-{task_id}"));
+        real_click(cx, &format!("stm-tkb-st-{task_id}-doing"));
+        assert_eq!(app.read_with(cx, |a, _| a.snapshot.tasks.iter().find(|t| t.id == task_id).unwrap().status.clone()), "doing");
+
+        app.update(cx, |a, cx| a.set_tasks_view(false, cx));
+        frames(cx);
         real_click(cx, &format!("stm-tk-st-{task_id}"));
         real_click(cx, &format!("stm-tk-st-{task_id}-review"));
         assert_eq!(app.read_with(cx, |a, _| a.snapshot.tasks.iter().find(|t| t.id == task_id).unwrap().status.clone()), "review");

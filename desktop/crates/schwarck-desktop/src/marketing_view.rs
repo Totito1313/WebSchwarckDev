@@ -7,7 +7,6 @@
 
 use crate::customers::panel;
 use crate::pages_view::{below_end, menu_row, panel_box};
-use crate::tasks::ring;
 use crate::{SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{linear_color_stop, linear_gradient};
@@ -974,6 +973,15 @@ impl Render for PostDragPreview {
     }
 }
 
+const POST_STATUS_CHOICES: &[(&str, &str, Tone)] = &[
+    ("idea", "Idea", Tone::Default),
+    ("guion", "Guion", Tone::Accent),
+    ("diseno", "Diseño", Tone::Accent),
+    ("aprobado", "Aprobado", Tone::Success),
+    ("programado", "Programado", Tone::Warning),
+    ("publicado", "Publicado", Tone::Success),
+];
+
 fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let mut sorted: Vec<&Post> = posts.to_vec();
     sorted.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
@@ -986,176 +994,139 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
         let mut cards: Vec<AnyElement> = col.iter().filter(|x| drag_id.as_deref() != Some(x.id.as_str())).enumerate().map(|(ix, x)| board_card(app, x, ix, p, cx)).collect();
         let over = dragging && app.mk.drop == Some(st);
         if over {
-            cards.push(div().w_full().h(px(slot_h)).flex_none().rounded(px(20.0)).border_2().border_dashed().border_color(p.accent.opacity(0.6)).bg(p.accent.opacity(0.08)).into_any_element());
+            cards.push(kanban_drop_slot(slot_h, p));
         }
-        if cards.is_empty() && !dragging {
-            cards.push(kanban_drop_hint(p).into_any_element());
-        }
-        let list = div()
-            .id(ElementId::Name(format!("mk-list-{st}").into()))
-            .flex_1()
-            .min_h(px(64.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .children(cards);
-        let mut column = div()
-            .id(ElementId::Name(format!("mk-col-{st}").into()))
-            .w(px(256.0))
-            .flex_none()
-            .rounded(px(28.0))
-            .bg(p.surface_secondary)
-            .p(px(8.0))
-            .flex()
-            .flex_col()
-            .child(kanban_column_header(label.to_string().into(), col.len(), None, status_icon(st), status_tone(st), p))
-            .child(list)
-            .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedPost>, _w, cx| {
-                if ev.bounds.contains(&ev.event.position) {
-                    if this.mk.drop != Some(st) {
-                        this.mk.drop = Some(st);
-                        cx.notify();
-                    }
-                } else if this.mk.drop == Some(st) {
-                    this.mk.drop = None;
+        let on_move = cx.listener(move |this, ev: &DragMoveEvent<DraggedPost>, _w, cx| {
+            if ev.bounds.contains(&ev.event.position) {
+                if this.mk.drop != Some(st) {
+                    this.mk.drop = Some(st);
                     cx.notify();
                 }
-            }))
-            .on_drop(cx.listener(move |this, d: &DraggedPost, _w, cx| {
-                this.mk.drag = None;
+            } else if this.mk.drop == Some(st) {
                 this.mk.drop = None;
-                this.mk_set_status(&d.id, st, cx);
-            }));
-        if over {
-            column = column.shadow(vec![ring(p.accent.opacity(0.5))]);
-        }
-        cols.push(column.into_any_element());
+                cx.notify();
+            }
+        });
+        let on_drop = cx.listener(move |this, d: &DraggedPost, _w, cx| {
+            this.mk.drag = None;
+            this.mk.drop = None;
+            this.mk_set_status(&d.id, st, cx);
+        });
+        cols.push(
+            KanbanColumn::new(format!("mk-col-{st}"), label, col.len(), status_icon(st), status_tone(st), p)
+                .width(256.0)
+                .dragging(dragging)
+                .drop_active(over)
+                .cards(cards)
+                .on_column(move |c| c.on_drag_move(on_move).on_drop(on_drop))
+                .into_any_element(),
+        );
     }
-    // `min_w(0)`: sin él, el contenedor crecía hasta el ancho de las seis columnas y no había ni
-    // scroll ni sombra; así se queda del ancho de la página y lo que no cabe se desliza.
-    // `flex()` + `flex_none()` en la fila: sin ellos la fila tomaba el ancho de la caja, las
-    // columnas se salían por encima y el scroll medía cero (ni deslizaba ni pintaba sombra).
-    scroll_shadow("mk-board-ss", div()
-        .id("mk-board-scroll")
-        .debug_selector(|| "mk-board-scroll".into())
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .overflow_x_scroll()
-        .pb(px(12.0))
-        .child(div().debug_selector(|| "mk-board-cols".into()).flex().flex_none().items_start().gap(px(12.0)).px(px(4.0)).children(cols)), ScrollAxis::Horizontal, p.bg)
-        .depth(crate::shared::BOARD_SHADOW)
+    let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+    Kanban::new("mk-board-scroll", p)
+        .scroll_selector("mk-board-scroll")
+        .cols_selector("mk-board-cols")
+        .handle(&app.kanban_scroll)
+        .on_scroll(on_scroll)
+        .columns(cols)
         .into_any_element()
 }
 
 fn board_card(app: &SchwarckApp, x: &Post, ix: usize, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let group: SharedString = format!("mkc-{}", x.id).into();
     let open_menu = matches!(&app.mk.menu, Some(MkMenu::Card(id, None)) if *id == x.id);
-    let id_dots = x.id.clone();
-    let dots_btn = div()
-        .id(ElementId::Name(format!("mkc-dots-{}", x.id).into()))
-        .size(px(28.0))
-        .rounded_full()
-        .bg(p.surface.opacity(0.9))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .child(icon(IconName::EllipsisVertical, 14.0, p.fg))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .tip("Más", p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Card(id_dots.clone(), None), cx))).pressable(None, 999.0, p);
-    let mut dots = div().absolute().top(px(8.0)).right(px(8.0)).child(dots_btn);
-    if open_menu {
-        dots = dots.child(div().absolute().top(px(32.0)).right_0().child(below_end(app.mk.seq, 36.0, panel_box(208.0, card_menu_rows(x, p, cx), p))));
-    } else {
-        dots = dots.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0));
-    }
+    let popover = open_menu.then(|| below_end(app.mk.seq, 36.0, panel_box(208.0, card_menu_rows(x, p, cx), p)).into_any_element());
     let point_menu = match &app.mk.menu {
-        Some(MkMenu::Card(id, Some(at))) if *id == x.id => Some(crate::pages_view::at_point(app.mk.seq, *at, panel_box(208.0, card_menu_rows(x, p, cx), p), 22)),
+        Some(MkMenu::Card(id, Some(at))) if *id == x.id => Some(crate::pages_view::at_point(app.mk.seq, *at, panel_box(208.0, card_menu_rows(x, p, cx), p), 22).into_any_element()),
         _ => None,
     };
     let when = if x.date.is_empty() { "Sin fecha".to_string() } else { weekday_date(&x.date) };
     let when = if x.time.is_empty() { when } else { format!("{when} · {}", x.time) };
-    let mut chips = div().flex().flex_wrap().gap(px(4.0)).child(hero_chip_sized(
-        if x.format.is_empty() { "Formato".to_string() } else { mk::format_label(&x.format) },
-        Tone::Default,
-        ChipVariant::Tertiary,
-        ChipSize::Sm,
-        None,
-        false,
-        p,
-    ));
+    let mut chips: Vec<AnyElement> = vec![
+        hero_chip_sized(
+            if x.format.is_empty() { "Formato".to_string() } else { mk::format_label(&x.format) },
+            Tone::Default,
+            ChipVariant::Tertiary,
+            ChipSize::Sm,
+            None,
+            false,
+            p,
+        )
+        .into_any_element(),
+    ];
     if let Some(r) = mk::role(&x.role) {
-        chips = chips.child(
+        chips.push(
             div()
                 .flex()
                 .items_center()
-                .gap(px(4.0))
-                .rounded_full()
+                .gap_token(Space::Xs)
+                .rounded_token(Radius::Pill)
                 .bg(p.chip_soft_bg(Tone::Default))
-                .px(px(4.0))
+                .px_token(Space::Xs)
                 .h(px(20.0))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.chip_soft_fg(Tone::Default))
-                .child(div().size(px(6.0)).rounded_full().bg(hexc(&format!("#{:06x}", mk::role_hex(r.0)))))
-                .child(div().px(px(2.0)).child(r.1)),
+                .child(div().size(px(6.0)).rounded_token(Radius::Pill).bg(hexc(&format!("#{:06x}", mk::role_hex(r.0)))))
+                .child(div().px(px(2.0)).child(r.1))
+                .into_any_element(),
         );
     }
-    let body = div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(12.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .pr(px(24.0))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.fg)
-                .child(brand_dot(app, x))
-                .child(div().min_w(px(0.0)).truncate().child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })),
-        )
-        .child(div().text_xs().text_color(p.muted).child(when))
-        .child(chips);
+
+    let id_dots = x.id.clone();
     let id_open = x.id.clone();
     let id_menu = x.id.clone();
     let id_move = x.id.clone();
-    let card = div()
-        .id(ElementId::Name(format!("mkc-{}", x.id).into()))
-        .group(group)
-        .relative()
-        .w_full()
-        .rounded(px(20.0))
-        .bg(p.surface)
-        .shadow(p.surface_shadow())
-        .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
-                cx.stop_propagation();
-                this.mk_toggle_menu(MkMenu::Card(id_menu.clone(), Some(ev.position)), cx);
-            }),
+    let id_st = x.id.clone();
+    let title = if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() };
+    let drag_title = title.clone();
+    let drag_id = x.id.clone();
+
+    let status_pill = crate::shared::status_menu_w(
+        app,
+        format!("mkb-st-{}", x.id),
+        &x.status,
+        None,
+        POST_STATUS_CHOICES,
+        MenuPlacement::BelowStart,
+        move |this, k, _w, cx| this.mk_set_status(&id_st, k, cx),
+        p,
+        cx,
+    );
+
+    let on_rclick = cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
+        cx.stop_propagation();
+        this.mk_toggle_menu(MkMenu::Card(id_menu.clone(), Some(ev.position)), cx);
+    });
+    let on_click = cx.listener(move |this, _ev: &ClickEvent, _w, cx| this.mk_open_post(&id_open, cx));
+    let on_drag_move = cx.listener(move |this, ev: &DragMoveEvent<DraggedPost>, _w, cx| {
+        if ev.drag(cx).id == id_move && this.mk.drag.as_ref().map(|d| d.0.as_str()) != Some(id_move.as_str()) {
+            this.mk.drag = Some((id_move.clone(), f32::from(ev.bounds.size.height)));
+            cx.notify();
+        }
+    });
+
+    KanbanCard::new(format!("mkc-{}", x.id), title, p)
+        .index(ix)
+        .leading(brand_dot(app, x))
+        .subtitle(when)
+        .chips(chips)
+        .status(status_pill)
+        .custom_menu(
+            format!("mkc-dots-{}", x.id),
+            open_menu,
+            crate::shared::cb0(cx, move |this, _w, cx| this.mk_toggle_menu(MkMenu::Card(id_dots.clone(), None), cx)),
+            popover,
         )
-        .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| this.mk_open_post(&id_open, cx)))
-        .on_drag(DraggedPost { id: x.id.clone(), title: if x.title.is_empty() { "Sin título".into() } else { x.title.clone() } }, move |d, _o, _w, cx| {
-            cx.new(|_| PostDragPreview { title: d.title.clone(), p })
+        .extra_overlay(point_menu)
+        .on_card(move |c| {
+            c.on_mouse_down(MouseButton::Right, on_rclick)
+                .on_click(on_click)
+                .on_drag(DraggedPost { id: drag_id, title: drag_title }, move |d, _o, _w, cx| {
+                    cx.new(|_| PostDragPreview { title: d.title.clone(), p })
+                })
+                .on_drag_move(on_drag_move)
         })
-        .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedPost>, _w, cx| {
-            if ev.drag(cx).id == id_move && this.mk.drag.as_ref().map(|d| d.0.as_str()) != Some(id_move.as_str()) {
-                this.mk.drag = Some((id_move.clone(), f32::from(ev.bounds.size.height)));
-                cx.notify();
-            }
-        }))
-        .child(body)
-        .child(dots)
-        .children(point_menu)
-        .pressable(None, 20.0, p);
-    animate_row_enter(ElementId::Name(format!("mkc-in-{}", x.id).into()), ix, card).into_any_element()
+        .into_any_element()
 }
 
 /// El menú de una tarjeta: Abrir, «Duplicar a la semana siguiente» y «Mover a …».
