@@ -138,6 +138,10 @@ impl RenderOnce for SplitButton {
             btn_size,
             p,
         )
+        .debug_selector({
+            let sel = format!("{}-main", self.id);
+            move || sel
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if let Some(cb) = self.on_primary {
             left = left.on_click(move |_ev, window, cx| {
@@ -154,6 +158,10 @@ impl RenderOnce for SplitButton {
             btn_size,
             p,
         )
+        .debug_selector({
+            let sel = format!("{}-more", self.id);
+            move || sel
+        })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if let Some(tip) = self.chevron_tip {
             right = right.tip(tip, p);

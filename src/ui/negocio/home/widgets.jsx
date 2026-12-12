@@ -634,5 +634,5 @@ export function readLayout(settings = crm.settings) {
   if (!Array.isArray(saved) || !saved.length) return DEFAULT_LAYOUT;
   return saved
     .filter((w) => WIDGETS[w?.id])
-    .map((w) => ({ id: w.id, size: WIDGETS[w.id].sizes.includes(w.size) ? w.size : WIDGETS[w.id].size }));
+    .map((w) => ({ ...(w.rows > 1 ? { rows: w.rows } : {}), id: w.id, size: WIDGETS[w.id].sizes.includes(w.size) ? w.size : WIDGETS[w.id].size }));
 }

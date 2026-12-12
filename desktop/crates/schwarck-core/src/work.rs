@@ -309,6 +309,13 @@ pub fn elapsed_ms(e: &TimeEntry, now: i64) -> f64 {
     e.acc_ms + live
 }
 
+/// Horas con un decimal y sin sobras: «1,5 h», «12 h», «0 h». Una suma vacía da −0 en coma flotante:
+/// aquí nunca sale «-0».
+pub fn hours_text(minutes: f64) -> String {
+    let h = if minutes.is_finite() { (minutes / 60.0 * 10.0).round() / 10.0 + 0.0 } else { 0.0 };
+    if h.fract() == 0.0 { format!("{h:.0} h") } else { format!("{h:.1} h").replace('.', ",") }
+}
+
 /// `durationText`: «2 h 30 min», «2 h», «45 min».
 pub fn duration_text(minutes: f64) -> String {
     let total = if minutes.is_finite() { minutes.round().max(0.0) as i64 } else { 0 };
@@ -1301,6 +1308,11 @@ mod tests {
             minutes,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn hours_never_read_minus_zero() {
+        assert_eq!([[].iter().sum::<f64>(), 90.0, 720.0, 4.0, f64::NAN].map(hours_text), ["0 h", "1,5 h", "12 h", "0,1 h", "0 h"]);
     }
 
     #[test]

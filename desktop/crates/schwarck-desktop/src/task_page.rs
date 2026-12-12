@@ -346,13 +346,8 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             this.go_section(Section::Horas, cx);
             this.open_hours_form(None, Some(&tid_hours), None, window, cx);
         }));
-    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(split_button_shell(
-        timer.into_any_element(),
-        hours.into_any_element(),
-        false,
-        BtnVariant::Secondary,
-        p,
-    ));
+    let pair = vec![timer.into_any_element(), button_group_separator(false, p).into_any_element(), hours.into_any_element()];
+    let mut actions = div().flex().flex_wrap().items_center().gap(px(8.0)).child(button_group(pair, BtnVariant::Secondary, p));
     if !done {
         let tid_done = t.id.clone();
         actions = actions.child(

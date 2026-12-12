@@ -1699,23 +1699,49 @@ pub struct AgingSummary {
     pub days_60_plus: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Un widget puesto en un tablero (Inicio, Marketing o Portal).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeWidgetSlot {
     pub id: String,
-    pub size: String, // "s" | "m" | "l" | "xl"
+    /// El ancho: "xs" | "s" | "m" | "l" | "xl".
+    pub size: String,
+    /// Las filas que ocupa (2 o 3). Una es lo normal: es 0 y no se guarda.
+    #[serde(default, skip_serializing_if = "one_row")]
+    pub rows: u8,
+}
+
+fn one_row(rows: &u8) -> bool {
+    *rows <= 1
+}
+
+impl HomeWidgetSlot {
+    /// `size` admite las filas detrás: `"s2"` es un S de dos filas.
+    pub fn new(id: &str, size: &str) -> Self {
+        let width = size.trim_end_matches(|c: char| c.is_ascii_digit());
+        Self { id: id.to_string(), size: width.to_string(), rows: 0 }.with_rows(size[width.len()..].parse().unwrap_or(1))
+    }
+
+    pub fn with_rows(mut self, rows: u64) -> Self {
+        self.rows = if rows > 1 { rows.min(3) as u8 } else { 0 };
+        self
+    }
+
+    pub fn rows(&self) -> u16 {
+        self.rows.clamp(1, 3) as u16
+    }
 }
 
 /// Disposición oficial por defecto de `Inicio` (`src/ui/negocio/home/widgets.jsx:DEFAULT_LAYOUT`).
 pub fn default_home_layout() -> Vec<HomeWidgetSlot> {
     vec![
-        HomeWidgetSlot { id: "kpis".into(), size: "xl".into() },
-        HomeWidgetSlot { id: "cashflow".into(), size: "l".into() },
-        HomeWidgetSlot { id: "shortcuts".into(), size: "s".into() },
-        HomeWidgetSlot { id: "tasks".into(), size: "s".into() },
-        HomeWidgetSlot { id: "receivable".into(), size: "s".into() },
-        HomeWidgetSlot { id: "followups".into(), size: "s".into() },
-        HomeWidgetSlot { id: "categories".into(), size: "s".into() },
-        HomeWidgetSlot { id: "activity".into(), size: "s".into() },
+        HomeWidgetSlot::new("kpis", "xl"),
+        HomeWidgetSlot::new("cashflow", "l"),
+        HomeWidgetSlot::new("shortcuts", "s"),
+        HomeWidgetSlot::new("tasks", "s"),
+        HomeWidgetSlot::new("receivable", "s"),
+        HomeWidgetSlot::new("followups", "s"),
+        HomeWidgetSlot::new("categories", "s"),
+        HomeWidgetSlot::new("activity", "s"),
     ]
 }
 
@@ -1773,7 +1799,7 @@ pub fn read_home_layout(saved: &[serde_json::Value]) -> Vec<HomeWidgetSlot> {
             let id = w.get("id")?.as_str()?;
             let (_, sizes, default) = HOME_WIDGET_SIZES.iter().find(|(wid, _, _)| *wid == id)?;
             let size = w.get("size").and_then(|v| v.as_str()).filter(|s| sizes.contains(s)).unwrap_or(default);
-            Some(HomeWidgetSlot { id: id.into(), size: size.into() })
+            Some(HomeWidgetSlot::new(id, size).with_rows(w.get("rows").and_then(serde_json::Value::as_u64).unwrap_or(1)))
         })
         .collect()
 }
@@ -3490,7 +3516,7 @@ mod tests {
         assert!(dup.number.starts_with("FAC-") && dup.number != db.list_docs().expect("docs").iter().find(|d| d.id == doc_id).expect("orig").number);
         let mut custom = default_home_layout();
         assert_eq!(custom.len(), 8);
-        custom.push(HomeWidgetSlot { id: "pipeline".into(), size: "m".into() });
+        custom.push(HomeWidgetSlot::new("pipeline", "m"));
         db.save_home_layout(&custom).expect("save layout");
         assert_eq!(db.load_home_layout().len(), custom.len());
         db.save_home_shortcuts(&["factura".into(), "go:cobros".into()]).expect("save shortcuts");
@@ -3586,12 +3612,12 @@ mod tests {
         // Lo que se guardaba en este equipo sirve la primera vez.
         db.set_meta("ui:home_layout:v1", r#"[{"id":"notes","size":"l"}]"#).unwrap();
         db.set_meta("ui:home_notes:v1", "vieja").unwrap();
-        assert_eq!(db.load_home_layout(), vec![HomeWidgetSlot { id: "notes".into(), size: "l".into() }]);
+        assert_eq!(db.load_home_layout(), vec![HomeWidgetSlot::new("notes", "l")]);
         assert_eq!(db.load_home_notes(), "vieja");
         assert_eq!(db.load_home_shortcuts(), default_home_shortcuts());
 
         // Al guardar va a `settings.home` y eso manda.
-        db.save_home_layout(&[HomeWidgetSlot { id: "kpis".into(), size: "xl".into() }]).unwrap();
+        db.save_home_layout(&[HomeWidgetSlot::new("kpis", "xl")]).unwrap();
         db.save_home_notes("nueva").unwrap();
         db.save_home_shortcuts(&["lead".into()]).unwrap();
         let home = db.stored_settings().unwrap()["home"].clone();
@@ -3604,16 +3630,16 @@ mod tests {
         // `readLayout`: todos los widgets aceptan XS..XL; fuera lo que no existe y tamaños inválidos.
         let raro = vec![
             serde_json::json!({ "id": "kpis", "size": "xs" }),
-            serde_json::json!({ "id": "cashflow", "size": "xs" }),
+            serde_json::json!({ "id": "cashflow", "size": "xs", "rows": 2 }),
             serde_json::json!({ "id": "nada", "size": "m" }),
             serde_json::json!({ "id": "week", "size": "xxl" }),
         ];
         assert_eq!(
             read_home_layout(&raro),
             vec![
-                HomeWidgetSlot { id: "kpis".into(), size: "xs".into() },
-                HomeWidgetSlot { id: "cashflow".into(), size: "xs".into() },
-                HomeWidgetSlot { id: "week".into(), size: "m".into() },
+                HomeWidgetSlot::new("kpis", "xs"),
+                HomeWidgetSlot::new("cashflow", "xs2"),
+                HomeWidgetSlot::new("week", "m"),
             ]
         );
         assert_eq!(read_home_layout(&[]), default_home_layout());
@@ -3624,8 +3650,8 @@ mod tests {
         assert_eq!(
             migrated,
             vec![
-                HomeWidgetSlot { id: "month".into(), size: "xs".into() },
-                HomeWidgetSlot { id: "feed".into(), size: "l".into() },
+                HomeWidgetSlot::new("month", "xs"),
+                HomeWidgetSlot::new("feed", "l"),
             ]
         );
         // Al migrar ya quedó escrito en `settings.boards.marketing` para sincronizar.

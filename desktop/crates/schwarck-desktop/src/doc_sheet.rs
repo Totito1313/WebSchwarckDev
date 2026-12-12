@@ -261,7 +261,6 @@ fn sh_cover(kind: &str) -> Div {
             .w(relative(w))
             .h(relative(h))
             .rounded_full()
-            .bg(c.opacity(alpha * 0.6))
             .shadow(vec![BoxShadow { color: c.opacity(alpha), offset: point(px(0.0), px(0.0)), blur_radius: px(72.0), spread_radius: px(0.0), inset: false }]);
         if let Some(v) = top {
             b = b.top(relative(v));

@@ -209,13 +209,13 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     ];
     let used: u64 = groups.iter().map(|g| g.2).sum();
     let usage = (used > 0).then(|| {
-        let mut bar = div().w_full().h(px(10.0)).flex().rounded_full().overflow_hidden().bg(p.surface_secondary);
+        let mut bar = SegmentBar::new(used as f32, p.surface_secondary).height(10.0);
         let mut legend = div().flex().flex_wrap().gap(px(16.0));
         for (label, color, bytes) in groups {
             if bytes == 0 {
                 continue;
             }
-            bar = bar.child(div().h_full().w(gpui::relative(bytes as f32 / used as f32)).border_r_2().border_color(p.surface).bg(color));
+            bar = bar.part(bytes as f32, color);
             legend = legend.child(
                 div()
                     .flex()

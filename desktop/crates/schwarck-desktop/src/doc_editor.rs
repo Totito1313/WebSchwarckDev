@@ -1381,7 +1381,6 @@ impl SchwarckApp {
                 .w(relative(w))
                 .h(relative(h))
                 .rounded_full()
-                .bg(c.opacity(alpha * 0.55))
                 .shadow(vec![gpui::BoxShadow {
                     color: c.opacity(alpha),
                     offset: point(px(0.0), px(0.0)),
@@ -1443,13 +1442,8 @@ impl SchwarckApp {
 
         let mut col = div().relative().w_full().flex().flex_col().gap(px(16.0)).child(sky).child(div().h(px(bar_h)));
         if !lg {
-            col = col.child(
-                div()
-                    .id("ed-meta-strip")
-                    .w_full()
-                    .overflow_x_scroll()
-                    .child(div().flex().items_center().gap(px(6.0)).py(px(2.0)).children(self.ed_meta_controls(false, window, cx))),
-            );
+            let controls = self.ed_meta_controls(false, window, cx);
+            col = col.child(ScrollArea::horizontal_on_bg("ed-meta-strip", p).child(div().flex().items_center().gap(px(6.0)).py(px(2.0)).children(controls)));
         }
         col.child(grid).into_any_element()
     }
@@ -1912,76 +1906,57 @@ impl SchwarckApp {
         let docs = &self.snapshot.docs;
         let (primary, more) = actions_of(&rec, &status, |id| docs.iter().any(|d| d.id == id));
         let nodes = menu_nodes(&more);
-        let more_open = self.doc_edit.menu == Some(EdMenu::More);
-        let more_panel = more_open.then(|| {
-            let items: Vec<AnyElement> = nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| match n {
-                    MenuNode::Sep => ed_sep(p),
-                    MenuNode::Item(a) => {
-                        let (k, target, disabled) = (a.id, a.target.clone(), a.disabled);
-                        ed_item(ElementId::Name(format!("ed-more-{i}").into()), Some(a.icon), a.label.clone(), None, a.danger, a.disabled, p)
-                            .when(!disabled, |row| row.on_click(cx.listener(move |this, _ev, w, cx| this.ed_run(k, target.clone(), w, cx))))
-                            .into_any_element()
-                    }
-                })
-                .collect();
-            ed_float("more", seq, 32.0, 6.0, true, ed_menu_panel(224.0, items, p))
-        });
         if let Some(a) = primary {
-            let (bg, hover, fg, _) = resolve_button_colors(BtnVariant::Primary, p);
             let (k, target) = (a.id, a.target.clone());
             let label = if self.view_w >= 640.0 { a.label.clone() } else { short_primary(&a) };
-            let group = div()
-                .relative()
-                .flex_none()
-                .child(
-                    div()
-                        .h(px(32.0))
-                        .rounded_full()
-                        .bg(bg)
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(fg)
-                        .child(
-                            div()
-                                .id("ed-primary")
-                                .h_full()
-                                .px(px(12.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .whitespace_nowrap()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(icon(a.icon, 16.0, fg))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _ev, w, cx| this.ed_run(k, target.clone(), w, cx))),
-                        )
-                        .child(button_group_separator(true, p))
-                        .child(
-                            div()
-                                .id("ed-more")
-                                .h_full()
-                                .w(px(32.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(icon(IconName::ChevronDown, 16.0, fg))
-                                .on_click(cx.listener(|this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::More, cx))),
-                        ),
-                )
-                .children(more_panel);
-            right = right.child(group);
+            // Cada fila del menú con su acción; los separadores pasan a la fila de debajo.
+            let mut acts: Vec<(&'static str, Option<String>)> = Vec::new();
+            let mut items: Vec<MenuItem> = Vec::new();
+            let mut sep = false;
+            for n in &nodes {
+                match n {
+                    MenuNode::Sep => sep = true,
+                    MenuNode::Item(x) => {
+                        items.push(MenuItem::new(acts.len().to_string(), x.label.clone()).icon(x.icon).danger(x.danger).disabled(x.disabled).divider_before(std::mem::take(&mut sep)));
+                        acts.push((x.id, x.target.clone()));
+                    }
+                }
+            }
+            right = right.child(crate::shared::split_menu(
+                self,
+                "ed-do",
+                a.icon,
+                label,
+                BtnVariant::Primary,
+                ControlSize::Sm,
+                items,
+                240.0,
+                move |this, w, cx| this.ed_run(k, target.clone(), w, cx),
+                move |this, key, w, cx| {
+                    if let Some((k, target)) = key.parse::<usize>().ok().and_then(|i| acts.get(i)).cloned() {
+                        this.ed_run(k, target, w, cx);
+                    }
+                },
+                p,
+                cx,
+            ));
         } else {
+            let more_panel = (self.doc_edit.menu == Some(EdMenu::More)).then(|| {
+                let items: Vec<AnyElement> = nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| match n {
+                        MenuNode::Sep => ed_sep(p),
+                        MenuNode::Item(a) => {
+                            let (k, target, disabled) = (a.id, a.target.clone(), a.disabled);
+                            ed_item(ElementId::Name(format!("ed-more-{i}").into()), Some(a.icon), a.label.clone(), None, a.danger, a.disabled, p)
+                                .when(!disabled, |row| row.on_click(cx.listener(move |this, _ev, w, cx| this.ed_run(k, target.clone(), w, cx))))
+                                .into_any_element()
+                        }
+                    })
+                    .collect();
+                ed_float("more", seq, 32.0, 6.0, true, ed_menu_panel(224.0, items, p))
+            });
             right = right.child(
                 div()
                     .relative()

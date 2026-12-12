@@ -86,6 +86,11 @@ impl RenderOnce for WidgetBoard {
     }
 }
 
+/// Columnas dentro de un widget: lo que en pequeño va en una lista, en ancho se reparte.
+pub fn widget_columns(cols: u16, gap: Space) -> Div {
+    div().w_full().min_w(px(0.0)).grid().grid_cols(cols.max(1)).gap_token(gap)
+}
+
 /// Lienzo punteado detrás de la rejilla mientras se personaliza.
 pub fn widget_edit_canvas(grid: impl IntoElement, p: Palette) -> Div {
     div()

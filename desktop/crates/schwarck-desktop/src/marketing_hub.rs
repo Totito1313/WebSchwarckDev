@@ -4,7 +4,7 @@
 //! (`hub`, `brand_pulse`, `feed`, `results` y `campaign_stats`).
 
 use crate::SchwarckApp;
-use crate::board::{BoardWidget, board_view};
+use crate::board::{BoardDef, Shown, board_view};
 use crate::marketing_view::{brand_mark, brand_of, campaign_chip, feed_brand, hexc, meter_row, post_status_chip, weekday_date};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, linear_color_stop, linear_gradient, px};
@@ -12,52 +12,54 @@ use schwarck_core::marketing::{self as mk};
 use schwarck_core::models::{BASE_CURRENCY, Brand, Campaign, Post, add_days_iso, money, short_date_es};
 use schwarck_ui::*;
 
-/// Cuántas casillas enseña el visor del feed (tres filas, como la primera pantalla del perfil).
-const FEED_TILES: usize = 9;
 
 /// Los widgets del Resumen de Marketing: todos admiten los 5 tamaños (`XS`–`XL`, Regla 4).
-pub const HUB_WIDGETS: &[BoardWidget] = &[
-    BoardWidget { id: "month", title: "Este mes", desc: "Publicaciones, alcance, por aprobar y campañas en marcha.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
-    BoardWidget { id: "feed", title: "Visor del feed", desc: "Cómo se ve el perfil, con una campaña resaltada.", icon: IconName::LayoutCellsLarge, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "campaigns", title: "Campañas", desc: "Las que están en marcha y las que vienen, con su avance.", icon: IconName::Flag, sizes: ALL_WIDGET_SIZES, default_size: "l" },
-    BoardWidget { id: "stages", title: "Por etapa", desc: "Cuántas hay en idea, guion, diseño, aprobado, programado y publicado.", icon: IconName::LayoutColumns, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    BoardWidget { id: "results", title: "Resultados", desc: "Alcance, interacción y leads del periodo.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    BoardWidget { id: "week", title: "Esta semana", desc: "Los próximos siete días, con lo que sale cada uno.", icon: IconName::Calendar, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
-    BoardWidget { id: "brands", title: "Marcas", desc: "Su semana frente a la cadencia.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "l" },
-    BoardWidget { id: "next", title: "Lo próximo", desc: "Lo que sale en los próximos días y lo atrasado.", icon: IconName::Clock, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "todo", title: "Por preparar", desc: "Lo de las próximas dos semanas a lo que le falta copy, pieza o pasar de idea.", icon: IconName::ListCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "best", title: "Lo que mejor funcionó", desc: "Las publicaciones del periodo con más interacción.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "mix", title: "Formatos y embudo", desc: "El reparto del mes por formato y por papel en el embudo.", icon: IconName::ChartPie, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "pillars", title: "Pilares", desc: "De qué habla el contenido del mes, por pilar.", icon: IconName::Bookmark, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    BoardWidget { id: "cadence", title: "Ritmo", desc: "Publicadas por semana (las últimas ocho) frente a la cadencia de las marcas.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    BoardWidget { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+pub const HUB_WIDGETS: &[WidgetSpec] = &[
+    WidgetSpec { id: "month", title: "Este mes", desc: "Publicaciones, alcance, por aprobar y campañas en marcha.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    WidgetSpec { id: "feed", title: "Visor del feed", desc: "Cómo se ve el perfil, con una campaña resaltada.", icon: IconName::LayoutCellsLarge, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "campaigns", title: "Campañas", desc: "Las que están en marcha y las que vienen, con su avance.", icon: IconName::Flag, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    WidgetSpec { id: "stages", title: "Por etapa", desc: "Cuántas hay en idea, guion, diseño, aprobado, programado y publicado.", icon: IconName::LayoutColumns, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetSpec { id: "results", title: "Resultados", desc: "Alcance, interacción y leads del periodo.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetSpec { id: "week", title: "Esta semana", desc: "Los próximos siete días, con lo que sale cada uno.", icon: IconName::Calendar, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    WidgetSpec { id: "brands", title: "Marcas", desc: "Su semana frente a la cadencia.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    WidgetSpec { id: "next", title: "Lo próximo", desc: "Lo que sale en los próximos días y lo atrasado.", icon: IconName::Clock, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "todo", title: "Por preparar", desc: "Lo de las próximas dos semanas a lo que le falta copy, pieza o pasar de idea.", icon: IconName::ListCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "best", title: "Lo que mejor funcionó", desc: "Las publicaciones del periodo con más interacción.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "mix", title: "Formatos y embudo", desc: "El reparto del mes por formato y por papel en el embudo.", icon: IconName::ChartPie, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "pillars", title: "Pilares", desc: "De qué habla el contenido del mes, por pilar.", icon: IconName::Bookmark, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "cadence", title: "Ritmo", desc: "Publicadas por semana (las últimas ocho) frente a la cadencia de las marcas.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetSpec { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
-/// La disposición de siempre.
-pub const HUB_DEFAULT: &[(&str, &str)] =
-    &[("month", "xl"), ("feed", "s"), ("campaigns", "l"), ("stages", "m"), ("results", "m"), ("week", "xl"), ("brands", "l"), ("next", "s"), ("todo", "s"), ("best", "s"), ("mix", "s")];
+/// El tablero, con la disposición de siempre: el visor del feed ocupa dos filas, con las campañas y
+/// los resultados a su lado.
+pub static HUB: BoardDef = BoardDef {
+    key: "marketing",
+    catalog: HUB_WIDGETS,
+    default: &[("month", "xl"), ("feed", "s2"), ("campaigns", "l"), ("results", "l"), ("stages", "m"), ("todo", "m"), ("week", "xl"), ("brands", "l"), ("next", "s"), ("best", "m"), ("mix", "m")],
+};
 
 pub fn render_hub(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let h = mk::hub(&app.snapshot.posts, &app.snapshot.campaigns, brand, today);
     let wide = app.view_w >= 1100.0;
     // `debug_selector` solo existe en las pruebas: ahí se miden las cajas de cada widget.
-    board_view(app, "marketing", HUB_WIDGETS, HUB_DEFAULT, p, cx, |id, size, cx| {
+    board_view(app, &HUB, p, cx, |shown, cx| {
+        let id = shown.slot.id.as_str();
         let w = match id {
-            "month" => month_widget(&h, size, p, cx),
-            "campaigns" => campaigns_widget(app, &h, today, p, cx),
-            "results" => results_widget(app, brand, today, p, cx),
-            "feed" => feed_widget(app, brand, today, p, cx),
-            "brands" => brands_widget(app, brand, today, wide && matches!(size, "l" | "xl"), p, cx),
-            "next" => next_widget(app, &h, today, p, cx),
-            "stages" => stages_widget(app, brand, today, p, cx),
-            "week" => week_widget(app, brand, today, p, cx),
-            "todo" => todo_widget(app, brand, today, p, cx),
-            "best" => best_widget(app, brand, today, p, cx),
-            "mix" => mix_widget(app, brand, today, p),
-            "pillars" => pillars_widget(app, brand, today, p),
+            "month" => month_widget(&h, shown.size.as_str(), p, cx),
+            "campaigns" => campaigns_widget(app, shown, &h, today, p, cx),
+            "results" => results_widget(app, shown, brand, today, p, cx),
+            "feed" => feed_widget(app, shown, brand, today, p, cx),
+            "brands" => brands_widget(app, shown, brand, today, wide && shown.density().is_expanded(), p, cx),
+            "next" => next_widget(app, shown, &h, today, p, cx),
+            "stages" => stages_widget(app, shown, brand, today, p, cx),
+            "week" => week_widget(app, shown, brand, today, p, cx),
+            "todo" => todo_widget(app, shown, brand, today, p, cx),
+            "best" => best_widget(app, shown, brand, today, p, cx),
+            "mix" => mix_widget(app, shown, brand, today, p),
+            "pillars" => pillars_widget(app, shown, brand, today, p),
             "cadence" => cadence_widget(app, &h, p),
-            "claude" => claude_widget(app, today, p, cx),
-            _ => return None,
+            _ => claude_widget(app, shown, today, p, cx),
         };
         let sel: &'static str = match id {
             "month" => "mk-hub-month",
@@ -75,9 +77,8 @@ pub fn render_hub(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &
             "cadence" => "mk-hub-cadence",
             _ => "mk-hub-claude",
         };
-        Some(w.debug_selector(move || sel.into()))
+        w.h_full().flex_1().debug_selector(move || sel.into()).into_any_element()
     })
-    .into_any_element()
 }
 
 /// Las publicaciones de la marca elegida (o de todas).
@@ -87,7 +88,7 @@ fn of_brand<'a>(app: &'a SchwarckApp, brand: &str) -> Vec<&'a Post> {
 
 /* ── Por etapa ─────────────────────────────────────────────────────────── */
 
-fn stages_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn stages_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let more = widget_more_link("mk-hub-more-stages", "Tablero", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("tablero", cx))).into_any_element();
     // Lo vivo: lo de este mes en adelante (lo publicado, solo del mes).
     let month = &today[..7];
@@ -97,41 +98,51 @@ fn stages_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &m
     let body: AnyElement = if posts.is_empty() {
         hub_empty(IconName::LayoutColumns, "Nada en marcha", "Las publicaciones del mes, de la idea a publicada, se ven aquí por etapa.", None, p).into_any_element()
     } else {
-        let mut bar = div().w_full().h(px(12.0)).flex().rounded_full().overflow_hidden().bg(p.surface_tertiary);
+        let mut bar = SegmentBar::new(total, p.surface_tertiary).height(12.0);
         for (k, _, n) in &counts {
-            if *n > 0 {
-                bar = bar.child(div().h_full().w(gpui::relative(*n as f32 / total)).border_r_2().border_color(p.surface).bg(p.tone_solid(crate::marketing_view::status_tone(k))));
-            }
+            bar = bar.part(*n as f32, crate::marketing_view::status_color(k, p));
         }
-        let mut rows = div().flex().flex_col().gap(px(2.0));
+        let cols = match shown.size {
+            WidgetSize::Xl => 6,
+            WidgetSize::L => 3,
+            WidgetSize::M => 2,
+            _ => 1,
+        };
+        let mut rows = widget_columns(cols, Space::Xs).flex_1();
         for (k, label, n) in counts {
             rows = rows.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .px(px(6.0))
+                    .px(px(if cols > 1 { 12.0 } else { 6.0 }))
                     .py(px(5.0))
                     .rounded(px(12.0))
-                    .child(div().size(px(8.0)).flex_none().rounded_full().bg(p.tone_solid(crate::marketing_view::status_tone(k))))
+                    .when(cols > 1, |d| d.bg(p.surface_secondary))
+                    .child(div().size(px(8.0)).flex_none().rounded_full().bg(crate::marketing_view::status_color(k, p)))
                     .child(div().flex_1().text_sm().text_color(p.fg).child(label))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if n == 0 { p.muted } else { p.fg }).child(n.to_string())),
             );
         }
-        div().flex().flex_col().gap(px(12.0)).px(px(6.0)).child(bar).child(rows).into_any_element()
+        div().flex_1().flex().flex_col().gap(px(12.0)).px(px(6.0)).child(bar).child(rows).into_any_element()
     };
     widget_pro("Por etapa", Some("De la idea a publicada, lo de este mes".into()), Some(more), true, body, p)
 }
 
 /* ── Esta semana ───────────────────────────────────────────────────────── */
 
-fn week_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn week_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     const WD: [&str; 7] = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"];
     let more = widget_more_link("mk-hub-more-week", "Calendario", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("calendario", cx))).into_any_element();
     let posts = of_brand(app, brand);
-    let mut cols = div().w_full().grid().grid_cols(7).gap(px(8.0));
+    let compact = shown.density().is_compact();
+    let mut cols = widget_columns(if compact { 1 } else if shown.density().is_expanded() { 7 } else { 4 }, Space::S).flex_1();
     for i in 0..7 {
         let day = add_days_iso(today, i);
+        // En la agenda estrecha, un día sin nada no ocupa una fila (hoy sí, para poder añadir).
+        if compact && i > 0 && !posts.iter().any(|x| x.date == day) {
+            continue;
+        }
         let wd = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").map(|d| {
             use chrono::Datelike;
             WD[d.weekday().num_days_from_monday() as usize]
@@ -200,7 +211,7 @@ fn week_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
 
 /* ── Por preparar ──────────────────────────────────────────────────────── */
 
-fn todo_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn todo_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let horizon = add_days_iso(today, 14);
     let mut items: Vec<(&Post, Vec<&'static str>)> = of_brand(app, brand)
         .into_iter()
@@ -226,7 +237,7 @@ fn todo_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
     } else {
         let rows: Vec<AnyElement> = items
             .iter()
-            .take(6)
+            .take(FILL_MAX)
             .map(|(x, miss)| {
                 let id = x.id.clone();
                 hub_row(format!("mk-hub-todo-{}", x.id), p)
@@ -239,18 +250,17 @@ fn todo_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
                     .into_any_element()
             })
             .collect();
-        let more = div().text_xs().text_color(p.muted).child(if items.len() > 6 { format!("y {} más", items.len() - 6) } else { String::new() }).into_any_element();
-        list_body(rows, foot(format!("{} por preparar en 14 días", items.len()), more, p)).into_any_element()
+        list_body("mk-hub-todo-rows", shown.lines() - 1, shown.columns(), rows, foot(format!("{} por preparar en 14 días", items.len()), div().into_any_element(), p)).into_any_element()
     };
     widget_pro("Por preparar", Some("Las próximas dos semanas".into()), None, true, body, p)
 }
 
 /* ── Lo que mejor funcionó ─────────────────────────────────────────────── */
 
-fn best_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn best_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let d = mk::results(&app.snapshot.posts, &app.snapshot.leads, brand, app.mk.period, today);
     let more = widget_more_link("mk-hub-more-best", "Resultados", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("resultados", cx))).into_any_element();
-    let ranked: Vec<&(&Post, Option<f64>, usize)> = d.ranked.iter().filter(|(_, e, l)| e.is_some() || *l > 0).take(4).collect();
+    let ranked: Vec<&(&Post, Option<f64>, usize)> = d.ranked.iter().filter(|(_, e, l)| e.is_some() || *l > 0).take(FILL_MAX).collect();
     let body: AnyElement = if ranked.is_empty() {
         hub_empty(IconName::Star, "Sin resultados aún", "Apunta el alcance y las interacciones de lo publicado para ver qué funciona mejor.", None, p).into_any_element()
     } else {
@@ -279,7 +289,7 @@ fn best_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
                     .into_any_element()
             })
             .collect();
-        div().flex().flex_col().gap(px(2.0)).children(rows).into_any_element()
+        FillRows::new("mk-hub-best-rows", shown.lines()).columns(shown.cards()).children(rows).into_any_element()
     };
     let period = mk::PERIODS.iter().find(|(k, _)| *k == app.mk.period).map(|(_, l)| *l).unwrap_or("Este mes");
     widget_pro("Lo que mejor funcionó", Some(period.into()), Some(more), true, body, p)
@@ -292,7 +302,7 @@ fn bars(rows: Vec<(String, usize)>, color: Hsla, p: Palette) -> Div {
     div().flex().flex_col().gap(px(10.0)).children(rows.into_iter().map(|(label, n)| meter_row(&label, n.to_string(), n as f32 / top, color, p)))
 }
 
-fn mix_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette) -> Div {
+fn mix_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette) -> Div {
     let month = &today[..7];
     let posts: Vec<&Post> = of_brand(app, brand).into_iter().filter(|x| x.date.starts_with(month)).collect();
     let body: AnyElement = if posts.is_empty() {
@@ -300,21 +310,18 @@ fn mix_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette) -> Div {
     } else {
         let formats: Vec<(String, usize)> = mk::FORMATS.iter().map(|(k, l)| (l.to_string(), posts.iter().filter(|x| x.format == *k).count())).filter(|(_, n)| *n > 0).collect();
         let roles: Vec<(String, usize)> = mk::ROLES.iter().map(|(k, l, ..)| (l.to_string(), posts.iter().filter(|x| x.role == *k).count())).collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.0))
-            .px(px(6.0))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR FORMATO"))
-            .child(bars(formats, p.accent, p))
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("POR PAPEL EN EL EMBUDO"))
-            .child(bars(roles, p.success, p))
+        let half = |title: &'static str, rows: Div| div().min_w(px(0.0)).flex().flex_col().gap_token(Space::M).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title)).child(rows);
+        widget_columns(if shown.density().is_compact() { 1 } else { 2 }, Space::Xl)
+            .flex_1()
+            .px_2()
+            .child(half("POR FORMATO", bars(formats, p.accent, p)))
+            .child(half("POR PAPEL EN EL EMBUDO", bars(roles, p.success, p)))
             .into_any_element()
     };
     widget_pro("Formatos y embudo", Some("Lo de este mes".into()), None, true, body, p)
 }
 
-fn pillars_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette) -> Div {
+fn pillars_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette) -> Div {
     let month = &today[..7];
     let posts: Vec<&Post> = of_brand(app, brand).into_iter().filter(|x| x.date.starts_with(month)).collect();
     let mut counts: Vec<(String, usize)> = Vec::new();
@@ -329,7 +336,12 @@ fn pillars_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette) -> Di
     let body: AnyElement = if counts.is_empty() {
         hub_empty(IconName::Bookmark, "Sin pilares este mes", "Ponle un pilar a cada publicación para ver de qué hablas más.", None, p).into_any_element()
     } else {
-        div().px(px(6.0)).child(bars(counts.into_iter().take(6).collect(), p.warning, p)).into_any_element()
+        let n = if shown.density().is_expanded() { 2 } else { 1 };
+        let mut cols = widget_columns(n, Space::Xl).px_2();
+        for part in counts.chunks(shown.limit() + 2).take(n as usize) {
+            cols = cols.child(bars(part.to_vec(), p.warning, p));
+        }
+        cols.into_any_element()
     };
     widget_pro("Pilares", Some("De qué habla el mes".into()), None, true, body, p)
 }
@@ -337,7 +349,7 @@ fn pillars_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette) -> Di
 fn cadence_widget(app: &SchwarckApp, h: &mk::Hub, p: Palette) -> Div {
     let target: f64 = app.snapshot.brands.iter().filter(|b| app.mk.brand == "all" || b.id == app.mk.brand).map(|b| b.cadence).sum();
     let top = h.week_posts.iter().copied().fold(target.max(1.0), f64::max) as f32;
-    let mut chart = div().w_full().h(px(120.0)).flex().items_end().gap(px(8.0)).relative();
+    let mut chart = div().w_full().flex_1().min_h(px(120.0)).flex().items_end().gap(px(8.0)).relative();
     for (i, n) in h.week_posts.iter().enumerate() {
         let met = target > 0.0 && *n >= target;
         chart = chart.child(
@@ -354,20 +366,23 @@ fn cadence_widget(app: &SchwarckApp, h: &mk::Hub, p: Palette) -> Div {
         );
     }
     let note = if target > 0.0 { format!("Cadencia: {} por semana entre las marcas", target as i64) } else { "Ponle cadencia a tus marcas para comparar".to_string() };
-    widget_pro("Ritmo", Some("Publicadas por semana".into()), None, false, div().flex().flex_col().gap(px(10.0)).child(chart).child(div().text_xs().text_color(p.muted).child(note)), p)
+    widget_pro("Ritmo", Some("Publicadas por semana".into()), None, false, div().flex_1().flex().flex_col().gap(px(10.0)).child(chart).child(div().text_xs().text_color(p.muted).child(note)), p)
 }
 
 /* ── Claude ────────────────────────────────────────────────────────────── */
 
-fn claude_widget(app: &SchwarckApp, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn claude_widget(app: &SchwarckApp, shown: &Shown, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let month = &today[..7];
     let by_claude: Vec<&Post> = app.snapshot.posts.iter().filter(|x| x.extra.get("origin").and_then(serde_json::Value::as_str) == Some("claude")).collect();
     let this_month = by_claude.iter().filter(|x| x.date.starts_with(month)).count();
     let connected = app.neg.health.as_ref().and_then(|r| r.negocio_mcp.as_ref()).is_some();
     let status = if connected { ("Conectado", Tone::Success) } else { ("Sin comprobar", Tone::Default) };
+    let wide = shown.density().is_expanded();
     let body = div()
+        .flex_1()
         .flex()
-        .flex_col()
+        .when(wide, |d| d.items_center().justify_between())
+        .when(!wide, |d| d.flex_col().items_start().justify_between())
         .gap(px(12.0))
         .px(px(6.0))
         .child(div().flex().items_center().gap(px(8.0)).child(hero_chip(status.0, status.1, ChipVariant::Soft, None, false, p)))
@@ -414,8 +429,8 @@ fn foot(text: String, action: AnyElement, p: Palette) -> Div {
 }
 
 /// El cuerpo de un widget de lista: las filas arriba y el pie abajo del todo.
-fn list_body(rows: Vec<AnyElement>, foot: Div) -> Div {
-    div().size_full().flex().flex_col().gap(px(2.0)).children(rows).child(div().h(px(4.0)).flex_none()).child(foot)
+fn list_body(id: &'static str, lines: usize, cols: u16, rows: Vec<AnyElement>, foot: Div) -> Div {
+    div().size_full().flex_1().flex().flex_col().gap_token(Space::S).child(FillRows::new(id, lines).columns(cols).children(rows)).child(foot)
 }
 
 /// Una fila pulsable de lista dentro de un widget.
@@ -499,7 +514,7 @@ pub(crate) fn campaign_when(c: &Campaign, today: &str) -> String {
     }
 }
 
-fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, compact: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
     let b = brand_of(app, &c.brand_id);
     let color = if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].to_string() } else { c.color.clone() };
@@ -535,22 +550,18 @@ fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, p: Palette, cx: &m
                 .child(campaign_chip(&c.status, p)),
         )
         .child(
-            div()
-                .pl(px(14.0))
-                .grid()
-                .grid_cols(2)
-                .gap(px(12.0))
+            widget_columns(if compact { 1 } else { 2 }, Space::M)
                 .child(meter_row("Publicaciones", format!("{}/{}", s.published.len(), s.posts.len()), share, p.accent, p))
                 .child(meter_row("Leads", leads_value, leads_pct, p.success, p)),
         )
-        .child(div().pl(px(14.0)).flex().flex_wrap().gap(px(16.0)).text_xs().children(figures.into_iter().map(|(label, value, bad)| {
+        .child(div().flex().flex_wrap().gap_token(if compact { Space::S } else { Space::L }).text_xs().children(figures.into_iter().map(|(label, value, bad)| {
             div().flex().items_baseline().gap(px(4.0)).child(div().text_color(p.muted).child(label)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(if bad { p.danger } else { p.fg }).child(value))
         })))
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_campaign(&id, cx)))
         .into_any_element()
 }
 
-fn campaigns_widget(app: &SchwarckApp, h: &mk::Hub, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn campaigns_widget(app: &SchwarckApp, shown: &Shown, h: &mk::Hub, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let more = widget_more_link("mk-hub-more-cmp", "Campañas", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("campanas", cx))).into_any_element();
     let body: AnyElement = if h.campaigns.is_empty() {
         let action = hero_button_icon("mk-hub-cmp-new", IconName::Plus, "Nueva campaña", BtnVariant::Secondary, p)
@@ -559,18 +570,19 @@ fn campaigns_widget(app: &SchwarckApp, h: &mk::Hub, today: &str, p: Palette, cx:
         hub_empty(IconName::Flag, "Sin campañas en marcha", "Una campaña junta las publicaciones y los leads de un objetivo: así sabes cuánto costó cada lead.", Some(action), p).into_any_element()
     } else {
         let planned = h.campaigns.len() - h.active_campaigns;
-        let rows: Vec<AnyElement> = h.campaigns.iter().take(3).map(|c| campaign_row(app, c, today, p, cx)).collect();
+        let cols = shown.cards().min(h.campaigns.len().max(1) as u16);
+        let rows: Vec<AnyElement> = h.campaigns.iter().take(FILL_MAX).map(|c| campaign_row(app, c, today, shown.density().is_compact(), p, cx)).collect();
         let add = hero_button_icon("mk-hub-cmp-add", IconName::Plus, "Campaña", BtnVariant::Tertiary, p)
             .on_click(cx.listener(|this, _ev, window, cx| this.mk_open_campaign_form(None, window, cx)))
             .into_any_element();
-        list_body(rows, foot(format!("{} en marcha · {} planificadas", h.active_campaigns, planned), add, p)).into_any_element()
+        list_body("mk-hub-cmp-rows", 2, cols, rows, foot(format!("{} en marcha · {} planificadas", h.active_campaigns, planned), add, p)).into_any_element()
     };
     widget_pro("Campañas", Some("En marcha y las que vienen".into()), Some(more), true, body, p)
 }
 
 /* ── Resultados ────────────────────────────────────────────────────────── */
 
-fn results_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn results_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let period = mk::PERIODS.iter().find(|(k, _)| *k == app.mk.period).map(|(_, l)| *l).unwrap_or("Este mes");
     let d = mk::results(&app.snapshot.posts, &app.snapshot.leads, brand, app.mk.period, today);
     let more = widget_more_link("mk-hub-more-res", "Resultados", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("resultados", cx))).into_any_element();
@@ -584,10 +596,14 @@ fn results_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &
     let figure = |label: &str, value: String, extra: AnyElement| {
         div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(div().text_xs().text_color(p.muted).child(label.to_string())).child(sw_figure(value, 26.0, p.fg)).child(extra)
     };
-    let sep = || div().w(px(1.0)).my(px(2.0)).bg(p.separator);
+    let wide = shown.density().is_expanded();
+    let stacked = wide || shown.tight();
+    let sep = || if stacked { separator_h(p).into_any_element() } else { div().w(px(1.0)).my(px(2.0)).bg(p.separator).into_any_element() };
     let figures = div()
-        .w_full()
+        .when(!wide, |d| d.w_full())
+        .when(wide, |d| d.flex_none().justify_around())
         .flex()
+        .when(stacked, |d| d.flex_col())
         .items_stretch()
         .gap(px(12.0))
         .child(figure("Alcance", mk::big_num(d.reach), reach_extra))
@@ -598,8 +614,8 @@ fn results_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &
     let best: AnyElement = if d.ranked.is_empty() {
         div().px(px(8.0)).py(px(6.0)).text_sm().text_color(p.muted).child("Ninguna publicada en este periodo.").into_any_element()
     } else {
-        let mut list = div().flex().flex_col();
-        for (x, e, n) in d.ranked.iter().take(3) {
+        let mut list = FillRows::new("mk-hub-res-rows", 3);
+        for (x, e, n) in d.ranked.iter().take(FILL_MAX) {
             let b = brand_of(app, &x.brand_id);
             let (color, local) = tile_fill(app, x, &mk::brand_color(b));
             let reach = x.metric("reach");
@@ -636,11 +652,17 @@ fn results_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &
         list.into_any_element()
     };
     let mut body = div()
+        .flex_1()
         .flex()
         .flex_col()
-        .gap(px(14.0))
+        .gap(px(14.0));
+    body = body.child(div()
+        .flex_1()
+        .flex()
+        .when(!wide, |d| d.flex_col())
+        .gap_token(if wide { Space::Xl } else { Space::M })
         .child(figures)
-        .child(div().flex().flex_col().gap(px(4.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("LAS QUE MEJOR FUNCIONARON")).child(best));
+        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("LAS QUE MEJOR FUNCIONARON")).child(best)));
     if d.missing > 0 {
         body = body.child(
             div()
@@ -687,7 +709,7 @@ fn pick_pill(id: String, mark: Option<AnyElement>, label: String, active: bool, 
         .pressable(None, 999.0, p)
 }
 
-fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let more = widget_more_link("mk-hub-more-feed", "Feed", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("feed", cx))).into_any_element();
     let Some(b) = feed_brand(app, brand) else {
         let action = hero_button_icon("mk-hub-feed-brand", IconName::Plus, "Nueva marca", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_brand(cx))).into_any_element();
@@ -696,10 +718,13 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
     let f = mk::feed(&app.snapshot.posts, &b.id, false, today);
     let camps = mk::feed_campaigns(&app.snapshot.campaigns, &f.grid, &b.id);
     let focus = app.mk.feed_campaign.clone().filter(|id| camps.iter().any(|c| c.id == *id));
+    // De tres en tres, como en el perfil: dos filas en un widget bajo y tres o cinco en uno alto.
+    let tiles = [6, 9, 15][(shown.rows as usize - 1).min(2)];
+    let wide = !shown.density().is_compact();
     let color = mk::brand_color(Some(b));
     let handle = if b.handle.is_empty() { b.name.clone() } else { b.handle.clone() };
     let handle = handle.trim_start_matches('@').to_string();
-    let mut body = div().flex().flex_col().gap(px(12.0));
+    let mut body = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(12.0));
 
     // Las marcas (solo con «Todas las marcas» arriba: si no, manda la elegida).
     let brands = mk::sorted_brands(&app.snapshot.brands);
@@ -733,10 +758,10 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
             .map(|(n, l)| div().flex().flex_col().items_center().child(div().text_sm().font_weight(FontWeight::BOLD).child(n)).child(l)),
     );
     let grid: AnyElement = if f.grid.is_empty() {
-        div().px(px(20.0)).py(px(36.0)).text_center().text_xs().text_color(soft).child("Aquí salen las aprobadas, programadas y publicadas.").into_any_element()
+        div().flex_1().flex().items_center().justify_center().px(px(20.0)).py(px(36.0)).text_center().text_xs().text_color(soft).child("Aquí salen las aprobadas, programadas y publicadas.").into_any_element()
     } else {
         let mut g = div().grid().grid_cols(3).gap(px(2.0));
-        for x in f.grid.iter().take(FEED_TILES) {
+        for x in f.grid.iter().take(tiles) {
             let (tile_color, local) = tile_fill(app, x, &color);
             let dim = focus.as_ref().is_some_and(|cid| x.campaign_id != *cid);
             let id = x.id.clone();
@@ -782,8 +807,9 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
         }
         g.into_any_element()
     };
-    let phone = div().w_full().rounded(px(30.0)).bg(Palette::ink_dark()).p_token(Space::S).shadow(p.surface_shadow()).child(
+    let phone = div().flex_1().min_w(px(0.0)).max_w(px(420.0)).flex().flex_col().rounded(px(30.0)).bg(Palette::ink_dark()).p_token(Space::S).shadow(p.surface_shadow()).child(
         div()
+            .flex_1()
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -813,9 +839,14 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
                     .child(div().border_t_2().border_color(ink).py(px(6.0)).flex().justify_center().font_weight(FontWeight::SEMIBOLD).text_color(ink).child("Publicaciones"))
                     .child(div().py(px(6.0)).flex().justify_center().child("Reels")),
             )
-            .child(grid),
+            .child(grid)
+            // La barra de abajo del teléfono: deja sitio a las esquinas, que GPUI no recorta.
+            .child(div().flex_none().h_5().flex().items_center().justify_center().child(div().w_24().h_1().rounded_full().bg(line))),
     );
-    body = body.child(phone);
+    let mut phone = Some(phone);
+    if !wide {
+        body = body.children(phone.take());
+    }
 
     // Resaltar las piezas de una campaña.
     if !camps.is_empty() {
@@ -839,25 +870,34 @@ fn feed_widget(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut
             );
         }
         let hint = match &focus {
-            Some(cid) if !f.grid.iter().take(FEED_TILES).any(|x| x.campaign_id == *cid) => "Ninguna pieza de esta campaña entre las nueve primeras del feed.",
+            Some(cid) if !f.grid.iter().take(tiles).any(|x| x.campaign_id == *cid) => "Ninguna pieza de esta campaña entre las que se ven.",
             _ => "Resalta las piezas de una campaña",
         };
         body = body.child(div().flex().flex_col().gap(px(6.0)).child(div().text_xs().text_color(p.muted).child(hint)).child(div().flex().flex_wrap().gap(px(6.0)).children(pills)));
     }
 
-    // La próxima que sale.
-    let next = match f.next.first() {
-        Some(x) => format!("La próxima: {} · {}", title_or(x), when_text(today, &x.date)),
-        None => "Nada programado para esta marca.".into(),
+    // La próxima que sale; con sitio, las siguientes.
+    if wide && !f.next.is_empty() {
+        let rows: Vec<AnyElement> = f.next.iter().take(shown.limit()).map(|x| next_row(app, x, today, false, false, p, cx)).collect();
+        body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child("LO PRÓXIMO DE ESTA MARCA")).child(div().flex().flex_col().children(rows));
+    } else {
+        let next = match f.next.first() {
+            Some(x) => format!("La próxima: {} · {}", title_or(x), when_text(today, &x.date)),
+            None => "Nada programado para esta marca.".into(),
+        };
+        body = body.child(div().px(px(4.0)).truncate().text_xs().text_color(p.muted).child(next));
+    }
+    let body = match phone {
+        Some(phone) => div().flex_1().flex().gap_token(Space::Xl).child(phone).child(body),
+        None => body,
     };
-    body = body.child(div().px(px(4.0)).truncate().text_xs().text_color(p.muted).child(next));
     let desc = if b.handle.trim().is_empty() { "Cómo se ve el perfil".to_string() } else { format!("@{} · cómo se ve el perfil", b.handle.trim().trim_start_matches('@')) };
     widget_pro("Feed", Some(desc.into()), Some(more), false, body, p)
 }
 
 /* ── Marcas ────────────────────────────────────────────────────────────── */
 
-fn brand_row(app: &SchwarckApp, b: &Brand, today: &str, wide: bool, selected: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn brand_row(app: &SchwarckApp, b: &Brand, today: &str, wide: bool, tight: bool, selected: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, today);
     let color = hexc(&mk::brand_color(Some(b)));
     let mut sub: Vec<String> = Vec::new();
@@ -873,12 +913,12 @@ fn brand_row(app: &SchwarckApp, b: &Brand, today: &str, wide: bool, selected: bo
     let week_value = if b.cadence > 0.0 { format!("{} de {}", pulse.week, schwarck_core::models::js_number(b.cadence)) } else { pulse.week.to_string() };
     let ratio = pulse.week_ratio(b.cadence).unwrap_or(if pulse.week > 0 { 1.0 } else { 0.0 });
     let week = div()
-        .w(px(if wide { 168.0 } else { 120.0 }))
+        .w(px(if wide { 168.0 } else if tight { 64.0 } else { 120.0 }))
         .flex_none()
         .flex()
         .flex_col()
         .gap(px(4.0))
-        .child(div().flex().justify_between().text_xs().child(div().text_color(p.muted).child("Esta semana")).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(week_value)))
+        .child(div().flex().justify_between().text_xs().children((!tight).then(|| div().text_color(p.muted).child("Esta semana"))).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(week_value)))
         .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(animate_fill(format!("mk-hub-wk-{}", b.id), ratio, div().h_full().rounded_full().bg(color))));
     let stat = |value: String, label: &str| div().w(px(68.0)).flex_none().flex().flex_col().items_end().child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)).child(div().text_size(px(10.0)).text_color(p.muted).child(label.to_string()));
     let id = b.id.clone();
@@ -903,7 +943,7 @@ fn brand_row(app: &SchwarckApp, b: &Brand, today: &str, wide: bool, selected: bo
         .into_any_element()
 }
 
-fn brands_widget(app: &SchwarckApp, brand: &str, today: &str, wide: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn brands_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, wide: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let more = widget_more_link("mk-hub-more-brands", "Marcas", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("marcas", cx))).into_any_element();
     let list = mk::sorted_brands(&app.snapshot.brands);
     let add = |id: &str, label: &str, variant: BtnVariant, cx: &mut Context<SchwarckApp>| {
@@ -913,7 +953,7 @@ fn brands_widget(app: &SchwarckApp, brand: &str, today: &str, wide: bool, p: Pal
         let action = add("mk-hub-brand-new", "Nueva marca", BtnVariant::Secondary, cx);
         hub_empty(IconName::Palette, "Todavía no hay marcas", "Cada marca guarda su tono, sus colores, su público y su cadencia de publicación.", Some(action), p).into_any_element()
     } else {
-        let rows: Vec<AnyElement> = list.iter().map(|b| brand_row(app, b, today, wide, brand == b.id, p, cx)).collect();
+        let rows: Vec<AnyElement> = list.iter().map(|b| brand_row(app, b, today, wide && shown.columns() == 1, shown.tight(), brand == b.id, p, cx)).collect();
         let paced = list.iter().filter(|b| b.cadence > 0.0).count();
         let behind = list
             .iter()
@@ -928,14 +968,14 @@ fn brands_widget(app: &SchwarckApp, brand: &str, today: &str, wide: bool, p: Pal
             format!("{} por debajo de su cadencia esta semana", if behind == 1 { "1 marca".to_string() } else { format!("{behind} marcas") })
         };
         let action = add("mk-hub-brand-add", "Marca", BtnVariant::Tertiary, cx);
-        list_body(rows, foot(text, action, p).debug_selector(|| "mk-hub-brands-foot".into())).into_any_element()
+        list_body("mk-hub-brand-rows", shown.lines(), shown.columns(), rows, foot(text, action, p).debug_selector(|| "mk-hub-brands-foot".into())).into_any_element()
     };
     widget_pro("Marcas", Some("Su semana frente a la cadencia".into()), Some(more), true, body, p)
 }
 
 /* ── Lo próximo ────────────────────────────────────────────────────────── */
 
-fn next_row(app: &SchwarckApp, x: &Post, today: &str, late: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn next_row(app: &SchwarckApp, x: &Post, today: &str, late: bool, tight: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     const WD: [&str; 7] = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"];
     let (wd, day) = match chrono::NaiveDate::parse_from_str(&x.date, "%Y-%m-%d") {
         Ok(d) => {
@@ -998,12 +1038,12 @@ fn next_row(app: &SchwarckApp, x: &Post, today: &str, late: bool, p: Palette, cx
                 )
                 .child(div().truncate().text_xs().text_color(if late { p.danger } else { p.muted }).child(sub.join(" · "))),
         )
-        .child(post_status_chip(&x.status, p))
+        .children((!tight).then(|| post_status_chip(&x.status, p)))
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)))
         .into_any_element()
 }
 
-fn next_widget(app: &SchwarckApp, h: &mk::Hub, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn next_widget(app: &SchwarckApp, shown: &Shown, h: &mk::Hub, today: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let more = widget_more_link("mk-hub-more-cal", "Calendario", p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_go_view("calendario", cx))).into_any_element();
     let new_post = |id: &str, label: &str, variant: BtnVariant, cx: &mut Context<SchwarckApp>| {
         hero_button_icon(ElementId::Name(id.to_string().into()), IconName::Plus, label.to_string(), variant, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_post(None, None, None, None, cx))).into_any_element()
@@ -1013,9 +1053,9 @@ fn next_widget(app: &SchwarckApp, h: &mk::Hub, today: &str, p: Palette, cx: &mut
         hub_empty(IconName::Calendar, "Nada programado", "Planifica la próxima publicación y aquí verás lo que sale en los próximos días.", Some(action), p).into_any_element()
     } else {
         let late: Vec<&Post> = h.late.iter().copied().take(2).collect();
-        let room = 6usize.saturating_sub(late.len());
-        let mut rows: Vec<AnyElement> = late.iter().map(|x| next_row(app, x, today, true, p, cx)).collect();
-        rows.extend(h.next.iter().take(room).map(|x| next_row(app, x, today, false, p, cx)));
+        let room = FILL_MAX - late.len();
+        let mut rows: Vec<AnyElement> = late.iter().map(|x| next_row(app, x, today, true, shown.tight(), p, cx)).collect();
+        rows.extend(h.next.iter().take(room).map(|x| next_row(app, x, today, false, shown.tight(), p, cx)));
         let week_end = add_days_iso(today, 6);
         let this_week = h.next.iter().filter(|x| x.date <= week_end).count();
         let text = match (h.late.len(), this_week) {
@@ -1024,7 +1064,7 @@ fn next_widget(app: &SchwarckApp, h: &mk::Hub, today: &str, p: Palette, cx: &mut
             (l, n) => format!("{} · {n} en los próximos 7 días", if l == 1 { "1 atrasada".to_string() } else { format!("{l} atrasadas") }),
         };
         let action = new_post("mk-hub-next-add", "Publicación", BtnVariant::Tertiary, cx);
-        list_body(rows, foot(text, action, p).debug_selector(|| "mk-hub-next-foot".into())).into_any_element()
+        list_body("mk-hub-next-rows", shown.lines(), shown.columns(), rows, foot(text, action, p).debug_selector(|| "mk-hub-next-foot".into())).into_any_element()
     };
     widget_pro("Lo próximo", Some("Lo que sale en los próximos días".into()), Some(more), true, body, p)
 }

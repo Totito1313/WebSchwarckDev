@@ -258,40 +258,31 @@ pub(crate) fn status_icon(s: &str) -> IconName {
     }
 }
 
+/// El color de una etapa en barras y puntos (la idea, en gris visible sobre el riel).
+pub(crate) fn status_color(s: &str, p: Palette) -> Hsla {
+    match status_tone(s) {
+        Tone::Default => p.muted,
+        t => p.tone_solid(t),
+    }
+}
+
 /// `PostStatus`: `Chip size="sm" variant="soft"` con su color.
 pub(crate) fn post_status_chip(s: &str, p: Palette) -> Div {
     hero_chip_sized(mk::status_label(s), status_tone(s), ChipVariant::Soft, ChipSize::Sm, None, false, p)
 }
 
-/// `BrandMark`: el logo (se ve en la web) o la inicial blanca sobre el color de la marca.
+/// La marca: su icono, su imagen o su inicial sobre su color. Con `radius` a la mitad del lado, es
+/// un círculo, como la foto de un perfil.
 pub(crate) fn brand_mark(b: Option<&Brand>, size: f32, radius: f32) -> Div {
     let first: String = b.and_then(|b| b.name.chars().next()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
     // Su icono o su imagen (como los espacios); si no tiene, un logo guardado como imagen; si no, la inicial.
-    if let Some(b) = b {
-        let mark = if !b.icon.is_empty() {
-            b.icon.clone()
-        } else if b.logo.starts_with("data:image/") && !b.logo.starts_with("data:image/svg") {
-            format!("img:{}", b.logo)
-        } else {
-            String::new()
-        };
-        if crate::marks::parse(&mark) != crate::marks::Mark::Letters {
-            return div().flex_none().child(crate::marks::mark_view(&mark, &first, hexc(&mk::brand_color(Some(b))), size));
-        }
-    }
-    let _ = radius;
-    div()
-        .size(px(size))
-        .flex_none()
-        .rounded(px((size * 0.28).round()))
-        .bg(hexc(&mk::brand_color(b)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(if size >= 40.0 { 14.0 } else { 10.0 }))
-        .font_weight(FontWeight::BOLD)
-        .text_color(gpui::white())
-        .child(first)
+    let mark = match b {
+        Some(b) if !b.icon.is_empty() => b.icon.clone(),
+        Some(b) if b.logo.starts_with("data:image/") && !b.logo.starts_with("data:image/svg") => format!("img:{}", b.logo),
+        _ => String::new(),
+    };
+    let round = if radius * 2.0 >= size { size / 2.0 } else { (size * 0.28).round() };
+    div().flex_none().child(crate::marks::mark_view_rounded(&mark, &first, hexc(&mk::brand_color(b)), size, round))
 }
 
 /// `BrandDot`.
@@ -357,13 +348,13 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
                 .into_any_element()
         })
         .collect();
-    let segment = div().id("mk-seg-scroll").max_w_full().overflow_x_scroll().child(sliding_tabs(&app.tabs_reg, "mk-views", vidx, TabsVariant::Track, items, p));
+    let segment = div().max_w_full().child(ScrollArea::horizontal_on_bg("mk-seg-scroll", p).child(sliding_tabs(&app.tabs_reg, "mk-views", vidx, TabsVariant::Track, items, p)));
     let mut bar = div().w_full().flex().flex_wrap().items_center().justify_between().gap(px(12.0)).child(segment);
     // Solo donde cambia lo que se ve: las campañas tienen sus fechas y el feed enseña todo el perfil.
     if matches!(app.mk.view, "resumen" | "resultados") {
         let mut right = div().flex().flex_wrap().items_center().gap(px(8.0)).child(period_tabs(app, p, cx));
-        if app.mk.view == "resumen" && app.boards.editing != Some("marketing") {
-            right = right.child(crate::board::edit_button(app, "marketing", p, cx));
+        if app.mk.view == "resumen" {
+            right = right.children(crate::board::edit_button(app, &crate::marketing_hub::HUB, p, cx));
         }
         bar = bar.child(right);
     }
@@ -555,14 +546,14 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
     }
 
     // El mes, en un recuadro: siete columnas que se reparten su ancho.
-    let mut grid = div().w_full().flex().flex_col().gap(px(4.0));
+    let mut grid = div().w_full().flex_1().flex().flex_col().gap(px(4.0));
     let mut week_head = div().flex().gap(px(4.0));
     for d in ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"] {
         week_head = week_head.child(div().flex_1().px(px(4.0)).pb(px(4.0)).text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(d.to_uppercase()));
     }
     grid = grid.child(week_head);
     for w in 0..weeks {
-        let mut row = div().flex().gap(px(4.0));
+        let mut row = div().flex_1().flex().gap(px(4.0));
         for iso in &days[w * 7..w * 7 + 7] {
             let mut list: Vec<&&Post> = posts.iter().filter(|x| x.date == *iso).collect();
             list.sort_by(|a, b| a.time.cmp(&b.time));
@@ -618,7 +609,8 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
         }
         grid = grid.child(row);
     }
-    let calendar = surface_card(p).debug_selector(|| "mk-cal".into()).flex_none().w_full().p(px(12.0)).child(div().id("mk-cal-scroll").w_full().min_w(px(0.0)).overflow_x_scroll().child(div().min_w(px(520.0)).child(grid)));
+    let month = div().id("mk-cal-scroll").w_full().min_w(px(0.0)).flex_1().flex().flex_col().overflow_x_scroll().child(div().min_w(px(520.0)).flex_1().flex().flex_col().child(grid));
+    let calendar = surface_card(p).debug_selector(|| "mk-cal".into()).w_full().flex_1().flex().flex_col().p(px(12.0)).child(scroll_shadow("mk-cal-ss", month, ScrollAxis::Horizontal, p.surface));
 
     let wide = app.view_w >= 1180.0;
     let brief = month_brief(app, &month_posts, &ym, today, wide, p, cx);
@@ -629,7 +621,7 @@ fn calendario(app: &SchwarckApp, posts: &[&Post], today: &str, p: Palette, cx: &
             .flex()
             .items_stretch()
             .gap(px(16.0))
-            .child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).child(calendar))
+            .child(div().flex_none().w(gpui::relative(0.58)).min_w(px(560.0)).flex().flex_col().child(calendar))
             .child(div().flex_1().min_w(px(320.0)).min_h(px(520.0)).relative().child(div().absolute().inset_0().debug_selector(|| "mk-brief".into()).child(brief)))
     } else {
         div().w_full().flex().flex_col().gap(px(16.0)).child(calendar).child(brief)
@@ -830,18 +822,10 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
         } else {
             (if missing == 1 { "Falta 1 para tu ritmo".to_string() } else { format!("Faltan {missing} para tu ritmo") }, Tone::Warning)
         };
-        let denom = n.max(target).max(1) as f32;
-        let seg = |count: usize, color: Hsla| div().h_full().w(gpui::relative(count as f32 / denom)).bg(color);
-        let bar = div()
-            .w_full()
-            .h(px(8.0))
-            .flex()
-            .rounded_full()
-            .overflow_hidden()
-            .bg(p.surface_tertiary)
-            .child(seg(published, p.tone_solid(Tone::Success)))
-            .child(seg(ready, p.tone_solid(Tone::Accent)))
-            .child(seg(prep, p.tone_solid(Tone::Warning)));
+        let bar = SegmentBar::new(target.max(1) as f32, p.surface_tertiary)
+            .part(published as f32, p.tone_solid(Tone::Success))
+            .part(ready as f32, p.tone_solid(Tone::Accent))
+            .part(prep as f32, p.tone_solid(Tone::Warning));
         let range = if first == last { short_date_es(first) } else { format!("{} – {}", short_date_es(first), short_date_es(last)) };
         let mut card = div()
             .id(ElementId::Name(format!("mk-wk-{w}").into()))
@@ -1023,11 +1007,13 @@ fn tablero(app: &SchwarckApp, posts: &[&Post], p: Palette, cx: &mut Context<Schw
         );
     }
     let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+    let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
     Kanban::new("mk-board-scroll", p)
         .scroll_selector("mk-board-scroll")
         .cols_selector("mk-board-cols")
         .handle(&app.kanban_scroll)
         .on_scroll(on_scroll)
+        .on_step(on_step)
         .columns(cols)
         .into_any_element()
 }

@@ -3,8 +3,12 @@
 
 pub mod board;
 pub mod density;
+pub mod fill_rows;
+pub mod placement;
 pub mod widget_frame;
 
 pub use board::*;
 pub use density::*;
+pub use fill_rows::*;
+pub use placement::*;
 pub use widget_frame::*;

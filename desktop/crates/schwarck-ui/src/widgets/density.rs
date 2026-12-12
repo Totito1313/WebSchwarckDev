@@ -65,6 +65,28 @@ impl WidgetSize {
         }
     }
 
+    /// El tamaño con el que se dibuja un widget que ocupa `cols` columnas (pudo crecer para llenar
+    /// su fila): uno S estirado a 8 columnas enseña lo de un L.
+    pub const fn for_columns(cols: u16) -> Self {
+        match Self::fit_columns(cols) {
+            Some(s) => s,
+            None => Self::Xs,
+        }
+    }
+
+    /// El tamaño que corresponde a un ancho en píxeles (ventanas estrechas: una sola columna).
+    pub fn for_width(px_w: f32) -> Self {
+        if px_w < 300.0 {
+            Self::Xs
+        } else if px_w < 520.0 {
+            Self::S
+        } else if px_w < 820.0 {
+            Self::M
+        } else {
+            Self::L
+        }
+    }
+
     /// El tamaño más grande que cabe dentro de un hueco libre de `rem` columnas (para soltar en huecos).
     pub const fn fit_columns(rem: u16) -> Option<Self> {
         if rem >= 12 {
@@ -131,34 +153,6 @@ pub fn widget_span(size: &str) -> u16 {
     WidgetSize::parse(size).span()
 }
 
-/// Fuera de «Personalizar», el último widget de una fila incompleta crece hasta llenar las 12
-/// columnas para no dejar zonas negras a su derecha.
-pub fn fill_spans(spans: &[u16]) -> Vec<u16> {
-    let mut out: Vec<u16> = spans.iter().map(|s| (*s).clamp(1, 12)).collect();
-    let mut used = 0u16;
-    let mut last: Option<usize> = None;
-    for i in 0..out.len() {
-        if used > 0 && used + out[i] > 12 {
-            if let Some(j) = last {
-                out[j] += 12 - used;
-            }
-            used = 0;
-        }
-        used += out[i];
-        last = Some(i);
-        if used == 12 {
-            used = 0;
-            last = None;
-        }
-    }
-    if used > 0
-        && let Some(j) = last
-    {
-        out[j] += 12 - used;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +169,8 @@ mod tests {
         assert_eq!(Density::from_size("m"), Density::Regular);
         assert_eq!(Density::from_size("l"), Density::Expanded);
         assert_eq!(Density::from_size("xl"), Density::Expanded);
+        assert_eq!([2, 3, 5, 7, 10, 12].map(WidgetSize::for_columns), [WidgetSize::Xs, WidgetSize::Xs, WidgetSize::S, WidgetSize::M, WidgetSize::L, WidgetSize::Xl]);
+        assert_eq!([280.0, 500.0, 700.0, 900.0].map(WidgetSize::for_width), [WidgetSize::Xs, WidgetSize::S, WidgetSize::M, WidgetSize::L]);
         assert_eq!(WidgetSize::fit_columns(2), None);
         assert_eq!(WidgetSize::fit_columns(3), Some(WidgetSize::Xs));
         assert_eq!(WidgetSize::fit_columns(5), Some(WidgetSize::S));
@@ -183,11 +179,4 @@ mod tests {
         assert_eq!(WidgetSize::fit_columns(12), Some(WidgetSize::Xl));
     }
 
-    #[test]
-    fn fill_spans_eliminates_trailing_row_gaps() {
-        assert_eq!(fill_spans(&[4, 6, 8]), vec![4, 8, 12]);
-        assert_eq!(fill_spans(&[3, 3, 3, 3, 12]), vec![3, 3, 3, 3, 12]);
-        assert_eq!(fill_spans(&[6, 4]), vec![6, 6]);
-        assert_eq!(fill_spans(&[]), Vec::<u16>::new());
-    }
 }

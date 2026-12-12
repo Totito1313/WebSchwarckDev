@@ -316,12 +316,13 @@ pub fn widget_pro(
                 .gap(px(1.0))
                 .child(
                     div()
+                        .truncate()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg)
                         .child(title.into()),
                 )
-                .children(description.map(|d| div().text_xs().text_color(p.muted).child(d))),
+                .children(description.map(|d| div().truncate().text_xs().text_color(p.muted).child(d))),
         );
     if let Some(act) = action {
         header = header.child(div().flex_none().child(act));
@@ -330,6 +331,7 @@ pub fn widget_pro(
     div()
         .w_full()
         .h_full()
+        .min_w(px(0.0))
         .rounded(px(28.0))
         .bg(p.surface_secondary)
         .border_1()
@@ -456,6 +458,11 @@ pub fn kpi_cell_sized(
         left = left.child(div().text_xs().text_color(p.muted).child(item.sub));
     }
 
+    // Centrada en su casilla: junto a un vecino alto, la casilla crece y la cifra no se queda abajo.
+    let mut row = div().w_full().flex().items_end().justify_between().gap(px(10.0)).child(left);
+    if item.spark.len() > 1 {
+        row = row.child(sparkline(item.spark, spark_c, spark_w, spark_h, p));
+    }
     let mut col = div()
         .id(id)
         .flex_1()
@@ -466,10 +473,8 @@ pub fn kpi_cell_sized(
         .border_color(Palette::transparent())
         .p(px(10.0))
         .flex()
-        .items_end()
-        .justify_between()
-        .gap(px(10.0))
-        .child(left);
+        .items_center()
+        .child(row);
 
     if clickable {
         col = col
@@ -481,9 +486,6 @@ pub fn kpi_cell_sized(
         col = col.hover(move |s| s.bg(p.surface_secondary.opacity(0.65)));
     }
 
-    if item.spark.len() > 1 {
-        col = col.child(sparkline(item.spark, spark_c, spark_w, spark_h, p));
-    }
     col
 }
 
@@ -1017,9 +1019,12 @@ pub fn empty_state(
         .border_color(p.border)
         .py(px(40.0))
         .px_token(Space::Xl)
+        // Dentro de un widget junto a uno más alto, llena el hueco y se centra.
+        .flex_1()
         .flex()
         .flex_col()
         .items_center()
+        .justify_center()
         .gap_token(Space::S)
         .text_sm()
         .text_color(p.muted)

@@ -725,12 +725,14 @@ pub fn hero_timeline_row(
                 .gap(px(8.0))
                 .child(
                     div()
+                        .min_w(px(0.0))
+                        .truncate()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.fg)
                         .child(ev.title.clone()),
                 )
-                .child(div().text_xs().text_color(p.muted).child(ev.trailing.clone())),
+                .child(div().flex_none().text_xs().text_color(p.muted).child(ev.trailing.clone())),
         );
     if let Some(d) = &ev.description {
         body = body.child(div().text_xs().text_color(p.muted).child(d.clone()));

@@ -898,37 +898,35 @@ fn status_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context
 }
 
 /// `ButtonGroup`: «Nueva tarea» y la flecha con Editar, Registrar horas y Facturar horas.
-fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let pid_new = pr.id.clone();
-    let primary = group_segment_left("pr-newtask", Some(IconName::Plus), Some("Nueva tarea".into()), BtnVariant::Primary, BtnSize::Md, p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.new_task_in_project(&pid_new, cx)));
-    let chevron = group_segment_right("pr-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, p)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_project_menu("more", cx)));
-    let mut wrap = div().relative().child(split_button_shell(primary.into_any_element(), chevron.into_any_element(), true, BtnVariant::Primary, p));
-    if app.menu.is_open("proj:more") {
-        let (pid_e, pid_h, pid_b) = (pr.id.clone(), pr.id.clone(), pr.id.clone());
-        let bill_desc: SharedString = if unbilled != 0.0 { format!("{} pendientes", money(unbilled, cur)).into() } else { "Nada pendiente".into() };
-        let invoicing = schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr));
-        let mut items: Vec<AnyElement> = vec![
-            dropdown_item("pr-edit", Some(IconName::Pencil), "Editar proyecto", None, None, false, p)
-                .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_project(&pid_e, w, cx)))
-                .into_any_element(),
-            dropdown_item("pr-hours", Some(IconName::Clock), "Registrar horas", None, None, false, p)
-                .on_click(cx.listener(move |this, _ev, w, cx| this.open_hours_for_project(&pid_h, w, cx)))
-                .into_any_element(),
-        ];
-        // En un espacio sin facturación (GTC: solo tareas y horas) no se ofrece facturar.
-        if invoicing {
-            items.push(
-                dropdown_item("pr-bill", Some(IconName::Receipt), "Facturar horas", Some(bill_desc), None, false, p)
-                    .on_click(cx.listener(move |this, _ev, w, cx| this.open_bill_hours(&pid_b, w, cx)))
-                    .into_any_element(),
-            );
-        }
-        wrap = wrap.child(div().absolute().top(px(42.0)).right(px(0.0)).child(context_menu_popover(app.context_menu_seq, None, items, 220.0, p)));
+fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let bill_desc = if unbilled != 0.0 { format!("{} pendientes", money(unbilled, cur)) } else { "Nada pendiente".to_string() };
+    let mut items = vec![
+        MenuItem::new("edit", "Editar proyecto").icon(IconName::Pencil),
+        MenuItem::new("hours", "Registrar horas").icon(IconName::Clock),
+    ];
+    // En un espacio sin facturación (GTC: solo tareas y horas) no se ofrece facturar.
+    if schwarck_core::spaces::invoicing_allowed(&app.spaces, &schwarck_core::spaces::Spaced::space_id(pr)) {
+        items.push(MenuItem::new("bill", "Facturar horas").icon(IconName::Receipt).description(bill_desc));
     }
-    wrap
+    let (pid, pid_new) = (pr.id.clone(), pr.id.clone());
+    crate::shared::split_menu(
+        app,
+        "pr-do",
+        IconName::Plus,
+        "Nueva tarea",
+        BtnVariant::Primary,
+        ControlSize::Md,
+        items,
+        240.0,
+        move |this, _w, cx| this.new_task_in_project(&pid_new, cx),
+        move |this, k, w, cx| match k {
+            "edit" => this.open_edit_project(&pid, w, cx),
+            "hours" => this.open_hours_for_project(&pid, w, cx),
+            _ => this.open_bill_hours(&pid, w, cx),
+        },
+        p,
+        cx,
+    )
 }
 
 /// Panel «Tareas»: por estado (`TASK_STATUS`), cada una con su clave y su `Chip`.

@@ -933,11 +933,13 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
     }
 
     let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+    let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
     Kanban::new("tk-board-scroll", p)
         .scroll_selector("tk-board-scroll")
         .cols_selector("tk-board-cols")
         .handle(&app.kanban_scroll)
         .on_scroll(on_scroll)
+        .on_step(on_step)
         .top_pad(6.0)
         .columns(cols)
         .into_any_element()

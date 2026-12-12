@@ -146,6 +146,46 @@ pub fn status_menu_w(
     pill.into_any_element()
 }
 
+/// `SplitButton` (acción principal y flecha con su menú) conectado al [`MenuState`] único de la app.
+/// Es el único botón partido: la barra, la factura, el proyecto, las páginas y el portal usan este.
+#[allow(clippy::too_many_arguments)]
+pub fn split_menu(
+    app: &SchwarckApp,
+    id: impl Into<SharedString>,
+    ico: IconName,
+    label: impl Into<SharedString>,
+    variant: BtnVariant,
+    size: ControlSize,
+    items: Vec<MenuItem>,
+    menu_width: f32,
+    on_primary: impl Fn(&mut SchwarckApp, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    on_pick: impl Fn(&mut SchwarckApp, &str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
+    let id: SharedString = id.into();
+    let mkey: SharedString = format!("split:{id}").into();
+    SplitButton::new(id, label, p)
+        .icon(ico)
+        .variant(variant)
+        .size(size)
+        .chevron_tip("Más opciones")
+        .menu_width(menu_width)
+        .menu_items(items)
+        .open(app.menu.is_open(&mkey), app.menu.seq())
+        .on_primary(cb0(cx, move |this, w, cx| {
+            this.menu.close();
+            on_primary(this, w, cx);
+        }))
+        .on_toggle(cb0(cx, move |this, _w, cx| this.toggle_menu(mkey.clone(), cx)))
+        .on_pick(cb_str(cx, move |this, k, w, cx| {
+            this.menu.close();
+            on_pick(this, k, w, cx);
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 /// `MenuButton::filter` conectado al [`MenuState`] único de la app.
 #[allow(clippy::too_many_arguments)]
 pub fn filter_menu(

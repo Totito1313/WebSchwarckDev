@@ -2946,31 +2946,27 @@ impl SchwarckApp {
 
 pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    // «Abrir el portal» con el menú de las demos: un solo botón partido, como en la web.
-    let open_btn = group_segment_button_edge("pt-open", Some(IconName::ArrowUpRightFromSquare), Some("Abrir el portal".into()), BtnVariant::Primary, BtnSize::Md, SegmentEdge::Left, p)
-        .on_click(cx.listener(|_this, _ev, _w, cx| cx.open_url(&pt::portal_home_url())));
-    let more = group_segment_button_edge("pt-open-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, SegmentEdge::Right, p)
-        .tip("Otras formas de abrirlo", p)
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|this, _ev, _w, cx| this.portal_toggle_menu("open".into(), cx)));
-    let split = button_group(vec![open_btn.into_any_element(), button_group_separator(true, p).into_any_element(), more.into_any_element()], BtnVariant::Primary, p);
-    let mut actions = div().relative().flex().items_center().child(split);
-    if app.menu.is_open("pt:open") {
-        let rows: Vec<AnyElement> = pt::demo_links()
-            .into_iter()
-            .enumerate()
-            .map(|(i, (url, label, desc))| {
-                menu_row(format!("pt-demo-{i}"), Some(if i == 0 { IconName::Star } else { IconName::Smartphone }), label, Some(desc), false, false, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.menu.close();
-                        cx.open_url(&url);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        actions = actions.child(div().absolute().top(px(40.0)).right_0().child(below_end(app.menu.seq(), 0.0, panel_box(260.0, rows, p))));
-    }
-    let header = page_header("CRECER", "Portal de clientes", "La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.", Some(actions.into_any_element()), p);
+    // «Abrir el portal» con el menú de las demos.
+    let items: Vec<MenuItem> = pt::demo_links()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (url, label, desc))| MenuItem::new(url, label).icon(if i == 0 { IconName::Star } else { IconName::Smartphone }).description(desc))
+        .collect();
+    let actions = crate::shared::split_menu(
+        app,
+        "pt-open",
+        IconName::ArrowUpRightFromSquare,
+        "Abrir el portal",
+        BtnVariant::Primary,
+        ControlSize::Md,
+        items,
+        280.0,
+        |_this, _w, cx| cx.open_url(&pt::portal_home_url()),
+        |_this, url, _w, cx| cx.open_url(url),
+        p,
+        cx,
+    );
+    let header = page_header("CRECER", "Portal de clientes", "La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.", Some(actions), p);
 
     let body: AnyElement = match &ui.conn {
         Conn::Checking => div()
@@ -3005,7 +3001,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 "accesos" => (None, accesos(app, email, p, cx)),
                 "identidad" => (None, identidad(app, p, cx)),
                 // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
-                _ => ((app.boards.editing != Some("portal")).then(|| crate::board::edit_button(app, "portal", p, cx)), resumen(app, p, cx)),
+                _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
             let bar = div()
                 .w_full()
@@ -3387,31 +3383,38 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
 /* ── Resumen ───────────────────────────────────────────────────────────── */
 
 /// Los widgets del Resumen del Portal: todos admiten los 5 tamaños (`XS`–`XL`, Regla 4).
-pub const PORTAL_WIDGETS: &[crate::board::BoardWidget] = &[
-    crate::board::BoardWidget { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
-    crate::board::BoardWidget { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "l" },
-    crate::board::BoardWidget { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    crate::board::BoardWidget { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    crate::board::BoardWidget { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    crate::board::BoardWidget { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
-    crate::board::BoardWidget { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    crate::board::BoardWidget { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    crate::board::BoardWidget { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+pub const PORTAL_WIDGETS: &[WidgetSpec] = &[
+    WidgetSpec { id: "kpis", title: "Tus portales", desc: "Activos, lo que te enviaron, peticiones y valoración.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    WidgetSpec { id: "activity", title: "Actividad", desc: "Lo que te mandaron y las peticiones, semana a semana.", icon: IconName::ChartLine, sizes: ALL_WIDGET_SIZES, default_size: "l" },
+    WidgetSpec { id: "people", title: "Personas por portal", desc: "Quién tiene acceso a cada portal.", icon: IconName::Persons, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "asks", title: "Lo que piden", desc: "Lo que te enviaron y las peticiones por revisar.", icon: IconName::Bell, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetSpec { id: "sync", title: "Sincronización", desc: "Proyectos, documentos y datos de cada cliente en su portal.", icon: IconName::ArrowsRotateRight, sizes: ALL_WIDGET_SIZES, default_size: "m" },
+    WidgetSpec { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
+    WidgetSpec { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "m" },
 ];
 
-pub const PORTAL_DEFAULT: &[(&str, &str)] = &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")];
+pub static PORTAL_BOARD: crate::board::BoardDef = crate::board::BoardDef {
+    key: "portal",
+    catalog: PORTAL_WIDGETS,
+    default: &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")],
+};
 
 fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    let board = crate::board::board_view(app, "portal", PORTAL_WIDGETS, PORTAL_DEFAULT, p, cx, |id, size, cx| {
-        let needs_summary = matches!(id, "kpis" | "activity" | "people" | "ratings");
-        if needs_summary && ui.summary.is_none() {
-            return Some(div().w_full().child(skeleton_box(ElementId::Name(format!("pt-sk-{id}").into()), 1100.0, if id == "kpis" { 144.0 } else { 256.0 }, 24.0, p)));
-        }
-        let s = ui.summary.as_ref();
+    crate::board::board_view(app, &PORTAL_BOARD, p, cx, |shown, cx| {
+        let (id, size) = (shown.slot.id.as_str(), shown.size.as_str());
+        let empty = schwarck_core::portal_io::Summary::default();
+        let s = match ui.summary.as_ref() {
+            Some(s) => s,
+            None if matches!(id, "kpis" | "activity" | "people" | "ratings") => {
+                return div().w_full().child(skeleton_box(ElementId::Name(format!("pt-sk-{id}").into()), 1100.0, if id == "kpis" { 144.0 } else { 256.0 }, 24.0, p)).into_any_element();
+            }
+            None => &empty,
+        };
         let w: Div = match id {
             "kpis" => {
-                let s = s?;
                 let cell = |id: &str, label: &'static str, value: String, sub: String, tone: Option<Tone>, tab: Option<&'static str>, cx: &mut Context<SchwarckApp>| {
                     let spec = KpiSpec { label, value, sub, tone, delta: None, spark: Vec::new(), spark_color: None };
                     let c = kpi_cell(ElementId::Name(format!("pt-kpi-{id}").into()), spec, tab.is_some(), p);
@@ -3446,7 +3449,6 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 )
             }
             "activity" => {
-                let s = s?;
                 let chart = composed_chart(
                     s.weeks.iter().map(|w| w.label.clone()).collect(),
                     vec![
@@ -3460,33 +3462,31 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 widget("Actividad", Some("Lo que te mandaron y las peticiones, semana a semana".into()), None, chart, p).debug_selector(|| "pt-activity".into())
             }
             "people" => {
-                let s = s?;
                 let by = s.by_portal();
                 let people: AnyElement = if by.iter().any(|(_, n)| *n > 0) {
                     let parts: Vec<DonutPart> = by.iter().map(|(l, n)| DonutPart { label: l.clone(), value: *n as f64, color: None }).collect();
-                    donut_chart_fmt(&parts, "Accesos", None, 140.0, DonutLayout::Stack, None, vec![], &|v: f64| format!("{v:.0}"), p).into_any_element()
+                    donut_chart_fmt(&parts, "Accesos", None, 110.0 + 30.0 * shown.rows as f32, if shown.density().is_compact() { DonutLayout::Stack } else { DonutLayout::Side }, None, vec![], &|v: f64| format!("{v:.0}"), p).into_any_element()
                 } else {
                     div().text_sm().text_color(p.muted).child("Nadie con acceso todavía. Dalo en Accesos.").into_any_element()
                 };
                 widget("Personas por portal", None, None, people, p).debug_selector(|| "pt-people".into())
             }
             "ratings" => {
-                let s = s?;
                 let names: std::collections::HashMap<&str, &str> = s.clients.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-                let mut list = div().flex().flex_col().gap(px(8.0));
+                let mut list = widget_columns(shown.cards(), Space::S);
                 if s.ratings.is_empty() {
                     list = list.child(div().text_sm().text_color(p.muted).child("Ningún cliente ha valorado todavía."));
                 }
                 let mut rs = s.ratings.clone();
                 rs.sort_by(|a, b| b.avg.partial_cmp(&a.avg).unwrap_or(std::cmp::Ordering::Equal));
-                for r in rs.iter().take(6) {
+                for r in rs.iter().take((shown.limit() + 2) * shown.cards() as usize) {
                     let pct = (r.avg / 5.0).clamp(0.0, 1.0) as f32;
                     list = list.child(crate::marketing_view::meter_row(names.get(r.client_id.as_str()).copied().unwrap_or("Portal"), format!("{:.1}", r.avg).replace('.', ","), pct, if r.avg >= 4.0 { p.success } else if r.avg >= 3.0 { p.warning } else { p.danger }, p));
                 }
                 widget("Valoraciones", Some("Sobre 5, su último mes valorado".into()), None, list, p)
             }
             "chat" => {
-                let mut list = div().flex().flex_col().gap(px(2.0));
+                let mut list = FillRows::new("pt-chat-rows", shown.lines()).columns(shown.columns());
                 match ui.chat.as_ref() {
                     None => {
                         list = list.child(div().text_sm().text_color(p.muted).child("Se cargan al abrir Conversaciones.")).child(div().pt(px(8.0)).child(hero_button("pt-w-chat", "Abrir conversaciones", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("chat", cx)))));
@@ -3496,7 +3496,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                         if threads.is_empty() {
                             list = list.child(div().text_sm().text_color(p.muted).child("Todo leído."));
                         }
-                        for t in threads.iter().take(5) {
+                        for t in threads.iter().take(FILL_MAX) {
                             let (cid, target, tid) = (t.client_id.clone(), t.target.clone(), t.target_id.clone());
                             list = list.child(
                                 div()
@@ -3522,31 +3522,29 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
                 }
                 widget("Conversaciones", Some("Con mensajes sin leer".into()), None, list, p)
             }
-            "brands" => brands_portals(app, p, cx),
-            "asks" => div().w_full().child(asks_panel(app, p, cx)),
+            "brands" => brands_portals(app, shown, p, cx),
+            "asks" => div().w_full().flex().flex_col().child(asks_panel(app, p, cx)),
             "sync" => sync_panel(app, p, cx),
-            "today" => today_panel(app, p, cx),
-            _ => return None,
+            _ => today_panel(app, p, cx),
         };
-        Some(w)
-    });
-    board.into_any_element()
+        w.h_full().flex_1().into_any_element()
+    })
 }
 
 /// «Marcas y portales»: cada marca de Marketing con su portal (un portal por marca) o «Crear
 /// portal» con sus datos.
-fn brands_portals(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+fn brands_portals(app: &SchwarckApp, shown: &crate::board::Shown, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let brands = schwarck_core::marketing::sorted_brands(&app.snapshot.brands);
     let Some(clients) = app.known_portals() else {
         // Sin saber qué portales hay no se ofrece crear ninguno: saldrían repetidos.
         return widget("Marcas y portales", None, None, div().text_sm().text_color(p.muted).child("Mirando qué marcas tienen portal…"), p);
     };
     let missing: Vec<String> = brands.iter().filter(|b| !clients.iter().any(|c| c.crm_brand_id == b.id) && b.name.trim() != schwarck_core::marketing::NEW_BRAND_NAME).map(|b| b.id.clone()).collect();
-    let mut list = div().flex().flex_col().gap(px(2.0));
+    let mut list = FillRows::new("pt-brand-rows", shown.lines()).columns(shown.columns());
     if brands.is_empty() {
         list = list.child(div().text_sm().text_color(p.muted).child("Crea tus marcas en Crecer › Marketing y aquí verás cuáles tienen portal."));
     }
-    for b in brands.iter().take(8) {
+    for b in brands.iter().take(FILL_MAX) {
         let portal = clients.iter().find(|c| c.crm_brand_id == b.id && !c.archived);
         let bid = b.id.clone();
         let mut row = div()

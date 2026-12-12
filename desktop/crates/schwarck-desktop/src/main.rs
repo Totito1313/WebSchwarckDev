@@ -39,6 +39,8 @@ mod richtext;
 mod shared;
 mod widget_grid;
 mod task_page;
+#[cfg(test)]
+mod shots;
 mod tasks;
 mod views;
 
@@ -59,7 +61,7 @@ use schwarck_core::markup::VisualAnnotation;
 use schwarck_core::models::{
     CatalogItem, Customer, DashboardSnapshot, DocLineItem, DocRecord,
     HomeWidgetSlot, Lead, Page, TimeEntry, build_whatsapp_reminder,
-    default_home_layout, today_iso,
+    today_iso,
 };
 use schwarck_core::notifications::{
     DndPrefs, DndStatus, StudioNotification, build_unified_notifications, evaluate_dnd,
@@ -705,7 +707,6 @@ pub struct SchwarckApp {
     pub docs_show_date: bool,
     pub docs_show_due: bool,
     /// Menú de la flecha de `DocActions` en la ficha.
-    pub doc_actions_open: bool,
     /// Factura de «Registrar pago» y si ya se avisó de que sobra (`confirmOver`).
     pub paying_doc: Option<String>,
     pub pay_confirm_over: bool,
@@ -925,7 +926,7 @@ impl SchwarckApp {
         let in_home_notes = cx.new(|cx| {
             let mut s = TextareaState::new(window, cx)
                 .rows(7)
-                .placeholder("Lo que no quieres olvidar: ideas, llamadas pendientes, recordatorios…");
+                .placeholder("Ideas, llamadas, recordatorios…");
             if !saved_notes.is_empty() {
                 s.set_value(saved_notes, window, cx);
             }
@@ -1192,7 +1193,6 @@ impl SchwarckApp {
             docs_currency_picked: BTreeSet::new(),
             docs_show_date: true,
             docs_show_due: true,
-            doc_actions_open: false,
             paying_doc: None,
             pay_confirm_over: false,
             confirm_void: None,
@@ -1637,22 +1637,22 @@ impl SchwarckApp {
         if ev.modifiers.shift && dx.abs() < 0.01 && dy.abs() > 0.01 {
             dx = dy;
         }
-        if dx.abs() < 0.01 {
-            return;
-        }
-        let max_x: f32 = f32::from(self.kanban_scroll.max_offset().x).max(0.0);
-        if max_x <= 0.5 {
+        if dx.abs() < 0.01 || f32::from(self.kanban_scroll.max_offset().x) <= 0.5 {
             return;
         }
         cx.stop_propagation();
-        self.close_floating_menus(cx);
+        self.kanban_vel_x = (self.kanban_vel_x * 0.45 + dx * 0.15).clamp(-96.0, 96.0);
+        self.kanban_push(dx, cx);
+    }
 
-        let cur_x: f32 = self.kanban_scroll.offset().x.into();
+    /// Lleva el tablero `dx` píxeles, con suavidad (la rueda lateral y las flechas de los lados).
+    pub fn kanban_push(&mut self, dx: f32, cx: &mut Context<Self>) {
+        let max_x: f32 = f32::from(self.kanban_scroll.max_offset().x).max(0.0);
+        self.close_floating_menus(cx);
         if !self.kanban_animating {
-            self.kanban_target_x = cur_x;
+            self.kanban_target_x = self.kanban_scroll.offset().x.into();
         }
         self.kanban_target_x = (self.kanban_target_x + dx).clamp(-max_x, 0.0);
-        self.kanban_vel_x = (self.kanban_vel_x * 0.45 + dx * 0.15).clamp(-96.0, 96.0);
 
         if !self.kanban_animating {
             self.kanban_animating = true;
@@ -1779,7 +1779,6 @@ impl SchwarckApp {
         self.docs_currency_picked.clear();
         self.docs_show_date = true;
         self.docs_show_due = true;
-        self.doc_actions_open = false;
         self.reset_main_scroll();
         // Mi negocio: los campos se vuelven a llenar con lo guardado al entrar.
         if section == Section::MiNegocio {
@@ -1868,65 +1867,6 @@ impl SchwarckApp {
 
     /* ── Fase P2: Inicio Personalizable & DocEditor ──────────────────────── */
 
-    pub fn move_home_widget(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from < self.home_layout.len() && to < self.home_layout.len() && from != to {
-            let w = self.home_layout.remove(from);
-            self.home_layout.insert(to, w);
-            self.save_home_layout_now();
-            cx.notify();
-        }
-    }
-
-    pub fn reorder_home_widget_by_id(&mut self, dragged_id: &str, target_id: &str, cx: &mut Context<Self>) {
-        if dragged_id == target_id {
-            return;
-        }
-        let from = self.home_layout.iter().position(|w| w.id == dragged_id);
-        let to = self.home_layout.iter().position(|w| w.id == target_id);
-        if let (Some(f), Some(t)) = (from, to) {
-            let w = self.home_layout.remove(f);
-            self.home_layout.insert(t, w);
-            self.save_home_layout_now();
-            cx.notify();
-        }
-    }
-
-    pub fn move_home_widget_to_end(&mut self, dragged_id: &str, cx: &mut Context<Self>) {
-        if let Some(f) = self.home_layout.iter().position(|w| w.id == dragged_id) {
-            let w = self.home_layout.remove(f);
-            self.home_layout.push(w);
-            self.save_home_layout_now();
-            cx.notify();
-        }
-    }
-
-    /// Suelta un widget de Inicio dentro de un hueco libre de `gap_span` columnas (#26):
-    /// lo coloca delante de `before` (o al final) y, si no cabía en ese hueco pero sí entra en un
-    /// tamaño menor (`XS`..`L`), lo ajusta automáticamente al mayor tamaño que encaja.
-    pub fn drop_home_widget_into_gap(&mut self, dragged_id: &str, before: Option<&str>, gap_span: u16, cx: &mut Context<Self>) {
-        let Some(from) = self.home_layout.iter().position(|w| w.id == dragged_id) else {
-            return;
-        };
-        let mut slot = self.home_layout.remove(from);
-        let mut adjusted: Option<&'static str> = None;
-        if schwarck_ui::widget_span(&slot.size) > gap_span
-            && let Some(fit) = schwarck_ui::WidgetSize::fit_columns(gap_span)
-        {
-            slot.size = fit.as_str().to_string();
-            adjusted = Some(fit.label());
-        }
-        match before.and_then(|b| self.home_layout.iter().position(|w| w.id == b)) {
-            Some(to) => self.home_layout.insert(to, slot),
-            None => self.home_layout.push(slot),
-        }
-        self.save_home_layout_now();
-        if let Some(lbl) = adjusted {
-            self.push_toast(format!("Ajustado a {lbl} para encajar en el hueco"), Tone::Default, cx);
-        } else {
-            cx.notify();
-        }
-    }
-
     pub fn toggle_home_shortcut(&mut self, shortcut_id: &str, cx: &mut Context<Self>) {
         if let Some(pos) = self.home_shortcuts.iter().position(|s| s == shortcut_id) {
             if self.home_shortcuts.len() > 1 {
@@ -1986,7 +1926,7 @@ impl SchwarckApp {
     }
 
     /// Guarda la disposición de Inicio en los ajustes y deja `biz` al día.
-    fn save_home_layout_now(&mut self) {
+    pub(crate) fn save_home_layout_now(&mut self) {
         let _ = self.db.save_home_layout(&self.home_layout);
         self.sync_biz_home();
     }
@@ -2005,39 +1945,6 @@ impl SchwarckApp {
             if let Some(u) = stored.get("updatedAt") {
                 self.biz.insert("updatedAt".into(), u.clone());
             }
-        }
-    }
-
-    pub fn resize_home_widget(&mut self, id: &str, size: &str, cx: &mut Context<Self>) {
-        let units = |s: &str| -> f32 { schwarck_ui::widget_span(s) as f32 };
-        if let Some(w) = self.home_layout.iter_mut().find(|w| w.id == id) {
-            if w.size == size {
-                return;
-            }
-            let old_u = units(&w.size);
-            let new_u = units(size);
-            let expanding = new_u > old_u;
-            let from_w = self.widget_widths.width_of(id).unwrap_or(old_u * 96.0);
-            let to_w = (from_w * (new_u / old_u)).clamp(240.0, 1640.0);
-
-            w.size = size.to_string();
-            self.save_home_layout_now();
-
-            self.home_resize_seq = self.home_resize_seq.wrapping_add(1);
-            let seq = self.home_resize_seq;
-            self.home_resize_anim = Some((id.to_string(), seq, from_w, to_w, expanding));
-            cx.notify();
-
-            cx.spawn(async move |weak, cx| {
-                cx.background_executor().timer(Duration::from_millis(280)).await;
-                let _ = weak.update(cx, |this, cx| {
-                    if this.home_resize_anim.as_ref().is_some_and(|a| a.1 == seq) {
-                        this.home_resize_anim = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
         }
     }
 
@@ -2108,7 +2015,6 @@ impl SchwarckApp {
             || self.customer_row_menu.is_some()
             || self.lead_row_menu.is_some()
             || self.doc_row_menu.is_some()
-            || self.doc_actions_open
             || self.tasks_menu.is_some()
             || self.pages_ui.menu.is_some()
             || self.mk.menu.is_some()
@@ -2126,7 +2032,6 @@ impl SchwarckApp {
             self.customer_row_menu = None;
             self.lead_row_menu = None;
             self.doc_row_menu = None;
-            self.doc_actions_open = false;
             self.tasks_menu = None;
             self.tasks_sub = None;
             self.pages_ui.menu = None;
@@ -2779,29 +2684,6 @@ impl SchwarckApp {
             };
             self.reload(format!("Fecha actualizada: {lbl}"), Tone::Accent, cx);
         }
-    }
-
-    pub fn remove_home_widget(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.home_layout.retain(|w| w.id != id);
-        self.save_home_layout_now();
-        cx.notify();
-    }
-
-    /// `add(id)` de `Inicio.jsx`: lo pone al final con su tamaño de siempre y cierra la galería.
-    pub fn add_home_widget_from_gallery(&mut self, id: &str, size: &str, title: &str, cx: &mut Context<Self>) {
-        if self.home_layout.iter().any(|w| w.id == id) {
-            return;
-        }
-        self.home_layout.push(HomeWidgetSlot { id: id.into(), size: size.into() });
-        self.save_home_layout_now();
-        self.close_modal(cx);
-        self.push_toast(format!("«{title}» añadido al final"), Tone::Success, cx);
-    }
-
-    pub fn reset_home_layout(&mut self, cx: &mut Context<Self>) {
-        self.home_layout = default_home_layout();
-        self.save_home_layout_now();
-        self.push_toast("Inicio como venía", Tone::Default, cx);
     }
 
     pub fn open_edit_customer(&mut self, customer_id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -5589,11 +5471,11 @@ impl SchwarckApp {
             // `Gallery` de `Inicio.jsx`: `Modal.Dialog sm:max-w-[760px]`, cabecera con texto de ayuda y
             // `Modal.Body px-1` > `ScrollShadow max-h-[62vh]` > `ul grid gap-2 p-1 sm:grid-cols-2`. Tocar uno
             // libre lo añade al final y cierra; los que ya están salen apagados y no responden.
-            let items = views::HOME_WIDGETS_CATALOG.iter().map(|w| {
-                let used = self.home_layout.iter().any(|s| s.id == w.id);
-                let wid = w.id;
-                let def_sz = w.default_size;
-                let wtitle = w.title;
+            let board = self.boards.gallery.unwrap_or(&views::HOME_BOARD);
+            let layout = self.wb_layout(board);
+            let items = board.catalog.iter().map(|w| {
+                let used = layout.iter().any(|s| s.id == w.id);
+                let (wid, wtitle) = (w.id, w.title);
                 let hover_bg = p.surface_tertiary;
                 let title = div()
                     .flex()
@@ -5628,7 +5510,11 @@ impl SchwarckApp {
                     .when(!used, |el| {
                         el.cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _w, cx| this.add_home_widget_from_gallery(wid, def_sz, wtitle, cx)))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.wb_add(board, wid, cx);
+                                this.close_modal(cx);
+                                this.push_toast(format!("«{wtitle}» añadido al final"), Tone::Success, cx);
+                            }))
                     })
                     .child(div().flex_none().size(px(40.0)).rounded(px(12.0)).bg(p.surface).flex().items_center().justify_center().child(icon(w.icon, 20.0, p.muted)))
                     .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(2.0)).child(title).child(div().text_xs().child(w.desc)).child(sizes))
@@ -5651,7 +5537,7 @@ impl SchwarckApp {
                         .flex_col()
                         .gap(px(12.0))
                         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Añadir un widget"))
-                        .child(div().text_sm().text_color(p.muted).child("Elige qué quieres ver en Inicio. Luego lo cambias de tamaño o de sitio.")),
+                        .child(div().text_sm().text_color(p.muted).child("Elige qué quieres ver en este tablero. Luego lo cambias de tamaño o de sitio.")),
                 )
                 .child(
                     scroll_shadow("wg-gallery-ss", div()
@@ -6051,11 +5937,10 @@ impl Render for SchwarckApp {
         };
 
         let in_anim_id = ElementId::Name(format!("scr-in-{}-{}-{}", self.nav_seq, self.show_ui_catalog, is_doc_editor).into());
-        let mut stage = div()
-            .relative()
-            .w_full()
-            .child(animate_screen_fade_in(in_anim_id, div().w_full().child(incoming_body)));
+        let mut stage = div().relative().w_full();
 
+        // La pantalla que se va se desvanece debajo y sin responder: encima, se quedaba con los clics
+        // de la nueva mientras duraba la animación.
         if let Some(prev) = self.prev_section
             && !self.show_ui_catalog
             && !is_doc_editor
@@ -6070,7 +5955,9 @@ impl Render for SchwarckApp {
                     .right(px(0.0))
                     .child(animate_screen_fade_out(out_anim_id, div().w_full().child(out_body))),
             );
+            stage = stage.child(div().absolute().inset_0().block_mouse_except_scroll());
         }
+        let stage = stage.child(div().relative().w_full().child(animate_screen_fade_in(in_anim_id, div().w_full().child(incoming_body))));
 
         // Contenido desplazable a pantalla completa (`top: 0`, con `pt: 78px`) para que el contenido
         // pase realmente POR DETRÁS de la isla flotante translúcida `sw-glass` (`App.jsx:478, 730`).
@@ -7069,9 +6956,9 @@ mod create_panel_tests {
             (b1.id, c1.id, first)
         });
         app.update(cx, |a, cx| a.go_section(Section::Marketing, cx));
-        // El hub a lo ancho, con la disposición de siempre (rejilla de 12): Este mes arriba; el
-        // feed (S) y las campañas (L) en la misma fila y con el mismo alto; etapas y resultados;
-        // la semana entera; marcas (L) y lo próximo (S).
+        // El hub a lo ancho, con la disposición de siempre (rejilla de 12): Este mes arriba; el feed
+        // (S de dos filas) con las campañas y los resultados apilados a su lado; etapas y lo que
+        // falta por preparar; la semana entera; marcas (L) y lo próximo (S).
         cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
         frames(cx);
         let bounds = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).unwrap_or_else(|| panic!("sin pintar: {s}"));
@@ -7087,10 +6974,11 @@ mod create_panel_tests {
         );
         let near = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() <= 7.0;
         assert!(feed.top() > month.bottom() && near(feed.top(), camps.top()) && camps.left() > feed.right(), "{feed:?} {camps:?}");
-        assert!(near(feed.size.height, camps.size.height), "misma fila, mismo alto: {feed:?} {camps:?}");
+        assert!(near(res.left(), camps.left()) && res.top() > camps.bottom() && near(feed.bottom(), res.bottom()), "el feed ocupa las dos filas: {feed:?} {camps:?} {res:?}");
         assert!(camps.size.width > feed.size.width * 1.8, "L es el doble de S: {feed:?} {camps:?}");
-        assert!(stages.top() > camps.bottom() && near(stages.top(), res.top()) && near(stages.size.width, res.size.width));
-        assert!(week.top() > res.bottom() && near(week.size.width, month.size.width));
+        let todo = bounds(cx, "mk-hub-todo");
+        assert!(stages.top() > feed.bottom() && near(stages.top(), todo.top()) && near(stages.size.width, todo.size.width) && near(stages.size.height, todo.size.height));
+        assert!(week.top() > todo.bottom() && near(week.size.width, month.size.width));
         assert!(brands.top() > week.bottom() && near(brands.top(), next.top()) && next.left() > brands.right());
         assert!(near(month.size.width, brands.size.width + next.size.width + gpui::px(16.0)));
         // Los pies de Marcas y de Lo próximo, al fondo de su widget aunque tengan menos filas.
@@ -7098,8 +6986,8 @@ mod create_panel_tests {
         assert!(near(bf.bottom(), nf.bottom()) && brands.bottom() - bf.bottom() < gpui::px(30.0), "{bf:?} {nf:?} {brands:?}");
         // Personalizar: quitar uno, moverlo, cambiarle el tamaño, añadir los que faltan y volver a
         // la de siempre; todo queda guardado en este equipo.
-        use crate::marketing_hub::{HUB_DEFAULT, HUB_WIDGETS};
-        app.update(cx, |a, cx| a.wb_toggle_edit("marketing", cx));
+        use crate::marketing_hub::{HUB, HUB_WIDGETS};
+        app.update(cx, |a, cx| a.wb_toggle_edit(&crate::marketing_hub::HUB, cx));
         frames(cx);
         // Con el ratón de verdad: se coge «Campañas», se lleva sobre «Este mes» y se suelta.
         {
@@ -7115,17 +7003,17 @@ mod create_panel_tests {
             }
             cx.simulate_mouse_up(to, left, none);
             frames(cx);
-            let first = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT).first().map(|s| s.id.clone()));
+            let first = app.read_with(cx, |a, _| a.wb_layout(&HUB).first().map(|s| s.id.clone()));
             assert_eq!(first.as_deref(), Some("campaigns"), "arrastrar un widget lo lleva a su sitio nuevo");
             // Soltarlo no abre nada de lo que hay dentro.
             assert!(app.read_with(cx, |a, _| a.mk.view == "resumen" && a.mk.campaign.is_none() && a.mk.post.is_none()));
-            app.update(cx, |a, cx| a.wb_reset("marketing", HUB_DEFAULT, cx));
+            app.update(cx, |a, cx| a.wb_reset(&HUB, cx));
             frames(cx);
             // El tamaño desde su esquina, también con un clic.
             real_click(cx, "board-sz-marketing-feed-m");
-            let size = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT).into_iter().find(|s| s.id == "feed").map(|s| s.size));
+            let size = app.read_with(cx, |a, _| a.wb_layout(&HUB).into_iter().find(|s| s.id == "feed").map(|s| s.size));
             assert_eq!(size.as_deref(), Some("m"));
-            app.update(cx, |a, cx| a.wb_reset("marketing", HUB_DEFAULT, cx));
+            app.update(cx, |a, cx| a.wb_reset(&HUB, cx));
             frames(cx);
             // El desplegable de marcas: se abre, se elige la primera marca y se cierra.
             real_click(cx, "mk-br-pick");
@@ -7136,11 +7024,11 @@ mod create_panel_tests {
             frames(cx);
         }
         app.update(cx, |a, cx| {
-            a.wb_remove("marketing", HUB_WIDGETS, HUB_DEFAULT, "week", cx);
-            a.wb_move("marketing", HUB_WIDGETS, HUB_DEFAULT, "next", "month", cx);
-            a.wb_resize("marketing", HUB_WIDGETS, HUB_DEFAULT, "feed", "m", cx);
+            a.wb_remove(&HUB, "week", cx);
+            a.wb_move(&HUB, "next", "month", false, cx);
+            a.wb_resize(&HUB, "feed", "m", cx);
             for w in HUB_WIDGETS {
-                a.wb_add("marketing", HUB_WIDGETS, HUB_DEFAULT, w.id, cx);
+                a.wb_add(&HUB, w.id, cx);
             }
         });
         frames(cx);
@@ -7151,18 +7039,18 @@ mod create_panel_tests {
             );
             a.db.load_board_layout_raw("marketing")
         });
-        let layout = crate::board::normalize_layout(saved, HUB_WIDGETS, HUB_DEFAULT);
+        let layout = crate::board::normalize_layout(saved, &HUB);
         assert_eq!(layout.first().map(|s| s.id.as_str()), Some("next"));
         assert_eq!(layout.len(), HUB_WIDGETS.len());
         assert!(layout.iter().any(|s| s.id == "feed" && s.size == "m"));
         assert!(HUB_WIDGETS.iter().all(|w| layout.iter().any(|s| s.id == w.id)), "están todos tras añadirlos");
         app.update(cx, |a, cx| {
-            a.wb_reset("marketing", HUB_DEFAULT, cx);
-            a.wb_toggle_edit("marketing", cx);
+            a.wb_reset(&HUB, cx);
+            a.wb_toggle_edit(&crate::marketing_hub::HUB, cx);
         });
         frames(cx);
-        let back = app.read_with(cx, |a, _| a.wb_layout("marketing", HUB_WIDGETS, HUB_DEFAULT));
-        assert_eq!(back.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), HUB_DEFAULT.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        let back = app.read_with(cx, |a, _| a.wb_layout(&HUB));
+        assert_eq!(back.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), HUB.default.iter().map(|(id, _)| *id).collect::<Vec<_>>());
         for (w, h) in [(1440.0, 960.0), (900.0, 800.0)] {
             cx.simulate_resize(gpui::size(gpui::px(w), gpui::px(h)));
             for dark in [false, true] {
@@ -7198,7 +7086,7 @@ mod create_panel_tests {
             let cal = bounds(cx, "mk-cal");
             let brief = bounds(cx, "mk-brief");
             let (ch, bh) = (f32::from(cal.size.height), f32::from(brief.size.height));
-            assert!(bh >= ch - 1.0 && bh <= ch.max(520.0) + 1.0, "resumen a la altura del calendario: {bh} vs {ch}");
+            assert!((bh - ch).abs() <= 1.5, "el calendario y el resumen miden lo mismo, sin hueco debajo: {bh} vs {ch}");
             let _ = bounds(cx, "mk-tl-scroll");
         }
         let _ = bounds(cx, "mk-wk-0");
@@ -7398,19 +7286,19 @@ mod create_panel_tests {
         let (act, ppl) = (cx.debug_bounds("pt-activity").expect("actividad"), cx.debug_bounds("pt-people").expect("personas"));
         assert!(near(act.size.height, ppl.size.height) && ppl.left() > act.right() && act.size.width > ppl.size.width * 1.8, "L y S en la misma fila: {act:?} {ppl:?}");
         // El Resumen se personaliza como Inicio: quitar, mover y volver a la de siempre.
-        use crate::portal_view::{PORTAL_DEFAULT, PORTAL_WIDGETS};
+        use crate::portal_view::PORTAL_BOARD;
         app.update(cx, |a, cx| {
-            a.wb_toggle_edit("portal", cx);
-            a.wb_remove("portal", PORTAL_WIDGETS, PORTAL_DEFAULT, "sync", cx);
-            a.wb_move("portal", PORTAL_WIDGETS, PORTAL_DEFAULT, "brands", "kpis", cx);
+            a.wb_toggle_edit(&PORTAL_BOARD, cx);
+            a.wb_remove(&PORTAL_BOARD, "sync", cx);
+            a.wb_move(&PORTAL_BOARD, "brands", "kpis", false, cx);
         });
         frames(cx);
-        assert_eq!(app.read_with(cx, |a, _| a.wb_layout("portal", PORTAL_WIDGETS, PORTAL_DEFAULT).first().map(|s| s.id.clone())), Some("brands".to_string()));
+        assert_eq!(app.read_with(cx, |a, _| a.wb_layout(&PORTAL_BOARD).first().map(|s| s.id.clone())), Some("brands".to_string()));
         // Personalizando, «Listo» sale una sola vez (en la barra de ayuda), no también arriba.
         assert!(cx.debug_bounds("board-edit-portal").is_none(), "sin «Listo» repetido arriba");
         app.update(cx, |a, cx| {
-            a.wb_reset("portal", PORTAL_DEFAULT, cx);
-            a.wb_toggle_edit("portal", cx);
+            a.wb_reset(&PORTAL_BOARD, cx);
+            a.wb_toggle_edit(&PORTAL_BOARD, cx);
         });
         frames(cx);
         // «Personalizar» va en la fila de las pestañas, sin una línea propia encima del tablero.
@@ -7694,8 +7582,7 @@ mod create_panel_tests {
         // cargar, y luego Conexiones con su informe).
         app.update(cx, |a, cx| {
             for id in ["chat", "mk_week", "campaigns", "portal", "claude", "spaces", "backup", "health"] {
-                let size = schwarck_core::models::HOME_WIDGET_SIZES.iter().find(|(w, _, _)| *w == id).map(|(_, _, d)| d.to_string()).expect("tamaño");
-                a.home_layout.push(schwarck_core::models::HomeWidgetSlot { id: id.into(), size });
+                a.wb_add(&crate::views::HOME_BOARD, id, cx);
             }
             a.go_section(Section::Resumen, cx);
         });
@@ -7738,10 +7625,10 @@ mod create_panel_tests {
         app.update(cx, |a, cx| {
             use schwarck_core::models::HomeWidgetSlot as W;
             a.home_layout = vec![
-                W { id: "kpis".into(), size: "m".into() },
-                W { id: "week".into(), size: "m".into() },
-                W { id: "cashflow".into(), size: "l".into() },
-                W { id: "timer".into(), size: "s".into() },
+                W::new("kpis", "m"),
+                W::new("week", "m"),
+                W::new("cashflow", "l"),
+                W::new("timer", "s"),
             ];
             cx.notify();
         });
@@ -7764,12 +7651,12 @@ mod create_panel_tests {
         app.update(cx, |a, cx| {
             use schwarck_core::models::HomeWidgetSlot as W;
             a.home_layout = vec![
-                W { id: "kpis".into(), size: "m".into() },
-                W { id: "week".into(), size: "m".into() },
-                W { id: "cashflow".into(), size: "xs".into() },
-                W { id: "categories".into(), size: "xs".into() },
-                W { id: "tasks".into(), size: "xs".into() },
-                W { id: "timer".into(), size: "xs".into() },
+                W::new("kpis", "m"),
+                W::new("week", "m"),
+                W::new("cashflow", "xs"),
+                W::new("categories", "xs"),
+                W::new("tasks", "xs"),
+                W::new("timer", "xs"),
             ];
             cx.notify();
         });
@@ -7778,8 +7665,8 @@ mod create_panel_tests {
         let tk_b = cx.debug_bounds("home-slot-tasks").expect("tasks en XS");
         assert!((f32::from(cf_b.size.height) - f32::from(tk_b.size.height)).abs() < 2.0, "vecinos XS igualan alto: cf={cf_b:?} tk={tk_b:?}");
         app.update(cx, |a, cx| {
-            a.resize_home_widget("cashflow", "l", cx);
-            a.drop_home_widget_into_gap("cashflow", Some("tasks"), 4, cx);
+            a.wb_resize(&crate::views::HOME_BOARD, "cashflow", "l", cx);
+            a.wb_drop_into_gap(&crate::views::HOME_BOARD, "cashflow", Some("tasks"), 4, cx);
         });
         app.read_with(cx, |a, _| {
             let cf = a.home_layout.iter().find(|w| w.id == "cashflow").expect("cashflow");
@@ -7833,6 +7720,165 @@ mod create_panel_tests {
             cx.update(|window, _| window.refresh());
             cx.run_until_parked();
         }
+    }
+
+    /// Abre la app con una base vacía propia de la prueba.
+    fn open_app<'a>(name: &str, cx: &'a mut TestAppContext) -> (gpui::Entity<SchwarckApp>, &'a mut gpui::VisualTestContext) {
+        let dir = std::env::temp_dir().join(format!("schwarck-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: las pruebas que leen la variable van de una en una (`APP_LOCK`).
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        cx.add_window_view(|window, cx| SchwarckApp::new(window, cx))
+    }
+
+    fn repaint(cx: &mut gpui::VisualTestContext) {
+        for _ in 0..4 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+    }
+
+    /// Una muesca de rueda (en líneas) con el ratón sobre `selector`.
+    fn wheel(cx: &mut gpui::VisualTestContext, selector: &str, dx: f32, dy: f32) {
+        let sel: &'static str = Box::leak(selector.to_string().into_boxed_str());
+        let b = cx.debug_bounds(sel).unwrap_or_else(|| panic!("sin pintar: {sel}"));
+        let at = gpui::point(b.center().x, b.top() + gpui::px(40.0));
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Lines(gpui::point(dx, dy)), ..Default::default() });
+    }
+
+    /// La rueda mueve una sola caja: en el tablero baja la página (y las flechas de los lados mueven
+    /// las columnas) y sobre «Lo que sale» se desliza la lista, con la página quieta.
+    #[gpui::test]
+    fn one_wheel_moves_one_scroll(cx: &mut TestAppContext) {
+        use schwarck_core::marketing as mk;
+        use schwarck_core::models::{Post, today_iso};
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("wheel", cx);
+        let today = today_iso();
+        app.update(cx, |a, cx| {
+            let b = a.db.save_brand(mk::new_brand(0)).expect("marca");
+            for i in 0..16 {
+                a.db.save_post(Post { title: format!("Pieza {i}"), brand_id: b.id.clone(), date: today.clone(), time: format!("{:02}:00", i), status: "idea".into(), format: "reel".into(), role: "tof".into(), ..Default::default() }).expect("pieza");
+            }
+            a.refresh_data();
+            a.go_section(Section::Marketing, cx);
+            a.mk_go_view("tablero", cx);
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1240.0), gpui::px(700.0)));
+        repaint(cx);
+        let state = |app: &gpui::Entity<SchwarckApp>, cx: &mut gpui::VisualTestContext| app.read_with(cx, |a, _| (a.scroll_target_y, f32::from(a.kanban_scroll.offset().x), a.kanban_target_x));
+        wheel(cx, "mk-board-scroll", 0.0, -2.0);
+        let (page, off, target) = state(&app, cx);
+        assert!(page < 0.0, "la rueda baja la página");
+        assert_eq!((off, target), (0.0, 0.0), "y el tablero no se va de lado");
+        app.update(cx, |a, _| a.reset_main_scroll());
+        repaint(cx);
+        wheel(cx, "mk-board-scroll", -2.0, 0.0);
+        let (page, _, target) = state(&app, cx);
+        assert!(page == 0.0 && target < 0.0, "la rueda lateral mueve el tablero y nada más: {page} {target}");
+        app.update(cx, |a, _| a.reset_main_scroll());
+        repaint(cx);
+        real_click(cx, "mk-board-scroll-next");
+        assert!(state(&app, cx).2 < -200.0, "la flecha avanza una columna");
+        assert_eq!(app.read_with(cx, |a, _| a.active_section), Section::Marketing, "la pantalla que se va no recibe el clic");
+        // El calendario: la lista de al lado tiene su propio scroll.
+        app.update(cx, |a, cx| {
+            a.reset_main_scroll();
+            a.mk_go_view("calendario", cx);
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(700.0)));
+        repaint(cx);
+        let (cal, brief) = (cx.debug_bounds("mk-cal").expect("mes"), cx.debug_bounds("mk-brief").expect("resumen"));
+        assert!((f32::from(cal.size.height) - f32::from(brief.size.height)).abs() < 1.5, "misma altura: {cal:?} {brief:?}");
+        wheel(cx, "mk-tl-scroll", 0.0, -2.0);
+        assert_eq!(state(&app, cx).0, 0.0, "sobre la lista, la página no se mueve");
+        wheel(cx, "mk-cal", 0.0, -2.0);
+        assert!(state(&app, cx).0 < 0.0, "sobre el calendario, sí");
+    }
+
+    /// Cualquier widget admite cualquier ancho y alto, sin salirse de la rejilla ni pisar a otro, y
+    /// los tiradores de los bordes los cambian con el ratón.
+    #[gpui::test]
+    fn every_widget_takes_every_size(cx: &mut TestAppContext) {
+        use crate::{marketing_hub::HUB, views::HOME_BOARD};
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("sizes", cx);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        for (board, section) in [(&HOME_BOARD, Section::Resumen), (&HUB, Section::Marketing)] {
+            app.update(cx, |a, cx| {
+                a.go_section(section, cx);
+                for w in board.catalog {
+                    a.wb_add(board, w.id, cx);
+                }
+            });
+            for size in schwarck_ui::ALL_WIDGET_SIZES {
+                for rows in [1, 3] {
+                    app.update(cx, |a, cx| {
+                        for w in board.catalog {
+                            a.wb_resize(board, w.id, size, cx);
+                            a.wb_set_rows(board, w.id, rows, cx);
+                        }
+                    });
+                    repaint(cx);
+                    let boxes: Vec<_> = board.catalog.iter().map(|w| {
+                        let sel: &'static str = Box::leak(format!("{}-slot-{}", board.key, w.id).into_boxed_str());
+                        (w.id, cx.debug_bounds(sel).unwrap_or_else(|| panic!("sin pintar: {sel} {size}{rows}")))
+                    }).collect();
+                    for (i, (a_id, a)) in boxes.iter().enumerate() {
+                        assert!(f32::from(a.right()) <= 1413.0 && f32::from(a.left()) >= 27.0, "{a_id} se sale en {size}{rows}: {a:?}");
+                        for (b_id, b) in &boxes[i + 1..] {
+                            assert!(!a.inset(gpui::px(1.0)).intersects(&b.inset(gpui::px(1.0))), "{a_id} y {b_id} se pisan en {size}{rows}: {a:?} {b:?}");
+                        }
+                    }
+                }
+            }
+        }
+        // El tirador de abajo: bajarlo 160 px da una fila más.
+        app.update(cx, |a, cx| {
+            a.wb_reset(&HUB, cx);
+            a.wb_toggle_edit(&HUB, cx);
+        });
+        repaint(cx);
+        let rows_of = |app: &gpui::Entity<SchwarckApp>, cx: &mut gpui::VisualTestContext| app.read_with(cx, |a, _| a.wb_layout(&HUB).iter().find(|s| s.id == "month").map(|s| s.rows()));
+        assert_eq!(rows_of(&app, cx), Some(1));
+        let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+        let from = cx.debug_bounds("board-rz-marketing-month-Height").expect("tirador").center();
+        cx.simulate_mouse_move(from, None, none);
+        cx.simulate_mouse_down(from, left, none);
+        for dy in [10.0, 80.0, 170.0] {
+            cx.simulate_mouse_move(gpui::point(from.x, from.y + gpui::px(dy)), Some(left), none);
+        }
+        cx.simulate_mouse_up(gpui::point(from.x, from.y + gpui::px(170.0)), left, none);
+        assert_eq!(rows_of(&app, cx), Some(2));
+        // «Alto» en la píldora da la vuelta: 2, 3 y 1.
+        real_click(cx, "board-sz-marketing-month-rows");
+        real_click(cx, "board-sz-marketing-month-rows");
+        assert_eq!(rows_of(&app, cx), Some(1));
+    }
+
+    /// El botón partido es uno solo: el de la factura se abre, enseña su menú y hace lo elegido.
+    #[gpui::test]
+    fn the_invoice_split_button_is_the_shared_one(cx: &mut TestAppContext) {
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("split", cx);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
+        app.update(cx, |a, cx| a.create_and_edit_doc("invoice", cx));
+        repaint(cx);
+        let (main, more) = (cx.debug_bounds("ed-do-main").expect("acción"), cx.debug_bounds("ed-do-more").expect("flecha"));
+        assert!(more.left() >= main.right() && (f32::from(main.size.height) - f32::from(more.size.height)).abs() < 0.5, "{main:?} {more:?}");
+        assert!(cx.debug_bounds("ed-do-0").is_none());
+        real_click(cx, "ed-do-more");
+        assert!(app.read_with(cx, |a, _| a.menu.is_open("split:ed-do")));
+        let before = app.read_with(cx, |a, _| a.editing_doc_id.clone());
+        real_click(cx, "ed-do-0");
+        assert!(app.read_with(cx, |a, _| !a.menu.is_any_open()), "elegir cierra el menú");
+        assert!(app.read_with(cx, |a, _| a.editing_doc_id.is_some() && a.editing_doc_id != before), "«Duplicar» abre la copia");
     }
 
     fn set_path_for_test(d: &mut serde_json::Value, ptr: &str, v: serde_json::Value) {

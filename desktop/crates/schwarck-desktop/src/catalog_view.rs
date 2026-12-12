@@ -1346,7 +1346,6 @@ fn render_tab_kit_base(
                         Stat::new("Beneficio", "$2.480", p).size(StatSize::Sm).hint(format!("{:?}", Density::from_size("xs"))),
                         p,
                     )
-                    .icon(IconName::ChartLine)
                     .description("Densidad Compact"),
                 )
                 .child(
@@ -1356,7 +1355,6 @@ fn render_tab_kit_base(
                         Stat::new("Entradas", "$4.120", p).size(StatSize::Sm).hint("6 meses · tendencia +14%"),
                         p,
                     )
-                    .icon(IconName::ChartColumn)
                     .description("Densidad Regular"),
                 )
                 .child(
@@ -1366,7 +1364,6 @@ fn render_tab_kit_base(
                         Stat::new("Cobros y entregas", "12 eventos", p).size(StatSize::Sm).hint("Detalle ampliado · iguala alto con vecinos"),
                         p,
                     )
-                    .icon(IconName::Clock)
                     .description("Densidad Expanded"),
                 ),
         );

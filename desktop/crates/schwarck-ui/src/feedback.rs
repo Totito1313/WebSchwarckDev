@@ -12,14 +12,14 @@
 //! Los tres son elementos GPUI propios: no cambian la maqueta de lo que envuelven (usan el mismo
 //! `LayoutId`) y todo lo extra se pinta en `paint`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Corners, Div, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
-    MouseDownEvent, ParentElement, Pixels, Point, ScrollHandle, Stateful, StatefulInteractiveElement,
+    MouseDownEvent, ParentElement, Pixels, Point, ScrollEvent, ScrollHandle, Stateful, StatefulInteractiveElement,
     Style, Styled, Window, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
@@ -237,10 +237,14 @@ pub struct ScrollShadow {
 
 /// Envuelve un contenedor con `overflow_*_scroll()` y pinta un degradado de `fade` (el color del
 /// fondo que hay detrás) en los bordes con contenido oculto. `id` debe ser único entre sus hermanos.
+///
+/// También reparte la rueda: GPUI la entrega a todas las cajas que hay bajo el ratón y convierte la
+/// vertical en lateral dentro de las horizontales, así que se movían dos a la vez. Aquí cada caja
+/// solo responde a su eje ([`keeps_wheel`]) y, mientras se mueve, la página de detrás se queda quieta.
 pub fn scroll_shadow(id: impl Into<ElementId>, scroll: Stateful<Div>, axis: ScrollAxis, fade: Hsla) -> ScrollShadow {
     ScrollShadow {
         id: id.into(),
-        scroll: Some(scroll),
+        scroll: Some(scroll.restrict_scroll_to_axis()),
         child: None,
         handle: None,
         axis,
@@ -272,7 +276,7 @@ impl ScrollShadow {
 
 impl Element for ScrollShadow {
     type RequestLayoutState = ScrollHandle;
-    type PrepaintState = ();
+    type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -309,35 +313,58 @@ impl Element for ScrollShadow {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _handle: &mut ScrollHandle,
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Hitbox {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         if let Some(child) = self.child.as_mut() {
             child.prepaint(window, cx);
         }
+        hitbox
     }
 
     fn paint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         handle: &mut ScrollHandle,
-        _prepaint: &mut (),
+        hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(child) = self.child.as_mut() {
-            child.paint(window, cx);
-        }
         let off = handle.offset();
         let max = handle.max_offset();
         let (scrolled, total) = match self.axis {
             ScrollAxis::Vertical => (-f32::from(off.y), f32::from(max.y)),
             ScrollAxis::Horizontal => (-f32::from(off.x), f32::from(max.x)),
         };
+        // Se registra antes de pintar lo de dentro: en la fase de burbuja corre después de ello y
+        // antes que la página, que es a quien hay que parar.
+        if total > 0.5
+            && let Some(id) = id
+        {
+            let last = window.with_element_state::<WheelLatch, _>(id, |l, _| {
+                let l = l.unwrap_or_default();
+                (l.clone(), l)
+            });
+            let (hitbox, axis) = (hitbox.clone(), self.axis);
+            window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let delta = ev.delta.pixel_delta(window.line_height());
+                if keeps_wheel(axis, delta.x.into(), delta.y.into(), scrolled, total, last.0.get().map(|t| t.elapsed())) {
+                    last.0.set(Some(Instant::now()));
+                    cx.stop_propagation();
+                }
+            });
+        }
+        if let Some(child) = self.child.as_mut() {
+            child.paint(window, cx);
+        }
         if total <= 0.5 {
             return;
         }
@@ -369,6 +396,28 @@ impl Element for ScrollShadow {
             }
         }
     }
+}
+
+/// Cuándo se movió por última vez una caja con la rueda.
+#[derive(Clone, Default)]
+struct WheelLatch(Rc<Cell<Option<Instant>>>);
+
+/// Mientras la rueda no pare este tiempo, sigue siendo de la caja donde empezó.
+pub const WHEEL_LATCH: Duration = Duration::from_millis(350);
+
+/// Si la rueda (`dx`, `dy`) se queda en una caja de `axis` que lleva `scrolled` de `total`: cuando
+/// va en su eje y aún puede moverse hacia ahí, o cuando acaba de llegar al final sin parar la rueda
+/// (`since_last`), para que la página no salte de golpe. Tras una pausa, la página vuelve a moverse.
+pub fn keeps_wheel(axis: ScrollAxis, dx: f32, dy: f32, scrolled: f32, total: f32, since_last: Option<Duration>) -> bool {
+    let (along, across) = match axis {
+        ScrollAxis::Vertical => (dy, dx),
+        ScrollAxis::Horizontal => (dx, dy),
+    };
+    if total <= 0.5 || along.abs() < 0.01 || along.abs() < across.abs() {
+        return false;
+    }
+    let moves = if along < 0.0 { scrolled < total - 0.5 } else { scrolled > 0.5 };
+    moves || since_last.is_some_and(|t| t < WHEEL_LATCH)
 }
 
 /// Intensidad (0‒1) de la sombra del inicio y del final según lo desplazado: sube a lo largo de
@@ -478,6 +527,23 @@ impl Element for KeepInWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wheel_moves_only_one_box() {
+        use ScrollAxis::{Horizontal as H, Vertical as V};
+        let (now, old) = (Some(Duration::from_millis(20)), Some(Duration::from_secs(2)));
+        // La lista se mueve hacia abajo mientras le queda.
+        assert!(keeps_wheel(V, 0.0, -60.0, 0.0, 200.0, None));
+        // Al llegar al final sin parar la rueda, la página no salta; tras una pausa, sí se mueve.
+        assert!(keeps_wheel(V, 0.0, -60.0, 200.0, 200.0, now));
+        assert!(!keeps_wheel(V, 0.0, -60.0, 200.0, 200.0, old));
+        assert!(!keeps_wheel(V, 0.0, 60.0, 0.0, 200.0, None));
+        // Sin nada que deslizar, la rueda es de la página.
+        assert!(!keeps_wheel(V, 0.0, -60.0, 0.0, 0.0, now));
+        // Un tablero no se queda con la rueda vertical, solo con la lateral.
+        assert!(!keeps_wheel(H, 0.0, -60.0, 0.0, 900.0, now));
+        assert!(keeps_wheel(H, -60.0, 0.0, 0.0, 900.0, None));
+    }
 
     #[test]
     fn fit_shift_keeps_box_inside() {

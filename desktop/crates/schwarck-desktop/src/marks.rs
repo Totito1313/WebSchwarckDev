@@ -160,7 +160,11 @@ pub fn data_image(url: &str) -> Option<Arc<Image>> {
 /// La marca pintada a `side` px: la imagen recortada con sus esquinas, el icono o las letras sobre
 /// `color`. Las esquinas son un 28 % del lado (un cuadrado suave, como un icono de app).
 pub fn mark_view(mark: &str, text: &str, color: Hsla, side: f32) -> AnyElement {
-    let radius = (side * 0.28).round();
+    mark_view_rounded(mark, text, color, side, (side * 0.28).round())
+}
+
+/// [`mark_view`] con otras esquinas (`side / 2`: un círculo, como la foto de un perfil).
+pub fn mark_view_rounded(mark: &str, text: &str, color: Hsla, side: f32, radius: f32) -> AnyElement {
     let ink = ink_on(color);
     let tile = || div().size(px(side)).flex_none().flex().items_center().justify_center().rounded(px(radius)).overflow_hidden();
     match parse(mark) {

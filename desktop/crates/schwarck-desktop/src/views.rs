@@ -19,15 +19,15 @@ use gpui::{
 };
 use gpui::prelude::FluentBuilder;
 use gpui_component::input::Textarea;
-use schwarck_core::models::{DocRecord, HomeWidgetSlot, money, today_iso};
+use schwarck_core::models::{DocRecord, money, today_iso};
 use schwarck_core::work::duration_text;
 use schwarck_ui::{Pressable, Tip,
-    ALL_WIDGET_SIZES, CardVariant, Density, WidgetBoard, WidgetFrame, WidgetSize, WidgetSpec, hero_card,
+    ALL_WIDGET_SIZES, CardVariant, Density, WidgetFrame, WidgetSize, WidgetSpec, hero_card,
     BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, Kanban,
     KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette,
     SearchWidth, SeriesKind, SortDir, Space, Stat, StatSize, StatusPill, SwitchIcons, SwitchSize,
     TabSpec, Tabs, TabsVariant, TimelineEvent, Tone, Toolbar, UiTokenExt,
-    animate_live_dot, animate_widget_expand_contract, button_group,
+    animate_live_dot, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
     donut_chart_pro, dropdown_item, dropdown_section_header, empty_state, fold_parts, funnel_stage_row, hero_meter_sm,
@@ -37,9 +37,8 @@ use schwarck_ui::{Pressable, Tip,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, page_header, person_avatar,
     separator_h, sw_figure, sliding_tabs, soft_chip, switch_field, tab_item,
-    toggle_button_group, toggle_group_item_compact, widget_more_link, widget_pro, widget_span,
+    toggle_button_group, toggle_group_item_compact, FillRows, widget_columns, widget_more_link, widget_pro,
 };
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// Definición única de widget compartida con Marketing y Portal (`schwarck_ui::WidgetSpec`).
@@ -104,24 +103,12 @@ pub const HOME_SHORTCUTS_CATALOG: &[ShortcutMeta] = &[
     ShortcutMeta { id: "go:portal", label: "Portal", icon: IconName::Globe, is_link: true },
 ];
 
-#[derive(Clone)]
-struct DraggedHomeWidget {
-    id: String,
-    title: SharedString,
-    icon: IconName,
-}
-
-struct WidgetDragPreview {
-    title: SharedString,
-    icon: IconName,
-    p: Palette,
-}
-
-impl Render for WidgetDragPreview {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        crate::widget_grid::drag_preview(self.title.clone(), self.icon, self.p)
-    }
-}
+/// Inicio como tablero: el mismo motor que Marketing y el Portal (`board.rs`).
+pub static HOME_BOARD: crate::board::BoardDef = crate::board::BoardDef {
+    key: "home",
+    catalog: HOME_WIDGETS_CATALOG,
+    default: &[("kpis", "xl"), ("cashflow", "l"), ("shortcuts", "s"), ("tasks", "s"), ("receivable", "s"), ("followups", "s"), ("categories", "s"), ("activity", "s")],
+};
 
 fn doc_total_num(d: &DocRecord) -> (f64, f64, f64) {
     let t = d.totals();
@@ -187,6 +174,10 @@ fn short_day_es(iso: &str, today: &str) -> String {
         if d == t + ChronoDuration::days(1) {
             return "Mañana".into();
         }
+        // «jue 7» solo se entiende cerca: más lejos (o ya pasado hace días), con su mes.
+        if !(-6..=14).contains(&(d - t).num_days()) {
+            return schwarck_core::models::short_date_es(iso);
+        }
         let wd = match d.weekday() {
             chrono::Weekday::Mon => "lun",
             chrono::Weekday::Tue => "mar",
@@ -250,16 +241,10 @@ pub fn render_home(
         .items_center()
         .gap(px(8.0))
         .child(period_tabs)
-        // Personalizando, «Listo» vive en la barra de ayuda: aquí no se repite.
-        .when(!app.home_editing, |d| {
-            d.child(hero_button_icon("home-edit-toggle", IconName::Sliders, "Personalizar", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
-                this.home_editing = true;
-                cx.notify();
-            })))
-        })
+        .children(crate::board::edit_button(app, &HOME_BOARD, p, cx))
         .into_any_element();
 
-    let mut page = div()
+    let page = div()
         .w_full()
         .flex()
         .flex_col()
@@ -272,340 +257,7 @@ pub fn render_home(
             p,
         ));
 
-    // Motor único `WidgetBoard`: 12 columnas (`XS=3`, `S=4`, `M=6`, `L=8`, `XL=12`) con DnD,
-    // adaptación automática al alto del vecino de fila (`flex flex-col`) y huecos inteligentes.
-    let mut cells: Vec<AnyElement> = Vec::new();
-    let mut col_used: u16 = 0;
-    let mut gap_seq: usize = 0;
-
-    // Fuera de «Personalizar» no quedan huecos: el último widget de una fila incompleta crece.
-    let filled = crate::widget_grid::fill_spans(&app.home_layout.iter().map(|s| widget_span(&s.size)).collect::<Vec<_>>());
-    for (idx, slot) in app.home_layout.iter().enumerate() {
-        let span = if app.home_editing { widget_span(&slot.size) } else { filled[idx] };
-
-        if col_used > 0 && col_used + span > 12 {
-            let rem = 12 - col_used;
-            let insert_before_id = slot.id.clone();
-            cells.push(render_bento_dot_gap(
-                gap_seq,
-                rem,
-                app.home_editing,
-                Some(insert_before_id),
-                p,
-                cx,
-            ));
-            gap_seq += 1;
-            col_used = 0;
-        }
-
-        let meta = HOME_WIDGETS_CATALOG.iter().find(|m| m.id == slot.id);
-        let meta_title = meta.map(|m| m.title).unwrap_or("Widget");
-        let meta_icon = meta.map(|m| m.icon).unwrap_or(IconName::LayoutHeaderCellsLarge);
-
-        let card_raw = render_home_widget_slot(app, idx, slot, period_label, p, cx);
-        let card: AnyElement = if let Some((ref anim_wid, seq, from_w, to_w, expanding)) = app.home_resize_anim
-            && anim_wid == &slot.id
-        {
-            animate_widget_expand_contract(
-                ElementId::Name(format!("hw-rz-anim-{}-{seq}", slot.id).into()),
-                from_w,
-                to_w,
-                expanding,
-                div().w_full().h_full().flex_1().flex().flex_col().child(card_raw),
-            )
-            .into_any_element()
-        } else {
-            card_raw
-        };
-
-        let wid_drag = slot.id.clone();
-        let wid_over = slot.id.clone();
-        let wid_drop = slot.id.clone();
-        let wid_measure = slot.id.clone();
-        let widths_reg = app.widget_widths.clone();
-
-        let mut cell = div()
-            .on_children_prepainted(move |bounds, _w, _cx| {
-                if let Some(first) = bounds.first() {
-                    let w: f32 = first.size.width.into();
-                    widths_reg.record_width(&wid_measure, w);
-                }
-            })
-            .id(ElementId::Name(format!("home-slot-{}", slot.id).into()))
-            .debug_selector({
-                let sel = format!("home-slot-{}", slot.id);
-                move || sel
-            })
-            .relative()
-            .col_span(span)
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .rounded(px(28.0));
-
-        if app.home_editing {
-            let allowed_sizes = meta.map(|m| m.sizes).unwrap_or(ALL_WIDGET_SIZES);
-            let cur_size_idx = allowed_sizes.iter().position(|&s| s == slot.size).unwrap_or(0);
-            let wid_rz = slot.id.clone();
-
-            cell = crate::widget_grid::edit_frame(cell, p)
-                .cursor_grab()
-                .on_drag(
-                    DraggedHomeWidget {
-                        id: wid_drag,
-                        title: meta_title.into(),
-                        icon: meta_icon,
-                    },
-                    move |drag, _pos, _w, cx| {
-                        cx.new(|_| WidgetDragPreview {
-                            title: drag.title.clone(),
-                            icon: drag.icon,
-                            p,
-                        })
-                    },
-                )
-                .drag_over::<DraggedHomeWidget>(move |style, dragged, _w, _cx| {
-                    if dragged.id != wid_over {
-                        style
-                            .border_2()
-                            .border_dashed()
-                            .border_color(p.accent)
-                            .bg(p.accent.opacity(0.08))
-                    } else {
-                        style
-                    }
-                })
-                .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
-                    this.reorder_home_widget_by_id(&dragged.id, &wid_drop, cx);
-                }))
-                .child(card)
-                // Barra flotante de edición en esquina superior derecha (`Inicio.jsx:293-333`)
-                .child(render_floating_edit_pill(app, idx, slot, p, cx))
-                // Tirador lateral derecho para redimensionar arrastrando el borde con el cursor
-                .children((allowed_sizes.len() > 1).then(|| {
-                    crate::widget_grid::resize_handle(
-                        format!("hw-rz-{}", slot.id),
-                        crate::widget_grid::ResizingWidget {
-                            target: crate::widget_grid::ResizeTarget::Home,
-                            id: wid_rz,
-                            start_x: Cell::new(None),
-                            start_size_idx: cur_size_idx,
-                            sizes: allowed_sizes,
-                        },
-                        meta_title.into(),
-                        p,
-                    )
-                }));
-        } else {
-            let wid_ctx = slot.id.clone();
-            let widget_menu_open = matches!(
-                app.home_context_menu,
-                Some(HomeContextMenu::Widget(ref id)) if id == &slot.id
-            );
-            cell = cell
-                .on_mouse_down(MouseButton::Right, cx.listener(move |this, _ev, _w, cx| {
-                    cx.stop_propagation();
-                    this.toggle_home_context_menu(HomeContextMenu::Widget(wid_ctx.clone()), cx);
-                }))
-                .child(card);
-
-            if widget_menu_open {
-                let allowed_sizes = meta.map(|m| m.sizes).unwrap_or(&["s", "m", "l", "xl"]);
-                let wid_rm = slot.id.clone();
-                let mut menu_items: Vec<AnyElement> = Vec::new();
-                if allowed_sizes.len() > 1 {
-                    let wid_sz = slot.id.clone();
-                    menu_items.push(
-                        div()
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(div().text_xs().text_color(p.muted).child("Tamaño"))
-                            .child(toggle_button_group(
-                                allowed_sizes
-                                    .iter()
-                                    .map(|&sz| {
-                                        let id_c = wid_sz.clone();
-                                        let active = slot.size == sz;
-                                        toggle_group_item_compact(
-                                            ElementId::Name(format!("wctx-sz-{}-{sz}", slot.id).into()),
-                                            sz.to_uppercase(),
-                                            active,
-                                            p,
-                                        )
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            this.home_context_menu = None;
-                                            this.resize_home_widget(&id_c, sz, cx);
-                                        }))
-                                        .into_any_element()
-                                    })
-                                    .collect(),
-                                p,
-                            ))
-                            .into_any_element(),
-                    );
-                    menu_items.push(separator_h(p).into_any_element());
-                }
-                menu_items.push(
-                    dropdown_item(
-                        ElementId::Name(format!("wctx-edit-{}", slot.id).into()),
-                        Some(IconName::Sliders),
-                        "Personalizar tablero",
-                        None,
-                        None,
-                        false,
-                        p,
-                    )
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.home_context_menu = None;
-                        this.home_editing = true;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                );
-                menu_items.push(
-                    dropdown_item(
-                        ElementId::Name(format!("wctx-rm-{}", slot.id).into()),
-                        Some(IconName::TrashBin),
-                        "Ocultar de Inicio",
-                        None,
-                        None,
-                        true,
-                        p,
-                    )
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.home_context_menu = None;
-                        this.remove_home_widget(&wid_rm, cx);
-                    }))
-                    .into_any_element(),
-                );
-
-                cell = cell.child(
-                    div()
-                        .absolute()
-                        .top(px(40.0))
-                        .right(px(12.0))
-                        .child(context_menu_popover_flip(
-                            app.context_menu_seq,
-                            Some(SharedString::from(meta_title)),
-                            menu_items,
-                            228.0,
-                            42.0,
-                            p,
-                        )),
-                );
-            }
-        }
-
-        cells.push(cell.into_any_element());
-        col_used = (col_used + span) % 12;
-    }
-
-    if app.home_editing {
-        let rest = if col_used > 0 { 12 - col_used } else { 12 };
-        cells.push(render_bento_dot_gap(gap_seq, rest.max(3), true, None, p, cx));
-    } else if col_used > 0 {
-        let rem = 12 - col_used;
-        cells.push(render_bento_dot_gap(gap_seq, rem, false, None, p, cx));
-    }
-
-    let mut board = WidgetBoard::new(app.home_editing, p).cells(cells);
-    if app.home_editing {
-        board = board.banner(crate::widget_grid::edit_banner(
-            "home",
-            |this, _w, cx| this.reset_home_layout(cx),
-            |this, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx),
-            |this, _w, cx| {
-                this.home_editing = false;
-                cx.notify();
-            },
-            p,
-            cx,
-        ));
-    }
-    page = page.child(board);
-
-    if app.home_layout.is_empty() && !app.home_editing {
-        // `Inicio.jsx`: un botón con borde de rayas que entra en «Personalizar».
-        let hover_fg = p.fg;
-        page = page.child(
-            div()
-                .id("home-empty")
-                .w_full()
-                .rounded(px(24.0))
-                .border_1()
-                .border_dashed()
-                .border_color(p.border)
-                .p(px(40.0))
-                .flex()
-                .justify_center()
-                .text_sm()
-                .text_color(p.muted)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(hover_fg))
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.home_editing = true;
-                    cx.notify();
-                }))
-                .child("Inicio está vacío. Toca para añadir widgets."),
-        );
-    }
-
-    page
-}
-
-/// Bloque de relleno con matriz de puntos (`dot-grid`) cuando una fila del tablero Bento
-/// queda con columnas libres (en edición admite soltar widgets y abrir la galería).
-fn render_bento_dot_gap(
-    seq: usize,
-    span: u16,
-    editing: bool,
-    target_before: Option<String>,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> AnyElement {
-    let gap_span = span.min(12);
-    let mut slot = crate::widget_grid::dot_gap(format!("bento-gap-{seq}-{gap_span}"), gap_span, editing, p);
-    if editing {
-        slot = slot
-            .drag_over::<DraggedHomeWidget>(move |style, _d, _w, _cx| style.border_2().border_color(p.accent).bg(p.accent.opacity(0.09)))
-            .on_drop(cx.listener(move |this, dragged: &DraggedHomeWidget, _w, cx| {
-                this.drop_home_widget_into_gap(&dragged.id, target_before.as_deref(), gap_span, cx);
-            }))
-            .on_click(cx.listener(|this, _ev, w, cx| this.open_modal(ModalKind::WidgetGallery, w, cx)));
-    }
-    slot.into_any_element()
-}
-
-/// Barra flotante de edición en la esquina superior derecha del widget (`Inicio.jsx:293-333`).
-/// Compacta (`BtnSize::Xs` = 24px + `toggle_group_item_compact` = 22px) y con `stop_propagation`
-/// para no disparar el arrastre al pulsar botones ni desbordarse jamás del ancho de `S`.
-fn render_floating_edit_pill(
-    app: &SchwarckApp,
-    idx: usize,
-    slot: &HomeWidgetSlot,
-    p: Palette,
-    cx: &mut Context<SchwarckApp>,
-) -> AnyElement {
-    let meta = HOME_WIDGETS_CATALOG.iter().find(|m| m.id == slot.id);
-    let sizes = meta.map(|m| m.sizes).unwrap_or(&["s", "m", "l", "xl"]);
-    let (wid, wid_rm) = (slot.id.clone(), slot.id.clone());
-    crate::widget_grid::edit_pill(
-        format!("hw-sz-{idx}"),
-        idx,
-        app.home_layout.len(),
-        sizes,
-        &slot.size,
-        "Quitar de Inicio",
-        move |this, d, cx| this.move_home_widget(idx, (idx as isize + d).max(0) as usize, cx),
-        move |this, sz, cx| this.resize_home_widget(&wid, sz, cx),
-        move |this, cx| this.remove_home_widget(&wid_rm, cx),
-        p,
-        cx,
-    )
+    page.child(crate::board::board_view(app, &HOME_BOARD, p, cx, |w, cx| render_home_widget_slot(app, w, period_label, p, cx)))
 }
 
 /// Combina la acción principal de cabecera de un widget con el disparador `⋯` del menú contextual
@@ -620,7 +272,7 @@ fn widget_header_with_ctx(
     if editing {
         return None;
     }
-    let wid = slot_id.to_string();
+    let wid = format!("home/{slot_id}");
     let ctx_btn = icon_button(
         ElementId::Name(format!("hw-ctx-btn-{slot_id}").into()),
         IconName::Ellipsis,
@@ -646,12 +298,35 @@ fn feature_row(id: String, p: Palette) -> gpui::Stateful<gpui::Div> {
 }
 
 /// Vacío dentro de un widget de Inicio: el texto y una acción.
-fn feature_empty(text: &str, action: AnyElement, p: Palette) -> gpui::Div {
-    div().w_full().h_full().flex().flex_col().items_center().justify_center().gap(px(10.0)).px(px(12.0)).py(px(16.0)).text_center().child(div().text_sm().text_color(p.muted).child(text.to_string())).child(action)
+fn feature_empty(ico: IconName, title: &'static str, text: &'static str, action: AnyElement, p: Palette) -> gpui::Div {
+    empty_state(ico, title, text, Some(action), p)
+}
+
+/// Entradas y salidas de los últimos seis meses en barras pequeñas, sin ejes: para el más estrecho.
+fn mini_bars(inc: &[f64], out: &[f64], p: Palette) -> gpui::Div {
+    let from = inc.len().saturating_sub(6);
+    let top = inc[from..].iter().chain(&out[from.min(out.len())..]).copied().fold(1.0, f64::max);
+    let bar = |v: f64, color: gpui::Hsla| div().flex_1().h(gpui::relative((v / top).max(0.02) as f32)).rounded_t(px(3.0)).bg(color);
+    div().w_full().flex_1().min_h(px(56.0)).flex().items_end().gap_token(Space::S).children(
+        inc[from..].iter().zip(&out[from.min(out.len())..]).map(|(i, o)| div().flex_1().h_full().flex().items_end().gap(px(2.0)).child(bar(*i, p.chart_in)).child(bar(*o, p.chart_out))),
+    )
+}
+
+/// Un widget de una sola cosa: en columna o, con sitio, en una línea con la acción al final.
+fn feature_line(wide: bool) -> gpui::Div {
+    div().w_full().flex_1().flex().gap_token(Space::M).px_2().when(wide, |d| d.items_center().justify_between()).when(!wide, |d| d.flex_col().items_start().justify_center())
+}
+
+/// El temporizador: en ancho, las sesiones de hoy van al lado del reloj.
+fn timer_layout(wide: bool, sessions: Option<gpui::Div>, clock: gpui::Div) -> gpui::Div {
+    match sessions {
+        Some(s) if wide => div().flex().gap_token(Space::Xl).child(clock.flex_1().min_w(px(0.0))).child(s.flex_1().min_w(px(0.0))),
+        other => clock.children(other),
+    }
 }
 
 /// Los widgets de Inicio de las funciones de Crecer y Negocio.
-fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let today = today_iso();
     let month = today[..7].to_string();
     let go = |sec: Section, label: &'static str, key: &'static str, cx: &mut Context<SchwarckApp>| -> AnyElement {
@@ -661,7 +336,9 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             }
         })).into_any_element()
     };
-    match id {
+    let (cols, lines) = (shown.columns(), shown.lines());
+    let expanded = shown.density().is_expanded();
+    match shown.slot.id.as_str() {
         "chat" => {
             let open_chat = |id: &'static str, label: &'static str, cx: &mut Context<SchwarckApp>| {
                 hero_button_icon(id, IconName::Comment, label, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
@@ -673,15 +350,15 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             };
             let act = widget_header_with_ctx("chat", editing, None, p, cx);
             let body: AnyElement = match app.portal.chat.as_ref() {
-                None => feature_empty("Las conversaciones se cargan al abrirlas.", open_chat("hw-chat-open", "Abrir conversaciones", cx), p).into_any_element(),
+                None => feature_empty(IconName::Comment, "Sin cargar", "Las conversaciones se cargan al abrirlas.", open_chat("hw-chat-open", "Abrir conversaciones", cx), p).into_any_element(),
                 Some(data) => {
                     let threads = data.threads();
                     let unread: usize = threads.iter().map(|t| t.unread).sum();
                     if threads.is_empty() {
-                        feature_empty("Todavía nadie te ha escrito.", open_chat("hw-chat-open", "Escribir a un portal", cx), p).into_any_element()
+                        feature_empty(IconName::Comment, "Sin conversaciones", "Todavía nadie te ha escrito.", open_chat("hw-chat-open", "Escribir a un portal", cx), p).into_any_element()
                     } else {
-                        let mut list = div().flex().flex_col();
-                        for t in threads.iter().take(4) {
+                        let mut list = FillRows::new("hw-chat-rows", lines).columns(cols);
+                        for t in threads.iter().take(schwarck_ui::FILL_MAX) {
                             list = list.child(
                                 feature_row(format!("hw-chat-{}", t.key), p)
                                     .child(div().size(px(8.0)).flex_none().rounded_full().bg(if t.unread > 0 { p.accent } else { p.surface_tertiary }))
@@ -695,7 +372,7 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
                                     })),
                             );
                         }
-                        div().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(if unread == 0 { "Todo leído".to_string() } else if unread == 1 { "1 mensaje sin leer".to_string() } else { format!("{unread} mensajes sin leer") })).child(list).into_any_element()
+                        div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(if unread == 0 { "Todo leído".to_string() } else if unread == 1 { "1 mensaje sin leer".to_string() } else { format!("{unread} mensajes sin leer") })).child(list).into_any_element()
                     }
                 }
             };
@@ -708,22 +385,22 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             week.sort_by(|a, b| format!("{}{}", a.date, a.time).cmp(&format!("{}{}", b.date, b.time)));
             let to_approve = app.snapshot.posts.iter().filter(|x| matches!(x.status.as_str(), "guion" | "diseno")).count();
             let body: AnyElement = if week.is_empty() {
-                feature_empty("Nada en los próximos siete días.", hero_button_icon("hw-mk-new", IconName::Plus, "Nueva publicación", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                feature_empty(IconName::Megaphone, "Semana libre", "Nada en los próximos siete días.", hero_button_icon("hw-mk-new", IconName::Plus, "Nueva publicación", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
                         this.go_section(Section::Marketing, cx);
                         this.mk_new_post(None, None, None, None, cx);
                     }
                 })).into_any_element(), p).into_any_element()
             } else {
-                let mut list = div().flex().flex_col();
-                for x in week.iter().take(5) {
+                let mut list = FillRows::new("hw-mkw-rows", lines).columns(cols);
+                for x in week.iter().take(schwarck_ui::FILL_MAX) {
                     let pid = x.id.clone();
                     let b = app.snapshot.brands.iter().find(|b| b.id == x.brand_id);
                     list = list.child(
                         feature_row(format!("hw-mk-{}", x.id), p)
                             .child(crate::marketing_view::brand_mark(b, 22.0, 6.0))
                             .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", if x.date == today { "Hoy".to_string() } else { crate::marketing_view::weekday_date(&x.date) }, schwarck_core::marketing::format_label(&x.format)))))
-                            .child(crate::marketing_view::post_status_chip(&x.status, p))
+                            .children((!shown.tight()).then(|| crate::marketing_view::post_status_chip(&x.status, p)))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 if !this.home_editing {
                                     this.go_section(Section::Marketing, cx);
@@ -732,7 +409,7 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
                             })),
                     );
                 }
-                div().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("{} en 7 días · {} por aprobar", week.len(), to_approve))).child(list).into_any_element()
+                div().flex_1().flex().flex_col().gap(px(6.0)).child(div().px(px(8.0)).text_xs().text_color(p.muted).child(format!("{} en 7 días · {} por aprobar", week.len(), to_approve))).child(list).into_any_element()
             };
             widget_pro("Marketing esta semana", None, act, false, body, p).into_any_element()
         }
@@ -740,10 +417,10 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             let act = widget_header_with_ctx("campaigns", editing, Some(go(Section::Marketing, "Campañas", "cmp", cx)), p, cx);
             let active: Vec<&schwarck_core::models::Campaign> = app.snapshot.campaigns.iter().filter(|c| c.status == "active").collect();
             let body: AnyElement = if active.is_empty() {
-                div().p(px(12.0)).text_sm().text_color(p.muted).child("Ninguna campaña en marcha.").into_any_element()
+                empty_state(IconName::Flag, "Sin campañas en marcha", "Cuando empiece una, aquí verás su avance.", None, p).into_any_element()
             } else {
-                let mut list = div().flex().flex_col().gap(px(10.0)).px(px(8.0));
-                for c in active.iter().take(3) {
+                let mut list = FillRows::new("hw-cmp-rows", 3).columns(shown.cards()).gap(Space::M);
+                for c in active.iter().take(schwarck_ui::FILL_MAX) {
                     let s = schwarck_core::marketing::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
                     let share = if s.posts.is_empty() { 0.0 } else { s.published.len() as f32 / s.posts.len() as f32 };
                     let color = crate::marketing_view::hexc(if c.color.is_empty() { schwarck_core::marketing::CAMPAIGN_COLORS[0] } else { &c.color });
@@ -763,11 +440,11 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
         "portal" => {
             let act = widget_header_with_ctx("portal", editing, Some(go(Section::Portal, "Portal", "ptl", cx)), p, cx);
             let body: AnyElement = match app.portal.summary.as_ref() {
-                None => feature_empty("El portal se carga al abrirlo con tu cuenta.", go(Section::Portal, "Abrir el portal", "ptl2", cx), p).into_any_element(),
+                None => feature_empty(IconName::Smartphone, "Sin cargar", "El portal se carga al abrirlo con tu cuenta.", go(Section::Portal, "Abrir el portal", "ptl2", cx), p).into_any_element(),
                 Some(s) => {
                     let asks = app.portal.asks.as_ref().map(Vec::len).unwrap_or(0);
-                    let figure = |label: &str, value: usize| div().flex_1().flex().flex_col().rounded(px(14.0)).bg(p.surface_secondary).p(px(10.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string())).child(div().text_xs().text_color(p.muted).child(label.to_string()));
-                    div().flex().flex_col().gap(px(8.0)).px(px(8.0)).child(div().flex().gap(px(8.0)).child(figure("Portales activos", s.active())).child(figure("Peticiones", asks))).child(div().flex().gap(px(8.0)).child(figure("Sin ver", s.unseen)).child(figure("Te enviaron", s.sent))).into_any_element()
+                    let figure = |label: &str, value: usize| div().flex().flex_col().justify_center().rounded(px(14.0)).bg(p.surface_secondary).p(px(10.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string())).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+                    widget_columns(if expanded { 4 } else { 2 }, Space::S).flex_1().px_2().child(figure("Portales activos", s.active())).child(figure("Peticiones", asks)).child(figure("Sin ver", s.unseen)).child(figure("Te enviaron", s.sent)).into_any_element()
                 }
             };
             widget_pro("Portal de clientes", None, act, false, body, p).into_any_element()
@@ -776,11 +453,7 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             let act = widget_header_with_ctx("claude", editing, None, p, cx);
             let by_claude = app.snapshot.posts.iter().filter(|x| x.extra.get("origin").and_then(serde_json::Value::as_str) == Some("claude") && x.date.starts_with(&month)).count();
             let connected = app.neg.health.as_ref().and_then(|r| r.negocio_mcp.as_ref()).is_some();
-            let body = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .px(px(8.0))
+            let body = feature_line(expanded)
                 .child(hero_chip(if connected { "Conectado" } else { "Sin comprobar" }, if connected { Tone::Success } else { Tone::Default }, ChipVariant::Soft, None, false, p))
                 .child(div().flex().items_baseline().gap(px(6.0)).child(sw_figure(by_claude.to_string(), 26.0, p.fg)).child(div().text_xs().text_color(p.muted).child("cargadas este mes")))
                 .child(hero_button_icon("hw-claude", IconName::Sparkles, "Conectar Claude", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
@@ -793,12 +466,11 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
         "spaces" => {
             let act = widget_header_with_ctx("spaces", editing, Some(go(Section::Espacios, "Espacios", "sps", cx)), p, cx);
             let sn = &app.snapshot_all;
-            let mut list = div().flex().flex_col();
-            for (s, depth) in schwarck_core::spaces::tree(&app.spaces, false).into_iter().filter(|(_, d)| *d == 0).take(6) {
-                let _ = depth;
+            let mut list = FillRows::new("hw-sps-rows", lines).columns(shown.cards());
+            for (s, _) in schwarck_core::spaces::tree(&app.spaces, false).into_iter().filter(|(_, d)| *d == 0).take(schwarck_ui::FILL_MAX) {
                 let ids = schwarck_core::spaces::with_descendants(&app.spaces, &s.id);
                 let open = sn.tasks.iter().filter(|t| t.status != "done" && ids.contains(&schwarck_core::spaces::task_space(t, &sn.projects))).count();
-                let hours: f64 = sn.time_entries.iter().filter(|e| e.date.starts_with(&month) && ids.contains(&schwarck_core::spaces::entry_space(e, &sn.tasks, &sn.projects))).map(|e| e.minutes).sum::<f64>() / 60.0;
+                let hours: f64 = sn.time_entries.iter().filter(|e| e.date.starts_with(&month) && ids.contains(&schwarck_core::spaces::entry_space(e, &sn.tasks, &sn.projects))).map(|e| e.minutes).sum::<f64>() / 60.0 + 0.0;
                 let sid = s.id.clone();
                 list = list.child(
                     feature_row(format!("hw-sp-{}", s.id), p)
@@ -820,11 +492,7 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
             let now = schwarck_core::work::now_ms();
             let latest = app.copia.list.as_ref().and_then(|l| l.first());
             let safe = latest.and_then(|b| schwarck_core::portal::parse_ms(&b.at)).is_some_and(|t| now - t < 3 * 86_400_000);
-            let body = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .px(px(8.0))
+            let body = feature_line(expanded)
                 .child(div().flex().items_center().gap(px(10.0)).child(crate::copia_view::round_icon(if safe { IconName::ShieldCheck } else { IconName::TriangleExclamation }, 40.0, 14.0, if safe { p.tone_soft_bg(Tone::Success) } else { p.tone_soft_bg(Tone::Warning) }, if safe { p.tone_fg(Tone::Success) } else { p.tone_fg(Tone::Warning) })).child(div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if safe { "A salvo" } else { "Hace días sin copia" })).child(div().text_xs().text_color(p.muted).child(latest.map(|b| format!("Última {}", schwarck_core::backup::ago(&b.at, now))).unwrap_or_else(|| "Todavía ninguna".into())))))
                 .child(hero_button_icon("hw-bk-make", IconName::FloppyDisk, "Hacer copia ahora", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
@@ -836,7 +504,7 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
         _ => {
             let act = widget_header_with_ctx("health", editing, None, p, cx);
             let body: AnyElement = match app.neg.health.as_ref() {
-                None => feature_empty("Mide Supabase, la web y Claude.", hero_button_icon("hw-health-check", IconName::ArrowsRotateRight, if app.neg.health_busy { "Comprobando…" } else { "Comprobar" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                None => feature_empty(IconName::CloudCheck, "Sin comprobar", "Mide Supabase, la web y Claude.", hero_button_icon("hw-health-check", IconName::ArrowsRotateRight, if app.neg.health_busy { "Comprobando…" } else { "Comprobar" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
                         this.neg_check_health(cx);
                     }
@@ -853,16 +521,17 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
                         div().size(px(8.0)).flex_none().rounded_full().bg(c)
                     };
                     let line = |label: &str, probe: Option<&schwarck_core::health::Probe>| div().flex().items_center().gap(px(8.0)).py(px(3.0)).child(dot(probe)).child(div().flex_1().text_sm().text_color(p.fg).child(label.to_string())).child(div().text_xs().text_color(p.muted).child(probe.map(|x| x.text()).unwrap_or_else(|| "Sin sesión".into())));
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .px(px(8.0))
-                        .child(div().text_xs().text_color(p.muted).child(format!("{good} de {total} bien")))
+                    // Con sitio de sobra, también cada función del servidor.
+                    let mut lines = widget_columns(shown.cards(), Space::Xs)
                         .child(line("Servidor de Supabase", r.server.as_ref()))
                         .child(line("Tu base de datos", r.database.as_ref()))
-                        .child(line("La web", r.web.as_ref()))
-                        .into_any_element()
+                        .child(line("La web", r.web.as_ref()));
+                    if expanded || shown.rows > 1 {
+                        for (name, probe) in &r.functions {
+                            lines = lines.child(line(name, Some(probe)));
+                        }
+                    }
+                    div().flex().flex_col().gap_token(Space::Xs).px_2().child(div().text_xs().text_color(p.muted).child(format!("{good} de {total} bien"))).child(lines).into_any_element()
                 }
             };
             let more = widget_more_link("hw-more-health", "Conexiones", p).on_click(cx.listener(|this, _ev, _w, cx| {
@@ -879,12 +548,13 @@ fn feature_widget(app: &SchwarckApp, id: &str, editing: bool, p: Palette, cx: &m
 
 fn render_home_widget_slot(
     app: &SchwarckApp,
-    _idx: usize,
-    slot: &HomeWidgetSlot,
+    shown: &crate::board::Shown,
     period_label: &'static str,
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
+    let slot = shown.slot;
+    let wsz = shown.size;
     let editing = app.home_editing;
     let today = today_iso();
 
@@ -1053,7 +723,7 @@ fn render_home_widget_slot(
             .into_any_element();
 
             // Cifras se adapta a su ancho: en fila (XL), en cuadro de 2×2 (L y M) o una debajo de otra (S).
-            let cols = match slot.size.as_str() {
+            let cols = match wsz.as_str() {
                 "xl" => 4,
                 "s" | "xs" => 1,
                 _ => 2,
@@ -1063,7 +733,6 @@ fn render_home_widget_slot(
 
         /* ── 2. Entradas y salidas (5 tamaños XS–XL + 3 densidades) ── */
         "cashflow" => {
-            let wsz = WidgetSize::parse(&slot.size);
             let act = widget_header_with_ctx(
                 "cashflow",
                 editing,
@@ -1094,10 +763,9 @@ fn render_home_widget_slot(
                 let base_cur = schwarck_core::models::BASE_CURRENCY;
                 let body = div()
                     .w_full()
-                    .h_full()
+                    .flex_1()
                     .flex()
                     .flex_col()
-                    .justify_between()
                     .gap_token(Space::M)
                     .child(
                         div()
@@ -1132,6 +800,7 @@ fn render_home_widget_slot(
                                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(money(total_out, base_cur))),
                             ),
                     )
+                    .child(mini_bars(&inc_series, &out_series, p))
                     .child(
                         div()
                             .pt_token(Space::S)
@@ -1271,7 +940,7 @@ fn render_home_widget_slot(
                 *sums.entry(key).or_insert(0.0) += v;
             }
             let cat_parts: Vec<DonutPart> = sums.into_iter().map(|(label, value)| DonutPart { label, value, color: None }).collect();
-            let folded = fold_parts(&cat_parts, 5, p);
+            let folded = fold_parts(&cat_parts, if shown.rows > 1 { 8 } else { 5 }, p);
             let cat_total: f64 = folded.iter().map(|(_, v, _)| *v).sum();
 
             let legend_rows: Vec<AnyElement> = folded
@@ -1307,9 +976,8 @@ fn render_home_widget_slot(
                 })
                 .collect();
 
-            let wsz = WidgetSize::parse(&slot.size);
             let layout = if wsz.density().is_compact() { DonutLayout::Stack } else { DonutLayout::Side };
-            let donut_size = if wsz == WidgetSize::Xs { 122.0 } else { 150.0 };
+            let donut_size = if shown.tight() { 140.0 } else { 120.0 + 30.0 * shown.rows as f32 };
             let act = widget_header_with_ctx(
                 "categories",
                 editing,
@@ -1329,6 +997,10 @@ fn render_home_widget_slot(
                     .id("hd-cat-wrap")
                     .w_full()
                     .h_full()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
                     .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
                         if !*hovered && this.home_donut_focus.is_some() {
                             this.home_donut_focus = None;
@@ -1344,7 +1016,7 @@ fn render_home_widget_slot(
 
         /* ── 4. Accesos directos (CSS Grid 1/2/3/4/6 según XS..XL) ────── */
         "shortcuts" => {
-            let cols: u16 = match WidgetSize::parse(&slot.size) {
+            let cols: u16 = match wsz {
                 WidgetSize::Xs => 1,
                 WidgetSize::S => 2,
                 WidgetSize::M => 3,
@@ -1359,6 +1031,7 @@ fn render_home_widget_slot(
 
             let tiles_grid = div()
                 .w_full()
+                .flex_1()
                 .grid()
                 .grid_cols(cols)
                 .gap(px(8.0))
@@ -1375,10 +1048,10 @@ fn render_home_widget_slot(
                         .bg(p.surface_secondary)
                         .border_1()
                         .border_color(Palette::transparent())
-                        .p(px(12.0))
+                        .p(px(if shown.tight() { 8.0 } else { 12.0 }))
                         .flex()
-                        .flex_col()
-                        .items_start()
+                        .when(shown.tight(), |d| d.items_center())
+                        .when(!shown.tight(), |d| d.flex_col().items_start())
                         .gap(px(9.0))
                         .child(
                             div()
@@ -1404,7 +1077,7 @@ fn render_home_widget_slot(
                     tile
                 }));
 
-            let mut body = div().w_full().flex().flex_col().gap(px(12.0)).child(tiles_grid);
+            let mut body = div().w_full().flex_1().flex().flex_col().gap(px(12.0)).child(tiles_grid);
 
             // `ShortcutPicker` exacto de `Inicio.jsx:93-116` visible al personalizar
             if editing {
@@ -1631,6 +1304,7 @@ fn render_home_widget_slot(
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .children(toolbar)
@@ -1643,11 +1317,8 @@ fn render_home_widget_slot(
                                     .child("Sin tareas en este filtro.")
                                     .into_any_element()
                             } else {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.0))
-                                    .children(filtered_tasks.into_iter().take(7).map(|t| {
+                                FillRows::new("ht-rows", shown.lines()).columns(shown.columns())
+                                    .children(filtered_tasks.into_iter().take(schwarck_ui::FILL_MAX).map(|t| {
                                         let tid_chk = t.id.clone();
                                         let tid_done = t.id.clone();
                                         let tid_play = t.id.clone();
@@ -1753,7 +1424,7 @@ fn render_home_widget_slot(
                                                             .child(div().w(px(6.0)).h(px(6.0)).flex_none().rounded_full().bg(prio_col))
                                                             .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t.title.clone())),
                                                     )
-                                                    .child(div().text_xs().text_color(p.muted).child(if !t.due_date.is_empty() {
+                                                    .child(div().truncate().text_xs().text_color(p.muted).child(if !t.due_date.is_empty() {
                                                         format!("{proj} · {}", short_day_es(&t.due_date, &today))
                                                     } else {
                                                         proj.to_string()
@@ -1794,7 +1465,10 @@ fn render_home_widget_slot(
                                                     }),
                                             )
                                             // Píldora de estado con menú (Por hacer / En curso / Revisión / Hecho), sin clic ciego.
-                                            .child(if app.home_editing {
+                                            // En el más estrecho se cambia desde el «⋯» o con el botón derecho.
+                                            .child(if shown.tight() {
+                                                div().into_any_element()
+                                            } else if app.home_editing {
                                                 let (lbl, tone) = crate::forms::task_status(&t.status);
                                                 StatusPill::read_only(format!("ht-st-{}", t.id), lbl, tone, p).into_any_element()
                                             } else {
@@ -2009,7 +1683,7 @@ fn render_home_widget_slot(
                 .tasks
                 .iter()
                 .filter(|t| t.status == "doing" && t.parent_id.is_empty())
-                .take(3)
+                .take(if wsz.density().is_compact() { 1 } else { 3 })
                 .collect();
             let picker_open = app.timer_picker_open;
 
@@ -2378,7 +2052,7 @@ fn render_home_widget_slot(
 
             // Mini-historial de bloques registrados hoy (con reanudación en 1 clic)
             let recent_sessions = (!today_entries.is_empty()).then(|| {
-                let latest: Vec<_> = today_entries.iter().rev().take(3).copied().collect();
+                let latest: Vec<_> = today_entries.iter().rev().take(if wsz.density().is_expanded() { shown.limit() } else { 3 * shown.rows as usize }).copied().collect();
                 div()
                     .flex()
                     .flex_col()
@@ -2441,7 +2115,7 @@ fn render_home_widget_slot(
                 .justify_between()
                 .gap(px(12.0))
                 .child(
-                    div()
+                    timer_layout(wsz.density().is_expanded(), recent_sessions, div()
                         .flex()
                         .flex_col()
                         .gap(px(10.0))
@@ -2480,8 +2154,7 @@ fn render_home_widget_slot(
                                 .child(mini_proportion_bar(progress_ratio, 5.0, if pomo { p.cat[3] } else { p.accent }, p)),
                         )
                         .child(target_selector)
-                        .child(controls_el)
-                        .children(recent_sessions),
+                        .child(controls_el)),
                 )
                 .child(
                     div()
@@ -2492,7 +2165,7 @@ fn render_home_widget_slot(
                         .items_center()
                         .justify_between()
                         .gap(px(6.0))
-                        .child(div().text_xs().text_color(p.muted).child("Registro rápido"))
+                        .children((!shown.tight()).then(|| div().text_xs().text_color(p.muted).child("Registro rápido")))
                         .child(
                             div()
                                 .flex()
@@ -2591,7 +2264,7 @@ fn render_home_widget_slot(
                 });
             }
 
-            let mode = app.home_week_mode.min(2);
+            let mode = if wsz.density().is_compact() && app.home_week_mode == 1 { 0 } else { app.home_week_mode.min(2) };
             let active_day_idx = app
                 .home_week_focus
                 .or(app.home_week_selected_day)
@@ -2662,7 +2335,7 @@ fn render_home_widget_slot(
                     toggle_group_item_compact("hw-wk-m0", "Gráfico", mode == 0, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| { this.home_week_mode = 0; cx.notify(); }))
                         .into_any_element(),
-                    toggle_group_item_compact("hw-wk-m1", "Sidebar", mode == 1, p)
+                    toggle_group_item_compact("hw-wk-m1", "Mixto", mode == 1, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| { this.home_week_mode = 1; cx.notify(); }))
                         .into_any_element(),
                     toggle_group_item_compact("hw-wk-m2", "Diario", mode == 2, p)
@@ -2680,7 +2353,7 @@ fn render_home_widget_slot(
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(mode_switch)
+                        .children((!wsz.density().is_compact()).then_some(mode_switch))
                         .child(
                             widget_more_link("hw-more-wk", "Horas", p)
                                 .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx))),
@@ -2727,7 +2400,7 @@ fn render_home_widget_slot(
                                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(sel_day.full))
                                         .child(div().text_xs().text_color(p.muted).child(sel_day.date_badge.clone())),
                                 )
-                                .child(soft_chip(format!("{sel_tot:.1} h"), if sel_tot > 0.0 { Tone::Accent } else { Tone::Default }, p)),
+                                .child(soft_chip(schwarck_core::work::hours_text(sel_tot * 60.0), if sel_tot > 0.0 { Tone::Accent } else { Tone::Default }, p)),
                         )
                         .child(
                             div()
@@ -2746,7 +2419,7 @@ fn render_home_widget_slot(
                                             sel_day.bill_h,
                                             if sel_day.bill_usd > 0.5 { format!(" · ${:.0}", sel_day.bill_usd) } else { String::new() }
                                         )))
-                                        .child(div().text_color(p.muted).child(format!("Int. {:.1} h", sel_day.other_h))),
+                                        .child(div().text_color(p.muted).child(format!("Int. {}", schwarck_core::work::hours_text(sel_day.other_h * 60.0)))),
                                 ),
                         )
                         .child(separator_h(p))
@@ -2858,10 +2531,10 @@ fn render_home_widget_slot(
                                     .flex()
                                     .items_baseline()
                                     .gap(px(6.0))
-                                    .child(sw_figure(format!("{week_total_h:.1} h"), 24.0, p.fg))
+                                    .child(sw_figure(schwarck_core::work::hours_text(week_total_h * 60.0), 24.0, p.fg))
                                     .child(div().text_xs().text_color(p.muted).child("esta semana")),
                             )
-                            .child(soft_chip(format!("Facturable: {week_bill_h:.1} h · ${week_bill_usd:.0}"), Tone::Accent, p)),
+                            .child(soft_chip(format!("Facturable: {} · ${week_bill_usd:.0}", schwarck_core::work::hours_text(week_bill_h * 60.0)), Tone::Accent, p)),
                     )
                     .child(chart_block)
                     .into_any_element(),
@@ -2893,7 +2566,7 @@ fn render_home_widget_slot(
                                 .items_center()
                                 .gap(px(2.0))
                                 .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if selected { p.bg } else { p.muted }).child(dd.short))
-                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if selected { p.bg } else { p.fg }).child(format!("{h:.1}h")))
+                                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if selected { p.bg } else { p.fg }).child(schwarck_core::work::hours_text(h * 60.0)))
                         }));
 
                     div()
@@ -2923,13 +2596,13 @@ fn render_home_widget_slot(
                                 .gap(px(8.0))
                                 .text_xs()
                                 .text_color(p.muted)
-                                .child(format!("Semana: {week_total_h:.1} h · prom. {:.1} h/día", week_total_h / 7.0))
+                                .child(format!("Semana: {} · media de {} al día", schwarck_core::work::hours_text(week_total_h * 60.0), schwarck_core::work::hours_text(week_total_h * 60.0 / 7.0)))
                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(format!("Valor estimado: ${week_bill_usd:.0}"))),
                         )
                         .into_any_element()
                 }
                 _ => {
-                    let is_wide = slot.size == "l" || slot.size == "xl";
+                    let is_wide = wsz.density().is_expanded();
                     let content_row = if is_wide {
                         div()
                             .w_full()
@@ -2967,10 +2640,10 @@ fn render_home_widget_slot(
                                         .flex()
                                         .items_baseline()
                                         .gap(px(6.0))
-                                        .child(sw_figure(format!("{week_total_h:.1} h"), 24.0, p.fg))
+                                        .child(sw_figure(schwarck_core::work::hours_text(week_total_h * 60.0), 24.0, p.fg))
                                         .child(div().text_xs().text_color(p.muted).child("esta semana")),
                                 )
-                                .child(soft_chip(format!("Facturable: {week_bill_h:.1} h · ${week_bill_usd:.0}"), Tone::Accent, p)),
+                                .child(soft_chip(format!("Facturable: {} · ${week_bill_usd:.0}", schwarck_core::work::hours_text(week_bill_h * 60.0)), Tone::Accent, p)),
                         )
                         .child(content_row)
                         .into_any_element()
@@ -2982,10 +2655,8 @@ fn render_home_widget_slot(
 
         /* ── 8. Para hoy (`widgets.jsx:169-190`, densidad Compact/Regular/Expanded) ── */
         "followups" => {
-            let wsz = WidgetSize::parse(&slot.size);
             let mut due_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.is_due(&today)).collect();
             due_leads.sort_by(|a, b| a.next_at.cmp(&b.next_at));
-            due_leads.truncate(wsz.density().list_limit());
 
             let act = widget_header_with_ctx(
                 "followups",
@@ -3006,7 +2677,7 @@ fn render_home_widget_slot(
                     empty_state(IconName::Bell, "Todo al día", "Los seguimientos de leads que toquen hoy salen aquí.", None, p).into_any_element()
                 } else {
                     div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::S).child(
-                        div().flex().flex_col().gap(px(2.0)).children(due_leads.into_iter().map(|l| {
+                        FillRows::new("hf-rows", shown.lines()).columns(shown.columns()).children(due_leads.into_iter().map(|l| {
                             let lid = l.id.clone();
                             let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
                             let late = next_iso < today.as_str();
@@ -3125,12 +2796,14 @@ fn render_home_widget_slot(
                         .child(div().text_xs().text_color(p.muted).child(format!("Al cierre de {}", schwarck_core::dinero::month_text(&o.key))))
                         .child(sw_figure(money(projected, base_cur), 26.0, tone_col)),
                 )
-                .child(div().flex().flex_col().gap(px(1.0)).children(rows))
-                .child(div().px(px(8.0)).text_xs().text_color(p.muted).child(note));
+                .child(widget_columns(if wsz.density().is_expanded() { 2 } else { 1 }, Space::Xs).children(rows))
+                .child(div().mt_auto().px(px(8.0)).text_xs().text_color(p.muted).child(note));
             widget_pro("Cómo cierra el mes", None, act, false, body, p).into_any_element()
         }
 
         "receivable" => {
+            let base_cur = schwarck_core::models::BASE_CURRENCY;
+            let rec_base = schwarck_core::dinero::receivable(&app.snapshot.docs).sum;
             let rec_total: f64 = open_invoices.iter().map(|d| doc_total_num(d).2).sum();
             let rec_billed: f64 = open_invoices.iter().map(|d| doc_total_num(d).0).sum();
             let rec_paid_ratio = if rec_billed > 0.01 {
@@ -3192,8 +2865,8 @@ fn render_home_widget_slot(
                                     .flex()
                                     .items_baseline()
                                     .gap(px(7.0))
-                                    .child(sw_figure(format!("${rec_total:.2}"), 24.0, p.fg))
-                                    .child(soft_chip(format!("Bs. {:.0}", rec_total * app.bcv_rate), Tone::Default, p)),
+                                    .child(sw_figure(money(rec_base, base_cur), 24.0, p.fg))
+                                    .child(soft_chip(money((rec_base * app.bcv_rate).round(), "VES"), Tone::Default, p)),
                             )
                             .children((!editing).then(|| {
                                 combobox_trigger("hr-cbx-trig", "Seleccionar", rec_sel_count, cbx_open, p)
@@ -3243,8 +2916,8 @@ fn render_home_widget_slot(
                             combobox_item(
                                 ElementId::Name(format!("hr-cbx-it-{}", d.id).into()),
                                 cust.to_string(),
-                                Some(SharedString::from(format!("{num} · vence {}", d.due_date.as_deref().unwrap_or("—")))),
-                                Some(SharedString::from(format!("${due:.2}"))),
+                                Some(SharedString::from(format!("{num} · vence {}", d.due_date.as_deref().map(schwarck_core::models::short_date_es).unwrap_or_else(|| "—".into())))),
+                                Some(SharedString::from(money(due, &d.currency))),
                                 checked,
                                 p,
                             )
@@ -3286,10 +2959,11 @@ fn render_home_widget_slot(
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .child(summary)
-                            .child(div().flex().flex_col().gap(px(2.0)).children(open_invoices.iter().take(6).map(|d| {
+                            .child(FillRows::new("hr-rows", shown.lines()).columns(shown.columns()).children(open_invoices.iter().take(schwarck_ui::FILL_MAX).map(|d| {
                                 let (_, _, due) = doc_total_num(d);
                                 let did_open = d.id.clone();
                                 let did_chk = d.id.clone();
@@ -3309,7 +2983,7 @@ fn render_home_widget_slot(
                                     .map(|c| c.name.as_str())
                                     .unwrap_or("Sin cliente");
                                 let num = if d.number.is_empty() { "Borrador" } else { d.number.as_str() };
-                                let due_lbl = d.due_date.as_deref().unwrap_or("—");
+                                let due_lbl = d.due_date.as_deref().map(schwarck_core::models::short_date_es).unwrap_or_else(|| "—".into());
 
                                 let mut row = div()
                                     .relative()
@@ -3363,7 +3037,7 @@ fn render_home_widget_slot(
                                             .flex()
                                             .flex_col()
                                             .child(div().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(cust.to_string()))
-                                            .child(div().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
+                                            .child(div().truncate().text_xs().text_color(p.muted).child(format!("{num} · vence {due_lbl}"))),
                                     )
                                     .child(
                                         div()
@@ -3376,7 +3050,7 @@ fn render_home_widget_slot(
                                                     .flex_col()
                                                     .items_end()
                                                     .gap(px(2.0))
-                                                    .child(div().text_sm().text_color(p.fg).child(format!("${due:.2}")))
+                                                    .child(div().text_sm().text_color(p.fg).child(money(due, &d.currency)))
                                                     .child(tag_chip(crate::forms::doc_status(&d.computed_status()), p)),
                                             )
                                             .child(
@@ -3572,23 +3246,25 @@ fn render_home_widget_slot(
                     let figure = |value: String, label: &'static str| {
                         div().flex().items_baseline().gap(px(4.0)).child(sw_figure(value, 24.0, p.fg)).child(div().text_sm().text_color(p.muted).child(label))
                     };
+                    let wide = wsz.density().is_expanded();
                     div()
                         .w_full()
+                        .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(px(12.0))
+                        .when(!wide, |d| d.flex_col())
+                        .gap_token(if wide { Space::Xl } else { Space::M })
                         .child(
                             div()
                                 .flex()
-                                .flex_wrap()
-                                .items_baseline()
+                                .when(wide, |d| d.flex_col().justify_center().flex_none())
+                                .when(!wide, |d| d.flex_wrap().items_baseline())
                                 .gap_x(px(24.0))
-                                .gap_y(px(4.0))
+                                .gap_y_2()
                                 .child(figure(open_leads.len().to_string(), "abiertos"))
                                 .child(figure(schwarck_core::models::money(val, "USD"), "en juego"))
                                 .children((won + lost > 0).then(|| figure(format!("{}%", ((won as f64 / (won + lost) as f64) * 100.0).round() as u32), "ganados"))),
                         )
-                        .child(div().flex().flex_col().gap(px(6.0)).children(stage_counts.into_iter().map(|(st, lbl, n)| {
+                        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().justify_around().gap(px(6.0)).children(stage_counts.into_iter().map(|(st, lbl, n)| {
                             funnel_stage_row(ElementId::Name(format!("hp-st-row-{st}").into()), lbl, n, n as f32 / max_stage as f32, p.accent, p).on_click(cx.listener(|this, _ev, _w, cx| {
                                 if !this.home_editing {
                                     this.go_section(Section::Leads, cx);
@@ -3609,7 +3285,7 @@ fn render_home_widget_slot(
                 .projects
                 .iter()
                 .filter(|pr| pr.status == "active" || pr.status == "pending")
-                .take(4)
+                .take(schwarck_ui::FILL_MAX)
                 .collect();
 
             let act = widget_header_with_ctx(
@@ -3646,7 +3322,7 @@ fn render_home_widget_slot(
                         .flex_col()
                         .justify_between()
                         .gap(px(10.0))
-                        .child(div().flex().flex_col().gap(px(10.0)).children(active_prj.into_iter().map(|pr| {
+                        .child(FillRows::new("hp-rows", 2).columns(shown.cards()).gap(Space::S).children(active_prj.into_iter().map(|pr| {
                             let prj_tasks: Vec<_> = app.snapshot.tasks.iter().filter(|t| t.project_id == pr.id).collect();
                             let tot = prj_tasks.len();
                             let dn = prj_tasks.iter().filter(|t| t.status == "done").count();
@@ -3738,7 +3414,7 @@ fn render_home_widget_slot(
                                                                 .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(pr.name.clone()))
                                                                 .child(tag_chip(crate::forms::project_status(&pr.status), p)),
                                                         )
-                                                        .child(div().text_xs().text_color(p.muted).child(if !pr.due_date.is_empty() {
+                                                        .child(div().truncate().text_xs().text_color(p.muted).child(if !pr.due_date.is_empty() {
                                                             format!("{cust_nm} · entrega {}", short_day_es(&pr.due_date, &today))
                                                         } else {
                                                             cust_nm.to_string()
@@ -3797,14 +3473,14 @@ fn render_home_widget_slot(
                                                     12.0,
                                                     if next_task.is_some() { p.accent_soft_fg } else { p.success },
                                                 ))
-                                                .child(div().text_xs().text_color(p.fg).child(match next_task {
+                                                .child(div().min_w_0().truncate().text_xs().text_color(p.fg).child(match next_task {
                                                     Some(t) => format!("Siguiente: {}", t.title),
                                                     None if tot > 0 => "Todos los hitos completados".into(),
                                                     None => "Sin tareas creadas todavía".into(),
                                                 })),
                                         )
                                         .children(next_task.filter(|t| !t.due_date.is_empty()).map(|t| {
-                                            div().text_xs().text_color(p.muted).child(short_day_es(&t.due_date, &today))
+                                            div().flex_none().text_xs().text_color(p.muted).child(short_day_es(&t.due_date, &today))
                                         })),
                                 )
                                 // Fila 4: tira de 3 métricas + botón Facturar si hay horas sin facturar
@@ -3824,7 +3500,7 @@ fn render_home_widget_slot(
                                                 .text_xs()
                                                 .text_color(p.muted)
                                                 .child(format!("Hitos {dn}/{tot}"))
-                                                .child(format!("{:.1} h", (mins as f64 / 60.0 * 10.0).round() / 10.0))
+                                                .child(schwarck_core::work::hours_text(mins))
                                                 .child(if prj_due > 0.01 {
                                                     format!("${prj_due:.0} por cobrar")
                                                 } else if pr.budget > 0.01 {
@@ -3928,7 +3604,7 @@ fn render_home_widget_slot(
                 }
             }
             for po in &app.snapshot.posts {
-                if in_14(&po.date) && po.status != "published" {
+                if in_14(&po.date) && po.status != "publicado" {
                     let title = if po.title.is_empty() { "Publicación".to_string() } else { po.title.clone() };
                     items.push((po.date.clone(), IconName::Megaphone, Tone::Purple, title, UpTarget::Post(po.id.clone())));
                 }
@@ -3941,7 +3617,7 @@ fn render_home_widget_slot(
                     days.push(it.0.clone());
                 }
             }
-            days.truncate(6);
+            days.truncate((shown.limit() + 2) * shown.cards() as usize);
 
             let act = widget_header_with_ctx("upcoming", editing, None, p, cx);
 
@@ -3961,18 +3637,14 @@ fn render_home_widget_slot(
                     .into_any_element()
                 } else {
                     // `<ol className="flex flex-col gap-3">` con la columna del día `w-16 text-xs font-medium text-muted`.
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.0))
+                    widget_columns(shown.cards(), Space::M)
                         .children(days.into_iter().enumerate().map(|(di, day)| {
                             let lbl = short_day_es(&day, &today);
                             let day_items: Vec<_> = items.iter().filter(|i| i.0 == day).cloned().collect();
                             div()
                                 .flex()
                                 .gap(px(12.0))
-                                .child(div().w(px(64.0)).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(lbl))
+                                .child(div().w(px(if shown.tight() { 44.0 } else { 64.0 })).flex_none().pt(px(2.0)).text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(lbl))
                                 .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(4.0)).children(day_items.into_iter().enumerate().map(
                                     |(ii, (_, ico, tone, txt, target))| {
                                         div()
@@ -4009,7 +3681,6 @@ fn render_home_widget_slot(
 
         /* ── 13. Documentos recientes (`widgets.jsx:558-583`) ─────────────── */
         "docs" => {
-            let wsz = WidgetSize::parse(&slot.size);
             let mut recent: Vec<&DocRecord> = app.snapshot.docs.iter().collect();
             recent.sort_by(|a, b| {
                 let ka = if a.updated_at.is_empty() { a.issue_date.as_str() } else { a.updated_at.as_str() };
@@ -4049,7 +3720,7 @@ fn render_home_widget_slot(
                     .into_any_element()
                 } else {
                     div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::S).child(
-                        div().flex().flex_col().gap(px(2.0)).children(recent.into_iter().take(wsz.density().list_limit()).map(|d| {
+                        FillRows::new("hd-rows", shown.lines()).columns(shown.columns()).children(recent.into_iter().take(schwarck_ui::FILL_MAX).map(|d| {
                             let tot = d.totals().total;
                             let did = d.id.clone();
                             let cust = d.customer_name(&app.snapshot.customers);
@@ -4105,6 +3776,7 @@ fn render_home_widget_slot(
             let focused = app.focused_input == Some(app.in_home_notes.entity_id());
             let area = div()
                 .w_full()
+                .flex_1()
                 .min_h(px(160.0))
                 .rounded(px(schwarck_ui::FIELD_RADIUS))
                 .px(px(2.0))
@@ -4112,25 +3784,26 @@ fn render_home_widget_slot(
                 .text_color(p.fg)
                 .when(focused, |el| el.shadow(p.field_focus_ring()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(Textarea::new(&app.in_home_notes).appearance(false));
-            widget_pro("Notas", None, act, false, div().w_full().h_full().child(area), p).into_any_element()
+                .child(Textarea::new(&app.in_home_notes).appearance(false).h_full());
+            widget_pro("Notas", None, act, false, area, p).into_any_element()
         }
 
         /* ── Las funciones nuevas: conversaciones, marketing, portal, Claude, espacios, copia y conexiones ── */
-        "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" => feature_widget(app, slot.id.as_str(), editing, p, cx),
+        "chat" | "mk_week" | "campaigns" | "portal" | "claude" | "spaces" | "backup" | "health" => feature_widget(app, shown, editing, p, cx),
 
         /* ── 15. Lo último que pasó (`Actividad`: densidad Compact=5 / Regular=8 / Expanded=12) ── */
         _ => {
             use schwarck_core::inicio::{FeedLink, activity, rel_day};
-            let wsz = WidgetSize::parse(&slot.size);
             let limit = match wsz.density() {
                 Density::Compact => 5,
                 Density::Regular => 8,
-                Density::Expanded => 12,
-            };
+                Density::Expanded => 10 * shown.columns() as usize,
+            } * shown.rows as usize;
             let s = &app.snapshot;
             let feed = activity(&s.docs, &s.expenses, &s.vendors, &s.customers, &s.leads, limit);
-            let last_idx = feed.len().saturating_sub(1);
+            // A todo lo ancho, en dos columnas: cada una con su propia línea.
+            let per_col = feed.len().div_ceil(shown.columns() as usize).max(1);
+            let total = feed.len();
             let act = widget_header_with_ctx("activity", editing, None, p, cx);
 
             WidgetFrame::new(
@@ -4139,11 +3812,7 @@ fn render_home_widget_slot(
                 if feed.is_empty() {
                     empty_state(IconName::FileText, "Todavía no hay movimiento", "Cobros, facturas, firmas, gastos y clientes nuevos salen aquí.", None, p).into_any_element()
                 } else {
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .children(feed.into_iter().enumerate().map(|(i, item)| {
+                    let mut rows: Vec<AnyElement> = feed.into_iter().enumerate().map(|(i, item)| {
                             // `KIND_ICON` y `KIND_COLOR` de `home/widgets.jsx`.
                             let (ico, tone) = match item.kind {
                                 "in" => (IconName::CircleDollar, Tone::Success),
@@ -4155,7 +3824,7 @@ fn render_home_widget_slot(
                             };
                             let ev = TimelineEvent { icon: ico, tone, title: item.text.clone(), description: None, trailing: rel_day(&item.date, &today) };
                             let link = item.link.clone();
-                            hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, i == last_idx, p).on_click(cx.listener(
+                            hero_timeline_row(ElementId::Name(format!("ha-ev-{i}").into()), &ev, (i + 1) % per_col == 0 || i + 1 == total, p).on_click(cx.listener(
                                 move |this, _ev, window, cx| {
                                     if this.home_editing {
                                         return;
@@ -4167,9 +3836,14 @@ fn render_home_widget_slot(
                                         FeedLink::Expenses => this.go_section(Section::Gastos, cx),
                                     }
                                 },
-                            ))
-                        }))
-                        .into_any_element()
+                            )).into_any_element()
+                        }).collect();
+                    let mut grid = widget_columns(shown.columns(), Space::Xl);
+                    while !rows.is_empty() {
+                        let rest = rows.split_off(per_col.min(rows.len()));
+                        grid = grid.child(div().min_w(px(0.0)).flex().flex_col().children(std::mem::replace(&mut rows, rest)));
+                    }
+                    grid.into_any_element()
                 },
                 p,
             )
@@ -4655,11 +4329,13 @@ pub fn render_leads(
                 })
                 .collect();
             let on_scroll = cx.listener(SchwarckApp::on_kanban_scroll);
+            let on_step = crate::shared::cb1(cx, |this, dx, _w, cx| this.kanban_push(dx, cx));
             Kanban::new("leads-kanban-scroll", p)
                 .scroll_selector("leads-kanban-scroll")
                 .cols_selector("leads-kanban-cols")
                 .handle(&app.kanban_scroll)
                 .on_scroll(on_scroll)
+                .on_step(on_step)
                 .columns(cols)
                 .into_any_element()
         }

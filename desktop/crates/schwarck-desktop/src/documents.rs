@@ -1389,38 +1389,39 @@ fn doc_actions(app: &SchwarckApp, d: &DocRecord, s: &str, t: &DocTotals, linked:
             .on_click(cx.listener(move |this, _ev, w, cx| this.run_doc_action(&id, key, w, cx)))
             .into_any_element();
     }
-    let id_main = id.clone();
-    let primary = group_segment_left("da-main", Some(ico), Some(label.into()), BtnVariant::Primary, BtnSize::Md, p)
-        .on_click(cx.listener(move |this, _ev, w, cx| this.run_doc_action(&id_main, key, w, cx)));
-    let chevron = group_segment_right("da-more", Some(IconName::ChevronDown), None, BtnVariant::Primary, BtnSize::Md, p)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_doc_actions(cx)));
-    let mut wrap = div().relative().child(split_button_shell(primary.into_any_element(), chevron.into_any_element(), true, BtnVariant::Primary, p));
-    if app.doc_actions_open {
-        let items: Vec<AnyElement> = more
-            .into_iter()
-            .map(|(k, label, desc)| {
-                let ico = match k {
-                    "convert-project" => IconName::Folder,
-                    "edit" => IconName::ArrowUpRightFromSquare,
-                    "next-month" => IconName::Calendar,
-                    "void" | "declined" => IconName::Xmark,
-                    _ => IconName::FileText,
-                };
-                let id_k = id.clone();
-                dropdown_item(ElementId::Name(format!("da-{k}").into()), Some(ico), label, (!desc.is_empty()).then(|| desc.into()), None, k == "void", p)
-                    .on_click(cx.listener(move |this, _ev, w, cx| {
-                        this.doc_actions_open = false;
-                        this.run_doc_action(&id_k, k, w, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        // `placement="bottom end"` bajo el `ButtonGroup` `md` (36 px), con la misma separación que los
-        // menús de la barra del `DataGrid` (botón `sm` de 32 px a 38 px).
-        wrap = wrap.child(div().absolute().top(px(42.0)).right(px(0.0)).child(context_menu_popover(app.context_menu_seq, None, items, 256.0, p)));
-    }
-    wrap.into_any_element()
+    let (id_main, id_pick) = (id.clone(), id);
+    let keys: Vec<&'static str> = more.iter().map(|(k, _, _)| *k).collect();
+    let items: Vec<MenuItem> = more
+        .into_iter()
+        .map(|(k, label, desc)| {
+            let ico = match k {
+                "convert-project" => IconName::Folder,
+                "edit" => IconName::ArrowUpRightFromSquare,
+                "next-month" => IconName::Calendar,
+                "void" | "declined" => IconName::Xmark,
+                _ => IconName::FileText,
+            };
+            MenuItem::new(k, label).icon(ico).description(desc).danger(k == "void")
+        })
+        .collect();
+    crate::shared::split_menu(
+        app,
+        "da",
+        ico,
+        label,
+        BtnVariant::Primary,
+        ControlSize::Md,
+        items,
+        256.0,
+        move |this, w, cx| this.run_doc_action(&id_main, key, w, cx),
+        move |this, k, w, cx| {
+            if let Some(k) = keys.iter().copied().find(|x| *x == k) {
+                this.run_doc_action(&id_pick, k, w, cx);
+            }
+        },
+        p,
+        cx,
+    )
 }
 
 /* ── Acciones ──────────────────────────────────────────────────────────── */
@@ -1461,19 +1462,8 @@ impl SchwarckApp {
         cx.notify();
     }
 
-    pub fn toggle_doc_actions(&mut self, cx: &mut Context<Self>) {
-        let open = !self.doc_actions_open;
-        self.close_floating_menus(cx);
-        self.doc_actions_open = open;
-        if open {
-            self.context_menu_seq = self.context_menu_seq.wrapping_add(1);
-        }
-        cx.notify();
-    }
-
     /// `run` de `DocActions`.
     pub fn run_doc_action(&mut self, id: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.doc_actions_open = false;
         match key {
             "pay" => self.open_payment(id, window, cx),
             "edit" => self.open_doc_editor(id, cx),
@@ -1669,7 +1659,6 @@ impl SchwarckApp {
         self.paying_doc = Some(id.to_string());
         self.pay_confirm_over = false;
         self.doc_row_menu = None;
-        self.doc_actions_open = false;
         self.prefill_form(ModalKind::RecordPayment, v, window, cx);
     }
 

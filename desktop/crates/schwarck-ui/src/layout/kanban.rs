@@ -23,7 +23,11 @@ use std::rc::Rc;
 /// Ancho estándar de la sombra lateral en todos los tableros Kanban.
 pub const KANBAN_SHADOW: f32 = 72.0;
 
+/// Cuánto avanza el tablero con cada flecha lateral: una columna.
+pub const KANBAN_STEP: f32 = 280.0;
+
 type ScrollFn = Box<dyn Fn(&ScrollEvent, &mut Window, &mut App) + 'static>;
+type StepFn = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type StatefulWrap = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div> + 'static>;
 type ActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 type PickMenuFn = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -90,6 +94,7 @@ pub struct Kanban {
     cols_selector: Option<SharedString>,
     handle: Option<ScrollHandle>,
     on_scroll: Option<ScrollFn>,
+    on_step: Option<StepFn>,
     top_pad: f32,
     columns: Vec<AnyElement>,
     p: Palette,
@@ -103,6 +108,7 @@ impl Kanban {
             cols_selector: None,
             handle: None,
             on_scroll: None,
+            on_step: None,
             top_pad: 0.0,
             columns: Vec::new(),
             p,
@@ -129,6 +135,13 @@ impl Kanban {
         self
     }
 
+    /// Flechas a los lados cuando quedan columnas fuera: con un ratón sin rueda lateral, la rueda
+    /// baja la página y estas mueven el tablero. Recibe lo que hay que desplazarlo.
+    pub fn on_step(mut self, f: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_step = Some(Rc::new(f));
+        self
+    }
+
     /// Margen superior para círculos flotantes sobre la esquina superior de las tarjetas (Tareas).
     pub fn top_pad(mut self, px_val: f32) -> Self {
         self.top_pad = px_val.max(0.0);
@@ -146,9 +159,49 @@ impl Kanban {
     }
 }
 
+/// Flecha redonda sobre el borde de un tablero.
+fn kanban_arrow(id: String, ico: IconName, dx: f32, step: StepFn, p: Palette) -> Stateful<Div> {
+    let sel = id.clone();
+    div()
+        .id(ElementId::Name(id.into()))
+        .debug_selector(move || sel)
+        .absolute()
+        .top(Space::S.px())
+        .size(ControlSize::Md.height_px())
+        .rounded_token(Radius::Pill)
+        .bg(p.overlay)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.overlay_shadow())
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.surface_tertiary))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(icon(ico, 16.0, p.fg))
+        .on_click(move |_ev, window, cx| step(dx, window, cx))
+}
+
 impl RenderOnce for Kanban {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
+        // Lo que queda fuera se sabe tras medir el tablero una vez: se vuelve a pintar entonces.
+        let measured = window.use_keyed_state(ElementId::Name(format!("{}-measured", self.id).into()), cx, |_, _| false);
+        if !*measured.read(cx) {
+            measured.update(cx, |m, _| *m = true);
+            window.request_animation_frame();
+        }
+        let mut arrows: Vec<AnyElement> = Vec::new();
+        if let (Some(h), Some(step)) = (self.handle.as_ref(), self.on_step) {
+            let (scrolled, total) = (-f32::from(h.offset().x), f32::from(h.max_offset().x));
+            if total > 1.0 && scrolled > 4.0 {
+                arrows.push(kanban_arrow(format!("{}-prev", self.id), IconName::ChevronLeft, KANBAN_STEP, step.clone(), p).left(Space::S.px()).into_any_element());
+            }
+            if total > 1.0 && scrolled < total - 4.0 {
+                arrows.push(kanban_arrow(format!("{}-next", self.id), IconName::ChevronRight, -KANBAN_STEP, step, p).right(Space::S.px()).into_any_element());
+            }
+        }
         let ss_id = ElementId::Name(format!("{}-ss", self.id).into());
         let scroll_id = ElementId::Name(self.id.clone());
 
@@ -185,7 +238,7 @@ impl RenderOnce for Kanban {
         if let Some(h) = self.handle.as_ref() {
             wrapped = wrapped.handle(h);
         }
-        wrapped
+        div().relative().w_full().child(wrapped).children(arrows)
     }
 }
 

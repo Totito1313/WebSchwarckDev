@@ -8,10 +8,10 @@ use std::path::Path;
 
 // Topes actuales en código de producción de `schwarck-desktop/src/*.rs`
 // (se actualizan hacia abajo al cerrar cada fase).
-const MAX_DIV_CALLS: usize = 2_981;
-const MAX_PX_CALLS: usize = 3_843;
+const MAX_DIV_CALLS: usize = 2930;
+const MAX_PX_CALLS: usize = 3737;
 const MAX_RAW_COLORS: usize = 0;
-const MAX_FIXED_HEIGHTS: usize = 110;
+const MAX_FIXED_HEIGHTS: usize = 103;
 
 #[derive(Default)]
 struct FileMetrics {
@@ -22,6 +22,7 @@ struct FileMetrics {
     fixed_h: usize,
     shortcuts: Vec<(usize, String)>,
     underline_tabs: Vec<(usize, String)>,
+    hand_made: Vec<(usize, String)>,
 }
 
 /// Quita bloques `#[cfg(test)]` (desde esa línea hasta el final si el módulo de pruebas está al
@@ -121,6 +122,12 @@ fn count_ident_call(line: &str, needle: &str) -> usize {
     count
 }
 
+/// La galería y los adaptadores son los únicos que tocan `SplitButton` directamente (y la barra de
+/// navegación, cuyo menú es el panel «Crear»).
+fn name_allows(file: &str, piece: &str) -> bool {
+    !(piece == "SplitButton::new(" && matches!(file, "catalog_view.rs" | "shared.rs" | "main.rs"))
+}
+
 fn scan_desktop_src() -> Vec<FileMetrics> {
     let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut entries: Vec<_> = fs::read_dir(&src_dir)
@@ -154,6 +161,13 @@ fn scan_desktop_src() -> Vec<FileMetrics> {
             // Regla fija (#41): todas las pestañas usan el estilo de píldora, nunca subrayado.
             if code.contains("TabsVariant::Underline") {
                 m.underline_tabs.push((*line_no, code.trim().to_string()));
+            }
+            // Piezas que solo se dibujan en `schwarck-ui`: el botón con flecha (`shared::split_menu`)
+            // y las barras repartidas (`SegmentBar`). A mano pierden las esquinas.
+            for forbidden in ["split_button_shell(", "SplitButton::new(", ".flex().rounded_full().overflow_hidden()"] {
+                if code.contains(forbidden) && name_allows(&m.name, forbidden) {
+                    m.hand_made.push((*line_no, code.trim().to_string()));
+                }
             }
         }
         all.push(m);
@@ -189,6 +203,12 @@ fn desktop_ui_metrics_do_not_regress() {
         total_fixed_h <= MAX_FIXED_HEIGHTS,
         "Subió el número de altos fijos `.h(px(..))` en schwarck-desktop: {total_fixed_h} > {MAX_FIXED_HEIGHTS}. Usa `fill_height()` o `ScrollArea`."
     );
+}
+
+#[test]
+fn shared_pieces_are_not_redrawn_by_hand() {
+    let found: Vec<String> = scan_desktop_src().into_iter().flat_map(|f| f.hand_made.into_iter().map(move |(n, s)| format!("{}:{n}: {s}", f.name)).collect::<Vec<_>>()).collect();
+    assert!(found.is_empty(), "Estas piezas ya existen en `schwarck-ui` y se están dibujando a mano:\n{}", found.join("\n"));
 }
 
 #[test]

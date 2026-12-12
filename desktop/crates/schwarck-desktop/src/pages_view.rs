@@ -572,43 +572,27 @@ pub(crate) fn below_start(seq: u64, span: f32, body: Div) -> AnyElement {
 }
 
 /// `NewPageButton`: «Nueva página» (en blanco) y la flecha con las plantillas.
-fn new_page_button(app: &SchwarckApp, place: &'static str, scope: PageScope, small: bool, label: &str, variant: BtnVariant, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
-    let size = if small { BtnSize::Sm } else { BtnSize::Md };
-    let s1 = scope.clone();
-    let main = group_segment_left(ElementId::Name(format!("pg-new-{place}").into()), Some(IconName::Plus), Some(label.to_string().into()), variant, size, p)
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.create_page_now(&s1, "blank", cx)));
-    let arrow = group_segment_right(ElementId::Name(format!("pg-new-more-{place}").into()), Some(IconName::ChevronDown), None, variant, size, p)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |this, _ev, _w, cx| this.toggle_page_menu(PageMenu::New(place), cx)));
-    let mut wrap = div().relative().flex_none().child(split_button_shell(main.into_any_element(), arrow.into_any_element(), variant == BtnVariant::Primary, variant, p));
-    if app.pages_ui.menu == Some(PageMenu::New(place)) {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (key, name, emoji, note) in TEMPLATES {
-            let s = scope.clone();
-            rows.push(
-                dropdown_item(ElementId::Name(format!("pg-tpl-{place}-{key}").into()), Some(emoji_icon(emoji)), name, Some(note.into()), None, false, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.create_page_now(&s, key, cx)))
-                    .into_any_element(),
-            );
-        }
-        let s_imp = scope.clone();
-        rows.push(
-            dropdown_item(
-                ElementId::Name(format!("pg-tpl-{place}-import").into()),
-                Some(IconName::FileArrowUp),
-                "Importar archivos…",
-                Some("Markdown, texto o HTML (Notion, Google Docs…)".into()),
-                None,
-                false,
-                p,
-            )
-            .on_click(cx.listener(move |this, _ev, _w, cx| this.import_pages(s_imp.clone(), cx)))
-            .into_any_element(),
-        );
-        let h = if small { 32.0 } else { 36.0 };
-        wrap = wrap.child(div().absolute().top(px(h + 4.0)).right_0().child(below_end(app.pages_ui.seq, h + 8.0, panel_box(288.0, rows, p))));
-    }
-    wrap
+fn new_page_button(app: &SchwarckApp, place: &'static str, scope: PageScope, small: bool, label: &str, variant: BtnVariant, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let mut items: Vec<MenuItem> = TEMPLATES.into_iter().map(|(key, name, emoji, note)| MenuItem::new(key, name).icon(emoji_icon(emoji)).description(note)).collect();
+    items.push(MenuItem::new("import", "Importar archivos…").icon(IconName::FileArrowUp).description("Markdown, texto o HTML (Notion, Google Docs…)").divider_before(true));
+    let blank = scope.clone();
+    crate::shared::split_menu(
+        app,
+        format!("pg-new-{place}"),
+        IconName::Plus,
+        label.to_string(),
+        variant,
+        if small { ControlSize::Sm } else { ControlSize::Md },
+        items,
+        288.0,
+        move |this, _w, cx| this.create_page_now(&blank, "blank", cx),
+        move |this, k, _w, cx| match TEMPLATES.iter().find(|t| t.0 == k) {
+            Some(t) => this.create_page_now(&scope, t.0, cx),
+            None => this.import_pages(scope.clone(), cx),
+        },
+        p,
+        cx,
+    )
 }
 
 /* ── El árbol (`Tree`) ─────────────────────────────────────────────────── */
@@ -847,7 +831,7 @@ fn overview(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckAp
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Empieza desde una plantilla"))
                     .child(div().text_sm().text_color(p.muted).child("Todo se puede cambiar después.")),
             )
-            .child(div().id("pg-ov-scroll").w_full().overflow_x_scroll().child(templates)),
+            .child(ScrollArea::horizontal("pg-ov-scroll", p.surface).child(templates)),
     );
     let all = &app.snapshot.pages;
     let favs = pages::favorites(all);
@@ -1795,7 +1779,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
         .group(group)
         .min_w(px(0.0))
         .flex_1()
-        .child(div().id(ElementId::Name(format!("pg-tbl-x-{id}").into())).w_full().overflow_x_scroll().child(div().min_w(px(cols as f32 * cell_w + x_w + 2.0)).child(table)))
+        .child(ScrollArea::horizontal(ElementId::Name(format!("pg-tbl-x-{id}").into()), p.surface).child(div().min_w(px(cols as f32 * cell_w + x_w + 2.0)).flex_1().child(table)))
         .child(tools)
         .into_any_element()
 }

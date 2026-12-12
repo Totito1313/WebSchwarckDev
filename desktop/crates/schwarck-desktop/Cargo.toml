@@ -23,3 +23,5 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [dev-dependencies]
 # `TestAppContext` para probar cómo llegan los clics a la isla (sólo en las pruebas).
 gpui = { workspace = true, features = ["test-support"] }
+# Dibujar la app a un PNG sin abrir ninguna ventana (`shots.rs`): solo para las pruebas.
+gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.15", features = ["test-support"] }
