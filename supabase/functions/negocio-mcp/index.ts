@@ -8,10 +8,11 @@
 // lo planificado para el mes.
 //
 // MCP por HTTP («Streamable HTTP») sin sesión: cada POST trae un mensaje JSON-RPC y la respuesta va
-// en JSON. Toca crm_posts y crm_brands. Lo que crea entra como «Idea» o «Guion» (las mismas etapas
-// del escritorio y del teléfono) y llega a los dos en la siguiente sincronización; las marcas que
-// importa no duplican las que ya hay. Nunca aprueba, programa, publica ni borra lo que no creó él,
-// ni borra marcas. Se despliega con verify_jwt = false: la dirección secreta es la llave.
+// en JSON. Toca crm_posts, crm_brands y crm_campaigns. Lo que crea entra como «Idea» o «Guion» (las
+// mismas etapas del escritorio y del teléfono) y llega a los dos en la siguiente sincronización; las
+// marcas y las campañas que importa no duplican las que ya hay. Nunca aprueba, programa, publica ni
+// borra lo que no creó él, ni borra marcas ni campañas, ni termina una campaña ni toca sus anuncios
+// o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
 const env = (k: string) => (globalThis as any).Deno?.env.get(k) ?? '';
 const SUPABASE_URL = env('SUPABASE_URL');
@@ -96,6 +97,31 @@ const BRAND_PROPS: Row = {
   icono: { type: 'string', enum: BRAND_ICONS, description: 'Un icono para reconocerla en la app.' },
 };
 
+// Las campañas, con las claves que guardan el escritorio y el teléfono (`crm_campaigns.data`).
+// «terminada» no está: terminar una campaña lo decide el estudio desde su app.
+const CAMPAIGN_STATUS: Record<string, string> = { planificada: 'planned', en_marcha: 'active' };
+const CAMPAIGN_TYPES: Record<string, string> = { reconocimiento: 'awareness', trafico: 'traffic', interaccion: 'engagement', clientes_potenciales: 'leads', app: 'app', ventas: 'sales' };
+const CHANNELS = ['instagram', 'tiktok', 'facebook', 'youtube', 'linkedin', 'whatsapp'];
+const CURRENCIES = ['USD', 'EUR', 'USDT', 'VES'];
+const CAMPAIGN_COLORS = ['#00b8d4', '#0071bc', '#8e5bd6', '#1f9d46', '#f97316', '#d9a406', '#e0352b', '#1d2126'];
+const CAMPAIGN_PROPS: Row = {
+  nombre: { type: 'string', description: 'El nombre de la campaña (máx. 120).' },
+  marca: { type: 'string', description: 'La marca: su id o su nombre (mira ver_negocio).' },
+  estado: { type: 'string', enum: Object.keys(CAMPAIGN_STATUS), description: 'planificada (por defecto) o en_marcha. Terminarla se hace desde el escritorio.' },
+  desde: { type: 'string', description: 'Primer día, AAAA-MM-DD. Por defecto, hoy.' },
+  hasta: { type: 'string', description: 'Último día, AAAA-MM-DD. Por defecto, 30 días después de «desde».' },
+  objetivo: { type: 'string', description: 'Lo que se quiere conseguir, con sus palabras (máx. 1000).' },
+  tipo: { type: 'string', enum: Object.keys(CAMPAIGN_TYPES), description: 'El tipo de resultado que busca (los objetivos de Meta).' },
+  enlace: { type: 'string', description: 'La página a la que llevan sus publicaciones y sus anuncios (https://…).' },
+  mensaje_clave: { type: 'string', description: 'La idea que repiten todas sus piezas (máx. 300).' },
+  por_semana: { type: 'number', description: 'Publicaciones por semana, de 0 a 30.' },
+  redes: { type: 'array', items: { type: 'string', enum: CHANNELS }, description: 'En qué redes sale.' },
+  presupuesto: { type: 'number', description: 'Lo que se piensa gastar en anuncios.' },
+  moneda: { type: 'string', enum: CURRENCIES, description: 'La del presupuesto. Por defecto, USD.' },
+  leads_esperados: { type: 'number', description: 'Cuántos clientes potenciales se esperan.' },
+  notas: { type: 'string', description: 'Notas para el equipo (máx. 4000).' },
+};
+
 const TOOLS = [
   {
     name: 'ver_negocio',
@@ -170,9 +196,29 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
     annotations: { destructiveHint: true },
   },
+  {
+    name: 'crear_campanas',
+    description: 'Crea campañas (hasta 10 de una vez), con su marca, fechas, objetivo, tipo, enlace, mensaje clave, ritmo, redes y presupuesto. Una con el mismo nombre que otra de la misma marca no se duplica: usa editar_campana. Los anuncios y lo gastado se llevan desde el escritorio.',
+    inputSchema: {
+      type: 'object',
+      properties: { campanas: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'object', properties: CAMPAIGN_PROPS, required: ['nombre', 'marca'], additionalProperties: false } } },
+      required: ['campanas'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'editar_campana',
+    description: 'Completa o corrige una campaña que no ha terminado: solo los campos que mandes; el resto (sus anuncios, lo gastado y el reparto por formato) queda igual. No termina ni borra campañas.',
+    inputSchema: {
+      type: 'object',
+      properties: { campana: { type: 'string', description: 'Su id o su nombre.' }, cambios: { type: 'object', properties: CAMPAIGN_PROPS, additionalProperties: false } },
+      required: ['campana', 'cambios'],
+      additionalProperties: false,
+    },
+  },
 ];
 
-const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (tono, pilares y cadencia de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion) y el estudio lo lleva desde su app. Fechas en AAAA-MM-DD, hora de Venezuela.';
+const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (tono, pilares, cadencia y campañas de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar. Si el plan va dentro de una campaña que no existe, créala con crear_campanas (o corrígela con editar_campana) y nómbrala en cada publicación. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion) y el estudio lo lleva desde su app. Fechas en AAAA-MM-DD, hora de Venezuela.';
 
 // ── De lo que manda Claude a una fila de crm_posts ──
 
@@ -305,6 +351,96 @@ export function toBrand(p: Row, prev?: Row, order = 0): Row {
   const id = prev?.id ?? newBrandId();
   d.id = id;
   return { id, name: d.name, data: d };
+}
+
+export const newCampaignId = () => `mcmp_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 0xffffff)).toString(16)}`;
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const amount = (v: unknown, max: number) => Math.max(0, Math.min(max, Number(v) || 0));
+
+/** Lo que manda Claude, como fila de `crm_campaigns`; `prev` es la de antes cuando se edita. Como
+ *  `new_campaign` del escritorio: planificada, de hoy a 30 días, en USD y con el color que toca. */
+export function toCampaign(p: Row, brands: Row[], prev?: Row, count = 0): Row {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
+  const d: Row = prev
+    ? structuredClone({ name: prev.name, brandId: prev.brand_id, status: prev.status, start: prev.start_date ?? '', end: prev.end_date ?? '', ...(prev.data ?? {}) })
+    : {};
+  if (!prev || has('nombre')) {
+    const n = text(p.nombre, 120);
+    if (!n) throw new Fail('Le falta el nombre.');
+    d.name = n;
+  }
+  if (!prev || has('marca')) {
+    const brand = pick(brands, p.marca, 'marca');
+    d.brandId = brand.id;
+    // Como el escritorio: la campaña va en el espacio de su marca.
+    if (brand.data?.spaceId) d.spaceId = brand.data.spaceId;
+  }
+  if (has('estado') || !prev) {
+    if (has('estado') && !CAMPAIGN_STATUS[p.estado]) throw new Fail('El estado tiene que ser planificada o en_marcha. Terminarla se hace desde el escritorio.');
+    d.status = CAMPAIGN_STATUS[p.estado] ?? 'planned';
+  }
+  for (const [k, key] of [['desde', 'start'], ['hasta', 'end']]) {
+    if (!has(k)) continue;
+    if (p[k] === '' && prev) d[key] = '';
+    else if (typeof p[k] !== 'string' || !validDate(p[k])) throw new Fail(p[k] ? `«${p[k]}» no es una fecha AAAA-MM-DD.` : `«${k}» tiene que ser una fecha AAAA-MM-DD.`);
+    else d[key] = p[k];
+  }
+  if (!prev) {
+    d.start ||= today();
+    d.end ||= addDays(d.start, 30);
+  }
+  if (d.start && d.end && d.end < d.start) throw new Fail('«hasta» no puede ser antes de «desde».');
+  if (has('objetivo')) d.goal = text(p.objetivo, 1000);
+  if (has('tipo')) {
+    if (p.tipo && !CAMPAIGN_TYPES[p.tipo]) throw new Fail(`El tipo tiene que ser uno de: ${Object.keys(CAMPAIGN_TYPES).join(', ')}.`);
+    d.objective = p.tipo ? CAMPAIGN_TYPES[p.tipo] : '';
+  }
+  if (has('enlace')) {
+    const link = text(p.enlace, 500);
+    if (link && !/^https?:\/\//i.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
+    d.url = link;
+  }
+  if (has('mensaje_clave') || has('por_semana') || has('redes')) {
+    const plan: Row = { ...(d.plan ?? {}) };
+    if (has('mensaje_clave')) plan.message = text(p.mensaje_clave, 300);
+    if (has('por_semana')) plan.perWeek = Math.round(amount(p.por_semana, 30));
+    if (has('redes')) {
+      const list = Array.isArray(p.redes) ? p.redes.map((x: unknown) => norm(x)) : [];
+      const wrong = list.filter((x: string) => !CHANNELS.includes(x));
+      if (wrong.length) throw new Fail(`Las redes tienen que ser de: ${CHANNELS.join(', ')}.`);
+      plan.channels = [...new Set(list)];
+    }
+    plan.perWeek ??= 0;
+    d.plan = plan;
+  }
+  if (has('presupuesto')) d.budget = Math.round(amount(p.presupuesto, 1e9) * 100) / 100;
+  if (has('moneda')) {
+    if (!CURRENCIES.includes(p.moneda)) throw new Fail(`La moneda tiene que ser una de: ${CURRENCIES.join(', ')}.`);
+    d.currency = p.moneda;
+  }
+  if (has('leads_esperados')) d.leadsTarget = Math.round(amount(p.leads_esperados, 1e6));
+  if (has('notas')) d.notes = text(p.notas, 4000);
+  if (!prev) {
+    d.currency ??= 'USD';
+    d.color = CAMPAIGN_COLORS[count % CAMPAIGN_COLORS.length];
+    d.origin = 'claude';
+    for (const k of ['goal', 'notes']) d[k] ??= '';
+    d.budget ??= 0;
+    d.spent = 0;
+    d.leadsTarget ??= 0;
+    d.createdAt = new Date().toISOString();
+  }
+  d.updatedAt = new Date().toISOString();
+  const id = prev?.id ?? newCampaignId();
+  d.id = id;
+  return { id, name: d.name, brand_id: d.brandId, status: d.status, start_date: d.start ?? '', end_date: d.end ?? '', data: d };
+}
+
+function campaignLine(c: Row, brands: Row[]): string {
+  const brand = brands.find((b) => b.id === c.brand_id)?.name ?? 'sin marca';
+  const dates = c.start_date || c.end_date ? ` · ${c.start_date || '…'} a ${c.end_date || '…'}` : '';
+  const status = c.status === 'active' ? 'en marcha' : c.status === 'done' ? 'terminada' : 'planificada';
+  return `${c.name} · ${brand}${dates} · ${status} · id ${c.id}`;
 }
 
 export function summary(c: Row, brands: Row[]): string {
@@ -460,6 +596,53 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       await rest('crm_posts', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: { deleted_at: new Date().toISOString() } });
       return reply(`Quitada «${prev.title}».`);
     }
+    case 'crear_campanas': {
+      const items = Array.isArray(args.campanas) ? args.campanas : [];
+      if (!items.length) throw new Fail('Manda al menos una campaña.');
+      if (items.length > 10) throw new Fail('Como mucho 10 por vez.');
+      const [brands, campaigns] = await Promise.all([loadBrands(), loadCampaigns()]);
+      if (!brands.length) throw new Fail('El estudio todavía no tiene marcas: créalas con crear_marcas.');
+      // Una por marca y nombre, contando las que ya hay y las de esta misma carga.
+      const taken = new Set(campaigns.map((c) => `${c.brand_id}|${norm(c.name)}`));
+      const rows: Row[] = [];
+      const skipped: string[] = [];
+      const errors: string[] = [];
+      items.forEach((m: Row, i: number) => {
+        try {
+          const next = toCampaign(m, brands, undefined, campaigns.length + rows.length);
+          const key = `${next.brand_id}|${norm(next.name)}`;
+          if (taken.has(key)) {
+            skipped.push(next.name);
+            return;
+          }
+          rows.push(next);
+          taken.add(key);
+        } catch (e) {
+          errors.push(`#${i + 1} «${String(m?.nombre ?? '').slice(0, 60)}»: ${(e as Error).message}`);
+        }
+      });
+      if (errors.length) throw new Fail(`No se creó nada. Corrige esto y vuelve a intentarlo:\n${errors.join('\n')}`);
+      const saved = rows.length ? await rest('crm_campaigns', '', { method: 'POST', body: rows, headers: { prefer: 'return=representation' } }) : [];
+      const tail = skipped.length ? `\nYa existían en su marca (usa editar_campana para completarlas): ${skipped.join(', ')}.` : '';
+      return reply(saved.length ? `Creadas ${saved.length} campañas (llegan al escritorio y al teléfono al sincronizar):\n${saved.map((c: Row) => campaignLine(c, brands)).join('\n')}${tail}` : `No había campañas nuevas que crear.${tail}`);
+    }
+    case 'editar_campana': {
+      const [brands, campaigns] = await Promise.all([loadBrands(), loadCampaigns()]);
+      const found = pick(campaigns, args.campana, 'campaña');
+      const changes = args.cambios ?? {};
+      if (!Object.keys(changes).length) throw new Fail('No mandaste ningún cambio.');
+      const [prev] = await rest('crm_campaigns', `?id=eq.${q(found.id)}&${ALIVE}&select=id,name,brand_id,status,start_date,end_date,data,server_updated_at`);
+      if (!prev) throw new Fail('No hay ninguna campaña con ese id.');
+      if (prev.status === 'done') throw new Fail('Esa campaña ya terminó: cámbiala desde el escritorio.');
+      const next = toCampaign(changes, brands, prev);
+      const clash = campaigns.find((c) => c.id !== prev.id && c.brand_id === next.brand_id && norm(c.name) === norm(next.name));
+      if (clash) throw new Fail(`Esa marca ya tiene otra campaña llamada «${clash.name}».`);
+      const { id: _id, ...patch } = next;
+      // Solo si nadie la cambió desde que se leyó: así no se pisa lo que hizo el escritorio.
+      const [saved] = await rest('crm_campaigns', `?id=eq.${q(prev.id)}&${ALIVE}&server_updated_at=eq.${encodeURIComponent(prev.server_updated_at)}`, { method: 'PATCH', body: patch, headers: { prefer: 'return=representation' } });
+      if (!saved) throw new Fail('Cambió mientras la editabas: vuelve a pedirlo.');
+      return reply(`Actualizada: ${campaignLine(saved, brands)}`);
+    }
   }
   throw new Fail(`No existe la herramienta «${name}».`);
 }
@@ -484,7 +667,7 @@ export async function handle(msg: Row) {
       return ok(msg.id, {
         protocolVersion: VERSIONS.includes(asked) || /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '1.1.0' },
+        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '1.2.0' },
         instructions: INSTRUCTIONS,
       });
     }

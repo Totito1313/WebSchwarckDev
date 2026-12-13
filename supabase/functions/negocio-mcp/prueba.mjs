@@ -28,11 +28,11 @@ const it = async (what, fn) => {
   console.log(`OK  ${what}`);
 };
 
-await it('arranca y ofrece sus ocho herramientas', async () => {
+await it('arranca y ofrece sus diez herramientas', async () => {
   const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.deepEqual([init.result.serverInfo.name, init.result.protocolVersion], ['schwarck-negocio', '2025-06-18']);
   const { result } = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(result.tools.map((t) => t.name), ['ver_negocio', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'crear_marcas', 'editar_marca', 'borrar_publicacion']);
+  assert.deepEqual(result.tools.map((t) => t.name), ['ver_negocio', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'crear_marcas', 'editar_marca', 'borrar_publicacion', 'crear_campanas', 'editar_campana']);
 });
 await it('ver el negocio, el calendario de una marca y una publicación', async () => {
   const biz = JSON.parse((await call('ver_negocio')).text);
@@ -77,6 +77,51 @@ await it('marcas: importar sin duplicar y completar una', async () => {
   const e = await call('editar_marca', { marca: 'CeroFiao', cambios: { tono: 'Cercano' } });
   assert.equal(e.bad, false, e.text);
   assert.deepEqual([db.crm_brands[0].data.tone, db.crm_brands[0].data.hashtags, db.crm_brands[1].data.tone], ['Cercano', '#CeroFiao', undefined]);
+});
+await it('campañas: crear como el escritorio, sin duplicar en la misma marca', async () => {
+  const before = db.crm_campaigns.length;
+  const r = await call('crear_campanas', { campanas: [
+    { nombre: 'Navidad', marca: 'cerofiao', desde: '2026-12-15', hasta: '2026-12-31', tipo: 'clientes_potenciales', enlace: 'https://cerofiao.com/navidad', mensaje_clave: 'Ahorra en diciembre', por_semana: 4, redes: ['Instagram', 'tiktok', 'instagram'], presupuesto: 120.456, leads_esperados: 30 },
+    { nombre: 'Verano', marca: 'Lion' },
+    { nombre: 'lanzamiento', marca: 'CeroFiao' },
+  ] });
+  assert.equal(r.bad, false, r.text);
+  assert.match(r.text, /Ya existían.*lanzamiento/);
+  assert.equal(db.crm_campaigns.length, before + 2);
+  const [a, b] = db.crm_campaigns.slice(-2);
+  assert.deepEqual([a.name, a.brand_id, a.status, a.start_date, a.end_date], ['Navidad', 'mbrd_001', 'planned', '2026-12-15', '2026-12-31']);
+  assert.deepEqual([a.data.objective, a.data.url, a.data.plan, a.data.budget, a.data.spent, a.data.leadsTarget, a.data.currency, a.data.spaceId, a.data.origin], ['leads', 'https://cerofiao.com/navidad', { message: 'Ahorra en diciembre', perWeek: 4, channels: ['instagram', 'tiktok'] }, 120.46, 0, 30, 'USD', 'sp_sch', 'claude']);
+  assert.match(a.id, /^mcmp_/);
+  assert.equal(a.data.id, a.id);
+  // Sin fechas: de hoy a 30 días, y otro color que la anterior.
+  assert.equal(b.data.spaceId, undefined);
+  assert.equal(Date.parse(`${b.end_date}T12:00:00Z`) - Date.parse(`${b.start_date}T12:00:00Z`), 30 * 86_400_000);
+  assert.notEqual(a.data.color, b.data.color);
+  // Todo o nada, y nunca terminada.
+  const bad = await call('crear_campanas', { campanas: [{ nombre: 'Bien', marca: 'Lion' }, { nombre: 'Mal', marca: 'Lion', desde: '2026-12-20', hasta: '2026-12-01' }, { nombre: 'Rara', marca: 'Lion', estado: 'terminada' }] });
+  assert.ok(bad.bad && /#2/.test(bad.text) && /#3/.test(bad.text), bad.text);
+  assert.equal(db.crm_campaigns.length, before + 2);
+  const biz = JSON.parse((await call('ver_negocio')).text);
+  const navidad = biz.campanas.find((c) => c.nombre === 'Navidad');
+  assert.deepEqual([navidad.tipo, navidad.mensaje_clave, navidad.por_semana], ['Clientes potenciales', 'Ahorra en diciembre', 4]);
+});
+await it('campañas: editar solo lo que viene, sin tocar anuncios ni lo gastado', async () => {
+  const c = db.crm_campaigns[0];
+  c.data.ads = [{ id: 'ad1', name: 'Reel', spent: 40 }];
+  c.data.spent = 40;
+  c.data.plan = { perWeek: 2, formats: { reel: 3 }, message: 'Antes' };
+  const r = await call('editar_campana', { campana: 'Lanzamiento', cambios: { mensaje_clave: 'Ahora', hasta: '2027-01-15', moneda: 'EUR' } });
+  assert.equal(r.bad, false, r.text);
+  assert.deepEqual([c.end_date, c.data.end, c.data.plan, c.data.ads.length, c.data.spent, c.data.currency, c.data.goal, c.name, c.status], ['2027-01-15', '2027-01-15', { perWeek: 2, formats: { reel: 3 }, message: 'Ahora' }, 1, 40, 'EUR', 'Leads', 'Lanzamiento', 'active']);
+  // Otro nombre que ya usa su marca, una fecha al revés o pedir terminarla: no.
+  for (const cambios of [{ nombre: 'navidad' }, { hasta: '2026-11-01' }, { estado: 'terminada' }]) assert.ok((await call('editar_campana', { campana: c.id, cambios })).bad, JSON.stringify(cambios));
+  assert.equal(c.name, 'Lanzamiento');
+  // La que ya terminó, la que no existe y un cambio a la vez que el escritorio: tampoco.
+  db.crm_campaigns.at(-1).status = 'done';
+  assert.ok(/terminó/.test((await call('editar_campana', { campana: db.crm_campaigns.at(-1).id, cambios: { notas: 'x' } })).text));
+  assert.ok((await call('editar_campana', { campana: 'Nadie', cambios: { notas: 'x' } })).bad);
+  fake.loseNextPatch = true;
+  assert.ok(/mientras/.test((await call('editar_campana', { campana: c.id, cambios: { notas: 'x' } })).text));
 });
 await it('la dirección: una inventada no entra', async () => {
   const ping = (t) => serve(new Request(`${BASE}/functions/v1/negocio-mcp/${t}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' }) }));

@@ -4,14 +4,14 @@ Esta guía es para ti, la IA que va a trabajar con el calendario de contenido de
 
 No lleva ninguna llave dentro. La dirección secreta o la llave te la da el dueño aparte.
 
-Actualizada el 12 de diciembre de 2026 (`negocio-mcp` versión 3 y `negocio-api` versión 1).
+Actualizada el 13 de diciembre de 2026 (`negocio-mcp` versión 4 y `negocio-api` versión 1).
 
 ## Lo mínimo, para pegar como instrucciones
 
 ```text
 Trabajas con el calendario de contenido del estudio Schwarck a través del conector «Negocio».
 
-1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas.
+1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas: si falta una campaña, pregunta antes de crearla.
 2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar y publicar lo hace el dueño.
 3. Antes de cargar más de 5 publicaciones, enseña la lista y espera su visto bueno.
 4. Carga todo el lote en una sola llamada (hasta 60). Si una falla, no se carga ninguna: corrige y repite.
@@ -29,14 +29,14 @@ Trabajas con el calendario de contenido del estudio Schwarck a través del conec
 | Para quién | Una IA que admite conectores MCP | Un programa, una automatización o una IA sin MCP |
 | Con qué entras | Una dirección secreta, la misma para todo el estudio | Una llave por aplicación, con sus permisos |
 | Marcas | Ver, crear y completar | Ver, crear y cambiar |
-| Campañas | Solo ver las que no han terminado | Ver, crear y cambiar |
+| Campañas | Ver, crear y cambiar las que no han terminado; nunca terminarlas | Ver, crear y cambiar, también terminarlas y apuntar lo gastado |
 | Publicaciones | Crear y editar en idea o guion; quitar las ideas propias | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
 | Resultados (alcance, clics…) | Solo ver | Apuntar |
 | Copy de Facebook aparte | No | Sí |
 | Evita duplicados al reintentar | No: hay que mirar antes | Sí, con `referencia` |
 | Límite | 20 mensajes por petición | 120 peticiones por minuto y llave |
 
-Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa la API si necesitas tocar campañas o resultados, programar, o si el dueño quiere poder quitarte el acceso a ti sin afectar a los demás.
+Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa la API si necesitas apuntar lo gastado o los resultados, terminar campañas, programar, o si el dueño quiere poder quitarte el acceso a ti sin afectar a los demás.
 
 # Parte 1. El conector MCP
 
@@ -116,13 +116,14 @@ curl -X POST "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp"
 - Aprobar, programar o publicar.
 - Cambiar una publicación que ya está en diseño, aprobada, programada o publicada.
 - Quitar algo que no creó este conector, o una publicación que ya no está en «idea».
-- Borrar marcas.
-- Crear o cambiar campañas.
+- Borrar marcas o campañas.
+- Terminar una campaña, o cambiar una que ya terminó.
+- Tocar los anuncios de una campaña o lo gastado.
 - Ver clientes, facturas, gastos, tareas o cualquier otra parte del negocio.
 
 ## Las herramientas
 
-Hay ocho. Las tres primeras solo leen.
+Hay diez. Las tres primeras solo leen.
 
 ### `ver_negocio`
 
@@ -168,6 +169,14 @@ Parámetro: `marcas`, una lista de 1 a 20. Si ya existe una con el mismo nombre 
 ### `editar_marca`
 
 Parámetros: `marca` (id o nombre) y `cambios`. Manda solo lo que cambia.
+
+### `crear_campanas`
+
+Parámetro: `campanas`, una lista de 1 a 10. Es todo o nada, como las publicaciones. Si su marca ya tiene una campaña con el mismo nombre, se la salta y te lo dice: usa `editar_campana` para completarla.
+
+### `editar_campana`
+
+Parámetros: `campana` (id o nombre) y `cambios`. Manda solo lo que cambia. Sus anuncios, lo gastado y el reparto por formato y por papel se quedan como estaban. No sirve para una campaña que ya terminó.
 
 ## Los campos de una publicación
 
@@ -217,6 +226,31 @@ Solo `nombre` es obligatorio.
 | `pautas` | Qué imágenes usar y qué evitar. Hasta 2000 |
 | `icono` | `briefcase`, `rocket`, `megaphone`, `heart`, `star`, `bulb`, `globe`, `house`, `persons`, `shield`, `bolt`, `palette`, `code`, `book`, `chart`, `box`, `phone`, `wallet`, `flag`, `sparkles`, `tag`, `display`, `money`, `calendar`, `picture`, `wrench`, `thumbs` o `pin` |
 
+## Los campos de una campaña
+
+Al crear, `nombre` y `marca` son obligatorios.
+
+| Campo | Qué es y límite |
+|---|---|
+| `nombre` | Hasta 120. No puede repetirse dentro de la misma marca |
+| `marca` | Id o nombre, sin importar mayúsculas. La campaña va al espacio de su marca |
+| `estado` | `planificada` (por defecto) o `en_marcha`. Terminarla lo hace el dueño |
+| `desde`, `hasta` | `AAAA-MM-DD`. Si faltan al crear, de hoy a 30 días. `hasta` no puede ir antes que `desde` |
+| `objetivo` | Lo que se quiere conseguir, con tus palabras. Hasta 1000 |
+| `tipo` | `reconocimiento`, `trafico`, `interaccion`, `clientes_potenciales`, `app` o `ventas` (los objetivos de Meta) |
+| `enlace` | La página a la que llevan sus publicaciones. Tiene que empezar por `http://` o `https://` |
+| `mensaje_clave` | La idea que repiten todas sus piezas. Hasta 300 |
+| `por_semana` | Publicaciones por semana, de 0 a 30 |
+| `redes` | Lista de `instagram`, `tiktok`, `facebook`, `youtube`, `linkedin` o `whatsapp` |
+| `presupuesto` | Lo que se piensa gastar en anuncios |
+| `moneda` | `USD` (por defecto), `EUR`, `USDT` o `VES` |
+| `leads_esperados` | Cuántos clientes potenciales se esperan |
+| `notas` | Para el equipo. Hasta 4000 |
+
+En `ver_negocio`, el `estado` sale como `planned` o `active` y el `tipo` con su nombre en español («Clientes potenciales»). Al escribir se usan los valores de esta tabla.
+
+Una campaña nueva entra con el mismo color y la misma moneda que le pondría el escritorio, y con lo gastado en 0.
+
 ## Cómo trabajar
 
 ### Planificar un mes
@@ -224,6 +258,7 @@ Solo `nombre` es obligatorio.
 1. `ver_negocio`: el tono, los pilares, la cadencia y las campañas de cada marca.
 2. `ver_calendario` con las fechas del mes: qué hay ya, para no repetir días ni ideas.
 3. Si falta una marca, `crear_marcas`. Si está a medias, `editar_marca`. No inventes tono ni público: pregunta.
+   Si el mes va dentro de una campaña que no existe, pregunta y créala con `crear_campanas`; luego nómbrala en cada publicación.
 4. Prepara la propuesta respetando la cadencia. Reparte los papeles del embudo: casi todo atracción y autoridad, algo de conversión y de comunidad.
 5. Enseña la lista (fecha, marca, título, formato y papel) y espera el visto bueno.
 6. `crear_publicaciones` con todo el lote.
@@ -387,7 +422,7 @@ No lo prometas ni lo intentes:
 - **Entrar con OAuth** para aplicaciones de terceros. De momento, solo llaves.
 - **Avisos automáticos (webhooks)** cuando algo cambia. Usa `cambiadas_desde` cada cierto tiempo.
 - **Subir imágenes o vídeos.** Ni el conector ni la API aceptan archivos.
-- **Los anuncios de una campaña** (presupuesto, gasto y clics de cada uno). Se ven y se cambian solo en el escritorio.
+- **Los anuncios de una campaña** (presupuesto, gasto y clics de cada uno). Se ven y se cambian solo en las apps del estudio, en el escritorio y en el teléfono.
 - **Borrar por la API.**
 
 # Parte 4. El conector de cada cliente

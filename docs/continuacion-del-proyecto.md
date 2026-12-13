@@ -340,6 +340,7 @@ Cómo usar el conector y la API está en `docs/guia-ia-negocio.md`.
 - Campañas y su ficha, con enlace, objetivo, progreso y anuncios.
 - El conector para IA y la API, publicados. Las llaves se crean desde Conexiones.
 - La sincronización automática del escritorio.
+- El conector para IA crea y cambia campañas (13 de diciembre). Falta publicarlo en Supabase con el permiso del dueño.
 
 El detalle de cada entrega, con sus archivos y su commit, está en `PLAN_IMPLANTACION.md`, sección 6.
 
@@ -388,7 +389,6 @@ Por nuestra parte: guardar las llaves cifradas en Supabase Vault, una tarea prog
 ### 6. Más adelante
 
 - Entrada con OAuth en la API, para aplicaciones de terceros.
-- Que el conector pueda crear y cambiar campañas. La API ya puede.
 - Avisos en el teléfono con Firebase. Hace falta `google-services.json`.
 - Widgets y accesos rápidos en Android (cápsula F9).
 
