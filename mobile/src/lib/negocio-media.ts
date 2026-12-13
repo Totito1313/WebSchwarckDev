@@ -281,3 +281,15 @@ export async function pickLogo(): Promise<string | null> {
   if (saved.base64.length * 0.75 > LOGO_MAX_BYTES) throw new Error("El logo pesa demasiado: prueba con uno más sencillo.");
   return `data:${mime};base64,${saved.base64}`;
 }
+
+/**
+ * Elige una imagen tal cual (sin pasarla a JPEG), para los logos extra: conservan su transparencia.
+ * Nada si se cancela.
+ */
+export async function pickImageRaw(): Promise<{ uri: string; type: string; name: string; size?: number } | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false });
+  if (result.canceled || !result.assets?.length) return null;
+  const a = result.assets[0];
+  const type = a.mimeType || (/\.png$/i.test(a.uri) ? "image/png" : /\.webp$/i.test(a.uri) ? "image/webp" : "image/jpeg");
+  return { uri: a.uri, type, name: a.fileName || `logo.${type.split("/")[1] || "png"}`, size: a.fileSize ?? undefined };
+}

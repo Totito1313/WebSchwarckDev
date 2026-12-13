@@ -5,6 +5,7 @@
 // cambia aquí se ve allí y al revés.
 
 import * as Clipboard from "expo-clipboard";
+import * as DocumentPicker from "expo-document-picker";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
@@ -39,8 +40,13 @@ import {
   PAY_METHODS,
   SOCIALS,
   billingExample,
+  LOGO_SLOTS,
   brandColors,
+  brandFileEntry,
+  brandFileMeta,
+  brandFiles,
   brandHues,
+  brandLogo,
   brandText,
   eyebrowOf,
   inkOn,
@@ -61,19 +67,28 @@ import {
   sText,
   siteText,
   spaceTree,
+  toMarketing,
   withBrand,
+  withBrandFile,
+  withBrandLogo,
+  withoutBrandFile,
+  withoutLogo,
 } from "@/lib/negocio-ajustes";
-import type { BrandColor, LibItem } from "@/lib/negocio-ajustes";
+import type { BrandColor, BrandFile, LibItem } from "@/lib/negocio-ajustes";
 import { NG_CURRENCY_CODES, ngUid } from "@/lib/negocio-calc";
-import { pickLogo } from "@/lib/negocio-media";
-import { safeWebsiteUrl } from "@/lib/safe-url";
+import { formatShortDate } from "@/lib/format";
+import { fileUrl, pickImageRaw, pickLogo } from "@/lib/negocio-media";
+import { NEGOCIO_ORIGIN } from "@/lib/negocio-config";
+import { genCrmId, signStorage, storageUri } from "@/lib/negocio-storage";
+import { openSafeHttpUrl, safeWebsiteUrl } from "@/lib/safe-url";
 import { useNegocio } from "@/lib/negocio-store";
-import type { NgData, NgPayTemplate, NgSettings } from "@/lib/negocio-types";
+import type { NgBrand, NgData, NgPayTemplate, NgSettings } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgList, NgRow, useNgUi } from "./NegocioKit";
 import type { NgAjustesTab } from "./NegocioKit";
 import { ColorField } from "./NegocioMarketing";
+import { NgPanelImage } from "./NegocioRich";
 import { ArchivosHoja, ConexionesHoja, CopiaHoja, EspaciosHoja } from "./NegocioSistema";
 
 /** Las tipografías que entienden la web y el escritorio (`portal::FONTS`). */
@@ -471,7 +486,156 @@ function MarcaHoja(): JSX.Element {
         placeholder="El logo siempre con aire alrededor. Nunca sobre fotos recargadas."
         maxLength={4000}
       />
+      <MarcaArchivos />
     </Hoja>
+  );
+}
+
+/**
+ * Logos, documentos de marca y «Llevar a Marketing», como en el escritorio. Se guardan al momento
+ * (el archivo ya está en Supabase), sin esperar a «Guardar».
+ */
+function MarcaArchivos(): JSX.Element | null {
+  const { data, putSettings, put, uploadFile } = useNegocio();
+  const { toast } = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!data) return null;
+  const s = data.settings;
+  const files = brandFiles(s);
+  const linkedId = brandText(s, "marketingId");
+  const linked = linkedId ? data.brands.find((b) => b.id === linkedId) || null : null;
+  const fail = (e: unknown, what: string) => toast.show({ label: e instanceof Error ? e.message : what, variant: "danger" });
+
+  async function setLogo(slot: string): Promise<void> {
+    if (!data) return;
+    setBusy(slot);
+    try {
+      if (slot === "main") {
+        const url = await pickLogo();
+        if (url) putSettings({ ...data.settings, logo: url });
+      } else {
+        const img = await pickImageRaw();
+        if (!img) return;
+        const up = await uploadFile(img, { kind: "logo", ownerTable: "crm_settings", ownerId: "default" });
+        const ref = { id: up.id, bucket: up.bucket || "", path: up.path || "", name: up.name, type: up.type, size: up.size };
+        putSettings(withBrandLogo(data.settings, slot, brandFileEntry(ref, genCrmId("bf"), new Date().toISOString())));
+      }
+      void hapticSuccess();
+    } catch (e) {
+      fail(e, "No se pudo subir el logo.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addDocument(): Promise<void> {
+    if (!data) return;
+    try {
+      const res = await DocumentPicker.getDocumentAsync({ type: ["image/*", "application/pdf"], copyToCacheDirectory: true, multiple: false });
+      if (res.canceled || !res.assets?.length) return;
+      const a = res.assets[0];
+      setBusy("doc");
+      const type = a.mimeType || (/\.pdf$/i.test(a.name) ? "application/pdf" : "image/png");
+      const up = await uploadFile({ uri: a.uri, type, name: a.name, size: a.size ?? undefined }, { kind: "brand_asset", ownerTable: "crm_settings", ownerId: "default" });
+      const ref = { id: up.id, bucket: up.bucket || "", path: up.path || "", name: up.name, type: up.type, size: up.size };
+      putSettings(withBrandFile(data.settings, brandFileEntry(ref, genCrmId("bf"), new Date().toISOString())));
+      void hapticSuccess();
+      toast.show({ label: "Documento añadido a tu marca.", variant: "success" });
+    } catch (e) {
+      fail(e, "No se pudo subir el documento.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function openFile(f: BrandFile): Promise<void> {
+    const url = f.bucket && f.path ? await signStorage(f.bucket, f.path) : `${NEGOCIO_ORIGIN}${fileUrl(f.fileId)}`;
+    if (!url || !(await openSafeHttpUrl(url))) toast.show({ label: "No se pudo abrir el archivo.", variant: "danger" });
+  }
+
+  function toMk(): void {
+    if (!data) return;
+    const item = toMarketing(data.settings, linked, ngUid(), data.brands.length);
+    put("brands", item as unknown as NgBrand);
+    if (!linked) putSettings(withBrand(data.settings, { marketingId: item.id }));
+    void hapticSuccess();
+    toast.show({ label: linked ? "Tu marca está al día en Marketing." : "Tu marca ya está en Marketing.", variant: "success" });
+  }
+
+  return (
+    <>
+      <FormSection title="Logos" />
+      <Text className="-mt-1 text-[11.5px] text-muted">Todas las versiones de tu logo, a mano para descargarlas. Se guardan al momento.</Text>
+      {LOGO_SLOTS.map(([slot, label, note]) => {
+        const f = slot === "main" ? null : brandLogo(s, slot);
+        const has = slot === "main" ? Boolean(sText(s, "logo")) : Boolean(f);
+        return (
+          <View key={slot} className="flex-row items-center gap-3 rounded-2xl border border-border p-3">
+            {slot === "main" ? (
+              <LogoMark s={s} size={48} />
+            ) : f && f.bucket && f.path ? (
+              <View className="h-12 w-12 overflow-hidden rounded-xl bg-surface-secondary">
+                <NgPanelImage url={storageUri({ bucket: f.bucket, path: f.path })} aspectRatio={1} label={label} />
+              </View>
+            ) : (
+              <View className="h-12 w-12 items-center justify-center rounded-xl bg-surface-secondary">
+                <PortalIcon name="picture" size={18} color="#8e8e93" />
+              </View>
+            )}
+            <View className="min-w-0 flex-1">
+              <Text className="text-[13px] font-semibold text-foreground">{label}</Text>
+              <Text className="text-[11px] text-muted">{note}</Text>
+            </View>
+            <PillButton label={has ? "Cambiar" : "Subir"} size="sm" variant="secondary" isLoading={busy === slot} onPress={() => void setLogo(slot)} />
+            {has ? (
+              <PillButton icon="trash-bin" size="sm" variant="ghost" accessibilityLabel={`Quitar el logo ${label}`} onPress={() => putSettings(withoutLogo(data.settings, slot))} />
+            ) : null}
+          </View>
+        );
+      })}
+
+      <FormSection title="Documentos de marca" />
+      {files.length ? (
+        <NgList>
+          {files.map((f) => (
+            <NgRow
+              key={f.id}
+              icon={f.type === "application/pdf" ? "file-text" : "picture"}
+              color="#8e5bd6"
+              title={f.name || "Archivo"}
+              description={brandFileMeta(f, formatShortDate)}
+              onPress={() => void openFile(f)}
+              right={
+                <PillButton
+                  icon="trash-bin"
+                  size="sm"
+                  variant="ghost"
+                  accessibilityLabel={`Quitar ${f.name}`}
+                  onPress={() =>
+                    confirmAction({
+                      title: `¿Quitar «${f.name}»?`,
+                      message: "Se quita de tus documentos de marca. No se puede deshacer.",
+                      confirmLabel: "Quitar",
+                      destructive: true,
+                      onConfirm: () => putSettings(withoutBrandFile(data.settings, f.id)),
+                    })
+                  }
+                />
+              }
+            />
+          ))}
+        </NgList>
+      ) : (
+        <Text className="text-[12px] text-muted">Tu manual de marca, tipografías en PDF o fotos: lo que quieras tener a mano.</Text>
+      )}
+      <PillButton label="Subir documento" icon="arrow-up-from-line" size="sm" variant="secondary" isLoading={busy === "doc"} onPress={() => void addDocument()} />
+
+      <FormSection title="Marketing" />
+      <Text className="-mt-1 text-[11.5px] text-muted">
+        {linked ? "Tu identidad ya es una marca en Marketing. Actualízala si cambiaste colores, letra o tono." : "Tu identidad como una marca más en Marketing, para planear tus propias publicaciones."}
+      </Text>
+      <PillButton label={linked ? "Actualizar en Marketing" : "Llevar a Marketing"} icon="megaphone" size="sm" variant="secondary" onPress={toMk} />
+    </>
   );
 }
 

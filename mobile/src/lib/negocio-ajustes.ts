@@ -805,3 +805,301 @@ export function withoutAd<C extends { spent?: number }>(c: C, id: string): C {
   const spent = Math.max(0, (Number(c.spent) || 0) - gone);
   return { ...c, ads: next, spent: round2(Math.max(spent, next.reduce((s, a) => s + (Number(a.spent) || 0), 0))) };
 }
+
+/* ── Logos extra y documentos de marca (como `negocio.rs` del escritorio) ── */
+
+/** Las versiones del logo: clave, nombre y la nota. La principal es `settings.logo`. */
+export const LOGO_SLOTS: [string, string, string][] = [
+  ["main", "Principal", "Sale en tus documentos."],
+  ["light", "Para fondos oscuros", "La versión clara."],
+  ["icon", "Icono", "El símbolo solo."],
+  ["mono", "Un solo color", "Para sellos y grabados."],
+];
+
+/** Un archivo de «Documentos de marca» (`brand.files[]`) o un logo extra (`brand.logos[slot]`). */
+export interface BrandFile {
+  id: string;
+  fileId: string;
+  bucket?: string;
+  path?: string;
+  name: string;
+  type: string;
+  size: number;
+  addedAt: string;
+}
+
+function brandFileOf(v: Obj): BrandFile {
+  return {
+    id: str(v, "id"),
+    fileId: str(v, "fileId"),
+    bucket: str(v, "bucket") || undefined,
+    path: str(v, "path") || undefined,
+    name: str(v, "name"),
+    type: str(v, "type"),
+    size: Number(v.size) || 0,
+    addedAt: str(v, "addedAt"),
+  };
+}
+
+/** La entrada de un archivo subido a Supabase Storage (la misma forma que guarda el escritorio). */
+export function brandFileEntry(
+  ref: { id: string; bucket: string; path: string; name: string; type: string; size: number },
+  entryId: string,
+  addedAt: string,
+): BrandFile {
+  return { id: entryId, fileId: ref.id, bucket: ref.bucket, path: ref.path, name: ref.name, type: ref.type, size: ref.size, addedAt };
+}
+
+export const brandFiles = (s: NgSettings): BrandFile[] => {
+  const list = brandOf(s).files;
+  return Array.isArray(list) ? list.filter(isObj).map(brandFileOf) : [];
+};
+
+export function brandLogo(s: NgSettings, slot: string): BrandFile | null {
+  const logos = brandOf(s).logos;
+  const v = isObj(logos) ? logos[slot] : null;
+  return isObj(v) ? brandFileOf(v) : null;
+}
+
+/** Añade un documento de marca (el más nuevo primero). */
+export const withBrandFile = (s: NgSettings, f: BrandFile): NgSettings => withBrand(s, { files: [f, ...(Array.isArray(brandOf(s).files) ? (brandOf(s).files as unknown[]) : [])] });
+
+export const withoutBrandFile = (s: NgSettings, id: string): NgSettings =>
+  withBrand(s, { files: (Array.isArray(brandOf(s).files) ? (brandOf(s).files as unknown[]) : []).filter((x) => !(isObj(x) && x.id === id)) });
+
+export const withBrandLogo = (s: NgSettings, slot: string, f: BrandFile): NgSettings =>
+  withBrand(s, { logos: { ...(isObj(brandOf(s).logos) ? (brandOf(s).logos as Obj) : {}), [slot]: f } });
+
+/** Quita un logo; el principal es `settings.logo`. */
+export function withoutLogo(s: NgSettings, slot: string): NgSettings {
+  if (slot === "main") return { ...s, logo: "" };
+  const logos = { ...(isObj(brandOf(s).logos) ? (brandOf(s).logos as Obj) : {}) };
+  delete logos[slot];
+  return withBrand(s, { logos });
+}
+
+/** «PDF · 1,2 MB · 3 dic». */
+export function brandFileMeta(f: BrandFile, date: (iso: string) => string): string {
+  const size = f.size > 1_000_000 ? `${(f.size / 1_000_000).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(f.size / 1000))} KB`;
+  return [f.type === "application/pdf" ? "PDF" : "Imagen", size, f.addedAt ? date(f.addedAt) : ""].filter(Boolean).join(" · ");
+}
+
+/** Tu identidad como una marca más en Marketing (la que ya estaba se pone al día), como `to_marketing`. */
+export function toMarketing(s: NgSettings, existing: NgBrandLike | null, id: string, order: number): NgBrandLike {
+  const hexes = brandColors(s).map((c) => c.hex);
+  const family = (k: string) => FONT_NAMES[k];
+  const fonts: string[] = [];
+  for (const k of [brandText(s, "headingFont"), brandText(s, "bodyFont")]) {
+    const f = family(k);
+    if (f && !fonts.includes(f)) fonts.push(f);
+  }
+  const b: NgBrandLike = existing ? { ...existing } : { id, name: "", order, cadence: 3 };
+  b.name = sText(s, "name") || "Mi negocio";
+  if (sText(s, "industry")) b.industry = sText(s, "industry");
+  if (brandText(s, "voice")) b.tone = brandText(s, "voice");
+  b.fonts = fonts.join(", ");
+  b.colors = {
+    ...(isObj(b.colors) ? b.colors : {}),
+    primary: hexes[0] || "#1d2126",
+    secondary: hexes[1] || "#00b8d4",
+    accent: hexes[2] || "#1f9d46",
+  };
+  if (brandText(s, "guidelines")) b.guidelines = brandText(s, "guidelines");
+  const site = sText(s, "website");
+  if (site) b.link = /^https?:\/\//.test(site) ? site : `https://${site}`;
+  b.own = true;
+  return b;
+}
+
+export interface NgBrandLike {
+  id: string;
+  name: string;
+  [key: string]: unknown;
+}
+
+const FONT_NAMES: Record<string, string> = {
+  inter: "Inter",
+  "dm-sans": "DM Sans",
+  poppins: "Poppins",
+  montserrat: "Montserrat",
+  outfit: "Outfit",
+  "space-grotesk": "Space Grotesk",
+  nunito: "Nunito",
+  playfair: "Playfair Display",
+  fraunces: "Fraunces",
+};
+
+/* ── Datos fiscales por espacio (un cliente que factura con varias empresas) ── */
+
+export interface BillingProfile {
+  id: string;
+  label: string;
+  legalName: string;
+  taxId: string;
+  address: string;
+  email: string;
+  spaceId?: string;
+  [key: string]: unknown;
+}
+
+export function billingProfiles(c: object | null | undefined): BillingProfile[] {
+  const list = c ? (c as Obj).billingProfiles : null;
+  return Array.isArray(list)
+    ? list.filter(isObj).map((b) => ({
+        ...b,
+        id: str(b, "id"),
+        label: str(b, "label"),
+        legalName: str(b, "legalName"),
+        taxId: str(b, "taxId"),
+        address: str(b, "address"),
+        email: str(b, "email"),
+        spaceId: str(b, "spaceId") || undefined,
+      }))
+    : [];
+}
+
+/** Los datos fiscales que tocan a un espacio con ese cliente: los atados al espacio, o los elegidos. */
+export function billingProfileFor(space: NgSpace, customer: object): BillingProfile | null {
+  const list = billingProfiles(customer);
+  return list.find((b) => b.spaceId && b.spaceId === space.id) || list.find((b) => space.billingProfileId && b.id === space.billingProfileId) || null;
+}
+
+/** La copia del cliente en un documento con los datos del perfil encima (razón social, RIF, dirección y correo). */
+export function docCustomerWith(copy: Obj, b: BillingProfile): Obj {
+  const out = { ...copy };
+  if (b.legalName.trim()) out.company = b.legalName.trim();
+  if (b.taxId.trim()) out.taxId = b.taxId.trim();
+  if (b.address.trim()) out.address = b.address.trim();
+  if (b.email.trim()) out.email = b.email.trim();
+  return out;
+}
+
+/**
+ * Guarda en el cliente los datos fiscales con los que factura un espacio (como `space_save_billing`).
+ * Devuelve el cliente cambiado, o nada si no hay que cambiarlo.
+ */
+export function customerWithSpaceBilling(
+  c: Obj,
+  space: NgSpace,
+  fields: { legalName: string; taxId: string; address: string; email: string },
+  newId: string,
+): Obj | null {
+  const list = billingProfiles(c);
+  const empty = !fields.legalName.trim() && !fields.taxId.trim() && !fields.address.trim() && !fields.email.trim();
+  let i = list.findIndex((b) => b.spaceId === space.id);
+  if (i < 0) i = list.findIndex((b) => space.billingProfileId && b.id === space.billingProfileId && !b.spaceId);
+  if (i < 0 && empty) return null;
+  const raw = Array.isArray(c.billingProfiles) ? (c.billingProfiles as unknown[]).filter(isObj) : [];
+  let next: Obj[];
+  if (i >= 0 && empty) {
+    // Sin datos propios: el espacio vuelve a facturar con los del cliente.
+    next = raw.map((b, j) => {
+      if (j !== i) return b;
+      const out = { ...b };
+      delete out.spaceId;
+      return out;
+    });
+  } else if (i >= 0) {
+    next = raw.map((b, j) =>
+      j === i
+        ? { ...b, spaceId: space.id, label: space.name, legalName: fields.legalName.trim(), taxId: fields.taxId.trim(), address: fields.address.trim(), email: fields.email.trim() }
+        : b,
+    );
+  } else {
+    next = [
+      ...raw,
+      { id: newId, label: space.name, legalName: fields.legalName.trim(), taxId: fields.taxId.trim(), address: fields.address.trim(), email: fields.email.trim(), spaceId: space.id },
+    ];
+  }
+  return { ...c, billingProfiles: next };
+}
+
+/* ── El filtro por espacio (como `filter_snapshot_in` del escritorio) ── */
+
+const projectSpaceOf = (data: NgData, projectId?: string): string => {
+  const p = projectId ? data.projects.find((x) => x.id === projectId) : null;
+  return p ? spaceOf(p) : "";
+};
+const brandSpaceOf = (data: NgData, own: string, brandId?: string): string => {
+  if (own) return own;
+  const b = brandId ? data.brands.find((x) => x.id === brandId) : null;
+  return b ? spaceOf(b) : "";
+};
+
+/** El espacio efectivo de una tarea: el de su proyecto; sin proyecto, el suyo. */
+export const taskSpaceOf = (data: NgData, t: { projectId?: string }): string => projectSpaceOf(data, t.projectId) || spaceOf(t);
+
+/**
+ * Lo de un solo espacio (y sus subdivisiones): proyectos, tareas, horas, documentos, gastos, leads,
+ * campañas, publicaciones y páginas. Clientes, catálogo, formas de cobro, proveedores, categorías,
+ * marcas y espacios se quedan todos (son del negocio entero). Vacío: todo tal cual.
+ */
+export function filterBySpace(data: NgData, spaceId: string): NgData {
+  if (!spaceId) return data;
+  const allowed = new Set(withDescendants(data.spaces, spaceId));
+  const ok = (s: string) => Boolean(s) && allowed.has(s);
+  const entrySpace = (e: { projectId?: string; taskId?: string }) => {
+    const byProject = projectSpaceOf(data, e.projectId);
+    if (byProject) return byProject;
+    const t = e.taskId ? data.tasks.find((x) => x.id === e.taskId) : null;
+    return (t && taskSpaceOf(data, t)) || spaceOf(e);
+  };
+  return {
+    ...data,
+    projects: data.projects.filter((p) => ok(spaceOf(p))),
+    tasks: data.tasks.filter((t) => ok(taskSpaceOf(data, t))),
+    time: data.time.filter((e) => ok(entrySpace(e))),
+    docs: data.docs.filter((d) => ok(projectSpaceOf(data, d.projectId) || spaceOf(d))),
+    expenses: data.expenses.filter((x) => ok(spaceOf(x))),
+    leads: data.leads.filter((l) => ok(brandSpaceOf(data, spaceOf(l), l.brandId))),
+    campaigns: data.campaigns.filter((c) => ok(brandSpaceOf(data, spaceOf(c), c.brandId))),
+    posts: data.posts.filter((p) => ok(brandSpaceOf(data, spaceOf(p), p.brandId))),
+    pages: data.pages.filter((pg) => ok(projectSpaceOf(data, typeof pg.projectId === "string" ? pg.projectId : "") || spaceOf(pg))),
+  };
+}
+
+/** Las colecciones cuyas filas pueden llevar su espacio en `spaceId`. */
+export const SPACED_COLS = ["projects", "tasks", "time", "docs", "expenses", "leads", "campaigns", "posts", "pages", "brands"] as const;
+
+/**
+ * Lo nuevo creado con un espacio a la vista se queda en ese espacio, si no tiene otro por su
+ * proyecto o su marca (como `stamp_space` del escritorio), para que no desaparezca al guardarse.
+ */
+export function stampSpace(data: NgData, col: string, item: Obj, spaceId: string): Obj {
+  if (!spaceId || !(SPACED_COLS as readonly string[]).includes(col) || spaceOf(item)) return item;
+  if (typeof item.projectId === "string" && projectSpaceOf(data, item.projectId)) return item;
+  if (typeof item.brandId === "string" && item.brandId) {
+    const b = data.brands.find((x) => x.id === item.brandId);
+    if (b && spaceOf(b)) return item;
+  }
+  return { ...item, spaceId };
+}
+
+/* ── Copias automáticas (como `scheduled_backup` del escritorio) ── */
+
+/** Si se hacen copias automáticas (salvo que se apagaran). */
+export const backupAutoOn = (s: NgSettings): boolean => !(isObj(s.backup) && s.backup.auto === false);
+
+/** Cuántas automáticas se guardan (de 3 a 60, 14 si no se dice). */
+export function backupKeep(s: NgSettings): number {
+  const n = Math.round(Number(isObj(s.backup) ? s.backup.keep : 0) || 0);
+  return n <= 0 ? 14 : Math.min(60, Math.max(3, n));
+}
+
+/** El día (en la hora del teléfono) de una fecha ISO. */
+export function localDayOf(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Un documento nuevo de un cliente con datos fiscales por espacio lleva los de su espacio. */
+export function withDocBilling(data: NgData, doc: NgDoc): NgDoc {
+  if (!doc.customerId) return doc;
+  const c = data.customers.find((x) => x.id === doc.customerId);
+  if (!c || !billingProfiles(c).length) return doc;
+  const sid = projectSpaceOf(data, doc.projectId) || spaceOf(doc);
+  const space = data.spaces.find((x) => x.id === sid);
+  const b = space ? billingProfileFor(space, c) : null;
+  return b ? { ...doc, customer: docCustomerWith((doc.customer || {}) as Obj, b) as NgDoc["customer"] } : doc;
+}

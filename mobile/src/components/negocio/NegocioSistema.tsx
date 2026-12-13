@@ -8,7 +8,7 @@ import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 
 import {
   ChipGroup,
@@ -17,6 +17,7 @@ import {
   FieldBox,
   FormSection,
   Hoja,
+  NumberStepper,
   PillButton,
   PortalIcon,
   ScalePressable,
@@ -35,11 +36,12 @@ import {
   PATRICIO_GROUP,
   SPACE_COLORS,
   SPACE_SWATCHES,
-  backupHash,
-  backupData,
+  backupAutoOn,
+  backupKeep,
+  billingProfileFor,
+  customerWithSpaceBilling,
   childSpace,
   cleanBackup,
-  makeBackup,
   plural,
   spaceHex,
   spaceKeyFrom,
@@ -50,17 +52,18 @@ import {
   spaceUsage,
   withDescendants,
 } from "@/lib/negocio-ajustes";
-import type { BackupMeta, Obj } from "@/lib/negocio-ajustes";
+import type { Obj } from "@/lib/negocio-ajustes";
 import { NG_CURRENCY_CODES, durationText, parseAmount } from "@/lib/negocio-calc";
 import { NEGOCIO_ORIGIN } from "@/lib/negocio-config";
 import { useNegocio } from "@/lib/negocio-store";
-import { BUCKET_BACKUPS, genCrmId, listNgFiles, signStorage, sizeText, uploadNgFile } from "@/lib/negocio-storage";
+import { currentBackupHash, deviceDbId, listRemoteBackups, uploadBackup } from "@/lib/negocio-backup";
+import type { RemoteBackup } from "@/lib/negocio-backup";
+import { genCrmId, listNgFiles, signStorage, sizeText } from "@/lib/negocio-storage";
 import type { NgFileRow } from "@/lib/negocio-storage";
 import type { NgCol, NgData, NgItem, NgSettings, NgSpace } from "@/lib/negocio-types";
 import { hapticSuccess } from "@/lib/portal-store";
 import { openSafeHttpUrl } from "@/lib/safe-url";
 import { SUPABASE_KEY, SUPABASE_URL, supabase } from "@/lib/supabase";
-import { getSyncMeta, setSyncMeta } from "@/lib/sync/db";
 
 import { NgList, NgRow, useNgUi } from "./NegocioKit";
 
@@ -162,6 +165,12 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
   const [budget, setBudget] = useState(existing?.monthlyBudget ? String(existing.monthlyBudget) : "");
   const [moveTo, setMoveTo] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  // Los datos fiscales con los que factura este espacio (los guarda su cliente, como el escritorio).
+  const [fiscal, setFiscal] = useState(() => {
+    const c = existing?.customerId ? data?.customers.find((x) => x.id === existing.customerId) : null;
+    const b = existing && c ? billingProfileFor(existing, c) : null;
+    return { legalName: b?.legalName || "", taxId: b?.taxId || "", address: b?.address || "", email: b?.email || "" };
+  });
   if (!data) return <Missing onClose={ui.close} />;
   if (id && !existing) return <Missing onClose={ui.close} />;
   const back = () => ui.open({ kind: "ajustes", tab: "espacios" });
@@ -200,6 +209,11 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
       return;
     }
     put("spaces", next);
+    const customer = next.customerId ? data.customers.find((c) => c.id === next.customerId) : null;
+    if (customer) {
+      const updated = customerWithSpaceBilling(customer as unknown as Obj, next, fiscal, genCrmId("bp"));
+      if (updated) put("customers", updated as unknown as NgItem);
+    }
     void hapticSuccess();
     toast.show({ label: existing ? "Espacio guardado." : `Espacio ${next.key} creado.`, variant: "success" });
     back();
@@ -296,6 +310,7 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
         onChange={(v) => change({ parentId: v })}
         allowEmpty
         emptyLabel="Primer nivel"
+        placeholder="Primer nivel"
       />
 
       <FormSection title="Facturación" />
@@ -311,7 +326,20 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
         onChange={(v) => change({ customerId: v })}
         allowEmpty
         emptyLabel="Ninguno"
+        placeholder="Ninguno"
       />
+      {sp.customerId ? (
+        <View className="gap-3 rounded-2xl border border-border p-3">
+          <Text className="text-[12.5px] font-semibold text-foreground">Datos fiscales de este espacio</Text>
+          <Text className="-mt-2 text-[11px] text-muted">
+            Para un cliente que factura con varias empresas. Vacíos: se usan los del cliente. Las facturas nuevas de este espacio salen con ellos.
+          </Text>
+          <FieldBox label="Razón social" value={fiscal.legalName} onChangeText={(v) => setFiscal({ ...fiscal, legalName: v })} maxLength={200} />
+          <FieldBox label="RIF o NIF" value={fiscal.taxId} onChangeText={(v) => setFiscal({ ...fiscal, taxId: v })} autoCapitalize="characters" maxLength={40} />
+          <FieldBox label="Dirección fiscal" value={fiscal.address} onChangeText={(v) => setFiscal({ ...fiscal, address: v })} multiline maxLength={600} />
+          <FieldBox label="Correo de facturación" value={fiscal.email} onChangeText={(v) => setFiscal({ ...fiscal, email: v })} keyboardType="email-address" autoCapitalize="none" maxLength={200} />
+        </View>
+      ) : null}
 
       {existing ? (
         <>
@@ -327,6 +355,7 @@ export function SpaceHoja({ id, parentId }: { id?: string | null; parentId?: str
               onChange={setMoveTo}
               allowEmpty
               emptyLabel="Sin espacio"
+              placeholder="Sin espacio"
             />
           ) : null}
         </>
@@ -758,22 +787,6 @@ export function ConexionesHoja(): JSX.Element {
 
 /* ── Copia de seguridad ── */
 
-const DB_ID_KEY = "db:id";
-
-/** El nombre propio de este teléfono para sus copias (como `db_id` del escritorio). */
-function deviceDbId(): string {
-  const have = getSyncMeta(DB_ID_KEY);
-  if (have) return have;
-  const id = genCrmId("db");
-  setSyncMeta(DB_ID_KEY, id);
-  return id;
-}
-
-interface RemoteBackup {
-  row: NgFileRow;
-  meta: BackupMeta;
-}
-
 export function CopiaHoja(): JSX.Element {
   const ui = useNgUi();
   const { data, put, remove, putSettings } = useNegocio();
@@ -782,38 +795,20 @@ export function CopiaHoja(): JSX.Element {
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    listNgFiles()
-      .then((rows) =>
-        setList(
-          rows
-            .filter((r) => r.kind === "backup" && r.meta && typeof r.meta.backup === "object")
-            .map((r) => ({ row: r, meta: (r.meta as { backup: BackupMeta }).backup }))
-            .sort((a, b) => (b.meta.at || "").localeCompare(a.meta.at || "")),
-        ),
-      )
+    listRemoteBackups()
+      .then(setList)
       .catch(() => setList([]));
   }, []);
   useEffect(() => {
     load();
   }, [load]);
 
-  const current = useMemo(() => (data ? backupHash(JSON.stringify(backupData(data))) : ""), [data]);
+  const current = useMemo(() => (data ? currentBackupHash(data) : ""), [data]);
   if (!data) return <Missing onClose={ui.close} />;
 
-  async function backupNow(kind: "manual" | "restore"): Promise<BackupMeta | null> {
-    if (!data) return null;
-    const { text, meta } = makeBackup(data, kind, deviceDbId());
-    await uploadNgFile({
-      kind: "backup",
-      bucket: BUCKET_BACKUPS,
-      name: `negocio-${meta.id.slice(0, 10)}.json`,
-      mime: "application/json",
-      text,
-      meta: { backup: meta },
-      path: `backups/${meta.at.slice(0, 4)}/${meta.at.slice(5, 7)}/${meta.id.toLowerCase()}.json`,
-    });
-    return meta;
-  }
+  const backupNow = (kind: "manual" | "restore") => uploadBackup(data, kind);
+  const backupCfg = (patch: Record<string, unknown>) =>
+    putSettings({ ...data.settings, backup: { ...(data.settings.backup && typeof data.settings.backup === "object" ? data.settings.backup : {}), ...patch } });
 
   async function doBackup(): Promise<void> {
     setBusy("make");
@@ -920,6 +915,22 @@ export function CopiaHoja(): JSX.Element {
           </Text>
         </View>
       </View>
+      <SwitchRow
+        label="Copias automáticas"
+        description="Una al día al abrir el Negocio, si algo cambió. El escritorio hace la suya."
+        value={backupAutoOn(data.settings)}
+        onChange={(v) => backupCfg({ auto: v })}
+      />
+      {backupAutoOn(data.settings) ? (
+        <NumberStepper
+          label="Cuántas automáticas se guardan"
+          value={backupKeep(data.settings)}
+          onChange={(n) => backupCfg({ keep: n })}
+          min={3}
+          max={60}
+          formatValue={(n) => `Las últimas ${n}`}
+        />
+      ) : null}
       <Text className="text-[11.5px] text-muted">
         {BACKUP_COLS.filter(([col]) => (data[col] as unknown[]).length)
           .map(([col, one, many]) => plural((data[col] as unknown[]).length, one, many))
@@ -941,7 +952,7 @@ export function CopiaHoja(): JSX.Element {
                 BACKUP_KIND_LABEL[b.meta.kind] || "Copia",
                 sizeText(Number(b.meta.bytes) || Number(b.row.size_bytes) || 0),
                 plural(b.meta.counts?.docs || 0, "documento", "documentos"),
-                b.meta.db === getSyncMeta(DB_ID_KEY) ? "de este teléfono" : "",
+                b.meta.db === deviceDbId() ? "de este teléfono" : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -982,6 +993,7 @@ export function SpacePicker({ data, value, onChange }: { data: NgData; value: st
       onChange={onChange}
       allowEmpty
       emptyLabel="Sin espacio"
+      placeholder="Sin espacio"
     />
   );
 }
@@ -1000,3 +1012,44 @@ export function SpaceChip({ data, id }: { data: NgData; id: string }): JSX.Eleme
   );
 }
 
+
+/** El espacio a la vista si sigue existiendo y no está archivado; si no, todos. */
+export function activeSpaceFilter(data: NgData | null, id: string): string {
+  if (!id || !data) return "";
+  return data.spaces.some((s) => s.id === id && !s.archived) ? id : "";
+}
+
+/**
+ * La barra de espacios del Negocio (como la del escritorio): «Todos» y cada espacio con su clave y
+ * su color. Con uno elegido, las secciones enseñan solo lo suyo y lo nuevo nace en él.
+ */
+export function SpaceFilterBar({ data }: { data: NgData }): JSX.Element | null {
+  const { spaceFilter, setSpaceFilter } = useNegocio();
+  const tree = spaceTree(data.spaces, false);
+  if (!tree.length) return null;
+  const active = activeSpaceFilter(data, spaceFilter);
+  const chip = (id: string, label: string, hex: string) => {
+    const on = active === id;
+    return (
+      <ScalePressable
+        key={id || "all"}
+        onPress={() => setSpaceFilter(id)}
+        scaleTo={0.95}
+        accessibilityLabel={id ? `Ver solo ${label}` : "Ver todos los espacios"}
+        style={on ? { backgroundColor: hexWithAlpha(hex, 0.18), borderColor: hexWithAlpha(hex, 0.5) } : undefined}
+        className={`flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 ${on ? "" : "border-border bg-surface-secondary"}`}
+      >
+        {id ? <View style={{ backgroundColor: hex }} className="h-2 w-2 rounded-full" /> : <PortalIcon name="layout-cells-large" size={11} color={hex} />}
+        <Text style={on ? { color: hex } : undefined} className={`text-[12px] font-semibold ${on ? "" : "text-foreground"}`}>
+          {label}
+        </Text>
+      </ScalePressable>
+    );
+  };
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingRight: 8 }}>
+      {chip("", "Todos", "#0097b2")}
+      {tree.map(({ space }) => chip(space.id, space.key || space.name, spaceHex(space.color)))}
+    </ScrollView>
+  );
+}

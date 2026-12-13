@@ -30,6 +30,9 @@ import { buildNegocioDemo } from "./negocio-demo";
 import { clearPanelImageCache, recoverPendingPhoto } from "./negocio-media";
 import type { PickedPhoto } from "./negocio-media";
 import { clearSignedStorage, forgetNgFile, uploadNgFile } from "./negocio-storage";
+import { stampSpace, withDocBilling } from "./negocio-ajustes";
+import { scheduledBackup } from "./negocio-backup";
+import { getSyncMeta, setSyncMeta } from "./sync/db";
 import type { NgFileKind } from "./negocio-storage";
 import type {
   NgCol,
@@ -68,6 +71,9 @@ const SECRET_KEY = "schwarck_negocio_panel_pass";
 
 const BATCH = 40;
 const FLUSH_DELAY = 700;
+
+/** Dónde se recuerda el espacio a la vista (el mismo nombre que en el escritorio). */
+const SPACE_FILTER_KEY = "ui:space_filter:v1";
 
 const COLLECTIONS: NgCol[] = [
   "customers",
@@ -181,6 +187,9 @@ interface NegocioContextValue {
   remove: (col: NgCol, id: string) => void;
   /** Datos del negocio (biblioteca de bloques y secciones, firma, logo…). */
   putSettings: (next: NgSettings) => void;
+  /** El espacio a la vista (`""`: todos). Es de este teléfono, como en el escritorio. */
+  spaceFilter: string;
+  setSpaceFilter: (id: string) => void;
   /**
    * Manda ya lo pendiente y espera la respuesta (el servidor numera los documentos).
    * Devuelve false si no se pudo (sin conexión o sesión caducada). En la demo, true.
@@ -537,6 +546,38 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
 
   // ── Carga ──
 
+  // ── El espacio a la vista (de este teléfono: no se sincroniza) ──
+  const [spaceFilter, setSpaceFilterState] = useState<string>(() => {
+    try {
+      return getSyncMeta(SPACE_FILTER_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+  const spaceFilterRef = useRef(spaceFilter);
+  const setSpaceFilter = useCallback((id: string) => {
+    spaceFilterRef.current = id;
+    setSpaceFilterState(id);
+    try {
+      setSyncMeta(SPACE_FILTER_KEY, id);
+    } catch {
+      // sin base local: se recuerda solo en esta sesión
+    }
+  }, []);
+
+  // ── La copia automática del día (como la del escritorio, una vez por día y teléfono) ──
+  const backupDayRef = useRef("");
+  const runScheduledBackup = useCallback(() => {
+    const today = todayIso();
+    const current = dataRef.current;
+    if (backupDayRef.current === today || !current || sourceRef.current !== "live") return;
+    backupDayRef.current = today;
+    void scheduledBackup(current).catch(() => {
+      // Sin red o sin permiso: se intenta la próxima vez que abra.
+      backupDayRef.current = "";
+    });
+  }, []);
+
   const loadLive = useCallback(
     async (fromCache: boolean): Promise<void> => {
       setLoading(true);
@@ -574,6 +615,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
           setError(null);
           setLastSyncAt(nowIso());
           setPending(countCrmOutbox());
+          runScheduledBackup();
           return;
         }
         const fetchCrm = () => api<Partial<NgData> & Record<string, unknown>>("/crm");
@@ -624,7 +666,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
         setLoading(false);
       }
     },
-    [commit, flush],
+    [commit, flush, runScheduledBackup],
   );
 
   useEffect(() => {
@@ -796,8 +838,16 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     (col: NgCol, given: NgItem) => {
       const current = dataRef.current;
       if (!current) return;
+      // Como `save_doc` del escritorio: lo nuevo nace en el espacio a la vista (si no trae uno por
+      // su proyecto o su marca) y un documento nuevo de un cliente con datos fiscales por espacio
+      // lleva los de su espacio.
+      let fresh = given;
+      if (!(current[col] as { id: string }[]).some((x) => x.id === given.id)) {
+        fresh = stampSpace(current, col, given as unknown as Record<string, unknown>, spaceFilterRef.current) as unknown as NgItem;
+        if (col === "docs") fresh = withDocBilling(current, fresh as NgDoc);
+      }
       // En la demo no hay Worker: se numera aquí igual que allí (FAC-2026-0001).
-      const item = sourceRef.current === "demo" && col === "docs" ? numberDemoDoc(given as NgDoc, current.docs) : given;
+      const item = sourceRef.current === "demo" && col === "docs" ? numberDemoDoc(fresh as NgDoc, current.docs) : fresh;
       const next = { ...current, [col]: upsert(current[col] as { id: string }[], item) } as NgData;
       commit(next);
       if (sourceRef.current === "live") {
@@ -1119,6 +1169,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       put,
       remove,
       putSettings,
+      spaceFilter,
+      setSpaceFilter,
       syncNow,
       peekDoc,
       shareDoc,
@@ -1149,6 +1201,8 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       put,
       remove,
       putSettings,
+      spaceFilter,
+      setSpaceFilter,
       syncNow,
       peekDoc,
       shareDoc,

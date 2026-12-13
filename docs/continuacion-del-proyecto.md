@@ -367,6 +367,7 @@ Hecho el 13 de diciembre. El teléfono hace lo mismo que el escritorio y todo pa
 - **Pantallas nuevas:** Cobros y Mi negocio, con Perfil, Marca, Facturación, Formas de cobro, Biblioteca, Espacios, Archivos, Conexiones y Copia de seguridad.
 - **Campos nuevos:** el Catálogo completo, campañas con objetivo, enlace y anuncios, y proyectos con espacio.
 - **Avisos al momento** de todas las tablas que se sincronizan.
+- **Lo último:** logos y documentos de marca, datos fiscales por espacio, filtro por espacio y copias automáticas diarias. Las reglas se prueban con `npm run test:ajustes`.
 
 Falta probarlo con la cuenta del estudio: un mismo dato editado en los dos sitios no debe perder nada.
 

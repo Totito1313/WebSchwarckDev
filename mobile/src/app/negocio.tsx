@@ -20,6 +20,8 @@ import {
 } from "@/components/negocio/NegocioSections";
 import { CobrosSection } from "@/components/negocio/NegocioCobros";
 import { MiNegocioSection } from "@/components/negocio/NegocioAjustes";
+import { SpaceFilterBar, activeSpaceFilter } from "@/components/negocio/NegocioSistema";
+import { filterBySpace } from "@/lib/negocio-ajustes";
 import { HojaPresence } from "@/components/HojaPresence";
 import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { LeadsSection } from "@/components/negocio/NegocioLeads";
@@ -93,7 +95,11 @@ export default function NegocioScreen(): JSX.Element {
     syncPortalsNow,
     disconnect,
     previewDemo,
+    spaceFilter,
   } = useNegocio();
+  // Lo que se ve con el espacio elegido (como el escritorio); las hojas usan todo.
+  const activeSpace = activeSpaceFilter(data, spaceFilter);
+  const view = useMemo(() => (data ? filterBySpace(data, activeSpace) : null), [data, activeSpace]);
   const { notice, clearNotice, pending } = useNegocioSync();
 
   const [section, setSection] = useState<NgSection>(isSection(params.s) ? params.s : "resumen");
@@ -232,6 +238,7 @@ export default function NegocioScreen(): JSX.Element {
           <NgSyncChip />
         </View>
       ) : null}
+      {data ? <SpaceFilterBar data={data} /> : null}
     </View>
   );
 
@@ -286,7 +293,8 @@ export default function NegocioScreen(): JSX.Element {
   );
 
   const sectionNode = (id: NgSection): JSX.Element | null => {
-    if (!data) return null;
+    if (!view) return null;
+    const data = view;
     if (id === "resumen") return <ResumenSection data={data} />;
     if (id === "documentos") return <DocumentosSection data={data} />;
     if (id === "cobros") return <CobrosSection data={data} />;

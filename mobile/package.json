@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs"
+    "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs",
+    "test:ajustes": "node --experimental-strip-types --no-warnings scripts/prueba-ajustes.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",
