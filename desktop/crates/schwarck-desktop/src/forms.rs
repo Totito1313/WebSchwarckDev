@@ -72,6 +72,9 @@ pub enum FieldKind {
     /// La marca de un espacio o una campaña (`marks.rs`): su vista previa sobre el color del campo
     /// `color`, la rejilla de iconos y «Subir imagen» (se recorta a un cuadrado de 96 px).
     Mark,
+    /// Varias opciones a la vez (`ToggleButton` de cada una): las redes de una publicación. El
+    /// valor son las claves elegidas, separadas por comas.
+    Multi(&'static [(&'static str, &'static str)]),
 }
 
 #[derive(Clone, Debug)]
@@ -168,7 +171,7 @@ pub enum Slot {
 }
 
 /// Cuántos `InputState` y `TextareaState` reserva la app para los formularios.
-pub const INPUT_SLOTS: usize = 8;
+pub const INPUT_SLOTS: usize = 12;
 pub const AREA_SLOTS: usize = 3;
 
 /// Reparte los campos entre los controles de la app, en el orden del formulario.
@@ -851,6 +854,11 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 "Al registrar un pago, la factura deja de ser borrador."
             }));
             FormSpec { inline_errors: false, ..base(&format!("Registrar pago · {number}"), &submit, 560.0, fields) }
+        }
+        // Lo de cada portal (calendario, peticiones, tablón, reporte, recursos, reuniones, cifras y leads).
+        ModalKind::PortalItem(f) => {
+            let (title, submit, width, fields, note) = crate::portal_cliente::form_fields(f, values);
+            FormSpec { note: note.map(SharedString::from), ..base(&title, &submit, width, fields) }
         }
         ModalKind::CommandPalette
         | ModalKind::WidgetGallery

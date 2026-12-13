@@ -6,7 +6,7 @@
 //! SCHWARCK_SHOTS=C:/ruta/de/salida cargo test -p schwarck-desktop shots -- --ignored --nocapture
 //! ```
 //! Con `SCHWARCK_SHOTS_ONLY=marketing,inicio` solo salen las que empiezan así, y con
-//! `SCHWARCK_SHOTS_W=1900` la ventana mide ese ancho.
+//! `SCHWARCK_SHOTS_W=1900` la ventana mide ese ancho. Con `SCHWARCK_SHOTS_THEME=claro`, en tema claro.
 
 use crate::{AppTheme, SchwarckApp, Section};
 use gpui::{AppContext, HeadlessAppContext, WindowHandle, px, size};
@@ -230,6 +230,90 @@ fn all_in(s: &mut Studio, b: &'static crate::board::BoardDef, size: &str, h: f32
 }
 
 /// El Portal con dos clientes, sin red.
+/// Lo de un portal de mentira (solo para las capturas): todo lo que lleva cada pestaña.
+fn shots_portal_work() -> crate::portal_cliente::ClienteUi {
+    use schwarck_core::portal_data::*;
+    use serde_json::json;
+    let today = schwarck_core::models::today_iso();
+    let month: String = today.chars().take(7).collect();
+    let day = |d: u32| format!("{month}-{d:02}");
+    let content = [
+        json!({"id": "k1", "title": "Reel: así tostamos el café", "date": day(3), "time": "18:30:00", "channels": ["instagram", "tiktok"], "format": "reel", "status": "review"}),
+        json!({"id": "k2", "title": "Carrusel: 5 métodos de preparación", "date": day(5), "time": "12:00:00", "channels": ["instagram"], "format": "carrusel", "status": "approved", "client_verdict": "approved"}),
+        json!({"id": "k3", "title": "Promo 2x1 los lunes", "date": day(8), "time": "09:00:00", "channels": ["facebook"], "format": "post", "status": "review", "client_verdict": "changes", "client_verdict_name": "Laura", "client_note": "El precio más grande, por favor"}),
+        json!({"id": "k4", "title": "Historia: encuesta de sabores", "date": day(12), "time": "20:00:00", "channels": ["instagram"], "format": "historia", "status": "scheduled"}),
+        json!({"id": "k5", "title": "Vídeo: cata guiada", "date": day(19), "time": "19:00:00", "channels": ["tiktok"], "format": "video", "status": "idea", "origin": "claude"}),
+        json!({"id": "k6", "title": "Post: nuestro equipo", "date": day(2), "time": "11:00:00", "channels": ["instagram"], "format": "post", "status": "published"}),
+    ];
+    let tasks = [
+        json!({"id": "t1", "title": "Mándanos el logo en vectorial", "due_date": day(20), "expects": "file", "priority": "high", "status": "pending"}),
+        json!({"id": "t2", "title": "Fotos del local por la mañana", "due_date": day(22), "expects": "file", "priority": "normal", "status": "submitted", "client_note": "Van 12 fotos"}),
+        json!({"id": "t3", "title": "Aprobar la paleta de color", "expects": "none", "priority": "normal", "status": "done"}),
+    ];
+    let subs = [
+        json!({"id": "s1", "task_id": "t2", "kind": "file", "file_name": "fotos-local.zip", "size": 18_400_000, "author": "Laura", "storage_path": "c1/entregas/u/a.zip", "created_at": format!("{today}T10:00:00Z")}),
+        json!({"id": "s2", "kind": "link", "url": "https://drive.google.com/x", "body": "Ideas para enero", "author": "Carlos", "created_at": format!("{today}T09:00:00Z")}),
+    ];
+    let posts = [
+        json!({"id": "p1", "kind": "announcement", "title": "Arrancamos la campaña del mes", "pinned": true, "origin": "studio", "occurred_at": format!("{today}T08:00:00Z")}),
+        json!({"id": "p2", "kind": "delivery", "title": "Entregado: kit de plantillas", "origin": "studio", "occurred_at": format!("{}T08:00:00Z", day(1))}),
+        json!({"id": "p3", "kind": "announcement", "title": "El sábado cerramos a las 15:00", "origin": "client", "author": "Carlos Ruiz", "occurred_at": format!("{}T08:00:00Z", day(1))}),
+    ];
+    let work = [
+        json!({"id": "w1", "title": "Ajustar la paleta de color", "status": "done", "day": today, "minutes": 45, "category": "Diseño"}),
+        json!({"id": "w2", "title": "Editar el reel de tostado", "status": "doing", "day": today}),
+        json!({"id": "w3", "title": "Plantilla de historias destacadas", "status": "done", "day": today, "minutes": 90}),
+        json!({"id": "w4", "title": "Programar las publicaciones de la semana", "status": "done", "day": day(1), "minutes": 30}),
+    ];
+    let reports = [json!({"day": today, "author": "Carla", "sent_at": "18:15:00", "blockers": "Falta el logo en vectorial"})];
+    let resources = [
+        json!({"id": "r1", "title": "Guía de marca", "kind": "doc", "category": "Marca", "file_name": "guia-marca.pdf", "size": 2_400_000, "storage_path": "c1/recursos/a-guia.pdf"}),
+        json!({"id": "r2", "title": "Plantillas en Canva", "kind": "link", "category": "Diseño", "url": "https://www.canva.com/design/x"}),
+        json!({"id": "r3", "title": "Fotos del producto", "kind": "image", "category": "Diseño", "url": "https://drive.google.com/y", "origin": "client"}),
+    ];
+    let meetings = [
+        json!({"id": "m1", "topic": "Revisión del calendario de enero", "mode": "video", "status": "requested", "duration": 45, "author": "Laura", "options": [format!("{}T15:00:00-04:00", day(15)), format!("{}T10:00:00-04:00", day(16))]}),
+        json!({"id": "m2", "topic": "Sesión de fotos", "mode": "in_person", "status": "confirmed", "duration": 120, "starts_at": format!("{}T09:00:00-04:00", day(27)), "place": "El local"}),
+        json!({"id": "m3", "topic": "Arranque del proyecto", "mode": "video", "status": "done", "duration": 30, "starts_at": format!("{}T09:00:00-04:00", day(1))}),
+    ];
+    let metrics = [
+        json!({"id": "x1", "month": format!("{month}-01"), "channel": "total", "reach": 41200, "followers": 4800, "new_followers": 320, "leads": 38, "clicks": 610, "sales": 2900, "spend": 300, "engagement": 3900, "posts": 18}),
+        json!({"id": "x2", "month": format!("{month}-01"), "channel": "instagram", "reach": 30100, "followers": 4100, "leads": 25, "engagement": 3100}),
+        json!({"id": "x3", "month": format!("{month}-01"), "channel": "tiktok", "reach": 11100, "followers": 700, "leads": 13}),
+    ];
+    let leads = [
+        json!({"id": "l1", "name": "Ana Pérez", "source": "instagram", "stage": "nuevo", "date": today, "contact": "+58 412 000 0000"}),
+        json!({"id": "l2", "name": "Bodega La Esquina", "source": "whatsapp", "stage": "propuesta", "value": 450, "date": day(1)}),
+        json!({"id": "l3", "name": "Mario Gil", "source": "web", "stage": "ganado", "value": 120, "date": day(1)}),
+        json!({"id": "l4", "name": "Rosa Díaz", "source": "referido", "stage": "perdido", "date": day(1)}),
+    ];
+    let data = PortalData {
+        client_id: "c1".into(),
+        content: content.iter().map(ContentItem::from_row).collect(),
+        tasks: tasks.iter().map(TaskItem::from_row).collect(),
+        submissions: subs.iter().map(SubmissionItem::from_row).collect(),
+        posts: posts.iter().map(PostItem::from_row).collect(),
+        work: work.iter().map(WorkLine::from_row).collect(),
+        reports: reports.iter().map(ReportDay::from_row).collect(),
+        resources: resources.iter().map(ResourceItem::from_row).collect(),
+        meetings: meetings.iter().map(MeetingItem::from_row).collect(),
+        metrics: metrics.iter().map(MetricRow::from_row).collect(),
+        leads: leads.iter().map(LeadItem::from_row).collect(),
+    };
+    let today_map = std::collections::BTreeMap::from([
+        ("c1".to_string(), TodayPortal { client_id: "c1".into(), done: 2, doing: 1, minutes: 135.0, needs_studio: 1, to_review: 1, unseen: 1, meetings_requested: 1, ..Default::default() }),
+        ("c2".to_string(), TodayPortal { client_id: "c2".into(), done: 1, minutes: 30.0, posts_today: 1, ..Default::default() }),
+    ]);
+    crate::portal_cliente::ClienteUi {
+        active: "c1".into(),
+        data: Some(data),
+        month,
+        templates: Some(vec![TemplateItem { id: "tp1".into(), kind: "content".into(), name: "Reel de proceso".into(), data: json!({"title": "Reel: proceso", "format": "reel"}) }]),
+        today: Some(today_map),
+        ..Default::default()
+    }
+}
+
 fn portal(s: &mut Studio) {
     use schwarck_core::portal::{Ask, AskKind, ChatMsg, PortalClient, Rating, Week};
     if !s.wanted("portal") {
@@ -263,6 +347,7 @@ fn portal(s: &mut Studio) {
             portal_names: [("c1".to_string(), "Café Aroma".to_string())].into_iter().collect(),
         });
         a.portal_ident_pick("c1", cx);
+        a.portal.work = shots_portal_work();
     });
     for (tab, _) in crate::portal_view::TABS {
         // Sin red, la app dice que no hay sesión: se le pone la de mentira justo antes de dibujar.
@@ -272,6 +357,20 @@ fn portal(s: &mut Studio) {
             a.portal.loading = false;
         });
         s.shot(&format!("portal-{tab}"), 2600.0);
+    }
+    // Las vistas de dentro de cada pestaña de un portal.
+    for (tab, view, name) in [("marketing", "cifras", "portal-marketing-cifras"), ("marketing", "leads", "portal-marketing-leads"), ("cronologia", "reporte", "portal-cronologia-reporte"), ("reuniones", "proximas", "portal-reuniones-proximas"), ("peticiones", "entregas", "portal-peticiones-entregas")] {
+        s.app(|a, _, _| {
+            a.portal.conn = crate::portal_view::Conn::Ready("estudio@schwarck.dev".into());
+            a.portal.tab = tab;
+            match tab {
+                "marketing" => a.portal.work.cal_filter = view,
+                "cronologia" => a.portal.work.crono_view = view,
+                "reuniones" => a.portal.work.meet_filter = view,
+                _ => a.portal.work.task_filter = view,
+            }
+        });
+        s.shot(name, 2600.0);
     }
     s.app(|a, _, _| a.portal.tab = "resumen");
     for (size, h) in [("xs", 2600.0), ("s", 2600.0), ("m", 2600.0), ("xl", 3600.0)] {
@@ -288,7 +387,8 @@ fn shots() {
     };
     s.app(|a, w, cx| {
         fill(a);
-        a.set_theme(AppTheme::Dark, w, cx);
+        let light = std::env::var("SCHWARCK_SHOTS_THEME").is_ok_and(|t| t == "claro");
+        a.set_theme(if light { AppTheme::Light } else { AppTheme::Dark }, w, cx);
         a.go_section(Section::Resumen, cx);
     });
     s.shot("inicio", 1500.0);

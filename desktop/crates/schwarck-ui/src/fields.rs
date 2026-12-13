@@ -50,6 +50,19 @@ pub fn hero_description(text: impl Into<SharedString>, p: Palette) -> Div {
     div().text_xs().text_color(p.muted).child(text.into())
 }
 
+/// Un campo con varias opciones a la vez (las redes de una publicación): su `Label`, las
+/// opciones (`toggle_button` de cada una) en una fila que baja de línea y su `Description`.
+pub fn multi_toggle_field(label: impl Into<SharedString>, required: bool, options: Vec<AnyElement>, description: Option<SharedString>, p: Palette) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_token(Space::Xs)
+        .child(hero_label(label, required, p))
+        .child(div().flex().flex_wrap().gap_token(Space::S).children(options))
+        .when_some(description, |d, text| d.child(hero_description(text, p)))
+}
+
 /// Marco del control (`input.css` / `date-input-group.css`): `h-9 rounded-field bg-field`,
 /// hover `bg-field-hover`, foco `ring-2 ring-focus`, inválido `outline-1 outline-danger`.
 pub fn hero_field_group(control: AnyElement, focused: bool, invalid: bool, p: Palette) -> Div {

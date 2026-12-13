@@ -33,6 +33,7 @@ mod marketing_pages;
 mod marketing_view;
 mod negocio_view;
 mod pages_view;
+mod portal_cliente;
 mod portal_view;
 mod spaces_view;
 mod sync_auto;
@@ -549,6 +550,9 @@ pub enum ModalKind {
     LibEdit,
     /// `PayForm` de Formas de cobro.
     PayEdit,
+    /// Lo de cada portal: publicación, petición, anuncio, trabajo, reporte, recurso, reunión,
+    /// cifras, lead o plantilla (`portal_cliente.rs`).
+    PortalItem(portal_cliente::PortalForm),
 }
 
 /// Estado de `LeadOnboardingModal` (`useState` de cada interruptor y el resultado de `run`).
@@ -3683,6 +3687,7 @@ impl SchwarckApp {
             ModalKind::RecatExpenses => self.submit_recat(&v, cx),
             ModalKind::NewCampaign | ModalKind::EditCampaign => self.submit_campaign(&v, cx),
             ModalKind::NewAd | ModalKind::EditAd => self.submit_ad(&v, cx),
+            ModalKind::PortalItem(f) => self.pc_submit(f, &v, window, cx),
             ModalKind::NewApiKey => self.submit_api_key(&v, cx),
             ModalKind::AddBrandAsset => self.submit_brand_asset(&v, cx),
             ModalKind::AddBrandSvg => self.submit_brand_svg(&v, cx),
@@ -4253,6 +4258,31 @@ impl SchwarckApp {
                 }
                 // «Recibo» de `ExpenseForm`: `UploadButton` («Subir foto o PDF» o «Cambiar»), «Ver» y
                 // «Quitar». Sube a Supabase Storage (`files.rs`); lo del panel viejo se ve en la web.
+                // Varias a la vez (las redes de una publicación): un `ToggleButton` por opción.
+                (FieldKind::Multi(opts), _) => {
+                    let key = f.key;
+                    let current = self.form_values.get(key).cloned().unwrap_or_default();
+                    let chosen: Vec<&str> = current.split(',').filter(|x| !x.is_empty()).collect();
+                    let options: Vec<AnyElement> = opts
+                        .iter()
+                        .map(|&(k, label)| {
+                            schwarck_ui::toggle_button(ElementId::Name(format!("fmu-{key}-{k}").into()), None, Some(SharedString::from(label)), chosen.contains(&k), BtnSize::Sm, p)
+                                .on_click(cx.listener(move |this, _ev, window, cx| {
+                                    let cur = this.form_values.get(key).cloned().unwrap_or_default();
+                                    let mut list: Vec<String> = cur.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect();
+                                    match list.iter().position(|x| x == k) {
+                                        Some(i) => {
+                                            list.remove(i);
+                                        }
+                                        None => list.push(k.to_string()),
+                                    }
+                                    this.set_form_value(key, list.join(","), window, cx);
+                                }))
+                                .into_any_element()
+                        })
+                        .collect();
+                    schwarck_ui::multi_toggle_field(f.label.clone(), f.required, options, desc, p).into_any_element()
+                }
                 // El color de `CampaignForm`: círculos `size-8` y el elegido con su aro.
                 (FieldKind::Swatches(colors), _) => {
                     let key = f.key;

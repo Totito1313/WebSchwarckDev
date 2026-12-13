@@ -24,7 +24,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// `PORTAL_TABS`.
-pub const TABS: [(&str, &str); 5] = [("resumen", "Resumen"), ("chat", "Conversaciones"), ("clientes", "Portales"), ("accesos", "Accesos"), ("identidad", "Identidad")];
+pub const TABS: [(&str, &str); 10] = [
+    ("resumen", "Resumen"),
+    ("chat", "Conversaciones"),
+    ("marketing", "Marketing"),
+    ("peticiones", "Peticiones"),
+    ("cronologia", "Cronología"),
+    ("reuniones", "Reuniones"),
+    ("recursos", "Recursos"),
+    ("clientes", "Portales"),
+    ("accesos", "Accesos"),
+    ("identidad", "Identidad"),
+];
 
 /// Cómo está la entrada con la cuenta del estudio.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -120,6 +131,8 @@ pub struct PortalUi {
     pub np_welcome: Entity<TextareaState>,
     /// Textos que hay que poner en los campos de «Nuevo portal» en el próximo dibujo.
     pub np_fill: Vec<(NpField, String)>,
+    /* Lo de cada portal: calendario, peticiones, cronología, recursos, reuniones y resultados */
+    pub work: crate::portal_cliente::ClienteUi,
 }
 
 /// Los campos de «Nuevo portal» que se rellenan solos.
@@ -303,6 +316,7 @@ impl PortalUi {
             np_email,
             np_welcome,
             np_fill: Vec::new(),
+            work: Default::default(),
         }
     }
 }
@@ -1827,6 +1841,7 @@ impl SchwarckApp {
                 match r {
                     Ok((email, summary, asks, portals)) => {
                         this.portal.conn = Conn::Ready(email);
+                        this.pc_load_today(cx);
                         if summary.is_some() {
                             this.portal.summary = summary;
                         }
@@ -1880,6 +1895,9 @@ impl SchwarckApp {
         if tab == "identidad" {
             self.portal_load_portals(cx);
         }
+        if crate::portal_cliente::is_portal_tab(tab) {
+            self.pc_enter(cx);
+        }
         cx.notify();
     }
 
@@ -1891,6 +1909,9 @@ impl SchwarckApp {
         }
         if self.portal.tab == "chat" {
             self.portal_load_chat(cx);
+        }
+        if crate::portal_cliente::is_portal_tab(self.portal.tab) {
+            self.pc_reload(cx);
         }
         cx.notify();
     }
@@ -2263,7 +2284,7 @@ impl SchwarckApp {
         );
     }
 
-    fn portal_confirm(&mut self, table: &'static str, ids: Vec<String>, heading: String, message: String, cx: &mut Context<Self>) {
+    pub(crate) fn portal_confirm(&mut self, table: &'static str, ids: Vec<String>, heading: String, message: String, cx: &mut Context<Self>) {
         self.alert_seq += 1;
         self.confirm_delete = Some(ConfirmDelete { table, ids, heading, message, close_editor: false });
         cx.notify();
@@ -2290,6 +2311,7 @@ impl SchwarckApp {
                     },
                 );
             }
+            ("__portal_row__", [table, id, ..]) => self.pc_delete_now(table, id, cx),
             ("__portal_mcp_new__", _) => self.portal_claude_issue(cx),
             ("__portal_mcp_off__", _) => self.portal_claude_revoke(cx),
             ("__portal_user__", [uid, ..]) => {
@@ -2982,6 +3004,11 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 "clientes" => IconName::Smartphone,
                 "accesos" => IconName::Persons,
                 "identidad" => IconName::Palette,
+                "marketing" => IconName::Megaphone,
+                "peticiones" => IconName::ListCheck,
+                "cronologia" => IconName::Clock,
+                "recursos" => IconName::Folder,
+                "reuniones" => IconName::Persons,
                 _ => IconName::Bell,
             };
             let tabs = count_tabs(app, "pt-tabs", TABS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), ui.tab, |this, k, cx| this.portal_go_tab(k, cx), p, cx).scrollable("pt-tabs-scroll", p.bg);
@@ -2990,6 +3017,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 "clientes" => portales(app, p, cx),
                 "accesos" => accesos(app, email, p, cx),
                 "identidad" => identidad(app, p, cx),
+                "marketing" | "peticiones" | "cronologia" | "recursos" | "reuniones" => crate::portal_cliente::tab_view(app, p, cx),
                 // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
@@ -2997,11 +3025,13 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
                 .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
                 .when(ui.loading, |b| b.opacity(0.5));
+            // En las pestañas de un portal, la cuenta no se repite: hace falta el sitio para sus mandos.
+            let per_portal = crate::portal_cliente::is_portal_tab(ui.tab);
             let bar = Toolbar::new("pt-bar")
+                .fill_left()
                 .left(tabs)
                 .actions(controls)
-                .action(soft_chip("Conectado", Tone::Success, p))
-                .action(div().text_xs().text_color(p.muted).child(email.clone()))
+                .when(!per_portal, |b| b.action(soft_chip("Conectado", Tone::Success, p)).action(div().text_xs().text_color(p.muted).child(email.clone())))
                 .action(reload);
             div().flex().flex_col().gap_token(Space::L).child(bar).child(view).into_any_element()
         }
@@ -3010,7 +3040,7 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
 }
 
 /// Los botones de cada pestaña, que van a la derecha en la fila de las pestañas.
-fn controls() -> Div {
+pub(crate) fn controls() -> Div {
     div().flex().flex_wrap().items_center().justify_end().gap_token(Space::S)
 }
 
@@ -3354,13 +3384,14 @@ pub const PORTAL_WIDGETS: &[WidgetSpec] = &[
     WidgetSpec { id: "today", title: "Hoy para mandar", desc: "Lo terminado hoy, listo para enviarlo a su portal.", icon: IconName::CircleCheck, sizes: ALL_WIDGET_SIZES, default_size: "xl" },
     WidgetSpec { id: "chat", title: "Conversaciones", desc: "Los hilos con mensajes sin leer.", icon: IconName::Comment, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetSpec { id: "ratings", title: "Valoraciones", desc: "La nota de cada portal en su último mes valorado.", icon: IconName::Star, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "todos", title: "Hoy en todos tus clientes", desc: "Lo de hoy y lo que espera al estudio en cada portal.", icon: IconName::Sun, sizes: ALL_WIDGET_SIZES, default_size: "l" },
     WidgetSpec { id: "brands", title: "Marcas y portales", desc: "Qué marcas tienen ya su portal y crear el que falta.", icon: IconName::Palette, sizes: ALL_WIDGET_SIZES, default_size: "m" },
 ];
 
 pub static PORTAL_BOARD: crate::board::BoardDef = crate::board::BoardDef {
     key: "portal",
     catalog: PORTAL_WIDGETS,
-    default: &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("today", "xl")],
+    default: &[("kpis", "xl"), ("activity", "l"), ("people", "s"), ("asks", "m"), ("sync", "m"), ("brands", "m"), ("chat", "s"), ("ratings", "s"), ("todos", "l"), ("today", "xl")],
 };
 
 fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -3487,6 +3518,7 @@ fn resumen(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyE
             "brands" => brands_portals(app, shown, p, cx),
             "asks" => div().w_full().flex().flex_col().child(asks_panel(app, p, cx)),
             "sync" => sync_panel(app, p, cx),
+            "todos" => crate::portal_cliente::today_widget(app, shown, p, cx),
             _ => today_panel(app, p, cx),
         };
         w.h_full().flex_1().into_any_element()

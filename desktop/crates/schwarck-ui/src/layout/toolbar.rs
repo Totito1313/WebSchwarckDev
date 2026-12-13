@@ -4,6 +4,7 @@
 
 use crate::inputs::SearchField;
 use crate::tokens::{Space, UiTokenExt};
+use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px};
 
 #[derive(IntoElement)]
@@ -13,6 +14,7 @@ pub struct Toolbar {
     filters: Vec<AnyElement>,
     search: Option<AnyElement>,
     actions: Vec<AnyElement>,
+    fill_left: bool,
 }
 
 impl Toolbar {
@@ -23,6 +25,7 @@ impl Toolbar {
             filters: Vec::new(),
             search: None,
             actions: Vec::new(),
+            fill_left: false,
         }
     }
 
@@ -51,6 +54,14 @@ impl Toolbar {
     /// Versión opcional cuando una vista (p. ej. Leads › Análisis) oculta el buscador.
     pub fn search_opt(mut self, field: Option<SearchField>) -> Self {
         self.search = field.map(IntoElement::into_any_element);
+        self
+    }
+
+    /// Las pestañas ocupan lo que dejan los mandos y se deslizan (con su sombra) si no caben, en vez
+    /// de mandar los mandos a otra fila. Solo baja a dos filas si no quedan ni 320 px para ellas.
+    /// Para barras con muchas pestañas (`Tabs::scrollable`).
+    pub fn fill_left(mut self) -> Self {
+        self.fill_left = true;
         self
     }
 
@@ -85,8 +96,14 @@ impl RenderOnce for Toolbar {
             }
             right_items.extend(self.actions);
 
-            let mut out = row.child(div().min_w(px(0.0)).max_w_full().child(left));
+            let left_box = if self.fill_left {
+                div().flex_1().flex_basis(px(0.0)).min_w(px(320.0)).max_w_full().child(left)
+            } else {
+                div().min_w(px(0.0)).max_w_full().child(left)
+            };
+            let mut out = row.child(left_box);
             if !right_items.is_empty() {
+                let fill = self.fill_left;
                 out = out.child(
                     div()
                         .flex()
@@ -94,6 +111,8 @@ impl RenderOnce for Toolbar {
                         .items_center()
                         .justify_end()
                         .gap_token(Space::S)
+                        // Con las pestañas llenando el resto, los mandos guardan su ancho.
+                        .when(fill, |d| d.flex_none())
                         .children(right_items),
                 );
             }

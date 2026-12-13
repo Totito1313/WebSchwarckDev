@@ -259,7 +259,7 @@ Para añadir un widget a Inicio: una línea en `HOME_WIDGETS_CATALOG`, su dibujo
 | Dinero | Cobros y gastos | `dinero_view.rs` | `dinero.rs` |
 | Crecer | Marketing | `marketing_view.rs`, `marketing_hub.rs`, `marketing_pages.rs` | `marketing.rs` |
 | Crecer | Campañas | `marketing_campaigns.rs` | `campaigns.rs` |
-| Crecer | Portal de clientes | `portal_view.rs` | `portal.rs`, `portal_io.rs` |
+| Crecer | Portal de clientes | `portal_view.rs` (Resumen, Conversaciones, Portales, Accesos, Identidad) y `portal_cliente.rs` (Marketing, Peticiones, Cronología, Reuniones, Recursos y «Hoy en todos») | `portal.rs`, `portal_io.rs`, `portal_data.rs`, `portal_data_io.rs` |
 | Negocio | Mi negocio | `negocio_view.rs` | `negocio.rs` |
 | Negocio | Conexiones | `conexiones_view.rs`, `sync_auto.rs` | `health.rs`, `api_keys.rs`, `autosync.rs` |
 | Negocio | Espacios | `spaces_view.rs` | `spaces.rs` |
