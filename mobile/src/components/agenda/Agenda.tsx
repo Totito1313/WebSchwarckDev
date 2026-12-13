@@ -834,10 +834,15 @@ function MonthCalendar({
   const gridStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -selRow * CAL_ROW * (1 - progress.value) }],
   }));
-  const wrapStyle = useAnimatedStyle(() =>
-    hideCollapsed
-      ? { height: progress.value * (LETTERS_H + weeks.length * CAL_ROW), opacity: progress.value }
-      : {},
+  // Siempre valores explícitos: Reanimated conserva el último estilo aplicado, y al
+  // pasar de semana (oculto) a día tiene que volver a su alto.
+  const rows = weeks.length;
+  const wrapStyle = useAnimatedStyle(
+    () =>
+      hideCollapsed
+        ? { height: progress.value * (LETTERS_H + rows * CAL_ROW), opacity: progress.value }
+        : { height: LETTERS_H + CAL_ROW + progress.value * (rows - 1) * CAL_ROW, opacity: 1 },
+    [hideCollapsed, rows],
   );
 
   const swipe = useMemo(
