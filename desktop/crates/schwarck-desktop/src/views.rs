@@ -4808,7 +4808,7 @@ pub fn render_desktop_settings(
                     .gap_token(Space::S)
                     .child(
                         hero_button_icon("set-login", if app.session_email.is_some() { IconName::ArrowsRotateRight } else { IconName::PersonPlus }, if app.session_email.is_some() { "Sincronizar ahora" } else { "Iniciar sesión" }, BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, w, cx| {
-                            if this.session_email.is_some() {
+                            if !this.sync_needs_login() {
                                 this.trigger_sync(cx);
                             } else {
                                 this.open_modal(ModalKind::Login, w, cx);

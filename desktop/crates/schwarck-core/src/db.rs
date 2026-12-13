@@ -326,19 +326,85 @@ impl LocalDb {
         Ok(out)
     }
 
-    pub fn ack_outbox(&self, id: &str) -> Result<()> {
+    /// Quita de la cola un cambio que ya subió. Si la fila se volvió a tocar mientras subía, el
+    /// cambio nuevo se queda (su `created_at` es otro) y sube en la siguiente vuelta.
+    pub fn ack_outbox(&self, item: &OutboxItem) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");
-        conn.execute("DELETE FROM outbox WHERE id = ?1", params![id])?;
+        conn.execute("DELETE FROM outbox WHERE id = ?1 AND created_at = ?2", params![item.id, item.created_at])?;
         Ok(())
     }
 
-    pub fn fail_outbox(&self, id: &str, err: &str) -> Result<()> {
+    /// Apunta por qué el servidor no aceptó un cambio (si sigue siendo ese cambio).
+    pub fn fail_outbox(&self, item: &OutboxItem, err: &str) -> Result<()> {
         let conn = self.conn.lock().expect("sqlite lock poisoned");
-        conn.execute(
-            "UPDATE outbox SET retries = retries + 1, last_error = ?1 WHERE id = ?2",
-            params![err, id],
-        )?;
+        conn.execute("UPDATE outbox SET retries = retries + 1, last_error = ?1 WHERE id = ?2 AND created_at = ?3", params![err, item.id, item.created_at])?;
         Ok(())
+    }
+
+    /// Lo cambiado aquí que todavía no se intentó subir: cuántos son y cuándo fue el último. Los que
+    /// el servidor rechazó no cuentan hasta que se vuelven a tocar, ni los espacios si aún no los conoce.
+    pub fn fresh_outbox(&self) -> Result<(u64, String)> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        Ok(conn.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(created_at), '') FROM outbox WHERE scope = 'crm' AND last_error IS NULL
+               AND (tbl <> ?1 OR EXISTS (SELECT 1 FROM sync_meta WHERE key = ?2))",
+            params![crate::spaces::SPACES_TABLE, crate::spaces::SPACES_READY_META_KEY],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)),
+        )?)
+    }
+
+    /// Los cambios que el servidor no aceptó, con su motivo.
+    pub fn rejected_outbox(&self) -> Result<Vec<OutboxItem>> {
+        Ok(self.list_outbox("crm")?.into_iter().filter(|i| i.last_error.is_some()).collect())
+    }
+
+    /// «Descartar»: deja de intentar subir lo que el servidor no acepta. La fila sigue en este equipo.
+    pub fn discard_rejected(&self) -> Result<usize> {
+        let conn = self.conn.lock().expect("sqlite lock poisoned");
+        Ok(conn.execute("DELETE FROM outbox WHERE scope = 'crm' AND last_error IS NOT NULL", [])?)
+    }
+
+    /// Aplica una fila bajada del servidor sin pisar lo que se cambió aquí y aún no sube: esa fila se
+    /// deja como está (sube después y vuelve a bajar). Los ajustes del negocio van todos en una fila,
+    /// así que se juntan clave a clave. Devuelve si cambió algo de lo que se ve.
+    pub fn apply_pulled_row(&self, tbl: &str, row_id: &str, row: &Value, server_updated_at: &str, deleted_at: Option<&str>) -> Result<bool> {
+        let body = pulled_body(tbl, row_id, row);
+        let settings = tbl == "crm_settings";
+        let mut conn = self.conn.lock().expect("sqlite lock poisoned");
+        let tx = conn.transaction()?;
+        let old: Option<(String, Option<String>)> = tx.query_row("SELECT json, deleted_at FROM crm_rows WHERE tbl = ?1 AND id = ?2", params![tbl, row_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let local: Option<Value> = old.as_ref().and_then(|(j, _)| serde_json::from_str(j).ok());
+        let outbox_id = format!("crm:{tbl}:{row_id}");
+        let pending = tx.query_row("SELECT 1 FROM outbox WHERE id = ?1", params![outbox_id], |_| Ok(())).optional()?.is_some();
+        let mut next = body.clone();
+        if settings {
+            if pending && let Some(mine) = &local {
+                let base: Option<Value> = tx.query_row("SELECT value FROM sync_meta WHERE key = ?1", params![SETTINGS_BASE_META_KEY], |r| r.get::<_, String>(0)).optional()?.and_then(|s| serde_json::from_str(&s).ok());
+                next = match &base {
+                    Some(b) => merge3(b, mine, &body),
+                    None => fill_missing(&body, mine),
+                };
+                tx.execute("UPDATE outbox SET payload = ?1 WHERE id = ?2", params![serde_json::to_string(&next)?, outbox_id])?;
+            }
+            tx.execute(
+                "INSERT INTO sync_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![SETTINGS_BASE_META_KEY, serde_json::to_string(&body)?],
+            )?;
+        } else if pending {
+            return Ok(false);
+        }
+        let was_deleted = old.as_ref().is_some_and(|(_, d)| d.is_some());
+        let changed = match &old {
+            None => deleted_at.is_none(),
+            Some(_) => local.as_ref().map(|v| unwrap_pulled(tbl, row_id, v.clone())).as_ref() != Some(&next) || was_deleted != deleted_at.is_some(),
+        };
+        tx.execute(
+            "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(tbl, id) DO UPDATE SET json = excluded.json, server_updated_at = excluded.server_updated_at, deleted_at = excluded.deleted_at",
+            params![tbl, row_id, serde_json::to_string(&next)?, server_updated_at, deleted_at],
+        )?;
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn stats(&self) -> Result<LocalDbStats> {
@@ -386,6 +452,47 @@ impl LocalDb {
     pub(crate) fn conn(&self) -> &Arc<Mutex<Connection>> {
         &self.conn
     }
+}
+
+/// Los ajustes del servidor tal como bajaron la última vez: para saber qué lado cambió cada clave.
+const SETTINGS_BASE_META_KEY: &str = "crm:settings:base:v1";
+
+/// Junta dos versiones que salieron de `base`: lo que solo cambió un lado se queda como lo dejó ese
+/// lado y, si los dos cambiaron lo mismo, manda lo de este equipo.
+fn merge3(base: &Value, mine: &Value, theirs: &Value) -> Value {
+    if mine == theirs || mine == base {
+        return theirs.clone();
+    }
+    if theirs == base {
+        return mine.clone();
+    }
+    let (Value::Object(m), Value::Object(t)) = (mine, theirs) else { return mine.clone() };
+    let empty = serde_json::Map::new();
+    let b = base.as_object().unwrap_or(&empty);
+    let mut out = serde_json::Map::new();
+    for k in m.keys().chain(t.keys().filter(|k| !m.contains_key(*k))) {
+        let kept = match (m.get(k), t.get(k)) {
+            (Some(x), Some(y)) => Some(merge3(b.get(k).unwrap_or(&Value::Null), x, y)),
+            // Falta en un lado: lo quitó ese lado (si estaba igual en la base) o lo añadió el otro.
+            (Some(x), None) | (None, Some(x)) => (b.get(k) != Some(x)).then(|| x.clone()),
+            (None, None) => None,
+        };
+        if let Some(v) = kept {
+            out.insert(k.clone(), v);
+        }
+    }
+    Value::Object(out)
+}
+
+/// La primera vez no hay con qué comparar: manda lo del servidor y se añade lo que solo está aquí.
+fn fill_missing(theirs: &Value, mine: &Value) -> Value {
+    let (Value::Object(t), Value::Object(m)) = (theirs, mine) else { return theirs.clone() };
+    let mut out = t.clone();
+    for (k, v) in m {
+        let joined = out.get(k).map_or_else(|| v.clone(), |x| fill_missing(x, v));
+        out.insert(k.clone(), joined);
+    }
+    Value::Object(out)
 }
 
 /// Una fila tal como la manda `crm_sync_pull` (`{ id, data: {..}, server_updated_at, … }`).
@@ -456,8 +563,56 @@ mod tests {
         assert_eq!(outbox.len(), 1);
         assert_eq!(outbox[0].op, "delete");
 
-        db.ack_outbox(&id).expect("ack");
-        assert_eq!(db.stats().expect("stats").pending_outbox, 0);
+        // Lo que se tocó mientras subía no se da por subido.
+        let sent = outbox[0].clone();
+        db.upsert_crm_local("crm_customers", "m_test_cust1", &json!({ "id": "m_test_cust1", "name": "Otra" })).expect("edit");
+        db.ack_outbox(&sent).expect("ack");
+        db.fail_outbox(&sent, "rechazado").expect("fail");
+        let again = db.list_outbox("crm").expect("outbox");
+        assert_eq!((again.len(), again[0].op.as_str(), again[0].last_error.clone()), (1, "upsert", None));
+        assert_eq!(again[0].id, id);
+        assert_eq!(db.fresh_outbox().expect("fresh"), (1, again[0].created_at.clone()));
+        db.fail_outbox(&again[0], "rechazado").expect("fail");
+        assert_eq!((db.fresh_outbox().expect("fresh").0, db.rejected_outbox().expect("rejected").len()), (0, 1));
+        assert_eq!(db.discard_rejected().expect("discard"), 1);
+        assert_eq!((db.stats().expect("stats").pending_outbox, db.list_crm_rows("crm_customers").expect("list").len()), (0, 1));
+    }
+
+    #[test]
+    fn a_pull_never_overwrites_what_was_just_written_here() {
+        let db = LocalDb::open_in_memory().expect("open_in_memory");
+        let at = "2026-12-12T10:00:00+00:00";
+        let server = |name: &str| json!({ "id": "c1", "data": { "name": name }, "server_updated_at": at });
+        assert!(db.apply_pulled_row("crm_customers", "c1", &server("Servidor"), at, None).expect("nueva"));
+        assert!(!db.apply_pulled_row("crm_customers", "c1", &server("Servidor"), at, None).expect("igual"), "lo mismo otra vez no cambia nada");
+        db.upsert_crm_local("crm_customers", "c1", &json!({ "id": "c1", "name": "Escrito aquí" })).expect("edit");
+        assert!(!db.apply_pulled_row("crm_customers", "c1", &server("Del teléfono"), at, None).expect("pendiente"));
+        assert_eq!(db.get_crm_row("crm_customers", "c1").unwrap().unwrap()["name"], "Escrito aquí");
+        // Ya subido, lo del servidor vuelve a mandar, también una baja.
+        db.ack_outbox(&db.list_outbox("crm").unwrap()[0]).unwrap();
+        assert!(db.apply_pulled_row("crm_customers", "c1", &server("Del teléfono"), at, None).unwrap());
+        assert!(db.apply_pulled_row("crm_customers", "c1", &server("Del teléfono"), at, Some(at)).unwrap());
+        assert!(db.get_crm_row("crm_customers", "c1").unwrap().is_none());
+    }
+
+    #[test]
+    fn settings_changed_on_both_sides_are_joined_key_by_key() {
+        let db = LocalDb::open_in_memory().expect("open_in_memory");
+        let at = "2026-12-12T10:00:00+00:00";
+        let pull = |data: Value| db.apply_pulled_row("crm_settings", "default", &json!({ "id": "default", "data": data, "server_updated_at": at }), at, None).expect("pull");
+        pull(json!({ "name": "Estudio", "phone": "1", "old": true, "home": { "notes": "a", "layout": [1] } }));
+        // Aquí cambian las notas y se quita una clave; en el teléfono, el nombre y la disposición.
+        db.upsert_crm_local("crm_settings", "default", &json!({ "name": "Estudio", "phone": "1", "home": { "notes": "b", "layout": [1] }, "nuevo": 5 })).unwrap();
+        assert!(pull(json!({ "name": "Schwarck", "phone": "1", "old": true, "home": { "notes": "a", "layout": [2] } })));
+        let want = json!({ "name": "Schwarck", "phone": "1", "home": { "notes": "b", "layout": [2] }, "nuevo": 5 });
+        assert_eq!(db.get_crm_row("crm_settings", "default").unwrap().unwrap(), want);
+        assert_eq!(db.list_outbox("crm").unwrap()[0].payload, want, "y eso es lo que sube");
+        assert_eq!(merge3(&json!(1), &json!(2), &json!(3)), json!(2), "si cambian lo mismo, manda lo de aquí");
+        // Un equipo que nunca había bajado los ajustes no pisa los del negocio con los de fábrica.
+        let fresh = LocalDb::open_in_memory().expect("open_in_memory");
+        fresh.upsert_crm_local("crm_settings", "default", &json!({ "name": "", "home": { "notes": "mías" } })).unwrap();
+        fresh.apply_pulled_row("crm_settings", "default", &json!({ "id": "default", "data": { "name": "Schwarck", "home": { "layout": [2] } }, "server_updated_at": at }), at, None).unwrap();
+        assert_eq!(fresh.get_crm_row("crm_settings", "default").unwrap().unwrap(), json!({ "name": "Schwarck", "home": { "layout": [2], "notes": "mías" } }));
     }
 
     #[test]

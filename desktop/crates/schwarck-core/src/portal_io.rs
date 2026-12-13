@@ -38,9 +38,8 @@ pub async fn connect(db: &LocalDb, anon_key: &str) -> Result<PortalConn> {
     client.set_access_token(Some(sess.access_token.clone()));
     let user = match client.auth_user().await {
         Ok(u) => u,
-        Err(_) if !sess.refresh_token.is_empty() => {
-            let renewed = client.refresh_session(&sess.refresh_token).await.map_err(human)?;
-            db.save_auth_session(&renewed)?;
+        Err(e) if crate::sync::session_expired(&e) && !sess.refresh_token.is_empty() => {
+            client.renew_saved_session(db).await.map_err(human)?;
             client.auth_user().await.map_err(human)?
         }
         Err(e) => return Err(human(e)),

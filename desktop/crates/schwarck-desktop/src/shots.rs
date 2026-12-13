@@ -345,10 +345,17 @@ fn shots() {
                 ..Default::default()
             });
             a.neg.api_token = Some(("Programador de redes".into(), format!("nk_{}", "demo".repeat(11).get(..43).unwrap_or_default())));
+            // Dos cambios que el servidor no aceptó.
+            for item in a.db.list_outbox("crm").expect("cola").iter().take(2) {
+                a.db.fail_outbox(item, "Auth / API error (400): invalid input syntax for type numeric").expect("rechazo");
+            }
+            a.sync_done(schwarck_core::sync::SyncOutcome::Done(Default::default()), &(0, String::new()), false, cx);
+            a.go_section(Section::MiNegocio, cx);
+            a.session_email = Some("estudio@schwarck.dev".into());
             a.neg_go_tab("conexiones", cx);
         });
         s.shot("negocio-conexiones-con-datos", 3000.0);
-        s.app(|a, _, _| (a.neg.health, a.neg.api_token) = (None, None));
+        s.app(|a, _, _| (a.neg.health, a.neg.api_token, a.session_email) = (None, None, None));
     }
     // Ventanas y menús abiertos.
     if s.wanted("ventana-servicio") {

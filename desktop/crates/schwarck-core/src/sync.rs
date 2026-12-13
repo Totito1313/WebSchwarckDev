@@ -7,6 +7,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub const CURSORS_META_KEY: &str = "crm:sync:cursors:v1";
 const AUTH_SESSION_META_KEY: &str = "auth:session:v1";
@@ -42,9 +43,67 @@ pub struct AuthSession {
     pub user_email: Option<String>,
 }
 
+/// La sesión se renueva de una en una: la llave de renovar vale una sola vez, y si dos partes de la
+/// app la usaran a la vez, la segunda cerraría la sesión.
+static RENEW: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Si el error es de una sesión caducada (vale la pena renovarla y repetir).
+pub fn session_expired(e: &CoreError) -> bool {
+    match e {
+        CoreError::Api { status, message } => {
+            let m = message.to_ascii_lowercase();
+            *status == 401 || m.contains("jwt") || m.contains("expired") || m.contains("invalid token")
+        }
+        _ => false,
+    }
+}
+
+/// Cómo salió una sincronización completa.
+#[derive(Debug, Clone)]
+pub enum SyncOutcome {
+    Done(SyncReport),
+    /// No se llegó al servidor: se vuelve a intentar solo.
+    Offline,
+    /// No hay sesión o ya no se puede renovar: hay que entrar otra vez.
+    SignedOut,
+    Failed(String),
+}
+
+impl SyncOutcome {
+    fn of(e: CoreError) -> Self {
+        match e {
+            CoreError::Http(h) if !h.is_decode() && !h.is_builder() => Self::Offline,
+            CoreError::Api { status: 502..=504, .. } => Self::Offline,
+            e => Self::Failed(e.to_string()),
+        }
+    }
+}
+
+/// Sincroniza con la sesión guardada; si caducó, la renueva una vez y repite.
+pub async fn sync_saved(db: &LocalDb, mut client: SupabaseClient) -> SyncOutcome {
+    let Ok(Some(sess)) = db.load_auth_session() else { return SyncOutcome::SignedOut };
+    client.set_access_token(Some(sess.access_token));
+    match client.sync_crm(db).await {
+        Ok(r) => return SyncOutcome::Done(r),
+        Err(e) if session_expired(&e) => {}
+        Err(e) => return SyncOutcome::of(e),
+    }
+    match client.renew_saved_session(db).await {
+        Ok(()) => match client.sync_crm(db).await {
+            Ok(r) => SyncOutcome::Done(r),
+            Err(e) => SyncOutcome::of(e),
+        },
+        Err(e) => match SyncOutcome::of(e) {
+            SyncOutcome::Offline => SyncOutcome::Offline,
+            _ => SyncOutcome::SignedOut,
+        },
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SyncReport {
     pub pushed: usize,
+    /// Filas que cambiaron en este equipo (las que bajaron iguales no cuentan).
     pub pulled: usize,
     pub remaining_outbox: usize,
     /// Archivos subidos o borrados en Storage en esta vuelta.
@@ -56,7 +115,8 @@ pub struct SyncReport {
 impl SupabaseClient {
     pub fn new(base_url: impl Into<String>, anon_key: impl Into<String>) -> Self {
         Self {
-            http: Client::new(),
+            // Con límite: una conexión que se queda colgada no puede dejar la sincronización parada.
+            http: Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)).build().unwrap_or_default(),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             anon_key: anon_key.into(),
             access_token: None,
@@ -138,10 +198,35 @@ impl SupabaseClient {
         Ok(session)
     }
 
+    /// Renueva la sesión guardada y la deja puesta. Si otra parte de la app ya la renovó mientras
+    /// tanto, usa esa; si se cerró la sesión, no la revive.
+    pub async fn renew_saved_session(&mut self, db: &LocalDb) -> Result<()> {
+        let _turn = RENEW.lock().await;
+        let gone = || CoreError::Other("Inicia sesión con tu cuenta del estudio.".into());
+        let sess = db.load_auth_session()?.filter(|s| !s.refresh_token.is_empty()).ok_or_else(gone)?;
+        if self.access_token.as_deref() != Some(sess.access_token.as_str()) {
+            self.access_token = Some(sess.access_token);
+            return Ok(());
+        }
+        let mut renewed = self.refresh_session(&sess.refresh_token).await?;
+        renewed.user_email = renewed.user_email.or(sess.user_email);
+        if db.load_auth_session()?.is_none_or(|s| s.access_token != sess.access_token) {
+            return Err(gone());
+        }
+        db.save_auth_session(&renewed)
+    }
+
+    /// Manda un grupo de cambios. Entran todos o ninguno.
+    async fn push_ops(&self, items: &[crate::db::OutboxItem]) -> Result<()> {
+        let ops: Vec<Value> = items.iter().map(|i| json!({ "table": i.tbl, "op": i.op, "id": i.row_id, "row": i.payload })).collect();
+        self.rest_rpc("crm_sync_push", &json!({ "p_ops": ops })).await.map(|_| ())
+    }
+
     /// Envía las mutaciones en `outbox`. Las tablas que acepta la RPC `crm_sync_push` van por ella,
     /// en lotes de 100 (su máximo); las que tienen su propia tabla con RLS del estudio (anotaciones y
     /// recordatorios) se escriben directo con PostgREST. Una tabla que no se puede subir se queda en
-    /// la cola con su error y no frena al resto (antes una anotación tumbaba el lote entero).
+    /// la cola con su error y no frena al resto (antes una anotación tumbaba el lote entero), y si el
+    /// servidor rechaza un lote por un solo cambio, suben los demás de uno en uno.
     pub async fn push_crm_outbox(&self, db: &LocalDb) -> Result<usize> {
         let pending = pushable_outbox(db)?;
         if pending.is_empty() {
@@ -149,25 +234,33 @@ impl SupabaseClient {
         }
         let (rpc, direct, unknown) = split_outbox(pending);
         for item in &unknown {
-            let _ = db.fail_outbox(&item.id, &format!("La tabla {} no se sube a Supabase.", item.tbl));
+            let _ = db.fail_outbox(item, &format!("La tabla {} no se sube a Supabase.", item.tbl));
         }
         let mut sent = 0;
-        let url = format!("{}/rest/v1/rpc/crm_sync_push", self.base_url);
+        // Lo que falla por el contenido de una fila, y no por la sesión, los permisos o el servidor.
+        let rejected = |e: &CoreError| matches!(e, CoreError::Api { status, .. } if matches!(status, 400 | 404 | 409 | 422)) && !session_expired(e);
         for chunk in rpc.chunks(PUSH_BATCH) {
-            let ops: Vec<Value> = chunk.iter().map(|item| json!({ "table": item.tbl, "op": item.op, "id": item.row_id, "row": item.payload })).collect();
-            let res = self.http.post(&url).header("apikey", &self.anon_key).bearer_auth(self.bearer()).json(&json!({ "p_ops": ops })).send().await?;
-            let status = res.status().as_u16();
-            if status >= 400 {
-                let text = res.text().await.unwrap_or_default();
-                for item in chunk {
-                    let _ = db.fail_outbox(&item.id, &text);
+            match self.push_ops(chunk).await {
+                Ok(()) => {
+                    for item in chunk {
+                        db.ack_outbox(item)?;
+                    }
+                    sent += chunk.len();
                 }
-                return Err(CoreError::Api { status, message: text });
+                Err(e) if rejected(&e) => {
+                    for item in chunk {
+                        match self.push_ops(std::slice::from_ref(item)).await {
+                            Ok(()) => {
+                                db.ack_outbox(item)?;
+                                sent += 1;
+                            }
+                            Err(e) if rejected(&e) => db.fail_outbox(item, &e.to_string())?,
+                            Err(e) => return Err(e),
+                        }
+                    }
+                }
+                Err(e) => return Err(e),
             }
-            for item in chunk {
-                db.ack_outbox(&item.id)?;
-            }
-            sent += chunk.len();
         }
         // Después de lo del CRM (los recordatorios apuntan a clientes y documentos que ya subieron).
         for item in &direct {
@@ -178,12 +271,11 @@ impl SupabaseClient {
             };
             match done {
                 Ok(()) => {
-                    db.ack_outbox(&item.id)?;
+                    db.ack_outbox(item)?;
                     sent += 1;
                 }
-                Err(e) => {
-                    let _ = db.fail_outbox(&item.id, &e.to_string());
-                }
+                Err(e) if session_expired(&e) || matches!(e, CoreError::Http(_)) => return Err(e),
+                Err(e) => db.fail_outbox(item, &e.to_string())?,
             }
         }
         Ok(sent)
@@ -235,12 +327,11 @@ impl SupabaseClient {
                                 .and_then(Value::as_str)
                                 .unwrap_or_default();
                             let deleted = row.get("deleted_at").and_then(Value::as_str);
-                            db.apply_remote_crm_row(tbl, id, row, srv, deleted)?;
+                            changed += usize::from(db.apply_pulled_row(tbl, id, row, srv, deleted)?);
                             // El servidor no devuelve cursores: el de cada tabla es la marca más nueva.
                             if !srv.is_empty() && cursors.get(tbl.as_str()).is_none_or(|c| srv > c.as_str()) {
                                 cursors.insert(tbl.clone(), srv.to_string());
                             }
-                            changed += 1;
                         }
                     }
                 }
@@ -265,10 +356,15 @@ impl SupabaseClient {
         Ok(changed)
     }
 
-    /// Ciclo completo Offline-First: Push `_outbox` -> Pull delta.
+    /// Ciclo completo: baja lo nuevo (sin pisar lo pendiente de aquí), sube lo de este equipo y, si
+    /// subió algo, vuelve a bajar para quedarse con lo que el servidor añadió (los números).
     pub async fn sync_crm(&self, db: &LocalDb) -> Result<SyncReport> {
-        let pushed = self.push_crm_outbox(db).await?;
-        let pulled = self.pull_crm_delta(db).await?;
+        let mut pulled = self.pull_crm_delta(db).await?;
+        let mut pushed = 0;
+        if !pushable_outbox(db)?.is_empty() {
+            pushed = self.push_crm_outbox(db).await?;
+            pulled += self.pull_crm_delta(db).await?;
+        }
         let remaining_outbox = pushable_outbox(db)?.len();
         // Los archivos no frenan los datos: lo que no sube se queda en cola para la próxima vuelta.
         let files_sent = self.flush_media(db).await.unwrap_or(0);
@@ -577,5 +673,196 @@ mod rest_tests {
         assert_eq!(rest_value("2026-12-11T10:00:00+00:00"), "2026-12-11T10%3A00%3A00%2B00%3A00");
         assert_eq!(rest_quoted("a\"b"), "%22a%5C%22b%22");
         assert_eq!(rest_in(&["x", "y"]), "in.(%22x%22,%22y%22)");
+    }
+}
+
+/// La sincronización entera contra un servidor de mentira que guarda filas y sella la hora.
+#[cfg(test)]
+mod round_trip_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    type Handler = Box<dyn FnMut(&str, &Value) -> (u16, Value) + Send>;
+
+    /// Atiende en un puerto libre; `handler` recibe la ruta y el cuerpo.
+    fn serve(mut handler: Handler) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("puerto");
+        let url = format!("http://{}", server.local_addr().expect("dirección"));
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let Ok(mut s) = stream else { continue };
+                let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+                let (head, size) = loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&raw[..i]).to_string();
+                        let size = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse().ok())).unwrap_or(0usize);
+                        break (head, i + 4 + size);
+                    }
+                    if n == 0 {
+                        break (String::new(), 0);
+                    }
+                };
+                while raw.len() < size {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let start = head.len() + 4;
+                let body = raw.get(start..).and_then(|b| serde_json::from_slice(b).ok()).unwrap_or(Value::Null);
+                let (status, out) = handler(&path, &body);
+                let text = out.to_string();
+                let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
+            }
+        });
+        url
+    }
+
+    #[derive(Default)]
+    struct Remote {
+        rows: Vec<(String, String, Value, String)>,
+        clock: u32,
+        pushes: Vec<usize>,
+        renewals: usize,
+    }
+
+    impl Remote {
+        fn put(&mut self, tbl: &str, id: &str, data: Value) {
+            self.clock += 1;
+            let at = format!("2026-12-12T10:00:{:02}+00:00", self.clock);
+            self.rows.retain(|r| !(r.0 == tbl && r.1 == id));
+            self.rows.push((tbl.into(), id.into(), data, at));
+        }
+        fn get(&self, id: &str) -> Option<&Value> {
+            self.rows.iter().find(|r| r.1 == id).map(|r| &r.2)
+        }
+        fn pull(&self, body: &Value) -> Value {
+            let mut tables = Map::new();
+            for (tbl, id, data, at) in &self.rows {
+                if body["p_cursors"][tbl].as_str().is_none_or(|c| at.as_str() > c) {
+                    tables.entry(tbl.clone()).or_insert_with(|| json!([])).as_array_mut().expect("lista").push(json!({ "id": id, "data": data, "server_updated_at": at, "deleted_at": null }));
+                }
+            }
+            json!({ "tables": tables, "has_more": {} })
+        }
+    }
+
+    fn run(db: &LocalDb, url: &str) -> SyncOutcome {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(sync_saved(db, SupabaseClient::new(url, "anon")))
+    }
+
+    fn signed_in(db: &LocalDb, token: &str) {
+        db.save_auth_session(&AuthSession { access_token: token.into(), refresh_token: "r1".into(), expires_in: 3600, user_email: Some("a@b.c".into()) }).expect("sesión");
+    }
+
+    /// `during` corre dentro de cada subida, como quien sigue escribiendo mientras tanto.
+    fn studio(remote: Arc<Mutex<Remote>>, mut during: impl FnMut(&Value) + Send + 'static) -> String {
+        serve(Box::new(move |path, body| {
+            let mut r = remote.lock().expect("remoto");
+            if path.ends_with("crm_sync_pull") {
+                return (200, r.pull(body));
+            }
+            if path.ends_with("crm_sync_push") {
+                let ops = body["p_ops"].as_array().cloned().unwrap_or_default();
+                r.pushes.push(ops.len());
+                if ops.iter().any(|o| o["row"]["price"] == "mal") {
+                    return (400, json!({ "code": "22P02", "message": "invalid input syntax for type numeric" }));
+                }
+                for o in &ops {
+                    r.put(o["table"].as_str().unwrap_or_default(), o["id"].as_str().unwrap_or_default(), o["row"].clone());
+                }
+                during(body);
+                return (200, json!({ "results": [] }));
+            }
+            (200, json!([]))
+        }))
+    }
+
+    #[test]
+    fn what_is_written_during_the_upload_is_not_lost() {
+        let db = LocalDb::open_in_memory().expect("db");
+        signed_in(&db, "t1");
+        let remote = Arc::new(Mutex::new(Remote::default()));
+        let (live, mut once) = (db.clone(), true);
+        let url = studio(remote.clone(), move |_| {
+            if std::mem::take(&mut once) {
+                live.upsert_crm_local("crm_tasks", "t", &json!({ "id": "t", "title": "Segunda" })).expect("edit");
+            }
+        });
+        db.upsert_crm_local("crm_tasks", "t", &json!({ "id": "t", "title": "Primera" })).expect("edit");
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(ref r) if r.pushed == 1 && r.remaining_outbox == 1));
+        assert_eq!(remote.lock().unwrap().get("t").unwrap()["title"], "Primera");
+        assert_eq!(db.get_crm_row("crm_tasks", "t").unwrap().unwrap()["title"], "Segunda", "al bajar no se pisa lo recién escrito");
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(ref r) if r.pushed == 1 && r.remaining_outbox == 0));
+        assert_eq!(remote.lock().unwrap().get("t").unwrap()["title"], "Segunda");
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(ref r) if r.pushed == 0 && r.pulled == 0), "ya están iguales");
+    }
+
+    #[test]
+    fn one_bad_row_does_not_hold_the_rest_and_the_phone_settings_stay() {
+        let db = LocalDb::open_in_memory().expect("db");
+        signed_in(&db, "t1");
+        let remote = Arc::new(Mutex::new(Remote::default()));
+        remote.lock().unwrap().put("crm_settings", "default", json!({ "name": "Antes", "phone": "1" }));
+        let url = studio(remote.clone(), |_| {});
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(ref r) if r.pulled == 1));
+        // El teléfono cambia el nombre; aquí, el número. Y una fila que el servidor no entiende.
+        remote.lock().unwrap().put("crm_settings", "default", json!({ "name": "Schwarck", "phone": "1" }));
+        db.upsert_crm_local("crm_settings", "default", &json!({ "name": "Antes", "phone": "2" })).unwrap();
+        db.upsert_crm_local("crm_catalog", "malo", &json!({ "id": "malo", "price": "mal" })).unwrap();
+        db.upsert_crm_local("crm_tasks", "buena", &json!({ "id": "buena", "title": "Sube" })).unwrap();
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(ref r) if r.pushed == 2 && r.remaining_outbox == 1));
+        let r = remote.lock().unwrap();
+        assert_eq!(r.get("default"), Some(&json!({ "name": "Schwarck", "phone": "2" })));
+        assert!(r.get("buena").is_some() && r.get("malo").is_none());
+        assert_eq!(r.pushes, [3, 1, 1, 1]);
+        let bad = db.rejected_outbox().unwrap();
+        assert_eq!((bad.len(), bad[0].row_id.as_str()), (1, "malo"));
+        assert!(bad[0].last_error.as_deref().is_some_and(|e| e.contains("numeric")));
+        assert_eq!(db.fresh_outbox().unwrap().0, 0);
+    }
+
+    #[test]
+    fn a_stale_session_is_renewed_once_and_a_dead_one_asks_to_sign_in() {
+        let remote = Arc::new(Mutex::new(Remote::default()));
+        let url = {
+            let remote = remote.clone();
+            serve(Box::new(move |path, body| {
+                let mut r = remote.lock().unwrap();
+                if path.contains("grant_type=refresh_token") {
+                    r.renewals += 1;
+                    // Cada llave de renovar vale una vez.
+                    return if r.renewals == 1 && body["refresh_token"] == "r1" { (200, json!({ "access_token": "t2", "refresh_token": "r2", "expires_in": 3600, "user": {} })) } else { (400, json!({ "msg": "Invalid Refresh Token: Already Used" })) };
+                }
+                if path.ends_with("crm_sync_pull") && r.renewals == 0 {
+                    return (401, json!({ "code": "PGRST303", "message": "JWT expired" }));
+                }
+                if path.ends_with("crm_sync_pull") { (200, r.pull(body)) } else { (200, json!([])) }
+            }))
+        };
+        let db = LocalDb::open_in_memory().expect("db");
+        signed_in(&db, "t1");
+        assert!(matches!(run(&db, &url), SyncOutcome::Done(_)));
+        let s = db.load_auth_session().unwrap().unwrap();
+        assert_eq!((s.access_token.as_str(), s.refresh_token.as_str(), s.user_email.as_deref()), ("t2", "r2", Some("a@b.c")));
+        // Otra parte de la app que aún tenía la llave vieja usa la nueva, sin gastar otra.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut other = SupabaseClient::new(url.clone(), "anon");
+        other.set_access_token(Some("t1".into()));
+        rt.block_on(other.renew_saved_session(&db)).expect("la ya renovada");
+        assert_eq!((other.bearer(), remote.lock().unwrap().renewals), ("t2", 1));
+        // Con la llave gastada no se borra nada: se pide entrar otra vez.
+        remote.lock().unwrap().renewals = 1;
+        assert!(rt.block_on(other.renew_saved_session(&db)).is_err());
+        assert!(db.load_auth_session().unwrap().is_some());
+        // Sin sesión, y sin nadie al otro lado.
+        assert!(matches!(run(&LocalDb::open_in_memory().unwrap(), &url), SyncOutcome::SignedOut));
+        assert!(matches!(run(&db, "http://127.0.0.1:9"), SyncOutcome::Offline));
     }
 }

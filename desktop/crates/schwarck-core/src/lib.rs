@@ -7,6 +7,7 @@
 //! - `storage`: archivos en Supabase Storage (buckets privados + `crm_files`), con cola sin conexión.
 
 pub mod api_keys;
+pub mod autosync;
 pub mod backup;
 pub mod chat;
 pub mod campaigns;

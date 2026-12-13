@@ -49,17 +49,6 @@ impl UploadSpec {
     }
 }
 
-/// Si el error es de una sesión caducada (vale la pena renovarla y repetir).
-fn expired(e: &CoreError) -> bool {
-    match e {
-        CoreError::Api { status, message } => {
-            let m = message.to_ascii_lowercase();
-            *status == 401 || m.contains("jwt") || m.contains("expired") || m.contains("invalid token")
-        }
-        _ => false,
-    }
-}
-
 /// El error en palabras para el aviso.
 pub fn friendly(e: &CoreError) -> String {
     match e {
@@ -88,10 +77,8 @@ where
     client.set_access_token(Some(sess.access_token.clone()));
     match job(client.clone(), db.clone()).await {
         Ok(v) => Ok(v),
-        Err(e) if expired(&e) && !sess.refresh_token.is_empty() => {
-            let renewed = client.refresh_session(&sess.refresh_token).await.map_err(|_| NO_SESSION.to_string())?;
-            let _ = db.save_auth_session(&renewed);
-            client.set_access_token(Some(renewed.access_token.clone()));
+        Err(e) if schwarck_core::sync::session_expired(&e) && !sess.refresh_token.is_empty() => {
+            client.renew_saved_session(&db).await.map_err(|_| NO_SESSION.to_string())?;
             job(client, db).await.map_err(|e| friendly(&e))
         }
         Err(e) => Err(friendly(&e)),
@@ -353,9 +340,9 @@ mod tests {
 
     #[test]
     fn expired_sessions_are_told_apart_from_other_errors() {
-        assert!(expired(&CoreError::Api { status: 400, message: "jwt expired".into() }));
-        assert!(expired(&CoreError::Api { status: 401, message: String::new() }));
-        assert!(!expired(&CoreError::Api { status: 413, message: "Payload too large".into() }));
+        assert!(schwarck_core::sync::session_expired(&CoreError::Api { status: 400, message: "jwt expired".into() }));
+        assert!(schwarck_core::sync::session_expired(&CoreError::Api { status: 401, message: String::new() }));
+        assert!(!schwarck_core::sync::session_expired(&CoreError::Api { status: 413, message: "Payload too large".into() }));
         assert_eq!(friendly(&CoreError::Api { status: 413, message: String::new() }), "El archivo pasa del límite de 50 MB.");
         assert!(friendly(&CoreError::Api { status: 400, message: "new row violates row-level security policy".into() }).contains("permiso"));
     }

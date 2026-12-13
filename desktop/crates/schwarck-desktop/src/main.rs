@@ -35,6 +35,7 @@ mod negocio_view;
 mod pages_view;
 mod portal_view;
 mod spaces_view;
+mod sync_auto;
 mod projects;
 mod richtext;
 mod servicios_view;
@@ -799,6 +800,12 @@ pub struct SchwarckApp {
     pub timer_picker_open: bool,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
+    /// La que corre se pidió a mano: enseña la rueda y avisa al terminar.
+    sync_loud: bool,
+    /// Cuántos cambios no aceptó el servidor.
+    sync_rejected: usize,
+    /// Cuándo toca la siguiente y cómo fue la última (`schwarck_core::autosync`).
+    auto: schwarck_core::autosync::AutoSync,
     /// Subiendo la cola de archivos a Supabase Storage (`files.rs`).
     pub files_flushing: bool,
     /// Archivos de Storage que se están bajando a la carpeta `media` (por id de `crm_files`).
@@ -1269,6 +1276,9 @@ impl SchwarckApp {
             timer_picker_open: false,
             active_modal: None,
             syncing: false,
+            sync_loud: false,
+            sync_rejected: 0,
+            auto: Default::default(),
             files_flushing: false,
             files_fetching: std::collections::HashSet::new(),
             tabs_reg: TabsRegistry::new(),
@@ -3077,6 +3087,11 @@ impl SchwarckApp {
             }
             return;
         }
+        // Conexiones: dejar de intentar lo que el servidor no acepta.
+        if req.table == "__sync_rejected__" {
+            self.sync_discard_now(cx);
+            return;
+        }
         // Conexiones: revocar una llave de la API.
         if req.table == "__api_key__" {
             if let Some(id) = req.ids.first().cloned() {
@@ -3478,6 +3493,7 @@ impl SchwarckApp {
                         this.syncing = false;
                         match res {
                             Ok((who, synced)) => {
+                                this.sync_signed_in(synced.is_ok());
                                 match synced {
                                     Ok((up, down)) => this.reload(format!("Conectado ({who}) · Sync {up}↑ / {down}↓"), Tone::Success, cx),
                                     Err(e) => this.reload(format!("Has entrado como {who}, pero la sincronización falló: {e}"), Tone::Warning, cx),
@@ -5064,60 +5080,6 @@ impl SchwarckApp {
     }
 
 
-    pub fn trigger_sync(&mut self, cx: &mut Context<Self>) {
-        if self.syncing { return; }
-        self.syncing = true;
-        cx.notify();
-        let db = self.db.clone();
-        // En otro hilo: la isla sigue respondiendo y el icono de sincronizar gira mientras tanto.
-        let job = cx.background_executor().spawn(async move {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-            rt.block_on(async move {
-                let mut client = schwarck_core::sync::SupabaseClient::for_schwarck(DEFAULT_SUPABASE_KEY);
-                if let Ok(Some(sess)) = db.load_auth_session() {
-                    client.set_access_token(Some(sess.access_token.clone()));
-                    match client.sync_crm(&db).await {
-                        Ok(r) => return Ok(format!("Sync OK: {}↑ · {}↓", r.pushed, r.pulled)),
-                        Err(_) if !sess.refresh_token.is_empty() => {
-                            let renewed = client.refresh_session(&sess.refresh_token).await.map_err(|e| e.to_string())?;
-                            let _ = db.save_auth_session(&renewed);
-                            let r = client.sync_crm(&db).await.map_err(|e| e.to_string())?;
-                            return Ok(format!("Sync OK: {}↑ · {}↓", r.pushed, r.pulled));
-                        }
-                        Err(e) => return Err(e.to_string()),
-                    }
-                }
-                Err::<String, String>("Inicia sesión con tu cuenta de estudio".into())
-            })
-        });
-        cx.spawn(async move |weak, cx| {
-            let res = job.await;
-            let _ = weak.update(cx, |this, cx| {
-                this.syncing = false;
-                // Mi negocio › Conexiones enseña cuándo fue la última y cómo salió.
-                let now = chrono::Utc::now().timestamp_millis().to_string();
-                let _ = this.db.set_meta(SYNC_LAST_META, &now);
-                let _ = this.db.set_meta(SYNC_RESULT_META, match &res {
-                    Ok(ok) => ok.as_str(),
-                    Err(e) => e.as_str(),
-                });
-                let _ = this.db.set_meta(SYNC_OK_META, if res.is_ok() { "1" } else { "" });
-                match res {
-                    Ok(ok) => {
-                        this.reload(ok, Tone::Success, cx);
-                        // Los archivos que se quedaron sin subir (sin conexión o sin sesión) suben con el sync.
-                        if this.files_waiting() > 0 {
-                            this.flush_files(false, cx);
-                        }
-                    }
-                    Err(e) => this.reload(e, Tone::Warning, cx),
-                }
-            });
-        })
-        .detach();
-    }
-
-
     fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // La app no tiene atajos de teclado (Alan los quitó el 12 dic: Alt+número chocaba con la
         // @ de su teclado). Solo quedan Tab para moverse entre campos y Esc para cerrar.
@@ -5937,6 +5899,7 @@ impl Render for SchwarckApp {
             .on_primary(shared::cb0(cx, move |this, w, cx| this.open_modal(create_kind, w, cx)))
             .on_toggle(shared::cb0(cx, |this, _w, cx| this.toggle_popover(IslandPopover::Create, cx)));
 
+        let (sync_text, sync_tone) = self.sync_state();
         let sync_btn = div()
             .id("isl-sync")
             .w(px(32.0))
@@ -5948,24 +5911,13 @@ impl Render for SchwarckApp {
             .justify_center()
             .hover(move |s| s.bg(p.surface_tertiary))
             .on_click(cx.listener(|this, _ev, w, cx| {
-                if this.session_email.is_some() { this.trigger_sync(cx); } else { this.open_modal(ModalKind::Login, w, cx); }
+                if this.sync_needs_login() { this.open_modal(ModalKind::Login, w, cx); } else { this.trigger_sync(cx); }
             }))
-            .tip(
-                if self.session_email.is_none() {
-                    "Iniciar sesión para sincronizar"
-                } else if self.syncing {
-                    "Sincronizando…"
-                } else if self.files_flushing {
-                    "Subiendo archivos…"
-                } else {
-                    "Sincronizar ahora"
-                },
-                p,
-            )
-            .child(if self.syncing || self.files_flushing {
+            .tip(if self.files_flushing { "Subiendo archivos…".to_string() } else { sync_text }, p)
+            .child(if (self.syncing && self.sync_loud) || self.files_flushing {
                 spinner_icon(15.0, p.accent).into_any_element()
             } else {
-                icon(IconName::CloudCheck, 16.0, if self.session_email.is_some() { p.success } else { p.muted }).into_any_element()
+                icon(IconName::CloudCheck, 16.0, sync_tone.map_or(p.muted, |t| p.tone_fg(t))).into_any_element()
             });
 
         let incoming_body = if self.show_ui_catalog {
@@ -6599,6 +6551,7 @@ fn main() {
                 // Nombre en la barra de tareas y en Alt+Tab.
                 window.set_window_title("Schwarck");
                 let view = cx.new(|cx| SchwarckApp::new(window, cx));
+                view.update(cx, |app, cx| app.start_auto_sync(window, cx));
                 let focus = view.read(cx).focus_handle.clone();
                 window.focus(&focus, cx);
                 cx.new(|cx| Root::new(view, window, cx))
@@ -7985,6 +7938,62 @@ mod create_panel_tests {
                 repaint(cx);
             }
         }
+    }
+
+    /// La sincronización sola: hasta la primera vuelta a mano no sube nada, lo que sale bien no
+    /// interrumpe, la sesión caducada se avisa una vez y lo que el servidor no acepta se puede dejar.
+    #[gpui::test]
+    fn automatic_sync_tells_only_what_matters(cx: &mut TestAppContext) {
+        use schwarck_core::sync::{SyncOutcome, SyncReport};
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (app, cx) = open_app("autosync", cx);
+        let done = |pushed, pulled| SyncOutcome::Done(SyncReport { pushed, pulled, ..Default::default() });
+        let none = (0, String::new());
+        app.update(cx, |a, cx| {
+            assert_eq!(a.sync_state(), ("Iniciar sesión para sincronizar".into(), None));
+            a.session_email = Some("estudio@schwarck.dev".into());
+            a.db.save_customer(schwarck_core::models::Customer { name: "Ana".into(), ..Default::default() }).expect("cliente");
+            a.stats = a.db.stats().expect("stats");
+            let (text, tone) = a.sync_state();
+            assert!(text.ends_with("pulsa para empezar") && tone == Some(Tone::Warning), "{text}");
+            // A mano, la primera: avisa y desde ahí va sola.
+            let toasts = a.toast_seq;
+            a.sync_done(done(2, 0), &none, true, cx);
+            assert!(a.toast_seq == toasts + 1 && a.db.auto_sync_ready());
+            a.session_email = Some("estudio@schwarck.dev".into());
+            // Sola: ni lo bueno ni quedarse sin internet interrumpen.
+            a.sync_done(done(1, 0), &none, false, cx);
+            a.sync_done(SyncOutcome::Offline, &none, false, cx);
+            assert_eq!((a.toast_seq, a.sync_state().1), (toasts + 1, Some(Tone::Warning)));
+            // La sesión caducada, una vez, y la nube pide entrar.
+            a.sync_done(SyncOutcome::SignedOut, &none, false, cx);
+            a.sync_done(SyncOutcome::SignedOut, &none, false, cx);
+            assert!(a.toast_seq == toasts + 2 && a.sync_needs_login() && a.sync_state().1 == Some(Tone::Danger));
+            a.sync_signed_in(true);
+            assert!(!a.sync_needs_login());
+            // Un cambio que el servidor no acepta: se avisa, sale en Conexiones y se puede dejar.
+            for item in a.db.list_outbox("crm").expect("cola") {
+                a.db.fail_outbox(&item, "Auth / API error (400): invalid input").expect("rechazo");
+            }
+            a.sync_done(done(0, 0), &none, false, cx);
+            a.sync_done(done(0, 0), &none, false, cx);
+            assert_eq!(a.toast_seq, toasts + 3, "el mismo rechazo no se repite");
+            let (title, why) = a.sync_rejected_text().expect("rechazados");
+            assert!(title.ends_with("no se pudieron subir") || title.contains("1 cambio"), "{title}");
+            assert!(why.contains("clientes") && why.ends_with("invalid input"), "{why}");
+            a.go_section(Section::MiNegocio, cx);
+            a.neg_go_tab("conexiones", cx);
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+        repaint(cx);
+        real_click(cx, "conn-auto");
+        assert!(app.read_with(cx, |a, _| !a.db.auto_sync_on()));
+        app.update(cx, |a, cx| {
+            a.sync_ask_discard(cx);
+            a.confirm_delete_now(cx);
+            assert!(a.sync_rejected_text().is_none() && a.stats.pending_outbox == 0);
+            assert_eq!(a.snapshot.customers.len(), 1, "el cliente sigue en este equipo");
+        });
     }
 
     /// Una muesca de rueda (en líneas) con el ratón sobre `selector`.

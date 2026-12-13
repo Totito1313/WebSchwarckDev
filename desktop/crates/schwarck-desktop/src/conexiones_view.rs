@@ -6,7 +6,7 @@ use crate::portal_view::{block, conn_of};
 use crate::shared::{MenuChoice, copy_menu_button, count_text};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
-use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
 use schwarck_core::api_keys;
 use schwarck_core::health::{self, Level, Probe};
 use schwarck_core::work::now_ms;
@@ -305,18 +305,29 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         .child(line("Cambios por subir", app.stats.pending_outbox.to_string(), p))
         .child(line("Archivos por subir", app.stats.pending_media.to_string(), p))
         .child(line("Proyecto", "zblcnysojrogwbflived", p));
+    let mut auto = div().flex().flex_col().gap_token(Space::M).py_token(Space::S).child(
+        switch_field("conn-auto", "Sincronizar sola", Some("Al abrir, tras cada cambio y cada pocos minutos.".into()), app.db.auto_sync_on(), SwitchSize::Md, SwitchIcons::default(), if app.last_toggled_switch == Some("conn-auto") { app.switch_seq } else { 0 }, p)
+            .debug_selector(|| "conn-auto".into())
+            .on_click(cx.listener(|this, _ev, _w, cx| this.set_auto_sync(!this.db.auto_sync_on(), cx))),
+    );
+    let rejected = app.sync_rejected_text();
+    if let Some((title, why)) = rejected.clone() {
+        auto = auto.child(hero_alert(Tone::Warning, title, Some(why.into()), None, p));
+    }
+    supa_body = supa_body.child(auto);
     if !sync_ok && !sync_result.is_empty() && last_sync.is_some() {
         supa_body = supa_body.child(hero_alert(Tone::Warning, "La última sincronización falló", Some(sync_result.into()), None, p));
     }
     let supa_actions = actions(vec![
-            hero_button_icon("conn-sync", IconName::ArrowsRotateRight, if app.syncing { "Sincronizando…" } else { "Sincronizar ahora" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| {
-                if this.session_email.is_some() {
-                    this.trigger_sync(cx);
-                } else {
+            hero_button_icon("conn-sync", IconName::ArrowsRotateRight, if app.syncing && app.sync_loud { "Sincronizando…" } else { "Sincronizar ahora" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, w, cx| {
+                if this.sync_needs_login() {
                     this.open_modal(crate::ModalKind::Login, w, cx);
+                } else {
+                    this.trigger_sync(cx);
                 }
             })).into_any_element(),
-        ]);
+        ])
+        .children(rejected.map(|_| hero_button("conn-sync-drop", "Dejar de subirlos", BtnVariant::Ghost, p).on_click(cx.listener(|this, _ev, _w, cx| this.sync_ask_discard(cx)))));
     let supabase = service(IconName::CloudCheck, "Supabase", "Donde viven tus datos: el puente entre el escritorio y el teléfono.", level_chip(supa_level, p), supa_body.child(supa_actions), p);
 
     // La web.
@@ -350,7 +361,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .gap(px(10.0))
                 .py(px(6.0))
                 .child(dot(probe.as_ref().map(Probe::level), p))
-                .child(div().flex().min_w(px(0.0)).flex_1().flex_col().child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name)).child(div().truncate().text_xs().text_color(p.muted).child(desc)))
+                .child(row_text(name, desc, p))
                 .child(div().flex_none().text_xs().text_color(p.muted).child(probe.as_ref().map(Probe::text).unwrap_or_else(|| "Sin mirar".into()))),
         );
     }
