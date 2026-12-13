@@ -3,6 +3,8 @@
 
 import type { NgCol, NgData, NgDoc, NgDocPub, NgItem, NgSettings } from "../negocio-types";
 import { supabase } from "../supabase";
+import type { CrmOutboxRow, Rpc, SqlDb } from "./crm-sync-core";
+import { applyLocalMutation, countOutbox, discardRejected, listOutbox, listRejected, pullDelta, pushOutbox } from "./crm-sync-core";
 import { getLocalDb, getSyncMeta, setSyncMeta } from "./db";
 
 export const CRM_TABLE_BY_COL: Record<NgCol, string> = {
@@ -31,17 +33,7 @@ const ALL_CRM_TABLES = [
   "crm_doc_events",
 ];
 
-const CURSORS_KEY = "crm:sync:cursors:v1";
-
-export interface CrmOutboxRow {
-  id: string;
-  tbl: string;
-  row_id: string;
-  op: "upsert" | "delete";
-  payload: Record<string, unknown>;
-  created_at: string;
-  retries: number;
-}
+export type { CrmOutboxRow } from "./crm-sync-core";
 
 /** Comprueba si la migración 20261205120000_crm_unified_core.sql ya está aplicada en Supabase. */
 export async function probeSupabaseCrm(): Promise<boolean> {
@@ -212,185 +204,70 @@ export function readCrmSnapshotFromSqlite(): NgData | null {
   return out as unknown as NgData;
 }
 
-/** Escribe una mutación local de Negocio en SQLite + encola en `outbox` en la misma transacción. */
+/** La base del teléfono con la forma que usa el núcleo de la sincronización. */
+function coreDb(): SqlDb | null {
+  return getLocalDb() as unknown as SqlDb | null;
+}
+
+const rpc: Rpc = async (name, args) => {
+  const { data, error } = await supabase.rpc(name, args);
+  return { data, error: error ? { code: error.code, message: error.message } : null };
+};
+
+/** Escribe una mutación local de Negocio en SQLite y la pone en la cola, en la misma operación. */
 export function applyLocalCrmMutation(
   col: NgCol | "settings",
   op: "upsert" | "delete",
   id: string,
   item?: Record<string, unknown>,
 ): void {
-  const db = getLocalDb();
+  const db = coreDb();
   if (!db) return;
   const tbl = col === "settings" ? "crm_settings" : CRM_TABLE_BY_COL[col];
-  const rowId = col === "settings" ? "default" : id;
-  const now = new Date().toISOString();
-  const outboxId = `crm:${tbl}:${rowId}`;
-
-  db.withTransactionSync(() => {
-    if (op === "delete") {
-      db.runSync("UPDATE crm_rows SET deleted_at = ? WHERE tbl = ? AND id = ?", [now, tbl, rowId]);
-    } else if (item) {
-      db.runSync(
-        "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at) VALUES (?, ?, ?, ?, NULL) ON CONFLICT(tbl, id) DO UPDATE SET json = excluded.json, deleted_at = NULL",
-        [tbl, rowId, JSON.stringify(item), now],
-      );
-    }
-    // Deduplicación por (tbl, row_id) en outbox: mantiene siempre el estado más reciente.
-    db.runSync(
-      "INSERT INTO outbox (id, scope, tbl, row_id, op, payload, created_at, retries, last_error) VALUES (?, 'crm', ?, ?, ?, ?, ?, 0, NULL) ON CONFLICT(id) DO UPDATE SET op = excluded.op, payload = excluded.payload, created_at = excluded.created_at, retries = 0, last_error = NULL",
-      [outboxId, tbl, rowId, op, JSON.stringify(item || {}), now],
-    );
-  });
+  applyLocalMutation(db, tbl, col === "settings" ? "default" : id, op, item, new Date().toISOString());
 }
 
 export function listCrmOutbox(limit = 50): CrmOutboxRow[] {
-  const db = getLocalDb();
-  if (!db) return [];
-  const rows = db.getAllSync<{
-    id: string;
-    tbl: string;
-    row_id: string;
-    op: string;
-    payload: string;
-    created_at: string;
-    retries: number;
-  }>("SELECT id, tbl, row_id, op, payload, created_at, retries FROM outbox WHERE scope = 'crm' ORDER BY created_at ASC LIMIT ?", [
-    limit,
-  ]);
-  return rows.map((r) => ({
-    id: r.id,
-    tbl: r.tbl,
-    row_id: r.row_id,
-    op: r.op === "delete" ? "delete" : "upsert",
-    payload: JSON.parse(r.payload || "{}") as Record<string, unknown>,
-    created_at: r.created_at,
-    retries: r.retries,
-  }));
+  const db = coreDb();
+  return db ? listOutbox(db, limit) : [];
 }
 
+/** Lo que falta por subir (sin contar lo que el servidor rechazó). */
 export function countCrmOutbox(): number {
-  const db = getLocalDb();
-  if (!db) return 0;
-  const r = db.getFirstSync<{ n: number }>("SELECT COUNT(*) as n FROM outbox WHERE scope = 'crm'");
-  return r?.n ?? 0;
+  const db = coreDb();
+  return db ? countOutbox(db) : 0;
 }
 
-/** Envía el outbox local a Supabase vía RPC crm_sync_push (atómico e idempotente). */
+/** Los cambios que el servidor no aceptó, con su motivo. */
+export function listRejectedCrm(): { tbl: string; row_id: string; last_error: string }[] {
+  const db = coreDb();
+  return db ? listRejected(db) : [];
+}
+
+/** «Descartar»: deja de intentar subir lo rechazado. La fila sigue en este teléfono. */
+export function discardRejectedCrm(): number {
+  const db = coreDb();
+  return db ? discardRejected(db) : 0;
+}
+
+/** Sube la cola a Supabase (`crm_sync_push`): ver `crm-sync-core.ts`. */
 export async function pushCrmOutboxToSupabase(): Promise<{
   pushed: number;
+  rejected: number;
   assignedNumbers: Record<string, string>;
 }> {
-  const db = getLocalDb();
-  const batch = listCrmOutbox(80);
-  if (!db || batch.length === 0) return { pushed: 0, assignedNumbers: {} };
-
-  const ops = batch.map((row) => ({
-    table: row.tbl,
-    op: row.op,
-    id: row.row_id,
-    row: row.payload,
-  }));
-
-  const { data, error } = await supabase.rpc("crm_sync_push", { p_ops: ops });
-  if (error) {
-    db.withTransactionSync(() => {
-      for (const row of batch) {
-        db.runSync("UPDATE outbox SET retries = retries + 1, last_error = ? WHERE id = ?", [
-          error.message,
-          row.id,
-        ]);
-      }
-    });
-    throw new Error(error.message);
-  }
-
-  const assignedNumbers: Record<string, string> = {};
-  const results = (data as { results?: { table?: string; id?: string; number?: string }[] } | null)
-    ?.results;
-  if (Array.isArray(results)) {
-    for (const r of results) {
-      if (r.table === "crm_docs" && r.id && r.number) {
-        assignedNumbers[r.id] = r.number;
-      }
-    }
-  }
-
-  db.withTransactionSync(() => {
-    for (const row of batch) {
-      db.runSync("DELETE FROM outbox WHERE id = ?", [row.id]);
-    }
-  });
-  return { pushed: batch.length, assignedNumbers };
+  const db = coreDb();
+  if (!db) return { pushed: 0, rejected: 0, assignedNumbers: {} };
+  return pushOutbox(db, rpc);
 }
 
-/** Descarga solo los cambios posteriores a los cursores guardados en SQLite (`crm_sync_pull`). */
+/** Baja lo cambiado en el servidor sin pisar lo de la cola (`crm_sync_pull`). */
 export async function pullCrmDeltaFromSupabase(): Promise<{
   changed: number;
   data: NgData | null;
 }> {
-  const db = getLocalDb();
+  const db = coreDb();
   if (!db) return { changed: 0, data: null };
-
-  let cursors: Record<string, string> = {};
-  const rawCursors = getSyncMeta(CURSORS_KEY);
-  if (rawCursors) {
-    try {
-      cursors = JSON.parse(rawCursors) as Record<string, string>;
-    } catch {
-      cursors = {};
-    }
-  }
-
-  let totalChanged = 0;
-  let guard = 0;
-  while (guard < 12) {
-    guard += 1;
-    const { data, error } = await supabase.rpc("crm_sync_pull", {
-      p_cursors: cursors,
-      p_limit: 500,
-    });
-    if (error) throw new Error(error.message);
-    const payload = data as {
-      tables?: Record<string, Record<string, unknown>[]>;
-      has_more?: Record<string, boolean>;
-    } | null;
-    if (!payload?.tables) break;
-
-    let anyMore = false;
-    db.withTransactionSync(() => {
-      for (const tbl of ALL_CRM_TABLES) {
-        const rows = payload.tables?.[tbl] || [];
-        if (payload.has_more?.[tbl]) anyMore = true;
-        for (const r of rows) {
-          const id = String(r.id || "");
-          if (!id) continue;
-          const stamp = String(r.server_updated_at || "");
-          const deleted = r.deleted_at ? String(r.deleted_at) : null;
-          // Para tablas crm_* con columna `data`, guardamos `data` enriquecido con id/status/number canónicos
-          const body =
-            tbl === "crm_doc_events" || tbl === "crm_doc_shares" || tbl === "crm_doc_payments"
-              ? r
-              : {
-                  ...((r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>),
-                  ...(tbl !== "crm_settings" ? { id } : {}),
-                  ...(tbl === "crm_docs" && r.number ? { number: r.number } : {}),
-                  ...(tbl === "crm_docs" && r.status ? { status: r.status } : {}),
-                };
-          db.runSync(
-            "INSERT INTO crm_rows (tbl, id, json, server_updated_at, deleted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(tbl, id) DO UPDATE SET json = excluded.json, server_updated_at = excluded.server_updated_at, deleted_at = excluded.deleted_at",
-            [tbl, id, JSON.stringify(body), stamp, deleted],
-          );
-          if (stamp && (!cursors[tbl] || stamp > cursors[tbl])) {
-            cursors[tbl] = stamp;
-          }
-          totalChanged += 1;
-        }
-      }
-      setSyncMeta(CURSORS_KEY, JSON.stringify(cursors));
-    });
-
-    if (!anyMore) break;
-  }
-
-  return { changed: totalChanged, data: readCrmSnapshotFromSqlite() };
+  const changed = await pullDelta(db, rpc, ALL_CRM_TABLES);
+  return { changed, data: readCrmSnapshotFromSqlite() };
 }

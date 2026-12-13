@@ -11,7 +11,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",

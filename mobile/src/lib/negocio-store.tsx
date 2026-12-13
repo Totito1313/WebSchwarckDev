@@ -46,7 +46,7 @@ import { supabase } from "./supabase";
 import {
   applyLocalCrmMutation,
   countCrmOutbox,
-  probeSupabaseCrm,
+  listRejectedCrm,
   pullCrmDeltaFromSupabase,
   pushCrmOutboxToSupabase,
   readCrmSnapshotFromSqlite,
@@ -318,12 +318,14 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     if (!available || prefsReady) return;
     let alive = true;
     void (async () => {
-      const [l, p, q, hasSbCrm] = await Promise.all([
+      const [l, p, q] = await Promise.all([
         AsyncStorage.getItem(LINKED_KEY),
         AsyncStorage.getItem(PREVIEW_KEY),
         AsyncStorage.getItem(QUEUE_KEY),
-        mode === "live" ? probeSupabaseCrm() : Promise.resolve(false),
       ]);
+      // Como el escritorio: con la cuenta del estudio se sincroniza solo con Supabase. Sin red, los
+      // cambios esperan en la cola de este teléfono; nunca van a la API vieja de la web.
+      const hasSbCrm = mode === "live";
       const secret = await SecureStore.getItemAsync(SECRET_KEY).catch(() => null);
       if (!alive) return;
       supabaseCrmRef.current = hasSbCrm;
@@ -401,9 +403,15 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       busyRef.current = true;
       setSyncing(true);
       try {
-        const { pushed, assignedNumbers } = await pushCrmOutboxToSupabase();
+        const { pushed, rejected, assignedNumbers } = await pushCrmOutboxToSupabase();
         retryRef.current = 0;
         setOffline(false);
+        if (rejected > 0) {
+          const first = listRejectedCrm()[0];
+          setError(
+            `${rejected === 1 ? "Un cambio no se pudo subir" : `${rejected} cambios no se pudieron subir`}${first?.last_error ? `: ${first.last_error}` : "."} Se queda en este teléfono.`,
+          );
+        }
         if (pushed > 0 && Object.keys(assignedNumbers).length > 0 && dataRef.current) {
           const cur = dataRef.current;
           commit({
@@ -537,11 +545,16 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
             }
           }
         }
-        // Modo Supabase unificado (delta pull incremental sobre crm_*)
+        // Supabase: baja (sin pisar lo pendiente), sube la cola y vuelve a bajar lo que añadió el
+        // servidor (como los números de factura). El mismo orden que el escritorio.
         if (supabaseCrmRef.current) {
-          if (countCrmOutbox() > 0) await flush();
-          const pulled = await pullCrmDeltaFromSupabase();
+          let pulled = await pullCrmDeltaFromSupabase();
           if (pulled.data) commit(normalize(pulled.data));
+          if (countCrmOutbox() > 0) {
+            await flush();
+            pulled = await pullCrmDeltaFromSupabase();
+            if (pulled.data) commit(normalize(pulled.data));
+          }
           setNeedsLogin(false);
           needsLoginRef.current = false;
           setOffline(false);
