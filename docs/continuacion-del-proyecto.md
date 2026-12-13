@@ -1,8 +1,10 @@
 # Continuación del proyecto Schwarck
 
-Para quien siga el desarrollo, sea una persona u otra IA. Dice qué hay, cómo se trabaja, qué reglas no se rompen y qué falta, por orden.
+Este es el documento principal. Es para quien siga el desarrollo, sea una persona u otra IA. Dice qué hay, cómo tiene que verse, cómo se trabaja y qué falta, por orden.
 
-Escrito el 12 de diciembre de 2026 sobre `main`, commit `de0d140`.
+**Si vas a tocar una pantalla, empieza por «Reglas de diseño de la interfaz».**
+
+Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`.
 
 ## Prompt para empezar una sesión nueva
 
@@ -11,17 +13,23 @@ Pega esto como primer mensaje, con la carpeta del repositorio abierta:
 ```text
 Vas a continuar el proyecto Schwarck. Háblame siempre en español claro, sin jerga.
 
-Antes de tocar nada, lee docs/continuacion-del-proyecto.md entero y, de PLAN_IMPLANTACION.md,
-la sección 2 y las primeras filas de la 6. Después mira git status y git log --oneline -10.
+Antes de tocar nada, lee docs/continuacion-del-proyecto.md entero. Lo más importante es el
+apartado «Reglas de diseño de la interfaz»: síguelo en cada pantalla, sin excepción.
+Después lee, de PLAN_IMPLANTACION.md, la sección 2 y las primeras filas de la 6, y mira
+git status y git log --oneline -10.
 
 Reglas que no se rompen:
+- Nada de zonas negras vacías: las tarjetas de una fila miden lo mismo y llenan el ancho.
+- Usa las piezas del kit. Si falta algo, amplía el kit; no lo dibujes a mano en la pantalla.
+- Mira cada pantalla en capturas, ancha y estrecha, antes de decir que está hecha.
 - Hazlo todo tú: no lances subagentes ni flujos con varios agentes.
 - Pide mi permiso cada vez antes de publicar funciones, aplicar migraciones o borrar datos.
 - Añade a git solo rutas concretas. Nunca git add -A, git stash ni git reset --hard.
 - No escribas contraseñas, llaves ni datos de clientes: el repositorio es público.
 - Sin emojis en el código ni en la interfaz. No actives datos de demostración.
 
-Cuéntame en pocas líneas qué has entendido y por cuál de las tareas pendientes empezarías.
+Cuéntame en pocas líneas qué has entendido, las reglas de diseño que vas a seguir y por cuál de
+las tareas pendientes empezarías.
 ```
 
 ## Qué es
@@ -40,7 +48,119 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 
 **Cuidado con `main`:** cada subida a `main` publica la web sola en Cloudflare. Si tocas algo de `src/`, comprueba antes que compila.
 
-## Reglas del dueño
+## Reglas de diseño de la interfaz
+
+**Esto va primero.** Es lo que más le importa al dueño y por lo que ha devuelto más trabajo. Vale para el escritorio y, adaptado a la mano, para el teléfono. Salen de sus propias revisiones, no son gustos generales.
+
+La idea de fondo: la aplicación tiene que parecer hecha de una sola vez. Dos pantallas que hacen lo mismo se ven y se comportan igual.
+
+### Las tres que no se negocian
+
+1. **Nada de zonas negras vacías.** Las detesta, en cualquier pantalla. Una tarjeta no se queda corta al lado de otra más alta, una rejilla no deja un hueco al final y una lista no termina a media ventana. Si sobra sitio, la pieza crece o enseña algo más útil. No se rellena con adornos.
+2. **Cada pieza se hace una vez y se llama.** Antes de dibujar un botón, una lista o un selector, busca el que ya existe en el kit y úsalo. Si le falta algo, se amplía el del kit. Volver a dibujarlo a mano es el error que más se ha repetido.
+3. **Se parte de HeroUI.** El aspecto y el comportamiento son los de HeroUI v3. La referencia está en el repositorio: `src/ui/theme.css` y los estilos de `node_modules/@heroui/styles/dist/components/`. No se adivinan medidas, radios ni colores.
+
+### Disposición
+
+- **Las tarjetas de una misma fila miden lo mismo,** de ancho y de alto. Para una rejilla, `card_grid`; si son pocas y dicen mucho, `fill_grid`, que llena siempre el ancho.
+- **Una sola fila de mandos.** Las pestañas a la izquierda. A la derecha, en esa misma fila: filtros, orden, periodo, buscador y botones. Es la pieza `Toolbar`. Solo baja a dos filas si la ventana es estrecha.
+- **Un segundo selector no abre otra línea.** Va a la derecha de las pestañas de la pantalla, a su misma altura.
+- **Los contadores van en el subtítulo** o dentro de la pestaña, no en una línea aparte.
+- **Todas las pantallas empiezan igual:** `PageHeader`, con su antetítulo, título, descripción y acciones a la derecha. Las fichas llevan además el enlace para volver.
+- **Ningún botón repetido** en la misma pantalla.
+- **Prueba siempre dos anchos:** 1700 y 1000. La ventana no baja de 900.
+
+### Pestañas, selectores y botones
+
+- **Todas las pestañas son la píldora con el indicador que se desliza,** con su bandeja detrás. Nunca subrayadas ni sueltas. Pieza: `count_tabs`.
+- **Un estado se elige en un menú,** con su color. Nunca con un botón que va dando vueltas. Pieza: `status_menu`.
+- **Varias acciones sobre lo mismo van en un botón con flecha** (`split_menu`) o en el menú «⋮» (`more_menu`), no en una fila de botones grises.
+- **«Copiar» es un botón con menú.** Cada opción dice qué copia y de qué periodo, y al terminar sale un aviso. Pieza: `copy_menu_button`.
+- **Los botones unidos conservan sus esquinas** al pasar el ratón.
+- **Un solo botón principal (cian) por zona.** El resto, secundarios.
+- **Los contadores con − y + son todos iguales** y nunca se estiran a lo ancho. Pieza: `Stepper`.
+- **Sin atajos de teclado.** Ninguno. Chocan con la arroba de su teclado. Solo quedan Tab para pasar de campo y Esc para cerrar.
+
+### Widgets y tableros
+
+Inicio es la referencia. Marketing y el Portal usan el mismo motor: no se hace otro.
+
+- **Cinco anchos,** en una rejilla de 12 columnas: XS (3), S (4), M (6), L (8) y XL (12). Y de una a tres filas de alto. Todo widget admite los cinco.
+- **Más grande, más información. Más pequeño, más resumida,** pero sin perder lo importante. Cada uno dibuja tres densidades: `Compact`, `Regular` y `Expanded`.
+- **Todo widget llena el alto de su vecino.** Se usa `FillRows` para que entren más filas si hay sitio.
+- **Al personalizar:** fondo de puntos, vista previa de dónde va a caer, tirador para cambiar el tamaño y la misma ficha para quitarlo en todas partes.
+
+### Listas, tablas y desplazamiento
+
+- **Una lista es siempre la misma tabla** (`ListView`) y una fila suelta es siempre `ListRow`. Las de Facturas son el modelo.
+- **Los tres tableros de columnas** (tareas, leads y publicaciones) son la misma pieza: `Kanban`.
+- **Si algo se corta al lado, lleva su sombra** para que se note que sigue. Lo pone `ScrollArea`.
+- **La rueda mueve una sola cosa.** Sobre una lista que se desliza, la lista. Fuera de ella, la página. Nunca las dos a la vez, y nunca se queda atascada encima de un widget.
+- **Una lista que puede crecer sin fin se desliza dentro de su tarjeta;** no empuja el resto de la pantalla.
+
+### Color, forma y adornos
+
+- **El color dice algo.** Verde, bien o hecho. Ámbar, pendiente o conviene mirarlo. Rojo, vencido o se borra. Cian, la acción o lo activo. Gris, sin estado.
+- **Nada de rayas ni rectángulos decorativos** en el borde de una tarjeta para dar color. Los ha mandado quitar dos veces.
+- **Las imágenes y las barras respetan las esquinas redondeadas.** Es un fallo que se ha repetido con logos, portadas y barras de progreso.
+- **Solo colores de la paleta.** El tema oscuro es negro puro, para pantallas AMOLED.
+- **Iconos, no emojis.** Las marcas, las campañas y los espacios llevan su propio icono, para reconocerlos de un vistazo.
+
+| | Claro | Oscuro |
+|---|---|---|
+| Fondo | `#f1f2f3` | `#000000` |
+| Tarjeta | `#ffffff` | `#17171a` |
+| Acento | `#00b8d4` | `#00e5ff` |
+| Texto secundario | `#6e6e73` | `#9a9a9e` |
+
+### Medidas
+
+Se escriben con su nombre, nunca con el número suelto.
+
+| Qué | Valores |
+|---|---|
+| Separación (`Space`) | `Xs` 4, `S` 8, `M` 12, `L` 16, `Xl` 24, `Xxl` 32 |
+| Esquinas (`Radius`) | `Control` 12, `Card` 16, `Panel` 24, `Pill` redonda |
+| Alto de los mandos (`ControlSize`) | `Sm` 32, `Md` 36, `Lg` 44 |
+| Texto (`TextStyle`) | `Caption` 12, `Body` 14, `Title` 18, `Display` 30 |
+
+La letra es Inter. Las cifras grandes van en Anton.
+
+### Movimiento y avisos
+
+- **El movimiento es corto y siempre con la misma curva,** la de HeroUI: `cubic-bezier(0.32, 0.72, 0, 1)`. Sirve para entender qué cambió, no para adornar.
+- **Los avisos salen abajo a la derecha,** con la barra de tiempo dentro de la tarjeta. Pieza: `push_toast`.
+- **Se avisa de lo que no se ve** (algo copiado, algo que falló), no de lo que ya se nota en pantalla.
+- **Borrar pide confirmación** y dice qué se pierde y qué se queda.
+
+### Textos
+
+- Español claro y corto, como se lo dirías a alguien que no es técnico.
+- Los botones dicen lo que hacen: «Crear campaña», no «Aceptar».
+- Una pantalla vacía explica para qué sirve y trae el botón para empezar.
+- Un error dice qué pasó y qué hacer, junto al campo que falla.
+
+### Enseñar la información que hace falta
+
+Una ficha responde a lo que el dueño se pregunta, no solo a lo que hay guardado. Con Campañas pidió «qué anuncios tiene dentro, qué anuncios no tiene, qué link va a la campaña, qué objetivo tiene, tipo progresión, inicio, fin». Antes de diseñar una ficha, escribe esas preguntas y comprueba que cada una tiene respuesta a la vista. Lo que falta se dice, con el botón que lo arregla.
+
+### Antes de dar una pantalla por hecha
+
+1. ¿Queda alguna zona negra vacía, con pocos datos y con muchos?
+2. ¿Las tarjetas de cada fila miden lo mismo?
+3. ¿Hay algo dibujado a mano que ya exista en el kit?
+4. ¿Los filtros y el buscador están en la fila de las pestañas?
+5. ¿Los estados se eligen en un menú?
+6. ¿La rueda mueve una sola cosa? ¿Lo que se corta lleva sombra?
+7. ¿Las esquinas se ven bien con una imagen puesta y al pasar el ratón?
+8. ¿Se ve bien a 1700 y a 1000, en claro y en oscuro?
+9. ¿Se parece a la pantalla equivalente que ya estaba bien?
+
+### En el teléfono
+
+Las mismas reglas, con HeroUI Native. Los menús se abren como hoja desde abajo y los botones miden 44 como poco, para el dedo. El tema está en `mobile/src/global.css` y las piezas propias en `mobile/src/components/negocio/NegocioKit.tsx`.
+
+## Reglas de trabajo
 
 1. **Todo en la misma sesión.** Sin subagentes ni flujos de varios agentes.
 2. **Español claro.** Sin jerga y sin dar nada por hecho.
@@ -52,15 +172,6 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 8. **Cero emojis** en el código y en la interfaz: solo iconos del kit.
 9. **El repositorio es público.** Ni contraseñas, ni llaves, ni correos, ni datos de clientes.
 10. **No se cierra su programa** ni se maneja su pantalla. Él hace la revisión a mano.
-
-### Cómo le gusta la interfaz
-
-- Sin zonas negras vacías: las tarjetas llenan el ancho y los paneles de una fila miden lo mismo.
-- Pestañas con el indicador que se desliza. Los filtros y el buscador van en esa misma fila, a la derecha.
-- Botones con su flecha y su menú cuando hay más de una acción.
-- Widgets que se adaptan al ancho y al alto que se les da.
-- Sin atajos de teclado.
-- Un componente se escribe una vez y se usa en todas partes.
 
 ## Cómo se trabaja
 
@@ -115,9 +226,52 @@ npx vite build
 | `desktop/crates/schwarck-pdf` | Los PDF |
 | `desktop/crates/schwarck-desktop` | Las pantallas. Solo pintan y llaman al núcleo |
 
-Los archivos que más se usan:
+### La página de inicio
 
-- **Pantallas:** `marketing_campaigns.rs`, `marketing_hub.rs`, `marketing_view.rs`, `servicios_view.rs` (catálogo), `conexiones_view.rs`, `portal_view.rs`, `doc_editor.rs`, `dinero_view.rs`, `tasks.rs`.
+Es la referencia de cómo tienen que ser los demás tableros. Sus archivos:
+
+| Archivo | Qué hay |
+|---|---|
+| `schwarck-desktop/src/views.rs` | La pantalla (`render_home`), el catálogo de sus 24 widgets (`HOME_WIDGETS_CATALOG`), la disposición de fábrica (`HOME_BOARD`) y el dibujo de cada widget (`render_home_widget_slot`) |
+| `schwarck-desktop/src/board.rs` | El motor de los tableros: arrastrar, cambiar de tamaño, quitar, añadir y restablecer. Lo comparten Inicio, Marketing y el Portal |
+| `schwarck-desktop/src/widget_grid.rs` | Los mandos que salen al personalizar |
+| `schwarck-ui/src/widgets/` | Los tamaños, las densidades, las filas que llenan el alto y la colocación |
+| `schwarck-core/src/inicio.rs` | «Lo último que pasó» |
+| `schwarck-core/src/dinero.rs` | Las cifras: cobrado, gastado, beneficio y por cobrar |
+| `schwarck-core/src/models.rs` | Cómo se guardan la disposición, los accesos y las notas (`save_home_layout`, `save_home_shortcuts`, `save_home_notes`) |
+| `src/ui/negocio/screens/Inicio.jsx` y `src/ui/negocio/home/widgets.jsx` | La versión web, congelada, por si hace falta compararla |
+| `mobile/src/components/negocio/NegocioHomeWidget.tsx` | El resumen en el teléfono |
+
+Para añadir un widget a Inicio: una línea en `HOME_WIDGETS_CATALOG`, su dibujo en `render_home_widget_slot` con las tres densidades, y las cuentas en `schwarck-core`. Las pruebas comprueban que admite los cinco tamaños.
+
+### El resto de las pantallas
+
+| Zona | Pantalla | Archivo en `schwarck-desktop/src` | Cuentas en `schwarck-core/src` |
+|---|---|---|---|
+| Ventas | Leads | `views.rs`, `lead_dialogs.rs` | `models.rs` |
+| Ventas | Clientes | `customers.rs` | `models.rs` |
+| Ventas | Propuestas, cotizaciones y facturas | `documents.rs`, `doc_editor.rs`, `doc_sheet.rs`, `doc_panels.rs` | `editor.rs`, `finance.rs` |
+| Ventas | Catálogo | `servicios_view.rs` | `catalog.rs` |
+| Trabajo | Proyectos | `projects.rs` | `work.rs` |
+| Trabajo | Tareas | `tasks.rs`, `task_page.rs` | `work.rs` |
+| Trabajo | Horas | `hours.rs` | `work.rs` |
+| Trabajo | Páginas | `pages_view.rs`, `richtext.rs` | `pages.rs` |
+| Dinero | Cobros y gastos | `dinero_view.rs` | `dinero.rs` |
+| Crecer | Marketing | `marketing_view.rs`, `marketing_hub.rs`, `marketing_pages.rs` | `marketing.rs` |
+| Crecer | Campañas | `marketing_campaigns.rs` | `campaigns.rs` |
+| Crecer | Portal de clientes | `portal_view.rs` | `portal.rs`, `portal_io.rs` |
+| Negocio | Mi negocio | `negocio_view.rs` | `negocio.rs` |
+| Negocio | Conexiones | `conexiones_view.rs`, `sync_auto.rs` | `health.rs`, `api_keys.rs`, `autosync.rs` |
+| Negocio | Espacios | `spaces_view.rs` | `spaces.rs` |
+| Negocio | Formas de cobro | `formas_view.rs` | `models.rs` |
+| Negocio | Biblioteca | `biblioteca_view.rs` | `negocio.rs` |
+| Negocio | Archivos | `archivos_view.rs`, `files.rs` | `storage.rs` |
+| Negocio | Copia de seguridad | `copia_view.rs` | `backup.rs` |
+
+La barra de arriba, las ventanas y los menús están en `main.rs`.
+
+### Lo que comparten todas
+
 - **Piezas compartidas que conectan el kit con la aplicación:** `shared.rs`. Mira aquí antes de dibujar nada: `count_tabs`, `card_grid`, `fill_grid`, `split_menu`, `more_menu`, `pick_menu`, `status_menu`, `search_in`.
 - **Formularios:** `forms.rs` dice los campos, y `submit_modal` en `main.rs` los guarda.
 - **Sincronización:** `sync.rs`, `autosync.rs` y `db.rs` en el núcleo; `sync_auto.rs` en las pantallas.
@@ -241,7 +395,7 @@ Por nuestra parte: guardar las llaves cifradas en Supabase Vault, una tarea prog
 | Documento | Para qué |
 |---|---|
 | `PLAN_IMPLANTACION.md` | Las decisiones de fondo, los contratos y el registro de cada entrega |
-| `docs/guia-ia-negocio.md` | El conector y la API, para usarlos o dárselos a otra IA |
+| `docs/guia-ia-negocio.md` | La guía del Negocio: el conector y la API, para usarlos o dárselos a otra IA |
 | `docs/api-negocio.md` | Solo la API |
 | `desktop/PLAN_UX_COMPONENTES.md` | El kit, sus reglas y la lista de errores que cerró cada fase |
 | `desktop/NOTA_TRASPASO.md` | Cómo se hizo cada pantalla del escritorio. Es del 11 de diciembre: lo que dice de atajos y de lo pendiente ya cambió |
