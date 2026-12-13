@@ -37,6 +37,34 @@ npm run start
   ```
   Luego abre la carpeta generada `mobile/android` directamente en **Android Studio** (o compila un APK/AAB con EAS Build: `npx eas build -p android --profile preview`).
 
+## Cómo sacar la app de iOS sin un Mac
+
+La app es la misma para Android e iOS. Para iPhone se compila en los servidores de Expo (EAS Build), así que no hace falta un Mac. Lo que sí pide Apple es una cuenta de desarrollador.
+
+**Lo que tiene que hacer el dueño una sola vez:**
+
+1. Darse de alta en el **Apple Developer Program** (99 USD al año) con su Apple ID, en developer.apple.com. Sin esa cuenta, Apple no deja instalar la app en ningún iPhone.
+2. Crear una cuenta gratis en **expo.dev**.
+3. En una terminal, dentro de `mobile/`, entrar y enlazar el proyecto. Las contraseñas se escriben ahí, nunca en un archivo:
+   ```bash
+   npx eas-cli login
+   npx eas-cli init
+   ```
+   `init` añade a `app.json` el número del proyecto en Expo. Hay que subirlo al repositorio.
+
+**Cada vez que haya una versión nueva para iPhone:**
+
+```bash
+npx eas-cli build -p ios --profile testflight
+npx eas-cli submit -p ios --profile testflight
+```
+
+La primera vez, `build` pide entrar con el Apple ID y crea solo los certificados. `submit` la sube a **TestFlight**. Desde App Store Connect › TestFlight se invita a cada persona por su correo. Ella instala la app **TestFlight** en su iPhone y desde ahí la nuestra. No sale en la App Store. Cada versión dura 90 días en TestFlight.
+
+**Si se prefiere sin TestFlight** (perfil `interna`), hay que registrar antes cada iPhone con `npx eas-cli device:create`, que da un enlace para abrir en ese teléfono. Después, `npx eas-cli build -p ios --profile interna` da un enlace de instalación directa.
+
+Los permisos que pide en el iPhone (cámara, fotos, micrófono para el sonido de los vídeos y Face ID) están escritos en `app.json`. EAS los pone solos al compilar, porque la carpeta `ios/` no se sube al repositorio.
+
 ## Verificación de código
 ```bash
 npm run typecheck

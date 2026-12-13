@@ -1,4 +1,4 @@
-import { usePathname, useRouter } from "expo-router";
+import { type Href, usePathname, useRouter } from "expo-router";
 import { Chip, ListGroup, ScrollShadow, Separator, useThemeColor } from "heroui-native";
 import type { ComponentRef, JSX, RefObject } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1097,7 +1097,7 @@ export function ProjectDock(): JSX.Element {
       emitTabReselect(name);
       return;
     }
-    router.navigate(name === "index" ? "/" : `/${name}`);
+    router.navigate(name === "index" ? "/" : (`/${name}` as Href));
   };
 
   const group = useMemo(

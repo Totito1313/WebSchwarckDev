@@ -371,7 +371,7 @@ Está terminado cuando un mismo dato se edita en los dos sitios y no se pierde n
 
 ### 4. Repasar las migraciones antes de invitar a clientes al portal
 
-Repasado el 12 de diciembre: solo falta `20261204180000_portal_security_hardening.sql`. Está comprobada contra la base (no borra nada y los datos cumplen sus reglas) y el escritorio ya respeta sus tipos de archivo. Falta aplicarla, con el permiso del dueño. Sin ella, el cliente ve las ideas que carga Claude y los avisos antes de su hora. El revisor de seguridad no señala nada más que arreglar en el código; la protección de contraseñas filtradas se enciende en el panel de Supabase.
+Hecho el 12 y 13 de diciembre: todas las migraciones del repositorio están aplicadas. La última fue `20261204180000_portal_security_hardening.sql`, con el permiso del dueño. El escritorio y el teléfono comprueban sus tipos de archivo antes de subir. El revisor de seguridad no señala nada más que arreglar en el código. Queda una cosa que solo puede hacer el dueño: encender en el panel de Supabase la protección de contraseñas filtradas.
 
 ### 5. Conectar con Meta
 

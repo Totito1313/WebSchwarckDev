@@ -112,7 +112,6 @@ export default function EmpresaTab(): JSX.Element {
         header={<ProjectHeader title="Empresa" />}
         value={activeTab}
         onValueChange={setTab}
-        variant="secondary"
         tabs={tabs}
       />
     </View>

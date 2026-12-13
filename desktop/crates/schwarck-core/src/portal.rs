@@ -2006,6 +2006,13 @@ mod tests {
         in_sql.sort_unstable();
         ours.sort_unstable();
         assert_eq!(ours, in_sql, "PORTAL_MIME_TYPES tiene que ser la lista de la migración");
+        let ts = include_str!("../../../../mobile/src/lib/portal-media.ts");
+        let start = ts.find("PORTAL_MIME_TYPES: ReadonlySet<string> = new Set([").expect("lista de tipos del teléfono");
+        let list = &ts[start..];
+        let list = &list[..list.find("]);").expect("fin de la lista del teléfono")];
+        let mut phone: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        phone.sort_unstable();
+        assert_eq!(phone, in_sql, "la lista del teléfono (portal-media.ts) tiene que ser la de la migración");
 
         for name in ["a.pdf", "b.png", "c.JPG", "d.webp", "e.gif", "f.heic", "g.docx", "h.xls", "i.ppt", "j.zip", "k.mov", "l.webm", "m.mp3", "n.wav", "o.txt", "p.csv"] {
             assert!(portal_accepts(file_mime(name)), "{name} tendría que poder subirse");

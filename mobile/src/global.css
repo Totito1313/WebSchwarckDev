@@ -10,93 +10,96 @@
 /* Tema «Schwarck» para HeroUI Native + Uniwind:
    Mismos tokens y jerarquía visual que /admin/negocio/ y /cliente-nuevo/.
    - Claro: fondo #f1f2f3, superficies blancas, cian #00b8d4 con texto oscuro.
-   - Oscuro: fondo #000000 AMOLED, superficies #17171a, cian #00e5ff con texto oscuro. */
+   - Oscuro: fondo #000000 AMOLED, superficies #17171a, cian #00e5ff con texto oscuro.
+   Van dentro de :root, como en heroui-native/styles: fuera de él no pisan los de fábrica. */
 @layer theme {
-  @variant light {
-    --background: #f1f2f3;
-    --foreground: #0b0b0c;
+  :root {
+    @variant light {
+      --background: #f1f2f3;
+      --foreground: #0b0b0c;
 
-    --surface: #ffffff;
-    --surface-foreground: #0b0b0c;
-    --surface-secondary: #f4f4f5;
-    --surface-secondary-foreground: #0b0b0c;
-    --surface-tertiary: #e8e8ea;
-    --surface-tertiary-foreground: #0b0b0c;
+      --surface: #ffffff;
+      --surface-foreground: #0b0b0c;
+      --surface-secondary: #f4f4f5;
+      --surface-secondary-foreground: #0b0b0c;
+      --surface-tertiary: #e8e8ea;
+      --surface-tertiary-foreground: #0b0b0c;
 
-    --overlay: #ffffff;
-    --overlay-foreground: #0b0b0c;
-    --backdrop: rgba(0, 0, 0, 0.35);
+      --overlay: #ffffff;
+      --overlay-foreground: #0b0b0c;
+      --backdrop: rgba(0, 0, 0, 0.35);
 
-    --muted: #6e6e73;
+      --muted: #6e6e73;
 
-    --default: #e8e8ea;
-    --default-foreground: #0b0b0c;
+      --default: #e8e8ea;
+      --default-foreground: #0b0b0c;
 
-    --accent: #00b8d4;
-    --accent-foreground: #001f24;
+      --accent: #00b8d4;
+      --accent-foreground: #001f24;
 
-    --success: #34c759;
-    --success-foreground: #04200d;
-    --warning: #ff9800;
-    --warning-foreground: #2a1700;
-    --danger: #ff3b30;
-    --danger-foreground: #ffffff;
+      --success: #34c759;
+      --success-foreground: #04200d;
+      --warning: #ff9800;
+      --warning-foreground: #2a1700;
+      --danger: #ff3b30;
+      --danger-foreground: #ffffff;
 
-    --field-background: #ffffff;
-    --field-foreground: #0b0b0c;
-    --field-placeholder: #8e8e93;
-    --field-border: rgba(0, 0, 0, 0.08);
+      --field-background: #ffffff;
+      --field-foreground: #0b0b0c;
+      --field-placeholder: #8e8e93;
+      --field-border: rgba(0, 0, 0, 0.08);
 
-    --segment: #ffffff;
-    --segment-foreground: #0b0b0c;
+      --segment: #ffffff;
+      --segment-foreground: #0b0b0c;
 
-    --border: rgba(0, 0, 0, 0.08);
-    --separator: rgba(0, 0, 0, 0.08);
-    --focus: #00b8d4;
-    --link: #0b0b0c;
-  }
+      --border: rgba(0, 0, 0, 0.08);
+      --separator: rgba(0, 0, 0, 0.08);
+      --focus: #00b8d4;
+      --link: #0b0b0c;
+    }
 
-  @variant dark {
-    --background: #000000;
-    --foreground: #ffffff;
+    @variant dark {
+      --background: #000000;
+      --foreground: #ffffff;
 
-    --surface: #17171a;
-    --surface-foreground: #ffffff;
-    --surface-secondary: #1f1f23;
-    --surface-secondary-foreground: #ffffff;
-    --surface-tertiary: #2e2e30;
-    --surface-tertiary-foreground: #ffffff;
+      --surface: #17171a;
+      --surface-foreground: #ffffff;
+      --surface-secondary: #1f1f23;
+      --surface-secondary-foreground: #ffffff;
+      --surface-tertiary: #2e2e30;
+      --surface-tertiary-foreground: #ffffff;
 
-    --overlay: #1c1c1f;
-    --overlay-foreground: #ffffff;
-    --backdrop: rgba(0, 0, 0, 0.6);
+      --overlay: #1c1c1f;
+      --overlay-foreground: #ffffff;
+      --backdrop: rgba(0, 0, 0, 0.6);
 
-    --muted: #9a9a9e;
+      --muted: #9a9a9e;
 
-    --default: #2e2e30;
-    --default-foreground: #ffffff;
+      --default: #2e2e30;
+      --default-foreground: #ffffff;
 
-    --accent: #00e5ff;
-    --accent-foreground: #001a1f;
+      --accent: #00e5ff;
+      --accent-foreground: #001a1f;
 
-    --success: #30d158;
-    --success-foreground: #04200d;
-    --warning: #ffca28;
-    --warning-foreground: #2a1d00;
-    --danger: #ff453a;
-    --danger-foreground: #ffffff;
+      --success: #30d158;
+      --success-foreground: #04200d;
+      --warning: #ffca28;
+      --warning-foreground: #2a1d00;
+      --danger: #ff453a;
+      --danger-foreground: #ffffff;
 
-    --field-background: #17171a;
-    --field-foreground: #ffffff;
-    --field-placeholder: #7c7c81;
-    --field-border: rgba(255, 255, 255, 0.1);
+      --field-background: #17171a;
+      --field-foreground: #ffffff;
+      --field-placeholder: #7c7c81;
+      --field-border: rgba(255, 255, 255, 0.1);
 
-    --segment: #48484c;
-    --segment-foreground: #ffffff;
+      --segment: #48484c;
+      --segment-foreground: #ffffff;
 
-    --border: rgba(255, 255, 255, 0.12);
-    --separator: rgba(255, 255, 255, 0.12);
-    --focus: #00e5ff;
-    --link: #ffffff;
+      --border: rgba(255, 255, 255, 0.12);
+      --separator: rgba(255, 255, 255, 0.12);
+      --focus: #00e5ff;
+      --link: #ffffff;
+    }
   }
 }

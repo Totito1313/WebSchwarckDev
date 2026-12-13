@@ -47,6 +47,16 @@ import { activeRatingMonth } from "@/lib/portal-perms";
 import type { PortalPermKey } from "@/lib/portal-perms";
 import { usePortal } from "@/lib/portal-store";
 
+/** Un icono por tipo de novedad, para distinguirlas de un vistazo (no solo por el color). */
+const POST_KIND_ICON: Record<string, IoniconName> = {
+  announcement: "megaphone-outline",
+  update: "rocket-outline",
+  delivery: "folder-open-outline",
+  milestone: "flag-outline",
+  report: "stats-chart-outline",
+};
+const postIcon = (kind?: string | null): IoniconName => POST_KIND_ICON[kind || ""] || "megaphone-outline";
+
 export default function InicioScreen(): JSX.Element {
   const router = useRouter();
   const { topPadding, scrollRef } = useHideOnScroll("index");
@@ -631,8 +641,8 @@ export default function InicioScreen(): JSX.Element {
             <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-accent">
               Informe disponible
             </Text>
-            <Text className="mt-0.5 text-[14.5px] font-bold capitalize text-foreground">
-              Resumen de {formatMonthFull(latestTotalMetric.month)}
+            <Text className="mt-0.5 text-[14.5px] font-bold text-foreground">
+              Resumen de {formatMonthFull(latestTotalMetric.month).toLowerCase()}
             </Text>
             <Text className="mt-0.5 text-[12px] text-muted" numberOfLines={1}>
               {[
@@ -815,7 +825,7 @@ export default function InicioScreen(): JSX.Element {
                     scaleTo={0.98}
                     className="flex-row items-center gap-3 rounded-2xl px-2 py-2.5"
                   >
-                    <Bubble icon="megaphone-outline" color={meta.color} size={38} />
+                    <Bubble icon={postIcon(p.kind)} color={meta.color} size={38} />
                     <View className="min-w-0 flex-1">
                       <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
                         {p.title}
@@ -1158,7 +1168,7 @@ export default function InicioScreen(): JSX.Element {
                   scaleTo={0.98}
                   className="flex-row items-start gap-3 rounded-2xl px-2 py-2.5"
                 >
-                  <Bubble icon="megaphone-outline" color={meta.color} size={38} />
+                  <Bubble icon={postIcon(p.kind)} color={meta.color} size={38} />
                   <View className="min-w-0 flex-1">
                     <Text className="text-[11px] text-muted">{meta.label}</Text>
                     <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>

@@ -10,6 +10,9 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.schwarckdev.portal",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
         "NSFaceIDUsageDescription": "Usa Face ID para proteger el acceso a tu portal de proyecto."
       }
@@ -45,9 +48,9 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Elige fotos de recibos e imágenes para las páginas y propuestas de tu Negocio.",
-          "cameraPermission": "Toma fotos de tus recibos y de imágenes para tus páginas y propuestas.",
-          "microphonePermission": false
+          "photosPermission": "Elige fotos y vídeos para enviarlos a tu proyecto o adjuntarlos en el chat.",
+          "cameraPermission": "Haz fotos y vídeos para enviarlos a tu proyecto o adjuntarlos en el chat.",
+          "microphonePermission": "Graba el sonido de los vídeos que envías a tu proyecto."
         }
       ],
       [

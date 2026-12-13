@@ -4600,7 +4600,7 @@ export function ImportCalendarHoja(): JSX.Element {
             >
               <View
                 style={{ backgroundColor: CHANNEL_META[r.channel || ""]?.color || accent }}
-                className="h-6 w-1 rounded-full"
+                className="h-2 w-2 rounded-full"
               />
               <View className="min-w-0 flex-1">
                 <Text className="text-[13px] font-semibold text-foreground" numberOfLines={1}>

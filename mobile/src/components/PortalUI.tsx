@@ -247,23 +247,39 @@ export function PageHeader({
       </View>
     );
   }
+  // Con logo o botones, van en una primera línea (con el antetítulo) y el título y la
+  // descripción ocupan todo el ancho debajo: así no queda una columna estrecha con hueco al lado.
+  const topRow = Boolean(leading || actions);
   return (
-    <View className="flex-row items-start justify-between gap-3">
-      {leading ? <View className="pt-1">{leading}</View> : null}
-      <View className="min-w-0 flex-1">
-        {eyebrow ? (
-          <Text className="mb-1 text-[11px] font-semibold uppercase tracking-[0.8px] text-muted">
-            {eyebrow}
-          </Text>
-        ) : null}
-        <Text className="text-[26px] font-bold leading-[30px] tracking-tight text-foreground">
-          {title}
+    <View>
+      {topRow ? (
+        <View className="flex-row items-center gap-3">
+          {leading}
+          <View className="min-w-0 flex-1">
+            {eyebrow ? (
+              <Text
+                numberOfLines={2}
+                className="text-[11px] font-semibold uppercase tracking-[0.8px] text-muted"
+              >
+                {eyebrow}
+              </Text>
+            ) : null}
+          </View>
+          {actions ? <View className="flex-row items-center gap-1.5">{actions}</View> : null}
+        </View>
+      ) : eyebrow ? (
+        <Text className="mb-1 text-[11px] font-semibold uppercase tracking-[0.8px] text-muted">
+          {eyebrow}
         </Text>
-        {description ? (
-          <Text className="mt-1 text-[13px] leading-[19px] text-muted">{description}</Text>
-        ) : null}
-      </View>
-      {actions ? <View className="flex-row items-center gap-1.5 pt-1">{actions}</View> : null}
+      ) : null}
+      <Text
+        className={`${topRow ? "mt-3" : ""} text-[26px] font-bold leading-[30px] tracking-tight text-foreground`}
+      >
+        {title}
+      </Text>
+      {description ? (
+        <Text className="mt-1 text-[13px] leading-[19px] text-muted">{description}</Text>
+      ) : null}
     </View>
   );
 }

@@ -70,6 +70,17 @@ function sourceIcon(source?: string | null): IoniconName {
   return "person-outline";
 }
 
+/** El icono de cada red, para reconocerla de un vistazo (sin rayas de color). */
+function channelIcon(channel?: string | null): IoniconName {
+  if (channel === "instagram") return "logo-instagram";
+  if (channel === "facebook") return "logo-facebook";
+  if (channel === "whatsapp") return "logo-whatsapp";
+  if (channel === "tiktok") return "musical-notes-outline";
+  if (channel === "youtube") return "videocam-outline";
+  if (channel === "web") return "globe-outline";
+  return "megaphone-outline";
+}
+
 function PieceRow({ item }: { item: PortalContent }): JSX.Element {
   const { openOverlay } = usePortal();
   const chColor = CHANNEL_META[item.channel || ""]?.color || "#00b8d4";
@@ -82,7 +93,7 @@ function PieceRow({ item }: { item: PortalContent }): JSX.Element {
       scaleTo={0.98}
       className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface p-3"
     >
-      <View style={{ backgroundColor: chColor }} className="h-9 w-1 rounded-full" />
+      <Bubble icon={channelIcon(item.channel)} color={chColor} size={36} />
       <View className="min-w-0 flex-1">
         <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
           {item.title}
@@ -920,10 +931,7 @@ export default function MarketingScreen(): JSX.Element {
                                   key={ch.channel}
                                   className="flex-row items-center gap-3 rounded-2xl bg-surface-secondary px-3 py-2.5"
                                 >
-                                  <View
-                                    style={{ backgroundColor: meta.color }}
-                                    className="h-8 w-1 rounded-full"
-                                  />
+                                  <Bubble icon={channelIcon(ch.channel)} color={meta.color} size={34} />
                                   <View className="min-w-0 flex-1">
                                     <Text className="text-[13px] font-semibold text-foreground">
                                       {meta.label}

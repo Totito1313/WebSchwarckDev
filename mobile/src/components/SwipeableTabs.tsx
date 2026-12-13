@@ -1,4 +1,4 @@
-import { useThemeColor } from "heroui-native";
+import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { ComponentRef, JSX, ReactNode } from "react";
 import { memo, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -21,6 +21,8 @@ const AnimatedPagerView = Animated.createAnimatedComponent(PagerView);
 /**
  * Pestañas deslizables con indicador 100% en hilo UI (Reanimated useEvent + GPU transforms)
  * y congelación de páginas fuera de pantalla para que el cambio sea instantáneo sin tirones.
+ * Siempre la píldora con su bandeja (regla de diseño: nunca subrayadas). Si caben, se
+ * reparten el ancho; si no, la fila se desliza con sombra en los bordes.
  */
 export interface SwipeTab {
   value: string;
@@ -76,7 +78,7 @@ export function SwipeableTabs({
   tabs,
   value,
   onValueChange,
-  variant = "secondary",
+  variant = "primary",
   lazy = true,
   header,
 }: {
@@ -91,6 +93,7 @@ export function SwipeableTabs({
 }): JSX.Element {
   const accent = useThemeColor("accent");
   const muted = useThemeColor("muted");
+  const background = useThemeColor("background");
   const segment = useThemeColor("segment");
   const segmentFg = useThemeColor("segment-foreground");
   const pager = useRef<PagerView>(null);
@@ -221,12 +224,13 @@ export function SwipeableTabs({
     <View className="flex-1">
       {header}
       <View className={primary ? "px-3.5 pb-2" : "border-b border-border"}>
+        <ScrollShadow orientation="horizontal" size={22} color={background}>
         <ScrollView
           ref={listRef}
           horizontal
           showsHorizontalScrollIndicator={false}
           onLayout={(e) => setListW(e.nativeEvent.layout.width)}
-          contentContainerStyle={primary ? { padding: 3 } : { paddingHorizontal: 8 }}
+          contentContainerStyle={primary ? { padding: 3, flexGrow: 1 } : { paddingHorizontal: 8 }}
           className={primary ? "rounded-full bg-default" : ""}
           accessibilityRole="tablist"
         >
@@ -259,6 +263,7 @@ export function SwipeableTabs({
             return (
               <View
                 key={t.value}
+                style={primary ? { flexGrow: 1 } : undefined}
                 onLayout={(e) => handleTabLayout(i, e.nativeEvent.layout.x, e.nativeEvent.layout.width)}
               >
                 <Pressable
@@ -295,6 +300,7 @@ export function SwipeableTabs({
             );
           })}
         </ScrollView>
+        </ScrollShadow>
       </View>
       <AnimatedPagerView
         ref={pager}

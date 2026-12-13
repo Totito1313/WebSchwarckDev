@@ -27,6 +27,86 @@ export function safePortalFileName(name?: string | null): string {
   );
 }
 
+/**
+ * Los tipos que admite el bucket `portal`: la misma lista que
+ * `supabase/migrations/20261204180000_portal_security_hardening.sql` y que el escritorio
+ * (`PORTAL_MIME_TYPES`). Quedan fuera las páginas web, los SVG y los instaladores.
+ */
+export const PORTAL_MIME_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "image/avif",
+  "application/pdf",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/webm",
+  "audio/wav",
+  "audio/aac",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "text/plain",
+  "text/csv",
+  "application/zip",
+]);
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  wav: "audio/wav",
+  aac: "audio/aac",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  txt: "text/plain",
+  csv: "text/csv",
+  zip: "application/zip",
+};
+
+/** El tipo de un archivo: el que da el teléfono o, si no lo sabe, el de su extensión. */
+export function portalMime(mime?: string | null, name?: string | null): string {
+  const given = String(mime || "").toLowerCase().split(";")[0].trim();
+  if (given && given !== "application/octet-stream") return given === "image/jpg" ? "image/jpeg" : given;
+  const ext = String(name || "").toLowerCase().split(".").pop() || "";
+  return MIME_BY_EXT[ext] || "application/octet-stream";
+}
+
+/** Por qué no se puede subir ese tipo al portal y qué hacer en su lugar, o null si se puede. */
+export function portalTypeProblem(mime: string): string | null {
+  if (PORTAL_MIME_TYPES.has(mime)) return null;
+  if (mime === "image/svg+xml") {
+    return "El portal no admite SVG, porque puede llevar código dentro. Mándalo en PNG o en PDF.";
+  }
+  return "El portal no admite ese tipo de archivo. Mándalo en PDF, imagen, vídeo, audio u Office, o comprímelo en un ZIP.";
+}
+
 export function inferPortalFileKind(
   mime?: string | null,
   name?: string | null,
@@ -63,7 +143,9 @@ export async function pickPortalMedia(
       throw new Error("El archivo pasa de 50 MB. Compártelo mejor con un enlace de Drive.");
     }
     const name = a.name || `archivo-${Date.now()}`;
-    const mime = a.mimeType || "application/octet-stream";
+    const mime = portalMime(a.mimeType, name);
+    const problem = portalTypeProblem(mime);
+    if (problem) throw new Error(problem);
     return {
       uri: a.uri,
       name,
@@ -98,7 +180,9 @@ export async function pickPortalMedia(
   const isVid = a.type === "video" || String(a.mimeType || "").startsWith("video/");
   const fallbackExt = isVid ? "mp4" : "jpg";
   const name = a.fileName || `${isVid ? "video" : "foto"}-${Date.now()}.${fallbackExt}`;
-  const mime = a.mimeType || (isVid ? "video/mp4" : "image/jpeg");
+  const mime = portalMime(a.mimeType || (isVid ? "video/mp4" : "image/jpeg"), name);
+  const problem = portalTypeProblem(mime);
+  if (problem) throw new Error(problem);
   return {
     uri: a.uri,
     name,
@@ -120,6 +204,9 @@ export async function uploadPortalFile(params: {
   if (file.size && file.size > MAX_PORTAL_FILE_BYTES) {
     throw new Error("El archivo pasa de 50 MB.");
   }
+  const mime = portalMime(file.mime, file.name);
+  const problem = portalTypeProblem(mime);
+  if (problem) throw new Error(problem);
   const { data: ses } = await supabase.auth.getSession();
   const token = ses.session?.access_token;
   if (!token) throw new Error("Inicia sesión para subir archivos.");
@@ -132,7 +219,7 @@ export async function uploadPortalFile(params: {
   form.append("", {
     uri: file.uri,
     name: file.name,
-    type: file.mime || "application/octet-stream",
+    type: mime,
   } as unknown as Blob);
 
   await new Promise<void>((resolve, reject) => {

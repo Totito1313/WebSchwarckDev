@@ -74,7 +74,8 @@ export function formatLongToday(): string {
 
 export function greeting(name?: string | null): string {
   const h = new Date().getHours();
-  const hello = h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
+  // De madrugada (antes de las 6) también son «buenas noches».
+  const hello = h >= 6 && h < 12 ? "Buenos días" : h >= 12 && h < 19 ? "Buenas tardes" : "Buenas noches";
   const first = String(name || "")
     .trim()
     .split(/\s+/)[0];

@@ -4167,21 +4167,23 @@ function InformeHoja(): JSX.Element {
 
   async function shareReport(): Promise<void> {
     const lines = [
-      `📊 Informe de ${formatMonthFull(month)} · ${data?.client.name || "Schwarck"}`,
+      `Informe de ${formatMonthFull(month)} · ${data?.client.name || "Schwarck"}`,
+      "",
       workDone.length
-        ? `✅ ${workDone.length} tareas completadas${workMins ? ` (${formatMinutes(workMins)})` : ""}`
+        ? `- ${workDone.length} tareas completadas${workMins ? ` (${formatMinutes(workMins)})` : ""}`
         : null,
-      published.length ? `📣 ${published.length} publicaciones` : null,
-      curMetric?.reach ? `👀 ${formatCompact(curMetric.reach)} de alcance` : null,
-      curMetric?.engagement ? `💬 ${formatCompact(curMetric.engagement)} interacciones` : null,
+      published.length ? `- ${published.length} publicaciones` : null,
+      curMetric?.reach ? `- ${formatCompact(curMetric.reach)} de alcance` : null,
+      curMetric?.engagement ? `- ${formatCompact(curMetric.engagement)} interacciones` : null,
       curMetric?.leads || leadsMonth.length
-        ? `🎯 ${curMetric?.leads ?? leadsMonth.length} leads${wonLeads.length ? ` (${wonLeads.length} ganados)` : ""}`
+        ? `- ${curMetric?.leads ?? leadsMonth.length} leads${wonLeads.length ? ` (${wonLeads.length} ganados)` : ""}`
         : null,
-      curMetric?.sales ? `💰 Ventas: ${formatMoney(curMetric.sales)}` : null,
-      meetingsMonth.length ? `📅 ${meetingsMonth.length} reuniones` : null,
+      curMetric?.sales ? `- Ventas: ${formatMoney(curMetric.sales)}` : null,
+      meetingsMonth.length ? `- ${meetingsMonth.length} reuniones` : null,
+      "",
       "Preparado con Schwarck Portal",
     ]
-      .filter(Boolean)
+      .filter((line) => line !== null)
       .join("\n");
     try {
       await Share.share({ title: `Informe ${formatMonthFull(month)}`, message: lines });

@@ -794,18 +794,28 @@ function MonthPage({
 
 // ── Calendario mensual plegable ──
 
+/** Alto de la fila de iniciales de los días (L M X J V S D). */
+const LETTERS_H = 22;
+
+/**
+ * El mes plegable. Plegado enseña la semana del día elegido; con `hideCollapsed`
+ * (vista de semana, cuya rejilla ya enseña esos días) plegado no se ve y solo
+ * aparece al desplegarlo.
+ */
 function MonthCalendar({
   date,
   onPick,
   busy,
   progress,
   onShift,
+  hideCollapsed = false,
 }: {
   date: Date;
   onPick: (d: Date) => void;
   busy: Map<string, string[]>;
   progress: SharedValue<number>;
   onShift: (dir: number, expanded: boolean) => void;
+  hideCollapsed?: boolean;
 }): JSX.Element {
   const accent = useThemeColor("accent");
   const accentFg = useThemeColor("accent-foreground");
@@ -824,6 +834,11 @@ function MonthCalendar({
   const gridStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -selRow * CAL_ROW * (1 - progress.value) }],
   }));
+  const wrapStyle = useAnimatedStyle(() =>
+    hideCollapsed
+      ? { height: progress.value * (LETTERS_H + weeks.length * CAL_ROW), opacity: progress.value }
+      : {},
+  );
 
   const swipe = useMemo(
     () =>
@@ -843,12 +858,12 @@ function MonthCalendar({
   );
 
   return (
-    <View className="px-2">
-      <View className="flex-row">
+    <Animated.View style={[wrapStyle, { overflow: "hidden" }]} className="px-2">
+      <View style={{ height: LETTERS_H }} className="flex-row items-center">
         {WEEK_LETTERS.map((l) => (
           <Text
             key={l}
-            className="flex-1 py-1 text-center text-[10.5px] font-bold uppercase text-muted"
+            className="flex-1 text-center text-[10.5px] font-bold uppercase text-muted"
           >
             {l}
           </Text>
@@ -911,7 +926,7 @@ function MonthCalendar({
           </Animated.View>
         </Animated.View>
       </GestureDetector>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -1142,6 +1157,7 @@ export function Agenda({
             date={date}
             busy={busy}
             progress={progress}
+            hideCollapsed={view === "week"}
             onPick={(d) => {
               void hapticTap();
               setDate(d);
