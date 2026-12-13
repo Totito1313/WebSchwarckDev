@@ -29,6 +29,8 @@ pub mod dinero;
 pub mod pages;
 pub mod pages_io;
 pub mod portal;
+pub mod portal_data;
+pub mod portal_data_io;
 pub mod portal_io;
 pub mod sync;
 pub mod work;
