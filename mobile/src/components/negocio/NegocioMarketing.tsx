@@ -48,6 +48,9 @@ import {
 } from "@/lib/negocio-calc";
 import type { NgPeriod } from "@/lib/negocio-calc";
 import { brandColor, leadName, stageOf } from "@/lib/negocio-leads";
+import { AD_STATUS, OBJECTIVES, adTotals, adsOf, cleanLink, withAd, withoutAd } from "@/lib/negocio-ajustes";
+import type { NgAd } from "@/lib/negocio-ajustes";
+import { genCrmId } from "@/lib/negocio-storage";
 import {
   CAMPAIGN_COLORS,
   CAMPAIGN_ORDER,
@@ -1801,6 +1804,7 @@ export function CampaignHoja({ id, brandId }: { id?: string | null; brandId?: st
   const [budgetText, setBudgetText] = useState(() => (Number(existing?.budget) > 0 ? amountText(Number(existing?.budget)) : ""));
   const [spentText, setSpentText] = useState(() => (Number(existing?.spent) > 0 ? amountText(Number(existing?.spent)) : ""));
   const [targetText, setTargetText] = useState(() => (Number(existing?.leadsTarget) > 0 ? String(existing?.leadsTarget) : ""));
+  const [urlText, setUrlText] = useState(() => (typeof existing?.url === "string" ? existing.url : ""));
 
   if (!data || !c || (id && !existing && !deleted)) {
     return (
@@ -1960,6 +1964,28 @@ export function CampaignHoja({ id, brandId }: { id?: string | null; brandId?: st
         multiline
         maxLength={1000}
       />
+      <ChipGroup
+        label="Qué resultado busca"
+        options={OBJECTIVES.map(([k, label]) => ({ id: k, label }))}
+        value={typeof c.objective === "string" ? c.objective : ""}
+        onChange={(v) => edit({ ...c, objective: String(v) })}
+        allowEmpty
+      />
+      <FieldBox
+        label="Enlace"
+        value={urlText}
+        onChangeText={(v) => {
+          setUrlText(v);
+          const clean = cleanLink(v);
+          if (clean != null) edit({ ...c, url: clean });
+        }}
+        placeholder={brand && typeof brand.link === "string" && brand.link ? brand.link : "tuweb.com/lanzamiento"}
+        hint="A dónde lleva la campaña. Vacío: el de su marca."
+        error={cleanLink(urlText) == null ? "Escribe una dirección web (por ejemplo tuweb.com/oferta)." : undefined}
+        autoCapitalize="none"
+        keyboardType="url"
+        maxLength={500}
+      />
       <Swatches label="Color" colors={CAMPAIGN_COLORS} value={c.color} onChange={(x) => edit({ ...c, color: x })} />
 
       <FormCard title="Presupuesto" icon="wallet">
@@ -2009,6 +2035,15 @@ export function CampaignHoja({ id, brandId }: { id?: string | null; brandId?: st
           hint="Para ver el avance y el coste por lead."
         />
       </FormCard>
+
+      <AdsCard
+        c={c}
+        cur={cur}
+        onChange={(next) => {
+          edit(next);
+          setSpentText(Number(next.spent) > 0 ? amountText(Number(next.spent)) : "");
+        }}
+      />
 
       {stored ? (
         <FormCard title={`Publicaciones · ${s.posts.length}`} icon="megaphone">
@@ -2079,9 +2114,93 @@ export function CampaignHoja({ id, brandId }: { id?: string | null; brandId?: st
   );
 }
 
+/** Los anuncios de la campaña, cada uno con su estado y sus cifras (como en el escritorio). */
+function AdsCard({ c, cur, onChange }: { c: NgCampaign; cur: string; onChange: (next: NgCampaign) => void }): JSX.Element {
+  const ads = adsOf(c);
+  const t = adTotals(ads);
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const plan = c.plan && typeof c.plan === "object" ? (c.plan as { channels?: unknown }) : null;
+  const channel = Array.isArray(plan?.channels) && typeof plan.channels[0] === "string" ? plan.channels[0] : "instagram";
+  const num = (ad: NgAd, k: "budget" | "spent" | "reach" | "clicks" | "leads") => texts[`${ad.id}:${k}`] ?? (Number(ad[k]) ? amountText(Number(ad[k])) : "");
+  const setNum = (ad: NgAd, k: "budget" | "spent" | "reach" | "clicks" | "leads", v: string) => {
+    setTexts((prev) => ({ ...prev, [`${ad.id}:${k}`]: v }));
+    onChange(withAd(c, { ...ad, [k]: round2(parseAmount(v)) }));
+  };
+  return (
+    <FormCard title={`Anuncios · ${ads.length}`} icon="rocket">
+      {ads.length ? (
+        <Text className="text-[12px] text-muted">
+          {[
+            t.active ? `${t.active} en circulación` : "",
+            t.spent ? `${ngMoney(t.spent, cur)} gastados` : "",
+            t.reach ? `${Math.round(t.reach)} de alcance` : "",
+            t.clicks ? `${Math.round(t.clicks)} clics` : "",
+            t.cpc != null ? `${ngMoney(t.cpc, cur)} por clic` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ") || "Aún sin cifras"}
+        </Text>
+      ) : (
+        <Text className="text-[12px] text-muted">Apunta aquí cada anuncio pagado para saber cuánto costó cada clic y cada lead.</Text>
+      )}
+      {ads.map((ad) => (
+        <View key={ad.id} className="gap-2 rounded-2xl border border-border p-3">
+          <View className="flex-row items-end gap-2">
+            <View className="flex-1">
+              <FieldBox label="Anuncio" value={ad.name} onChangeText={(v) => onChange(withAd(c, { ...ad, name: v }))} maxLength={120} />
+            </View>
+            <PillButton icon="trash-bin" size="sm" variant="danger-soft" accessibilityLabel="Quitar anuncio" onPress={() => onChange(withoutAd(c, ad.id))} />
+          </View>
+          <ChipGroup options={AD_STATUS.map(([k, label]) => ({ id: k, label }))} value={ad.status || "draft"} onChange={(v) => onChange(withAd(c, { ...ad, status: String(v) }))} />
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <FieldBox label="Presupuesto" value={num(ad, "budget")} onChangeText={(v) => setNum(ad, "budget", v)} keyboardType="decimal-pad" placeholder="0" />
+            </View>
+            <View className="flex-1">
+              <FieldBox label="Gastado" value={num(ad, "spent")} onChangeText={(v) => setNum(ad, "spent", v)} keyboardType="decimal-pad" placeholder="0" />
+            </View>
+          </View>
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <FieldBox label="Alcance" value={num(ad, "reach")} onChangeText={(v) => setNum(ad, "reach", v)} keyboardType="number-pad" placeholder="0" />
+            </View>
+            <View className="flex-1">
+              <FieldBox label="Clics" value={num(ad, "clicks")} onChangeText={(v) => setNum(ad, "clicks", v)} keyboardType="number-pad" placeholder="0" />
+            </View>
+            <View className="flex-1">
+              <FieldBox label="Leads" value={num(ad, "leads")} onChangeText={(v) => setNum(ad, "leads", v)} keyboardType="number-pad" placeholder="0" />
+            </View>
+          </View>
+        </View>
+      ))}
+      <PillButton
+        label="Añadir anuncio"
+        icon="plus"
+        size="sm"
+        variant="secondary"
+        onPress={() =>
+          onChange(
+            withAd(c, {
+              id: genCrmId("ad"),
+              name: `Anuncio ${ads.length + 1}`,
+              channel,
+              status: "draft",
+              budget: 0,
+              spent: 0,
+              reach: 0,
+              clicks: 0,
+              leads: 0,
+            }),
+          )
+        }
+      />
+    </FormCard>
+  );
+}
+
 // ── Hoja de marca ──
 
-function ColorField({
+export function ColorField({
   label,
   value,
   onChange,

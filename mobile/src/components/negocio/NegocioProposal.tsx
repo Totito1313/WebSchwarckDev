@@ -31,7 +31,7 @@ import {
   proposalBlocks,
 } from "@/lib/negocio-proposals";
 import type { ProposalBlock, ProposalItem } from "@/lib/negocio-proposals";
-import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import { chooseSource, fileUrlOf, pickPhoto } from "@/lib/negocio-media";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgDoc } from "@/lib/negocio-types";
 import { hapticSuccess } from "@/lib/portal-store";
@@ -250,8 +250,8 @@ export function ProposalBlocksEditor({
       const photo = await pickPhoto(src);
       if (!photo) return;
       setUploadingFor(iid || bid);
-      const up = await uploadFile(photo);
-      const url = up.localUri || fileUrl(up.id);
+      const up = await uploadFile(photo, { kind: "photo" });
+      const url = fileUrlOf(up);
       setBlocks((prev) =>
         prev.map((b) =>
           b.id !== bid

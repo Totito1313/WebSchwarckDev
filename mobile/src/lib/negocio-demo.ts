@@ -707,5 +707,6 @@ export function buildNegocioDemo(): NgData {
     brands,
     campaigns,
     posts,
+    spaces: [],
   };
 }

@@ -68,7 +68,23 @@ export type NgSheet =
     }
   | { kind: "post"; id?: string | null; date?: string; brandId?: string; campaignId?: string; status?: string }
   | { kind: "campaign"; id?: string | null; brandId?: string }
-  | { kind: "brand"; id?: string | null };
+  | { kind: "brand"; id?: string | null }
+  | { kind: "ajustes"; tab: NgAjustesTab }
+  | { kind: "pay"; id?: string | null }
+  | { kind: "libsection"; id?: string | null }
+  | { kind: "space"; id?: string | null; parentId?: string };
+
+/** Las hojas de Mi negocio (las mismas pestañas y apartados que el escritorio). */
+export type NgAjustesTab =
+  | "perfil"
+  | "marca"
+  | "facturacion"
+  | "formas"
+  | "biblioteca"
+  | "espacios"
+  | "archivos"
+  | "conexiones"
+  | "copia";
 
 interface NgUi {
   open: (sheet: NgSheet) => void;

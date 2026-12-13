@@ -18,7 +18,8 @@ export type NgCol =
   | "leads"
   | "brands"
   | "campaigns"
-  | "posts";
+  | "posts"
+  | "spaces";
 
 export interface NgSettings {
   name?: string;
@@ -127,6 +128,35 @@ export interface NgStage {
 
 export type NgProjectStatus = "pending" | "active" | "paused" | "completed";
 
+/**
+ * Un espacio: un frente de trabajo por encima de los proyectos (como en el escritorio,
+ * `schwarck-core/src/spaces.rs`). Cada fila guarda el suyo en `spaceId`.
+ */
+export interface NgSpace {
+  id: string;
+  /** De 2 a 4 letras o cifras en mayúsculas («GTC»). */
+  key: string;
+  name: string;
+  /** blue, green, teal, amber, purple, pink, orange o gray. */
+  color?: string;
+  group?: string;
+  parentId?: string;
+  order?: number;
+  /** Si se le emiten facturas y cotizaciones desde la app. */
+  invoicing?: boolean;
+  internal?: boolean;
+  currency?: string;
+  rate?: number | null;
+  monthlyBudget?: number;
+  customerId?: string;
+  billingProfileId?: string;
+  archived?: boolean;
+  icon?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  [key: string]: unknown;
+}
+
 export interface NgProject {
   id: string;
   name: string;
@@ -222,7 +252,7 @@ export interface NgExpense {
   date: string;
   method?: string;
   notes?: string;
-  receipt?: { id: string; name?: string; type?: string; size?: number; localUri?: string; [key: string]: unknown } | null;
+  receipt?: { id: string; name?: string; type?: string; size?: number; bucket?: string; path?: string; localUri?: string; [key: string]: unknown } | null;
   createdAt?: string;
   updatedAt?: string;
   [key: string]: unknown;
@@ -432,6 +462,7 @@ export interface NgData {
   brands: NgBrand[];
   campaigns: NgCampaign[];
   posts: NgPost[];
+  spaces: NgSpace[];
   /** Estado en vivo de enlaces públicos (/documento/#token) indexado por doc.id. */
   pub?: Record<string, NgDocPub>;
 }
@@ -451,7 +482,8 @@ export type NgItem =
   | NgLead
   | NgBrand
   | NgCampaign
-  | NgPost;
+  | NgPost
+  | NgSpace;
 
 export type NgOp =
   | { op: "put"; col: NgCol; id: string; item: NgItem; base?: string }
@@ -471,4 +503,6 @@ export type NgSection =
   | "leads"
   | "marketing"
   | "portales"
-  | "actividad";
+  | "actividad"
+  | "cobros"
+  | "minegocio";

@@ -15,6 +15,7 @@ import {
   FieldBox,
   FormCard,
   Hoja,
+  SwitchRow,
   KpiGrid,
   PillButton,
   PortalIcon,
@@ -54,12 +55,24 @@ import {
   round2,
 } from "@/lib/negocio-calc";
 import { pageTitle } from "@/lib/negocio-pages";
+import {
+  UNITS,
+  catalogArchived,
+  catalogCategories,
+  catalogCategory,
+  catalogPrice,
+  catalogTaxed,
+  catalogUnit,
+  catalogUsage,
+} from "@/lib/negocio-ajustes";
+import { chooseSource, fileUrlOf, pickPhoto } from "@/lib/negocio-media";
 import { leadName, sourceOf, stageOf } from "@/lib/negocio-leads";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgCatalogItem, NgCustomer, NgData } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { NgList, NgRow, useNgUi } from "./NegocioKit";
+import { NgPanelImage } from "./NegocioRich";
 import { useToast } from "@/components/PortalToast";
 
 function CustomerAvatar({ name, size = 36 }: { name: string; size?: number }): JSX.Element {
@@ -96,19 +109,32 @@ export function ClientesSection({ data }: { data: NgData }): JSX.Element {
       .sort((a, b) => (stats.get(b.id)?.billed || 0) - (stats.get(a.id)?.billed || 0) || a.name.localeCompare(b.name));
   }, [data.customers, q, stats]);
 
+  const [catTab, setCatTab] = useState<"all" | "used" | "unused" | "archived">("all");
+  const [catCategory, setCatCategory] = useState("");
+  const uses = useMemo(() => catalogUsage(data.catalog, data.docs), [data.catalog, data.docs]);
+  const categories = useMemo(() => catalogCategories(data.catalog), [data.catalog]);
   const catalog = useMemo(() => {
     const needle = fold(q.trim());
+    const docsOf = (id: string) => uses.get(id)?.docs || 0;
     return data.catalog
-      .filter((it) => !needle || fold(`${it.name} ${it.description || ""}`).includes(needle))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [data.catalog, q]);
+      .filter((it) =>
+        catTab === "archived"
+          ? catalogArchived(it)
+          : !catalogArchived(it) && (catTab === "used" ? docsOf(it.id) > 0 : catTab === "unused" ? docsOf(it.id) === 0 : true),
+      )
+      .filter((it) => !catCategory || fold(catalogCategory(it).trim()) === fold(catCategory))
+      .filter((it) => !needle || fold(`${it.name} ${it.description || ""} ${catalogCategory(it)}`).includes(needle))
+      .sort((a, b) => a.name.localeCompare(b.name, "es"));
+  }, [data.catalog, q, catTab, catCategory, uses]);
+  const activeCount = data.catalog.filter((it) => !catalogArchived(it)).length;
+  const archivedCount = data.catalog.length - activeCount;
 
   return (
     <Animated.View entering={FadeIn.duration(180)} className="gap-3.5">
       <Segment
         items={[
           { id: "clientes", label: `Clientes · ${data.customers.length}` },
-          { id: "catalogo", label: `Catálogo · ${data.catalog.length}` },
+          { id: "catalogo", label: `Catálogo · ${activeCount}` },
         ]}
         value={view}
         onChange={(v) => {
@@ -160,19 +186,46 @@ export function ClientesSection({ data }: { data: NgData }): JSX.Element {
       ) : (
         <>
           <PillButton label="Nuevo servicio" icon="plus" onPress={() => ui.open({ kind: "catalog" })} />
+          <ChipGroup
+            options={[
+              { id: "all", label: `Activos · ${activeCount}` },
+              { id: "used", label: "Usados" },
+              { id: "unused", label: "Sin usar" },
+              ...(archivedCount ? [{ id: "archived", label: `Archivados · ${archivedCount}` }] : []),
+            ]}
+            value={catTab}
+            onChange={(v) => setCatTab(String(v) as "all" | "used" | "unused" | "archived")}
+          />
+          {categories.length ? (
+            <ChipGroup
+              options={[{ id: "", label: "Todas" }, ...categories.map((c) => ({ id: c.name, label: `${c.name} · ${c.n}` }))]}
+              value={catCategory}
+              onChange={(v) => setCatCategory(String(v))}
+            />
+          ) : null}
           <SearchBar value={q} onChangeText={setQ} placeholder="Buscar en el catálogo…" />
           {catalog.length ? (
             <NgList>
-              {catalog.map((it) => (
-                <NgRow
-                  key={it.id}
-                  icon="box"
-                  title={it.name}
-                  description={it.description || "Sin descripción"}
-                  right={ngMoney(Number(it.price) || 0, it.currency || base)}
-                  onPress={() => ui.open({ kind: "catalog", id: it.id })}
-                />
-              ))}
+              {catalog.map((it) => {
+                const u = uses.get(it.id);
+                return (
+                  <NgRow
+                    key={it.id}
+                    icon="box"
+                    title={it.name}
+                    description={[
+                      catalogCategory(it),
+                      u?.docs ? `en ${u.docs} ${u.docs === 1 ? "documento" : "documentos"}` : "aún sin usar",
+                      catalogTaxed(it) ? "con impuesto" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    right={catalogPrice({ ...it, currency: it.currency || base })}
+                    rightSub={u?.billedYear ? `${ngMoneyShort(round2(u.billedYear), it.currency || base)} este año` : undefined}
+                    onPress={() => ui.open({ kind: "catalog", id: it.id })}
+                  />
+                );
+              })}
             </NgList>
           ) : (
             <Widget>
@@ -510,7 +563,7 @@ export function CustomerFormHoja({ id }: { id?: string | null }): JSX.Element {
 // ── Catálogo ──
 
 export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
-  const { data, put, remove } = useNegocio();
+  const { data, put, remove, uploadFile } = useNegocio();
   const undo = useUndoToast();
   const ui = useNgUi();
   const { toast } = useToast();
@@ -520,6 +573,7 @@ export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
   );
   const [price, setPrice] = useState(existing?.price ? amountText(Number(existing.price)) : "");
   const [err, setErr] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   if (!data) {
     return (
@@ -535,7 +589,15 @@ export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
       setErr("Ponle nombre al servicio.");
       return;
     }
-    put("catalog", { ...it, name, description: (it.description || "").trim(), price: round2(parseAmount(price)) });
+    const next: NgCatalogItem = { ...it, name, description: (it.description || "").trim(), price: round2(parseAmount(price)) };
+    // Como el escritorio: lo vacío no se guarda (categoría, unidad) y lo falso tampoco.
+    const cat = catalogCategory(next).trim();
+    if (cat) next.category = cat;
+    else delete next.category;
+    if (!catalogUnit(next)) delete next.unit;
+    if (!catalogTaxed(next)) delete next.taxed;
+    if (!catalogArchived(next)) delete next.archived;
+    put("catalog", next);
     void hapticSuccess();
     toast.show({ label: existing ? "Servicio actualizado." : "Servicio guardado en el catálogo.", variant: "success" });
     ui.close();
@@ -550,6 +612,23 @@ export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
       subtitle="Se añade a una factura con un toque"
       footer={
         <View className="w-full flex-row items-center gap-2">
+          {existing ? (
+            <PillButton
+              label={catalogArchived(existing) ? "Recuperar" : "Archivar"}
+              icon={catalogArchived(existing) ? "arrow-rotate-right" : "box"}
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                const on = !catalogArchived(existing);
+                const next: NgCatalogItem = { ...existing };
+                if (on) next.archived = true;
+                else delete next.archived;
+                put("catalog", next);
+                toast.show({ label: on ? "Archivado: ya no se ofrece al facturar, pero conserva su historial." : "Servicio recuperado.", variant: "success" });
+                ui.close();
+              }}
+            />
+          ) : null}
           {existing ? (
             <PillButton
               icon="trash-bin"
@@ -589,6 +668,65 @@ export function CatalogHoja({ id }: { id?: string | null }): JSX.Element {
       <FieldBox label="Descripción" value={it.description || ""} onChangeText={(v) => setIt({ ...it, description: v })} multiline placeholder="Lo que incluye, en una línea." maxLength={1000} />
       <FieldBox label="Precio" value={price} onChangeText={setPrice} keyboardType="decimal-pad" placeholder="0,00" />
       <ChipGroup label="Moneda" options={NG_CURRENCY_CODES.map((k) => ({ id: k, label: k }))} value={it.currency || data.settings.currency || "USD"} onChange={(v) => setIt({ ...it, currency: String(v) })} />
+      <ChipGroup
+        label="Cómo se cobra"
+        options={UNITS.map(([k, label]) => ({ id: k || "fijo", label }))}
+        value={catalogUnit(it) || "fijo"}
+        onChange={(v) => setIt({ ...it, unit: String(v) === "fijo" ? "" : String(v) })}
+      />
+      <FieldBox
+        label="Categoría"
+        value={catalogCategory(it)}
+        onChangeText={(v) => setIt({ ...it, category: v })}
+        placeholder="Diseño, Desarrollo…"
+        maxLength={60}
+      />
+      {catalogCategories(data.catalog).length ? (
+        <ChipGroup
+          options={catalogCategories(data.catalog).map((c) => ({ id: c.name, label: c.name }))}
+          value={catalogCategory(it)}
+          onChange={(v) => setIt({ ...it, category: String(v) })}
+          allowEmpty
+        />
+      ) : null}
+      <SwitchRow
+        label="Lleva impuesto"
+        description="Al ponerlo en un documento sin impuesto, se le añade el de tu negocio."
+        value={catalogTaxed(it)}
+        onChange={(v) => setIt({ ...it, taxed: v })}
+      />
+      <View className="gap-2">
+        <Text className="text-[12px] font-semibold text-foreground">Foto</Text>
+        {typeof it.image === "string" && it.image ? <NgPanelImage url={it.image} aspectRatio={16 / 10} label="Foto del servicio" /> : null}
+        <View className="flex-row gap-2">
+          <PillButton
+            label={it.image ? "Cambiar foto" : "Añadir foto"}
+            icon="camera"
+            size="sm"
+            variant="secondary"
+            isLoading={uploading}
+            onPress={() => {
+              void (async () => {
+                const src = await chooseSource("Foto del servicio");
+                if (!src) return;
+                try {
+                  const photo = await pickPhoto(src);
+                  if (!photo) return;
+                  setUploading(true);
+                  const up = await uploadFile(photo, { kind: "photo", ownerTable: "crm_catalog", ownerId: it.id });
+                  setIt((prev) => ({ ...prev, image: fileUrlOf(up) }));
+                } catch (e) {
+                  toast.show({ label: e instanceof Error ? e.message : "No se pudo subir la foto.", variant: "danger" });
+                } finally {
+                  setUploading(false);
+                }
+              })();
+            }}
+          />
+          {it.image ? <PillButton label="Quitar" icon="trash-bin" size="sm" variant="danger-soft" onPress={() => setIt({ ...it, image: "" })} /> : null}
+        </View>
+        <Text className="text-[11px] text-muted">Sale junto a la línea en tus documentos.</Text>
+      </View>
     </Hoja>
   );
 }

@@ -60,7 +60,8 @@ import {
 } from "@/lib/negocio-send";
 import { SHEET_ACCENTS } from "@/lib/negocio-sheet";
 import { useNegocio } from "@/lib/negocio-store";
-import type { NgCustomer, NgData, NgDoc, NgDocItem } from "@/lib/negocio-types";
+import type { NgCatalogItem, NgCustomer, NgData, NgDoc, NgDocItem } from "@/lib/negocio-types";
+import { catalogArchived, catalogPrice, catalogTaxed, catalogUnit } from "@/lib/negocio-ajustes";
 import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
 
 import { useNgUi } from "./NegocioKit";
@@ -229,24 +230,37 @@ function ItemsEditor({
       ...prev,
       items: (prev.items || []).map((it) => (it.id === id ? { ...it, ...p } : it)),
     }));
-  const add = (from?: { name: string; description?: string; price: number }) => {
+  const add = (from?: NgCatalogItem) => {
     const it: NgDocItem = {
       id: ngUid(),
       name: from?.name || "",
       description: from?.description || "",
       qty: 1,
-      price: from?.price || 0,
+      price: Number(from?.price) || 0,
     };
+    // Como `line_from` del escritorio: la línea recuerda su servicio, su unidad y su foto.
+    if (from) {
+      it.catalogId = from.id;
+      if (catalogUnit(from)) it.unit = catalogUnit(from);
+      if (typeof from.image === "string" && from.image) it.image = from.image;
+    }
     setDoc((prev) => {
       const list = prev.items || [];
+      // Un servicio con impuesto lo añade al documento si aún no lo lleva (el del negocio).
+      const s = data.settings;
+      const tax =
+        from && catalogTaxed(from) && !prev.tax && prev.type !== "receipt"
+          ? { label: String(s.taxLabel || "").trim() || "IVA", rate: Number.isFinite(Number(s.taxRate)) ? Number(s.taxRate) : 16 }
+          : prev.tax;
       // Si el único concepto está vacío, el del catálogo ocupa su lugar.
       if (from && list.length === 1 && !list[0].name && !(Number(list[0].price) > 0))
-        return { ...prev, items: [it] };
-      return { ...prev, items: [...list, it] };
+        return { ...prev, tax, items: [it] };
+      return { ...prev, tax, items: [...list, it] };
     });
     void hapticTap();
   };
-  const catalog = catalogAll ? data.catalog : data.catalog.slice(0, 8);
+  const offered = data.catalog.filter((c) => !catalogArchived(c));
+  const catalog = catalogAll ? offered : offered.slice(0, 8);
 
   return (
     <View className="gap-3">
@@ -332,7 +346,7 @@ function ItemsEditor({
         variant="secondary"
         onPress={() => add()}
       />
-      {data.catalog.length ? (
+      {offered.length ? (
         <View className="gap-1.5">
           <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
             Del catálogo
@@ -341,22 +355,20 @@ function ItemsEditor({
             {catalog.map((c) => (
               <ScalePressable
                 key={c.id}
-                onPress={() =>
-                  add({ name: c.name, description: c.description, price: Number(c.price) || 0 })
-                }
+                onPress={() => add(c)}
                 scaleTo={0.96}
                 accessibilityLabel={`Añadir ${c.name}`}
                 className="flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5"
               >
                 <PortalIcon name="plus" size={11} color={muted} />
                 <Text className="text-[12px] font-medium text-foreground" numberOfLines={1}>
-                  {c.name} · {ngMoney(Number(c.price) || 0, c.currency || cur)}
+                  {c.name} · {catalogPrice({ ...c, currency: c.currency || cur })}
                 </Text>
               </ScalePressable>
             ))}
-            {data.catalog.length > 8 ? (
+            {offered.length > 8 ? (
               <TagPill
-                label={catalogAll ? "Ver menos" : `Ver los ${data.catalog.length}`}
+                label={catalogAll ? "Ver menos" : `Ver los ${offered.length}`}
                 active={false}
                 onPress={() => setCatalogAll((v) => !v)}
               />

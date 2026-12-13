@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { Alert } from "react-native";
 
 import { NEGOCIO_ORIGIN } from "./negocio-config";
+import { parseStorageUri, signStorage, storageUri } from "./negocio-storage";
 
 export const MAX_FILE_BYTES = 3_000_000;
 const MAX_SIDE = 1800;
@@ -24,6 +25,23 @@ export interface PickedPhoto {
 
 /** Ruta de un archivo de Negocio, igual que fileUrl() en la web. */
 export const fileUrl = (id: string): string => `/api/admin/crm/files/${id}`;
+
+/**
+ * Dónde se ve un archivo subido: la copia del teléfono (demo), `storage://…` si está en Supabase
+ * (como lo guarda el escritorio) o la ruta del panel viejo (solo `id`).
+ */
+export function fileUrlOf(f: { id: string; bucket?: string; path?: string; localUri?: string }): string {
+  if (f.localUri) return f.localUri;
+  if (f.bucket && f.path) return storageUri({ bucket: f.bucket, path: f.path });
+  return fileUrl(f.id);
+}
+
+/** Un `storage://…` firmado (una hora); lo demás, tal cual. */
+async function resolveUrl(url: string): Promise<string | null> {
+  const st = parseStorageUri(url);
+  if (st) return signStorage(st.bucket, st.path);
+  return /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
+}
 
 export const isLocalUri = (uri?: string | null): boolean =>
   Boolean(uri && /^(file|content|data|ph|asset):/i.test(uri));
@@ -159,7 +177,8 @@ export async function loadPanelImage(url: string): Promise<string | null> {
   if (hit) return hit;
   try {
     const local = isLocalUri(url);
-    const abs = local || /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
+    const abs = local ? url : await resolveUrl(url);
+    if (!abs) return null;
     const sameOrigin = !local && isSamePanelOrigin(abs);
     const res = await fetch(
       abs,
@@ -193,14 +212,16 @@ export function usePanelImage(url?: string | null): { uri: string | null; failed
   useEffect(() => {
     if (!url || local || cache.has(url)) return;
     let alive = true;
-    const abs = /^https?:\/\//i.test(url) ? url : `${NEGOCIO_ORIGIN}${url}`;
-    const sameOrigin = isSamePanelOrigin(abs);
-    void fetch(
-      abs,
-      sameOrigin
-        ? { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } }
-        : { credentials: "omit" },
-    )
+    void resolveUrl(url)
+      .then((abs) => {
+        if (!abs) throw new Error("no-url");
+        return fetch(
+          abs,
+          isSamePanelOrigin(abs)
+            ? { credentials: "include", headers: { Origin: NEGOCIO_ORIGIN } }
+            : { credentials: "omit" },
+        );
+      })
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status));
         const type = res.headers.get("content-type") || "";
@@ -224,4 +245,39 @@ export function usePanelImage(url?: string | null): { uri: string | null; failed
   if (cached) return { uri: cached, failed: false, loading: false };
   if (state.url === url) return { uri: state.uri, failed: state.failed, loading: !state.uri && !state.failed };
   return { uri: null, failed: false, loading: true };
+}
+
+/** El lado del logo que viaja dentro de los ajustes, como en el escritorio (`LOGO_SIDE`). */
+const LOGO_SIDE = 360;
+/** Lo que puede ocupar el logo en los ajustes (`PNG_INLINE_MAX` del escritorio). */
+const LOGO_MAX_BYTES = 250_000;
+
+/**
+ * Elige el logo de la galería y lo devuelve como `data:` URL de 360 px (PNG, para que conserve
+ * la transparencia; JPEG si así pesaría demasiado). Nada si se cancela.
+ */
+export async function pickLogo(): Promise<string | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1, allowsEditing: false, exif: false });
+  if (result.canceled || !result.assets?.length) return null;
+  const a = result.assets[0];
+  const w = a.width || LOGO_SIDE;
+  const h = a.height || LOGO_SIDE;
+  const render = async (format: SaveFormat) => {
+    const ctx = ImageManipulator.manipulate(a.uri);
+    if (Math.max(w, h) > LOGO_SIDE) {
+      if (w >= h) ctx.resize({ width: LOGO_SIDE });
+      else ctx.resize({ height: LOGO_SIDE });
+    }
+    const ref = await ctx.renderAsync();
+    return ref.saveAsync({ format, compress: 0.9, base64: true });
+  };
+  let saved = await render(SaveFormat.PNG);
+  let mime = "image/png";
+  if (!saved.base64 || saved.base64.length * 0.75 > LOGO_MAX_BYTES) {
+    saved = await render(SaveFormat.JPEG);
+    mime = "image/jpeg";
+  }
+  if (!saved.base64) throw new Error("No se pudo leer la imagen.");
+  if (saved.base64.length * 0.75 > LOGO_MAX_BYTES) throw new Error("El logo pesa demasiado: prueba con uno más sencillo.");
+  return `data:${mime};base64,${saved.base64}`;
 }

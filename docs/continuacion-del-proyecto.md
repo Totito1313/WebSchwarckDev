@@ -39,7 +39,7 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Pieza | Carpeta | Estado |
 |---|---|---|
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
-| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa, pero sin cambios desde el 5 de diciembre. Va por detrás del escritorio |
+| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa. Desde el 13 de diciembre hace lo mismo que el escritorio, todo por Supabase |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
 | La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `worker/` | Congelada. Solo se corrige lo que se rompa |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
@@ -360,14 +360,15 @@ El dueño revisó a mano las fases 1 a 3 y pidió cambios, que ya están hechos.
 
 ### 3. Poner al día el teléfono
 
-`mobile/` tiene pendiente, de más a menos importante:
+Hecho el 13 de diciembre. El teléfono hace lo mismo que el escritorio y todo pasa por Supabase:
 
-- **Los mismos fallos de sincronización que ya se corrigieron en el escritorio,** en `mobile/src/lib/sync/crm-sync.ts`: quita de la cola por id aunque el cambio se haya vuelto a tocar; al bajar pisa lo que está en la cola; un cambio malo frena su lote de 80; y los ajustes del negocio suben enteros. Copia la solución de `db.rs` y `sync.rs`, con pruebas.
-- **Los campos nuevos:** de una campaña, `objective`, `url` y `ads`; del catálogo, `category`, `unit`, `taxed` y `archived`. Están en `shared/sync-contract.json`. Comprueba primero que guardar desde el teléfono no los borra.
-- **Los espacios** (`spaceId`): el teléfono no los conoce.
-- **Avisos al momento de Marketing:** hoy solo escucha documentos, proyectos, tareas, horas y leads.
+- **La sincronización** tiene las mismas reglas que `db.rs` y `sync.rs`. El núcleo está en `mobile/src/lib/sync/crm-sync-core.ts` y se prueba con `npm run test:sync`.
+- **Los archivos** se suben al bucket `negocio` con su fila en `crm_files` (`mobile/src/lib/negocio-storage.ts`).
+- **Pantallas nuevas:** Cobros y Mi negocio, con Perfil, Marca, Facturación, Formas de cobro, Biblioteca, Espacios, Archivos, Conexiones y Copia de seguridad.
+- **Campos nuevos:** el Catálogo completo, campañas con objetivo, enlace y anuncios, y proyectos con espacio.
+- **Avisos al momento** de todas las tablas que se sincronizan.
 
-Está terminado cuando un mismo dato se edita en los dos sitios y no se pierde nada.
+Falta probarlo con la cuenta del estudio: un mismo dato editado en los dos sitios no debe perder nada.
 
 ### 4. Repasar las migraciones antes de invitar a clientes al portal
 

@@ -29,6 +29,8 @@ import { elapsedMs, nowIso, ngUid, runningEntry } from "./negocio-calc";
 import { buildNegocioDemo } from "./negocio-demo";
 import { clearPanelImageCache, recoverPendingPhoto } from "./negocio-media";
 import type { PickedPhoto } from "./negocio-media";
+import { clearSignedStorage, forgetNgFile, uploadNgFile } from "./negocio-storage";
+import type { NgFileKind } from "./negocio-storage";
 import type {
   NgCol,
   NgCustomer,
@@ -83,6 +85,7 @@ const COLLECTIONS: NgCol[] = [
   "brands",
   "campaigns",
   "posts",
+  "spaces",
 ];
 
 class NgHttpError extends Error {
@@ -187,9 +190,9 @@ interface NegocioContextValue {
   peekDoc: (id: string) => NgDoc | null;
   /** Crea (o reutiliza) el enlace público /documento/#token. Lo guarda antes si hace falta. */
   shareDoc: (id: string) => Promise<NgDoc>;
-  deleteFile: (id: string) => void;
+  deleteFile: (file: string | { id: string; bucket?: string; path?: string } | null | undefined) => void;
   /** Sube una foto (JPEG ya reducido) a crm:file:<id>. En la demo se queda en el teléfono. */
-  uploadFile: (file: { uri: string; type: string; name?: string }) => Promise<NgUploaded>;
+  uploadFile: (file: { uri: string; type: string; name?: string; size?: number }, opts?: NgUploadOpts) => Promise<NgUploaded>;
   /** Foto que quedó sin usar porque Android cerró la app con la cámara abierta. */
   pendingPhoto: PickedPhoto | null;
   takePendingPhoto: () => PickedPhoto | null;
@@ -204,11 +207,21 @@ interface NegocioContextValue {
   discardTimer: () => void;
 }
 
+/** Para qué es un archivo y qué fila lo usa (así sale bien en Archivos, como en el escritorio). */
+export interface NgUploadOpts {
+  kind?: NgFileKind;
+  ownerTable?: string;
+  ownerId?: string;
+}
+
 export interface NgUploaded {
   id: string;
   type: string;
   name: string;
   size: number;
+  /** En Supabase Storage (lo que sube este teléfono desde ahora, como el escritorio). */
+  bucket?: string;
+  path?: string;
   /** Solo en la demo: la foto vive en el teléfono. */
   localUri?: string;
 }
@@ -665,6 +678,7 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     await SecureStore.deleteItemAsync(SECRET_KEY).catch(() => {});
     await AsyncStorage.multiRemove([LINKED_KEY, CACHE_KEY, QUEUE_KEY, PREVIEW_KEY]);
     clearPanelImageCache();
+    clearSignedStorage();
     clearBridgeCache();
     queueRef.current.clear();
     setPending(0);
@@ -749,6 +763,15 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_tasks" }, triggerDelta)
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_time_entries" }, triggerDelta)
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_leads" }, triggerDelta)
+      // Lo que cambia el escritorio en Marketing, Mi negocio y Espacios también llega al momento.
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_posts" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_campaigns" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_brands" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_customers" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_expenses" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_pages" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_settings" }, triggerDelta)
+      .on("postgres_changes", { event: "*", schema: "public", table: "crm_spaces" }, triggerDelta)
       .subscribe();
     return () => {
       if (deltaTimer) clearTimeout(deltaTimer);
@@ -843,18 +866,47 @@ export function NegocioProvider({ children }: { children: ReactNode }): JSX.Elem
     [commit, flush, schedule, scheduleBridgeSync],
   );
 
-  /** Los recibos de los gastos viven aparte (crm:file:<id>); se borran con su gasto. */
-  const deleteFile = useCallback((id: string) => {
-    if (sourceRef.current !== "live" || !id) return;
-    void api(`/crm/files/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+  /**
+   * Quita un archivo que ya no usa nadie: los de Supabase Storage se borran allí (y su fila de
+   * `crm_files`); los del panel viejo (solo `id`), en el panel.
+   */
+  const deleteFile = useCallback((file: string | { id: string; bucket?: string; path?: string } | null | undefined) => {
+    if (sourceRef.current !== "live" || !file) return;
+    const ref = typeof file === "string" ? { id: file } : file;
+    if (!ref.id) return;
+    if (ref.bucket && ref.path) {
+      void forgetNgFile({ id: ref.id, bucket: ref.bucket, path: ref.path }).catch(() => {});
+      return;
+    }
+    void api(`/crm/files/${encodeURIComponent(ref.id)}`, { method: "DELETE" }).catch(() => {});
   }, []);
 
   const uploadFile = useCallback(
-    async (file: { uri: string; type: string; name?: string }): Promise<NgUploaded> => {
+    async (file: { uri: string; type: string; name?: string; size?: number }, opts?: NgUploadOpts): Promise<NgUploaded> => {
       const id = ngUid();
       const name = file.name || `${id}.jpg`;
       if (sourceRef.current === "demo") return { id, type: file.type, name, size: 0, localUri: file.uri };
       if (sourceRef.current !== "live") throw new Error("Conecta tu Negocio para subir archivos.");
+      if (supabaseCrmRef.current) {
+        // Como el escritorio: al bucket `negocio` de Supabase, con su fila en `crm_files`.
+        const kind = opts?.kind || (file.type.startsWith("image/") ? "photo" : "attachment");
+        try {
+          const ref = await uploadNgFile({
+            kind,
+            name,
+            mime: file.type,
+            uri: file.uri,
+            size: file.size,
+            ownerTable: opts?.ownerTable,
+            ownerId: opts?.ownerId,
+          });
+          return { id: ref.id, type: ref.type, name: ref.name, size: ref.size, bucket: ref.bucket, path: ref.path };
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : "";
+          if (/network|conexi/i.test(msg)) throw new Error("Sin conexión: sube la foto cuando vuelvas a tener internet.");
+          throw new Error(msg || "No se pudo subir el archivo.");
+        }
+      }
       let blob: Blob;
       try {
         blob = await (await fetch(file.uri)).blob();

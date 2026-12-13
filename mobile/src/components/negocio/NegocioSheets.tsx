@@ -91,7 +91,7 @@ import {
   unpublishDocFromPortal,
 } from "@/lib/negocio-bridge";
 import type { BridgeDocRecord } from "@/lib/negocio-bridge";
-import { chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import { chooseSource, fileUrlOf, pickPhoto } from "@/lib/negocio-media";
 import type { PickedPhoto } from "@/lib/negocio-media";
 import { portalOfCustomer, publishDocToPortal } from "@/lib/negocio-send";
 import { useNegocio } from "@/lib/negocio-store";
@@ -114,6 +114,8 @@ import { DocWizardHoja } from "./NegocioWizard";
 import { SheetPreviewModal } from "./SheetPreview";
 import { NgPanelImage } from "./NegocioRich";
 import type { NgSheet } from "./NegocioKit";
+import { AjustesHoja, LibSectionHoja, PayTemplateHoja } from "./NegocioAjustes";
+import { SpaceHoja, SpacePicker } from "./NegocioSistema";
 import { useToast } from "@/components/PortalToast";
 
 function datePresets(today = todayIso()): { label: string; iso: string }[] {
@@ -1028,7 +1030,7 @@ export function ExpenseHoja({
   const receiptUrl = photo
     ? photo.uri
     : currentReceipt
-      ? currentReceipt.localUri || fileUrl(currentReceipt.id)
+      ? fileUrlOf(currentReceipt)
       : null;
   const receiptIsPdf = !photo && currentReceipt?.type === "application/pdf";
 
@@ -1101,12 +1103,13 @@ export function ExpenseHoja({
     if (photo) {
       setBusy(true);
       try {
-        const up = await uploadFile(photo);
+        const up = await uploadFile(photo, { kind: "receipt", ownerTable: "crm_expenses", ownerId: final.id });
         final.receipt = {
           id: up.id,
           name: up.name,
           type: up.type,
           size: up.size,
+          ...(up.bucket && up.path ? { bucket: up.bucket, path: up.path } : null),
           ...(up.localUri ? { localUri: up.localUri } : null),
         };
       } catch (e) {
@@ -1114,10 +1117,10 @@ export function ExpenseHoja({
         setErr(e instanceof Error ? e.message : "No se pudo subir el recibo.");
         return;
       }
-      if (oldReceipt?.id && oldReceipt.id !== final.receipt?.id) deleteFile(oldReceipt.id);
+      if (oldReceipt?.id && oldReceipt.id !== final.receipt?.id) deleteFile(oldReceipt);
     } else if (dropReceipt) {
       final.receipt = null;
-      if (oldReceipt?.id) deleteFile(oldReceipt.id);
+      if (oldReceipt?.id) deleteFile(oldReceipt);
     }
     put("expenses", final);
     setBusy(false);
@@ -1157,7 +1160,7 @@ export function ExpenseHoja({
                   undoneLabel: "Gasto recuperado.",
                   onUndo: () => put("expenses", snapshot),
                   onCommit: () => {
-                    if (snapshot.receipt?.id) deleteFile(snapshot.receipt.id);
+                    if (snapshot.receipt?.id) deleteFile(snapshot.receipt);
                   },
                 });
               }}
@@ -1734,6 +1737,7 @@ export function ProjectHoja({
     name: existing?.name || "",
     code: existing?.code || "",
     customerId: existing?.customerId || customerId,
+    spaceId: typeof existing?.spaceId === "string" ? existing.spaceId : "",
     currency:
       existing?.currency ||
       data?.customers.find((c) => c.id === customerId)?.currency ||
@@ -1780,6 +1784,7 @@ export function ProjectHoja({
       name: form.name.trim(),
       code,
       customerId: form.customerId,
+      spaceId: form.spaceId,
       currency: form.currency,
       budget: parseAmount(form.budget),
       rate: parseAmount(form.rate),
@@ -1790,6 +1795,8 @@ export function ProjectHoja({
         ? { oldCodes: [...new Set([...oldCodes, existing.code])].slice(-10) }
         : null),
     };
+    // Sin espacio no se guarda la clave (como el escritorio).
+    if (!form.spaceId) delete final.spaceId;
     put("projects", final);
     void hapticSuccess();
     toast.show({
@@ -1839,6 +1846,20 @@ export function ProjectHoja({
           }}
         />
       ) : null}
+      <SpacePicker
+        data={data}
+        value={form.spaceId}
+        onChange={(sid) => {
+          const sp = data.spaces.find((x) => x.id === sid);
+          // El espacio trae su cliente y su moneda si el proyecto aún no los tiene.
+          setForm({
+            ...form,
+            spaceId: sid,
+            customerId: form.customerId || sp?.customerId || "",
+            currency: !existing && sp?.currency ? sp.currency : form.currency,
+          });
+        }}
+      />
       <ChipGroup
         label="Moneda"
         options={NG_CURRENCY_CODES.map((c) => ({ id: c, label: c }))}
@@ -2450,6 +2471,14 @@ export function NegocioSheetHost({ sheet }: { sheet: NgSheet | null }): JSX.Elem
 
 function SheetRouter({ sheet }: { sheet: NgSheet }): JSX.Element | null {
   switch (sheet.kind) {
+    case "ajustes":
+      return <AjustesHoja key={`aj-${sheet.tab}`} tab={sheet.tab} />;
+    case "pay":
+      return <PayTemplateHoja key={`pay-${sheet.id || "new"}`} id={sheet.id} />;
+    case "libsection":
+      return <LibSectionHoja key={`lib-${sheet.id || "new"}`} id={sheet.id} />;
+    case "space":
+      return <SpaceHoja key={`sp-${sheet.id || `new-${sheet.parentId || ""}`}`} id={sheet.id} parentId={sheet.parentId} />;
     case "doc":
       return <DocHoja key={`doc-${sheet.id}`} id={sheet.id} />;
     case "proposal":

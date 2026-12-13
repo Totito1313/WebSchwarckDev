@@ -18,6 +18,8 @@ import {
   ResumenSection,
   TrabajoSection,
 } from "@/components/negocio/NegocioSections";
+import { CobrosSection } from "@/components/negocio/NegocioCobros";
+import { MiNegocioSection } from "@/components/negocio/NegocioAjustes";
 import { HojaPresence } from "@/components/HojaPresence";
 import { ClientesSection } from "@/components/negocio/NegocioClients";
 import { LeadsSection } from "@/components/negocio/NegocioLeads";
@@ -55,6 +57,7 @@ import { useToast } from "@/components/PortalToast";
 const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "resumen", label: "Resumen", icon: "chart-column" },
   { id: "documentos", label: "Documentos", icon: "file-text" },
+  { id: "cobros", label: "Cobros", icon: "circle-dollar" },
   { id: "clientes", label: "Clientes", icon: "persons" },
   { id: "leads", label: "Leads", icon: "funnel" },
   { id: "marketing", label: "Marketing", icon: "megaphone" },
@@ -64,6 +67,7 @@ const SECTIONS: { id: NgSection; label: string; icon: PortalIconName }[] = [
   { id: "paginas", label: "Páginas", icon: "layout-cells-large" },
   { id: "portales", label: "Portales", icon: "globe" },
   { id: "actividad", label: "Actividad", icon: "list-timeline" },
+  { id: "minegocio", label: "Mi negocio", icon: "gear" },
 ];
 
 const isSection = (v?: string): v is NgSection => SECTIONS.some((s) => s.id === v);
@@ -285,6 +289,8 @@ export default function NegocioScreen(): JSX.Element {
     if (!data) return null;
     if (id === "resumen") return <ResumenSection data={data} />;
     if (id === "documentos") return <DocumentosSection data={data} />;
+    if (id === "cobros") return <CobrosSection data={data} />;
+    if (id === "minegocio") return <MiNegocioSection data={data} />;
     if (id === "clientes") return <ClientesSection data={data} />;
     if (id === "leads") return <LeadsSection data={data} />;
     if (id === "marketing") return <MarketingSection data={data} />;

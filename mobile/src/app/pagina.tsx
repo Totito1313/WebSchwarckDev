@@ -55,7 +55,7 @@ import {
   todoProgress,
 } from "@/lib/negocio-pages";
 import type { PageBlock, PageBlockKind } from "@/lib/negocio-pages";
-import { MAX_FILE_BYTES, chooseSource, fileUrl, pickPhoto } from "@/lib/negocio-media";
+import { MAX_FILE_BYTES, chooseSource, fileUrlOf, pickPhoto } from "@/lib/negocio-media";
 import { formatFileSize } from "@/lib/portal-media";
 import { NEGOCIO_ORIGIN, useNegocio } from "@/lib/negocio-store";
 import type { NgPage } from "@/lib/negocio-types";
@@ -230,8 +230,8 @@ export default function PaginaScreen(): JSX.Element {
       const photo = await pickPhoto(src);
       if (!photo) return;
       setUploading(true);
-      const up = await uploadFile(photo);
-      const url = up.localUri || fileUrl(up.id);
+      const up = await uploadFile(photo, { kind: "page_asset", ownerTable: "crm_pages", ownerId: draftRef.current?.id });
+      const url = fileUrlOf(up);
       if (replaceId) applyBlocks((list) => list.map((b) => (b.id === replaceId ? { ...b, url } : b)));
       else applyBlocks((list) => [...list, pageBlock("image", "", { url })]);
       void hapticSuccess();
@@ -257,8 +257,11 @@ export default function PaginaScreen(): JSX.Element {
       }
       setUploading(true);
       const name = asset.name || "documento.pdf";
-      const up = await uploadFile({ uri: asset.uri, type: "application/pdf", name });
-      const url = up.localUri || fileUrl(up.id);
+      const up = await uploadFile(
+        { uri: asset.uri, type: "application/pdf", name, size: asset.size ?? undefined },
+        { kind: "page_asset", ownerTable: "crm_pages", ownerId: draftRef.current?.id },
+      );
+      const url = fileUrlOf(up);
       const size = up.size || asset.size || undefined;
       if (replaceId) {
         applyBlocks((list) =>

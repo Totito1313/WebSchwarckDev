@@ -23,6 +23,7 @@ export const CRM_TABLE_BY_COL: Record<NgCol, string> = {
   brands: "crm_brands",
   campaigns: "crm_campaigns",
   posts: "crm_posts",
+  spaces: "crm_spaces",
 };
 
 const ALL_CRM_TABLES = [
