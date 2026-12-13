@@ -1,6 +1,7 @@
 // Prueba de negocio-api sin red: `node supabase/functions/negocio-api/prueba.mjs`.
 // Llama a la función como lo haría otra app, con la base de mentira de `_pruebas/postgrest.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { install, row } from '../_pruebas/postgrest.mjs';
 
 const BASE = 'https://x.supabase.co';
@@ -20,7 +21,7 @@ const keys = {
 };
 const fake = install(db, { negocio_api_check: ({ p_token }) => keys[p_token] ?? null });
 
-const { serve, show, RESOURCES } = await import('./index.ts');
+const { serve, show, RESOURCES, SCOPES } = await import('./index.ts');
 const call = async (method, path, { key = 't', body, raw } = {}) => {
   const res = await serve(new Request(`${BASE}/functions/v1/negocio-api${path}`, { method, headers: key ? { authorization: `Bearer ${token(key)}` } : {}, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) }));
   return { status: res.status, headers: res.headers, body: res.status === 204 ? null : await res.json() };
@@ -160,5 +161,20 @@ await it('lo que no existe, lo que no se puede y el cuerpo roto', async () => {
 await it('lo que se enseña son los campos de la guía, ni uno más', async () => {
   const out = show(RESOURCES.publicaciones, { id: 'mpst_abc', data: { title: 'A', secreto: 'no', status: 'idea' } });
   assert.deepEqual(Object.keys(out), ['id', ...RESOURCES.publicaciones.fields.map((f) => f.api), 'creada', 'cambiada']);
+});
+await it('las dos guías nombran cada campo, cada valor y cada permiso', async () => {
+  for (const name of ['guia-ia-negocio.md', 'api-negocio.md']) {
+    const guide = readFileSync(new URL(`../../../docs/${name}`, import.meta.url), 'utf8');
+    const says = (word) => assert.ok(new RegExp('[`{ ,]' + word + '[`} ,]').test(guide), `${name} no dice «${word}»`);
+    for (const s of SCOPES) says(s);
+    for (const [res, { fields }] of Object.entries(RESOURCES)) {
+      assert.ok(guide.includes(`/v1/${res}`), `${name} no dice /v1/${res}`);
+      for (const f of fields) {
+        says(f.api);
+        if (f.api !== 'categoria' || name === 'guia-ia-negocio.md') for (const v of Object.keys(f.values ?? {})) says(v);
+      }
+    }
+    assert.ok(!/nk_[A-Za-z0-9_-]{20}/.test(guide), `${name} no lleva llaves`);
+  }
 });
 console.log(`TODO OK: ${n} grupos`);

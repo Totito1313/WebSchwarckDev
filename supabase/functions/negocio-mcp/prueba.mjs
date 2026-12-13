@@ -1,6 +1,7 @@
 // Prueba de negocio-mcp sin red: `node supabase/functions/negocio-mcp/prueba.mjs`.
 // Llama a las herramientas como Claude, con la base de mentira de `_pruebas/postgrest.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { install, row } from '../_pruebas/postgrest.mjs';
 
 const BASE = 'https://x.supabase.co';
@@ -80,6 +81,47 @@ await it('marcas: importar sin duplicar y completar una', async () => {
 await it('la dirección: una inventada no entra', async () => {
   const ping = (t) => serve(new Request(`${BASE}/functions/v1/negocio-mcp/${t}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' }) }));
   assert.deepEqual([(await ping('B'.repeat(43))).status, (await ping(TOKEN)).status], [404, 200]);
+});
+await it('la guía para otras IA nombra cada herramienta, cada campo y cada valor', async () => {
+  const guide = readFileSync(new URL('../../../docs/guia-ia-negocio.md', import.meta.url), 'utf8');
+  const says = (word, where) => assert.ok(guide.includes(`\`${word}\``), `la guía no dice «${word}» (${where})`);
+  const walk = (schema, where) => {
+    for (const [k, v] of Object.entries(schema.properties ?? {})) {
+      says(k, where);
+      for (const x of v.enum ?? []) says(x, `${where}.${k}`);
+      walk(v.items ?? v, `${where}.${k}`);
+    }
+  };
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  for (const t of result.tools) {
+    says(t.name, 'herramientas');
+    walk(t.inputSchema, t.name);
+  }
+  const biz = JSON.parse((await call('ver_negocio')).text);
+  for (const k of [...Object.keys(biz), ...Object.keys(biz.marcas[0]), ...Object.keys(biz.campanas[0])]) says(k, 'ver_negocio');
+  assert.ok(!/nk_[A-Za-z0-9_-]{20}|negocio-mcp\/[A-Za-z0-9_-]{20}/.test(guide), 'la guía no lleva llaves');
+});
+await it('lo que la guía dice que no avisa: se corta, se sustituye y vuelve a idea', async () => {
+  const made = await call('crear_publicaciones', { publicaciones: [{ marca: 'CeroFiao', titulo: 'x'.repeat(200), fecha: '2026-12-19', formato: 'reel', papel: 'fama', categoria: 'Nada', copy: 'y'.repeat(3000) }] });
+  assert.equal(made.bad, false, made.text);
+  const p = db.crm_posts.at(-1);
+  assert.deepEqual([p.title.length, p.data.copyIg.length, p.data.role, p.data.category], [160, 2200, 'tof', 'Producto']);
+  await call('editar_publicacion', { id: p.id, cambios: { estado: 'guion' } });
+  assert.equal(p.status, 'guion');
+  await call('editar_publicacion', { id: p.id, cambios: { estado: 'publicado', campana: 'Lanzamiento' } });
+  assert.deepEqual([p.status, p.campaign_id], ['idea', 'mcmp_001']);
+  await call('editar_publicacion', { id: p.id, cambios: { campana: '' } });
+  assert.equal(p.campaign_id, '');
+  assert.match((await call('ver_calendario', { desde: 'ayer', hasta: 'nunca' })).text, /publicaciones del \d{4}/);
+});
+await it('la llave también vale en la cabecera, y solo se entra con POST', async () => {
+  const url = `${BASE}/functions/v1/negocio-mcp`;
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' });
+  assert.equal((await serve(new Request(url, { method: 'POST', body, headers: { authorization: `Bearer ${TOKEN}` } }))).status, 200);
+  assert.equal((await serve(new Request(url, { method: 'POST', body }))).status, 404);
+  for (const method of ['GET', 'DELETE']) assert.equal((await serve(new Request(`${url}/${TOKEN}`, { method }))).status, 405);
+  const note = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  assert.equal((await serve(new Request(`${url}/${TOKEN}`, { method: 'POST', body: note }))).status, 202);
 });
 assert.ok(fake.calls.length > 0);
 console.log(`TODO OK: ${n} grupos`);

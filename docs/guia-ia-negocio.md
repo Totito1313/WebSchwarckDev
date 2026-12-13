@@ -1,0 +1,422 @@
+# Negocio de Schwarck: guía para una IA
+
+Esta guía es para ti, la IA que va a trabajar con el calendario de contenido del estudio Schwarck. Explica cómo conectarte, qué puedes hacer, qué no y cómo hacerlo sin estropear nada. Vale para cualquier IA, no solo para Claude.
+
+No lleva ninguna llave dentro. La dirección secreta o la llave te la da el dueño aparte.
+
+Actualizada el 12 de diciembre de 2026 (`negocio-mcp` versión 3 y `negocio-api` versión 1).
+
+## Lo mínimo, para pegar como instrucciones
+
+```text
+Trabajas con el calendario de contenido del estudio Schwarck a través del conector «Negocio».
+
+1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas.
+2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar y publicar lo hace el dueño.
+3. Antes de cargar más de 5 publicaciones, enseña la lista y espera su visto bueno.
+4. Carga todo el lote en una sola llamada (hasta 60). Si una falla, no se carga ninguna: corrige y repite.
+5. Si una carga se corta o no responde, mira ver_calendario antes de repetirla. Repetir a ciegas duplica.
+6. Solo puedes cambiar lo que está en «idea» o «guion», y solo quitar ideas que cargó este conector.
+7. Fechas AAAA-MM-DD y horas HH:MM, en hora de Venezuela.
+8. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
+9. Al terminar, di qué creaste o cambiaste, con sus ids.
+```
+
+## Dos puertas de entrada
+
+| | Conector MCP (`negocio-mcp`) | API (`negocio-api`) |
+|---|---|---|
+| Para quién | Una IA que admite conectores MCP | Un programa, una automatización o una IA sin MCP |
+| Con qué entras | Una dirección secreta, la misma para todo el estudio | Una llave por aplicación, con sus permisos |
+| Marcas | Ver, crear y completar | Ver, crear y cambiar |
+| Campañas | Solo ver las que no han terminado | Ver, crear y cambiar |
+| Publicaciones | Crear y editar en idea o guion; quitar las ideas propias | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
+| Resultados (alcance, clics…) | Solo ver | Apuntar |
+| Copy de Facebook aparte | No | Sí |
+| Evita duplicados al reintentar | No: hay que mirar antes | Sí, con `referencia` |
+| Límite | 20 mensajes por petición | 120 peticiones por minuto y llave |
+
+Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa la API si necesitas tocar campañas o resultados, programar, o si el dueño quiere poder quitarte el acceso a ti sin afectar a los demás.
+
+# Parte 1. El conector MCP
+
+## Conectarse
+
+### De dónde sale la dirección
+
+La crea el dueño en la app de escritorio: **Crecer › Marketing › Conectar Claude › Crear la dirección**. Se enseña una sola vez. Tiene esta forma:
+
+```text
+https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/<SECRETO>
+```
+
+El secreto es la llave: quien tenga la dirección completa puede leer y escribir. Trátala como una contraseña.
+
+### En cada herramienta
+
+**Claude (web, escritorio y móvil):** Ajustes › Conectores › Añadir conector personalizado, y pega la dirección. No pide usuario ni contraseña.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http negocio "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/<SECRETO>"
+```
+
+**Otras herramientas que se configuran con un archivo.** Casi todas usan algo parecido a esto. El nombre de la clave cambia según la herramienta (`url`, `serverUrl` o `httpUrl`), así que mira su documentación:
+
+```json
+{
+  "mcpServers": {
+    "negocio": {
+      "type": "http",
+      "url": "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/<SECRETO>"
+    }
+  }
+}
+```
+
+**Si la herramienta deja poner cabeceras,** es mejor no llevar el secreto en la dirección:
+
+```text
+URL:      https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp
+Cabecera: Authorization: Bearer <SECRETO>
+```
+
+Sigue el protocolo MCP estándar, pero no se ha probado con cada herramienta. Si la tuya no conecta, haz primero la comprobación a mano de más abajo: así sabes si falla la dirección o la herramienta. Con las que exigen OAuth o un inicio de sesión no funciona; en ese caso usa la API.
+
+### Cómo habla, por si te conectas a mano
+
+- Es MCP por HTTP («Streamable HTTP») sin sesión. Cada mensaje es un `POST` con JSON-RPC 2.0 y la respuesta llega en JSON, no en flujo.
+- `GET` y `DELETE` responden `405`: no hay canal abierto ni sesión que cerrar.
+- Métodos: `initialize`, `ping`, `tools/list` y `tools/call`. No hay recursos ni plantillas de prompt.
+- Versiones del protocolo: `2025-11-25`, `2025-06-18`, `2025-03-26` y `2024-11-05`.
+- Admite lotes de hasta 20 mensajes. Una notificación sola responde `202` sin cuerpo.
+
+Para comprobar que entras:
+
+```bash
+curl -X POST "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp" \
+  -H "Authorization: Bearer <SECRETO>" -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ver_negocio","arguments":{}}}'
+```
+
+## Quién controla qué
+
+**El dueño, desde la app de escritorio:**
+
+- **Crear la dirección.** Solo hay una para todo el estudio. Crear otra deja sin valor la anterior al momento.
+- **Cambiarla o desconectarla** en esa misma ventana, si se filtra o ya no hace falta.
+- **Ver cuándo se usó por última vez** y cuántas publicaciones cargó, en Negocio › Mi negocio › Conexiones.
+- **Aprobar, programar y publicar.** Esas etapas no se tocan desde el conector.
+
+**Si varias IA comparten la dirección,** desde dentro son la misma: todo queda apuntado con origen `claude`, aunque lo cargue otra, y no se puede quitar el acceso a una sola. Si hace falta separarlas, dale a cada una su llave de la API.
+
+**Lo que el conector nunca hace,** aunque se lo pidas:
+
+- Aprobar, programar o publicar.
+- Cambiar una publicación que ya está en diseño, aprobada, programada o publicada.
+- Quitar algo que no creó este conector, o una publicación que ya no está en «idea».
+- Borrar marcas.
+- Crear o cambiar campañas.
+- Ver clientes, facturas, gastos, tareas o cualquier otra parte del negocio.
+
+## Las herramientas
+
+Hay ocho. Las tres primeras solo leen.
+
+### `ver_negocio`
+
+Sin parámetros. Úsala siempre la primera. Devuelve un JSON con:
+
+- `hoy`: la fecha de hoy en Venezuela.
+- `marcas`: de cada una, `id`, `nombre`, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia_semanal`, `llamada_a_la_accion` y `enlace`.
+- `campanas`: las que no han terminado, con `id`, `nombre`, `marca`, `estado` (`planned` es planificada y `active` es en marcha), `desde`, `hasta`, `objetivo`, `tipo`, `enlace`, `mensaje_clave` y `por_semana`.
+- `este_mes_por_etapa`: cuántas publicaciones hay en cada etapa.
+- `proximas`: las 15 siguientes que aún no han salido.
+- `formatos`, `papeles` y `categorias`: los valores que se admiten.
+
+### `ver_calendario`
+
+| Parámetro | Qué es |
+|---|---|
+| `desde`, `hasta` | `AAAA-MM-DD`. Si faltan, de hoy a 45 días |
+| `marca` | Id o nombre |
+| `estado` | `idea`, `guion`, `diseno`, `aprobado`, `programado` o `publicado` |
+
+Devuelve una línea por publicación, con su id, hasta 300. Si una fecha está mal escrita no da error: usa la de por defecto. Comprueba las fechas que salen en la respuesta.
+
+### `ver_publicacion`
+
+Parámetro: `id`. Devuelve todo lo de una publicación, incluidos `guion`, `copy`, `notas`, `enlace` y `resultados`. Los resultados vienen con sus claves en inglés: `reach`, `likes`, `comments`, `saves`, `shares`, `clicks` y `follows`. El campo `origen` dice quién la creó: `estudio`, `claude` (este conector) o `api`.
+
+### `crear_publicaciones`
+
+Parámetro: `publicaciones`, una lista de 1 a 60. Es todo o nada: si una tiene un error no se carga ninguna, y la respuesta dice cuáles corregir por su posición.
+
+### `editar_publicacion`
+
+Parámetros: `id` y `cambios`. Manda solo los campos que cambian; el resto queda igual. Solo funciona en «idea» y «guion».
+
+### `borrar_publicacion`
+
+Parámetro: `id`. Solo quita ideas que creó este conector y que siguen en «idea».
+
+### `crear_marcas`
+
+Parámetro: `marcas`, una lista de 1 a 20. Si ya existe una con el mismo nombre se la salta y te lo dice: usa `editar_marca` para completarla.
+
+### `editar_marca`
+
+Parámetros: `marca` (id o nombre) y `cambios`. Manda solo lo que cambia.
+
+## Los campos de una publicación
+
+| Campo | Obligatorio | Valores y límite |
+|---|---|---|
+| `marca` | Sí | Id o nombre, sin importar mayúsculas |
+| `titulo` | Sí | Hasta 160 caracteres. Es el nombre interno, no el copy |
+| `fecha` | Sí | `AAAA-MM-DD` |
+| `formato` | Sí | `reel`, `carrusel`, `imagen`, `historia` o `video` (vídeo largo) |
+| `hora` | No | `HH:MM` en 24 horas. Si falta, 12:00 |
+| `papel` | No | `atraccion` (gente nueva), `autoridad` (enseña), `conversion` (lleva a la acción) o `comunidad`. Si falta, `atraccion` |
+| `categoria` | No | `Lanzamiento`, `Producto`, `Educativo`, `Testimonio`, `Detrás de cámaras`, `Promoción`, `Comunidad` o `Tendencia`. Si falta, `Producto` |
+| `pilar` | No | Uno de los pilares de la marca. Hasta 120 |
+| `campana` | No | Id o nombre de una campaña que exista. Vacío la saca de la campaña |
+| `estado` | No | `idea` o `guion` |
+| `guion` | No | Guion visual, por tiempos o por diapositivas. Hasta 4000 |
+| `copy` | No | El texto para Instagram. Hasta 2200 |
+| `hashtags` | No | Separados por espacios, hasta 600. Si faltan, los de la marca |
+| `notas` | No | Indicaciones para producirla. Hasta 2000 |
+
+**Tres cosas que no avisan:**
+
+- Un texto que pasa del límite **se corta** sin error. Cuenta los caracteres antes.
+- Un `papel` o una `categoria` que no existen se cambian por el valor por defecto al crear.
+- Al editar, cualquier `estado` que no sea `guion` deja la publicación en `idea`.
+
+## Los campos de una marca
+
+Solo `nombre` es obligatorio.
+
+| Campo | Qué es y límite |
+|---|---|
+| `nombre` | Hasta 80 |
+| `usuario` | Su usuario en redes. La arroba se añade sola |
+| `sector` | A qué se dedica, en una línea. Hasta 200 |
+| `tono` | Cómo habla y cómo no. Hasta 1500 |
+| `publico` | A quién le habla. Hasta 1500 |
+| `pilares` | Lista, hasta 12 |
+| `hashtags` | Separados por espacios. Hasta 600 |
+| `grupos_hashtags` | Lista de grupos con nombre, hasta 12: `Finanzas: #ahorro #presupuesto` |
+| `cadencia` | Publicaciones por semana, de 0 a 30 |
+| `seguidores` | Número |
+| `cta` | Su llamada a la acción. Hasta 300 |
+| `enlace` | Tiene que empezar por `http://` o `https://` |
+| `colores` | `principal`, `secundario` y `acento`, en hexadecimal: `#1d2126` |
+| `tipografia` | Hasta 200 |
+| `pautas` | Qué imágenes usar y qué evitar. Hasta 2000 |
+| `icono` | `briefcase`, `rocket`, `megaphone`, `heart`, `star`, `bulb`, `globe`, `house`, `persons`, `shield`, `bolt`, `palette`, `code`, `book`, `chart`, `box`, `phone`, `wallet`, `flag`, `sparkles`, `tag`, `display`, `money`, `calendar`, `picture`, `wrench`, `thumbs` o `pin` |
+
+## Cómo trabajar
+
+### Planificar un mes
+
+1. `ver_negocio`: el tono, los pilares, la cadencia y las campañas de cada marca.
+2. `ver_calendario` con las fechas del mes: qué hay ya, para no repetir días ni ideas.
+3. Si falta una marca, `crear_marcas`. Si está a medias, `editar_marca`. No inventes tono ni público: pregunta.
+4. Prepara la propuesta respetando la cadencia. Reparte los papeles del embudo: casi todo atracción y autoridad, algo de conversión y de comunidad.
+5. Enseña la lista (fecha, marca, título, formato y papel) y espera el visto bueno.
+6. `crear_publicaciones` con todo el lote.
+7. Da el resumen con los ids.
+
+Una carga de ejemplo:
+
+```json
+{
+  "publicaciones": [
+    {
+      "marca": "Mi marca",
+      "titulo": "Tres gastos hormiga",
+      "fecha": "2027-01-12",
+      "hora": "18:30",
+      "formato": "reel",
+      "papel": "atraccion",
+      "categoria": "Educativo",
+      "estado": "guion",
+      "guion": "0-3 s: ¿En qué se te va el dinero? 3-20 s: los tres ejemplos. 20-30 s: cierre con la app.",
+      "copy": "El café no es el problema. Lo son estos tres.",
+      "notas": "Grabar en vertical, con subtítulos."
+    }
+  ]
+}
+```
+
+### Si algo sale mal
+
+- **Error de una herramienta:** la respuesta trae `isError: true` y un texto en español que dice qué corregir. Léelo, corrige y repite.
+- **La carga no responde:** no la repitas a ciegas. Mira `ver_calendario` en esas fechas. Si las publicaciones están, se cargaron.
+- **«Está en Diseño…»:** ya la está trabajando el estudio. Dile al dueño qué cambiarías y deja que lo haga él.
+- **Dirección que no vale (`404`):** se cambió o se revocó. Pide la nueva. No pruebes otras.
+
+### Cambios a la vez
+
+Si el dueño está editando la misma publicación en su ordenador o en su teléfono, gana lo último que se guarde. Antes de editar, léela con `ver_publicacion` y manda solo lo que cambia.
+
+### Cuándo lo ve el dueño
+
+Lo que cargas queda en la base al momento. El ordenador lo trae al abrir la app, al volver a su ventana o cada 3 minutos. El teléfono, al abrir la app.
+
+# Parte 2. La API
+
+Sirve para lo mismo y para más cosas: campañas, resultados y, con permiso, programar.
+
+## Conectarse
+
+1. El dueño crea la llave en **Negocio › Mi negocio › Conexiones › API de Negocio › Nueva llave**, con el nombre de la aplicación y lo que puede hacer. Se enseña una sola vez y empieza por `nk_`.
+2. La llave va en la cabecera de cada petición:
+
+```bash
+curl "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-api/v1" \
+  -H "Authorization: Bearer nk_…"
+```
+
+Esa petición responde con el nombre de la llave y sus permisos. Hazla primero: te dice qué puedes hacer.
+
+Llámala siempre desde un servidor o una terminal. Desde el navegador de una página web no funciona, a propósito: la llave quedaría a la vista.
+
+## Permisos
+
+| Permiso | Qué deja hacer |
+|---|---|
+| `marcas:leer` | Ver las marcas |
+| `marcas:escribir` | Crearlas y cambiarlas |
+| `campanas:leer` | Ver las campañas |
+| `campanas:escribir` | Crearlas y cambiarlas |
+| `publicaciones:leer` | Ver el calendario, los textos y los resultados |
+| `publicaciones:escribir` | Crear y cambiar publicaciones en `idea`, `guion` o `diseno` |
+| `publicaciones:publicar` | Además, pasarlas a `aprobado`, `programado` o `publicado`, y cambiar las que ya lo están |
+| `resultados:escribir` | Apuntar `resultados` y el `enlace` de una publicación |
+
+Al crear la llave hay conjuntos listos: «Solo leer», «Cargar el calendario», «Publicar y medir» y «Elegir los permisos». Si te falta uno (`403`), pídeselo al dueño: los permisos no se cambian, se crea otra llave.
+
+Puede haber hasta 20 llaves activas. Cada una se revoca sin tocar las demás y deja de entrar al momento.
+
+## Direcciones
+
+Todas empiezan por `https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-api`.
+
+| Petición | Qué hace |
+|---|---|
+| `GET /v1` | Quién es la llave y qué puede |
+| `GET /v1/marcas`, `/v1/campanas` o `/v1/publicaciones` | La lista, por páginas |
+| `GET /v1/publicaciones/{id}` | Una (igual con marcas y campañas) |
+| `POST /v1/publicaciones` | Crear una o, si mandas una lista, hasta 60 |
+| `PATCH /v1/publicaciones/{id}` | Cambiar solo los campos que mandes |
+
+La API no borra nada. Eso se hace en el escritorio.
+
+### Filtros de las listas
+
+- En las tres: `cambiadas_desde` (fecha y hora ISO), `limite` (de 1 a 200; 50 si no lo dices) y `cursor`.
+- En campañas y publicaciones: `marca` (id) y `estado`.
+- En publicaciones: `campana` (id), `desde` y `hasta`.
+
+La respuesta trae `datos` y `siguiente`. Si `siguiente` no es nulo, pide la página que sigue con `cursor=<ese valor>` y los mismos filtros. Un filtro que no existe da error, no se ignora.
+
+## Campos
+
+Todo lleva `id`, `creada` y `cambiada`, que solo se leen. Con asterisco, los obligatorios al crear. Aquí las marcas y las campañas se nombran por su **id**, no por su nombre.
+
+**Marcas:** `nombre`\*, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia`, `seguidores`, `llamada_a_la_accion`, `enlace`, `tipografia`, `pautas` y `colores` (`principal`, `secundario`, `acento`).
+
+**Campañas:** `nombre`\*, `marca`\*, `estado` (`planificada`, `en_marcha`, `terminada`), `desde`, `hasta`, `objetivo` (lo que se quiere conseguir, en texto), `tipo` (`reconocimiento`, `trafico`, `interaccion`, `clientes_potenciales`, `app`, `ventas`), `enlace`, `presupuesto`, `gastado`, `moneda` (`USD`, `EUR`, `USDT`, `VES`), `leads_esperados` y `notas`.
+
+**Publicaciones:** `titulo`\*, `marca`\*, `fecha`\*, `hora`, `formato`, `papel`, `categoria`, `estado` (`idea`, `guion`, `diseno`, `aprobado`, `programado`, `publicado`), `campana`, `pilar`, `guion`, `copy`, `copy_facebook`, `hashtags`, `notas`, `enlace` (la publicación ya en la red) y `resultados` (`alcance`, `me_gusta`, `comentarios`, `guardados`, `compartidos`, `clics`, `seguidores`). Los valores de `formato`, `papel` y `categoria` son los mismos que en el conector.
+
+La API es más estricta que el conector: un texto demasiado largo, un valor que no existe o un campo desconocido dan error `422` con el motivo, no se corrigen solos.
+
+## Crear sin duplicar
+
+Manda una `referencia` tuya (hasta 80 caracteres) en cada cosa que crees. Si la petición se corta y la repites con la misma llave y la misma referencia, recibes la que ya existía.
+
+```bash
+curl -X POST "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-api/v1/publicaciones" \
+  -H "Authorization: Bearer nk_…" -H "content-type: application/json" \
+  -d '{"referencia":"enero-01","titulo":"Tres gastos hormiga","marca":"mbrd_…","fecha":"2027-01-12","hora":"18:30","formato":"reel"}'
+```
+
+Responde `201` si la creó y `200` si ya estaba. Una lista es todo o nada.
+
+Apuntar los resultados de una que ya salió:
+
+```bash
+curl -X PATCH "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-api/v1/publicaciones/mpst_…" \
+  -H "Authorization: Bearer nk_…" -H "content-type: application/json" \
+  -d '{"enlace":"https://www.instagram.com/p/…","resultados":{"alcance":5200,"me_gusta":310,"guardados":42}}'
+```
+
+Los resultados que mandas se añaden a los que había: lo que no mandes se queda como estaba.
+
+## Errores
+
+```json
+{ "error": { "codigo": "no_valido", "mensaje": "…", "campos": { "fecha": "Tiene que ser una fecha AAAA-MM-DD." } } }
+```
+
+| Código HTTP | Qué pasó | Qué hacer |
+|---|---|---|
+| `400` | El cuerpo no es JSON | Corrige el formato |
+| `401` | Falta la llave, no existe o se revocó | Pide otra. No insistas |
+| `403` | A la llave le falta ese permiso | Dile al dueño cuál falta |
+| `404` | No existe esa dirección o ese id | Revisa el id |
+| `405` | Ese método no se puede usar ahí | Mira la tabla de direcciones |
+| `409` | Cambió mientras la editabas, o esa `referencia` ya se usó y se quitó | Vuelve a leerla, o usa otra referencia |
+| `413` | Más de 1 MB en una petición | Divide el lote |
+| `422` | Algún campo o filtro no vale | Lee `campos`, corrige y repite |
+| `429` | Más de 120 peticiones en un minuto | Espera lo que diga `retry-after` |
+| `500` | Fallo del servidor | Repite una vez, con la misma `referencia` |
+
+Cada respuesta dice cuántas peticiones te quedan ese minuto en `x-ratelimit-remaining`.
+
+# Parte 3. Lo que no existe todavía
+
+No lo prometas ni lo intentes:
+
+- **Publicar solo en Instagram o Facebook.** Pasar algo a `programado` o `publicado` cambia su etapa en el calendario, pero nadie lo sube a la red. Falta la conexión con Meta.
+- **Traer los resultados solos.** Se apuntan a mano o por la API.
+- **Entrar con OAuth** para aplicaciones de terceros. De momento, solo llaves.
+- **Avisos automáticos (webhooks)** cuando algo cambia. Usa `cambiadas_desde` cada cierto tiempo.
+- **Subir imágenes o vídeos.** Ni el conector ni la API aceptan archivos.
+- **Los anuncios de una campaña** (presupuesto, gasto y clics de cada uno). Se ven y se cambian solo en el escritorio.
+- **Borrar por la API.**
+
+# Parte 4. El conector de cada cliente
+
+Aparte de este hay otro conector, `portal-mcp`, para el calendario de **un cliente** en su portal. No los mezcles: cada portal tiene su propia dirección, se crea en **Crecer › Portal de clientes** y solo ve el calendario de ese cliente.
+
+Se conecta igual y tiene seis herramientas: `ver_portal`, `ver_calendario`, `ver_publicacion`, `crear_publicaciones`, `editar_publicacion` y `borrar_publicacion`. Cambian los valores:
+
+| | `negocio-mcp` (marcas del estudio) | `portal-mcp` (un cliente) |
+|---|---|---|
+| Primera herramienta | `ver_negocio` | `ver_portal` |
+| Etapas en las que puedes tocar | `idea` y `guion` | `idea` y `production` |
+| Formatos | `reel`, `carrusel`, `imagen`, `historia`, `video` | `post`, `carrusel`, `reel`, `historia`, `video`, `articulo`, `otro` |
+| Redes | No se eligen | `redes`: una lista |
+| Embudo | `papel` | `embudo` |
+| Calendario por defecto | 45 días | 60 días |
+
+Lo que creas ahí no lo ve el cliente hasta que el estudio lo manda a revisar.
+
+# Parte 5. Para quien lo mantiene
+
+- Código: `supabase/functions/negocio-mcp/index.ts` y `supabase/functions/negocio-api/index.ts`. Se despliegan con `verify_jwt` apagado, porque cada una comprueba su propia llave.
+- Las llaves: `supabase/migrations/20261211150000_negocio_mcp.sql` y `supabase/migrations/20261211200000_negocio_api_keys.sql`. En la base solo queda su huella.
+- Las pruebas, sin red y sin tocar datos:
+
+```bash
+node --experimental-strip-types supabase/functions/negocio-mcp/prueba.mjs
+node --experimental-strip-types supabase/functions/negocio-api/prueba.mjs
+```
+
+- Esas pruebas también leen esta guía: si una herramienta, un campo o un permiso cambia y aquí no, fallan.
+- La guía corta solo de la API está en `docs/api-negocio.md`.
