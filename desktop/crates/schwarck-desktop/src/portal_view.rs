@@ -2663,6 +2663,10 @@ impl SchwarckApp {
                 if photo && image.is_none() {
                     return this.push_toast("Elige una imagen PNG, JPG, WebP o GIF.", Tone::Danger, cx);
                 }
+                let mime = image.unwrap_or_else(|| pt::file_mime(&name));
+                if let Some(problem) = pt::portal_type_problem(mime) {
+                    return this.push_toast(problem, Tone::Danger, cx);
+                }
                 this.portal.chat_sending = true;
                 cx.notify();
                 let tag = format!("{:x}", now_ms());
@@ -2670,12 +2674,11 @@ impl SchwarckApp {
                     cx,
                     move |db, _| {
                         let c = conn_of(&db)?;
-                        if let Some(mime) = image.filter(|_| photo) {
+                        if photo {
                             let path = pt::chat_file_path(&client, &name, &tag);
                             block(c.client.upload_object(pt::PORTAL_BUCKET, &path, bytes, mime, false))?;
                             block(pio::send_photos(&c, &client, &target, &tid, &text, &author, &[(path, name.clone(), mime.to_string())]))
                         } else {
-                            let mime = image.unwrap_or_else(|| pt::file_mime(&name));
                             let path = pt::resource_path(&client, &name, &tag);
                             let size = bytes.len() as u64;
                             block(c.client.upload_object(pt::PORTAL_BUCKET, &path, bytes, mime, false))?;
@@ -2880,8 +2883,8 @@ impl SchwarckApp {
         if bytes.len() as u64 > pt::BRAND_IMAGE_MAX {
             return self.push_toast("La imagen pesa más de 8 MB.", Tone::Danger, cx);
         }
-        let Some(mime) = pt::image_mime(&bytes) else {
-            return self.push_toast("Elige una imagen PNG, JPG, WebP, GIF o SVG.", Tone::Danger, cx);
+        let Some(mime) = pt::image_mime(&bytes).filter(|m| pt::portal_accepts(m)) else {
+            return self.push_toast("Elige una imagen PNG, JPG, WebP o GIF (el portal no admite SVG).", Tone::Danger, cx);
         };
         let path = pt::brand_image_path(client_id, kind, &name, &format!("{:x}", now_ms()));
         self.portal.ident_uploading = Some(kind);

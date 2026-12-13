@@ -1493,18 +1493,76 @@ pub fn file_mime(name: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "avif" => "image/avif",
         "svg" => "image/svg+xml",
         "doc" => "application/msword",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "xls" => "application/vnd.ms-excel",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "ppt" | "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         "zip" => "application/zip",
         "mp4" => "video/mp4",
         "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "aac" => "audio/aac",
         "txt" => "text/plain",
         "csv" => "text/csv",
         _ => "application/octet-stream",
+    }
+}
+
+/// Los tipos que admite el bucket `portal`: la misma lista que
+/// `supabase/migrations/20261204180000_portal_security_hardening.sql`. Quedan fuera las páginas
+/// web, los SVG y los instaladores, que podrían ejecutar algo al abrirlos.
+pub const PORTAL_MIME_TYPES: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "image/avif",
+    "application/pdf",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/webm",
+    "audio/wav",
+    "audio/aac",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "text/plain",
+    "text/csv",
+    "application/zip",
+];
+
+/// Si el bucket `portal` admite ese tipo.
+pub fn portal_accepts(mime: &str) -> bool {
+    PORTAL_MIME_TYPES.contains(&mime)
+}
+
+/// Por qué no se puede subir ese tipo al portal y qué hacer en su lugar, o `None` si se puede.
+pub fn portal_type_problem(mime: &str) -> Option<&'static str> {
+    if portal_accepts(mime) {
+        None
+    } else if mime == "image/svg+xml" {
+        Some("El portal no admite SVG, porque puede llevar código dentro. Mándalo en PNG o en PDF.")
+    } else {
+        Some("El portal no admite ese tipo de archivo. Mándalo en PDF, imagen, vídeo, audio u Office, o comprímelo en un ZIP.")
     }
 }
 
@@ -1930,10 +1988,32 @@ mod tests {
         assert_eq!(resource_path("c1", "Propuesta 2027.pdf", "ab"), "c1/recursos/ab-Propuesta-2027.pdf");
         assert_eq!((file_mime("x.PDF"), file_mime("y.docx"), file_mime("z.raro")), ("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"));
         assert_eq!((resource_kind("application/pdf"), resource_kind("image/png"), resource_kind("video/mp4"), resource_kind("application/zip")), ("doc", "image", "video", "file"));
+        assert_eq!((file_mime("a.ppt"), file_mime("b.MP3"), file_mime("c.heic")), ("application/vnd.ms-powerpoint", "audio/mpeg", "image/heic"));
         let m = ChatMsg::from_row(&serde_json::json!({"id": "m", "body": "", "attachments": [{"path": "c1/chat/u/a.jpg", "name": "a.jpg"}, {"path": ""}]}));
         assert_eq!((m.photos, m.files.len(), m.text().as_str()), (2, 1, "2 fotos adjuntas"));
         let pc = PortalClient::from_row(&serde_json::json!({"id": "p", "crm_brand_id": "mbrd_1"}));
         assert_eq!(pc.crm_brand_id, "mbrd_1");
+    }
+
+    #[test]
+    fn portal_types_match_the_migration_and_say_what_to_do() {
+        let sql = include_str!("../../../../supabase/migrations/20261204180000_portal_security_hardening.sql");
+        let start = sql.find("allowed_mime_types = array[").expect("lista de tipos en la migración");
+        let list = &sql[start..];
+        let list = &list[..list.find(']').expect("fin de la lista")];
+        let mut in_sql: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+        let mut ours = PORTAL_MIME_TYPES.to_vec();
+        in_sql.sort_unstable();
+        ours.sort_unstable();
+        assert_eq!(ours, in_sql, "PORTAL_MIME_TYPES tiene que ser la lista de la migración");
+
+        for name in ["a.pdf", "b.png", "c.JPG", "d.webp", "e.gif", "f.heic", "g.docx", "h.xls", "i.ppt", "j.zip", "k.mov", "l.webm", "m.mp3", "n.wav", "o.txt", "p.csv"] {
+            assert!(portal_accepts(file_mime(name)), "{name} tendría que poder subirse");
+        }
+        assert_eq!(portal_type_problem("application/pdf"), None);
+        assert!(portal_type_problem(file_mime("logo.svg")).unwrap().contains("PNG"));
+        assert!(portal_type_problem(file_mime("diseno.ai")).unwrap().contains("ZIP"));
+        assert!(portal_type_problem("text/html").is_some());
     }
 
 
