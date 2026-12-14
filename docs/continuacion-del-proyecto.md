@@ -319,7 +319,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector para IA con el calendario de las marcas | 3 |
+| `negocio-mcp` | El conector para IA con el calendario de las marcas y sus campañas | 4 |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
@@ -340,7 +340,7 @@ Cómo usar el conector y la API está en `docs/guia-ia-negocio.md`.
 - Campañas y su ficha, con enlace, objetivo, progreso y anuncios.
 - El conector para IA y la API, publicados. Las llaves se crean desde Conexiones.
 - La sincronización automática del escritorio.
-- El conector para IA crea y cambia campañas (13 de diciembre). Falta publicarlo en Supabase con el permiso del dueño.
+- El conector para IA crea y cambia campañas (13 de diciembre, versión 4).
 
 El detalle de cada entrega, con sus archivos y su commit, está en `PLAN_IMPLANTACION.md`, sección 6.
 
