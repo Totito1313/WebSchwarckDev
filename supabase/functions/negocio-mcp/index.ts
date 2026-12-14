@@ -1,18 +1,18 @@
-// Conector de Claude (MCP) para el calendario de las marcas del estudio (Crecer › Marketing).
+// Conector MCP de Negocio: las marcas, las campañas y el calendario del estudio (Crecer › Marketing),
+// con sus archivos, y las demás partes de la app a medida que se abren.
 //
-// El estudio tiene una dirección secreta, que se crea (y se cambia o se revoca) en el escritorio,
-// Crecer › Marketing › «Conectar Claude»:
-//   https://<proyecto>.supabase.co/functions/v1/negocio-mcp/<secreto>
-// En Claude: Ajustes › Conectores › Añadir conector personalizado, con esa dirección. Así Claude ve
-// las marcas (tono, público, pilares, cadencia), las campañas y el calendario, y carga de una vez
-// lo planificado para el mes.
+// Cada IA o app entra con su conexión, una llave `nk_…` creada en Mi negocio › Conexiones con lo que
+// puede tocar (la misma que usa la API):
+//   https://<proyecto>.supabase.co/functions/v1/negocio-mcp/nk_<secreto>
+// La dirección de antes (una sola para el estudio, de Crecer › Marketing › «Conectar MCP») sigue
+// valiendo y tiene los permisos de Marketing.
 //
 // MCP por HTTP («Streamable HTTP») sin sesión: cada POST trae un mensaje JSON-RPC y la respuesta va
-// en JSON. Toca crm_posts, crm_brands y crm_campaigns. Lo que crea entra como «Idea» o «Guion» (las
-// mismas etapas del escritorio y del teléfono) y llega a los dos en la siguiente sincronización; las
-// marcas y las campañas que importa no duplican las que ya hay. Nunca aprueba, programa, publica ni
-// borra lo que no creó él, ni borra marcas ni campañas, ni termina una campaña ni toca sus anuncios
-// o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
+// en JSON. Toca crm_posts, crm_brands, crm_campaigns y crm_files, y sube al bucket `negocio`
+// (`archivos.ts`). Lo que crea entra como «Idea» o «Guion» y llega al escritorio y al teléfono en la
+// siguiente sincronización. Aprueba, programa, publica o borra solo con su permiso y cuando el dueño
+// lo pide (borrar, además, confirmado y con baja suave). Nunca termina una campaña ni toca sus
+// anuncios o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
 import { ALLOWED, BUCKET, FileFail, IMAGES, MAX_BYTES, VIDEOS, cleanName, extForMime, fileId, fromBase64, fromLink, mimeForName, objectPath, openTicket, pathOfUri, sealTicket, sha256, storageUri } from './archivos.ts';
 
@@ -649,8 +649,6 @@ async function detail(c: Row, brands: Row[], campaigns: Row[]) {
 
 // ── Los archivos de las fichas ──
 
-const POST_FULL = `${POST_FIELDS},server_updated_at`;
-
 /** Cambia el `data` de una fila solo si nadie la tocó desde que se leyó (como editar_campana). */
 async function patchData(table: string, id: string, select: string, change: (row: Row) => Row): Promise<Row> {
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -1106,7 +1104,7 @@ export async function handle(msg: Row, conn: Conn = STUDIO) {
       return ok(msg.id, {
         protocolVersion: VERSIONS.includes(asked) || /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '1.2.0' },
+        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '2.0.0' },
         instructions: INSTRUCTIONS,
       });
     }

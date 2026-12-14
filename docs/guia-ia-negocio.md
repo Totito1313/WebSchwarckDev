@@ -4,7 +4,7 @@ Esta guía es para ti, la IA que va a trabajar con el calendario de contenido de
 
 No lleva ninguna llave dentro. La dirección secreta o la llave te la da el dueño aparte.
 
-Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 5 y `negocio-api` versión 1).
+Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 6 y `negocio-api` versión 1).
 
 ## Lo mínimo, para pegar como instrucciones
 

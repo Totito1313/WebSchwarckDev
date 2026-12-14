@@ -322,7 +322,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector MCP: Marketing entero, con archivos, y lo que vaya abriendo; cada conexión con sus permisos | 5 (pendiente de publicar) |
+| `negocio-mcp` | El conector MCP: Marketing entero, con archivos, y lo que vaya abriendo; cada conexión con sus permisos | 6 |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
