@@ -8,7 +8,7 @@ import { useRouter } from "expo-router";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Linking, Text, View } from "react-native";
+import { Image, Linking, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
 import { safeMailtoUrl } from "@/lib/safe-url";
@@ -99,6 +99,7 @@ import {
 import type { OnboardingPresetId, OnboardingResult } from "@/lib/negocio-onboarding";
 import { PROPOSAL_TEMPLATES } from "@/lib/negocio-proposals";
 import { firstNameOf, openWhatsApp, waDigits } from "@/lib/negocio-send";
+import { isSvgFile, useStorageUrl } from "@/lib/negocio-media";
 import { useNegocio } from "@/lib/negocio-store";
 import type { NgBrand, NgData, NgLead, NgLeadStage } from "@/lib/negocio-types";
 import { hapticSuccess, hapticTap, usePortal } from "@/lib/portal-store";
@@ -126,6 +127,21 @@ function LeadAvatar({ lead, size = 40 }: { lead: NgLead; size?: number }): JSX.E
 
 export function BrandMark({ brand, size = 18 }: { brand: NgBrand; size?: number }): JSX.Element {
   const c = brandColor(brand);
+  // El logo que subió el escritorio o el conector (`storage://…`); los SVG se quedan en iniciales.
+  const logo = typeof brand.logo === "string" && brand.logo && !isSvgFile(brand.logo) ? brand.logo : null;
+  const uri = useStorageUrl(logo);
+  const [broken, setBroken] = useState(false);
+  if (uri && !broken) {
+    return (
+      <Image
+        source={{ uri }}
+        onError={() => setBroken(true)}
+        accessibilityLabel={brand.name}
+        resizeMode="contain"
+        style={{ width: size, height: size, borderRadius: Math.max(4, size * 0.22) }}
+      />
+    );
+  }
   return (
     <View
       accessibilityLabel={brand.name}

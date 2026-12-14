@@ -757,13 +757,13 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
         ModalKind::NewApiKey => {
             use schwarck_core::api_keys::{PRESETS, SCOPES};
             let mut fields = vec![
-                FieldSpec::new("name", "Para qué aplicación es", Text).req("").full().ph("Panel de resultados"),
+                FieldSpec::new("name", "Para qué aplicación es", Text).req("").full().ph("Conector del estudio"),
                 FieldSpec::new("preset", "Qué puede hacer", Radio(&PRESETS)).full(),
             ];
             if values.get("preset").is_some_and(|p| p == "custom") {
                 fields.extend(SCOPES.iter().map(|&(k, label, desc)| FieldSpec::new(k, label, Switch).desc(desc)));
             }
-            base("Nueva llave de la API", "Crear llave", 600.0, fields)
+            base("Nueva conexión", "Crear conexión", 600.0, fields)
         }
         // `AssetForm` de la ficha de una marca.
         ModalKind::AddBrandAsset => base(

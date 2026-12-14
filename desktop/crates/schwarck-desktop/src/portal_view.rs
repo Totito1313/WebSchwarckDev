@@ -1637,9 +1637,9 @@ impl SchwarckApp {
     pub fn portal_claude_ask(&mut self, what: &'static str, cx: &mut Context<Self>) {
         let Some(e) = self.portal.claude.as_ref() else { return };
         let (heading, message) = if what == "__portal_mcp_new__" {
-            ("¿Cambiar la dirección?".to_string(), "La anterior deja de valer al momento y tendrás que poner la nueva en Claude.".to_string())
+            ("¿Cambiar la dirección?".to_string(), "La anterior deja de valer al momento y tendrás que poner la nueva donde la usabas.".to_string())
         } else {
-            (format!("¿Desconectar a Claude del calendario de {}?", e.name), "La dirección deja de valer.".to_string())
+            (format!("¿Desconectar el conector MCP del calendario de {}?", e.name), "La dirección deja de valer.".to_string())
         };
         let id = e.client_id.clone();
         self.portal_confirm(what, vec![id], heading, message, cx);
@@ -1661,9 +1661,9 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
     // Sin portal: el conector del estudio (F11), con el calendario de tus marcas.
     let studio = e.client_id.is_empty();
     let mut body = div().flex().flex_col().gap_token(Space::L).child(div().text_sm().text_color(p.muted).child(if studio {
-        "Con el conector, Claude ve tus marcas (tono, público, pilares y cadencia), tus campañas y el calendario, y carga de una vez lo que planificaste para el mes: cada publicación en su marca, con su formato, su papel en el embudo, el guion y el copy. Entra como «Idea» o «Guion» y llega aquí y al teléfono al sincronizar; diseño, aprobado, programado y publicado los llevas tú."
+        "Con el conector MCP se ven tus marcas (tono, público, pilares y cadencia), tus campañas y el calendario, y se carga de una vez lo que planificaste para el mes: cada publicación en su marca, con su formato, su papel en el embudo, el guion y el copy. Entra como «Idea» o «Guion» y llega aquí y al teléfono al sincronizar; diseño, aprobado, programado y publicado los llevas tú."
     } else {
-        "Con el conector, Claude ve el calendario de este cliente y carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión."
+        "Con el conector MCP se ve el calendario de este cliente y se carga de una vez lo que ideaste: cada publicación con sus redes, su formato, el copy, el guion o el diseño. Entra como «Idea» y el cliente no lo ve ni recibe aviso hasta que la pasas a producción o a revisión."
     }));
     if !e.error.is_empty() {
         body = body.child(div().text_sm().text_color(p.danger).child(e.error.clone()));
@@ -1684,7 +1684,7 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
                         .items_center()
                         .gap_token(Space::S)
                         .child(button("pt-cl-copy", "Copiar", BtnVariant::Primary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(u.clone(), "Dirección copiada", cx))))
-                        .child(div().text_xs().text_color(p.muted).child("Solo se ve ahora: guárdala en Claude. Si la pierdes, crea otra.")),
+                        .child(div().text_xs().text_color(p.muted).child("Solo se ve ahora: guárdala. Si la pierdes, crea otra.")),
                 ),
         );
     }
@@ -1730,32 +1730,32 @@ pub fn render_claude(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sc
         body = body.child(
             box_(p.surface_secondary)
                 .child(h3("Cómo se usa"))
-                .child(step("1.", "En Claude:", "Ajustes › Conectores › Añadir conector personalizado, y pega la dirección.".into()))
+                .child(step("1.", "Como conector:", "Añade un conector personalizado (MCP) y pega la dirección.".into()))
                 .child(step("2.", "En tu proyecto de marketing:", "activa el conector en la conversación.".into()))
                 .child(step("3.", "Pídeselo:", "«Mira mis marcas y planifica el calendario de enero: tres publicaciones por semana de cada una, y cárgalo».".into())),
         );
         let footer = div().flex().justify_end().child(hero_button("pt-cl-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_claude(cx))));
-        return dialog_shell("pt-cl", "Claude y el calendario de tus marcas".into(), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx);
+        return dialog_shell("pt-cl", "Conector MCP: el calendario de tus marcas".into(), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx);
     }
     body = body
         .child(
             box_(p.surface_secondary)
                 .child(h3("Cómo se usa"))
-                .child(step("1.", "En Claude:", "Ajustes › Conectores › Añadir conector personalizado, y pega la dirección.".into()))
+                .child(step("1.", "Como conector:", "Añade un conector personalizado (MCP) y pega la dirección.".into()))
                 .child(step("2.", "En el proyecto del cliente:", "activa el conector en la conversación.".into()))
                 .child(step("3.", "Pídeselo:", format!("«Carga en el calendario de {name} lo que planificamos para noviembre en Instagram y TikTok»."))),
         )
         .child(
             box_(p.surface_secondary)
                 .child(h3("Sin conector"))
-                .child(muted_text("Pega estas instrucciones en Claude: te dará un bloque que pegas en la app (Crear › Importar calendario de Claude).", p))
+                .child(muted_text("Pega estas instrucciones donde ideas el calendario: te dará un bloque que pegas en la app (Crear › Importar calendario).", p))
                 .child(div().child(
                     button("pt-cl-instr", "Copiar instrucciones", BtnVariant::Secondary, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy(pt::claude_instructions(&name), "Instrucciones copiadas", cx))),
                 )),
         );
     let footer = div().flex().justify_end().child(hero_button("pt-cl-done", "Listo", BtnVariant::Primary, p).on_click(cx.listener(|this, _ev, _w, cx| this.portal_close_claude(cx))));
-    dialog_shell("pt-cl", format!("Claude y el calendario de {}", e.name), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx)
+    dialog_shell("pt-cl", format!("Conector MCP: el calendario de {}", e.name), 640.0, vh, e.seq, body, footer, |this, cx| this.portal_close_claude(cx), p, cx)
 }
 
 /// Corre un futuro con red en un runtime propio (la red de `reqwest` necesita tokio).
@@ -3892,7 +3892,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
         let menu = vec![
             MenuItem::new("open", "Abrir su app").icon(IconName::ArrowUpRightFromSquare),
             MenuItem::new("perms", "Permisos").icon(IconName::Lock).description("Qué puede ver y hacer su gente"),
-            MenuItem::new("claude", "Conectar Claude").icon(IconName::Link).description("Que cargue su calendario"),
+            MenuItem::new("claude", "Conectar MCP").icon(IconName::Link).description("Que cargue su calendario"),
             MenuItem::new("archive", if x.archived { "Reactivar" } else { "Archivar" }).icon(IconName::Archive),
             MenuItem::new("remove", "Borrar portal").icon(IconName::TrashBin).danger(true),
         ];

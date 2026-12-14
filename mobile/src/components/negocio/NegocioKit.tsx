@@ -4,7 +4,7 @@
 import { Chip, ListGroup, Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX, ReactNode } from "react";
 import { createContext, isValidElement, useContext, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Image, ScrollView, Text, View } from "react-native";
 import Animated, { Easing, FadeIn, LinearTransition } from "react-native-reanimated";
 
 import {
@@ -20,6 +20,7 @@ import {
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import { formatAgo } from "@/lib/format";
+import { isSvgFile, isVideoFile, useStorageUrl } from "@/lib/negocio-media";
 import {
   clockText,
   elapsedMs,
@@ -31,6 +32,7 @@ import {
 import { useNegocio, useNegocioSync, useTicker } from "@/lib/negocio-store";
 import type { NgSection } from "@/lib/negocio-types";
 import { hapticTap } from "@/lib/portal-store";
+import { openSafeHttpUrl } from "@/lib/safe-url";
 
 // ── Hojas que se abren desde cualquier sección ──
 
@@ -662,5 +664,64 @@ export function NgAmount({
     <Text style={{ fontSize: size, fontVariant: ["tabular-nums"] }} className={`font-bold ${cls}`}>
       {ngMoney(value, currency)}
     </Text>
+  );
+}
+
+// ── Imágenes y vídeos de una ficha ──
+
+export interface NgMediaItem {
+  id: string;
+  /** `storage://…`, `https://…` o `data:…`. */
+  url: string;
+  type?: string;
+  name?: string;
+  /** Lo que se lee debajo (si no, el nombre). */
+  label?: string;
+  /** La que hace de portada o el logo: lleva su marca. */
+  main?: boolean;
+}
+
+function NgMediaTile({ item, size }: { item: NgMediaItem; size: number }): JSX.Element {
+  const muted = useThemeColor("muted");
+  const accent = useThemeColor("accent");
+  const video = isVideoFile(item.type, item.url);
+  const uri = useStorageUrl(item.url);
+  const [broken, setBroken] = useState(false);
+  const label = item.label || item.name || (video ? "Vídeo" : "Imagen");
+  const showImage = !!uri && !video && !isSvgFile(item.url) && !broken;
+  return (
+    <ScalePressable
+      onPress={() => {
+        void hapticTap();
+        if (uri) void openSafeHttpUrl(uri);
+      }}
+      accessibilityLabel={`Abrir ${label}`}
+      style={{ width: size }}
+      className="gap-1"
+    >
+      <View style={{ width: size, height: size }} className="items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface-secondary">
+        {showImage ? (
+          <Image source={{ uri }} onError={() => setBroken(true)} resizeMode="cover" style={{ width: size, height: size }} />
+        ) : (
+          <PortalIcon name={video ? "play" : "picture"} size={size * 0.28} color={muted} />
+        )}
+        {item.main ? <View style={{ backgroundColor: accent }} className="absolute bottom-1.5 right-1.5 h-2.5 w-2.5 rounded-full" /> : null}
+      </View>
+      <Text numberOfLines={1} className="text-[11px] text-muted">
+        {label}
+      </Text>
+    </ScalePressable>
+  );
+}
+
+/** Las imágenes y los vídeos de una publicación o de una marca, en una tira que se desliza. Se abren al tocarlos. */
+export function NgMediaStrip({ items, size = 84, empty }: { items: NgMediaItem[]; size?: number; empty?: string }): JSX.Element {
+  if (!items.length) return <Text className="text-[12px] text-muted">{empty || "Todavía no tiene imágenes ni vídeos."}</Text>;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+      {items.map((it) => (
+        <NgMediaTile key={it.id} item={it} size={size} />
+      ))}
+    </ScrollView>
   );
 }

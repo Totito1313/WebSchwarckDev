@@ -80,7 +80,8 @@ fn ago_ms(ms: i64, now: i64) -> String {
     }
 }
 
-/// «API de Negocio»: una llave por aplicación, con sus permisos. La recién creada se enseña una vez.
+/// «Conexiones MCP y API»: una llave por cada aplicación, con sus permisos. Vale para el
+/// conector de Claude (en su dirección) y para la API. La recién creada se enseña una vez.
 fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let report = app.neg.health.as_ref();
     let probe = report.and_then(|r| r.functions.iter().find(|(n, _)| *n == "negocio-api")).map(|(_, pr)| pr);
@@ -89,23 +90,28 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
     let chip = |text: String, tone: Tone| hero_chip(text, tone, ChipVariant::Soft, None, false, p);
     let state = match (probe, keys) {
         (Some(pr), _) if pr.status == 404 => chip("Sin publicar".into(), Tone::Warning),
-        (_, Some([])) => chip("Sin llaves".into(), Tone::Default),
-        (_, Some(list)) => chip(count_text(list.len(), "llave", "llaves"), Tone::Success),
+        (_, Some([])) => chip("Sin conexiones".into(), Tone::Default),
+        (_, Some(list)) => chip(count_text(list.len(), "conexión", "conexiones"), Tone::Success),
         (_, None) if report.is_some() && !signed => chip("Sin sesión".into(), Tone::Default),
         (_, None) => chip("Sin mirar".into(), Tone::Default),
     };
     let mut body = div().flex().flex_col().gap_token(Space::S);
     if let Some((name, token)) = &app.neg.api_token {
-        let (copy, example) = (token.clone(), api_keys::example(token));
+        let (copy, mcp) = (token.clone(), api_keys::mcp_url(token));
+        let shown = mcp.clone();
         body = body.child(
             Card::new(p)
                 .variant(CardSurface::Secondary)
                 .radius(Radius::Card)
-                .header(format!("Llave de «{name}»"), Some("Cópiala ahora: no se vuelve a enseñar. Trátala como una contraseña.".into()), None)
-                .child(div().w_full().text_xs().font_family("Consolas").text_color(p.fg).child(token.clone()))
+                .header(
+                    format!("Conexión «{name}»"),
+                    Some("Cópiala ahora: no se vuelve a enseñar. Trátala como una contraseña. Pega la dirección como conector personalizado (MCP).".into()),
+                    None,
+                )
+                .child(div().w_full().text_xs().font_family("Consolas").text_color(p.fg).child(shown))
                 .child(actions(vec![
-                    hero_button_icon("conn-api-copy", IconName::Copy, "Copiar llave", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(copy.clone(), "Llave copiada", cx))).into_any_element(),
-                    hero_button("conn-api-example", "Copiar ejemplo", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(example.clone(), "Ejemplo copiado", cx))).into_any_element(),
+                    hero_button_icon("conn-api-mcp", IconName::Copy, "Copiar dirección MCP", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(mcp.clone(), "Dirección MCP copiada", cx))).into_any_element(),
+                    hero_button("conn-api-copy", "Copiar llave de la API", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(copy.clone(), "Llave copiada", cx))).into_any_element(),
                     hero_button("conn-api-done", "Ya la guardé", BtnVariant::Ghost, p)
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.neg.api_token = None;
@@ -117,8 +123,8 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
     }
     body = match keys {
         Some([]) | None if app.neg.api_token.is_none() => body.child(soon_list(
-            &["Una llave por cada app que conectes, con sus permisos", "Leer y escribir publicaciones, campañas y marcas", "Se revoca una sin tocar las demás"],
-            if signed || report.is_none() { "La llave se enseña una sola vez, al crearla." } else { "Inicia sesión para crear llaves." },
+            &["Una conexión por cada app que conectes, con lo que puede tocar", "Marcas, campañas y calendario, con sus imágenes y vídeos", "Se quita una sin tocar las demás"],
+            if signed || report.is_none() { "La dirección se enseña una sola vez, al crearla." } else { "Inicia sesión para crear conexiones." },
             p,
         )),
         list => body.children(list.unwrap_or_default().iter().map(|k| {
@@ -128,7 +134,7 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
                 None => "sin usar".into(),
             };
             let drop = icon_button(gpui::ElementId::Name(format!("conn-api-rm-{}", k.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p)
-                .tip("Revocar", p)
+                .tip("Quitar la conexión", p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.api_key_ask_revoke(&id, &name, cx)));
             ListRow::new(format!("conn-api-{}", k.id), format!("{} · {}… · {used}", k.name, k.prefix), p).lead(icon_tile(IconName::Lock, 36.0, None, p)).detail(api_keys::scopes_text(&k.scopes)).trailing(drop)
         })),
@@ -146,18 +152,18 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
         cx,
     );
     let busy = app.neg.api_busy;
-    let new = button("conn-api-new", if busy { "Un momento…" } else { "Nueva llave" }, BtnVariant::Secondary, BtnSize::Md, Some(IconName::Plus), None, busy, busy, p).on_click(cx.listener(|this, _ev, w, cx| this.api_key_open_form(w, cx)));
+    let new = button("conn-api-new", if busy { "Un momento…" } else { "Nueva conexión" }, BtnVariant::Secondary, BtnSize::Md, Some(IconName::Plus), None, busy, busy, p).on_click(cx.listener(|this, _ev, w, cx| this.api_key_open_form(w, cx)));
     body = body.child(actions(vec![new.into_any_element(), copy]).mt_auto());
-    service(IconName::Code, "API de Negocio", "Para conectar otras apps con tu calendario: cada una con su llave y sus permisos.", state, body, p)
+    service(IconName::Code, "Conexiones MCP y API", "Una por cada app que conectes, con lo que puede tocar. La misma sirve para el conector MCP y para la API.", state, body, p)
 }
 
 impl SchwarckApp {
-    /// «Nueva llave»: hace falta la sesión del estudio.
+    /// «Nueva conexión»: hace falta la sesión del estudio.
     pub fn api_key_open_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session_email.is_none() {
             return self.open_modal(ModalKind::Login, window, cx);
         }
-        self.prefill_form(ModalKind::NewApiKey, BTreeMap::from([("preset", "read".to_string())]), window, cx);
+        self.prefill_form(ModalKind::NewApiKey, BTreeMap::from([("preset", "marketing".to_string())]), window, cx);
     }
 
     pub fn submit_api_key(&mut self, v: &BTreeMap<&'static str, String>, cx: &mut Context<Self>) {
@@ -208,7 +214,7 @@ impl SchwarckApp {
 
     fn api_key_ask_revoke(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         self.request_delete(
-            ConfirmDelete { table: "__api_key__", ids: vec![id.into()], heading: format!("¿Revocar la llave de «{name}»?"), message: "Esa aplicación deja de entrar al momento. No se puede deshacer: si hace falta, se crea otra.".into(), close_editor: false },
+            ConfirmDelete { table: "__api_key__", ids: vec![id.into()], heading: format!("¿Quitar la conexión «{name}»?"), message: "Esa aplicación deja de entrar al momento. No se puede deshacer: si hace falta, se crea otra.".into(), close_editor: false },
             cx,
         );
     }
@@ -227,7 +233,7 @@ impl SchwarckApp {
                 match r {
                     Ok(keys) => {
                         this.api_keys_set(keys);
-                        this.push_toast("Llave revocada", Tone::Default, cx);
+                        this.push_toast("Conexión quitada", Tone::Default, cx);
                     }
                     Err(e) => this.push_toast(e, Tone::Danger, cx),
                 }
@@ -384,22 +390,22 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             let used = str_of(st, "last_used_at");
             (
                 hero_chip("Conectado", Tone::Success, ChipVariant::Soft, None, false, p),
-                div().flex().flex_col().child(line("Dirección creada", schwarck_core::portal::ago(&str_of(st, "created_at"), now), p)).child(line("Claude la usó", if used.is_empty() { "Aún no".to_string() } else { schwarck_core::portal::ago(&used, now) }, p)),
+                div().flex().flex_col().child(line("Dirección creada", schwarck_core::portal::ago(&str_of(st, "created_at"), now), p)).child(line("Se usó", if used.is_empty() { "Aún no".to_string() } else { schwarck_core::portal::ago(&used, now) }, p)),
             )
         }
-        (None, Some(r)) if r.email.is_none() => (hero_chip("Sin sesión", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Inicia sesión para ver si Claude tiene dirección.", p)),
-        (None, Some(_)) => (hero_chip("Sin conectar", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Crea la dirección y pégala en Claude: verá tus marcas y cargará el calendario del mes.", p)),
+        (None, Some(r)) if r.email.is_none() => (hero_chip("Sin sesión", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Inicia sesión para ver si hay dirección MCP.", p)),
+        (None, Some(_)) => (hero_chip("Sin conectar", Tone::Default, ChipVariant::Soft, None, false, p), muted_text("Crea la dirección y pégala como conector personalizado: se verán tus marcas y se cargará el calendario del mes.", p)),
         (None, None) => (hero_chip("Sin mirar", Tone::Default, ChipVariant::Soft, None, false, p), div()),
     };
     let month = schwarck_core::models::today_iso();
     let month = &month[..7];
     let by_claude: Vec<&schwarck_core::models::Post> = app.snapshot.posts.iter().filter(|x| x.extra.get("origin").and_then(Value::as_str) == Some("claude")).collect();
     let claude_month = by_claude.iter().filter(|x| x.date.starts_with(month)).count();
-    let mcp_lines = mcp_lines.child(line("Cargó este mes", format!("{claude_month} de {} publicaciones", by_claude.len()), p));
+    let mcp_lines = mcp_lines.child(line("Agregadas por MCP este mes", format!("{claude_month} de {} publicaciones", by_claude.len()), p));
     let claude = service(
         IconName::Sparkles,
-        "Claude (MCP de Negocio)",
-        "Claude ve tus marcas, tus campañas y el calendario, y carga lo planificado.",
+        "Conector MCP (dirección de antes)",
+        "La dirección de antes, para todo Marketing: marcas, campañas y calendario con sus imágenes y vídeos. Para otros permisos, crea una conexión.",
         mcp_chip,
         mcp_lines.child(actions(vec![hero_button_icon("conn-claude", IconName::Sparkles, "Gestionar la conexión", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx))).into_any_element()])),
         p,
@@ -422,6 +428,6 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     // Las tarjetas de una misma fila miden lo mismo.
     let grid = div().w_full().flex().flex_wrap().items_stretch().gap_token(Space::L).child(supabase).child(web_card).child(functions).child(claude).child(api).child(meta);
     div().w_full().flex().flex_col().gap_token(Space::L).child(head).when(report.is_some_and(|r| !r.session_error.is_empty() && r.email.is_none()), |d| {
-        d.child(hero_alert(Tone::Default, "Sin sesión del estudio", Some("Lo que necesita tu cuenta (la base y Claude) se mira al iniciar sesión.".into()), None, p))
+        d.child(hero_alert(Tone::Default, "Sin sesión del estudio", Some("Lo que necesita tu cuenta (la base y el conector MCP) se mira al iniciar sesión.".into()), None, p))
     }).child(grid).into_any_element()
 }

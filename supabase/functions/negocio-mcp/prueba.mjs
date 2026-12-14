@@ -13,13 +13,58 @@ const db = {
   crm_brands: [row('mbrd_001', { name: 'CeroFiao', hashtags: '#CeroFiao', spaceId: 'sp_sch', pillars: 'Tasas\nAhorro', cadence: 3 }, { name: 'CeroFiao' }), row('mbrd_002', { name: 'Lion' }, { name: 'Lion' })],
   crm_campaigns: [row('mcmp_001', { name: 'Lanzamiento', goal: 'Leads' }, { name: 'Lanzamiento', brand_id: 'mbrd_001', status: 'active', start_date: '2026-12-01', end_date: '' })],
   crm_posts: [post('mpst_diseno', 'mbrd_001', 'diseno'), post('mpst_idea1', 'mbrd_001', 'idea'), post('mpst_lion1', 'mbrd_002', 'idea'), post('mpst_mia01', 'mbrd_001', 'idea', { origin: undefined })],
+  crm_files: [],
 };
-const fake = install(db, { negocio_mcp_check: ({ token }) => token === TOKEN });
-const { handle, serve } = await import('./index.ts');
-const call = async (name, args = {}) => {
-  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+// Las conexiones (llaves `nk_…` de Mi negocio › Conexiones) que conoce la base de mentira.
+const KEYS = {
+  ['nk_' + 'P'.repeat(43)]: { id: 'k-plan', name: 'Planificador', scopes: ['marcas:leer', 'campanas:leer', 'publicaciones:leer', 'publicaciones:escribir'] },
+  ['nk_' + 'T'.repeat(43)]: { id: 'k-todo', name: 'Claude del estudio', scopes: ['marcas:leer', 'marcas:escribir', 'publicaciones:leer', 'publicaciones:escribir', 'publicaciones:publicar', 'archivos:escribir', 'borrar', 'inventado'] },
+  ['nk_' + 'L'.repeat(43)]: { id: 'k-lleno', name: 'Lleno', scopes: ['marcas:leer'], limited: true, retry_after: 12 },
+};
+const fake = install(db, { negocio_mcp_check: ({ token }) => token === TOKEN, negocio_api_check: ({ p_token }) => KEYS[p_token] ?? null });
+// El almacén de Supabase y la web, de mentira: lo subido queda en `stored`.
+const stored = new Map();
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+const MP4 = new Uint8Array(3000).fill(7);
+const web = { 'https://cdn.example.com/logo.png': ['image/png', PNG], 'https://cdn.example.com/doc.pdf': ['application/pdf', PNG], 'https://cdn.example.com/page': ['text/html', PNG] };
+const fetched = [];
+const rest = globalThis.fetch;
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(url);
+  const json = (v, status = 200) => new Response(JSON.stringify(v), { status });
+  const sp = /^\/storage\/v1\/object\/(sign\/|upload\/sign\/|list\/)?negocio(?:\/(.*))?$/.exec(u.pathname);
+  if (u.origin === BASE && sp) {
+    const [, op = '', path = ''] = sp;
+    const key = decodeURIComponent(path);
+    if (op === 'sign/') return json({ signedURL: `/object/sign/negocio/${path}?token=t` });
+    if (op === 'upload/sign/' && init.method === 'PUT') return stored.set(key, { type: init.headers?.['content-type'] ?? '', bytes: init.body }), json({ Key: key });
+    if (op === 'upload/sign/') return json({ url: `/object/upload/sign/negocio/${path}?token=up` });
+    if (op === 'list/') {
+      const { prefix, search } = JSON.parse(init.body);
+      return json([...stored.entries()].filter(([k]) => k === `${prefix}/${search}`).map(([k, v]) => ({ name: k.split('/').pop(), metadata: { size: v.bytes.length, mimetype: v.type } })));
+    }
+    if (init.method === 'DELETE') return stored.delete(key), json({});
+    return stored.set(key, { type: init.headers['content-type'], bytes: init.body }), json({ Key: key });
+  }
+  if (u.origin !== BASE) {
+    fetched.push(url);
+    if (url === 'https://cdn.example.com/r') return new Response(null, { status: 302, headers: { location: '/logo.png' } });
+    if (url === 'https://cdn.example.com/huge.mp4') return new Response(MP4, { headers: { 'content-type': 'video/mp4', 'content-length': '60000000' } });
+    if (u.hostname === 'drive.usercontent.google.com') return new Response(MP4, { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="reel final.mp4"' } });
+    const hit = web[url];
+    return hit ? new Response(hit[1], { headers: { 'content-type': hit[0] } }) : new Response('no', { status: 404 });
+  }
+  return rest(url, init);
+};
+const { handle, serve, STUDIO, SCOPES } = await import('./index.ts');
+const PLAN = { id: 'k-plan', name: 'Planificador', scopes: KEYS['nk_' + 'P'.repeat(43)].scopes };
+const TODO = { id: 'k-todo', name: 'Claude del estudio', scopes: KEYS['nk_' + 'T'.repeat(43)].scopes.filter((x) => x !== 'inventado') };
+const call = async (name, args = {}, conn = STUDIO) => {
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, conn);
   return { bad: !!result.isError, text: result.content[0].text };
 };
+const brand = (id) => db.crm_brands.find((x) => x.id === id);
+const fileRow = (path) => db.crm_files.find((x) => x.path === path);
 const find = (id) => db.crm_posts.find((x) => x.id === id);
 let n = 0;
 const it = async (what, fn) => {
@@ -28,11 +73,23 @@ const it = async (what, fn) => {
   console.log(`OK  ${what}`);
 };
 
-await it('arranca y ofrece sus diez herramientas', async () => {
+await it('arranca, y cada conexión ve solo las herramientas de sus permisos', async () => {
   const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.deepEqual([init.result.serverInfo.name, init.result.protocolVersion], ['schwarck-negocio', '2025-06-18']);
-  const { result } = await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(result.tools.map((t) => t.name), ['ver_negocio', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'crear_marcas', 'editar_marca', 'borrar_publicacion', 'crear_campanas', 'editar_campana']);
+  const names = async (conn) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, conn)).result.tools.map((t) => t.name);
+  assert.deepEqual(await names(STUDIO), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'apuntar_resultados', 'crear_marcas', 'editar_marca', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion', 'crear_campanas', 'editar_campana']);
+  assert.deepEqual(await names(PLAN), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion']);
+  assert.deepEqual(await names({ id: 'x', name: 'Solo marcas', scopes: ['marcas:leer'] }), ['ver_negocio', 'ver_marca']);
+  // Lo que no ve, tampoco lo puede llamar; y el estado que ofrece depende de si puede publicar.
+  const no = await call('crear_marcas', { marcas: [{ nombre: 'X' }] }, PLAN);
+  assert.ok(no.bad && /permiso/.test(no.text), no.text);
+  const tools = (await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, PLAN)).result.tools;
+  assert.deepEqual(tools.find((t) => t.name === 'editar_publicacion').inputSchema.properties.cambios.properties.estado.enum, ['idea', 'guion']);
+  const only = JSON.parse((await call('ver_negocio', {}, { id: 'c', name: 'Campañas', scopes: ['campanas:leer'] })).text);
+  assert.deepEqual([only.marcas.length, only.campanas.length > 0, only.proximas.length], [0, true, 0]);
+  const all = (await handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' })).result.tools;
+  assert.equal(all.find((t) => t.name === 'crear_publicaciones').inputSchema.properties.publicaciones.items.properties.estado.enum.length, 6);
+  assert.ok(all.every((t) => !('scopes' in t)));
 });
 await it('ver el negocio, el calendario de una marca y una publicación', async () => {
   const biz = JSON.parse((await call('ver_negocio')).text);
@@ -59,7 +116,7 @@ await it('editar: solo en idea o guion, y solo lo que viene', async () => {
   const r = await call('editar_publicacion', { id: 'mpst_idea1', cambios: { copy: 'Nuevo' } });
   assert.equal(r.bad, false, r.text);
   assert.deepEqual([find('mpst_idea1').data.copyIg, find('mpst_idea1').title, find('mpst_idea1').data.origin], ['Nuevo', 'mpst_idea1', 'claude']);
-  const no = await call('editar_publicacion', { id: 'mpst_diseno', cambios: { titulo: 'X' } });
+  const no = await call('editar_publicacion', { id: 'mpst_diseno', cambios: { titulo: 'X' } }, PLAN);
   assert.ok(no.bad && /escritorio/.test(no.text));
 });
 await it('borrar: solo las ideas que cargó Claude, con baja suave', async () => {
@@ -123,6 +180,139 @@ await it('campañas: editar solo lo que viene, sin tocar anuncios ni lo gastado'
   fake.loseNextPatch = true;
   assert.ok(/mientras/.test((await call('editar_campana', { campana: c.id, cambios: { notas: 'x' } })).text));
 });
+await it('publicar por indicación: la conexión con permiso cambia cualquier etapa; las demás no', async () => {
+  const made = await call('crear_publicaciones', { publicaciones: [{ marca: 'CeroFiao', titulo: 'Lista', fecha: '2026-12-20', formato: 'imagen', estado: 'programado', copy_facebook: 'Para Facebook', enlace: 'https://instagram.com/p/1' }] });
+  assert.equal(made.bad, false, made.text);
+  const p = db.crm_posts.at(-1);
+  assert.deepEqual([p.status, p.data.copyFb, p.data.url], ['programado', 'Para Facebook', 'https://instagram.com/p/1']);
+  assert.equal((await call('editar_publicacion', { id: 'mpst_diseno', cambios: { estado: 'aprobado' } })).bad, false);
+  assert.equal(find('mpst_diseno').status, 'aprobado');
+  assert.ok((await call('editar_publicacion', { id: p.id, cambios: { copy: 'x' } }, PLAN)).bad);
+  assert.ok((await call('editar_publicacion', { id: p.id, cambios: { enlace: 'ftp://x' } })).bad);
+});
+await it('resultados: se suman a los que había y solo con su permiso', async () => {
+  const p = find('mpst_diseno');
+  p.data.metrics = { reach: 10, likes: 2 };
+  const r = await call('apuntar_resultados', { id: 'mpst_diseno', resultados: { alcance: 1500.4, comentarios: 7 }, enlace: 'https://instagram.com/p/2' });
+  assert.equal(r.bad, false, r.text);
+  assert.deepEqual([p.data.metrics, p.data.url], [{ reach: 1500, likes: 2, comments: 7 }, 'https://instagram.com/p/2']);
+  for (const resultados of [{ vistas: 3 }, { alcance: -1 }, {}]) assert.ok((await call('apuntar_resultados', { id: 'mpst_diseno', resultados })).bad, JSON.stringify(resultados));
+  assert.ok(/permiso/.test((await call('apuntar_resultados', { id: 'mpst_diseno', resultados: { alcance: 1 } }, PLAN)).text));
+});
+await it('archivos: el logo desde un enlace, igual que lo guarda el escritorio', async () => {
+  const r = await call('subir_archivo', { para: 'logo_marca', marca: 'cerofiao', enlace: 'https://cdn.example.com/r' });
+  assert.equal(r.bad, false, r.text);
+  const b = brand('mbrd_001');
+  assert.match(b.data.logo, /^storage:\/\/negocio\/logos\/\d{4}\/\d{2}\/mfl_[0-9a-f]+_[0-9a-f]+\.png$/);
+  const path = b.data.logo.slice('storage://negocio/'.length);
+  const f = fileRow(path);
+  assert.deepEqual([f.kind, f.owner_table, f.owner_id, f.space_id, f.mime, f.size_bytes, f.bucket, f.name, f.sha256.length], ['logo', 'crm_brands', 'mbrd_001', 'sp_sch', 'image/png', PNG.length, 'negocio', 'logo.png', 64]);
+  assert.deepEqual([stored.get(path).type, stored.get(path).bytes.length], ['image/png', PNG.length]);
+  const seen = JSON.parse((await call('ver_marca', { marca: 'CeroFiao' })).text);
+  assert.match(seen.logo, /^https:\/\/x\.supabase\.co\/storage\/v1\/object\/sign\/negocio\/logos\//);
+  assert.deepEqual([seen.pilares, seen.campanas.map((c) => c.nombre)], [['Tasas', 'Ahorro'], ['Navidad', 'Lanzamiento']]);
+  const biz = JSON.parse((await call('ver_negocio')).text);
+  assert.deepEqual([biz.marcas[0].tiene_logo, biz.esta_conexion.nombre], [true, 'MCP']);
+});
+await it('archivos: una imagen de la marca en base64, y quitarla sin perderla', async () => {
+  const b64 = Buffer.from(PNG).toString('base64');
+  const r = await call('subir_archivo', { para: 'recurso_marca', marca: 'Lion', contenido: b64, nombre: 'portada web.png', titulo: 'Portada', nota: 'Para la web' });
+  assert.equal(r.bad, false, r.text);
+  const b = brand('mbrd_002');
+  const [asset] = b.data.assets;
+  assert.deepEqual([asset.title, asset.note, asset.darkUrl, asset.id.startsWith('mast_')], ['Portada', 'Para la web', '', true]);
+  const path = asset.url.slice('storage://negocio/'.length);
+  assert.deepEqual([fileRow(path).kind, fileRow(path).name], ['brand_asset', 'portada web.png']);
+  const seen = JSON.parse((await call('ver_marca', { marca: 'lion' })).text);
+  assert.equal(seen.imagenes[0].id, asset.id);
+  const gone = await call('quitar_archivo', { para: 'recurso_marca', marca: 'Lion', archivo: asset.id });
+  assert.equal(gone.bad, false, gone.text);
+  assert.deepEqual([b.data.assets.length, typeof fileRow(path).deleted_at, stored.has(path)], [0, 'string', true]);
+  assert.ok((await call('quitar_archivo', { para: 'recurso_marca', marca: 'Lion', archivo: asset.id })).bad);
+});
+await it('archivos: el vídeo de una publicación desde Drive, con su portada', async () => {
+  const r = await call('subir_archivo', { para: 'publicacion', publicacion: 'mpst_idea1', enlace: 'https://drive.google.com/file/d/1AbCdEfGhIjK/view?usp=sharing' });
+  assert.equal(r.bad, false, r.text);
+  assert.ok(fetched.some((u) => u.startsWith('https://drive.usercontent.google.com/download?id=1AbCdEfGhIjK')));
+  const p = find('mpst_idea1');
+  const [video] = p.data.media;
+  assert.deepEqual([video.type, video.name, video.size, p.data.assetUrl], ['video/mp4', 'reel final.mp4', MP4.length, `storage://negocio/${video.path}`]);
+  assert.match(video.path, /^photos\//);
+  // Una segunda imagen no cambia la portada si no se pide; quitar la portada pasa a la siguiente.
+  await call('subir_archivo', { para: 'publicacion', publicacion: 'mpst_idea1', enlace: 'https://cdn.example.com/logo.png', portada: false });
+  assert.deepEqual([p.data.media.length, p.data.assetUrl], [2, `storage://negocio/${video.path}`]);
+  const seen = JSON.parse((await call('ver_publicacion', { id: 'mpst_idea1' })).text);
+  assert.deepEqual([seen.archivos.length, seen.portada.includes('/object/sign/negocio/photos/')], [2, true]);
+  await call('quitar_archivo', { para: 'publicacion', publicacion: 'mpst_idea1', archivo: video.id });
+  assert.equal(p.data.assetUrl, `storage://negocio/${p.data.media[0].path}`);
+});
+await it('archivos: lo que no se sube', async () => {
+  const before = stored.size;
+  const tries = [
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'http://cdn.example.com/logo.png' }, /https/],
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'https://169.254.169.254/latest' }, /https/],
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'https://localhost/logo.png' }, /https/],
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'https://cdn.example.com/page' }, /página/],
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'https://cdn.example.com/doc.pdf' }, /solo van imágenes/],
+    [{ para: 'publicacion', publicacion: 'mpst_idea1', enlace: 'https://cdn.example.com/huge.mp4' }, /50 MB/],
+    [{ para: 'logo_marca', marca: 'Lion', enlace: 'https://cdn.example.com/logo.png', contenido: 'AAAA', nombre: 'a.png' }, /una sola manera/],
+    [{ para: 'logo_marca', marca: 'Lion', contenido: 'AAAA' }, /nombre/],
+    [{ para: 'logo_marca', marca: 'Nadie', enlace: 'https://cdn.example.com/logo.png' }, /marca/],
+    [{ para: 'biblioteca', enlace: 'https://cdn.example.com/logo.png' }, /permiso/],
+  ];
+  for (const [args, why] of tries) {
+    const r = await call('subir_archivo', args);
+    assert.ok(r.bad && why.test(r.text), `${JSON.stringify(args)} → ${r.text}`);
+  }
+  assert.ok(!fetched.some((u) => u.includes('169.254') || u.includes('localhost')));
+  assert.equal(stored.size, before);
+  // A la biblioteca, con su permiso.
+  assert.equal((await call('subir_archivo', { para: 'biblioteca', enlace: 'https://cdn.example.com/doc.pdf' }, TODO)).bad, false);
+  assert.deepEqual([db.crm_files.at(-1).kind, db.crm_files.at(-1).owner_table, db.crm_files.at(-1).meta.originName], ['attachment', null, 'Claude del estudio']);
+});
+await it('archivos: la subida en dos pasos, solo para quien la pidió', async () => {
+  const asked = await call('pedir_subida', { para: 'publicacion', publicacion: 'mpst_idea1', nombre: 'Carrusel 1.jpg', portada: true });
+  assert.equal(asked.bad, false, asked.text);
+  const up = JSON.parse(asked.text);
+  assert.deepEqual([up.metodo, up.cabeceras['content-type']], ['PUT', 'image/jpeg']);
+  assert.match(up.url, /^https:\/\/x\.supabase\.co\/storage\/v1\/object\/upload\/sign\/negocio\/photos\/.*\.jpg\?token=up$/);
+  assert.ok(/Todavía no/.test((await call('terminar_subida', { subida: up.subida })).text));
+  await fetch(up.url, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: PNG });
+  assert.ok(/otra conexión/.test((await call('terminar_subida', { subida: up.subida }, TODO)).text));
+  const [body, sig] = up.subida.split('.');
+  assert.ok(/no vale/.test((await call('terminar_subida', { subida: `${body}x.${sig}` })).text));
+  const done = await call('terminar_subida', { subida: up.subida });
+  assert.equal(done.bad, false, done.text);
+  const p = find('mpst_idea1');
+  assert.equal(p.data.assetUrl, `storage://negocio/${p.data.media.at(-1).path}`);
+  assert.equal(p.data.media.at(-1).name, 'Carrusel 1.jpg');
+  assert.ok(/ya se terminó/.test((await call('terminar_subida', { subida: up.subida })).text));
+  assert.ok((await call('pedir_subida', { para: 'logo_marca', marca: 'Lion', nombre: 'logo.exe' })).bad);
+});
+await it('borrar por indicación: con su permiso y confirmado', async () => {
+  const no = await call('borrar_publicacion', { id: 'mpst_mia01' }, TODO);
+  assert.ok(no.bad && /confirmado/.test(no.text), no.text);
+  assert.equal(find('mpst_mia01').deleted_at, null);
+  assert.equal((await call('borrar_publicacion', { id: 'mpst_mia01', confirmado: true }, TODO)).bad, false);
+  assert.equal(typeof find('mpst_mia01').deleted_at, 'string');
+});
+await it('las conexiones con llave: entran, y la que pasó de su límite espera', async () => {
+  const url = `${BASE}/functions/v1/negocio-mcp`;
+  const ask = (token, body) => serve(new Request(`${url}/${token}`, { method: 'POST', body: JSON.stringify(body) }));
+  const list = await ask('nk_' + 'P'.repeat(43), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).result.tools.length, 11);
+  const biz = await ask('nk_' + 'T'.repeat(43), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ver_negocio', arguments: {} } });
+  const conn = JSON.parse((await biz.json()).result.content[0].text).esta_conexion;
+  assert.deepEqual([conn.nombre, conn.permisos.includes('inventado'), conn.permisos.includes('borrar')], ['Claude del estudio', false, true]);
+  assert.equal((await ask('nk_' + 'L'.repeat(43), { jsonrpc: '2.0', id: 3, method: 'ping' })).status, 429);
+  assert.equal((await ask('nk_' + 'Z'.repeat(43), { jsonrpc: '2.0', id: 4, method: 'ping' })).status, 404);
+});
+await it('los permisos son los mismos que admite la base', async () => {
+  const sql = readFileSync(new URL('../../migrations/20261214120000_negocio_conexiones_permisos.sql', import.meta.url), 'utf8');
+  const listed = [...sql.slice(sql.indexOf('array[')).matchAll(/'([a-z]+(?::[a-z]+)?)'/g)].map((m) => m[1]);
+  assert.deepEqual([...listed].sort(), [...SCOPES].sort());
+});
 await it('la dirección: una inventada no entra', async () => {
   const ping = (t) => serve(new Request(`${BASE}/functions/v1/negocio-mcp/${t}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' }) }));
   assert.deepEqual([(await ping('B'.repeat(43))).status, (await ping(TOKEN)).status], [404, 200]);
@@ -147,15 +337,15 @@ await it('la guía para otras IA nombra cada herramienta, cada campo y cada valo
   assert.ok(!/nk_[A-Za-z0-9_-]{20}|negocio-mcp\/[A-Za-z0-9_-]{20}/.test(guide), 'la guía no lleva llaves');
 });
 await it('lo que la guía dice que no avisa: se corta, se sustituye y vuelve a idea', async () => {
-  const made = await call('crear_publicaciones', { publicaciones: [{ marca: 'CeroFiao', titulo: 'x'.repeat(200), fecha: '2026-12-19', formato: 'reel', papel: 'fama', categoria: 'Nada', copy: 'y'.repeat(3000) }] });
+  const made = await call('crear_publicaciones', { publicaciones: [{ marca: 'CeroFiao', titulo: 'x'.repeat(200), fecha: '2026-12-19', formato: 'reel', papel: 'fama', categoria: 'Nada', copy: 'y'.repeat(3000) }] }, PLAN);
   assert.equal(made.bad, false, made.text);
   const p = db.crm_posts.at(-1);
   assert.deepEqual([p.title.length, p.data.copyIg.length, p.data.role, p.data.category], [160, 2200, 'tof', 'Producto']);
-  await call('editar_publicacion', { id: p.id, cambios: { estado: 'guion' } });
+  await call('editar_publicacion', { id: p.id, cambios: { estado: 'guion' } }, PLAN);
   assert.equal(p.status, 'guion');
-  await call('editar_publicacion', { id: p.id, cambios: { estado: 'publicado', campana: 'Lanzamiento' } });
-  assert.deepEqual([p.status, p.campaign_id], ['idea', 'mcmp_001']);
-  await call('editar_publicacion', { id: p.id, cambios: { campana: '' } });
+  await call('editar_publicacion', { id: p.id, cambios: { estado: 'publicado', campana: 'Lanzamiento' } }, PLAN);
+  assert.deepEqual([p.status, p.campaign_id, p.data.originName], ['idea', 'mcmp_001', 'Planificador']);
+  await call('editar_publicacion', { id: p.id, cambios: { campana: '' } }, PLAN);
   assert.equal(p.campaign_id, '');
   assert.match((await call('ver_calendario', { desde: 'ayer', hasta: 'nunca' })).text, /publicaciones del \d{4}/);
 });

@@ -4522,7 +4522,7 @@ export function ImportCalendarHoja(): JSX.Element {
       open
       onClose={closeOverlay}
       eyebrow="Calendario en bloque"
-      title="Importar de Claude"
+      title="Importar calendario"
       subtitle={`Pega el JSON del calendario para ${data?.client.name || "este cliente"}.`}
       footer={
         <>
@@ -4533,7 +4533,7 @@ export function ImportCalendarHoja(): JSX.Element {
             disabled={busy}
             onPress={() =>
               void Share.share({
-                title: "Instrucciones JSON para Claude",
+                title: "Instrucciones JSON del calendario",
                 message: claudeInstructions(data?.client.name || "el cliente"),
               }).catch(() => {})
             }
@@ -4559,7 +4559,7 @@ export function ImportCalendarHoja(): JSX.Element {
         </View>
         <Text className="flex-1 text-[12px] leading-[18px] text-muted">
           Toca <Text className="font-semibold text-foreground">Prompt</Text> para compartir o copiar
-          las instrucciones exactas para Claude, y luego pega aquí el bloque JSON que te devuelva.
+          las instrucciones exactas del calendario, y luego pega aquí el bloque JSON que te devuelvan.
         </Text>
       </View>
 

@@ -5,7 +5,7 @@ entra por aquí aparece en el escritorio y en el teléfono en la siguiente sincr
 
 ## La llave
 
-1. En el escritorio: **Negocio › Mi negocio › Conexiones › API de Negocio › Nueva llave**.
+1. En el escritorio o el teléfono: **Negocio › Mi negocio › Conexiones › Conexiones MCP y API › Nueva conexión**. La misma llave sirve también para el conector MCP.
 2. Ponle el nombre de la aplicación y elige qué puede hacer.
 3. Cópiala en ese momento: no se vuelve a enseñar. En la base solo queda su huella.
 

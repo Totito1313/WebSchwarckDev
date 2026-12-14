@@ -672,16 +672,16 @@ function PortalAdminHoja({
         </>
       ) : (
         <>
-          <FormCard title="Conector Claude MCP" icon="sparkles">
+          <FormCard title="Conector MCP" icon="sparkles">
             <Text className="text-[12.5px] text-muted">
               {mcpStatus
                 ? `Conectado${mcpStatus.last_used_at ? ` · último uso ${formatAgo(mcpStatus.last_used_at)}` : " · aún sin usar"}.`
-                : "Permite que Claude cargue calendarios, tareas y avances directo a este portal."}
+                : "Permite cargar por MCP calendarios, tareas y avances directo a este portal."}
             </Text>
             {mcpUrl ? (
               <View className="gap-2 rounded-2xl bg-surface-secondary p-3">
                 <Text className="text-[11px] font-semibold uppercase tracking-[0.6px] text-muted">
-                  URL secreta del conector (guárdala en Claude)
+                  URL secreta del conector (guárdala donde la uses)
                 </Text>
                 <Text selectable className="text-[12px] text-foreground">
                   {mcpUrl}
@@ -729,7 +729,7 @@ function PortalAdminHoja({
                   disabled={busy || !live}
                   onPress={() =>
                     confirmAction({
-                      title: "¿Desconectar Claude MCP?",
+                      title: "¿Desconectar el conector MCP?",
                       message: "La URL anterior dejará de funcionar de inmediato.",
                       confirmLabel: "Revocar",
                       onConfirm: async () => {

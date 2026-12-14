@@ -139,6 +139,7 @@ La letra es Inter. Las cifras grandes van en Anton.
 - Los botones dicen lo que hacen: «Crear campaña», no «Aceptar».
 - Una pantalla vacía explica para qué sirve y trae el botón para empezar.
 - Un error dice qué pasó y qué hacer, junto al campo que falla.
+- **Nunca se nombra a Claude ni a ninguna IA como autor** de nada: lo que llega por el conector está «subido» o «agregado por MCP». Los botones y los avisos dicen «MCP» o «conector MCP». En los datos sigue `origin: "claude"`, porque de eso depende, por ejemplo, que el cliente no vea esas ideas en su portal.
 
 ### Enseñar la información que hace falta
 
@@ -321,7 +322,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector para IA con el calendario de las marcas y sus campañas | 4 |
+| `negocio-mcp` | El conector MCP: Marketing entero, con archivos, y lo que vaya abriendo; cada conexión con sus permisos | 5 (pendiente de publicar) |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
@@ -343,6 +344,7 @@ Cómo usar el conector y la API está en `docs/guia-ia-negocio.md`.
 - El conector para IA y la API, publicados. Las llaves se crean desde Conexiones.
 - La sincronización automática del escritorio.
 - El conector para IA crea y cambia campañas (13 de diciembre, versión 4).
+- Conexiones con permisos y Marketing completo por MCP (14 de diciembre): cada IA o app con su llave `nk_…` y lo que puede tocar, creada en Mi negocio › Conexiones del escritorio o del teléfono. El conector sube logos, imágenes y vídeos a las marcas y al calendario, aprueba, programa y publica cuando el dueño lo pide, apunta resultados y borra solo con su permiso y su confirmación. El teléfono ya enseña el logo de las marcas, la portada en el calendario y las imágenes y vídeos de cada publicación y marca.
 
 El detalle de cada entrega, con sus archivos y su commit, está en `PLAN_IMPLANTACION.md`, sección 6.
 
@@ -388,7 +390,18 @@ Para publicar solo en Instagram y Facebook y traer los resultados. El diseño es
 
 Por nuestra parte: guardar las llaves cifradas en Supabase Vault, una tarea programada que publique a su hora lo que está en «Programado» y otra que traiga los resultados a `metrics`.
 
-### 6. Más adelante
+### 6. El conector MCP para toda la app
+
+El dueño quiere que el conector toque todo, por partes y con su permiso para publicar cada una (decisiones del 14 de diciembre: permisos por conexión, borrar solo cuando lo pide y con baja suave, documentos hasta emitir y apuntar cobros sin tocar nunca uno emitido o firmado, y el portal incluido). La base ya admite todos los permisos (`20261214120000_negocio_conexiones_permisos.sql`).
+
+1. **Hecho:** permisos por conexión, archivos y Marketing completo.
+2. **Ventas:** clientes, leads, catálogo y categorías, documentos con los mismos cálculos que las apps (`docTotals`), emitir (el número lo pone Supabase) y cobros.
+3. **Trabajo y Dinero:** proyectos, tareas, horas, páginas, gastos con su recibo y proveedores.
+4. **Negocio y Portal:** espacios, formas de cobro, ajustes de Mi negocio, y en cada portal sus mensajes, peticiones, reuniones y calendario.
+
+Cada parte suma sus permisos a `api_keys::SCOPES` del escritorio y a `MARKETING_SCOPES` del teléfono, sus herramientas con pruebas en `negocio-mcp/prueba.mjs`, y su apartado en `docs/guia-ia-negocio.md`.
+
+### 7. Más adelante
 
 - Entrada con OAuth en la API, para aplicaciones de terceros.
 - Avisos en el teléfono con Firebase. Hace falta `google-services.json`.

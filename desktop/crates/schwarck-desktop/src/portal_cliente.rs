@@ -303,13 +303,13 @@ pub fn form_fields(f: PortalForm, v: &BTreeMap<&'static str, String>) -> (String
             None,
         ),
         PortalForm::Import => (
-            "Importar el calendario de Claude".into(),
+            "Importar el calendario".into(),
             match v.get("__checked") {
                 Some(n) if !n.is_empty() => format!("Importar {n}"),
                 _ => "Revisar".into(),
             },
             720.0,
-            vec![FieldSpec::new("json", "Lo que generó Claude", Area(14)).req("Pega el bloque JSON.").full().ph("[ { \"titulo\": \"Reel: …\", \"fecha\": \"AAAA-MM-DD\", … } ]")],
+            vec![FieldSpec::new("json", "El bloque del calendario", Area(14)).req("Pega el bloque JSON.").full().ph("[ { \"titulo\": \"Reel: …\", \"fecha\": \"AAAA-MM-DD\", … } ]")],
             Some(v.get("__summary").filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| {
                 "Entran como ideas, sin avisar al cliente: revísalas y pásalas a «Por aprobar» cuando estén listas. Primero se revisan; después, el botón dice cuántas entran.".into()
             })),
@@ -1285,7 +1285,7 @@ impl SchwarckApp {
     pub fn pc_copy_claude(&mut self, cx: &mut Context<Self>) {
         let Some(active) = self.pc_active() else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(pt::claude_instructions(&active.name)));
-        self.push_toast("Instrucciones copiadas: pégalas en Claude antes de idear el calendario", Tone::Success, cx);
+        self.push_toast("Instrucciones copiadas: pégalas antes de idear el calendario", Tone::Success, cx);
     }
 }
 
@@ -1409,8 +1409,8 @@ fn calendario(app: &SchwarckApp, active: &PortalClient, data: &PortalData, p: Pa
     let filter_el = marketing_pick(app, data, filter, p, cx);
 
     let mut items: Vec<MenuItem> = vec![
-        MenuItem::new("import", "Importar de Claude").icon(IconName::Sparkles).description("Pega el bloque JSON que generó"),
-        MenuItem::new("claude", "Copiar instrucciones para Claude").icon(IconName::Copy).description("Para que entregue el calendario listo para pegar"),
+        MenuItem::new("import", "Importar calendario").icon(IconName::Sparkles).description("Pega el bloque JSON del calendario"),
+        MenuItem::new("claude", "Copiar instrucciones del calendario").icon(IconName::Copy).description("Para recibir el calendario listo para pegar"),
     ];
     for t in ui.templates.iter().flatten().filter(|t| t.kind == "content") {
         items.push(MenuItem::new(format!("tpl:{}", t.id), format!("Desde «{}»", t.name)).icon(IconName::Bookmark).description("Plantilla"));
@@ -1474,8 +1474,8 @@ fn calendario(app: &SchwarckApp, active: &PortalClient, data: &PortalData, p: Pa
     let empty_text = match filter {
         "aprobar" => "Nada espera al cliente: lo que pases a «Por aprobar» sale aquí hasta que responda.",
         "cambios" => "Ninguna pieza con cambios pedidos.",
-        "ideas" => "No hay ideas. Las que cargue Claude entran aquí, sin que las vea el cliente.",
-        _ => "Este mes no tiene publicaciones. Crea una o importa el calendario que ideaste con Claude.",
+        "ideas" => "No hay ideas. Las que lleguen por MCP entran aquí, sin que las vea el cliente.",
+        _ => "Este mes no tiene publicaciones. Crea una o importa el calendario que ideaste.",
     };
     let list = list.empty_element(empty_state(IconName::Calendar, "Sin publicaciones", empty_text, None, p));
 
@@ -1503,7 +1503,7 @@ fn content_row_el(app: &SchwarckApp, c: &ContentItem, p: Palette, cx: &mut Conte
     let chans: Vec<&str> = c.channels.iter().map(|x| label_of(&CHANNELS, x)).collect();
     let mut detail = [c.time.clone(), label_of(&FORMATS, &c.format).to_string(), chans.join(", ")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
     if c.origin == "claude" {
-        detail.push_str(" · De Claude");
+        detail.push_str(" · Agregada por MCP");
     }
     if c.needs_studio() {
         let who = if c.verdict_name.is_empty() { "El cliente".to_string() } else { c.verdict_name.clone() };

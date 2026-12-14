@@ -535,7 +535,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_new_post(None, None, Some(&bid_post), None, cx)));
     let bid_brief = b.id.clone();
     let brief_btn = hero_button_md("mk-brd-brief", Some(IconName::Copy), "Copiar ficha", BtnVariant::Secondary, p)
-        .tip("La marca en texto, para pegarla en Claude o pasarla a quien diseña", p)
+        .tip("La marca en texto, para pegarla donde la necesites o pasarla a quien diseña", p)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy_brand_brief(&bid_brief, cx)));
     // Sus cifras: este mes, lo que viene, leads y seguidores.
     let pulse = mk::brand_pulse(b, &app.snapshot.posts, &app.snapshot.leads, &schwarck_core::models::today_iso());

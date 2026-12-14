@@ -14,6 +14,8 @@
 // borra lo que no creó él, ni borra marcas ni campañas, ni termina una campaña ni toca sus anuncios
 // o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
+import { ALLOWED, BUCKET, FileFail, IMAGES, MAX_BYTES, VIDEOS, cleanName, extForMime, fileId, fromBase64, fromLink, mimeForName, objectPath, openTicket, pathOfUri, sealTicket, sha256, storageUri } from './archivos.ts';
+
 const env = (k: string) => (globalThis as any).Deno?.env.get(k) ?? '';
 const SUPABASE_URL = env('SUPABASE_URL');
 const named = (key: string, legacy: string) => {
@@ -29,7 +31,7 @@ type Row = Record<string, any>;
 
 export class Fail extends Error {}
 
-const keyHeaders = (key: string) => (key.startsWith('sb_') ? { apikey: key } : { apikey: key, authorization: `Bearer ${key}` });
+const keyHeaders = (key: string): Record<string, string> => (key.startsWith('sb_') ? { apikey: key } : { apikey: key, authorization: `Bearer ${key}` });
 async function sb(path: string, { method = 'GET', body, headers = {} }: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
   const res = await fetch(`${SUPABASE_URL}${path}`, {
     method,
@@ -43,11 +45,62 @@ async function sb(path: string, { method = 'GET', body, headers = {} }: { method
 }
 const rest = (table: string, query = '', opts = {}) => sb(`/rest/v1/${table}${query}`, opts);
 const rpc = (name: string, args: Record<string, unknown>) => sb(`/rest/v1/rpc/${name}`, { method: 'POST', body: args });
+
+// ── Storage (como `public-doc`: con la llave de servicio de siempre si la hay) ──
+
+const STORAGE_KEY = env('SUPABASE_SERVICE_ROLE_KEY') || SECRET_KEY;
+const encPath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+function storage(path: string, init: { method?: string; headers?: Record<string, string>; body?: BodyInit } = {}) {
+  return fetch(`${SUPABASE_URL}/storage/v1/${path}`, { ...init, headers: { ...keyHeaders(STORAGE_KEY), ...(init.headers ?? {}) } });
+}
+/** Un enlace para abrir un archivo durante una hora (las fichas guardan `storage://…`, nunca esto). */
+async function signed(uri: unknown): Promise<string | null> {
+  const path = pathOfUri(uri);
+  if (!path) return typeof uri === 'string' && /^https:\/\//.test(uri) ? uri : null;
+  const res = await storage(`object/sign/${BUCKET}/${encPath(path)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expiresIn: 3600 }) }).catch(() => null);
+  if (!res?.ok) return null;
+  const out = await res.json().catch(() => ({}));
+  return out.signedURL ? `${SUPABASE_URL}/storage/v1${out.signedURL}` : null;
+}
 /** Qué busca una campaña (los objetivos de Meta, como los guarda el escritorio). */
 const OBJECTIVES: Record<string, string> = { awareness: 'Reconocimiento', traffic: 'Tráfico', engagement: 'Interacción', leads: 'Clientes potenciales', app: 'Promoción de la app', sales: 'Ventas' };
 /** El valor de un filtro sencillo (`id=eq.…`). Sin comillas: PostgREST las toma como parte del valor
  *  y no encuentra nada (solo envuelven dentro de `in.(…)` y de `or=(…)`). */
 const q = (v: string) => encodeURIComponent(v);
+
+// ── Las conexiones y sus permisos ──
+//
+// Cada IA entra con su conexión: una llave `nk_…` creada en Mi negocio › Conexiones con los permisos
+// que el dueño marcó (`private.negocio_api_keys`, la misma tabla que la API). La dirección de antes
+// (una sola para el estudio) sigue valiendo y es la conexión de Marketing.
+
+/** Todos los permisos que conoce la base, de todas las partes de la app. */
+export const SCOPES = [
+  'marcas:leer', 'marcas:escribir', 'campanas:leer', 'campanas:escribir', 'publicaciones:leer', 'publicaciones:escribir', 'publicaciones:publicar', 'resultados:escribir',
+  'clientes:leer', 'clientes:escribir', 'leads:leer', 'leads:escribir', 'catalogo:leer', 'catalogo:escribir', 'documentos:leer', 'documentos:escribir', 'documentos:emitir', 'cobros:escribir',
+  'trabajo:leer', 'trabajo:escribir', 'paginas:leer', 'paginas:escribir', 'gastos:leer', 'gastos:escribir',
+  'espacios:leer', 'espacios:escribir', 'ajustes:leer', 'ajustes:escribir', 'archivos:leer', 'archivos:escribir', 'portal:leer', 'portal:escribir', 'borrar',
+];
+/** Qué deja hacer cada permiso, para los avisos. */
+const SCOPE_TEXT: Record<string, string> = {
+  'marcas:leer': 'ver las marcas', 'marcas:escribir': 'cambiar las marcas', 'campanas:leer': 'ver las campañas', 'campanas:escribir': 'cambiar las campañas',
+  'publicaciones:leer': 'ver el calendario', 'publicaciones:escribir': 'cambiar el calendario', 'publicaciones:publicar': 'aprobar, programar o publicar',
+  'resultados:escribir': 'apuntar resultados', 'archivos:escribir': 'subir archivos a la biblioteca', 'archivos:leer': 'ver los archivos', borrar: 'borrar',
+};
+/** La dirección de antes: todo Marketing, sin borrar ni la biblioteca. */
+const MARKETING = ['marcas:leer', 'marcas:escribir', 'campanas:leer', 'campanas:escribir', 'publicaciones:leer', 'publicaciones:escribir', 'publicaciones:publicar', 'resultados:escribir'];
+
+export interface Conn {
+  /** El id de la llave, o `estudio` para la dirección de antes. */
+  id: string;
+  name: string;
+  scopes: string[];
+}
+export const STUDIO: Conn = { id: 'estudio', name: 'MCP', scopes: MARKETING };
+const can = (c: Conn, scope: string) => c.scopes.includes(scope);
+function need(c: Conn, scope: string) {
+  if (!can(c, scope)) throw new Fail(`Esta conexión no tiene permiso para ${SCOPE_TEXT[scope] ?? scope}. El dueño puede dárselo en Mi negocio › Conexiones.`);
+}
 
 // ── Las publicaciones (las mismas claves que guardan el escritorio y el teléfono) ──
 
@@ -72,9 +125,13 @@ const PIECE_PROPS: Row = {
   estado: { type: 'string', enum: EDITABLE, description: 'idea (por defecto) o guion si ya trae guion y copy. Nunca más allá.' },
   guion: { type: 'string', description: 'Guion visual o por tiempos (0–3 s: gancho…), o qué va en cada diapositiva.' },
   copy: { type: 'string', description: 'El texto de la publicación para Instagram (máx. 2200).' },
+  copy_facebook: { type: 'string', description: 'El texto para Facebook, si es distinto (máx. 5000).' },
   hashtags: { type: 'string', description: 'Hashtags separados por espacios (si no, los de la marca).' },
   notas: { type: 'string', description: 'Notas para producir la pieza.' },
+  enlace: { type: 'string', description: 'La dirección de la publicación ya en la red (https://…).' },
 };
+/** `estado` cuando la conexión puede aprobar, programar y publicar. */
+const PUBLISH_STATE = { type: 'string', enum: Object.keys(STATUS), description: 'idea, guion, diseno, aprobado, programado o publicado. Pasar a aprobado, programado o publicado solo cuando el dueño lo pida.' };
 
 // Las marcas, con las claves que guardan el escritorio y el teléfono (`crm_brands.data`).
 const BRAND_ICONS = ['briefcase', 'rocket', 'megaphone', 'heart', 'star', 'bulb', 'globe', 'house', 'persons', 'shield', 'bolt', 'palette', 'code', 'book', 'chart', 'box', 'phone', 'wallet', 'flag', 'sparkles', 'tag', 'display', 'money', 'calendar', 'picture', 'wrench', 'thumbs', 'pin'];
@@ -122,15 +179,36 @@ const CAMPAIGN_PROPS: Row = {
   notas: { type: 'string', description: 'Notas para el equipo (máx. 4000).' },
 };
 
+const ID_PROP = { type: 'string', description: 'El id de la publicación.' };
+/** Adónde va un archivo y de dónde sale. */
+const DEST_PROPS: Row = {
+  para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'biblioteca'], description: 'logo_marca: el logo de una marca. recurso_marca: una imagen más de la marca (fotos, capturas, versiones del logo). publicacion: la imagen o el vídeo de una publicación del calendario. biblioteca: un archivo suelto en Mi negocio › Archivos.' },
+  marca: { type: 'string', description: 'Para logo_marca y recurso_marca: la marca, por su id o su nombre.' },
+  publicacion: { type: 'string', description: 'Para publicacion: el id de la publicación.' },
+  titulo: { type: 'string', description: 'Para recurso_marca: cómo se llama la imagen (si no, el nombre del archivo).' },
+  nota: { type: 'string', description: 'Para recurso_marca: una nota corta sobre la imagen.' },
+  portada: { type: 'boolean', description: 'Para publicacion: si es la imagen que se enseña en el calendario. Por defecto, solo si aún no tiene ninguna.' },
+};
+const METRIC_PROPS: Row = Object.fromEntries(['alcance', 'me_gusta', 'comentarios', 'guardados', 'compartidos', 'clics', 'seguidores'].map((k) => [k, { type: 'number', description: 'Un número entero, 0 o más.' }]));
+
 const TOOLS = [
   {
     name: 'ver_negocio',
-    description: 'Las marcas del estudio (tono, público, pilares, hashtags, cadencia semanal y llamada a la acción), sus campañas vivas, cómo va el mes y lo próximo que sale. Úsala antes de planificar.',
+    scopes: ['marcas:leer', 'campanas:leer', 'publicaciones:leer'],
+    description: 'Lo que esta conexión puede hacer, las marcas del estudio (tono, público, pilares, hashtags, cadencia semanal y llamada a la acción), sus campañas vivas, cómo va el mes y lo próximo que sale. Úsala antes de planificar.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'ver_marca',
+    scopes: ['marcas:leer'],
+    description: 'Todo lo de una marca: sus datos, sus colores, su logo y sus imágenes (con un enlace para verlas durante una hora) y sus campañas.',
+    inputSchema: { type: 'object', properties: { marca: { type: 'string', description: 'Su id o su nombre.' } }, required: ['marca'], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'ver_calendario',
+    scopes: ['publicaciones:leer'],
     description: 'Las publicaciones entre dos fechas (por defecto, de hoy a 45 días), de todas las marcas o de una, con su etapa.',
     inputSchema: {
       type: 'object',
@@ -146,12 +224,14 @@ const TOOLS = [
   },
   {
     name: 'ver_publicacion',
-    description: 'Todo lo de una publicación: marca, fecha, formato, papel, guion, copy, hashtags, notas y resultados.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'El id de la publicación.' } }, required: ['id'], additionalProperties: false },
+    scopes: ['publicaciones:leer'],
+    description: 'Todo lo de una publicación: marca, fecha, formato, papel, guion, copys, hashtags, notas, sus imágenes y vídeos (con un enlace para verlos durante una hora) y sus resultados.',
+    inputSchema: { type: 'object', properties: { id: ID_PROP }, required: ['id'], additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
   {
     name: 'crear_publicaciones',
+    scopes: ['publicaciones:escribir'],
     description: 'Carga varias publicaciones de una vez en el calendario (hasta 60). Entran como «Idea» (o «Guion» si ya traen guion y copy); el estudio las sigue desde el escritorio o el teléfono por diseño, aprobado, programado y publicado.',
     inputSchema: {
       type: 'object',
@@ -162,17 +242,30 @@ const TOOLS = [
   },
   {
     name: 'editar_publicacion',
+    scopes: ['publicaciones:escribir'],
     description: 'Cambia una publicación que todavía está en «Idea» o «Guion». Solo los campos que mandes; el resto queda igual. Lo que ya pasó a diseño o más allá se cambia desde el escritorio.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'El id de la publicación.' }, cambios: { type: 'object', properties: PIECE_PROPS, additionalProperties: false } },
+      properties: { id: ID_PROP, cambios: { type: 'object', properties: PIECE_PROPS, additionalProperties: false } },
       required: ['id', 'cambios'],
       additionalProperties: false,
     },
   },
   {
+    name: 'apuntar_resultados',
+    scopes: ['resultados:escribir'],
+    description: 'Apunta los resultados de una publicación (alcance, me gusta, comentarios, guardados, compartidos, clics y seguidores nuevos) y, si la tienes, su dirección en la red. Solo cambia los que mandes.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: ID_PROP, resultados: { type: 'object', properties: METRIC_PROPS, additionalProperties: false }, enlace: { type: 'string', description: 'La dirección de la publicación ya en la red (https://…).' } },
+      required: ['id', 'resultados'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'crear_marcas',
-    description: 'Importa al estudio las marcas que ya conoces (hasta 20 de una vez), con su tono, público, pilares, hashtags, cadencia, colores y pautas. Una con el mismo nombre que otra que ya existe no se duplica: usa editar_marca para completarla.',
+    scopes: ['marcas:escribir'],
+    description: 'Importa al estudio las marcas que ya conoces (hasta 20 de una vez), con su tono, público, pilares, hashtags, cadencia, colores y pautas. Una con el mismo nombre que otra que ya existe no se duplica: usa editar_marca para completarla. El logo y sus imágenes se suben después con subir_archivo.',
     inputSchema: {
       type: 'object',
       properties: { marcas: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: BRAND_PROPS, required: ['nombre'], additionalProperties: false } } },
@@ -182,6 +275,7 @@ const TOOLS = [
   },
   {
     name: 'editar_marca',
+    scopes: ['marcas:escribir'],
     description: 'Completa o corrige una marca: solo los campos que mandes; el resto queda igual. No borra marcas.',
     inputSchema: {
       type: 'object',
@@ -191,13 +285,65 @@ const TOOLS = [
     },
   },
   {
+    name: 'subir_archivo',
+    scopes: ['marcas:escribir', 'publicaciones:escribir', 'archivos:escribir'],
+    description: 'Sube una imagen, un vídeo o un documento y lo deja donde toca: el logo o una imagen de una marca, la imagen o el vídeo de una publicación, o la biblioteca de archivos. Trae el archivo de un enlace https público (también de Google Drive o Dropbox compartido con «cualquiera con el enlace», o de lo que exporta Canva) o en base64 si es pequeño (hasta 8 MB). Para archivos de tu equipo, usa pedir_subida. Tope: 50 MB.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...DEST_PROPS,
+        enlace: { type: 'string', description: 'Una dirección https pública que baje el archivo.' },
+        contenido: { type: 'string', description: 'El archivo en base64 (o como data:…;base64,…). Solo para archivos pequeños.' },
+        nombre: { type: 'string', description: 'El nombre del archivo con su extensión (logo.png). Hace falta con contenido.' },
+      },
+      required: ['para'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'pedir_subida',
+    scopes: ['marcas:escribir', 'publicaciones:escribir', 'archivos:escribir'],
+    description: 'Para quien puede mandar archivos por HTTP (Claude Code, un programa): da una dirección para subir un archivo de tu equipo con un PUT, válida dos horas. Después, llama a terminar_subida con la «subida» que devuelve.',
+    inputSchema: {
+      type: 'object',
+      properties: { ...DEST_PROPS, nombre: { type: 'string', description: 'El nombre del archivo con su extensión (video.mp4).' } },
+      required: ['para', 'nombre'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'terminar_subida',
+    scopes: ['marcas:escribir', 'publicaciones:escribir', 'archivos:escribir'],
+    description: 'Engancha a su marca, publicación o biblioteca el archivo subido con la dirección de pedir_subida.',
+    inputSchema: { type: 'object', properties: { subida: { type: 'string', description: 'La «subida» que dio pedir_subida.' } }, required: ['subida'], additionalProperties: false },
+  },
+  {
+    name: 'quitar_archivo',
+    scopes: ['marcas:escribir', 'publicaciones:escribir'],
+    description: 'Quita el logo o una imagen de una marca, o una imagen o un vídeo de una publicación. El archivo se guarda en Supabase por si hay que recuperarlo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion'] },
+        marca: { type: 'string', description: 'Para logo_marca y recurso_marca: su id o su nombre.' },
+        publicacion: { type: 'string', description: 'Para publicacion: su id.' },
+        archivo: { type: 'string', description: 'Para recurso_marca y publicacion: el id del archivo (mira ver_marca o ver_publicacion).' },
+      },
+      required: ['para'],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+  },
+  {
     name: 'borrar_publicacion',
-    description: 'Quita una publicación que creó este conector y sigue en «Idea». No borra nada del estudio.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
+    scopes: ['publicaciones:escribir'],
+    description: 'Quita una publicación que creó este conector y sigue en «Idea». Con el permiso de borrar, quita cualquiera, pero solo si el dueño lo pidió y lo confirmó: entonces manda confirmado = true. Se puede recuperar desde Supabase.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, confirmado: { type: 'boolean', description: 'true solo si el dueño pidió borrarla y lo confirmó.' } }, required: ['id'], additionalProperties: false },
     annotations: { destructiveHint: true },
   },
   {
     name: 'crear_campanas',
+    scopes: ['campanas:escribir'],
     description: 'Crea campañas (hasta 10 de una vez), con su marca, fechas, objetivo, tipo, enlace, mensaje clave, ritmo, redes y presupuesto. Una con el mismo nombre que otra de la misma marca no se duplica: usa editar_campana. Los anuncios y lo gastado se llevan desde el escritorio.',
     inputSchema: {
       type: 'object',
@@ -208,6 +354,7 @@ const TOOLS = [
   },
   {
     name: 'editar_campana',
+    scopes: ['campanas:escribir'],
     description: 'Completa o corrige una campaña que no ha terminado: solo los campos que mandes; el resto (sus anuncios, lo gastado y el reparto por formato) queda igual. No termina ni borra campañas.',
     inputSchema: {
       type: 'object',
@@ -218,7 +365,23 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (tono, pilares, cadencia y campañas de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar. Si el plan va dentro de una campaña que no existe, créala con crear_campanas (o corrígela con editar_campana) y nómbrala en cada publicación. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion) y el estudio lo lleva desde su app. Fechas en AAAA-MM-DD, hora de Venezuela.';
+/** Las herramientas que ve una conexión: solo las de sus permisos, y con lo que de verdad puede. */
+export function toolsFor(c: Conn) {
+  const publish = can(c, 'publicaciones:publicar');
+  const pieceProps = publish ? { ...PIECE_PROPS, estado: PUBLISH_STATE } : PIECE_PROPS;
+  return TOOLS.filter((t) => t.scopes.some((s) => can(c, s))).map(({ scopes: _s, ...t }) => {
+    if (!publish || (t.name !== 'crear_publicaciones' && t.name !== 'editar_publicacion')) return t;
+    const schema = structuredClone(t.inputSchema) as Row;
+    if (t.name === 'crear_publicaciones') schema.properties.publicaciones.items.properties = pieceProps;
+    else schema.properties.cambios.properties = pieceProps;
+    const description = t.name === 'editar_publicacion'
+      ? 'Cambia una publicación, en cualquier etapa. Solo los campos que mandes; el resto queda igual. Pasarla a aprobado, programado o publicado solo cuando el dueño lo pida.'
+      : 'Carga varias publicaciones de una vez en el calendario (hasta 60). Entran como «Idea» si no dices otra etapa; aprobado, programado o publicado solo cuando el dueño lo pida.';
+    return { ...t, description, inputSchema: schema };
+  });
+}
+
+const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (qué puede hacer esta conexión y el tono, pilares, cadencia y campañas de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar, y sube su logo con subir_archivo. Si el plan va dentro de una campaña que no existe, créala con crear_campanas (o corrígela con editar_campana) y nómbrala en cada publicación. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion). Aprobar, programar, publicar o borrar solo cuando el dueño lo pida. Fechas en AAAA-MM-DD, hora de Venezuela.';
 
 // ── De lo que manda Claude a una fila de crm_posts ──
 
@@ -241,7 +404,7 @@ let seq = 0;
 export const newId = () => `mpst_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 0xffffff)).toString(16)}`;
 
 /** Valida y traduce; `prev` es la fila de antes cuando se edita (solo cambia lo que viene). */
-export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row): Row {
+export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row, conn: Conn = STUDIO): Row {
   const has = (k: string) => Object.prototype.hasOwnProperty.call(p, k);
   // Al editar se parte de la fila guardada (sus columnas y su `data`).
   const d: Row = prev
@@ -273,17 +436,25 @@ export function toPost(p: Row, brands: Row[], campaigns: Row[], prev?: Row): Row
   }
   if (has('papel') || !prev) d.role = ROLES[p.papel] ?? prev?.data?.role ?? 'tof';
   if (has('categoria') || !prev) d.category = CATEGORIES.includes(p.categoria) ? p.categoria : prev?.data?.category || 'Producto';
-  if (has('estado') || !prev) d.status = p.estado === 'guion' ? 'guion' : 'idea';
+  // Sin permiso de publicar, nunca pasa de guion; con él, la etapa que se pida.
+  if (has('estado') || !prev) d.status = can(conn, 'publicaciones:publicar') && STATUS[p.estado] ? p.estado : p.estado === 'guion' ? 'guion' : 'idea';
   if (has('pilar')) d.pillar = text(p.pilar, 120);
   if (has('campana')) d.campaignId = p.campana ? pick(campaigns, p.campana, 'campaña').id : '';
   if (has('guion')) d.visualScript = text(p.guion, 4000);
   if (has('copy')) d.copyIg = text(p.copy, 2200);
+  if (has('copy_facebook')) d.copyFb = text(p.copy_facebook, 5000);
   if (has('notas')) d.notes = text(p.notas, 2000);
   if (has('hashtags')) d.hashtags = text(p.hashtags, 600);
+  if (has('enlace')) {
+    const link = text(p.enlace, 500);
+    if (link && !/^https?:\/\//i.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
+    d.url = link;
+  }
   if (!prev) {
     d.hashtags ??= String(brand?.data?.hashtags ?? '');
     d.color = '#00b8d4';
     d.origin = 'claude';
+    if (conn.id !== STUDIO.id) d.originName = conn.name;
     for (const k of ['campaignId', 'pillar', 'visualScript', 'copyIg', 'copyFb', 'notes', 'url', 'assignee', 'assetUrl']) d[k] ??= '';
     d.metrics ??= {};
     d.createdAt = new Date().toISOString();
@@ -449,17 +620,6 @@ export function summary(c: Row, brands: Row[]): string {
   return `${c.date}${d.time ? ` ${d.time}` : ''} · ${c.title} · ${brand} · ${d.format ?? ''} · ${STATUS[c.status] ?? c.status} · id ${c.id}`;
 }
 
-function detail(c: Row, brands: Row[], campaigns: Row[]) {
-  const d = c.data ?? {};
-  const metrics = d.metrics && Object.keys(d.metrics).length ? d.metrics : null;
-  return {
-    id: c.id, marca: brands.find((b) => b.id === c.brand_id)?.name ?? null, titulo: c.title, fecha: c.date, hora: d.time ?? null, formato: d.format,
-    papel: ROLE_NAME[d.role] ?? d.role, categoria: d.category, pilar: d.pillar || null, campana: campaigns.find((x) => x.id === c.campaign_id)?.name ?? null,
-    etapa: STATUS[c.status] ?? c.status, guion: d.visualScript || null, copy: d.copyIg || null, hashtags: d.hashtags || null, notas: d.notes || null,
-    enlace: d.url || null, resultados: metrics, origen: d.origin ?? 'estudio',
-  };
-}
-
 // ── Las herramientas ──
 
 const ALIVE = 'deleted_at=is.null';
@@ -473,8 +633,140 @@ async function loadCampaigns(): Promise<Row[]> {
   return rows.map((c: Row) => ({ ...c, name: c.name || c.data?.name || '' }));
 }
 
-export async function callTool(name: string, args: Row): Promise<Row> {
+async function detail(c: Row, brands: Row[], campaigns: Row[]) {
+  const d = c.data ?? {};
+  const metrics = d.metrics && Object.keys(d.metrics).length ? d.metrics : null;
+  const media: Row[] = Array.isArray(d.media) ? d.media : [];
+  return {
+    id: c.id, marca: brands.find((b) => b.id === c.brand_id)?.name ?? null, titulo: c.title, fecha: c.date, hora: d.time ?? null, formato: d.format,
+    papel: ROLE_NAME[d.role] ?? d.role, categoria: d.category, pilar: d.pillar || null, campana: campaigns.find((x) => x.id === c.campaign_id)?.name ?? null,
+    etapa: STATUS[c.status] ?? c.status, guion: d.visualScript || null, copy: d.copyIg || null, copy_facebook: d.copyFb || null, hashtags: d.hashtags || null, notas: d.notes || null,
+    enlace: d.url || null, resultados: metrics, origen: d.origin ?? 'estudio',
+    portada: d.assetUrl ? await signed(d.assetUrl) : null,
+    archivos: await Promise.all(media.map(async (f) => ({ id: f.id, nombre: f.name, tipo: f.type, enlace: await signed(storageUri(f.path)) }))),
+  };
+}
+
+// ── Los archivos de las fichas ──
+
+const POST_FULL = `${POST_FIELDS},server_updated_at`;
+
+/** Cambia el `data` de una fila solo si nadie la tocó desde que se leyó (como editar_campana). */
+async function patchData(table: string, id: string, select: string, change: (row: Row) => Row): Promise<Row> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [row] = await rest(table, `?id=eq.${q(id)}&${ALIVE}&select=${select}`);
+    if (!row) throw new Fail('Ya no existe: puede que la hayan quitado.');
+    const data = { ...change(row), updatedAt: new Date().toISOString() };
+    const [saved] = await rest(table, `?id=eq.${q(id)}&${ALIVE}&server_updated_at=eq.${encodeURIComponent(row.server_updated_at)}`, { method: 'PATCH', body: { data }, headers: { prefer: 'return=representation' } });
+    if (saved) return saved;
+  }
+  throw new Fail('Cambió mientras la editabas: vuelve a pedirlo.');
+}
+
+interface Target {
+  para: string;
+  table?: string;
+  id?: string;
+  label: string;
+  kind: string;
+  types: string[];
+  spaceId?: string;
+}
+
+/** A qué ficha va un archivo, con el permiso que pide y los tipos que admite. */
+async function targetOf(args: Row, conn: Conn): Promise<Target> {
+  switch (args.para) {
+    case 'logo_marca':
+    case 'recurso_marca': {
+      need(conn, 'marcas:escribir');
+      const b = pick(await loadBrands(), args.marca, 'marca');
+      const logo = args.para === 'logo_marca';
+      return { para: args.para, table: 'crm_brands', id: b.id, label: `${logo ? 'el logo' : 'una imagen'} de «${b.name}»`, kind: logo ? 'logo' : 'brand_asset', types: IMAGES, spaceId: b.data?.spaceId || undefined };
+    }
+    case 'publicacion': {
+      need(conn, 'publicaciones:escribir');
+      if (!ID.test(String(args.publicacion ?? ''))) throw new Fail('Falta el id de la publicación.');
+      const [p] = await rest('crm_posts', `?id=eq.${q(args.publicacion)}&${ALIVE}&select=id,title,status,data`);
+      if (!p) throw new Fail('No hay ninguna publicación con ese id.');
+      if (FINAL.includes(p.status) && !can(conn, 'publicaciones:publicar')) throw new Fail(`Está en «${STATUS[p.status]}»: cambiarla pide el permiso de aprobar y publicar.`);
+      return { para: 'publicacion', table: 'crm_posts', id: p.id, label: `la publicación «${p.title}»`, kind: 'photo', types: [...IMAGES, ...VIDEOS], spaceId: p.data?.spaceId || undefined };
+    }
+    case 'biblioteca':
+      need(conn, 'archivos:escribir');
+      return { para: 'biblioteca', label: 'la biblioteca de archivos', kind: 'attachment', types: ALLOWED };
+  }
+  throw new Fail('«para» tiene que ser logo_marca, recurso_marca, publicacion o biblioteca.');
+}
+
+function checkType(t: Target, mime: string) {
+  if (!ALLOWED.includes(mime)) throw new Fail(`Ese tipo de archivo (${mime || 'desconocido'}) no se puede guardar.`);
+  if (!t.types.includes(mime)) throw new Fail(t.para === 'publicacion' ? 'A una publicación solo van imágenes o vídeos (mp4, webm o mov).' : 'Aquí solo van imágenes (png, jpg, webp, gif, avif o svg).');
+}
+
+/** La fila del archivo en `crm_files`, como la registran el escritorio y el teléfono. */
+async function registerFile(t: Target, conn: Conn, f: { id: string; path: string; name: string; mime: string; size: number; sha: string }): Promise<Row> {
+  try {
+    await rest('crm_files', '', {
+      method: 'POST',
+      body: [{ id: f.id, bucket: BUCKET, path: f.path, name: f.name, mime: f.mime, size_bytes: f.size, sha256: f.sha, kind: t.kind, owner_table: t.table ?? null, owner_id: t.id ?? null, space_id: t.spaceId ?? null, meta: { origin: 'mcp', originName: conn.name } }],
+    });
+  } catch {
+    await storage(`object/${BUCKET}/${encPath(f.path)}`, { method: 'DELETE' }).catch(() => undefined);
+    throw new Fail('No se pudo registrar el archivo; vuelve a intentarlo.');
+  }
+  return { id: f.id, bucket: BUCKET, path: f.path, type: f.mime, name: f.name, size: f.size };
+}
+
+/** Deja el archivo en su ficha: el logo, una imagen más de la marca o una imagen o vídeo de la publicación. */
+async function attach(t: Target, ref: Row, args: Row): Promise<void> {
+  const uri = storageUri(ref.path);
+  if (t.para === 'logo_marca') await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => ({ ...b.data, logo: uri }));
+  if (t.para === 'recurso_marca') {
+    const title = text(args.titulo, 120) || ref.name.replace(/\.[A-Za-z0-9]+$/, '');
+    const asset = { id: `mast_${ref.id.slice(4)}`, title, url: uri, darkUrl: '', note: text(args.nota, 300) };
+    await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => ({ ...b.data, assets: [...(Array.isArray(b.data?.assets) ? b.data.assets : []), asset] }));
+  }
+  if (t.para === 'publicacion') {
+    await patchData('crm_posts', t.id!, 'id,data,server_updated_at', (p) => {
+      const d = p.data ?? {};
+      const cover = args.portada === true || (args.portada !== false && !d.assetUrl);
+      return { ...d, media: [...(Array.isArray(d.media) ? d.media : []), ref], ...(cover ? { assetUrl: uri } : {}) };
+    });
+  }
+}
+
+/** Sube los bytes, registra el archivo y lo deja en su ficha. */
+async function storeFile(t: Target, conn: Conn, file: { bytes: Uint8Array<ArrayBuffer>; mime: string; name: string }, args: Row): Promise<Row> {
+  checkType(t, file.mime);
+  if (file.bytes.length > MAX_BYTES) throw new Fail('El archivo pasa de 50 MB.');
+  const id = fileId();
+  const path = objectPath(t.kind, id, extForMime(file.mime));
+  const name = cleanName(file.name, file.mime);
+  const up = await storage(`object/${BUCKET}/${encPath(path)}`, { method: 'POST', headers: { 'content-type': file.mime, 'x-upsert': 'false', 'cache-control': '3600' }, body: file.bytes });
+  if (!up.ok) throw new Fail(`El almacén no aceptó el archivo (${up.status}).`);
+  const ref = await registerFile(t, conn, { id, path, name, mime: file.mime, size: file.bytes.length, sha: await sha256(file.bytes) });
+  await attach(t, ref, args);
+  return ref;
+}
+
+const sizeText = (bytes: number) => (bytes > 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
+const METRICS: Record<string, string> = { alcance: 'reach', me_gusta: 'likes', comentarios: 'comments', guardados: 'saves', compartidos: 'shares', clics: 'clicks', seguidores: 'follows' };
+/** Las etapas que pide el permiso de aprobar y publicar. */
+const FINAL = ['aprobado', 'programado', 'publicado'];
+
+export async function callTool(name: string, args: Row, conn: Conn = STUDIO): Promise<Row> {
   const reply = (body: string) => ({ content: [{ type: 'text', text: body }] });
+  // Solo las herramientas que ve esta conexión (cada una mira además su permiso concreto).
+  if (TOOLS.some((t) => t.name === name) && !toolsFor(conn).some((t) => t.name === name)) throw new Fail(`Esta conexión no tiene permiso para usar ${name}. El dueño puede dárselo en Mi negocio › Conexiones.`);
+  try {
+    return await runTool(name, args, conn, reply);
+  } catch (e) {
+    if (e instanceof FileFail) throw new Fail(e.message);
+    throw e;
+  }
+}
+
+async function runTool(name: string, args: Row, conn: Conn, reply: (body: string) => Row): Promise<Row> {
   switch (name) {
     case 'ver_negocio': {
       const from = today();
@@ -487,19 +779,25 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       ]);
       const count: Row = {};
       for (const c of monthPosts) count[STATUS[c.status] ?? c.status] = (count[STATUS[c.status] ?? c.status] ?? 0) + 1;
+      // Cada parte sale solo con su permiso de leer.
+      const seeBrands = can(conn, 'marcas:leer');
+      const seeCampaigns = can(conn, 'campanas:leer');
+      const seePosts = can(conn, 'publicaciones:leer');
       return reply(JSON.stringify({
         hoy: from,
-        marcas: brands.map((b: Row) => ({
+        esta_conexion: { nombre: conn.name, permisos: conn.scopes },
+        marcas: (seeBrands ? brands : []).map((b: Row) => ({
           id: b.id, nombre: b.name || b.data?.name, usuario: b.data?.handle || null, sector: b.data?.industry || null, tono: b.data?.tone || null,
           publico: b.data?.audience || null, pilares: String(b.data?.pillars ?? '').split('\n').map((x: string) => x.trim()).filter(Boolean),
           hashtags: b.data?.hashtags || null, cadencia_semanal: Number(b.data?.cadence) || null, llamada_a_la_accion: b.data?.cta || null, enlace: b.data?.link || null,
+          tiene_logo: !!b.data?.logo, imagenes: Array.isArray(b.data?.assets) ? b.data.assets.length : 0,
         })),
-        campanas: campaigns.filter((c: Row) => c.status !== 'done').map((c: Row) => ({
+        campanas: (seeCampaigns ? campaigns : []).filter((c: Row) => c.status !== 'done').map((c: Row) => ({
           id: c.id, nombre: c.name, marca: brands.find((b: Row) => b.id === c.brand_id)?.name ?? null, estado: c.status, desde: c.start_date || null, hasta: c.end_date || null, objetivo: c.data?.goal || null,
           tipo: OBJECTIVES[c.data?.objective] ?? null, enlace: c.data?.url || brands.find((b: Row) => b.id === c.brand_id)?.data?.link || null, mensaje_clave: c.data?.plan?.message || null, por_semana: Number(c.data?.plan?.perWeek) || null,
         })),
-        este_mes_por_etapa: count,
-        proximas: next.map((c: Row) => summary(c, brands)),
+        este_mes_por_etapa: seePosts ? count : {},
+        proximas: seePosts ? next.map((c: Row) => summary(c, brands)) : [],
         formatos: FORMATS, papeles: Object.keys(ROLES), categorias: CATEGORIES,
       }, null, 2));
     }
@@ -516,7 +814,23 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
       const [[c], brands, campaigns] = await Promise.all([rest('crm_posts', `?id=eq.${q(args.id)}&${ALIVE}&select=${POST_FIELDS}`), loadBrands(), loadCampaigns()]);
       if (!c) throw new Fail('No hay ninguna publicación con ese id.');
-      return reply(JSON.stringify(detail(c, brands, campaigns), null, 2));
+      return reply(JSON.stringify(await detail(c, brands, campaigns), null, 2));
+    }
+    case 'ver_marca': {
+      const [brands, campaigns] = await Promise.all([loadBrands(), loadCampaigns()]);
+      const b = pick(brands, args.marca, 'marca');
+      const d = b.data ?? {};
+      const assets: Row[] = Array.isArray(d.assets) ? d.assets : [];
+      return reply(JSON.stringify({
+        id: b.id, nombre: b.name || d.name, usuario: d.handle || null, sector: d.industry || null, tono: d.tone || null, publico: d.audience || null,
+        pilares: String(d.pillars ?? '').split('\n').map((x: string) => x.trim()).filter(Boolean), hashtags: d.hashtags || null,
+        grupos_hashtags: String(d.hashtagSets ?? '').split('\n').map((x: string) => x.trim()).filter(Boolean), cadencia: Number(d.cadence) || 0, seguidores: Number(d.followers) || 0,
+        cta: d.cta || null, enlace: d.link || null, colores: { principal: d.colors?.primary || null, secundario: d.colors?.secondary || null, acento: d.colors?.accent || null },
+        tipografia: d.fonts || null, pautas: d.guidelines || null, icono: String(d.icon ?? '').startsWith('i:') ? String(d.icon).slice(2) : null,
+        logo: d.logo && !String(d.logo).startsWith('data:') ? await signed(d.logo) : d.logo ? 'una imagen guardada en la marca' : null,
+        imagenes: await Promise.all(assets.map(async (a) => ({ id: a.id, titulo: a.title || null, nota: a.note || null, enlace: await signed(a.url) }))),
+        campanas: can(conn, 'campanas:leer') ? campaigns.filter((c) => c.brand_id === b.id).map((c) => ({ id: c.id, nombre: c.name, estado: c.status, desde: c.start_date || null, hasta: c.end_date || null })) : [],
+      }, null, 2));
     }
     case 'crear_publicaciones': {
       const items = Array.isArray(args.publicaciones) ? args.publicaciones : [];
@@ -528,7 +842,7 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       const errors: string[] = [];
       items.forEach((p: Row, i: number) => {
         try {
-          rows.push(toPost(p, brands, campaigns));
+          rows.push(toPost(p, brands, campaigns, undefined, conn));
         } catch (e) {
           errors.push(`#${i + 1} «${String(p?.titulo ?? '').slice(0, 60)}»: ${(e as Error).message}`);
         }
@@ -541,10 +855,10 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
       const [[prev], brands, campaigns] = await Promise.all([rest('crm_posts', `?id=eq.${q(args.id)}&${ALIVE}&select=${POST_FIELDS}`), loadBrands(), loadCampaigns()]);
       if (!prev) throw new Fail('No hay ninguna publicación con ese id.');
-      if (!EDITABLE.includes(prev.status)) throw new Fail(`Está en «${STATUS[prev.status] ?? prev.status}»: cámbiala desde el escritorio.`);
+      if (!EDITABLE.includes(prev.status) && !can(conn, 'publicaciones:publicar')) throw new Fail(`Está en «${STATUS[prev.status] ?? prev.status}»: cámbiala desde el escritorio.`);
       const changes = args.cambios ?? {};
       if (!Object.keys(changes).length) throw new Fail('No mandaste ningún cambio.');
-      const next = toPost(changes, brands, campaigns, prev);
+      const next = toPost(changes, brands, campaigns, prev, conn);
       const { id: _id, ...patch } = next;
       const [saved] = await rest('crm_posts', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: patch, headers: { prefer: 'return=representation' } });
       return reply(`Actualizada: ${summary(saved, brands)}`);
@@ -565,7 +879,9 @@ export async function callTool(name: string, args: Row): Promise<Row> {
           return;
         }
         try {
-          rows.push(toBrand(m, undefined, brands.length + rows.length));
+          const row = toBrand(m, undefined, brands.length + rows.length);
+          if (conn.id !== STUDIO.id) row.data.originName = conn.name;
+          rows.push(row);
           taken.add(key);
         } catch (e) {
           errors.push(`#${i + 1} «${String(m?.nombre ?? '').slice(0, 60)}»: ${(e as Error).message}`);
@@ -591,7 +907,9 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
       const [prev] = await rest('crm_posts', `?id=eq.${q(args.id)}&${ALIVE}&select=id,title,status,data`);
       if (!prev) throw new Fail('No hay ninguna publicación con ese id.');
-      if (prev.data?.origin !== 'claude' || prev.status !== 'idea') throw new Fail('Solo se quitan las ideas que cargó este conector y siguen sin tocar.');
+      const own = prev.data?.origin === 'claude' && prev.status === 'idea';
+      if (!own && !can(conn, 'borrar')) throw new Fail('Solo se quitan las ideas que cargó este conector y siguen sin tocar.');
+      if (!own && args.confirmado !== true) throw new Fail(`Para quitar «${prev.title}» hace falta que el dueño lo pida y lo confirme; entonces manda confirmado = true.`);
       // Baja suave: así el escritorio y el teléfono también la quitan al sincronizar.
       await rest('crm_posts', `?id=eq.${q(prev.id)}`, { method: 'PATCH', body: { deleted_at: new Date().toISOString() } });
       return reply(`Quitada «${prev.title}».`);
@@ -643,6 +961,127 @@ export async function callTool(name: string, args: Row): Promise<Row> {
       if (!saved) throw new Fail('Cambió mientras la editabas: vuelve a pedirlo.');
       return reply(`Actualizada: ${campaignLine(saved, brands)}`);
     }
+    case 'apuntar_resultados': {
+      if (!ID.test(String(args.id))) throw new Fail('Ese id no es válido.');
+      const given = args.resultados ?? {};
+      const metrics: Row = {};
+      for (const [k, v] of Object.entries(given)) {
+        if (!METRICS[k]) throw new Fail(`«${k}» no es un resultado: ${Object.keys(METRICS).join(', ')}.`);
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) throw new Fail(`«${k}» tiene que ser un número de 0 en adelante.`);
+        metrics[METRICS[k]] = Math.round(n);
+      }
+      if (!Object.keys(metrics).length && args.enlace === undefined) throw new Fail('No mandaste ningún resultado.');
+      const link = args.enlace === undefined ? undefined : text(args.enlace, 500);
+      if (link && !/^https?:\/\//i.test(link)) throw new Fail(`«${link}» no es un enlace https://…`);
+      const [brands, saved] = await Promise.all([
+        loadBrands(),
+        patchData('crm_posts', String(args.id), 'id,data,server_updated_at', (p) => ({ ...p.data, metrics: { ...(p.data?.metrics ?? {}), ...metrics }, ...(link !== undefined ? { url: link } : {}) })),
+      ]);
+      const [row] = await rest('crm_posts', `?id=eq.${q(saved.id)}&select=${POST_FIELDS}`);
+      return reply(`Resultados apuntados en ${summary(row ?? saved, brands)}.`);
+    }
+    case 'subir_archivo': {
+      const t = await targetOf(args, conn);
+      const hasLink = typeof args.enlace === 'string' && args.enlace.trim();
+      const hasContent = typeof args.contenido === 'string' && args.contenido.trim();
+      if (!hasLink === !hasContent) throw new Fail('Manda el archivo de una sola manera: enlace o contenido.');
+      if (hasContent && !String(args.nombre ?? '').trim() && !/^data:/.test(args.contenido)) throw new Fail('Con contenido hace falta el nombre del archivo, con su extensión.');
+      const file = hasLink ? await fromLink(args.enlace) : fromBase64(args.contenido, args.nombre);
+      if (args.nombre) file.name = String(args.nombre);
+      const ref = await storeFile(t, conn, file, args);
+      return reply(`Subido ${ref.name} (${sizeText(ref.size)}) a ${t.label}. Llega al escritorio y al teléfono al sincronizar. Id del archivo: ${ref.id}.`);
+    }
+    case 'pedir_subida': {
+      const t = await targetOf(args, conn);
+      const name = String(args.nombre ?? '').trim();
+      const mime = mimeForName(name);
+      checkType(t, mime);
+      const id = fileId();
+      const path = objectPath(t.kind, id, extForMime(mime));
+      const res = await storage(`object/upload/sign/${BUCKET}/${encPath(path)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      const out = res.ok ? await res.json().catch(() => ({})) : {};
+      if (!out.url) throw new Fail('El almacén no dio la dirección de subida; vuelve a intentarlo.');
+      const ticket = await sealTicket(SECRET_KEY, {
+        c: conn.id, para: t.para, marca: args.marca ?? null, publicacion: args.publicacion ?? null, titulo: args.titulo ?? null, nota: args.nota ?? null, portada: args.portada ?? null,
+        id, path, name: cleanName(name, mime), mime, exp: Date.now() + 2 * 3600_000,
+      });
+      return reply(JSON.stringify({
+        subida: ticket,
+        url: `${SUPABASE_URL}/storage/v1${out.url}`,
+        metodo: 'PUT',
+        cabeceras: { 'content-type': mime },
+        caduca: 'en 2 horas',
+        despues: 'Manda el archivo tal cual en el cuerpo de un PUT a «url», con esas cabeceras, y luego llama a terminar_subida con «subida».',
+      }, null, 2));
+    }
+    case 'terminar_subida': {
+      const tk = await openTicket(SECRET_KEY, args.subida);
+      if (tk.c !== conn.id) throw new Fail('Esa subida es de otra conexión.');
+      const t = await targetOf({ para: tk.para, marca: tk.marca, publicacion: tk.publicacion }, conn);
+      const dir = tk.path.slice(0, tk.path.lastIndexOf('/'));
+      const file = tk.path.slice(tk.path.lastIndexOf('/') + 1);
+      const res = await storage(`object/list/${BUCKET}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prefix: dir, search: file, limit: 1 }) });
+      const found: Row | undefined = res.ok ? (await res.json().catch(() => [])).find((x: Row) => x.name === file) : undefined;
+      if (!found) throw new Fail('Todavía no está el archivo: súbelo con el PUT de pedir_subida y vuelve a llamar.');
+      const size = Number(found.metadata?.size ?? 0);
+      const mime = String(found.metadata?.mimetype ?? tk.mime).split(';')[0];
+      try {
+        checkType(t, mime);
+        if (size > MAX_BYTES) throw new Fail('El archivo pasa de 50 MB.');
+      } catch (e) {
+        await storage(`object/${BUCKET}/${encPath(tk.path)}`, { method: 'DELETE' }).catch(() => undefined);
+        throw e;
+      }
+      const [already] = await rest('crm_files', `?id=eq.${q(tk.id)}&select=id`);
+      if (already) throw new Fail('Esa subida ya se terminó.');
+      const ref = await registerFile(t, conn, { id: tk.id, path: tk.path, name: tk.name, mime, size, sha: '' });
+      await attach(t, ref, { titulo: tk.titulo, nota: tk.nota, portada: tk.portada ?? undefined });
+      return reply(`Listo: ${ref.name} (${sizeText(size)}) en ${t.label}. Id del archivo: ${ref.id}.`);
+    }
+    case 'quitar_archivo': {
+      if (args.para === 'biblioteca') throw new Fail('Los archivos de la biblioteca se quitan desde Mi negocio › Archivos.');
+      const t = await targetOf(args, conn);
+      const forget = async (uri: unknown) => {
+        const path = pathOfUri(uri);
+        if (path) await rest('crm_files', `?bucket=eq.${BUCKET}&path=eq.${q(path)}&${ALIVE}`, { method: 'PATCH', body: { deleted_at: new Date().toISOString() } });
+      };
+      if (t.para === 'logo_marca') {
+        let old = '';
+        await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => {
+          old = b.data?.logo ?? '';
+          if (!old) throw new Fail('Esa marca no tiene logo.');
+          return { ...b.data, logo: '' };
+        });
+        await forget(old);
+        return reply(`Quitado el logo de ${t.label.replace(/^el logo de /, '')}.`);
+      }
+      const key = String(args.archivo ?? '').trim();
+      if (!key) throw new Fail('Falta el id del archivo (mira ver_marca o ver_publicacion).');
+      const box: { gone?: Row } = {};
+      if (t.para === 'recurso_marca') {
+        await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => {
+          const assets: Row[] = Array.isArray(b.data?.assets) ? b.data.assets : [];
+          box.gone = assets.find((a) => a.id === key);
+          if (!box.gone) throw new Fail('Esa marca no tiene ninguna imagen con ese id.');
+          return { ...b.data, assets: assets.filter((a) => a.id !== key) };
+        });
+        await forget(box.gone?.url);
+      } else {
+        await patchData('crm_posts', t.id!, 'id,data,server_updated_at', (p) => {
+          const d = p.data ?? {};
+          const media: Row[] = Array.isArray(d.media) ? d.media : [];
+          const gone = media.find((f) => f.id === key);
+          if (!gone) throw new Fail('Esa publicación no tiene ningún archivo con ese id.');
+          box.gone = gone;
+          const rest_ = media.filter((f) => f.id !== key);
+          const wasCover = d.assetUrl === storageUri(gone.path);
+          return { ...d, media: rest_, ...(wasCover ? { assetUrl: rest_[0] ? storageUri(rest_[0].path) : '' } : {}) };
+        });
+        if (box.gone) await forget(storageUri(box.gone.path));
+      }
+      return reply(`Quitado de ${t.label}. El archivo sigue guardado en Supabase por si hay que recuperarlo.`);
+    }
   }
   throw new Fail(`No existe la herramienta «${name}».`);
 }
@@ -658,7 +1097,7 @@ const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const ok = (id: unknown, result: unknown) => ({ jsonrpc: '2.0', id, result });
 const err = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-export async function handle(msg: Row) {
+export async function handle(msg: Row, conn: Conn = STUDIO) {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return err(msg?.id ?? null, -32600, 'Invalid Request');
   const notification = msg.id === undefined;
   switch (msg.method) {
@@ -674,10 +1113,10 @@ export async function handle(msg: Row) {
     case 'ping':
       return ok(msg.id, {});
     case 'tools/list':
-      return ok(msg.id, { tools: TOOLS });
+      return ok(msg.id, { tools: toolsFor(conn) });
     case 'tools/call': {
       try {
-        return ok(msg.id, await callTool(String(msg.params?.name ?? ''), msg.params?.arguments ?? {}));
+        return ok(msg.id, await callTool(String(msg.params?.name ?? ''), msg.params?.arguments ?? {}, conn));
       } catch (e) {
         if (!(e instanceof Fail)) console.error(e);
         return ok(msg.id, { content: [{ type: 'text', text: e instanceof Fail ? e.message : 'Algo falló en el servidor; vuelve a intentarlo.' }], isError: true });
@@ -697,14 +1136,21 @@ export async function serve(req: Request): Promise<Response> {
   const bearer = /^Bearer\s+(\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
   const token = bearer ?? new URL(req.url).pathname.split('/').filter(Boolean).pop() ?? '';
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return send(err(null, -32001, 'Falta la dirección secreta del estudio.'), 404);
-  let valid = false;
+  // Una conexión con sus permisos (`nk_…`, de Mi negocio › Conexiones) o la dirección de antes.
+  let conn: Conn | null = null;
   try {
-    valid = (await rpc('negocio_mcp_check', { token })) === true;
+    if (token.startsWith('nk_')) {
+      const key = await rpc('negocio_api_check', { p_token: token });
+      if (key?.limited) return send(err(null, -32029, `Demasiadas peticiones con esta conexión: espera ${key.retry_after} s.`), 429);
+      if (key?.id) conn = { id: String(key.id), name: String(key.name ?? 'Conexión'), scopes: (Array.isArray(key.scopes) ? key.scopes : []).filter((x: string) => SCOPES.includes(x)) };
+    } else if ((await rpc('negocio_mcp_check', { token })) === true) {
+      conn = STUDIO;
+    }
   } catch (e) {
     console.error(e);
     return send(err(null, -32603, 'No se pudo comprobar la dirección.'), 500);
   }
-  if (!valid) return send(err(null, -32001, 'Esta dirección no vale o se revocó: crea otra en el escritorio (Crecer › Marketing › Conectar Claude).'), 404);
+  if (!conn) return send(err(null, -32001, 'Esta dirección no vale o se revocó: crea otra conexión en Mi negocio › Conexiones.'), 404);
 
   const body = await req.json().catch(() => undefined);
   if (body === undefined) return send(err(null, -32700, 'Parse error'), 400);
@@ -713,7 +1159,7 @@ export async function serve(req: Request): Promise<Response> {
   const list = batch ? body : [body];
   const replies: unknown[] = [];
   for (const m of list) {
-    const r = await handle(m as Row);
+    const r = await handle(m as Row, conn);
     if (r) replies.push(r);
   }
   if (!replies.length) return new Response(null, { status: 202, headers: CORS });

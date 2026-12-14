@@ -421,7 +421,10 @@ export interface NgPost {
   assignee?: string;
   /** Color de portada cuando no hay imagen. */
   color?: string;
+  /** La portada: un `storage://…` de `media` (o una dirección de antes). */
   assetUrl?: string;
+  /** Sus imágenes y vídeos, en orden (los sube el conector de IA). */
+  media?: { id: string; bucket: string; path: string; type: string; name: string; size: number }[];
   visualScript?: string;
   copyIg?: string;
   copyFb?: string;

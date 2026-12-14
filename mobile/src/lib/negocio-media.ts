@@ -247,6 +247,37 @@ export function usePanelImage(url?: string | null): { uri: string | null; failed
   return { uri: null, failed: false, loading: true };
 }
 
+/** Si un archivo es un vídeo, por su tipo o por su extensión. */
+export const isVideoFile = (type?: string | null, url?: string | null): boolean =>
+  String(type || "").startsWith("video/") || /\.(mp4|webm|mov)(\?|$)/i.test(String(url || ""));
+
+/** Un SVG no se puede pintar con <Image>: quien lo enseñe pone otra cosa. */
+export const isSvgFile = (url?: string | null): boolean => /^data:image\/svg/i.test(String(url || "")) || /\.svg(\?|$)/i.test(String(url || ""));
+
+/**
+ * La dirección para enseñar un archivo en <Image> o abrirlo, sin bajarlo entero: `storage://…`
+ * firmado durante una hora (como hace el escritorio); `https://`, `data:` y lo local, tal cual.
+ */
+export function useStorageUrl(url?: string | null): string | null {
+  const [state, setState] = useState<{ url: string; signed: string | null }>({ url: "", signed: null });
+  const st = parseStorageUri(url);
+  useEffect(() => {
+    if (!st || !url) return;
+    let alive = true;
+    void signStorage(st.bucket, st.path).then((signed) => {
+      if (alive) setState({ url, signed });
+    });
+    return () => {
+      alive = false;
+    };
+    // `st` sale de `url`: basta con mirar la dirección.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url]);
+  if (!url) return null;
+  if (!st) return /^(https:\/\/|data:image\/)/i.test(url) || isLocalUri(url) ? url : null;
+  return state.url === url ? state.signed : null;
+}
+
 /** El lado del logo que viaja dentro de los ajustes, como en el escritorio (`LOGO_SIDE`). */
 const LOGO_SIDE = 360;
 /** Lo que puede ocupar el logo en los ajustes (`PNG_INLINE_MAX` del escritorio). */

@@ -330,7 +330,7 @@ export default function MarketingScreen(): JSX.Element {
                 <View className="flex-row items-center gap-1.5">
                   {studio ? (
                     <PillButton
-                      label="Claude"
+                      label="Importar"
                       icon="sparkles-outline"
                       size="sm"
                       variant="secondary"

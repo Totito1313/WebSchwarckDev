@@ -1068,7 +1068,7 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     };
     let buttons = div().flex().border_1().border_color(p.border).child(half(gpui::white(), "Ver más", "#16181b", "#ffffff").rounded_l(px(19.0))).child(half(hexc("#16181b"), "Ver más", "#ffffff", "#16181b").rounded_r(px(19.0)));
     let copy = hero_button_icon("neg-brief", IconName::Copy, "Copiar identidad", BtnVariant::Secondary, p)
-        .tip("Colores, letras, voz y pautas en texto, para Claude o para quien diseña", p)
+        .tip("Colores, letras, voz y pautas en texto, para pegarlo donde lo necesites o pasarlo a quien diseña", p)
         .on_click(cx.listener(|this, _ev, _w, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(ng::identity_brief(&this.biz)));
             this.push_toast("Identidad copiada", Tone::Success, cx);
@@ -1407,7 +1407,7 @@ fn voz(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         .into_any_element();
     card(
         "Voz y estilo",
-        "Cómo hablas y lo que nunca harías con tu marca. Lo lee Claude al escribir por ti.",
+        "Cómo hablas y lo que nunca harías con tu marca. Se usa al escribir por ti.",
         Some(btn),
         two(area_field(app, "brand.voice", Some(IconName::Sparkles), p), area_field(app, "brand.guidelines", Some(IconName::SquareArticle), p)),
         p,

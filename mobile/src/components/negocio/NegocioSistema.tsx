@@ -516,14 +516,28 @@ async function probe(url: string, init: RequestInit, strict: boolean): Promise<P
 
 /** Las funciones de Supabase de las que depende la app (las mismas que mira el escritorio). */
 const FUNCTIONS: [string, string][] = [
-  ["negocio-mcp", "Claude y el calendario de tus marcas"],
+  ["negocio-mcp", "El conector MCP y lo que le dejes tocar"],
   ["negocio-api", "Las aplicaciones que conectas con una llave"],
-  ["portal-mcp", "Claude y el calendario de cada portal"],
+  ["portal-mcp", "El conector MCP de cada portal"],
   ["public-doc", "La página pública de cada documento"],
   ["portal", "La app de tus clientes"],
 ];
 
+/** Los permisos que se pueden dar hoy, como `api_keys::SCOPES` del escritorio (sin `borrar`, que va aparte). */
+const MARKETING_SCOPES = [
+  "publicaciones:leer",
+  "publicaciones:escribir",
+  "publicaciones:publicar",
+  "resultados:escribir",
+  "campanas:leer",
+  "campanas:escribir",
+  "marcas:leer",
+  "marcas:escribir",
+  "archivos:escribir",
+];
+
 const API_PRESETS: { id: string; label: string; scopes: string[] }[] = [
+  { id: "marketing", label: "Todo Marketing", scopes: MARKETING_SCOPES },
   { id: "read", label: "Solo leer", scopes: ["publicaciones:leer", "campanas:leer", "marcas:leer"] },
   { id: "plan", label: "Cargar el calendario", scopes: ["publicaciones:leer", "campanas:leer", "marcas:leer", "publicaciones:escribir"] },
   {
@@ -549,16 +563,18 @@ function scopesText(scopes: string[]): string {
     ["campanas", "Campañas"],
     ["marcas", "Marcas"],
     ["resultados", "Resultados"],
+    ["archivos", "Biblioteca"],
   ]) {
     const verbs = [
       ["leer", "leer"],
-      ["escribir", res === "resultados" ? "apuntar" : "escribir"],
+      ["escribir", res === "resultados" ? "apuntar" : res === "archivos" ? "subir" : "escribir"],
       ["publicar", "publicar"],
     ]
       .filter(([v]) => scopes.includes(`${res}:${v}`))
       .map(([, t]) => t);
     if (verbs.length) out.push(`${label}: ${verbs.length > 1 ? `${verbs.slice(0, -1).join(", ")} y ${verbs[verbs.length - 1]}` : verbs[0]}`);
   }
+  if (scopes.includes("borrar")) out.push("Borrar si se lo pides");
   return out.join(" · ");
 }
 
@@ -583,9 +599,10 @@ export function ConexionesHoja(): JSX.Element {
   const [fns, setFns] = useState<Record<string, Probe>>({});
   const [mcp, setMcp] = useState<{ created_at?: string; last_used_at?: string | null } | null | undefined>(undefined);
   const [keys, setKeys] = useState<ApiKeyRow[] | null>(null);
-  const [shown, setShown] = useState<{ label: string; value: string } | null>(null);
+  const [shown, setShown] = useState<{ label: string; value: string; key?: string } | null>(null);
   const [keyName, setKeyName] = useState("");
-  const [preset, setPreset] = useState("read");
+  const [preset, setPreset] = useState("marketing");
+  const [canDelete, setCanDelete] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const probeAll = useCallback(() => {
@@ -635,18 +652,18 @@ export function ConexionesHoja(): JSX.Element {
       toast.show({ label: error?.message || "La base no devolvió la dirección.", variant: "danger" });
       return;
     }
-    setShown({ label: "La dirección para Claude (solo se ve ahora)", value: `${SUPABASE_URL}/functions/v1/negocio-mcp/${data}` });
+    setShown({ label: "La dirección MCP (solo se ve ahora)", value: `${SUPABASE_URL}/functions/v1/negocio-mcp/${data}` });
     run();
   }
 
   async function issueKey(): Promise<void> {
     const name = keyName.trim();
     if (!name) {
-      toast.show({ label: "Ponle un nombre a la llave (la app que la usará).", variant: "warning" });
+      toast.show({ label: "Ponle un nombre a la conexión (la app que la usará).", variant: "warning" });
       return;
     }
     setBusy(true);
-    const scopes = API_PRESETS.find((p) => p.id === preset)?.scopes || [];
+    const scopes = [...(API_PRESETS.find((p) => p.id === preset)?.scopes || []), ...(canDelete ? ["borrar"] : [])];
     const { data, error } = await supabase.rpc("negocio_api_issue", { p_name: name, p_scopes: scopes });
     setBusy(false);
     const token = (data as { token?: string } | null)?.token || "";
@@ -655,7 +672,8 @@ export function ConexionesHoja(): JSX.Element {
       return;
     }
     setKeyName("");
-    setShown({ label: `La llave «${name}» (solo se ve ahora)`, value: token });
+    setCanDelete(false);
+    setShown({ label: `La conexión «${name}» (solo se ve ahora). Pega la dirección como conector personalizado (MCP).`, value: `${SUPABASE_URL}/functions/v1/negocio-mcp/${token}`, key: token });
     run();
   }
 
@@ -679,9 +697,9 @@ export function ConexionesHoja(): JSX.Element {
           <Text selectable className="text-[12px] text-muted">
             {shown.value}
           </Text>
-          <View className="flex-row gap-2">
+          <View className="flex-row flex-wrap gap-2">
             <PillButton
-              label="Copiar"
+              label={shown.key ? "Copiar dirección MCP" : "Copiar"}
               icon="copy"
               size="sm"
               onPress={() => {
@@ -689,6 +707,17 @@ export function ConexionesHoja(): JSX.Element {
                 toast.show({ label: "Copiado.", variant: "success" });
               }}
             />
+            {shown.key ? (
+              <PillButton
+                label="Copiar llave de la API"
+                size="sm"
+                variant="secondary"
+                onPress={() => {
+                  void Clipboard.setStringAsync(shown.key || "");
+                  toast.show({ label: "Llave copiada.", variant: "success" });
+                }}
+              />
+            ) : null}
             <PillButton label="Listo" size="sm" variant="ghost" onPress={() => setShown(null)} />
           </View>
         </View>
@@ -704,14 +733,14 @@ export function ConexionesHoja(): JSX.Element {
         ]}
       </NgList>
 
-      <FormSection title="Claude (MCP de Negocio)" />
+      <FormSection title="Conector MCP (dirección de antes)" />
       <View className="gap-2 rounded-2xl border border-border p-3">
         <Text className="text-[12.5px] text-foreground">
           {mcp === undefined
             ? "Mirando…"
             : mcp && mcp.created_at
-              ? `Conectado desde ${formatShortDate(mcp.created_at)}${mcp.last_used_at ? ` · Claude la usó el ${formatShortDate(mcp.last_used_at)}` : " · aún sin usar"}`
-              : "Sin dirección: crea una para que Claude lea y prepare tu calendario."}
+              ? `Conectado desde ${formatShortDate(mcp.created_at)}${mcp.last_used_at ? ` · se usó el ${formatShortDate(mcp.last_used_at)}` : " · aún sin usar"}`
+              : "Sin dirección: es la de antes, para todo Marketing. Para dar otros permisos, crea una conexión abajo."}
         </Text>
         <View className="flex-row flex-wrap gap-2">
           <PillButton label={mcp?.created_at ? "Cambiar la dirección" : "Crear la dirección"} icon="key" size="sm" variant="secondary" isLoading={busy} onPress={() => void issueMcp()} />
@@ -723,8 +752,8 @@ export function ConexionesHoja(): JSX.Element {
               variant="danger-soft"
               onPress={() =>
                 confirmAction({
-                  title: "¿Quitar la dirección de Claude?",
-                  message: "Claude dejará de ver tu Negocio hasta que crees otra.",
+                  title: "¿Quitar la dirección MCP?",
+                  message: "El conector dejará de ver tu Negocio hasta que crees otra.",
                   confirmLabel: "Quitar",
                   destructive: true,
                   onConfirm: async () => {
@@ -739,7 +768,7 @@ export function ConexionesHoja(): JSX.Element {
         </View>
       </View>
 
-      <FormSection title="Llaves de la API" />
+      <FormSection title="Conexiones MCP y API" />
       {keys === null ? (
         <ActivityIndicator />
       ) : keys.length ? (
@@ -756,16 +785,16 @@ export function ConexionesHoja(): JSX.Element {
                   icon="trash-bin"
                   size="sm"
                   variant="ghost"
-                  accessibilityLabel="Revocar llave"
+                  accessibilityLabel="Quitar la conexión"
                   onPress={() =>
                     confirmAction({
-                      title: `¿Revocar «${k.name}»?`,
+                      title: `¿Quitar la conexión «${k.name}»?`,
                       message: "La aplicación que la usa deja de entrar al momento.",
-                      confirmLabel: "Revocar",
+                      confirmLabel: "Quitar",
                       destructive: true,
                       onConfirm: async () => {
                         const { error } = await supabase.rpc("negocio_api_revoke", { p_id: k.id });
-                        toast.show({ label: error ? error.message : "Llave revocada.", variant: error ? "danger" : "success" });
+                        toast.show({ label: error ? error.message : "Conexión quitada.", variant: error ? "danger" : "success" });
                         run();
                       },
                     })
@@ -776,11 +805,12 @@ export function ConexionesHoja(): JSX.Element {
           ))}
         </NgList>
       ) : (
-        <Text className="text-[12px] text-muted">Ninguna llave. Crea una por cada aplicación que conectes.</Text>
+        <Text className="text-[12px] text-muted">Ninguna conexión. Crea una por cada aplicación que conectes: la misma sirve para el conector MCP y para la API.</Text>
       )}
-      <FieldBox label="Nueva llave" value={keyName} onChangeText={setKeyName} placeholder="Nombre de la app que la usará" maxLength={80} />
+      <FieldBox label="Nueva conexión" value={keyName} onChangeText={setKeyName} placeholder="Conector del estudio" maxLength={60} />
       <ChipGroup options={API_PRESETS.map((p) => ({ id: p.id, label: p.label }))} value={preset} onChange={(v) => setPreset(String(v))} />
-      <PillButton label="Crear la llave" icon="plus" size="sm" variant="secondary" isLoading={busy} onPress={() => void issueKey()} />
+      <SwitchRow label="Puede borrar si se lo pides" description="Siempre te pide confirmarlo, y lo que quita se puede recuperar." value={canDelete} onChange={setCanDelete} />
+      <PillButton label="Crear la conexión" icon="plus" size="sm" variant="secondary" isLoading={busy} onPress={() => void issueKey()} />
     </Hoja>
   );
 }

@@ -231,7 +231,7 @@ export function parseCalendar(raw: string): {
     .trim();
   const start = body.search(/[[{]/);
   if (start < 0) {
-    throw new Error("No encuentro el bloque JSON: pega lo que generó Claude empezando por [ o {.");
+    throw new Error("No encuentro el bloque JSON: pega el bloque del calendario empezando por [ o {.");
   }
   let parsed: unknown;
   try {

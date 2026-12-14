@@ -4,7 +4,7 @@ Esta guía es para ti, la IA que va a trabajar con el calendario de contenido de
 
 No lleva ninguna llave dentro. La dirección secreta o la llave te la da el dueño aparte.
 
-Actualizada el 13 de diciembre de 2026 (`negocio-mcp` versión 4 y `negocio-api` versión 1).
+Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 5 y `negocio-api` versión 1).
 
 ## Lo mínimo, para pegar como instrucciones
 
@@ -12,11 +12,11 @@ Actualizada el 13 de diciembre de 2026 (`negocio-mcp` versión 4 y `negocio-api`
 Trabajas con el calendario de contenido del estudio Schwarck a través del conector «Negocio».
 
 1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas: si falta una campaña, pregunta antes de crearla.
-2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar y publicar lo hace el dueño.
+2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar, publicar o borrar solo cuando el dueño lo pida, y para borrar, después de que lo confirme.
 3. Antes de cargar más de 5 publicaciones, enseña la lista y espera su visto bueno.
 4. Carga todo el lote en una sola llamada (hasta 60). Si una falla, no se carga ninguna: corrige y repite.
 5. Si una carga se corta o no responde, mira ver_calendario antes de repetirla. Repetir a ciegas duplica.
-6. Solo puedes cambiar lo que está en «idea» o «guion», y solo quitar ideas que cargó este conector.
+6. Mira en ver_negocio, en esta_conexion, qué permisos tienes. Si te falta uno, díselo al dueño: no lo intentes por otro camino.
 7. Fechas AAAA-MM-DD y horas HH:MM, en hora de Venezuela.
 8. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
 9. Al terminar, di qué creaste o cambiaste, con sus ids.
@@ -28,11 +28,13 @@ Trabajas con el calendario de contenido del estudio Schwarck a través del conec
 |---|---|---|
 | Para quién | Una IA que admite conectores MCP | Un programa, una automatización o una IA sin MCP |
 | Con qué entras | Una dirección secreta, la misma para todo el estudio | Una llave por aplicación, con sus permisos |
-| Marcas | Ver, crear y completar | Ver, crear y cambiar |
+| Con qué permisos | Los de su conexión. La dirección de antes, todo Marketing | Los de su llave |
+| Marcas | Ver, crear y completar; subir su logo y sus imágenes | Ver, crear y cambiar |
 | Campañas | Ver, crear y cambiar las que no han terminado; nunca terminarlas | Ver, crear y cambiar, también terminarlas y apuntar lo gastado |
-| Publicaciones | Crear y editar en idea o guion; quitar las ideas propias | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
-| Resultados (alcance, clics…) | Solo ver | Apuntar |
-| Copy de Facebook aparte | No | Sí |
+| Publicaciones | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
+| Imágenes y vídeos | Subirlos a las marcas, al calendario y a la biblioteca | No |
+| Resultados (alcance, clics…) | Apuntar, con permiso | Apuntar |
+| Copy de Facebook aparte | Sí | Sí |
 | Evita duplicados al reintentar | No: hay que mirar antes | Sí, con `referencia` |
 | Límite | 20 mensajes por petición | 120 peticiones por minuto y llave |
 
@@ -44,13 +46,17 @@ Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa l
 
 ### De dónde sale la dirección
 
-La crea el dueño en la app de escritorio: **Crecer › Marketing › Conectar Claude › Crear la dirección**. Se enseña una sola vez. Tiene esta forma:
+Cada IA tiene su **conexión**. La crea el dueño en el escritorio o en el teléfono, en **Mi negocio › Conexiones › Nueva conexión**, con un nombre y lo que puede tocar. Se enseña una sola vez y tiene esta forma:
 
 ```text
-https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/<SECRETO>
+https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp/nk_<SECRETO>
 ```
 
-El secreto es la llave: quien tenga la dirección completa puede leer y escribir. Trátala como una contraseña.
+La misma llave `nk_…` vale también para la API, con los mismos permisos. Si se filtra, el dueño quita esa conexión y las demás siguen funcionando.
+
+Sigue valiendo la **dirección de antes**, la que no empieza por `nk_` y se crea en Crecer › Marketing › Conectar MCP. Es una sola para todo el estudio y tiene los permisos de Marketing: marcas, campañas, publicaciones (también aprobar, programar y publicar) y resultados. No borra nada que no haya creado ella.
+
+El secreto es la llave: quien tenga la dirección completa puede leer y escribir lo que permite. Trátala como una contraseña.
 
 ### En cada herramienta
 
@@ -102,39 +108,54 @@ curl -X POST "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp"
 
 ## Quién controla qué
 
-**El dueño, desde la app de escritorio:**
+**El dueño, desde el escritorio o el teléfono, en Mi negocio › Conexiones:**
 
-- **Crear la dirección.** Solo hay una para todo el estudio. Crear otra deja sin valor la anterior al momento.
-- **Cambiarla o desconectarla** en esa misma ventana, si se filtra o ya no hace falta.
-- **Ver cuándo se usó por última vez** y cuántas publicaciones cargó, en Negocio › Mi negocio › Conexiones.
-- **Aprobar, programar y publicar.** Esas etapas no se tocan desde el conector.
+- **Crear una conexión por cada IA,** con su nombre y lo que puede tocar. Puede quitar una sin tocar las demás.
+- **Ver cuándo se usó por última vez** cada una.
+- **Decidir.** Tú aprobar, programar, publicar o borrar solo lo haces cuando él te lo pide. Para borrar, además, después de que lo confirme.
 
-**Si varias IA comparten la dirección,** desde dentro son la misma: todo queda apuntado con origen `claude`, aunque lo cargue otra, y no se puede quitar el acceso a una sola. Si hace falta separarlas, dale a cada una su llave de la API.
+Lo que crea una conexión queda apuntado con origen `claude` y el nombre de la conexión, para saber quién lo hizo.
+
+**Los permisos de una conexión:**
+
+| Permiso | Qué deja hacer |
+|---|---|
+| `marcas:leer`, `marcas:escribir` | Ver las marcas; crearlas, completarlas y subir su logo y sus imágenes |
+| `campanas:leer`, `campanas:escribir` | Ver las campañas; crearlas y cambiarlas |
+| `publicaciones:leer`, `publicaciones:escribir` | Ver el calendario; crear y cambiar publicaciones en idea, guion o diseño, y subir sus imágenes y vídeos |
+| `publicaciones:publicar` | Pasarlas a aprobado, programado o publicado, y cambiarlas en cualquier etapa |
+| `resultados:escribir` | Apuntar el alcance, los me gusta, los clics… |
+| `archivos:escribir` | Subir archivos sueltos a la biblioteca de Mi negocio › Archivos |
+| `borrar` | Quitar lo que el dueño pida, aunque no lo haya creado la conexión |
+
+Hay más permisos (`clientes`, `leads`, `catalogo`, `documentos`, `cobros`, `trabajo`, `paginas`, `gastos`, `espacios`, `ajustes`, `archivos:leer` y `portal`) para las partes de la app que el conector irá abriendo. Hoy no tienen herramientas.
 
 **Lo que el conector nunca hace,** aunque se lo pidas:
 
-- Aprobar, programar o publicar.
-- Cambiar una publicación que ya está en diseño, aprobada, programada o publicada.
-- Quitar algo que no creó este conector, o una publicación que ya no está en «idea».
-- Borrar marcas o campañas.
 - Terminar una campaña, o cambiar una que ya terminó.
 - Tocar los anuncios de una campaña o lo gastado.
-- Ver clientes, facturas, gastos, tareas o cualquier otra parte del negocio.
+- Borrar marcas o campañas.
+- Borrar del todo: lo que quita queda guardado en Supabase y se puede recuperar.
 
 ## Las herramientas
 
-Hay diez. Las tres primeras solo leen.
+Hay dieciséis, pero cada conexión ve solo las de sus permisos. Las cuatro primeras solo leen.
 
 ### `ver_negocio`
 
 Sin parámetros. Úsala siempre la primera. Devuelve un JSON con:
 
 - `hoy`: la fecha de hoy en Venezuela.
-- `marcas`: de cada una, `id`, `nombre`, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia_semanal`, `llamada_a_la_accion` y `enlace`.
+- `esta_conexion`: su `nombre` y sus `permisos`.
+- `marcas`: de cada una, `id`, `nombre`, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia_semanal`, `llamada_a_la_accion`, `enlace`, `tiene_logo` (sí o no) e `imagenes` (cuántas tiene).
 - `campanas`: las que no han terminado, con `id`, `nombre`, `marca`, `estado` (`planned` es planificada y `active` es en marcha), `desde`, `hasta`, `objetivo`, `tipo`, `enlace`, `mensaje_clave` y `por_semana`.
 - `este_mes_por_etapa`: cuántas publicaciones hay en cada etapa.
 - `proximas`: las 15 siguientes que aún no han salido.
 - `formatos`, `papeles` y `categorias`: los valores que se admiten.
+
+### `ver_marca`
+
+Parámetro: `marca` (id o nombre). Devuelve todo lo de una marca: sus datos, `colores`, `grupos_hashtags`, `tipografia`, `pautas`, `icono`, su `logo` e `imagenes` (cada una con su `id`, `titulo`, `nota` y un `enlace` para verla durante una hora) y sus `campanas`.
 
 ### `ver_calendario`
 
@@ -148,7 +169,9 @@ Devuelve una línea por publicación, con su id, hasta 300. Si una fecha está m
 
 ### `ver_publicacion`
 
-Parámetro: `id`. Devuelve todo lo de una publicación, incluidos `guion`, `copy`, `notas`, `enlace` y `resultados`. Los resultados vienen con sus claves en inglés: `reach`, `likes`, `comments`, `saves`, `shares`, `clicks` y `follows`. El campo `origen` dice quién la creó: `estudio`, `claude` (este conector) o `api`.
+Parámetro: `id`. Devuelve todo lo de una publicación, incluidos `guion`, `copy`, `copy_facebook`, `notas`, `enlace` y `resultados`. Los resultados vienen con sus claves en inglés: `reach`, `likes`, `comments`, `saves`, `shares`, `clicks` y `follows`. El campo `origen` dice quién la creó: `estudio`, `claude` (este conector) o `api`.
+
+También trae sus imágenes y vídeos: `portada` (la que se ve en el calendario) y `archivos`, cada uno con su `id`, `nombre`, `tipo` y un `enlace` que vale una hora.
 
 ### `crear_publicaciones`
 
@@ -156,11 +179,15 @@ Parámetro: `publicaciones`, una lista de 1 a 60. Es todo o nada: si una tiene u
 
 ### `editar_publicacion`
 
-Parámetros: `id` y `cambios`. Manda solo los campos que cambian; el resto queda igual. Solo funciona en «idea» y «guion».
+Parámetros: `id` y `cambios`. Manda solo los campos que cambian; el resto queda igual. Sin el permiso de publicar, solo funciona en «idea» y «guion». Con él, en cualquier etapa.
+
+### `apuntar_resultados`
+
+Parámetros: `id`, `resultados` y, si la tienes, `enlace` (la publicación en la red). En `resultados` van `alcance`, `me_gusta`, `comentarios`, `guardados`, `compartidos`, `clics` y `seguidores`, como números enteros. Solo cambia los que mandes; los demás se quedan.
 
 ### `borrar_publicacion`
 
-Parámetro: `id`. Solo quita ideas que creó este conector y que siguen en «idea».
+Parámetros: `id` y `confirmado`. Sin más, solo quita ideas que creó un conector y que siguen en «idea». Con el permiso `borrar` quita cualquiera, pero solo si el dueño lo pidió y lo confirmó: entonces manda `confirmado` en `true`. Se puede recuperar.
 
 ### `crear_marcas`
 
@@ -169,6 +196,40 @@ Parámetro: `marcas`, una lista de 1 a 20. Si ya existe una con el mismo nombre 
 ### `editar_marca`
 
 Parámetros: `marca` (id o nombre) y `cambios`. Manda solo lo que cambia.
+
+### `subir_archivo`
+
+Sube una imagen, un vídeo o un documento y lo deja en su sitio. El archivo puede venir de dos maneras, pero solo de una a la vez:
+
+- `enlace`: una dirección https pública. También vale un enlace de Google Drive o de Dropbox compartido con «cualquiera con el enlace», o lo que exporta Canva.
+- `contenido`: el archivo en base64, hasta 8 MB, con su `nombre` y la extensión (`logo.png`). Es para lo pequeño, como un SVG o un icono.
+
+| Parámetro | Qué es |
+|---|---|
+| `para` | `logo_marca`, `recurso_marca` (una imagen más de la marca), `publicacion` (su imagen o vídeo) o `biblioteca` (Mi negocio › Archivos) |
+| `marca` | Para `logo_marca` y `recurso_marca`: id o nombre |
+| `publicacion` | Para `publicacion`: su id |
+| `titulo`, `nota` | Para `recurso_marca`: cómo se llama la imagen y una nota corta |
+| `portada` | Para `publicacion`: si es la que se ve en el calendario. Si no lo dices, solo lo es cuando aún no tiene ninguna |
+| `nombre` | El nombre del archivo, con su extensión |
+
+A una marca solo van imágenes (png, jpg, webp, gif, avif o svg). A una publicación, imágenes o vídeos (mp4, webm o mov). A la biblioteca, también PDF, documentos de Office, audio y fuentes. El tope es de 50 MB por archivo.
+
+Un logo nuevo sustituye al anterior. Las imágenes de una publicación se suman: un carrusel lleva varias.
+
+### `pedir_subida` y `terminar_subida`
+
+Para quien puede mandar archivos por HTTP, como Claude Code o un programa, y tiene el archivo en su equipo. `pedir_subida` lleva los mismos parámetros que `subir_archivo` (menos `enlace` y `contenido`), con el `nombre` obligatorio. Devuelve:
+
+- `url` y `metodo` (`PUT`): adónde mandar el archivo, tal cual, en el cuerpo.
+- `cabeceras`: el `content-type` que hay que poner.
+- `subida`: el vale para `terminar_subida`. Vale 2 horas y solo para esta conexión.
+
+Después de subirlo, `terminar_subida` con su `subida` lo deja en la marca, la publicación o la biblioteca.
+
+### `quitar_archivo`
+
+Parámetros: `para` (`logo_marca`, `recurso_marca` o `publicacion`), la `marca` o la `publicacion`, y en las dos últimas el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
 
 ### `crear_campanas`
 
@@ -191,17 +252,21 @@ Parámetros: `campana` (id o nombre) y `cambios`. Manda solo lo que cambia. Sus 
 | `categoria` | No | `Lanzamiento`, `Producto`, `Educativo`, `Testimonio`, `Detrás de cámaras`, `Promoción`, `Comunidad` o `Tendencia`. Si falta, `Producto` |
 | `pilar` | No | Uno de los pilares de la marca. Hasta 120 |
 | `campana` | No | Id o nombre de una campaña que exista. Vacío la saca de la campaña |
-| `estado` | No | `idea` o `guion` |
+| `estado` | No | `idea` o `guion`. Con el permiso de publicar, también `diseno`, `aprobado`, `programado` o `publicado`, solo si el dueño lo pide |
 | `guion` | No | Guion visual, por tiempos o por diapositivas. Hasta 4000 |
 | `copy` | No | El texto para Instagram. Hasta 2200 |
+| `copy_facebook` | No | El texto para Facebook, si es distinto. Hasta 5000 |
 | `hashtags` | No | Separados por espacios, hasta 600. Si faltan, los de la marca |
 | `notas` | No | Indicaciones para producirla. Hasta 2000 |
+| `enlace` | No | La publicación ya en la red: `https://…` |
+
+Las imágenes y los vídeos no van aquí: se suben con `subir_archivo`.
 
 **Tres cosas que no avisan:**
 
 - Un texto que pasa del límite **se corta** sin error. Cuenta los caracteres antes.
 - Un `papel` o una `categoria` que no existen se cambian por el valor por defecto al crear.
-- Al editar, cualquier `estado` que no sea `guion` deja la publicación en `idea`.
+- Sin el permiso de publicar, cualquier `estado` que no sea `guion` deja la publicación en `idea`.
 
 ## Los campos de una marca
 
@@ -307,7 +372,7 @@ Sirve para lo mismo y para más cosas: campañas, resultados y, con permiso, pro
 
 ## Conectarse
 
-1. El dueño crea la llave en **Negocio › Mi negocio › Conexiones › API de Negocio › Nueva llave**, con el nombre de la aplicación y lo que puede hacer. Se enseña una sola vez y empieza por `nk_`.
+1. El dueño crea la llave en **Negocio › Mi negocio › Conexiones › Conexiones MCP y API › Nueva conexión**, con el nombre de la aplicación y lo que puede hacer. Se enseña una sola vez y empieza por `nk_`.
 2. La llave va en la cabecera de cada petición:
 
 ```bash
@@ -421,7 +486,7 @@ No lo prometas ni lo intentes:
 - **Traer los resultados solos.** Se apuntan a mano o por la API.
 - **Entrar con OAuth** para aplicaciones de terceros. De momento, solo llaves.
 - **Avisos automáticos (webhooks)** cuando algo cambia. Usa `cambiadas_desde` cada cierto tiempo.
-- **Subir imágenes o vídeos.** Ni el conector ni la API aceptan archivos.
+- **Subir imágenes o vídeos por la API.** Solo el conector acepta archivos.
 - **Los anuncios de una campaña** (presupuesto, gasto y clics de cada uno). Se ven y se cambian solo en las apps del estudio, en el escritorio y en el teléfono.
 - **Borrar por la API.**
 

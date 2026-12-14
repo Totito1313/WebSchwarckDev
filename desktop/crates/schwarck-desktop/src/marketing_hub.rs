@@ -29,7 +29,7 @@ pub const HUB_WIDGETS: &[WidgetSpec] = &[
     WidgetSpec { id: "mix", title: "Formatos y embudo", desc: "El reparto del mes por formato y por papel en el embudo.", icon: IconName::ChartPie, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetSpec { id: "pillars", title: "Pilares", desc: "De qué habla el contenido del mes, por pilar.", icon: IconName::Bookmark, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetSpec { id: "cadence", title: "Ritmo", desc: "Publicadas por semana (las últimas ocho) frente a la cadencia de las marcas.", icon: IconName::ChartColumn, sizes: ALL_WIDGET_SIZES, default_size: "m" },
-    WidgetSpec { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetSpec { id: "claude", title: "Conector MCP", desc: "Si el conector MCP está conectado y lo que agregó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
 /// El tablero, con la disposición de siempre: el visor del feed ocupa dos filas, con las campañas y
@@ -387,10 +387,10 @@ fn claude_widget(app: &SchwarckApp, shown: &Shown, today: &str, p: Palette, cx: 
         .gap_token(Space::M)
         .px(px(6.0))
         .child(div().flex().items_center().gap_token(Space::S).child(hero_chip(status.0, status.1, ChipVariant::Soft, None, false, p)))
-        .child(div().flex().items_baseline().gap(px(6.0)).child(div().text_size(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(this_month.to_string())).child(muted_text("cargadas por Claude este mes", p)))
+        .child(div().flex().items_baseline().gap(px(6.0)).child(div().text_size(px(28.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(this_month.to_string())).child(muted_text("agregadas por MCP este mes", p)))
         .child(div().text_xs().text_color(p.muted).child(format!("{} en total. Entran como Idea o Guion y las sigues tú.", by_claude.len())))
-        .child(hero_button_icon("mk-hub-claude", IconName::Sparkles, "Conectar Claude", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx))));
-    widget_pro("Claude", Some("Tu calendario con Claude".into()), None, false, body, p)
+        .child(hero_button_icon("mk-hub-claude", IconName::Sparkles, "Conectar MCP", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx))));
+    widget_pro("Conector MCP", Some("Tu calendario por MCP".into()), None, false, body, p)
 }
 
 /* ── Piezas comunes ────────────────────────────────────────────────────── */

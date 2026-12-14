@@ -7,7 +7,7 @@ import * as Clipboard from "expo-clipboard";
 import { useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Image, Text, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 
 import { openSafeHttpUrl } from "@/lib/safe-url";
@@ -50,7 +50,8 @@ import type { NgPeriod } from "@/lib/negocio-calc";
 import { brandColor, leadName, stageOf } from "@/lib/negocio-leads";
 import { AD_STATUS, OBJECTIVES, adTotals, adsOf, cleanLink, withAd, withoutAd } from "@/lib/negocio-ajustes";
 import type { NgAd } from "@/lib/negocio-ajustes";
-import { genCrmId } from "@/lib/negocio-storage";
+import { isSvgFile, isVideoFile, useStorageUrl } from "@/lib/negocio-media";
+import { genCrmId, storageUri } from "@/lib/negocio-storage";
 import {
   CAMPAIGN_COLORS,
   CAMPAIGN_ORDER,
@@ -121,13 +122,28 @@ import type {
 import { hapticSuccess, hapticTap } from "@/lib/portal-store";
 
 import { BrandMark } from "./NegocioLeads";
-import { NgBlockTitle, NgList, NgPills, NgRow, useNgUi } from "./NegocioKit";
+import { NgBlockTitle, NgList, NgMediaStrip, NgPills, NgRow, useNgUi } from "./NegocioKit";
+import type { NgMediaItem } from "./NegocioKit";
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 // ── Piezas ──
 
-/** Portada de una publicación: su color (o el de la marca) con el icono del formato. */
+/** Las imágenes y los vídeos de una publicación, con su portada marcada. */
+function postMedia(p: NgPost): NgMediaItem[] {
+  const items: NgMediaItem[] = (p.media || []).map((m) => ({ id: m.id, url: storageUri(m), type: m.type, name: m.name, main: storageUri(m) === p.assetUrl }));
+  if (p.assetUrl && !items.some((x) => x.main)) items.unshift({ id: "portada", url: p.assetUrl, label: "Portada", main: true });
+  return items;
+}
+
+/** El logo y las imágenes de una marca. */
+function brandMedia(b: NgBrand): NgMediaItem[] {
+  const items: NgMediaItem[] = (b.assets || []).filter((a) => a.url).map((a) => ({ id: a.id, url: a.url, label: a.title || "Imagen" }));
+  if (typeof b.logo === "string" && b.logo) items.unshift({ id: "logo", url: b.logo, label: "Logo", main: true });
+  return items;
+}
+
+/** Portada de una publicación: su imagen si la tiene; si no, su color (o el de la marca) con el icono del formato. */
 function Cover({
   post,
   brand,
@@ -140,12 +156,20 @@ function Cover({
   radius?: number;
 }): JSX.Element {
   const c = post.color || brandColor(brand);
+  const cover = typeof post.assetUrl === "string" ? post.assetUrl : "";
+  const ref = (post.media || []).find((m) => storageUri(m) === cover);
+  const video = !!cover && isVideoFile(ref?.type, cover);
+  const uri = useStorageUrl(cover && !video && !isSvgFile(cover) ? cover : null);
+  const [broken, setBroken] = useState(false);
+  if (uri && !broken) {
+    return <Image source={{ uri }} onError={() => setBroken(true)} resizeMode="cover" accessibilityLabel={post.title || "Portada"} style={{ width: size, height: size, borderRadius: radius, backgroundColor: c }} />;
+  }
   return (
     <View
       style={{ width: size, height: size, borderRadius: radius, backgroundColor: c }}
       className="items-center justify-center"
     >
-      <PortalIcon name={formatOf(post).icon} size={size * 0.42} color="#ffffff" />
+      <PortalIcon name={video ? "play" : formatOf(post).icon} size={size * 0.42} color="#ffffff" />
     </View>
   );
 }
@@ -1632,6 +1656,12 @@ export function PostHoja({
         />
       </FormCard>
 
+      {existing ? (
+        <FormCard title="Imágenes y vídeos" icon="picture">
+          <NgMediaStrip items={postMedia(p)} empty="Todavía no tiene imágenes ni vídeos." />
+        </FormCard>
+      ) : null}
+
       <FormCard title="Copy para Instagram" icon="logo-instagram" badge={<Text className="text-[11px] text-muted">{igLen} / 2200</Text>}>
         <View className="flex-row flex-wrap gap-1.5">
           {COPY_TEMPLATES.map((t) => (
@@ -2383,6 +2413,12 @@ export function BrandHoja({ id }: { id?: string | null }): JSX.Element {
           <FieldBox label="A qué se dedica" value={b.industry || ""} onChangeText={(v) => edit({ ...b, industry: v })} placeholder="App de finanzas…" maxLength={120} />
         </View>
       </View>
+
+      {existing ? (
+        <FormCard title="Logo e imágenes" icon="picture">
+          <NgMediaStrip items={brandMedia(b)} empty="Todavía no tiene logo ni imágenes." />
+        </FormCard>
+      ) : null}
 
       <FormCard title="Colores" icon="palette">
         <ColorField label="Principal" value={color("primary")} onChange={(x) => setColor("primary", x)} />

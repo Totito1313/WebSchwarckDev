@@ -138,7 +138,7 @@ export function CommandPalette(): JSX.Element {
       add({ id: "crear-resource", group: "Acciones", title: "Compartir recurso", icon: "folder", color: "#387aff", keywords: "archivo enlace documento", run: () => openOverlay({ type: "crear", kind: "resource" }) });
       add({ id: "revisar", group: "Acciones", title: "Revisar entregas del cliente", icon: "bell", keywords: "avisos pendientes", run: () => openOverlay({ type: "revisar" }) });
       add({ id: "metricas", group: "Acciones", title: "Cargar métricas del mes", icon: "chart-line", keywords: "rendimiento alcance seguidores", run: () => openOverlay({ type: "metricas" }) });
-      add({ id: "importar-calendario", group: "Acciones", title: "Importar calendario", subtitle: "Desde Claude o una hoja", icon: "arrow-down-to-line", keywords: "claude csv publicaciones", run: () => openOverlay({ type: "importar-calendario" }) });
+      add({ id: "importar-calendario", group: "Acciones", title: "Importar calendario", subtitle: "Desde un bloque JSON o una hoja", icon: "arrow-down-to-line", keywords: "claude csv publicaciones", run: () => openOverlay({ type: "importar-calendario" }) });
       if (portals.length > 1) {
         add({ id: "portales", group: "Acciones", title: "Cambiar de cliente", icon: "arrows-opposite-to-dots", keywords: "portal espacio", run: () => openOverlay({ type: "portales" }) });
         add({ id: "todos", group: "Acciones", title: "Hoy en todos los clientes", icon: "sun", keywords: "resumen general", run: () => openOverlay({ type: "todos" }) });
@@ -190,7 +190,7 @@ export function CommandPalette(): JSX.Element {
       add({ id: "ng-tarea", group: "Negocio", title: "Nueva tarea", icon: "square-check", color: "#8e5bd6", keywords: "pendiente todo", run: () => negocio({ nuevo: "tarea", s: "trabajo" }) });
       add({ id: "ng-proyecto", group: "Negocio", title: "Nuevo proyecto", icon: "briefcase", keywords: "cliente trabajo", run: () => negocio({ nuevo: "proyecto", s: "trabajo" }) });
       add({ id: "ng-horas", group: "Negocio", title: "Registrar horas", icon: "stopwatch", color: "#387aff", keywords: "tiempo trabajado", run: () => negocio({ nuevo: "horas", s: "horas" }) });
-      add({ id: "ng-portales-admin", group: "Negocio", title: "Administrar portales, permisos y MCP", subtitle: "Crear portales, invitar usuarios, QR y Claude MCP", icon: "globe", color: "#00b8d4", keywords: "portal admin usuarios permisos qr mcp claude accesos", run: () => negocio({ s: "portales" }) });
+      add({ id: "ng-portales-admin", group: "Negocio", title: "Administrar portales, permisos y MCP", subtitle: "Crear portales, invitar usuarios, QR y conector MCP", icon: "globe", color: "#00b8d4", keywords: "portal admin usuarios permisos qr mcp claude accesos", run: () => negocio({ s: "portales" }) });
       if (ng.data) {
         add({
           id: "ng-pagina",

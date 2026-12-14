@@ -4814,7 +4814,7 @@ function OverlayRouter({ overlay }: { overlay: NonNullable<ActiveOverlay> }): JS
       },
       {
         key: "import",
-        label: "Importar de Claude",
+        label: "Importar calendario",
         sub: "Carga varias publicaciones desde JSON",
         icon: "sparkles-outline",
         color: "#00b8d4",

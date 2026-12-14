@@ -327,7 +327,7 @@ pub fn render_marketing(app: &SchwarckApp, p: Palette, cx: &mut Context<Schwarck
     let new_btn = hero_button_md("mk-new", Some(IconName::Plus), "Nueva publicación", BtnVariant::Primary, p)
         .on_click(cx.listener(|this, _ev, _w, cx| this.mk_new_post(None, None, None, None, cx)));
     // F11: Claude ve tus marcas y carga el calendario del mes (`negocio-mcp`).
-    let claude_btn = hero_button_md("mk-claude", Some(IconName::Sparkles), "Conectar Claude", BtnVariant::Secondary, p)
+    let claude_btn = hero_button_md("mk-claude", Some(IconName::Sparkles), "Conectar MCP", BtnVariant::Secondary, p)
         .on_click(cx.listener(|this, _ev, _w, cx| this.mk_open_claude(cx)));
     // Arriba a la derecha: la marca (un desplegable con el icono de cada una), Claude y «Nueva».
     let mut actions = div().flex().flex_wrap().items_center().gap_token(Space::S);

@@ -191,7 +191,7 @@ export function MiNegocioSection({ data }: { data: NgData }): JSX.Element {
       description: spaces.length ? spaces.map((x) => x.space.key || x.space.name).slice(0, 6).join(" · ") : "Tus frentes de trabajo",
     },
     { tab: "archivos", icon: "files", color: "#475569", title: "Archivos", description: "Recibos, logos, fotos y copias en Supabase" },
-    { tab: "conexiones", icon: "globe", color: "#0071bc", title: "Conexiones", description: "Supabase, la web, Claude y las llaves de la API" },
+    { tab: "conexiones", icon: "globe", color: "#0071bc", title: "Conexiones", description: "Supabase, la web, el conector MCP y las llaves de la API" },
     { tab: "copia", icon: "arrow-down-to-line", color: "#f97316", title: "Copia de seguridad", description: "Todo tu Negocio en un archivo" },
   ];
 

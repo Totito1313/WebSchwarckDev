@@ -66,10 +66,10 @@ pub const HOME_WIDGETS_CATALOG: &[WidgetMeta] = &[
     WidgetMeta { id: "mk_week", title: "Marketing esta semana", desc: "Lo que sale en los próximos siete días y lo que espera aprobación.", icon: IconName::Megaphone, sizes: ALL_WIDGET_SIZES, default_size: "m" },
     WidgetMeta { id: "campaigns", title: "Campañas en marcha", desc: "Su avance en publicaciones y en leads.", icon: IconName::Flag, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetMeta { id: "portal", title: "Portal de clientes", desc: "Portales activos, lo que te enviaron y las peticiones.", icon: IconName::Smartphone, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    WidgetMeta { id: "claude", title: "Claude", desc: "Si Claude está conectado y lo que cargó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "claude", title: "Conector MCP", desc: "Si el conector MCP está conectado y lo que agregó este mes.", icon: IconName::Sparkles, sizes: ALL_WIDGET_SIZES, default_size: "s" },
     WidgetMeta { id: "spaces", title: "Espacios", desc: "Cada espacio con sus tareas abiertas y sus horas del mes.", icon: IconName::Folder, sizes: ALL_WIDGET_SIZES, default_size: "m" },
     WidgetMeta { id: "backup", title: "Copia de seguridad", desc: "Cuándo fue la última y hacer otra con un toque.", icon: IconName::ShieldCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
-    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y Claude: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
+    WidgetMeta { id: "health", title: "Conexiones", desc: "Supabase, la web y el conector MCP: si responden y cuánto tardan.", icon: IconName::CloudCheck, sizes: ALL_WIDGET_SIZES, default_size: "s" },
 ];
 
 pub struct ShortcutMeta {
@@ -439,13 +439,13 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
             let connected = app.neg.health.as_ref().and_then(|r| r.negocio_mcp.as_ref()).is_some();
             let body = feature_line(expanded)
                 .child(hero_chip(if connected { "Conectado" } else { "Sin comprobar" }, if connected { Tone::Success } else { Tone::Default }, ChipVariant::Soft, None, false, p))
-                .child(div().flex().items_baseline().gap(px(6.0)).child(sw_figure(by_claude.to_string(), 26.0, p.fg)).child(div().text_xs().text_color(p.muted).child("cargadas este mes")))
-                .child(hero_button_icon("hw-claude", IconName::Sparkles, "Conectar Claude", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                .child(div().flex().items_baseline().gap(px(6.0)).child(sw_figure(by_claude.to_string(), 26.0, p.fg)).child(div().text_xs().text_color(p.muted).child("agregadas por MCP este mes")))
+                .child(hero_button_icon("hw-claude", IconName::Sparkles, "Conectar MCP", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
                         this.mk_open_claude(cx);
                     }
                 })));
-            widget_pro("Claude", None, act, false, body, p).into_any_element()
+            widget_pro("Conector MCP", None, act, false, body, p).into_any_element()
         }
         "spaces" => {
             let act = widget_header_with_ctx("spaces", editing, Some(go(Section::Espacios, "Espacios", "sps", cx)), p, cx);
@@ -488,7 +488,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
         _ => {
             let act = widget_header_with_ctx("health", editing, None, p, cx);
             let body: AnyElement = match app.neg.health.as_ref() {
-                None => feature_empty(IconName::CloudCheck, "Sin comprobar", "Mide Supabase, la web y Claude.", hero_button_icon("hw-health-check", IconName::ArrowsRotateRight, if app.neg.health_busy { "Comprobando…" } else { "Comprobar" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
+                None => feature_empty(IconName::CloudCheck, "Sin comprobar", "Mide Supabase, la web y el conector MCP.", hero_button_icon("hw-health-check", IconName::ArrowsRotateRight, if app.neg.health_busy { "Comprobando…" } else { "Comprobar" }, BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
                     if !this.home_editing {
                         this.neg_check_health(cx);
                     }

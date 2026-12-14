@@ -1,26 +1,33 @@
-//! Las llaves de la API de Negocio (`supabase/functions/negocio-api`): una por cada aplicación que
-//! se conecta, con permisos concretos. La base solo guarda su huella, así que la llave entera se ve
-//! una vez, al crearla. La guía para quien conecta está en `docs/api-negocio.md`.
+//! Las conexiones de Negocio: una llave `nk_…` por cada IA o aplicación, con sus permisos. La misma
+//! llave vale para el conector de IA (`supabase/functions/negocio-mcp`, en su dirección) y para la API
+//! (`supabase/functions/negocio-api`). La base solo guarda su huella, así que la llave entera se ve
+//! una vez, al crearla. Las guías para quien conecta están en `docs/guia-ia-negocio.md` y
+//! `docs/api-negocio.md`.
 
 use crate::portal_io::{PortalConn, human};
 use crate::{CoreError, DEFAULT_SUPABASE_URL, Result};
 use serde::Deserialize;
 use serde_json::json;
 
-/// Los permisos: (clave, nombre, qué deja hacer). Son los que conoce la base.
-pub const SCOPES: [(&str, &str, &str); 8] = [
-    ("publicaciones:leer", "Leer publicaciones", "El calendario, los copys y sus resultados"),
-    ("publicaciones:escribir", "Escribir publicaciones", "Crearlas y cambiarlas mientras se preparan"),
-    ("publicaciones:publicar", "Programar y publicar", "Pasarlas a «Aprobado», «Programado» o «Publicado»"),
+/// Los permisos que se pueden dar hoy: (clave, nombre, qué deja hacer). Son los que ya usa el
+/// conector; la base admite además los de Ventas, Trabajo, Dinero, Negocio y el Portal, que se irán
+/// sumando aquí cuando el conector los use.
+pub const SCOPES: [(&str, &str, &str); 10] = [
+    ("publicaciones:leer", "Leer publicaciones", "El calendario, los copys, sus imágenes y sus resultados"),
+    ("publicaciones:escribir", "Escribir publicaciones", "Crearlas, cambiarlas mientras se preparan y subir sus imágenes y vídeos"),
+    ("publicaciones:publicar", "Aprobar, programar y publicar", "Pasarlas a «Aprobado», «Programado» o «Publicado» cuando se lo pidas"),
     ("resultados:escribir", "Apuntar resultados", "Alcance, interacción y clics de lo publicado"),
     ("campanas:leer", "Leer campañas", "Fechas, objetivo, enlace y presupuesto"),
     ("campanas:escribir", "Escribir campañas", "Crearlas y cambiarlas"),
-    ("marcas:leer", "Leer marcas", "Tono, público, pilares y colores"),
-    ("marcas:escribir", "Escribir marcas", "Crearlas y cambiarlas"),
+    ("marcas:leer", "Leer marcas", "Tono, público, pilares, colores, logo e imágenes"),
+    ("marcas:escribir", "Escribir marcas", "Crearlas, cambiarlas y subir su logo y sus imágenes"),
+    ("archivos:escribir", "Subir a la biblioteca", "Archivos sueltos en Mi negocio › Archivos"),
+    ("borrar", "Borrar cuando se lo pidas", "Quitar lo que le pidas y confirmes; se puede recuperar"),
 ];
 
 /// Los permisos juntos que se piden casi siempre, para no elegirlos de uno en uno.
-pub const PRESETS: [(&str, &str, &str); 4] = [
+pub const PRESETS: [(&str, &str, &str); 5] = [
+    ("marketing", "Todo Marketing", "Para el conector MCP: marcas, campañas y calendario con sus imágenes y vídeos, aprobar y publicar cuando se lo pidas y apuntar resultados. No borra"),
     ("read", "Solo leer", "Para un panel o un informe: ve todo y no cambia nada"),
     ("plan", "Cargar el calendario", "Ve tus marcas y campañas, y crea y edita publicaciones sin aprobarlas ni programarlas"),
     ("publish", "Publicar y medir", "Para una app que publica por ti: las programa, las da por publicadas y apunta sus resultados"),
@@ -30,6 +37,7 @@ pub const PRESETS: [(&str, &str, &str); 4] = [
 /// Los permisos de un conjunto; nada si es «Elegir los permisos» o no existe.
 pub fn preset_scopes(preset: &str) -> Vec<&'static str> {
     let keep: fn(&str) -> bool = match preset {
+        "marketing" => |s| s != "borrar",
         "read" => |s| s.ends_with(":leer"),
         "plan" => |s| s.ends_with(":leer") || s == "publicaciones:escribir",
         "publish" => |s| s.ends_with(":leer") || s.starts_with("publicaciones:") || s == "resultados:escribir",
@@ -54,13 +62,26 @@ pub struct ApiKey {
 pub fn scopes_text(scopes: &[String]) -> String {
     let has = |k: &str| scopes.iter().any(|s| s == k);
     let mut out = Vec::new();
-    for (res, label) in [("publicaciones", "Publicaciones"), ("campanas", "Campañas"), ("marcas", "Marcas"), ("resultados", "Resultados")] {
-        let verbs: Vec<&str> = [("leer", "leer"), ("escribir", if res == "resultados" { "apuntar" } else { "escribir" }), ("publicar", "publicar")].into_iter().filter(|(v, _)| has(&format!("{res}:{v}"))).map(|(_, t)| t).collect();
+    for (res, label) in [("publicaciones", "Publicaciones"), ("campanas", "Campañas"), ("marcas", "Marcas"), ("resultados", "Resultados"), ("archivos", "Biblioteca")] {
+        let verbs: Vec<&str> = [("leer", "leer"), ("escribir", if res == "resultados" || res == "archivos" { "subir" } else { "escribir" }), ("publicar", "publicar")]
+            .into_iter()
+            .map(|(v, t)| (v, if res == "resultados" && v == "escribir" { "apuntar" } else { t }))
+            .filter(|(v, _)| has(&format!("{res}:{v}")))
+            .map(|(_, t)| t)
+            .collect();
         if let Some((last, rest)) = verbs.split_last() {
             out.push(format!("{label}: {}", if rest.is_empty() { last.to_string() } else { format!("{} y {last}", rest.join(", ")) }));
         }
     }
+    if has("borrar") {
+        out.push("Borrar si se lo pides".into());
+    }
     out.join(" · ")
+}
+
+/// La dirección para el conector de IA (Claude: Ajustes › Conectores › Añadir conector personalizado).
+pub fn mcp_url(token: &str) -> String {
+    format!("{DEFAULT_SUPABASE_URL}/functions/v1/negocio-mcp/{token}")
 }
 
 /// Dónde empieza la API.
@@ -99,14 +120,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scopes_are_the_ones_the_database_and_the_function_know() {
-        let sql = include_str!("../../../../supabase/migrations/20261211200000_negocio_api_keys.sql");
-        let func = include_str!("../../../../supabase/functions/negocio-api/index.ts");
-        let line = func.lines().find(|l| l.starts_with("export const SCOPES")).expect("los permisos de la función");
-        assert_eq!(line.matches(':').count(), SCOPES.len());
+    fn scopes_are_the_ones_the_database_and_the_connector_know() {
+        let sql = include_str!("../../../../supabase/migrations/20261214120000_negocio_conexiones_permisos.sql");
+        let func = include_str!("../../../../supabase/functions/negocio-mcp/index.ts");
+        let start = func.find("export const SCOPES = [").expect("los permisos del conector");
+        let list = &func[start..start + func[start..].find("];").expect("fin de la lista")];
         for (k, ..) in SCOPES {
-            assert!(sql.contains(&format!("'{k}'")) && line.contains(&format!("'{k}'")), "{k}");
+            assert!(sql.contains(&format!("'{k}'")) && list.contains(&format!("'{k}'")), "{k}");
         }
+        // Los de Marketing siguen siendo los de la API.
+        let api = include_str!("../../../../supabase/functions/negocio-api/index.ts");
+        let line = api.lines().find(|l| l.starts_with("export const SCOPES")).expect("los permisos de la API");
+        assert!(SCOPES.iter().filter(|(k, ..)| line.contains(&format!("'{k}'"))).count() == 8);
+    }
+
+    #[test]
+    fn presets_and_texts_cover_the_new_permissions() {
+        assert!(!preset_scopes("marketing").contains(&"borrar"));
+        assert!(preset_scopes("marketing").contains(&"archivos:escribir") && preset_scopes("marketing").contains(&"publicaciones:publicar"));
+        let all: Vec<String> = SCOPES.iter().map(|(k, ..)| k.to_string()).collect();
+        assert_eq!(scopes_text(&all), "Publicaciones: leer, escribir y publicar · Campañas: leer y escribir · Marcas: leer y escribir · Resultados: apuntar · Biblioteca: subir · Borrar si se lo pides");
+        assert_eq!(mcp_url("nk_x"), format!("{DEFAULT_SUPABASE_URL}/functions/v1/negocio-mcp/nk_x"));
     }
 
     #[test]
