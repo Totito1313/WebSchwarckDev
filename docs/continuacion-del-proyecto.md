@@ -192,6 +192,8 @@ Hoy pasan 282 pruebas. Para compilar el `.exe` y dejarlo en el Escritorio de Win
 
 Si el programa está abierto, Windows no deja sustituirlo y la copia falla: el dueño tiene que cerrarlo. Después, compara la huella de los dos archivos con `Get-FileHash`.
 
+**El icono del `.exe`** es el del estudio, el mismo de la app del teléfono. Está en `crates/schwarck-desktop/resources/schwarck.ico` y `build.rs` lo mete al compilar, junto con el nombre «Schwarck» que sale en el Administrador de tareas. GPUI usa ese mismo icono para la ventana y la barra de tareas. Si cambia el icono del estudio, se vuelve a hacer con `desktop\scripts\make-icon.ps1`.
+
 **Ver las pantallas sin abrir la ventana.** Dibuja capturas con datos de mentira:
 
 ```bash
