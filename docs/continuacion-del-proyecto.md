@@ -221,7 +221,7 @@ import 'https://raw.githubusercontent.com/Totito1313/WebSchwarckDev/<commit comp
 
 1. Haz el commit y súbelo. Comprueba por SHA-256 que los nueve archivos de esa dirección son los locales.
 2. Publica y mira en los registros (`function_edge_logs`) que contesta la versión nueva. Con una dirección falsa tiene que dar 404.
-3. Para volver atrás, publica lo mismo con el commit anterior. La versión 7 es `f43c40226f69`.
+3. Para volver atrás, publica lo mismo con el commit anterior. La versión 7 es `f43c402`, la 8 `6d170fa` y la 9 `1e73059` (en la dirección va el commit completo).
 
 El código queda dentro de lo publicado: si GitHub no responde, el conector sigue funcionando.
 
@@ -334,7 +334,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector MCP, con 86 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 8 (Mi negocio y el portal, pendientes de publicar) |
+| `negocio-mcp` | El conector MCP, con 86 herramientas para toda la app, cada parte en su archivo; cada conexión con sus permisos | 9 |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
@@ -409,7 +409,7 @@ El dueño quiere que el conector toque todo, por partes y con su permiso para pu
 1. **Hecho:** permisos por conexión, archivos y Marketing completo.
 2. **Hecha y publicada (15 de diciembre, versión 7):** Ventas. Clientes, leads, catálogo con sus fotos, documentos en borrador con los cálculos del teléfono (probados con `shared/domain-fixtures/finance.json`), emitir (el número lo pone Supabase) y cobros con su recibo. Escribe por `negocio_conector_push` (`20261214150000_negocio_conector_push.sql`), que es `crm_sync_push` de las apps abierto solo a la llave del servidor.
 3. **Hecha y publicada (15 de diciembre, versión 8):** Trabajo, Páginas y Dinero (`trabajo.ts`, `paginas.ts` y `dinero.ts`; lo común, en `comun.ts`). Proyectos, tareas, horas, el temporizador, facturar horas en borrador, páginas en Markdown, gastos con su recibo, proveedores, categorías y el resumen del mes. No necesita migración.
-4. **Hecha (15 de diciembre), falta publicar:** Mi negocio y el portal (`ajustes.ts` y `portal.ts`). Ajustes, espacios, archivos y, en cada portal, mensajes, peticiones, anuncios, reporte, recursos, reuniones, cifras, calendario y contactos. Necesita `20261215120000_portal_papelera.sql`.
+4. **Hecha y publicada (15 de diciembre, versión 9):** Mi negocio y el portal (`ajustes.ts` y `portal.ts`). Ajustes, espacios, archivos y, en cada portal, mensajes, peticiones, anuncios, reporte, recursos, reuniones, cifras, calendario y contactos. Con ella va `20261215120000_portal_papelera.sql`, ya aplicada.
 
 Lo que se dejó fuera a propósito, porque un texto malicioso podría engañar a una IA conectada: cambiar los datos de una forma de cobro que ya existe o ponerla por defecto, dar accesos a los portales y compartir documentos con los clientes. Todo eso se hace en la app.
 
