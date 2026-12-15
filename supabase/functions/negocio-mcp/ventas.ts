@@ -324,8 +324,8 @@ export const VENTAS_TOOLS: Tool[] = [
     name: 'borrar',
     scopes: ['borrar'],
     annotations: { destructiveHint: true },
-    description: 'Quita un cliente (sin documentos), un lead, un servicio del catálogo, un documento en borrador, un proyecto sin documentos emitidos (con sus tareas y sus horas), una tarea (con sus subtareas), un registro de horas sin facturar, una página (con sus subpáginas) o un gasto, solo si el dueño lo pidió y lo confirmó: manda confirmado = true. Se puede recuperar desde Supabase. Pide también el permiso de escribir esa parte.',
-    inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['cliente', 'lead', 'servicio', 'documento', 'proyecto', 'tarea', 'horas', 'pagina', 'gasto'] }, id: { type: 'string', description: 'Su id (o el número de un documento, o la clave de un proyecto o una tarea).' }, confirmado: { type: 'boolean' } }, required: ['tipo', 'id', 'confirmado'], additionalProperties: false },
+    description: 'Quita un cliente (sin documentos), un lead, un servicio del catálogo, un documento en borrador, un proyecto sin documentos emitidos (con sus tareas y sus horas), una tarea (con sus subtareas), un registro de horas sin facturar, una página (con sus subpáginas), un gasto, un archivo suelto de la biblioteca o algo que puso el estudio en un portal (peticion, anuncio, trabajo, recurso, reunion, publicacion_portal, contacto_portal o mensaje), solo si el dueño lo pidió y lo confirmó: manda confirmado = true. Se puede recuperar desde Supabase. Pide también el permiso de escribir esa parte.',
+    inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['cliente', 'lead', 'servicio', 'documento', 'proyecto', 'tarea', 'horas', 'pagina', 'gasto', 'archivo', 'peticion', 'anuncio', 'trabajo', 'recurso', 'reunion', 'publicacion_portal', 'contacto_portal', 'mensaje'] }, id: { type: 'string', description: 'Su id (o el número de un documento, o la clave de un proyecto o una tarea).' }, confirmado: { type: 'boolean' } }, required: ['tipo', 'id', 'confirmado'], additionalProperties: false },
   },
 ];
 
@@ -893,7 +893,7 @@ export function ventas(ctx: Ctx) {
         if (args.confirmado !== true) throw fail('Solo se borra si el dueño lo pidió y lo confirmó: entonces manda confirmado = true.');
         const area: Record<string, [string, string]> = { cliente: ['crm_customers', 'clientes:escribir'], lead: ['crm_leads', 'leads:escribir'], servicio: ['crm_catalog', 'catalogo:escribir'], documento: ['crm_docs', 'documentos:escribir'] };
         const pair = area[args.tipo];
-        if (!pair) throw fail('El tipo tiene que ser cliente, lead, servicio, documento, proyecto, tarea, horas, pagina o gasto.');
+        if (!pair) throw fail('El tipo tiene que ser cliente, lead, servicio, documento, proyecto, tarea, horas, pagina, gasto, archivo, peticion, anuncio, trabajo, recurso, reunion, publicacion_portal, contacto_portal o mensaje.');
         ctx.need(conn, pair[1]);
         let id = String(args.id ?? '');
         let label = '';

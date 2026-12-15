@@ -13,7 +13,8 @@ function top(r, k, cond) {
   const m = /^(eq|neq|gt|gte|lt|lte|is|in|like)\.(.*)$/s.exec(cond);
   if (!m) throw new Error(`filtro sin entender: ${k}=${cond}`);
   const [, op, v] = m;
-  if (op === 'is') return r[k] === null || r[k] === undefined;
+  if (op === 'is') return v === 'null' ? r[k] === null || r[k] === undefined : String(r[k]) === v;
+  if (typeof r[k] === 'boolean') return cmp[op](String(r[k]), v);
   if (op === 'in') return (v.slice(1, -1).match(/"(?:[^"\\]|\\.)*"|[^,]+/g) ?? []).map(unq).includes(r[k]);
   if (op === 'like') return new RegExp(`^${v.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`).test(String(r[k] ?? ''));
   return cmp[op](r[k], v);
@@ -78,8 +79,8 @@ export function install(db, rpc) {
     }
     if (method === 'POST') {
       const ignore = String(init.headers?.prefer ?? '').includes('ignore-duplicates');
-      if (!ignore && body.some((b) => table.some((r) => r.id === b.id))) return json({ message: 'duplicado' }, 409);
-      const made = body.filter((b) => !table.some((r) => r.id === b.id)).map((b) => ({ ...b, created_at: stamp(), server_updated_at: stamp(), deleted_at: null }));
+      if (!ignore && body.some((b) => b.id !== undefined && table.some((r) => r.id === b.id))) return json({ message: 'duplicado' }, 409);
+      const made = body.filter((b) => b.id === undefined || !table.some((r) => r.id === b.id)).map((b) => ({ id: crypto.randomUUID(), ...b, created_at: stamp(), server_updated_at: stamp(), deleted_at: null }));
       table.push(...made);
       return json(made, 201);
     }

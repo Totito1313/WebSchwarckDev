@@ -12,7 +12,7 @@ use serde_json::json;
 /// Los permisos que se pueden dar hoy: (clave, nombre, qué deja hacer). Son los que ya usa el
 /// conector; la base admite además los de Ventas, Trabajo, Dinero, Negocio y el Portal, que se irán
 /// sumando aquí cuando el conector los use.
-pub const SCOPES: [(&str, &str, &str); 26] = [
+pub const SCOPES: [(&str, &str, &str); 33] = [
     ("publicaciones:leer", "Leer publicaciones", "El calendario, los copys, sus imágenes y sus resultados"),
     ("publicaciones:escribir", "Escribir publicaciones", "Crearlas, cambiarlas mientras se preparan y subir sus imágenes y vídeos"),
     ("publicaciones:publicar", "Aprobar, programar y publicar", "Pasarlas a «Aprobado», «Programado» o «Publicado» cuando se lo pidas"),
@@ -38,15 +38,23 @@ pub const SCOPES: [(&str, &str, &str); 26] = [
     ("paginas:escribir", "Escribir páginas", "Crearlas, cambiarlas y subirles imágenes y PDF"),
     ("gastos:leer", "Ver gastos", "Los gastos con su recibo, los proveedores y las categorías"),
     ("gastos:escribir", "Escribir gastos", "Apuntarlos, corregirlos y subir sus recibos"),
+    ("ajustes:leer", "Ver los datos del negocio", "Quién eres, cómo facturas y tus formas de cobro"),
+    ("ajustes:escribir", "Cambiar los datos del negocio", "Y añadir formas de cobro; las que ya tienes solo las cambias tú"),
+    ("espacios:leer", "Ver los espacios", "Su cliente, su tarifa y sus datos fiscales"),
+    ("espacios:escribir", "Cambiar los espacios", "Crearlos, cambiarlos y archivarlos"),
+    ("archivos:leer", "Ver los archivos", "Los de Mi negocio › Archivos y los de cada ficha"),
+    ("portal:leer", "Ver los portales", "Lo de cada cliente y lo que te ha escrito"),
+    ("portal:escribir", "Escribir en los portales", "Lo ve tu cliente. Solo le avisa cuando se lo pidas"),
     ("borrar", "Borrar cuando se lo pidas", "Quitar lo que le pidas y confirmes; se puede recuperar"),
 ];
 
 /// Los permisos juntos que se piden casi siempre, para no elegirlos de uno en uno.
-pub const PRESETS: [(&str, &str, &str); 8] = [
+pub const PRESETS: [(&str, &str, &str); 9] = [
     ("marketing", "Todo Marketing", "Para el conector MCP: marcas, campañas y calendario con sus imágenes y vídeos, aprobar y publicar cuando se lo pidas y apuntar resultados. No borra"),
     ("ventas", "Todo Ventas", "Clientes, leads, catálogo, documentos y cobros: prepara borradores, y los emite y apunta los cobros cuando se lo pidas. No borra"),
     ("trabajo", "Trabajo y Dinero", "Proyectos, tareas, horas, páginas y gastos con su recibo. Para facturar horas hace falta también Ventas. No borra"),
-    ("todo", "Todo", "Marketing, Ventas, Trabajo, Páginas y Dinero, para una sola conexión. No borra"),
+    ("negocio", "Mi negocio y portal", "Tus datos, tus espacios, tus archivos y el portal de tus clientes: solo les avisa cuando se lo pidas. No borra"),
+    ("todo", "Todo", "Todas las partes de la app, también el portal de tus clientes, para una sola conexión. No borra"),
     ("read", "Solo leer", "Para un panel o un informe: ve todo y no cambia nada"),
     ("plan", "Cargar el calendario", "Ve tus marcas y campañas, y crea y edita publicaciones sin aprobarlas ni programarlas"),
     ("publish", "Publicar y medir", "Para una app que publica por ti: las programa, las da por publicadas y apunta sus resultados"),
@@ -57,7 +65,7 @@ pub const PRESETS: [(&str, &str, &str); 8] = [
 pub fn preset_scopes(preset: &str) -> Vec<&'static str> {
     // Las partes de la app.
     fn marketing(s: &str) -> bool {
-        ["publicaciones:", "resultados:", "campanas:", "marcas:", "archivos:"].iter().any(|p| s.starts_with(p))
+        ["publicaciones:", "resultados:", "campanas:", "marcas:"].iter().any(|p| s.starts_with(p)) || s == "archivos:escribir"
     }
     fn ventas(s: &str) -> bool {
         ["clientes:", "leads:", "catalogo:", "documentos:", "cobros:"].iter().any(|p| s.starts_with(p))
@@ -65,10 +73,14 @@ pub fn preset_scopes(preset: &str) -> Vec<&'static str> {
     fn trabajo(s: &str) -> bool {
         ["trabajo:", "paginas:", "gastos:"].iter().any(|p| s.starts_with(p))
     }
+    fn negocio(s: &str) -> bool {
+        ["ajustes:", "espacios:", "archivos:", "portal:"].iter().any(|p| s.starts_with(p))
+    }
     let keep: fn(&str) -> bool = match preset {
         "marketing" => marketing,
         "ventas" => ventas,
         "trabajo" => trabajo,
+        "negocio" => negocio,
         "todo" => |s| s != "borrar",
         "read" => |s| s.ends_with(":leer"),
         "plan" => |s| (marketing(s) && s.ends_with(":leer")) || s == "publicaciones:escribir",
@@ -99,7 +111,6 @@ pub fn scopes_text(scopes: &[String]) -> String {
         ("campanas", "Campañas"),
         ("marcas", "Marcas"),
         ("resultados", "Resultados"),
-        ("archivos", "Biblioteca"),
         ("clientes", "Clientes"),
         ("leads", "Leads"),
         ("catalogo", "Catálogo"),
@@ -108,6 +119,10 @@ pub fn scopes_text(scopes: &[String]) -> String {
         ("trabajo", "Trabajo"),
         ("paginas", "Páginas"),
         ("gastos", "Gastos"),
+        ("ajustes", "Mi negocio"),
+        ("espacios", "Espacios"),
+        ("archivos", "Archivos"),
+        ("portal", "Portal"),
     ] {
         let write = match res {
             "resultados" | "cobros" => "apuntar",
@@ -191,14 +206,16 @@ mod tests {
         let all: Vec<String> = SCOPES.iter().map(|(k, ..)| k.to_string()).collect();
         assert_eq!(
             scopes_text(&all),
-            "Publicaciones: leer, escribir y publicar · Campañas: leer y escribir · Marcas: leer y escribir · Resultados: apuntar · Biblioteca: subir · Clientes: leer y escribir · Leads: leer y escribir · Catálogo: leer y escribir · Documentos: leer, escribir y emitir · Cobros: apuntar · Trabajo: leer y escribir · Páginas: leer y escribir · Gastos: leer y escribir · Borrar si se lo pides"
+            "Publicaciones: leer, escribir y publicar · Campañas: leer y escribir · Marcas: leer y escribir · Resultados: apuntar · Clientes: leer y escribir · Leads: leer y escribir · Catálogo: leer y escribir · Documentos: leer, escribir y emitir · Cobros: apuntar · Trabajo: leer y escribir · Páginas: leer y escribir · Gastos: leer y escribir · Mi negocio: leer y escribir · Espacios: leer y escribir · Archivos: leer y subir · Portal: leer y escribir · Borrar si se lo pides"
         );
         // «Cargar el calendario» y «Publicar y medir» no ven clientes ni facturas.
         for p in ["plan", "publish"] {
-            assert!(!preset_scopes(p).iter().any(|s| ["clientes", "documentos", "cobros", "trabajo", "paginas", "gastos"].iter().any(|r| s.starts_with(r))), "{p}");
+            assert!(!preset_scopes(p).iter().any(|s| ["clientes", "documentos", "cobros", "trabajo", "paginas", "gastos", "ajustes", "espacios", "portal"].iter().any(|r| s.starts_with(r))), "{p}");
         }
         assert_eq!(preset_scopes("ventas").len(), 10);
         assert_eq!(preset_scopes("trabajo").len(), 6);
+        assert_eq!(preset_scopes("negocio").len(), 8);
+        assert!(!preset_scopes("marketing").iter().any(|s| *s == "archivos:leer" || s.starts_with("portal")));
         assert_eq!(preset_scopes("todo").len(), SCOPES.len() - 1);
         assert!(preset_scopes("read").contains(&"documentos:leer") && !preset_scopes("read").iter().any(|s| s.ends_with(":escribir")));
         assert_eq!(mcp_url("nk_x"), format!("{DEFAULT_SUPABASE_URL}/functions/v1/negocio-mcp/nk_x"));
@@ -207,7 +224,7 @@ mod tests {
     #[test]
     fn presets_and_words() {
         let text = |p: &str| scopes_text(&preset_scopes(p).iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(text("read"), "Publicaciones: leer · Campañas: leer · Marcas: leer · Clientes: leer · Leads: leer · Catálogo: leer · Documentos: leer · Trabajo: leer · Páginas: leer · Gastos: leer");
+        assert_eq!(text("read"), "Publicaciones: leer · Campañas: leer · Marcas: leer · Clientes: leer · Leads: leer · Catálogo: leer · Documentos: leer · Trabajo: leer · Páginas: leer · Gastos: leer · Mi negocio: leer · Espacios: leer · Archivos: leer · Portal: leer");
         assert_eq!(text("plan"), "Publicaciones: leer y escribir · Campañas: leer · Marcas: leer");
         assert_eq!(text("publish"), "Publicaciones: leer, escribir y publicar · Campañas: leer · Marcas: leer · Resultados: apuntar");
         assert!(preset_scopes("custom").is_empty() && preset_scopes("").is_empty());
