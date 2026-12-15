@@ -8,13 +8,18 @@
 // valiendo y tiene los permisos de Marketing.
 //
 // MCP por HTTP («Streamable HTTP») sin sesión: cada POST trae un mensaje JSON-RPC y la respuesta va
-// en JSON. Marketing (crm_posts, crm_brands, crm_campaigns) y los archivos del bucket `negocio`
-// (`archivos.ts`); Ventas, en `ventas.ts`, por la misma vía que las apps. Lo que crea entra como «Idea» o «Guion» y llega al escritorio y al teléfono en la
-// siguiente sincronización. Aprueba, programa, publica o borra solo con su permiso y cuando el dueño
-// lo pide (borrar, además, confirmado y con baja suave). Nunca termina una campaña ni toca sus
-// anuncios o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
+// en JSON. Aquí va Marketing (crm_posts, crm_brands, crm_campaigns); los archivos, en `archivos.ts`;
+// Ventas, Trabajo, Páginas y Dinero, cada una en su archivo y por la misma vía que las apps
+// (`comun.ts`). Lo que crea llega al escritorio y al teléfono en la siguiente sincronización; una
+// publicación entra como «Idea» o «Guion». Aprueba, programa, publica o borra solo con su permiso y
+// cuando el dueño lo pide (borrar, además, confirmado y con baja suave). Nunca termina una campaña ni
+// toca sus anuncios o lo gastado. Se despliega con verify_jwt = false: la dirección secreta es la llave.
 
 import { ALLOWED, BUCKET, FileFail, IMAGES, MAX_BYTES, VIDEOS, cleanName, extForMime, fileId, fromBase64, fromLink, mimeForName, objectPath, openTicket, pathOfUri, sealTicket, sha256, storageUri } from './archivos.ts';
+import type { Tool } from './comun.ts';
+import { DINERO_SCOPE_TEXT, DINERO_TOOLS, dinero } from './dinero.ts';
+import { PAGINAS_SCOPE_TEXT, PAGINAS_TOOLS, paginas } from './paginas.ts';
+import { TRABAJO_SCOPE_TEXT, TRABAJO_TOOLS, trabajo } from './trabajo.ts';
 import { VENTAS_SCOPE_TEXT, VENTAS_TOOLS, ventas } from './ventas.ts';
 
 const env = (k: string) => (globalThis as any).Deno?.env.get(k) ?? '';
@@ -87,7 +92,7 @@ const SCOPE_TEXT: Record<string, string> = {
   'marcas:leer': 'ver las marcas', 'marcas:escribir': 'cambiar las marcas', 'campanas:leer': 'ver las campañas', 'campanas:escribir': 'cambiar las campañas',
   'publicaciones:leer': 'ver el calendario', 'publicaciones:escribir': 'cambiar el calendario', 'publicaciones:publicar': 'aprobar, programar o publicar',
   'resultados:escribir': 'apuntar resultados', 'archivos:escribir': 'subir archivos a la biblioteca', 'archivos:leer': 'ver los archivos', borrar: 'borrar',
-  ...VENTAS_SCOPE_TEXT,
+  ...VENTAS_SCOPE_TEXT, ...TRABAJO_SCOPE_TEXT, ...PAGINAS_SCOPE_TEXT, ...DINERO_SCOPE_TEXT,
 };
 /** La dirección de antes: todo Marketing, sin borrar ni la biblioteca. */
 const MARKETING = ['marcas:leer', 'marcas:escribir', 'campanas:leer', 'campanas:escribir', 'publicaciones:leer', 'publicaciones:escribir', 'publicaciones:publicar', 'resultados:escribir'];
@@ -184,17 +189,21 @@ const CAMPAIGN_PROPS: Row = {
 const ID_PROP = { type: 'string', description: 'El id de la publicación.' };
 /** Adónde va un archivo y de dónde sale. */
 const DEST_PROPS: Row = {
-  para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio', 'biblioteca'], description: 'logo_marca: el logo de una marca. recurso_marca: una imagen más de la marca (fotos, capturas, versiones del logo). publicacion: la imagen o el vídeo de una publicación del calendario. servicio: la foto de un servicio del catálogo (sale junto a su línea en los documentos). biblioteca: un archivo suelto en Mi negocio › Archivos.' },
+  para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio', 'recibo', 'pagina', 'biblioteca'], description: 'logo_marca: el logo de una marca. recurso_marca: una imagen más de la marca (fotos, capturas, versiones del logo). publicacion: la imagen o el vídeo de una publicación del calendario. servicio: la foto de un servicio del catálogo (sale junto a su línea en los documentos). recibo: el recibo de un gasto (imagen o PDF). pagina: una imagen o un PDF al final de una página. biblioteca: un archivo suelto en Mi negocio › Archivos.' },
   marca: { type: 'string', description: 'Para logo_marca y recurso_marca: la marca, por su id o su nombre.' },
   publicacion: { type: 'string', description: 'Para publicacion: el id de la publicación.' },
   servicio: { type: 'string', description: 'Para servicio: el servicio del catálogo, por su id o su nombre.' },
-  titulo: { type: 'string', description: 'Para recurso_marca: cómo se llama la imagen (si no, el nombre del archivo).' },
+  gasto: { type: 'string', description: 'Para recibo: el id del gasto.' },
+  pagina: { type: 'string', description: 'Para pagina: la página, por su id o su título.' },
+  titulo: { type: 'string', description: 'Para recurso_marca y pagina: cómo se llama (si no, el nombre del archivo).' },
   nota: { type: 'string', description: 'Para recurso_marca: una nota corta sobre la imagen.' },
   portada: { type: 'boolean', description: 'Para publicacion: si es la imagen que se enseña en el calendario. Por defecto, solo si aún no tiene ninguna.' },
 };
+/** Las partes en las que se puede dejar un archivo. */
+const UPLOADS = ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'gastos:escribir', 'paginas:escribir', 'archivos:escribir'];
 const METRIC_PROPS: Row = Object.fromEntries(['alcance', 'me_gusta', 'comentarios', 'guardados', 'compartidos', 'clics', 'seguidores'].map((k) => [k, { type: 'number', description: 'Un número entero, 0 o más.' }]));
 
-const TOOLS: Row[] = [
+const TOOLS: Tool[] = [
   {
     name: 'ver_negocio',
     scopes: ['marcas:leer', 'campanas:leer', 'publicaciones:leer'],
@@ -289,8 +298,8 @@ const TOOLS: Row[] = [
   },
   {
     name: 'subir_archivo',
-    scopes: ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'archivos:escribir'],
-    description: 'Sube una imagen, un vídeo o un documento y lo deja donde toca: el logo o una imagen de una marca, la imagen o el vídeo de una publicación, la foto de un servicio del catálogo o la biblioteca de archivos. Trae el archivo de un enlace https público (también de Google Drive o Dropbox compartido con «cualquiera con el enlace», o de lo que exporta Canva) o en base64 si es pequeño (hasta 8 MB). Para archivos de tu equipo, usa pedir_subida. Tope: 50 MB.',
+    scopes: UPLOADS,
+    description: 'Sube una imagen, un vídeo o un documento y lo deja donde toca: el logo o una imagen de una marca, la imagen o el vídeo de una publicación, la foto de un servicio del catálogo, el recibo de un gasto, una página o la biblioteca de archivos. Trae el archivo de un enlace https público (también de Google Drive o Dropbox compartido con «cualquiera con el enlace», o de lo que exporta Canva) o en base64 si es pequeño (hasta 8 MB). Para archivos de tu equipo, usa pedir_subida. Tope: 50 MB.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -305,7 +314,7 @@ const TOOLS: Row[] = [
   },
   {
     name: 'pedir_subida',
-    scopes: ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'archivos:escribir'],
+    scopes: UPLOADS,
     description: 'Para quien puede mandar archivos por HTTP (Claude Code, un programa): da una dirección para subir un archivo de tu equipo con un PUT, válida dos horas. Después, llama a terminar_subida con la «subida» que devuelve.',
     inputSchema: {
       type: 'object',
@@ -316,21 +325,22 @@ const TOOLS: Row[] = [
   },
   {
     name: 'terminar_subida',
-    scopes: ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'archivos:escribir'],
+    scopes: UPLOADS,
     description: 'Engancha a su marca, publicación o biblioteca el archivo subido con la dirección de pedir_subida.',
     inputSchema: { type: 'object', properties: { subida: { type: 'string', description: 'La «subida» que dio pedir_subida.' } }, required: ['subida'], additionalProperties: false },
   },
   {
     name: 'quitar_archivo',
-    scopes: ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir'],
-    description: 'Quita el logo o una imagen de una marca, una imagen o un vídeo de una publicación, o la foto de un servicio. El archivo se guarda en Supabase por si hay que recuperarlo.',
+    scopes: ['marcas:escribir', 'publicaciones:escribir', 'catalogo:escribir', 'gastos:escribir'],
+    description: 'Quita el logo o una imagen de una marca, una imagen o un vídeo de una publicación, la foto de un servicio o el recibo de un gasto. Los de una página se quitan con editar_pagina. El archivo se guarda en Supabase por si hay que recuperarlo.',
     inputSchema: {
       type: 'object',
       properties: {
-        para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio'] },
+        para: { type: 'string', enum: ['logo_marca', 'recurso_marca', 'publicacion', 'servicio', 'recibo'] },
         marca: { type: 'string', description: 'Para logo_marca y recurso_marca: su id o su nombre.' },
         publicacion: { type: 'string', description: 'Para publicacion: su id.' },
         servicio: { type: 'string', description: 'Para servicio: su id o su nombre.' },
+        gasto: { type: 'string', description: 'Para recibo: el id del gasto.' },
         archivo: { type: 'string', description: 'Para recurso_marca y publicacion: el id del archivo (mira ver_marca o ver_publicacion).' },
       },
       required: ['para'],
@@ -369,14 +379,17 @@ const TOOLS: Row[] = [
   },
 ];
 
-// Ventas: clientes, leads, catálogo, documentos y cobros (`ventas.ts`).
-TOOLS.push(...VENTAS_TOOLS);
+// Las demás partes de la app, cada una en su archivo.
+TOOLS.push(...VENTAS_TOOLS, ...TRABAJO_TOOLS, ...PAGINAS_TOOLS, ...DINERO_TOOLS);
+
+/** Con cualquiera de sus `scopes` y todos los de `also`. */
+const allowed = (t: Tool, c: Conn) => t.scopes.some((s) => can(c, s)) && (t.also ?? []).every((s) => can(c, s));
 
 /** Las herramientas que ve una conexión: solo las de sus permisos, y con lo que de verdad puede. */
 export function toolsFor(c: Conn) {
   const publish = can(c, 'publicaciones:publicar');
   const pieceProps = publish ? { ...PIECE_PROPS, estado: PUBLISH_STATE } : PIECE_PROPS;
-  return TOOLS.filter((t) => t.scopes.some((s: string) => can(c, s))).map(({ scopes: _s, ...t }) => {
+  return TOOLS.filter((t) => allowed(t, c)).map(({ scopes: _s, also: _a, ...t }) => {
     if (!publish || (t.name !== 'crear_publicaciones' && t.name !== 'editar_publicacion')) return t;
     const schema = structuredClone(t.inputSchema) as Row;
     if (t.name === 'crear_publicaciones') schema.properties.publicaciones.items.properties = pieceProps;
@@ -388,7 +401,7 @@ export function toolsFor(c: Conn) {
   });
 }
 
-const INSTRUCTIONS = 'Calendario de contenido de las marcas del estudio Schwarck (Crecer › Marketing). Antes de cargar, mira ver_negocio (qué puede hacer esta conexión y el tono, pilares, cadencia y campañas de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar, y sube su logo con subir_archivo. Si el plan va dentro de una campaña que no existe, créala con crear_campanas (o corrígela con editar_campana) y nómbrala en cada publicación. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion). Aprobar, programar, publicar o borrar solo cuando el dueño lo pida. Si esta conexión tiene Ventas: busca el cliente (ver_clientes) y los servicios (ver_catalogo) antes de crear nada, no inventes precios, prepara los documentos en borrador con crear_documento y enseña el total; emitirlos (emitir_documento) y apuntar cobros (apuntar_cobro), solo cuando el dueño lo pida. Fechas en AAAA-MM-DD, hora de Venezuela.';
+const INSTRUCTIONS = 'El negocio del estudio Schwarck: cada conexión ve solo las partes que el dueño le abrió. Marketing (Crecer › Marketing): antes de cargar, mira ver_negocio (qué puede hacer esta conexión y el tono, pilares, cadencia y campañas de cada marca) y ver_calendario para no repetir fechas ni ideas. Si una marca que conoces no está, impórtala con crear_marcas (o complétala con editar_marca) antes de planificar, y sube su logo con subir_archivo. Si el plan va dentro de una campaña que no existe, créala con crear_campanas (o corrígela con editar_campana) y nómbrala en cada publicación. crear_publicaciones carga de una vez todo lo del mes. Lo creado entra como Idea (o Guion). Aprobar, programar, publicar o borrar solo cuando el dueño lo pida. Si esta conexión tiene Ventas: busca el cliente (ver_clientes) y los servicios (ver_catalogo) antes de crear nada, no inventes precios, prepara los documentos en borrador con crear_documento y enseña el total; emitirlos (emitir_documento) y apuntar cobros (apuntar_cobro), solo cuando el dueño lo pida. Si tiene Trabajo: mira ver_proyectos y ver_tareas antes de crear, y usa las claves (WEB-12); facturar_horas deja la factura en borrador. Si tiene Páginas: lee la página con ver_pagina antes de cambiar su contenido y devuelve las líneas {{bloque:…}} tal cual. Si tiene Gastos: apunta lo que diga el dueño o su recibo, sin inventar importes ni tasas. Fechas en AAAA-MM-DD, hora de Venezuela.';
 
 // ── De lo que manda Claude a una fila de crm_posts ──
 
@@ -702,16 +715,29 @@ async function targetOf(args: Row, conn: Conn): Promise<Target> {
       const it = pick(list, args.servicio, 'servicio del catálogo');
       return { para: 'servicio', table: 'crm_catalog', id: it.id, label: `la foto de «${it.name}»`, kind: 'photo', types: IMAGES };
     }
+    case 'recibo': {
+      need(conn, 'gastos:escribir');
+      if (!ID.test(String(args.gasto ?? ''))) throw new Fail('Falta el id del gasto (mira ver_gastos).');
+      const [e] = await rest('crm_expenses', `?id=eq.${q(args.gasto)}&${ALIVE}&select=id,data`);
+      if (!e) throw new Fail('No hay ningún gasto con ese id.');
+      return { para: 'recibo', table: 'crm_expenses', id: e.id, label: `el recibo de «${e.data?.title || e.data?.concept || 'un gasto'}»`, kind: 'receipt', types: [...IMAGES, 'application/pdf'], spaceId: e.data?.spaceId || undefined };
+    }
+    case 'pagina': {
+      need(conn, 'paginas:escribir');
+      const list = (await rest('crm_pages', `?${ALIVE}&select=id,data`)).map((r: Row) => ({ id: r.id, name: r.data?.title, spaceId: r.data?.spaceId }));
+      const pg = pick(list, args.pagina, 'página');
+      return { para: 'pagina', table: 'crm_pages', id: pg.id, label: `la página «${pg.name || 'Sin título'}»`, kind: 'page_asset', types: [...IMAGES, 'application/pdf'], spaceId: pg.spaceId || undefined };
+    }
     case 'biblioteca':
       need(conn, 'archivos:escribir');
       return { para: 'biblioteca', label: 'la biblioteca de archivos', kind: 'attachment', types: ALLOWED };
   }
-  throw new Fail('«para» tiene que ser logo_marca, recurso_marca, publicacion, servicio o biblioteca.');
+  throw new Fail('«para» tiene que ser logo_marca, recurso_marca, publicacion, servicio, recibo, pagina o biblioteca.');
 }
 
 function checkType(t: Target, mime: string) {
   if (!ALLOWED.includes(mime)) throw new Fail(`Ese tipo de archivo (${mime || 'desconocido'}) no se puede guardar.`);
-  if (!t.types.includes(mime)) throw new Fail(t.para === 'publicacion' ? 'A una publicación solo van imágenes o vídeos (mp4, webm o mov).' : 'Aquí solo van imágenes (png, jpg, webp, gif, avif o svg).');
+  if (!t.types.includes(mime)) throw new Fail(t.para === 'publicacion' ? 'A una publicación solo van imágenes o vídeos (mp4, webm o mov).' : t.types.includes('application/pdf') ? 'Aquí solo van imágenes o un PDF.' : 'Aquí solo van imágenes (png, jpg, webp, gif, avif o svg).');
 }
 
 /** La fila del archivo en `crm_files`, como la registran el escritorio y el teléfono. */
@@ -728,11 +754,32 @@ async function registerFile(t: Target, conn: Conn, f: { id: string; path: string
   return { id: f.id, bucket: BUCKET, path: f.path, type: f.mime, name: f.name, size: f.size };
 }
 
+/** Da de baja un archivo que ya no usa ninguna ficha (sigue en el almacén, por si hay que recuperarlo). */
+async function forget(uri: unknown) {
+  const path = pathOfUri(uri);
+  if (path) await rest('crm_files', `?bucket=eq.${BUCKET}&path=eq.${q(path)}&${ALIVE}`, { method: 'PATCH', body: { deleted_at: new Date().toISOString() } });
+}
+
 /** Deja el archivo en su ficha: el logo, una imagen más de la marca o una imagen o vídeo de la publicación. */
 async function attach(t: Target, ref: Row, args: Row): Promise<void> {
   const uri = storageUri(ref.path);
   if (t.para === 'logo_marca') await patchData('crm_brands', t.id!, 'id,data,server_updated_at', (b) => ({ ...b.data, logo: uri }));
   if (t.para === 'servicio') await patchData('crm_catalog', t.id!, 'id,data,server_updated_at', (it) => ({ ...it.data, image: uri }));
+  if (t.para === 'recibo') {
+    let old: Row | null = null;
+    await patchData('crm_expenses', t.id!, 'id,data,server_updated_at', (e) => {
+      old = e.data?.receipt ?? null;
+      return { ...e.data, receipt: ref };
+    });
+    // El recibo de antes deja de salir, pero se guarda.
+    await forget(storageUri(String((old as Row | null)?.path ?? '')));
+  }
+  if (t.para === 'pagina') {
+    const pdf = ref.type === 'application/pdf';
+    const body = text(args.titulo, 200) || (pdf ? ref.name : '');
+    const added = { id: `mblk_${ref.id.slice(4)}`, kind: pdf ? 'file' : 'image', text: body, checked: false, url: uri, ...(pdf ? { size: ref.size } : {}) };
+    await patchData('crm_pages', t.id!, 'id,data,server_updated_at', (p) => ({ ...p.data, blocks: [...(Array.isArray(p.data?.blocks) ? p.data.blocks : []), added] }));
+  }
   if (t.para === 'recurso_marca') {
     const title = text(args.titulo, 120) || ref.name.replace(/\.[A-Za-z0-9]+$/, '');
     const asset = { id: `mast_${ref.id.slice(4)}`, title, url: uri, darkUrl: '', note: text(args.nota, 300) };
@@ -761,7 +808,9 @@ async function storeFile(t: Target, conn: Conn, file: { bytes: Uint8Array<ArrayB
   return ref;
 }
 
-const VENTAS = ventas({ rest, rpc, fail: (m: string) => new Fail(m), can, need, today });
+const CTX = { rest, rpc, fail: (m: string) => new Fail(m), can, need, today, signed };
+/** Las demás partes: cada una contesta a sus herramientas (y a `borrar` lo suyo). */
+const PARTS = [trabajo(CTX), paginas(CTX), dinero(CTX), ventas(CTX)];
 
 const sizeText = (bytes: number) => (bytes > 1_000_000 ? `${(bytes / 1_000_000).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
 const METRICS: Record<string, string> = { alcance: 'reach', me_gusta: 'likes', comentarios: 'comments', guardados: 'saves', compartidos: 'shares', clics: 'clicks', seguidores: 'follows' };
@@ -771,7 +820,8 @@ const FINAL = ['aprobado', 'programado', 'publicado'];
 export async function callTool(name: string, args: Row, conn: Conn = STUDIO): Promise<Row> {
   const reply = (body: string) => ({ content: [{ type: 'text', text: body }] });
   // Solo las herramientas que ve esta conexión (cada una mira además su permiso concreto).
-  if (TOOLS.some((t) => t.name === name) && !toolsFor(conn).some((t) => t.name === name)) throw new Fail(`Esta conexión no tiene permiso para usar ${name}. El dueño puede dárselo en Mi negocio › Conexiones.`);
+  const tool = TOOLS.find((t) => t.name === name);
+  if (tool && !allowed(tool, conn)) throw new Fail(`Esta conexión no tiene permiso para usar ${name}. El dueño puede dárselo en Mi negocio › Conexiones.`);
   try {
     return await runTool(name, args, conn, reply);
   } catch (e) {
@@ -1017,7 +1067,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       const out = res.ok ? await res.json().catch(() => ({})) : {};
       if (!out.url) throw new Fail('El almacén no dio la dirección de subida; vuelve a intentarlo.');
       const ticket = await sealTicket(SECRET_KEY, {
-        c: conn.id, para: t.para, marca: args.marca ?? null, publicacion: args.publicacion ?? null, servicio: args.servicio ?? null, titulo: args.titulo ?? null, nota: args.nota ?? null, portada: args.portada ?? null,
+        c: conn.id, para: t.para, marca: args.marca ?? null, publicacion: args.publicacion ?? null, servicio: args.servicio ?? null, gasto: args.gasto ?? null, pagina: t.para === 'pagina' ? t.id : null, titulo: args.titulo ?? null, nota: args.nota ?? null, portada: args.portada ?? null,
         id, path, name: cleanName(name, mime), mime, exp: Date.now() + 2 * 3600_000,
       });
       return reply(JSON.stringify({
@@ -1032,7 +1082,7 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
     case 'terminar_subida': {
       const tk = await openTicket(SECRET_KEY, args.subida);
       if (tk.c !== conn.id) throw new Fail('Esa subida es de otra conexión.');
-      const t = await targetOf({ para: tk.para, marca: tk.marca, publicacion: tk.publicacion, servicio: tk.servicio }, conn);
+      const t = await targetOf({ para: tk.para, marca: tk.marca, publicacion: tk.publicacion, servicio: tk.servicio, gasto: tk.gasto, pagina: tk.pagina }, conn);
       const dir = tk.path.slice(0, tk.path.lastIndexOf('/'));
       const file = tk.path.slice(tk.path.lastIndexOf('/') + 1);
       const res = await storage(`object/list/${BUCKET}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prefix: dir, search: file, limit: 1 }) });
@@ -1055,11 +1105,18 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
     }
     case 'quitar_archivo': {
       if (args.para === 'biblioteca') throw new Fail('Los archivos de la biblioteca se quitan desde Mi negocio › Archivos.');
+      if (args.para === 'pagina') throw new Fail('Las imágenes de una página se quitan con editar_pagina: devuelve el contenido sin su línea {{bloque:…}}.');
       const t = await targetOf(args, conn);
-      const forget = async (uri: unknown) => {
-        const path = pathOfUri(uri);
-        if (path) await rest('crm_files', `?bucket=eq.${BUCKET}&path=eq.${q(path)}&${ALIVE}`, { method: 'PATCH', body: { deleted_at: new Date().toISOString() } });
-      };
+      if (t.para === 'recibo') {
+        let old: Row = {};
+        await patchData('crm_expenses', t.id!, 'id,data,server_updated_at', (e) => {
+          old = e.data?.receipt ?? {};
+          if (!old.id) throw new Fail('Ese gasto no tiene recibo.');
+          return { ...e.data, receipt: null };
+        });
+        await forget(storageUri(String(old.path ?? '')));
+        return reply(`Quitado ${t.label}. El archivo sigue guardado en Supabase por si hay que recuperarlo.`);
+      }
       if (t.para === 'servicio') {
         let old = '';
         await patchData('crm_catalog', t.id!, 'id,data,server_updated_at', (it) => {
@@ -1107,8 +1164,10 @@ async function runTool(name: string, args: Row, conn: Conn, reply: (body: string
       return reply(`Quitado de ${t.label}. El archivo sigue guardado en Supabase por si hay que recuperarlo.`);
     }
   }
-  const sold = await VENTAS.run(name, args, conn);
-  if (sold) return sold;
+  for (const part of PARTS) {
+    const done = await part.run(name, args, conn);
+    if (done) return done;
+  }
   throw new Fail(`No existe la herramienta «${name}».`);
 }
 
@@ -1132,7 +1191,7 @@ export async function handle(msg: Row, conn: Conn = STUDIO) {
       return ok(msg.id, {
         protocolVersion: VERSIONS.includes(asked) || /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '2.1.0' },
+        serverInfo: { name: 'schwarck-negocio', title: 'Negocio de Schwarck', version: '2.2.0' },
         instructions: INSTRUCTIONS,
       });
     }

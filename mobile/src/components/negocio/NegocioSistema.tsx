@@ -550,12 +550,17 @@ const VENTAS_SCOPES = [
   "cobros:escribir",
 ];
 
+/** Trabajo, Páginas y Dinero. */
+const TRABAJO_SCOPES = ["trabajo:leer", "trabajo:escribir", "paginas:leer", "paginas:escribir", "gastos:leer", "gastos:escribir"];
+const ALL_SCOPES = [...MARKETING_SCOPES, ...VENTAS_SCOPES, ...TRABAJO_SCOPES];
+
 /** Los mismos conjuntos que `api_keys::PRESETS` del escritorio. */
 const API_PRESETS: { id: string; label: string; scopes: string[] }[] = [
   { id: "marketing", label: "Todo Marketing", scopes: MARKETING_SCOPES },
   { id: "ventas", label: "Todo Ventas", scopes: VENTAS_SCOPES },
-  { id: "todo", label: "Marketing y Ventas", scopes: [...MARKETING_SCOPES, ...VENTAS_SCOPES] },
-  { id: "read", label: "Solo leer", scopes: [...MARKETING_SCOPES, ...VENTAS_SCOPES].filter((x) => x.endsWith(":leer")) },
+  { id: "trabajo", label: "Trabajo y Dinero", scopes: TRABAJO_SCOPES },
+  { id: "todo", label: "Todo", scopes: ALL_SCOPES },
+  { id: "read", label: "Solo leer", scopes: ALL_SCOPES.filter((x) => x.endsWith(":leer")) },
   { id: "plan", label: "Cargar el calendario", scopes: ["publicaciones:leer", "campanas:leer", "marcas:leer", "publicaciones:escribir"] },
   {
     id: "publish",
@@ -586,6 +591,9 @@ function scopesText(scopes: string[]): string {
     ["catalogo", "Catálogo"],
     ["documentos", "Documentos"],
     ["cobros", "Cobros"],
+    ["trabajo", "Trabajo"],
+    ["paginas", "Páginas"],
+    ["gastos", "Gastos"],
   ]) {
     const verbs = [
       ["leer", "leer"],

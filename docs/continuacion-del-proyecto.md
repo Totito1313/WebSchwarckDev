@@ -202,7 +202,7 @@ SCHWARCK_SHOTS="ruta/para/las/capturas" SCHWARCK_SHOTS_W=1700 SCHWARCK_SHOTS_ONL
   cargo test --offline -p schwarck-desktop --bin schwarck-desktop shots -- --ignored --nocapture
 ```
 
-`SCHWARCK_SHOTS_ONLY` filtra por el principio del nombre. Mira siempre también un ancho estrecho (1000). Los nombres están en `shots.rs`.
+`SCHWARCK_SHOTS_ONLY` filtra por el principio del nombre. Con `SCHWARCK_SHOTS_H=850` la ventana mide ese alto, para ver una ventana emergente como en una pantalla de verdad. Mira siempre también un ancho estrecho (1000). Los nombres están en `shots.rs`.
 
 ### Las funciones y la web
 
@@ -322,7 +322,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector MCP: Marketing con archivos y Ventas (`ventas.ts`); cada conexión con sus permisos | 7 |
+| `negocio-mcp` | El conector MCP, con 64 herramientas: Marketing y archivos, Ventas, Trabajo, Páginas y Dinero, cada parte en su archivo; cada conexión con sus permisos | 7 (Trabajo, Páginas y Dinero, pendientes de publicar) |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
@@ -396,10 +396,10 @@ El dueño quiere que el conector toque todo, por partes y con su permiso para pu
 
 1. **Hecho:** permisos por conexión, archivos y Marketing completo.
 2. **Hecha y publicada (15 de diciembre, versión 7):** Ventas. Clientes, leads, catálogo con sus fotos, documentos en borrador con los cálculos del teléfono (probados con `shared/domain-fixtures/finance.json`), emitir (el número lo pone Supabase) y cobros con su recibo. Escribe por `negocio_conector_push` (`20261214150000_negocio_conector_push.sql`), que es `crm_sync_push` de las apps abierto solo a la llave del servidor.
-3. **Trabajo y Dinero:** proyectos, tareas, horas, páginas, gastos con su recibo y proveedores.
+3. **Hecha (15 de diciembre), falta publicar:** Trabajo, Páginas y Dinero (`trabajo.ts`, `paginas.ts` y `dinero.ts`; lo común, en `comun.ts`). Proyectos, tareas, horas, el temporizador, facturar horas en borrador, páginas en Markdown, gastos con su recibo, proveedores, categorías y el resumen del mes. No necesita migración.
 4. **Negocio y Portal:** espacios, formas de cobro, ajustes de Mi negocio, y en cada portal sus mensajes, peticiones, reuniones y calendario.
 
-Cada parte suma sus permisos a `api_keys::SCOPES` del escritorio y a `MARKETING_SCOPES` del teléfono, sus herramientas con pruebas en `negocio-mcp/prueba.mjs`, y su apartado en `docs/guia-ia-negocio.md`.
+Cada parte suma sus permisos a `api_keys::SCOPES` del escritorio y a `ALL_SCOPES` del teléfono (`NegocioSistema.tsx`), sus herramientas con pruebas en `negocio-mcp/prueba.mjs`, y su apartado en `docs/guia-ia-negocio.md`.
 
 ### 7. Más adelante
 

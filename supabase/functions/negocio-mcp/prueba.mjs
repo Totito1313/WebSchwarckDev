@@ -24,6 +24,13 @@ const db = {
   crm_leads: [],
   crm_docs: [],
   crm_doc_payments: [],
+  // Trabajo, Páginas y Dinero.
+  crm_tasks: [],
+  crm_time_entries: [],
+  crm_pages: [],
+  crm_expenses: [],
+  crm_vendors: [],
+  crm_categories: [],
 };
 // `crm_sync_push` de mentira (lo que llama `negocio_conector_push`): guarda la fila y numera al emitir.
 const series = {};
@@ -400,7 +407,7 @@ await it('ventas: leads con su historial, perderlo pide motivo y pasarlo a clien
   const made = await sell('crear_leads', { leads: [{ nombre: 'Luis', empresa: 'Gym Lion', correo: 'luis@lion.test', fuente: 'instagram', valor: 300, marca: 'Lion', proximo_paso: '2026-12-20' }, { empresa: 'Sin nombre SA' }] });
   assert.equal(made.bad, false, made.text);
   const [luis, sa] = db.crm_leads.slice(-2).map((r) => r.data);
-  assert.deepEqual([luis.stage, luis.source, luis.brandId, luis.nextAt, luis.createdOn.length, luis.origin, sa.name, sa.company], ['new', 'instagram', 'mbrd_002', '2026-12-20', 10, 'claude', '', 'Sin nombre SA']);
+  assert.deepEqual([luis.stage, luis.source, luis.brandId, luis.nextAt, luis.createdOn.length, luis.origin, sa.name, sa.company], ['new', 'instagram', 'mbrd_002', '2026-12-20', 10, 'mcp', '', 'Sin nombre SA']);
   assert.ok((await sell('crear_leads', { leads: [{ telefono: '1' }] })).bad);
   await sell('crear_leads', { leads: [{ nombre: 'Ya ganado', etapa: 'won' }] });
   const born = db.crm_leads.at(-1).data;
@@ -530,6 +537,309 @@ await it('ventas: con más de mil fichas, las ve todas', async () => {
   assert.match(dup.text, /Ya existían.*Repetido/);
   assert.equal(db.crm_customers.length, before + 1500);
   db.crm_customers.splice(before);
+});
+// ── Trabajo, Páginas y Dinero ──
+const TRABAJO = { id: 'k-trabajo', name: 'Trabajo', scopes: ['trabajo:leer', 'trabajo:escribir', 'paginas:leer', 'paginas:escribir', 'gastos:leer', 'gastos:escribir', 'documentos:leer', 'documentos:escribir', 'documentos:emitir', 'cobros:escribir', 'borrar'] };
+const work = (name, args = {}, conn = TRABAJO) => call(name, args, conn);
+const good = async (name, args, conn) => {
+  const r = await work(name, args, conn);
+  assert.equal(r.bad, false, `${name}: ${r.text}`);
+  return r.text;
+};
+const refused = async (why, name, args, conn) => {
+  const r = await work(name, args, conn);
+  assert.ok(r.bad && why.test(r.text), `${name} tenía que negarse (${why}): ${r.text}`);
+};
+const dataOf = (table, id) => db[table].find((x) => x.id === id && !x.deleted_at)?.data;
+const alive = (table) => db[table].filter((x) => !x.deleted_at);
+const keyed = (key) => {
+  const [code, n] = key.split('-');
+  const p = alive('crm_projects').find((x) => x.data.code === code);
+  return alive('crm_tasks').find((x) => x.data.projectId === (p?.id ?? '') && x.data.num === Number(n))?.data;
+};
+await it('trabajo: los cálculos de horas y facturas son los del escritorio', async () => {
+  const t = await import('./trabajo.ts');
+  // Los mismos casos que `durations_parse_like_parse_duration`, `periods_match_period_range` y
+  // `bill_lines_group_like_the_web` de `schwarck-core/src/work.rs`.
+  const times = { '1:30': 90, '0:05': 5, '1:300': null, '90 min': 90, '90min': 90, '45 minutos': 45, '2 h': 120, '2 horas': 120, '1,5 h': 90, '1.25hrs': 75, '1h 30m': 90, '1h30min': 90, '  2 H  ': 120, '1,5': 90, 3: 180, '1h 30': null, '2hs': null, h: null, '': null, abc: null };
+  for (const [k, v] of Object.entries(times)) assert.equal(t.parseDuration(k), v, `«${k}»`);
+  assert.deepEqual([t.durationText(150), t.durationText(120), t.durationText(45.4), t.durationText(0)], ['2 h 30 min', '2 h', '45 min', '0 min']);
+  assert.deepEqual(['month', 'last', '7d', '30d', 'all'].map((p) => t.periodRange(p, '2026-03-04')), [['2026-03-01', '2026-03-04'], ['2026-02-01', '2026-02-28'], ['2026-02-26', '2026-03-04'], ['2026-02-03', '2026-03-04'], ['', '']]);
+  assert.deepEqual(t.periodRange('last', '2026-01-15'), ['2025-12-01', '2025-12-31']);
+  const p = { id: 'p1', name: 'Sitio', code: 'WEB', rate: 50 };
+  const entry = (id, taskId, date, minutes, extra = {}) => ({ id, projectId: 'p1', taskId, date, minutes, ...extra });
+  const w = { projects: [p], tasks: [{ id: 't1', projectId: 'p1', num: 1, title: ' Diseño ' }, { id: 'tf', projectId: 'p1', num: 2, title: 'Logo', value: 200 }], time: [], docs: [], customers: [], spaces: [], s: {}, base: 'USD' };
+  const rows = [entry('e1', 't1', '2026-12-02', 90, { note: 'Bocetos' }), entry('e2', 't1', '2026-12-01', 30, { note: 'Bocetos' }), entry('e3', '', '2026-12-01', 60, { note: 'Llamada' }), entry('e4', 't1', '2026-12-03', 60, { rate: 70 })];
+  const by = (group, tasks = []) => t.billLines(p, w, rows, tasks, group).map((l) => [l.name, l.description, l.qty, l.price]);
+  assert.deepEqual(by('task', [w.tasks[1]]), [['Diseño', '2 h · del 1 dic al 2 dic 2026 · Bocetos', 2, 50], ['Horas de Sitio', '1 h · 1 dic 2026 · Llamada', 1, 50], ['Diseño', '1 h · 3 dic 2026', 1, 70], ['Logo', 'Tarea terminada, a precio cerrado', 1, 200]]);
+  assert.deepEqual(by('day').map((l) => l.slice(0, 2)), [['Trabajo del 2 dic 2026', '1 h 30 min · Diseño'], ['Trabajo del 1 dic 2026', '1 h 30 min · Diseño · Llamada'], ['Trabajo del 3 dic 2026', '1 h · Diseño']]);
+  assert.deepEqual([by('entry').length, by('entry')[0][1], by('entry')[2].slice(0, 2)], [4, '1 h 30 min · 2 dic 2026 · Bocetos', ['Llamada', '1 h · 1 dic 2026']]);
+  // `rates_and_values`: la tarifa de la tarea, la puesta a mano, la del proyecto y la general.
+  const w2 = { ...w, s: { hourlyRate: 25 }, tasks: [{ id: 'tf', projectId: 'p1', value: 300, status: 'done' }, { id: 'to', projectId: 'p1', rate: 80 }, { id: 'tp', projectId: '' }], docs: [{ id: 'd1', type: 'invoice', status: 'sent' }, { id: 'd2', type: 'invoice', status: 'void' }] };
+  w2.time = [entry('e1', 'to', '2026-12-01', 90), entry('e2', 'tf', '2026-12-02', 120), entry('e3', '', '2026-12-03', 60, { rate: 10 }), entry('e4', '', '2026-12-04', 60, { billable: false }), entry('e5', '', '2026-12-05', 60, { invoiceId: 'd1' }), entry('e6', '', '2026-12-06', 30, { invoiceId: 'd2' }), { ...entry('e7', 'tp', '2026-12-07', 60), projectId: '' }];
+  assert.deepEqual(w2.time.map((e) => t.entryValue(e, w2)), [120, 0, 10, 0, 50, 25, 25]);
+  assert.deepEqual(w2.time.filter((e) => t.isUnbilled(e, w2)).map((e) => e.id), ['e1', 'e3', 'e6', 'e7']);
+  const due = t.unbilledWork(p, w2, 'all', '2026-12-07');
+  assert.deepEqual([due.entries.map((e) => e.id), due.tasks.map((x) => x.id)], [['e1', 'e3', 'e6'], ['tf']]);
+  assert.deepEqual([t.codeFrom('Página web de la tienda'), t.codeFrom('CeroFiao'), t.codeFrom('Ñandú y Águila'), t.codeFrom('2026 plan'), t.codeFrom('Tareas'), t.codeFrom('Web', new Set(['WEB', 'WEB2']))], ['PWT', 'CER', 'NA', 'P2P', 'TA', 'WEB3']);
+});
+await it('trabajo: cada parte pide su permiso, y facturar pide los dos', async () => {
+  const names = async (scopes) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { id: 'x', name: 'X', scopes })).result.tools.map((t) => t.name);
+  assert.deepEqual(await names(['trabajo:leer']), ['ver_proyectos', 'ver_proyecto', 'ver_tareas', 'ver_tarea', 'ver_horas']);
+  assert.ok(!(await names(['trabajo:escribir'])).includes('facturar_horas') && !(await names(['documentos:escribir'])).includes('facturar_horas'));
+  assert.ok((await names(['trabajo:escribir', 'documentos:escribir'])).includes('facturar_horas'));
+  assert.deepEqual(await names(['paginas:leer']), ['ver_paginas', 'ver_pagina']);
+  assert.ok(!(await names(['gastos:leer'])).includes('resumen_dinero') && (await names(['gastos:leer', 'documentos:leer'])).includes('resumen_dinero'));
+  await refused(/permiso/, 'ver_proyectos', {}, STUDIO);
+  await refused(/permiso/, 'facturar_horas', { proyecto: 'WEB' }, { id: 'x', name: 'X', scopes: ['trabajo:escribir'] });
+  await refused(/permiso para cambiar proyectos/, 'borrar', { tipo: 'proyecto', id: 'WEB', confirmado: true }, { id: 'x', name: 'X', scopes: ['borrar'] });
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { id: 'todo', name: 'Todo', scopes: SCOPES });
+  assert.equal(new Set(result.tools.map((t) => t.name)).size, result.tools.length);
+  assert.ok(result.tools.every((t) => !('scopes' in t) && !('also' in t)));
+});
+await it('trabajo: proyectos con su clave, su plantilla y sus etapas en orden', async () => {
+  db.crm_spaces.push({ ...row('sp_gtc', { name: 'GTC', key: 'GTC', invoicing: false }), key: 'GTC', name: 'GTC' });
+  db.crm_settings[0].data.hourlyRate = 30;
+  const made = await good('crear_proyectos', { proyectos: [{ nombre: 'Tienda de café', cliente: 'Patricio', espacio: 'FFH', plantilla: 'marca', presupuesto: 900, entrega: '2027-01-31', estado: 'en_curso' }, { nombre: 'Soporte GTC', clave: 'gtc', cliente: 'Patricio', espacio: 'GTC', tareas: ['Revisar correos', 'Informe'] }] });
+  assert.match(made, /Creados 2 proyectos[\s\S]*TC · Tienda de café · Grupo P · FFH · En curso · 0\/5 etapas · 6 tareas abiertas · entrega 2027-01-31/);
+  const shop = alive('crm_projects').find((x) => x.data.code === 'TC').data;
+  assert.deepEqual([shop.customerId, shop.currency, shop.rate, shop.budget, shop.spaceId, shop.status, shop.origin, shop.originName, shop.stages.map((s) => s.name)], ['mcus_pat', 'USD', 30, 900, 'sp_ffh', 'active', 'mcp', 'Trabajo', ['Brief', 'Bocetos', 'Propuesta', 'Ajustes', 'Entrega']]);
+  assert.deepEqual([keyed('TC-1').title, keyed('TC-6').order, keyed('TC-1').spaceId, keyed('GTC-2').title], ['Brief con el cliente', 60, 'sp_ffh', 'Informe']);
+  assert.match(await good('crear_proyectos', { proyectos: [{ nombre: 'tienda de CAFÉ', cliente: 'Patricio' }] }), /No había proyectos nuevos[\s\S]*ya es TC/);
+  await refused(/No se guardó nada[\s\S]*#1[\s\S]*otro proyecto[\s\S]*#2[\s\S]*cliente[\s\S]*#3[\s\S]*antes del comienzo/, 'crear_proyectos', { proyectos: [{ nombre: 'Otro', clave: 'TC', cliente: 'Patricio' }, { nombre: 'Sin cliente' }, { nombre: 'Al revés', cliente: 'Patricio', inicio: '2026-12-20', entrega: '2026-12-01' }] });
+  // Las etapas van en orden y el estado las sigue.
+  await good('marcar_etapa', { proyecto: 'TC', etapa: 'Propuesta' });
+  assert.deepEqual(dataOf('crm_projects', shop.id).stages.map((s) => s.done), [true, true, true, false, false]);
+  await good('marcar_etapa', { proyecto: 'TC', etapa: '2', hecha: false });
+  assert.deepEqual(dataOf('crm_projects', shop.id).stages.map((s) => s.done), [true, false, false, false, false]);
+  await good('marcar_etapa', { proyecto: 'TC', etapa: 'entrega' });
+  assert.deepEqual([dataOf('crm_projects', shop.id).status, dataOf('crm_projects', shop.id).log[0].text], ['completed', 'Pasó a «Completado»']);
+  assert.match(await good('ver_proyectos', {}), /completados: pídelos/);
+  assert.match(await good('ver_proyectos', { estado: 'completado' }), /^1 proyectos:\nTC/);
+  await good('marcar_etapa', { proyecto: 'TC', etapa: 'Entrega', hecha: false });
+  // Cambiar la clave: la de antes sigue llevando a sus tareas. Y las etapas conservan lo hecho.
+  await good('editar_proyecto', { proyecto: 'Tienda de café', cambios: { clave: 'CAFE', etapas: ['Brief', 'Bocetos', 'Cierre'], descripcion: 'La marca' } });
+  const now = dataOf('crm_projects', shop.id);
+  assert.deepEqual([now.code, now.oldCodes, now.stages.map((s) => [s.name, s.done]), now.budget], ['CAFE', ['TC'], [['Brief', true], ['Bocetos', true], ['Cierre', false]], 900]);
+  assert.match(await good('ver_tarea', { tarea: 'TC-2' }), /"clave": "CAFE-2"/);
+  await refused(/ya la usa otro/, 'crear_proyectos', { proyectos: [{ nombre: 'Otra', clave: 'TC', cliente: 'Patricio' }] });
+});
+await it('trabajo: tareas numeradas, sin repetir, que cambian de estado y de proyecto', async () => {
+  const made = await good('crear_tareas', { tareas: [{ titulo: 'Elegir tipografía', proyecto: 'CAFE', prioridad: 'alta', vence: '2026-12-20', lista: [{ texto: 'Ver tres' }, { texto: 'Decidir', hecho: true }] }, { titulo: 'Probarla en el menú', madre: 'CAFE-7' }, { titulo: 'Comprar café', espacio: 'FFH' }] });
+  assert.match(made, /CAFE-7 · Elegir tipografía · Por hacer · prioridad alta · vence 2026-12-20[\s\S]*CAFE-8 · Probarla en el menú · Por hacer · subtarea[\s\S]*TAR-1 · Comprar café · sin proyecto/);
+  const [a, b, loose] = [keyed('CAFE-7'), keyed('CAFE-8'), keyed('TAR-1')];
+  assert.deepEqual([a.checklist.map((c) => c.done), b.parentId, b.projectId, loose.spaceId, a.rate, a.value, a.cover], [[false, true], a.id, a.projectId, 'sp_ffh', null, 0, null]);
+  assert.match(await good('crear_tareas', { tareas: [{ titulo: 'elegir tipografía', proyecto: 'CAFE', vence: '2026-12-20' }] }), /No había tareas nuevas[\s\S]*CAFE-7/);
+  await good('editar_tarea', { tarea: 'cafe-7', cambios: { estado: 'hecho', lista: [{ texto: 'ver tres', hecho: true }, { texto: 'Enseñarla' }] } });
+  const done = keyed('CAFE-7');
+  assert.deepEqual([done.status, !!done.doneAt, done.checklist.map((c) => [c.text, c.done]), done.checklist[0].id === a.checklist[0].id, done.title], ['done', true, [['ver tres', true], ['Enseñarla', false]], true, 'Elegir tipografía']);
+  assert.ok(!(await good('ver_tareas', { proyecto: 'CAFE' })).includes('CAFE-7'));
+  assert.match(await good('ver_tareas', { estado: 'hecho' }), /^1 tareas:\nCAFE-7/);
+  await good('comentar_tarea', { tarea: 'CAFE-7', texto: 'Gustó la segunda.' });
+  assert.equal(keyed('CAFE-7').comments[0].text, 'Gustó la segunda.');
+  // Relaciones: «bloqueada por» se guarda en la otra.
+  await good('relacionar_tareas', { tarea: 'CAFE-1', tipo: 'bloqueada_por', con: 'CAFE-2' });
+  assert.deepEqual(keyed('CAFE-2').links.map((l) => [l.type, l.to]), [['blocks', keyed('CAFE-1').id]]);
+  assert.match(await good('ver_tarea', { tarea: 'CAFE-1' }), /Bloqueada por CAFE-2/);
+  assert.match(await good('relacionar_tareas', { tarea: 'CAFE-2', tipo: 'bloquea', con: 'CAFE-1' }), /Ya estaban/);
+  await good('relacionar_tareas', { tarea: 'CAFE-2', tipo: 'bloquea', con: 'CAFE-1', quitar: true });
+  assert.deepEqual(keyed('CAFE-2').links, []);
+  await refused(/misma tarea/, 'relacionar_tareas', { tarea: 'CAFE-2', tipo: 'bloquea', con: 'CAFE-2' });
+  await refused(/no puede colgar/, 'editar_tarea', { tarea: 'CAFE-7', cambios: { madre: 'CAFE-8' } });
+  // Cambia de proyecto con su subtarea; la clave vieja sigue valiendo.
+  await good('editar_tarea', { tarea: 'CAFE-7', cambios: { proyecto: 'GTC' } });
+  const [moved, sub] = [dataOf('crm_tasks', a.id), dataOf('crm_tasks', b.id)];
+  assert.deepEqual([moved.num, moved.oldKeys, moved.spaceId, sub.num, sub.projectId === moved.projectId, sub.parentId], [3, ['CAFE-7'], 'sp_gtc', 4, true, a.id]);
+  assert.match(await good('ver_tarea', { tarea: 'CAFE-8' }), /"clave": "GTC-4"/);
+  // Los números de las que se fueron no se reutilizan.
+  assert.match(await good('crear_tareas', { tareas: [{ titulo: 'Nueva', proyecto: 'CAFE' }] }), /CAFE-9/);
+  await refused(/Le falta el título/, 'crear_tareas', { tareas: [{ titulo: ' ' }] });
+  await refused(/No hay ningún proyecto/, 'crear_tareas', { tareas: [{ titulo: 'X', proyecto: 'Nada' }] });
+});
+await it('trabajo: horas, temporizador y facturarlas una sola vez', async () => {
+  const made = await good('apuntar_horas', { horas: [{ tarea: 'CAFE-1', tiempo: '1:30', fecha: '2026-12-10', nota: 'Entrevista' }, { proyecto: 'CAFE', tiempo: '2 h', fecha: '2026-12-11', tarifa: 50 }, { proyecto: 'GTC', tiempo: '45 min', fecha: '2026-12-11', facturable: false }] });
+  assert.match(made, /Apuntadas 4 h 15 min[\s\S]*CAFE · CAFE-1 · Brief con el cliente · Entrevista · 45,00 USD · por facturar[\s\S]*100,00 USD · por facturar[\s\S]*no facturable/);
+  assert.match(await good('apuntar_horas', { horas: [{ tarea: 'CAFE-1', tiempo: '90 min', fecha: '2026-12-10', nota: 'Entrevista' }] }), /No había horas nuevas[\s\S]*Ya estaban/);
+  const first = alive('crm_time_entries').find((x) => x.data.note === 'Entrevista').data;
+  assert.deepEqual([first.projectId === keyed('CAFE-1').projectId, first.rate, first.minutes, first.spaceId, first.origin], [true, null, 90, 'sp_ffh', 'mcp']);
+  await refused(/cuánto tiempo/, 'apuntar_horas', { horas: [{ proyecto: 'CAFE', tiempo: 'un rato' }] });
+  await refused(/en qué tarea/, 'apuntar_horas', { horas: [{ tiempo: '1 h' }] });
+  await good('editar_horas', { id: first.id, cambios: { tiempo: '2 h', proyecto: 'CAFE' } });
+  assert.deepEqual([dataOf('crm_time_entries', first.id).minutes, dataOf('crm_time_entries', first.id).taskId], [120, keyed('CAFE-1').id]);
+  assert.match(await good('ver_horas', { proyecto: 'CAFE', desde: '2026-12-01' }), /^2 registros desde 2026-12-01: 4 h · 160,00 USD/);
+  // El temporizador: solo hay uno; empezar otro guarda el de antes.
+  await good('temporizador', { accion: 'empezar', tarea: 'CAFE-2', nota: 'Bocetos' });
+  const running = () => alive('crm_time_entries').filter((x) => x.data.running);
+  running()[0].data.resumedAt = new Date(Date.now() - 25 * 60_000).toISOString();
+  assert.match(await good('ver_horas', {}), /^Temporizador: .*25 min .*en marcha/);
+  assert.match(await good('temporizador', { accion: 'empezar', proyecto: 'GTC' }), /Se guardaron 25 min/);
+  assert.equal(running().length, 1);
+  await good('temporizador', { accion: 'pausar' });
+  assert.equal(running()[0].data.resumedAt, '');
+  await good('temporizador', { accion: 'seguir' });
+  assert.match(await good('temporizador', { accion: 'parar' }), /menos de un minuto/);
+  await refused(/ningún temporizador/, 'temporizador', { accion: 'parar' });
+  // Facturar: lo pendiente y lo hecho a precio cerrado, en borrador y con los datos fiscales del espacio.
+  await good('crear_tareas', { tareas: [{ titulo: 'Manual', proyecto: 'CAFE', precio_fijo: 200, estado: 'hecho' }] });
+  const bill = await good('facturar_horas', { proyecto: 'CAFE' });
+  assert.match(bill, /Factura en borrador de Tienda de café: 4 h 25 min y 1 tareas a precio cerrado, total 432,22 USD/);
+  const doc = alive('crm_docs').at(-1).data;
+  assert.deepEqual([doc.status, doc.number, doc.customer.company, doc.customer.taxId, doc.spaceId, doc.projectId, doc.items.length, doc.tax.rate], ['draft', '', 'FFH Holding C.A.', 'J-123', 'sp_ffh', keyed('CAFE-1').projectId, 4, 16]);
+  assert.equal(dataOf('crm_time_entries', first.id).invoiceId, doc.id);
+  await refused(/nada por facturar/, 'facturar_horas', { proyecto: 'CAFE' });
+  await refused(/ya están en/, 'editar_horas', { id: first.id, cambios: { tiempo: '1 h' } });
+  await refused(/ya están en/, 'borrar', { tipo: 'horas', id: first.id, confirmado: true });
+  await refused(/no factura desde la app/, 'facturar_horas', { proyecto: 'GTC' });
+  await refused(/GTC no factura/, 'crear_documento', { tipo: 'factura', cliente: 'Patricio', lineas: [{ concepto: 'X', precio: 10 }], proyecto: 'GTC' });
+  // Sin permiso de documentos no se ve en cuál están.
+  const blind = { id: 'b', name: 'B', scopes: ['trabajo:leer'] };
+  assert.match(await good('ver_horas', { proyecto: 'CAFE', desde: '2026-12-01' }, blind), /en una factura/);
+  assert.ok(!('documentos' in JSON.parse(await good('ver_proyecto', { proyecto: 'CAFE' }, blind))));
+  // Si se borra el borrador, las horas vuelven a estar por facturar.
+  await good('borrar', { tipo: 'documento', id: doc.id, confirmado: true });
+  assert.match(await good('ver_proyecto', { proyecto: 'CAFE' }), /"por_facturar": "4 h 25 min"/);
+});
+await it('trabajo: cambiar de espacio se lleva lo suyo, y borrar como las apps', async () => {
+  await good('editar_proyecto', { proyecto: 'CAFE', cambios: { espacio: 'GTC' } });
+  const id = alive('crm_projects').find((x) => x.data.code === 'CAFE').id;
+  assert.ok([...alive('crm_tasks'), ...alive('crm_time_entries')].filter((x) => x.data.projectId === id).every((x) => x.data.spaceId === 'sp_gtc'));
+  await refused(/confirm/, 'borrar', { tipo: 'tarea', id: 'CAFE-1', confirmado: false });
+  // Sus horas se quedan en el proyecto, sin tarea.
+  const t = keyed('CAFE-1');
+  const hours = alive('crm_time_entries').filter((x) => x.data.taskId === t.id).map((x) => x.id);
+  await good('borrar', { tipo: 'tarea', id: 'CAFE-1', confirmado: true });
+  assert.ok(hours.length && hours.every((h) => dataOf('crm_time_entries', h).taskId === '' && dataOf('crm_time_entries', h).projectId === id));
+  assert.match(dataOf('crm_projects', id).log[0].text, /Se eliminó la tarea «Brief con el cliente»/);
+  await refused(/con ese id o esa clave/, 'borrar', { tipo: 'proyecto', id: 'Tienda de café', confirmado: true });
+  // Con un documento emitido, el proyecto no se borra.
+  await good('editar_proyecto', { proyecto: 'CAFE', cambios: { espacio: 'FFH' } });
+  await good('facturar_horas', { proyecto: 'CAFE' });
+  const inv = alive('crm_docs').at(-1);
+  await good('emitir_documento', { documento: inv.id });
+  await refused(/1 documentos emitidos/, 'borrar', { tipo: 'proyecto', id: 'CAFE', confirmado: true });
+  const before = [alive('crm_tasks').length, alive('crm_projects').length];
+  assert.match(await good('borrar', { tipo: 'proyecto', id: 'GTC', confirmado: true }), /Quitado el proyecto GTC · Soporte GTC, con 4 tareas y 1 registros/);
+  assert.deepEqual([alive('crm_tasks').length, alive('crm_projects').length], [before[0] - 4, before[1] - 1]);
+});
+await it('páginas: de Markdown a bloques y al revés, sin perder nada', async () => {
+  const { blocksToMd, mdToBlocks, reuse, renameRefs } = await import('./paginas.ts');
+  const md = '# Uno\n\nTexto con **negrita**\nen dos líneas #etiqueta\n\n- lista\n- otra\n\n1. primero\n2. segundo\n\n- [ ] pendiente\n- [x] hecha\n\n> cita\n> larga\n\n> \u{1F4A1} ojo\n\n```\ncodigo\n\n# no es título\n```\n\n---\n\n| A | B |\n| --- | --- |\n| 1 | a \\| b |\n\n<details>\n<summary>Más</summary>\n\nDentro\n\nde dos párrafos\n\n</details>\n\n### Tres';
+  const blocks = mdToBlocks(md);
+  assert.deepEqual(blocks.map((b) => b.kind), ['h1', 'p', 'bullet', 'bullet', 'number', 'number', 'todo', 'todo', 'quote', 'callout', 'code', 'divider', 'table', 'toggle', 'h3']);
+  assert.deepEqual([blocks[7].checked, blocks[9].emoji, blocks[10].text, blocks[12].rows, blocks[13].body], [true, '\u{1F4A1}', 'codigo\n\n# no es título', [['A', 'B'], ['1', 'a | b']], 'Dentro\n\nde dos párrafos']);
+  const again = mdToBlocks(blocksToMd(blocks));
+  const bare = (list) => list.map(({ id: _id, ...b }) => b);
+  assert.deepEqual(bare(again), bare(blocks));
+  // Los bloques que no cambian conservan su id.
+  assert.deepEqual(reuse(again, blocks).map((b) => b.id), blocks.map((b) => b.id));
+  assert.deepEqual(bare(mdToBlocks('## Con cierre ##\n#etiqueta suelta\n-\n1.\n###')).map((b) => [b.kind, b.text]), [['h2', 'Con cierre'], ['p', '#etiqueta suelta'], ['bullet', ''], ['number', ''], ['h3', '']]);
+  const t0 = Date.now();
+  mdToBlocks(`#${' '.repeat(180_000)}x\n${'#'.repeat(180_000)}x\n${'- '.repeat(90_000)}x\n${'| '.repeat(90_000)}x`);
+  assert.ok(Date.now() - t0 < 1500, 'un texto enorme no cuelga la lectura');
+  assert.equal(renameRefs('ver [[ Guía vieja ]] y [[otra]]', 'guía vieja', 'Guía'), 'ver [[Guía]] y [[otra]]');
+});
+await it('páginas: crear, leer, cambiar sin pisar a nadie y quitar', async () => {
+  assert.match(await good('crear_pagina', { contenido: '# Guía de marca\n\n## Colores\n- Azul', proyecto: 'CAFE' }), /^Creada: Guía de marca/);
+  const id = alive('crm_pages').at(-1).id;
+  const page = () => dataOf('crm_pages', id);
+  assert.deepEqual([page().title, page().blocks.map((b) => b.kind), page().projectId === alive('crm_projects').find((x) => x.data.code === 'CAFE').id, page().spaceId, page().parentId], ['Guía de marca', ['h2', 'bullet'], true, 'sp_ffh', '']);
+  await good('crear_pagina', { titulo: 'Acta', plantilla: 'reunion', madre: 'Guía de marca' });
+  const kid = alive('crm_pages').at(-1).data;
+  assert.deepEqual([kid.parentId, kid.projectId === page().projectId, kid.spaceId, kid.blocks[0].kind, kid.blocks.length], [id, true, 'sp_ffh', 'callout', 9]);
+  await refused(/Ya hay una página/, 'crear_pagina', { titulo: 'guía de marca', proyecto: 'CAFE' });
+  assert.match(await good('ver_paginas', {}), /^2 páginas:\nGuía de marca .*\n {2}Acta /);
+  // Una imagen y un PDF: van al final, y su línea las conserva.
+  const up = await work('subir_archivo', { para: 'pagina', pagina: 'Guía de marca', enlace: 'https://cdn.example.com/logo.png', titulo: 'El logo' });
+  assert.equal(up.bad, false, up.text);
+  await good('subir_archivo', { para: 'pagina', pagina: id, enlace: 'https://cdn.example.com/doc.pdf' });
+  const [img, pdf] = page().blocks.slice(-2);
+  assert.deepEqual([img.kind, img.text, img.url.startsWith('storage://negocio/pages/'), pdf.kind, pdf.size], ['image', 'El logo', true, 'file', PNG.length]);
+  const seen = JSON.parse(await good('ver_pagina', { pagina: id }));
+  assert.ok(seen.contenido.includes(`{{bloque:${img.id} imagen · El logo}}`) && seen.archivos.length === 2 && /^https:/.test(seen.archivos[0].enlace) && seen.proyecto.startsWith('CAFE'));
+  const firstId = page().blocks[0].id;
+  await refused(/demasiado larga/, 'editar_pagina', { pagina: id, cambios: { anadir: 'x'.repeat(191_000) } });
+  await refused(/manda la «version»/, 'editar_pagina', { pagina: id, cambios: { contenido: 'x' } });
+  await refused(/quita 2 bloques/, 'editar_pagina', { pagina: id, cambios: { contenido: 'x', version: seen.version } });
+  await good('editar_pagina', { pagina: id, cambios: { contenido: seen.contenido.replace('- Azul', '- Azul\n- Verde'), version: seen.version } });
+  assert.deepEqual([page().blocks.map((b) => b.kind), page().blocks[3].url, page().blocks[0].id], [['h2', 'bullet', 'bullet', 'image', 'file'], img.url, firstId]);
+  await refused(/cambió desde que la leíste/, 'editar_pagina', { pagina: id, cambios: { contenido: seen.contenido, version: seen.version } });
+  await good('editar_pagina', { pagina: 'Acta', cambios: { anadir: 'Ver [[Guía de marca]] y CAFE-2', favorita: true } });
+  // Cambiar el título corrige los enlaces que la nombran.
+  assert.match(await good('editar_pagina', { pagina: id, cambios: { titulo: 'Manual de marca' } }), /Corregidos los enlaces en 1 fichas/);
+  assert.equal(dataOf('crm_pages', kid.id).blocks.at(-1).text, 'Ver [[Manual de marca]] y CAFE-2');
+  await refused(/no puede colgar/, 'editar_pagina', { pagina: id, cambios: { madre: 'Acta' } });
+  assert.match(await good('borrar', { tipo: 'pagina', id, confirmado: true }), /con 1 subpáginas/);
+  assert.equal(alive('crm_pages').length, 0);
+});
+await it('dinero: gastos con su proveedor, su categoría, su tasa y su recibo', async () => {
+  assert.match(await good('ver_categorias', {}), /Todavía no hay/);
+  const made = await good('crear_gastos', { gastos: [{ titulo: 'Figma', importe: 15, proveedor: 'Figma', web_proveedor: 'https://www.figma.com/precios', categoria: 'software y SUSCRIPCIONES', fecha: '2026-12-03', forma: 'Tarjeta', espacio: 'FFH' }, { titulo: 'Internet', importe: 3640, moneda: 'VES', tasa: 364, fuente_tasa: 'BCV', proveedor: 'Cantv', fecha: '2026-12-05' }, { titulo: 'Figma extra', importe: 5, proveedor: 'figma', fecha: '2026-12-06' }] });
+  assert.match(made, /Apuntados 3 gastos, 30,00 USD en total[\s\S]*Figma · Figma · Software y suscripciones · 15,00 USD · Tarjeta · sin recibo[\s\S]*Cantv · sin categoría · 3\.640,00 VES · 10,00 USD/);
+  assert.deepEqual([alive('crm_categories').length, alive('crm_vendors').map((v) => [v.data.name, v.data.domain])], [8, [['Figma', 'figma.com'], ['Cantv', '']]]);
+  const [figma, cantv, extra] = alive('crm_expenses').map((x) => x.data);
+  assert.deepEqual([figma.spaceId, figma.receipt, cantv.rate, cantv.rateBase, extra.vendorId === figma.vendorId, extra.categoryId === figma.categoryId, figma.rate], ['sp_ffh', null, 364, 'USD', true, true, 0]);
+  assert.match(await good('crear_gastos', { gastos: [{ titulo: 'figma', importe: 15, fecha: '2026-12-03' }] }), /No había gastos nuevos[\s\S]*Ya estaban/);
+  await refused(/hace falta la tasa/, 'crear_gastos', { gastos: [{ titulo: 'Luz', importe: 100, moneda: 'VES' }] });
+  await refused(/No hay ninguna categoría «Comida»/, 'crear_gastos', { gastos: [{ titulo: 'Almuerzo', importe: 8, categoria: 'Comida' }] });
+  await refused(/hace falta la tasa/, 'editar_gasto', { id: cantv.id, cambios: { moneda: 'EUR' } });
+  await good('editar_gasto', { id: cantv.id, cambios: { importe: 7280, categoria: 'Oficina e internet' } });
+  assert.match(await good('ver_gastos', { desde: '2026-12-01', hasta: '2026-12-31' }), /^3 gastos: 40,00 USD\n/);
+  assert.match(await good('ver_gastos', { periodo: 'todo', proveedor: 'Cantv' }), /^1 gastos: 20,00 USD/);
+  // El recibo: imagen o PDF. Cambiarlo guarda el de antes.
+  await good('subir_archivo', { para: 'recibo', gasto: figma.id, enlace: 'https://cdn.example.com/doc.pdf' });
+  const r = dataOf('crm_expenses', figma.id).receipt;
+  assert.deepEqual([r.type, r.bucket, r.path.startsWith('receipts/'), fileRow(r.path).kind, fileRow(r.path).owner_id, fileRow(r.path).space_id], ['application/pdf', 'negocio', true, 'receipt', figma.id, 'sp_ffh']);
+  assert.match(await good('ver_gasto', { id: figma.id }), /"recibo": \{\s+"nombre": "doc.pdf"[\s\S]*"enlace": "https:/);
+  await good('subir_archivo', { para: 'recibo', gasto: figma.id, enlace: 'https://cdn.example.com/logo.png' });
+  assert.ok(fileRow(r.path).deleted_at && dataOf('crm_expenses', figma.id).receipt.type === 'image/png');
+  assert.match(await good('ver_gastos', { periodo: 'todo', sin_recibo: true }), /^2 gastos/);
+  await good('quitar_archivo', { para: 'recibo', gasto: figma.id });
+  assert.equal(dataOf('crm_expenses', figma.id).receipt, null);
+  await refused(/no tiene recibo/, 'quitar_archivo', { para: 'recibo', gasto: figma.id });
+  await refused(/solo van imágenes o un PDF/, 'pedir_subida', { para: 'recibo', gasto: figma.id, nombre: 'video.mp4' });
+  // En dos pasos también.
+  const slot = JSON.parse(await good('pedir_subida', { para: 'recibo', gasto: figma.id, nombre: 'ticket.jpg' }));
+  await fetch(slot.url, { method: 'PUT', headers: slot.cabeceras, body: PNG });
+  await good('terminar_subida', { subida: slot.subida });
+  assert.equal(dataOf('crm_expenses', figma.id).receipt.name, 'ticket.jpg');
+});
+await it('dinero: proveedores, categorías, cómo va el mes y quitar un gasto', async () => {
+  await good('editar_proveedor', { proveedor: 'Figma', cambios: { nombre: 'Figma Inc.', categoria: 'Equipos' } });
+  assert.deepEqual(alive('crm_expenses').filter((x) => x.data.vendor === 'Figma Inc.').length, 2);
+  await refused(/Ya hay otro proveedor/, 'editar_proveedor', { proveedor: 'Cantv', cambios: { nombre: 'figma inc.' } });
+  await good('guardar_categoria', { nombre: 'Comidas', color: 'rojo' });
+  const food = alive('crm_categories').at(-1).data;
+  assert.deepEqual([food.name, food.color, food.order, food.archived], ['Comidas', 'expense', 8, false]);
+  await good('guardar_categoria', { categoria: 'comidas', archivada: true });
+  assert.match(await good('ver_categorias', {}), /Comidas · rojo · archivada/);
+  await refused(/Ya hay una categoría/, 'guardar_categoria', { nombre: 'equipos' });
+  // El mes: lo cobrado a la tasa de cada pago, lo gastado y lo que se repite y falta.
+  const { missingRecurring, cleanDomain } = await import('./dinero.ts');
+  const ex = (date, vendor) => ({ date, vendor, title: vendor, amount: 1 });
+  assert.deepEqual(missingRecurring([ex('2026-10-05', 'Hosting'), ex('2026-11-06', 'hosting'), ex('2026-11-02', 'Luz'), ex('2026-10-02', 'Luz'), ex('2026-12-01', 'Luz'), ex('2026-11-09', 'Una vez')], '2026-12').map((e) => e.vendor), ['hosting']);
+  assert.deepEqual(['https://www.Figma.com/precios', 'figma', 'a.co?x=1', 'no es.web'].map(cleanDomain), ['figma.com', '', 'a.co', '']);
+  const inv = alive('crm_docs').find((x) => x.data.projectId && x.data.type === 'invoice' && x.data.status === 'sent');
+  await good('apuntar_cobro', { documento: inv.id, importe: 100, fecha: '2026-12-12' });
+  const sum = JSON.parse(await good('resumen_dinero', { mes: '2026-12' }));
+  const paid = alive('crm_docs').filter((x) => x.data.type === 'invoice').flatMap((x) => x.data.payments ?? []).filter((x) => x.date.startsWith('2026-12')).reduce((s, x) => s + (x.rate ? x.amount / x.rate : x.amount), 0);
+  assert.deepEqual([sum.cobrado, sum.gastado, sum.queda, sum.gastado_por_categoria, sum.sin_tasa], [Math.round(paid * 100) / 100, 40, Math.round((paid - 40) * 100) / 100, { 'Software y suscripciones': 20, 'Oficina e internet': 20 }, 0]);
+  assert.ok(sum.por_cobrar_hoy > 0 && sum.facturas_por_cobrar.length >= 1);
+  await refused(/no es un mes/, 'resumen_dinero', { mes: 'diciembre' });
+  const id = alive('crm_expenses')[0].id;
+  await refused(/confirm/, 'borrar', { tipo: 'gasto', id, confirmado: false });
+  assert.match(await good('borrar', { tipo: 'gasto', id, confirmado: true }), /Su recibo sigue guardado/);
+});
+await it('trabajo: una carga grande se parte, y facturar más de lo que cabe se niega', async () => {
+  await good('crear_proyectos', { proyectos: [{ nombre: 'Grande', clave: 'BIG', cliente: 'Patricio', tareas: [] }] });
+  const id = alive('crm_projects').find((x) => x.data.code === 'BIG').id;
+  for (let i = 0; i < 120; i++) db.crm_time_entries.push(row(`mtim_big_${i}`, { projectId: id, taskId: '', date: '2026-12-01', minutes: 10, note: `n${i}`, billable: true }));
+  const docs = alive('crm_docs').length;
+  await refused(/120 registros, más de los que caben/, 'facturar_horas', { proyecto: 'BIG' });
+  assert.equal(alive('crm_docs').length, docs);
+  const at = pushes.length;
+  await good('borrar', { tipo: 'proyecto', id: 'BIG', confirmado: true });
+  assert.deepEqual(pushes.slice(at).map((p) => p.length), [100, 21]);
+  assert.equal(alive('crm_time_entries').filter((x) => x.data.projectId === id).length, 0);
 });
 await it('la guía para otras IA nombra cada herramienta, cada campo y cada valor', async () => {
   const guide = readFileSync(new URL('../../../docs/guia-ia-negocio.md', import.meta.url), 'utf8');

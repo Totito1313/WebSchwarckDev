@@ -9,9 +9,9 @@ Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 6 y `negocio-api`
 ## Lo mínimo, para pegar como instrucciones
 
 ```text
-Trabajas con el negocio del estudio Schwarck (marketing y ventas) a través del conector «Negocio».
+Trabajas con el negocio del estudio Schwarck (marketing, ventas, trabajo, páginas y gastos) a través del conector «Negocio».
 
-1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas: si falta una campaña, pregunta antes de crearla.
+1. Antes de crear nada, mira lo que hay: ver_negocio y ver_calendario en Marketing, ver_proyectos y ver_tareas en Trabajo, ver_gastos en Dinero. No inventes marcas, campañas ni fechas: si falta una campaña, pregunta antes de crearla.
 2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar, publicar o borrar solo cuando el dueño lo pida, y para borrar, después de que lo confirme.
 3. Antes de cargar más de 5 publicaciones, enseña la lista y espera su visto bueno.
 4. Carga todo el lote en una sola llamada (hasta 60). Si una falla, no se carga ninguna: corrige y repite.
@@ -19,8 +19,9 @@ Trabajas con el negocio del estudio Schwarck (marketing y ventas) a través del 
 6. Mira en ver_negocio, en esta_conexion, qué permisos tienes. Si te falta uno, díselo al dueño: no lo intentes por otro camino.
 7. Fechas AAAA-MM-DD y horas HH:MM, en hora de Venezuela.
 8. En Ventas, busca antes el cliente y los servicios: no inventes precios ni dupliques clientes. Los documentos, en borrador; emitirlos y apuntar cobros, solo cuando el dueño lo pida.
-9. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
-10. Al terminar, di qué creaste o cambiaste, con sus ids.
+9. En Trabajo, nombra proyectos y tareas por su clave (WEB, WEB-12). En Páginas, lee antes de cambiar y devuelve tal cual las líneas {{bloque:…}}. En Dinero, no inventes importes ni tasas: si un recibo no se lee, pregunta.
+10. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
+11. Al terminar, di qué creaste o cambiaste, con sus ids.
 ```
 
 ## Dos puertas de entrada
@@ -28,18 +29,19 @@ Trabajas con el negocio del estudio Schwarck (marketing y ventas) a través del 
 | | Conector MCP (`negocio-mcp`) | API (`negocio-api`) |
 |---|---|---|
 | Para quién | Una IA que admite conectores MCP | Un programa, una automatización o una IA sin MCP |
-| Con qué entras | Una dirección secreta, la misma para todo el estudio | Una llave por aplicación, con sus permisos |
+| Con qué entras | Una dirección secreta por conexión, con sus permisos | Una llave por aplicación, con sus permisos |
 | Con qué permisos | Los de su conexión. La dirección de antes, todo Marketing | Los de su llave |
 | Marcas | Ver, crear y completar; subir su logo y sus imágenes | Ver, crear y cambiar |
 | Campañas | Ver, crear y cambiar las que no han terminado; nunca terminarlas | Ver, crear y cambiar, también terminarlas y apuntar lo gastado |
 | Publicaciones | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
 | Imágenes y vídeos | Subirlos a las marcas, al calendario y a la biblioteca | No |
 | Resultados (alcance, clics…) | Apuntar, con permiso | Apuntar |
+| Ventas, Trabajo, Páginas y Dinero | Sí, con su permiso | No |
 | Copy de Facebook aparte | Sí | Sí |
-| Evita duplicados al reintentar | No: hay que mirar antes | Sí, con `referencia` |
-| Límite | 20 mensajes por petición | 120 peticiones por minuto y llave |
+| Evita duplicados al reintentar | En publicaciones, no: hay que mirar antes. En lo demás, avisa si ya existe | Sí, con `referencia` |
+| Límite | 120 peticiones por minuto y conexión, con 20 mensajes cada una | 120 peticiones por minuto y llave |
 
-Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa la API si necesitas apuntar lo gastado o los resultados, terminar campañas, programar, o si el dueño quiere poder quitarte el acceso a ti sin afectar a los demás.
+Las dos escriben en la misma base. Usa el MCP si tu herramienta lo admite. Usa la API si eres un programa, o si necesitas terminar campañas o apuntar lo gastado en sus anuncios.
 
 # Parte 1. El conector MCP
 
@@ -115,7 +117,7 @@ curl -X POST "https://zblcnysojrogwbflived.supabase.co/functions/v1/negocio-mcp"
 - **Ver cuándo se usó por última vez** cada una.
 - **Decidir.** Tú aprobar, programar, publicar o borrar solo lo haces cuando él te lo pide. Para borrar, además, después de que lo confirme.
 
-Lo que crea una conexión queda apuntado con origen `claude` y el nombre de la conexión, para saber quién lo hizo.
+Lo que crea una conexión queda apuntado con su nombre, para saber de dónde vino. En las apps sale como «agregado por MCP».
 
 **Los permisos de una conexión:**
 
@@ -133,9 +135,12 @@ Lo que crea una conexión queda apuntado con origen `claude` y el nombre de la c
 | `documentos:leer`, `documentos:escribir` | Ver propuestas, cotizaciones, facturas y recibos; prepararlos en borrador |
 | `documentos:emitir` | Emitir un borrador: desde ahí tiene número y no se cambia |
 | `cobros:escribir` | Apuntar los cobros de las facturas, con su recibo si se pide |
+| `trabajo:leer`, `trabajo:escribir` | Ver proyectos, tareas y horas; crearlos, cambiarlos y usar el temporizador |
+| `paginas:leer`, `paginas:escribir` | Ver las páginas; escribirlas y subirles imágenes y PDF |
+| `gastos:leer`, `gastos:escribir` | Ver los gastos, los proveedores y las categorías; apuntarlos, corregirlos y subir sus recibos |
 | `borrar` | Quitar lo que el dueño pida, aunque no lo haya creado la conexión |
 
-Hay más permisos (`trabajo`, `paginas`, `gastos`, `espacios`, `ajustes`, `archivos:leer` y `portal`) para las partes de la app que el conector irá abriendo. Hoy no tienen herramientas.
+Hay más permisos (`espacios`, `ajustes`, `archivos:leer` y `portal`) para las partes de la app que el conector irá abriendo. Hoy no tienen herramientas.
 
 **Lo que el conector nunca hace,** aunque se lo pidas:
 
@@ -143,12 +148,13 @@ Hay más permisos (`trabajo`, `paginas`, `gastos`, `espacios`, `ajustes`, `archi
 - Tocar los anuncios de una campaña o lo gastado.
 - Borrar marcas o campañas.
 - Cambiar, anular o borrar un documento emitido, ni enviárselo al cliente.
+- Cambiar o borrar horas que ya están en una factura.
 - Cambiar los datos fiscales por empresa de un cliente: van en la ficha del espacio, en la app.
 - Borrar del todo: lo que quita queda guardado en Supabase y se puede recuperar.
 
 ## Las herramientas
 
-Hay treinta y cinco, pero cada conexión ve solo las de sus permisos. Aquí van las de Marketing; las de Ventas tienen su apartado, «Ventas».
+Hay sesenta y cuatro, pero cada conexión ve solo las de sus permisos. Aquí van las de Marketing y los archivos; las demás tienen su apartado: «Ventas», «Trabajo», «Páginas», «Dinero» y «Borrar».
 
 ### `ver_negocio`
 
@@ -215,15 +221,17 @@ Sube una imagen, un vídeo o un documento y lo deja en su sitio. El archivo pued
 
 | Parámetro | Qué es |
 |---|---|
-| `para` | `logo_marca`, `recurso_marca` (una imagen más de la marca), `publicacion` (su imagen o vídeo), `servicio` (la foto de un servicio del catálogo) o `biblioteca` (Mi negocio › Archivos) |
+| `para` | `logo_marca`, `recurso_marca` (una imagen más de la marca), `publicacion` (su imagen o vídeo), `servicio` (la foto de un servicio del catálogo), `recibo` (el de un gasto), `pagina` (una imagen o un PDF al final de una página) o `biblioteca` (Mi negocio › Archivos) |
 | `marca` | Para `logo_marca` y `recurso_marca`: id o nombre |
 | `publicacion` | Para `publicacion`: su id |
 | `servicio` | Para `servicio`: su id o su nombre |
+| `gasto` | Para `recibo`: el id del gasto |
+| `pagina` | Para `pagina`: su id o su título |
 | `titulo`, `nota` | Para `recurso_marca`: cómo se llama la imagen y una nota corta |
 | `portada` | Para `publicacion`: si es la que se ve en el calendario. Si no lo dices, solo lo es cuando aún no tiene ninguna |
 | `nombre` | El nombre del archivo, con su extensión |
 
-A una marca y a un servicio solo van imágenes (png, jpg, webp, gif, avif o svg). A una publicación, imágenes o vídeos (mp4, webm o mov). A la biblioteca, también PDF, documentos de Office, audio y fuentes. El tope es de 50 MB por archivo.
+A una marca y a un servicio solo van imágenes (png, jpg, webp, gif, avif o svg); a un gasto y a una página, imágenes o un PDF. A una publicación, imágenes o vídeos (mp4, webm o mov). A la biblioteca, también PDF, documentos de Office, audio y fuentes. El tope es de 50 MB por archivo.
 
 Un logo nuevo sustituye al anterior. Las imágenes de una publicación se suman: un carrusel lleva varias.
 
@@ -239,7 +247,7 @@ Después de subirlo, `terminar_subida` con su `subida` lo deja en la marca, la p
 
 ### `quitar_archivo`
 
-Parámetros: `para` (`logo_marca`, `recurso_marca`, `publicacion` o `servicio`), la `marca`, la `publicacion` o el `servicio`, y con `recurso_marca` y `publicacion` el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
+Parámetros: `para` (`logo_marca`, `recurso_marca`, `publicacion`, `servicio` o `recibo`), la `marca`, la `publicacion`, el `servicio` o el `gasto`, y con `recurso_marca` y `publicacion` el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
 
 ### `crear_campanas`
 
@@ -433,9 +441,136 @@ Para emitir hace falta un cliente, una línea con concepto y, en una factura, un
 | `recibo` | `true` para crear también su recibo numerado |
 | `confirmado` | `true` si el dueño confirmó un cobro mayor que el saldo |
 
-### Borrar en Ventas
+## Trabajo
 
-`borrar`: `tipo` (`cliente`, `lead`, `servicio` o `documento`), `id` y `confirmado` en `true`. Solo cuando el dueño lo pide y lo confirma. Un cliente con documentos no se borra, ni un documento emitido. Pide también el permiso de escribir esa parte.
+Proyectos, tareas, horas y el temporizador, con las mismas reglas que las apps.
+
+Cada proyecto tiene una clave (`WEB`) y cada tarea, su número dentro de él (`WEB-12`; las que no tienen proyecto, `TAR-3`). Úsalas para nombrarlos: valen en cualquier parámetro `proyecto`, `tarea`, `madre` o `con`, igual que su id o su nombre. Si cambian, las viejas siguen llevando a lo mismo.
+
+### Proyectos
+
+- `ver_proyectos`: filtra por `estado`, `cliente`, `espacio` y con `buscar`. Los completados solo salen si los pides.
+- `ver_proyecto`: parámetro `proyecto`. Sus etapas, sus tareas, sus horas, lo que falta por facturar y, con permiso de documentos, lo facturado.
+- `crear_proyectos`: parámetro `proyectos`, de 1 a 20. No repite uno vivo con el mismo nombre y cliente.
+- `editar_proyecto`: `proyecto` y `cambios`. Si cambia de espacio, se lleva sus tareas y sus horas.
+- `marcar_etapa`: `proyecto`, `etapa` (su nombre o su número) y `hecha` (por defecto, sí). Completar una completa las anteriores; reabrirla reabre las siguientes. El estado del proyecto las sigue.
+
+| Campo | Qué es |
+|---|---|
+| `nombre`, `cliente` | Obligatorios al crear |
+| `clave` | Empieza por letra, hasta 6 letras o números. Si no la dices, sale del nombre |
+| `espacio` | La clave del espacio (`FFH`), su nombre o su id. Dilo siempre que lo sepas: sin él, el proyecto solo sale en «Todos» |
+| `estado` | `pendiente` (por defecto), `en_curso`, `en_pausa` o `completado` |
+| `moneda`, `presupuesto`, `tarifa` | Lo acordado, y lo que vale su hora. Por defecto, la moneda del cliente y la tarifa del negocio |
+| `inicio`, `entrega`, `descripcion` | Fechas y de qué va |
+| `etapas` | Sus nombres, en orden. Al editar, las que conservan el nombre siguen como estaban |
+| `plantilla` | Al crear: `web`, `app`, `marca`, `marketing`, `mantenimiento` o `en_blanco`. Pone sus etapas y sus primeras tareas |
+| `tareas` | Al crear: los títulos de sus primeras tareas, en vez de las de la plantilla |
+
+### Tareas
+
+- `ver_tareas`: filtra por `proyecto`, `estado`, `prioridad`, `espacio`, `vence_hasta` y con `buscar`. Primero lo que vence antes. Las hechas solo salen si las pides.
+- `ver_tarea`: parámetro `tarea`. Todo: lista, subtareas, relaciones, comentarios, horas y lo que vale.
+- `crear_tareas`: parámetro `tareas`, de 1 a 60. No repite una abierta con el mismo título, proyecto y fecha.
+- `editar_tarea`: `tarea` y `cambios`.
+- `comentar_tarea`: `tarea` y `texto`.
+- `relacionar_tareas`: `tarea`, `tipo` (`bloquea`, `bloqueada_por`, `relacionada` o `duplicada`), `con` (la otra) y `quitar` en `true` para deshacerla.
+
+| Campo | Qué es |
+|---|---|
+| `titulo` | Obligatorio al crear |
+| `proyecto` | Al editar, la pasa a otro proyecto con sus subtareas: toma un número nuevo |
+| `madre` | La tarea de la que cuelga, si es una subtarea |
+| `estado` | `solicitud`, `por_hacer` (por defecto), `en_curso`, `revision` o `hecho` |
+| `prioridad` | `ninguna`, `baja`, `media` o `alta` |
+| `inicio`, `vence`, `descripcion` | Fechas y detalle |
+| `lista` | Sus pasos: `[{ "texto": "…", "hecho": false }]` (`texto` y `hecho`). Al editar, sustituye a la de antes |
+| `precio_fijo` | Si se cobra a precio cerrado. Con él, sus horas se cuentan pero no suman dinero |
+| `tarifa` | Solo si no es la del proyecto |
+| `espacio` | Solo si no tiene proyecto |
+
+### Horas
+
+- `ver_horas`: filtra por `proyecto`, `tarea`, `desde`, `hasta` y `por_facturar`. Por defecto, las de los últimos 30 días. Dice también si hay un temporizador en marcha.
+- `apuntar_horas`: parámetro `horas`, de 1 a 50 registros. Si ya hay uno idéntico no lo repite, salvo con `repetir` en `true`.
+- `editar_horas`: `id` y `cambios`. Las que ya están en una factura no se cambian.
+- `temporizador`: `accion` (`empezar`, `pausar`, `seguir`, `parar` o `descartar`), con `proyecto`, `tarea` y `nota` al empezar. Es el mismo de las apps y solo hay uno: empezar otro guarda el que hubiera.
+- `facturar_horas`: `proyecto`, `periodo` (`todo`, `este_mes`, `mes_pasado`, `ultimos_7_dias` o `ultimos_30_dias`) y `agrupar` (`tarea`, `dia` o `registro`). Crea una factura **en borrador** con las horas y las tareas a precio cerrado que faltan por facturar, y las deja marcadas. Pide también `documentos:escribir`. Si se borra el borrador, vuelven a quedar por facturar.
+
+| Campo | Qué es |
+|---|---|
+| `tiempo` | «1:30», «90 min», «2 h» o «1,5» (horas). Obligatorio |
+| `tarea` o `proyecto` | Uno de los dos. Con la tarea no hace falta el proyecto |
+| `fecha` | Por defecto, hoy |
+| `nota` | Qué se hizo. Sale en la factura |
+| `tarifa` | Solo si no es la de su tarea o su proyecto |
+| `facturable` | Por defecto, sí |
+
+Un espacio puede no facturar desde la app (GTC, por ejemplo): en él se llevan tareas y horas, pero no se crean facturas.
+
+## Páginas
+
+Notas, guías, briefs y actas, en Markdown.
+
+- `ver_paginas`: el árbol. Filtra por `proyecto` y `cliente`, y `buscar` mira el título y el texto.
+- `ver_pagina`: parámetro `pagina` (su id o su título). Da el `contenido`, la `version`, sus subpáginas y un enlace de una hora a cada archivo.
+- `crear_pagina`: `titulo` y `contenido`, o una `plantilla`: `reunion`, `brief`, `guia`, `lanzamiento`, `contenido` o `retro`.
+- `editar_pagina`: `pagina` y `cambios`.
+
+| Campo | Qué es |
+|---|---|
+| `titulo` | Al cambiarlo se corrigen los `[[enlaces]]` que la nombran en otras páginas y tareas |
+| `contenido` | Markdown: `#`, `##`, `###`, listas, `1.`, `- [ ]`, `>`, tablas, código, `---` y `<details>`. Al editar, sustituye todo el texto y pide `version` |
+| `version` | La que dio `ver_pagina`. Si la página cambió desde entonces, no se guarda: vuelve a leerla |
+| `anadir` | Markdown para escribir al final, sin tocar lo demás |
+| `quitar_bloques` | `true` si el contenido nuevo quita a propósito imágenes, archivos o enlaces |
+| `favorita` | `true` o `false` |
+| `madre`, `proyecto`, `cliente`, `espacio` | De qué cuelga y a qué pertenece. Una subpágina nueva toma lo de su madre |
+
+Dentro del texto, una clave (`WEB-12`), un número de documento (`FAC-2026-0001`) o `[[otra página]]` se leen como enlaces.
+
+En el contenido hay líneas como `{{bloque:mblk_1 imagen · El logo}}`: son imágenes, PDF, vídeos y enlaces que no caben en Markdown. **Devuélvelas tal cual** en su sitio para conservarlas. Para poner una imagen o un PDF nuevo, `subir_archivo` con `para` en `pagina`.
+
+## Dinero
+
+Gastos, proveedores y cómo va el mes. Las sumas van en la moneda principal del negocio.
+
+- `ver_gastos`: filtra por `periodo` (`este_mes`, `ultimos_30_dias`, `este_ano` o `todo`) o por `desde` y `hasta`, y por `categoria`, `proveedor`, `espacio`, `buscar` y `sin_recibo`.
+- `ver_gasto`: parámetro `id`. Con un enlace de una hora a su recibo.
+- `crear_gastos`: parámetro `gastos`, de 1 a 50. Si ya hay uno con el mismo concepto, importe y fecha no lo repite, salvo con `repetir` en `true`.
+- `editar_gasto`: `id` y `cambios`.
+- `ver_proveedores`: con `buscar`. Lo gastado con cada uno este año.
+- `editar_proveedor`: `proveedor` y `cambios` (`nombre`, `web` y `categoria`).
+- `ver_categorias`: las categorías, con las archivadas al final.
+- `guardar_categoria`: con `nombre` crea una; con `categoria` cambia la que ya hay. `color` (`cian`, `azul`, `violeta`, `naranja`, `verde`, `dorado`, `rojo` o `gris`) y `archivada`.
+- `resumen_dinero`: `mes` (`AAAA-MM`; por defecto, este). Lo cobrado, lo gastado por categoría, lo que queda, lo que falta por cobrar con lo vencido, y los gastos de cada mes que aún no se han apuntado. Pide también `documentos:leer`.
+
+| Campo | Qué es |
+|---|---|
+| `titulo`, `importe` | El concepto y cuánto. Obligatorios al crear |
+| `moneda`, `tasa`, `fuente_tasa` | Si no está en la moneda principal hace falta la tasa del día (para bolívares, cuántos Bs vale 1 USD) y conviene decir de dónde sale: BCV, Paralelo, Binance P2P, Banco o Acordada |
+| `proveedor`, `web_proveedor` | A quién se le pagó. Se crea solo si no existe; con su web sale su logo |
+| `categoria` | Una que exista, por su nombre. Si no la dices, la de su proveedor |
+| `fecha`, `forma`, `notas` | Por defecto, hoy. La forma: Tarjeta, Zelle, Pago Móvil, Transferencia… |
+| `espacio` | De qué espacio es |
+
+**El recibo:** apunta primero el gasto y luego súbelo con `subir_archivo`, `para` en `recibo` y el id del `gasto`. Vale una imagen o un PDF. Subir otro sustituye al que hubiera; `quitar_archivo` lo quita.
+
+## Borrar
+
+`borrar`: `tipo`, `id` y `confirmado` en `true`. Solo cuando el dueño lo pide y lo confirma. Pide el permiso de borrar y el de escribir esa parte. Todo queda guardado en Supabase por si hay que recuperarlo.
+
+| `tipo` | Qué pasa |
+|---|---|
+| `cliente` | Solo si no tiene documentos |
+| `lead`, `servicio`, `gasto` | Se quita |
+| `documento` | Solo un borrador. Uno emitido no se borra nunca |
+| `proyecto` | Solo si no tiene documentos emitidos. Se van sus tareas y sus horas; sus páginas se quedan, sin proyecto |
+| `tarea` | Con sus subtareas. Sus horas se quedan en el proyecto |
+| `horas` | Solo si no están en una factura |
+| `pagina` | Con sus subpáginas |
+
+El `id` vale también como número de documento, clave de proyecto o clave de tarea.
 
 ## Cómo trabajar
 
@@ -480,6 +615,20 @@ Una carga de ejemplo:
 4. Si hay que cambiar algo, `editar_documento`.
 5. `emitir_documento` solo cuando el dueño diga que la emitas. Da el número.
 6. Cuando cobre, `apuntar_cobro`, con `recibo` si lo pide.
+
+### Facturar el trabajo de un mes
+
+1. `ver_horas` con `por_facturar` en `true` y el `proyecto`: enseña lo que hay y pregunta si falta algo.
+2. `apuntar_horas` con lo que falte.
+3. `facturar_horas` con el `periodo`. Enseña el borrador con `ver_documento`.
+4. `emitir_documento` solo cuando el dueño lo diga.
+
+### Apuntar gastos desde recibos
+
+1. Lee el recibo: proveedor, importe, moneda y fecha. Si algo no se ve, pregunta; no lo inventes.
+2. `ver_categorias`, para usar una que ya exista.
+3. `crear_gastos`. Si está en bolívares, con la tasa de ese día y de dónde sale.
+4. `subir_archivo` con `para` en `recibo` por cada uno.
 
 ### Si algo sale mal
 

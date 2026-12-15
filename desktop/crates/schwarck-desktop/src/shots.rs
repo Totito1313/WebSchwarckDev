@@ -6,7 +6,8 @@
 //! SCHWARCK_SHOTS=C:/ruta/de/salida cargo test -p schwarck-desktop shots -- --ignored --nocapture
 //! ```
 //! Con `SCHWARCK_SHOTS_ONLY=marketing,inicio` solo salen las que empiezan así, y con
-//! `SCHWARCK_SHOTS_W=1900` la ventana mide ese ancho. Con `SCHWARCK_SHOTS_THEME=claro`, en tema claro.
+//! `SCHWARCK_SHOTS_W=1900` la ventana mide ese ancho; con `SCHWARCK_SHOTS_H=900`, ese alto (para ver
+//! una ventana emergente como en una pantalla de verdad). Con `SCHWARCK_SHOTS_THEME=claro`, en tema claro.
 
 use crate::{AppTheme, SchwarckApp, Section};
 use gpui::{AppContext, HeadlessAppContext, WindowHandle, px, size};
@@ -17,6 +18,10 @@ use std::time::Duration;
 
 /// Alto de la ventana en la que se dibuja.
 const PAGE: f32 = 7000.0;
+
+fn env_size(key: &str, or: f32) -> f32 {
+    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
+}
 
 struct Studio {
     cx: HeadlessAppContext,
@@ -40,7 +45,7 @@ impl Studio {
             gpui_component::init(cx);
             schwarck_ui::load_fonts(cx);
         });
-        let win = cx.open_window(size(px(std::env::var("SCHWARCK_SHOTS_W").ok().and_then(|w| w.parse().ok()).unwrap_or(1440.0)), px(PAGE)), |window, cx| cx.new(|cx| SchwarckApp::new(window, cx))).expect("ventana");
+        let win = cx.open_window(size(px(env_size("SCHWARCK_SHOTS_W", 1440.0)), px(env_size("SCHWARCK_SHOTS_H", PAGE))), |window, cx| cx.new(|cx| SchwarckApp::new(window, cx))).expect("ventana");
         cx.simulate_window_scale_factor_change(win.into(), 1.0);
         let only = std::env::var("SCHWARCK_SHOTS_ONLY").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         Some(Self { cx, win, out, only })
@@ -458,6 +463,19 @@ fn shots() {
         s.app(|a, _, _| (a.neg.health, a.neg.api_token, a.session_email) = (None, None, None));
     }
     // Ventanas y menús abiertos.
+    // «Nueva conexión», con los conjuntos y con los permisos uno a uno.
+    for (name, preset) in [("ventana-conexion", "marketing"), ("ventana-conexion-a-medida", "custom")] {
+        if s.wanted(name) {
+            s.app(|a, w, cx| {
+                a.go_section(Section::MiNegocio, cx);
+                a.prefill_form(crate::ModalKind::NewApiKey, std::collections::BTreeMap::from([("preset", preset.to_string())]), w, cx);
+            });
+            // La entrada de la ventana va con el reloj de verdad.
+            std::thread::sleep(Duration::from_millis(700));
+            s.shot(name, 3000.0);
+            s.app(|a, _, cx| a.close_modal(cx));
+        }
+    }
     if s.wanted("ventana-servicio") {
         s.app(|a, w, cx| {
             a.go_section(Section::Catalogo, cx);

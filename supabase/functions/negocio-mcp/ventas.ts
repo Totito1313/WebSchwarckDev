@@ -10,24 +10,13 @@
 // - Un lead cambia de etapa como `apply_stage` del escritorio y pasa a cliente como `lead_to_customer`.
 // Nunca cambia un documento emitido, ni lo anula, ni lo borra.
 
-type Row = Record<string, any>;
-interface Conn {
-  id: string;
-  name: string;
-  scopes: string[];
-}
-export interface Ctx {
-  rest: (table: string, query?: string, opts?: Row) => Promise<any>;
-  rpc: (name: string, args: Row) => Promise<any>;
-  fail: (message: string) => Error;
-  can: (c: Conn, scope: string) => boolean;
-  need: (c: Conn, scope: string) => void;
-  today: () => string;
-}
+import { ALIVE, CURRENCIES, addDays, crmId, json, list as rowsOf, money, norm, nowIso, reply, round2, store, str, text, validDate } from './comun.ts';
+import type { Conn, Ctx, Row, Tool } from './comun.ts';
+
+export { CURRENCIES, crmId, money, round2 };
 
 // ── Lo que se puede elegir (las mismas claves que guardan el escritorio y el teléfono) ──
 
-export const CURRENCIES = ['USD', 'EUR', 'USDT', 'VES'];
 export const LEAD_STAGES: Record<string, [string, number]> = {
   new: ['Nuevo', 10], contacted: ['Contactado', 20], qualified: ['Calificado', 40], proposal: ['Propuesta', 60], negotiation: ['Negociación', 80], won: ['Ganado', 100], lost: ['Perdido', 0],
 };
@@ -46,22 +35,6 @@ const STATUS_NAME: Record<string, string> = {
   pending: 'pendiente', partial: 'pago parcial', paid: 'pagada', overdue: 'vencida sin pagar', issued: 'emitido',
 };
 const METHOD_NAMES: Record<string, string> = { pagomovil: 'Pago Móvil', transfer: 'Transferencia en Bs', zelle: 'Zelle', binance: 'Binance Pay', usdt: 'USDT en red' };
-
-// ── Utilidades ──
-
-let seq = 0;
-/** Un id como `gen_crm_id` del escritorio y `genCrmId` del teléfono: `m{tipo}_{ms}_{n}`. */
-export const crmId = (prefix: string) => `m${prefix}_${Date.now().toString(16)}_${(seq++ + Math.floor(Math.random() * 4096)).toString(16)}`;
-export const round2 = (n: unknown) => Math.round((Number(n) || 0) * 100) / 100;
-const str = (v: unknown) => (typeof v === 'string' ? v : '');
-const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : '');
-const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const validDate = (s: unknown) => typeof s === 'string' && DATE.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`)) && new Date(`${s}T12:00:00Z`).toISOString().startsWith(s);
-export const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-const nowIso = () => new Date().toISOString();
-/** «1.234,56 USD». */
-export const money = (n: number, cur: string) => `${round2(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur || 'USD'}`;
 
 // ── Las cuentas de un documento (`docTotals` y `docStatus` del teléfono) ──
 
@@ -308,7 +281,7 @@ const DOC_PROPS: Row = {
 };
 const DOC_REF = { type: 'string', description: 'El documento: su id o su número (FAC-2026-0001).' };
 
-export const VENTAS_TOOLS = [
+export const VENTAS_TOOLS: Tool[] = [
   { name: 'ver_clientes', scopes: ['clientes:leer'], annotations: { readOnlyHint: true }, description: 'Los clientes del estudio (hasta 300), con su id, empresa, correo, teléfono y moneda. Se pueden buscar por nombre, empresa o correo.', inputSchema: { type: 'object', properties: { buscar: { type: 'string' } }, additionalProperties: false } },
   { name: 'ver_cliente', scopes: ['clientes:leer'], annotations: { readOnlyHint: true }, description: 'Todo lo de un cliente: sus datos, sus datos fiscales por empresa y, con permiso de documentos, lo que se le ha facturado, lo cobrado y lo pendiente.', inputSchema: { type: 'object', properties: { cliente: { type: 'string', description: 'Su id, su correo o su nombre.' } }, required: ['cliente'], additionalProperties: false } },
   { name: 'crear_clientes', scopes: ['clientes:escribir'], description: 'Crea clientes (hasta 50 de una vez). No repite uno que ya existe con el mismo correo, o con el mismo nombre si no tiene correo: usa editar_cliente.', inputSchema: { type: 'object', properties: { clientes: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: CUSTOMER_PROPS, required: ['nombre'], additionalProperties: false } } }, required: ['clientes'], additionalProperties: false } },
@@ -317,7 +290,7 @@ export const VENTAS_TOOLS = [
   { name: 'crear_leads', scopes: ['leads:escribir'], description: 'Crea leads (hasta 50 de una vez). Entran como «Nuevo» si no se dice otra etapa.', inputSchema: { type: 'object', properties: { leads: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: LEAD_PROPS, additionalProperties: false } } }, required: ['leads'], additionalProperties: false } },
   { name: 'editar_lead', scopes: ['leads:escribir'], description: 'Cambia un lead: solo lo que mandes. Al cambiar la etapa se apunta en su historial, con las fechas de ganado o perdido; perderlo pide el motivo.', inputSchema: { type: 'object', properties: { lead: { type: 'string', description: 'Su id, su correo o su nombre.' }, cambios: { type: 'object', properties: LEAD_PROPS, additionalProperties: false } }, required: ['lead', 'cambios'], additionalProperties: false } },
   { name: 'anotar_lead', scopes: ['leads:escribir'], description: 'Apunta en el historial de un lead lo hablado: un mensaje, una llamada, un correo, una reunión o una nota.', inputSchema: { type: 'object', properties: { lead: { type: 'string', description: 'Su id, su correo o su nombre.' }, tipo: { type: 'string', enum: Object.keys(ACTIVITIES) }, texto: { type: 'string', description: 'Lo que pasó (máx. 2000).' } }, required: ['lead', 'tipo', 'texto'], additionalProperties: false } },
-  { name: 'lead_a_cliente', scopes: ['leads:escribir'], description: 'Pasa un lead a cliente, o lo enlaza con el cliente que ya tiene su correo. No cambia su etapa. Pide también el permiso de escribir clientes.', inputSchema: { type: 'object', properties: { lead: { type: 'string', description: 'Su id, su correo o su nombre.' } }, required: ['lead'], additionalProperties: false } },
+  { name: 'lead_a_cliente', scopes: ['leads:escribir'], also: ['clientes:escribir'], description: 'Pasa un lead a cliente, o lo enlaza con el cliente que ya tiene su correo. No cambia su etapa. Pide también el permiso de escribir clientes.', inputSchema: { type: 'object', properties: { lead: { type: 'string', description: 'Su id, su correo o su nombre.' } }, required: ['lead'], additionalProperties: false } },
   { name: 'ver_catalogo', scopes: ['catalogo:leer'], annotations: { readOnlyHint: true }, description: 'Los servicios del catálogo, con su precio, unidad, categoría y si llevan impuesto. Sin los archivados, salvo que se pidan.', inputSchema: { type: 'object', properties: { buscar: { type: 'string' }, categoria: { type: 'string' }, archivados: { type: 'boolean' } }, additionalProperties: false } },
   { name: 'crear_servicios', scopes: ['catalogo:escribir'], description: 'Añade servicios al catálogo (hasta 50 de una vez). No repite uno con el mismo nombre: usa editar_servicio. Su foto se sube con subir_archivo (para = servicio).', inputSchema: { type: 'object', properties: { servicios: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: SERVICE_PROPS, required: ['nombre'], additionalProperties: false } } }, required: ['servicios'], additionalProperties: false } },
   { name: 'editar_servicio', scopes: ['catalogo:escribir'], description: 'Cambia un servicio del catálogo: solo lo que mandes. Los documentos que ya lo llevan no cambian.', inputSchema: { type: 'object', properties: { servicio: { type: 'string', description: 'Su id o su nombre.' }, cambios: { type: 'object', properties: SERVICE_PROPS, additionalProperties: false } }, required: ['servicio', 'cambios'], additionalProperties: false } },
@@ -351,8 +324,8 @@ export const VENTAS_TOOLS = [
     name: 'borrar',
     scopes: ['borrar'],
     annotations: { destructiveHint: true },
-    description: 'Quita un cliente (sin documentos), un lead, un servicio del catálogo o un documento en borrador, solo si el dueño lo pidió y lo confirmó: manda confirmado = true. Se puede recuperar desde Supabase. Pide también el permiso de escribir esa parte.',
-    inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['cliente', 'lead', 'servicio', 'documento'] }, id: { type: 'string', description: 'Su id (o, para un documento, su número).' }, confirmado: { type: 'boolean' } }, required: ['tipo', 'id', 'confirmado'], additionalProperties: false },
+    description: 'Quita un cliente (sin documentos), un lead, un servicio del catálogo, un documento en borrador, un proyecto sin documentos emitidos (con sus tareas y sus horas), una tarea (con sus subtareas), un registro de horas sin facturar, una página (con sus subpáginas) o un gasto, solo si el dueño lo pidió y lo confirmó: manda confirmado = true. Se puede recuperar desde Supabase. Pide también el permiso de escribir esa parte.',
+    inputSchema: { type: 'object', properties: { tipo: { type: 'string', enum: ['cliente', 'lead', 'servicio', 'documento', 'proyecto', 'tarea', 'horas', 'pagina', 'gasto'] }, id: { type: 'string', description: 'Su id (o el número de un documento, o la clave de un proyecto o una tarea).' }, confirmado: { type: 'boolean' } }, required: ['tipo', 'id', 'confirmado'], additionalProperties: false },
   },
 ];
 
@@ -362,62 +335,9 @@ export const VENTAS_SCOPE_TEXT: Record<string, string> = {
   'documentos:emitir': 'emitir documentos', 'cobros:escribir': 'apuntar cobros',
 };
 
-/** Cuántas filas se piden de una vez: el tope de PostgREST en Supabase. */
-const PAGE = 1000;
-
 export function ventas(ctx: Ctx) {
   const fail = ctx.fail;
-  const reply = (body: string) => ({ content: [{ type: 'text', text: body }] });
-  const json = (v: unknown) => reply(JSON.stringify(v, null, 2));
-  const ALIVE = 'deleted_at=is.null';
-
-  /** Todas las filas vivas, de mil en mil (PostgREST no da más de mil por petición). */
-  async function rows(table: string, select: string): Promise<Row[]> {
-    const out: Row[] = [];
-    for (let last = ''; ; ) {
-      const page: Row[] = await ctx.rest(table, `?${ALIVE}&select=${select}&order=id.asc&limit=${PAGE}${last ? `&id=gt.${encodeURIComponent(last)}` : ''}`);
-      out.push(...page);
-      if (page.length < PAGE) return out;
-      last = page[page.length - 1].id;
-    }
-  }
-  const load = async (table: string): Promise<Row[]> => (await rows(table, 'id,data')).map((r: Row) => ({ ...(r.data ?? {}), id: r.id }));
-  const loadDocs = async (): Promise<Row[]> =>
-    (await rows('crm_docs', 'id,number,type,status,data')).map((r: Row) => ({ ...(r.data ?? {}), id: r.id, number: r.number || r.data?.number || '', type: r.data?.type || r.type, status: r.data?.status || r.status }));
-  const settings = async (): Promise<Row> => (await ctx.rest('crm_settings', `?id=eq.default&select=data`))[0]?.data ?? {};
-
-  /** Escribe como las apps (`crm_sync_push`): devuelve lo que dijo el servidor de cada fila. */
-  async function push(ops: Row[]): Promise<Row[]> {
-    const out = await ctx.rpc('negocio_conector_push', { p_ops: ops });
-    const results: Row[] = Array.isArray(out?.results) ? out.results : [];
-    for (const op of ops) {
-      const r = results.find((x) => x.table === op.table && x.id === op.id);
-      if (!r || (r.ok !== true && r.locked !== true)) throw fail('Supabase no guardó el cambio; vuelve a intentarlo.');
-    }
-    return results;
-  }
-  const upsert = (table: string, data: Row, extra: Row = {}) => ({ table, op: 'upsert', id: data.id, row: { id: data.id, ...extra, data } });
-
-  /** Uno por id, correo o nombre (o empresa); si el nombre lo comparten varios, pide el id. */
-  function find(list: Row[], key: unknown, what: string, fields = ['email', 'name', 'company']): Row {
-    const k = norm(key);
-    if (!k) throw fail(`Falta ${what}.`);
-    const byId = list.find((x) => norm(x.id) === k);
-    if (byId) return byId;
-    for (const f of fields) {
-      const hits = list.filter((x) => norm(x[f]) === k);
-      if (hits.length === 1) return hits[0];
-      if (hits.length > 1) throw fail(`Hay ${hits.length} con ${f === 'email' ? 'ese correo' : 'ese nombre'}: usa su id (${hits.map((h) => h.id).join(', ')}).`);
-    }
-    throw fail(`No hay ningún ${what} «${String(key ?? '')}».`);
-  }
-
-  function findDoc(docs: Row[], key: unknown): Row {
-    const k = norm(key);
-    const d = docs.find((x) => norm(x.id) === k) ?? docs.find((x) => x.number && norm(x.number) === k);
-    if (!d) throw fail(`No hay ningún documento «${String(key ?? '')}».`);
-    return d;
-  }
+  const { load, loadDocs, settings, push, upsert, find, findDoc, origin } = store(ctx);
 
   // ── Clientes ──
 
@@ -509,7 +429,7 @@ export function ventas(ctx: Ctx) {
     }
     const now = nowIso();
     if (!prev) {
-      l = { id: crmId('led'), stage: 'new', source: 'other', currency: 'USD', value: 0, createdOn: ctx.today(), activities: [], origin: 'claude', ...(conn.id !== 'estudio' ? { originName: conn.name } : {}), ...l };
+      l = { id: crmId('led'), stage: 'new', source: 'other', currency: 'USD', value: 0, createdOn: ctx.today(), activities: [], ...origin(conn), ...l };
       for (const k of ['name', 'company', 'email', 'phone', 'website', 'interest', 'notes', 'nextNote', 'brandId', 'campaignId', 'postId', 'lostReason', 'lostFrom', 'stageAt', 'wonAt', 'lostAt']) l[k] ??= '';
       l.nextAt ??= null;
       l.probability ??= null;
@@ -690,12 +610,13 @@ export function ventas(ctx: Ctx) {
       if (!p.espacio) delete d.spaceId;
       else d.spaceId = find(spaces.map((x: Row) => ({ ...(x.data ?? {}), id: x.id, key: x.key, name: x.name })), p.espacio, 'espacio', ['key', 'name']).id;
     }
+    const pr = projects.find((x) => x.id === d.projectId);
+    const sp = spaces.find((x: Row) => x.id === (pr?.spaceId || d.spaceId));
+    // Como las apps: un espacio puede no facturar desde aquí (solo lleva tareas y horas).
+    if (sp && sp.data?.invoicing === false) throw fail(`${sp.key || sp.name} no factura desde la app: solo lleva tareas y horas.`);
     // Un cliente con datos fiscales por empresa: el documento lleva los de su espacio.
     const c = customers.find((x) => x.id === d.customerId);
     if (c && Array.isArray(c.billingProfiles) && c.billingProfiles.length) {
-      const pr = projects.find((x) => x.id === d.projectId);
-      const sid = pr?.spaceId || d.spaceId;
-      const sp = spaces.find((x: Row) => x.id === sid);
       const b = sp ? billingProfileFor({ ...(sp.data ?? {}), id: sp.id }, c) : null;
       d.customer = b ? docCustomerWith(snapshotCustomer(c), b) : snapshotCustomer(c);
     }
@@ -904,7 +825,7 @@ export function ventas(ctx: Ctx) {
         if (!Array.isArray(args.lineas) || !args.lineas.length) throw fail('Hace falta al menos una línea.');
         const [s, templates] = await Promise.all([settings(), load('crm_paytemplates')]);
         const base = newDoc(s, templates, type, null, today);
-        const doc = await shapeDoc({ ...base, origin: 'claude', ...(conn.id !== 'estudio' ? { originName: conn.name } : {}), createdAt: nowIso() }, args, true);
+        const doc = await shapeDoc({ ...base, ...origin(conn), createdAt: nowIso() }, args, true);
         await push([upsert('crm_docs', doc)]);
         return reply(`Creado en borrador: ${docLine(doc, today)}. Emitirlo es aparte, cuando el dueño lo pida.`);
       }
@@ -972,7 +893,7 @@ export function ventas(ctx: Ctx) {
         if (args.confirmado !== true) throw fail('Solo se borra si el dueño lo pidió y lo confirmó: entonces manda confirmado = true.');
         const area: Record<string, [string, string]> = { cliente: ['crm_customers', 'clientes:escribir'], lead: ['crm_leads', 'leads:escribir'], servicio: ['crm_catalog', 'catalogo:escribir'], documento: ['crm_docs', 'documentos:escribir'] };
         const pair = area[args.tipo];
-        if (!pair) throw fail('El tipo tiene que ser cliente, lead, servicio o documento.');
+        if (!pair) throw fail('El tipo tiene que ser cliente, lead, servicio, documento, proyecto, tarea, horas, pagina o gasto.');
         ctx.need(conn, pair[1]);
         let id = String(args.id ?? '');
         let label = '';

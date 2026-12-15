@@ -413,6 +413,7 @@ fn range_text(dates: &[&str]) -> String {
     match sorted.as_slice() {
         [] => String::new(),
         [one] => date_text_es(one),
+        [first, .., last] if first == last => date_text_es(first),
         [first, .., last] => format!("del {} al {}", short_date_es(first), date_text_es(last)),
     }
 }
@@ -1540,6 +1541,7 @@ mod tests {
         assert_eq!(by_task[0].name, "Diseño");
         assert_eq!(by_task[0].description, "2 h · del 1 dic al 2 dic 2026 · Bocetos");
         assert_eq!((by_task[0].qty, by_task[0].price), (2.0, 50.0));
+        assert_eq!(range_text(&["2026-12-07", "2026-12-07"]), "7 dic 2026");
         assert_eq!(by_task[1].name, "Horas de Sitio");
         assert_eq!(by_task[1].description, "1 h · 1 dic 2026 · Llamada");
         assert_eq!((by_task[2].price, by_task[2].qty), (70.0, 1.0));
