@@ -123,7 +123,7 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
     }
     body = match keys {
         Some([]) | None if app.neg.api_token.is_none() => body.child(soon_list(
-            &["Una conexión por cada app que conectes, con lo que puede tocar", "Marcas, campañas y calendario, con sus imágenes y vídeos", "Se quita una sin tocar las demás"],
+            &["Una conexión por cada app que conectes, con lo que puede tocar", "Marketing, con imágenes y vídeos, y Ventas: clientes, documentos y cobros", "Se quita una sin tocar las demás"],
             if signed || report.is_none() { "La dirección se enseña una sola vez, al crearla." } else { "Inicia sesión para crear conexiones." },
             p,
         )),

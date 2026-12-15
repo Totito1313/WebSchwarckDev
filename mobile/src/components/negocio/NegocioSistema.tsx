@@ -536,9 +536,26 @@ const MARKETING_SCOPES = [
   "archivos:escribir",
 ];
 
+/** Ventas: clientes, leads, catálogo, documentos y cobros. */
+const VENTAS_SCOPES = [
+  "clientes:leer",
+  "clientes:escribir",
+  "leads:leer",
+  "leads:escribir",
+  "catalogo:leer",
+  "catalogo:escribir",
+  "documentos:leer",
+  "documentos:escribir",
+  "documentos:emitir",
+  "cobros:escribir",
+];
+
+/** Los mismos conjuntos que `api_keys::PRESETS` del escritorio. */
 const API_PRESETS: { id: string; label: string; scopes: string[] }[] = [
   { id: "marketing", label: "Todo Marketing", scopes: MARKETING_SCOPES },
-  { id: "read", label: "Solo leer", scopes: ["publicaciones:leer", "campanas:leer", "marcas:leer"] },
+  { id: "ventas", label: "Todo Ventas", scopes: VENTAS_SCOPES },
+  { id: "todo", label: "Marketing y Ventas", scopes: [...MARKETING_SCOPES, ...VENTAS_SCOPES] },
+  { id: "read", label: "Solo leer", scopes: [...MARKETING_SCOPES, ...VENTAS_SCOPES].filter((x) => x.endsWith(":leer")) },
   { id: "plan", label: "Cargar el calendario", scopes: ["publicaciones:leer", "campanas:leer", "marcas:leer", "publicaciones:escribir"] },
   {
     id: "publish",
@@ -564,11 +581,17 @@ function scopesText(scopes: string[]): string {
     ["marcas", "Marcas"],
     ["resultados", "Resultados"],
     ["archivos", "Biblioteca"],
+    ["clientes", "Clientes"],
+    ["leads", "Leads"],
+    ["catalogo", "Catálogo"],
+    ["documentos", "Documentos"],
+    ["cobros", "Cobros"],
   ]) {
     const verbs = [
       ["leer", "leer"],
-      ["escribir", res === "resultados" ? "apuntar" : res === "archivos" ? "subir" : "escribir"],
+      ["escribir", res === "resultados" || res === "cobros" ? "apuntar" : res === "archivos" ? "subir" : "escribir"],
       ["publicar", "publicar"],
+      ["emitir", "emitir"],
     ]
       .filter(([v]) => scopes.includes(`${res}:${v}`))
       .map(([, t]) => t);

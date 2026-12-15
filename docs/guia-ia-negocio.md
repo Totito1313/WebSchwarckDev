@@ -9,7 +9,7 @@ Actualizada el 14 de diciembre de 2026 (`negocio-mcp` versión 6 y `negocio-api`
 ## Lo mínimo, para pegar como instrucciones
 
 ```text
-Trabajas con el calendario de contenido del estudio Schwarck a través del conector «Negocio».
+Trabajas con el negocio del estudio Schwarck (marketing y ventas) a través del conector «Negocio».
 
 1. Empieza siempre por ver_negocio y ver_calendario. No inventes marcas, campañas ni fechas: si falta una campaña, pregunta antes de crearla.
 2. Lo que creas entra como «idea», o como «guion» si ya trae guion y copy. Aprobar, programar, publicar o borrar solo cuando el dueño lo pida, y para borrar, después de que lo confirme.
@@ -18,8 +18,9 @@ Trabajas con el calendario de contenido del estudio Schwarck a través del conec
 5. Si una carga se corta o no responde, mira ver_calendario antes de repetirla. Repetir a ciegas duplica.
 6. Mira en ver_negocio, en esta_conexion, qué permisos tienes. Si te falta uno, díselo al dueño: no lo intentes por otro camino.
 7. Fechas AAAA-MM-DD y horas HH:MM, en hora de Venezuela.
-8. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
-9. Al terminar, di qué creaste o cambiaste, con sus ids.
+8. En Ventas, busca antes el cliente y los servicios: no inventes precios ni dupliques clientes. Los documentos, en borrador; emitirlos y apuntar cobros, solo cuando el dueño lo pida.
+9. No escribas nunca la dirección secreta ni la llave en un mensaje, un archivo o un enlace.
+10. Al terminar, di qué creaste o cambiaste, con sus ids.
 ```
 
 ## Dos puertas de entrada
@@ -126,20 +127,28 @@ Lo que crea una conexión queda apuntado con origen `claude` y el nombre de la c
 | `publicaciones:publicar` | Pasarlas a aprobado, programado o publicado, y cambiarlas en cualquier etapa |
 | `resultados:escribir` | Apuntar el alcance, los me gusta, los clics… |
 | `archivos:escribir` | Subir archivos sueltos a la biblioteca de Mi negocio › Archivos |
+| `clientes:leer`, `clientes:escribir` | Ver los clientes; crearlos y completarlos |
+| `leads:leer`, `leads:escribir` | Ver los leads; crearlos, moverlos de etapa, apuntar lo hablado y pasarlos a cliente |
+| `catalogo:leer`, `catalogo:escribir` | Ver los servicios; añadirlos, cambiarlos y ponerles foto |
+| `documentos:leer`, `documentos:escribir` | Ver propuestas, cotizaciones, facturas y recibos; prepararlos en borrador |
+| `documentos:emitir` | Emitir un borrador: desde ahí tiene número y no se cambia |
+| `cobros:escribir` | Apuntar los cobros de las facturas, con su recibo si se pide |
 | `borrar` | Quitar lo que el dueño pida, aunque no lo haya creado la conexión |
 
-Hay más permisos (`clientes`, `leads`, `catalogo`, `documentos`, `cobros`, `trabajo`, `paginas`, `gastos`, `espacios`, `ajustes`, `archivos:leer` y `portal`) para las partes de la app que el conector irá abriendo. Hoy no tienen herramientas.
+Hay más permisos (`trabajo`, `paginas`, `gastos`, `espacios`, `ajustes`, `archivos:leer` y `portal`) para las partes de la app que el conector irá abriendo. Hoy no tienen herramientas.
 
 **Lo que el conector nunca hace,** aunque se lo pidas:
 
 - Terminar una campaña, o cambiar una que ya terminó.
 - Tocar los anuncios de una campaña o lo gastado.
 - Borrar marcas o campañas.
+- Cambiar, anular o borrar un documento emitido, ni enviárselo al cliente.
+- Cambiar los datos fiscales por empresa de un cliente: van en la ficha del espacio, en la app.
 - Borrar del todo: lo que quita queda guardado en Supabase y se puede recuperar.
 
 ## Las herramientas
 
-Hay dieciséis, pero cada conexión ve solo las de sus permisos. Las cuatro primeras solo leen.
+Hay treinta y cinco, pero cada conexión ve solo las de sus permisos. Aquí van las de Marketing; las de Ventas tienen su apartado, «Ventas».
 
 ### `ver_negocio`
 
@@ -206,14 +215,15 @@ Sube una imagen, un vídeo o un documento y lo deja en su sitio. El archivo pued
 
 | Parámetro | Qué es |
 |---|---|
-| `para` | `logo_marca`, `recurso_marca` (una imagen más de la marca), `publicacion` (su imagen o vídeo) o `biblioteca` (Mi negocio › Archivos) |
+| `para` | `logo_marca`, `recurso_marca` (una imagen más de la marca), `publicacion` (su imagen o vídeo), `servicio` (la foto de un servicio del catálogo) o `biblioteca` (Mi negocio › Archivos) |
 | `marca` | Para `logo_marca` y `recurso_marca`: id o nombre |
 | `publicacion` | Para `publicacion`: su id |
+| `servicio` | Para `servicio`: su id o su nombre |
 | `titulo`, `nota` | Para `recurso_marca`: cómo se llama la imagen y una nota corta |
 | `portada` | Para `publicacion`: si es la que se ve en el calendario. Si no lo dices, solo lo es cuando aún no tiene ninguna |
 | `nombre` | El nombre del archivo, con su extensión |
 
-A una marca solo van imágenes (png, jpg, webp, gif, avif o svg). A una publicación, imágenes o vídeos (mp4, webm o mov). A la biblioteca, también PDF, documentos de Office, audio y fuentes. El tope es de 50 MB por archivo.
+A una marca y a un servicio solo van imágenes (png, jpg, webp, gif, avif o svg). A una publicación, imágenes o vídeos (mp4, webm o mov). A la biblioteca, también PDF, documentos de Office, audio y fuentes. El tope es de 50 MB por archivo.
 
 Un logo nuevo sustituye al anterior. Las imágenes de una publicación se suman: un carrusel lleva varias.
 
@@ -229,7 +239,7 @@ Después de subirlo, `terminar_subida` con su `subida` lo deja en la marca, la p
 
 ### `quitar_archivo`
 
-Parámetros: `para` (`logo_marca`, `recurso_marca` o `publicacion`), la `marca` o la `publicacion`, y en las dos últimas el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
+Parámetros: `para` (`logo_marca`, `recurso_marca`, `publicacion` o `servicio`), la `marca`, la `publicacion` o el `servicio`, y con `recurso_marca` y `publicacion` el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
 
 ### `crear_campanas`
 
@@ -316,6 +326,117 @@ En `ver_negocio`, el `estado` sale como `planned` o `active` y el `tipo` con su 
 
 Una campaña nueva entra con el mismo color y la misma moneda que le pondría el escritorio, y con lo gastado en 0.
 
+## Ventas
+
+Clientes, leads, catálogo, documentos y cobros, con las mismas reglas y los mismos cálculos que las apps. Todo importe va en su moneda: `USD`, `EUR`, `USDT` o `VES`. Las fechas, `AAAA-MM-DD`.
+
+Donde se pide un cliente o un lead, vale su id, su correo o su nombre. Un servicio, por su id o su nombre. Un documento, por su id o su número (`FAC-2026-0001`). Si un nombre lo comparten varios, te lo dice y hay que usar el id.
+
+### Clientes
+
+- `ver_clientes`: hasta 300, con su id. `buscar` filtra por nombre, empresa o correo.
+- `ver_cliente`: parámetro `cliente`. Todo lo suyo, con sus datos fiscales por empresa y, con permiso de documentos, sus documentos y lo facturado, cobrado y pendiente en cada moneda.
+- `crear_clientes`: parámetro `clientes`, de 1 a 50. Es todo o nada. El que ya existe con el mismo correo (o el mismo nombre, si no tiene correo) se salta y te lo dice.
+- `editar_cliente`: `cliente` y `cambios`, solo lo que cambia.
+
+| Campo | Qué es |
+|---|---|
+| `nombre` | Obligatorio al crear. Hasta 120 |
+| `empresa`, `correo`, `telefono`, `rif`, `web`, `direccion` | Sus datos. El correo tiene que ser válido y no puede ser el de otro cliente |
+| `moneda` | En la que se le factura |
+| `notas` | Notas internas. Hasta 4000 |
+
+Si un cliente factura con varias empresas, sus datos fiscales van por espacio y se cambian en la app, en la ficha del espacio. Un documento de ese espacio los lleva solo.
+
+### Leads
+
+- `ver_leads`: filtra por `etapa` y con `buscar`.
+- `crear_leads`: parámetro `leads`, de 1 a 50. Hace falta `nombre` o `empresa`.
+- `editar_lead`: `lead` y `cambios`. Al cambiar la `etapa` queda en su historial, con la fecha de ganado o perdido.
+- `anotar_lead`: `lead`, `tipo` (`message`, `call`, `email`, `meeting` o `note`) y `texto`: lo hablado, en su historial.
+- `lead_a_cliente`: `lead`. Lo pasa a cliente, o lo enlaza con el que ya tiene su correo. No cambia su etapa. Pide también `clientes:escribir`.
+
+| Campo | Valores |
+|---|---|
+| `etapa` | `new` (nuevo), `contacted` (contactado), `qualified` (calificado), `proposal` (propuesta), `negotiation` (negociación), `won` (ganado) o `lost` (perdido) |
+| `motivo` | Obligatorio al pasarlo a `lost`: «Precio», «No respondió», «Eligió a otro», «No era el momento», «No encaja con lo que hacemos» u «Otro» |
+| `fuente` | `instagram`, `facebook`, `tiktok`, `whatsapp`, `web`, `google`, `referral`, `ads`, `event`, `email` u `other` |
+| `valor`, `moneda` | Lo que vale la venta |
+| `probabilidad` | De 0 a 100. Si no, la de su etapa |
+| `interes`, `notas` | Qué le interesa y notas |
+| `proximo_paso`, `nota_proximo` | Cuándo volver a contactarlo y qué hacer |
+| `marca`, `campana` | Por cuál llegó: id o nombre |
+
+También `correo`, `telefono` y `web`.
+
+### Catálogo
+
+- `ver_catalogo`: filtra con `buscar` y `categoria`. Los `archivados` solo salen si los pides.
+- `crear_servicios`: parámetro `servicios`, de 1 a 50. No repite uno con el mismo nombre.
+- `editar_servicio`: `servicio` y `cambios`. Los documentos que ya lo llevan no cambian.
+
+| Campo | Qué es |
+|---|---|
+| `nombre` | Obligatorio al crear. Hasta 120 |
+| `descripcion` | Lo que incluye. Sale debajo de su línea en los documentos |
+| `precio`, `moneda` | El precio y su moneda. Por defecto, la del negocio |
+| `categoria` | Su grupo, en texto libre |
+| `unidad` | `fijo` (precio fijo), `hora`, `dia`, `mes`, `año`, `pieza`, `pagina` o `sesion` |
+| `con_impuesto` | Si lleva impuesto: al ponerlo en un documento sin impuesto, se añade el del negocio |
+| `archivado` | No se ofrece al facturar |
+
+Su foto se sube con `subir_archivo` y `para` en `servicio`.
+
+### Documentos
+
+- `ver_documentos`: filtra por `tipo` (`factura`, `cotizacion`, `propuesta` o `recibo`), `estado`, `cliente`, `desde` y `hasta`.
+- `ver_documento`: parámetro `documento`. Todo: cliente, líneas, totales y cobros.
+- `crear_documento`: crea un **borrador**, con los datos del negocio, la forma de cobro por defecto y los días de vencimiento de Mi negocio.
+- `editar_documento`: `documento` y `cambios`. Solo mientras sigue en borrador.
+- `emitir_documento`: `documento`. Supabase le pone su número (`FAC-2026-0001`, `COT-…`, `PRO-…`) y desde ahí **no se cambia**. Hazlo solo cuando el dueño lo pida. No se lo envía al cliente: eso lo hace el dueño desde la app.
+
+Los estados (`estado`) que puedes filtrar: `draft` (borrador), `sent` (enviada), `viewed` (vista), `accepted` (aceptada), `declined` (rechazada), `expired` (cotización vencida), `void` (anulada), `pending` (factura pendiente), `partial` (con un cobro), `paid` (pagada), `overdue` (vencida sin pagar) e `issued` (recibo).
+
+| Campo | Qué es |
+|---|---|
+| `tipo` | `factura`, `cotizacion` o `propuesta`. Obligatorio al crear |
+| `cliente` | Obligatorio al crear |
+| `lineas` | De 1 a 100, en orden. Cada una con `servicio` (del catálogo: pone nombre, detalle, precio, unidad y foto) o con `concepto`, y `detalle`, `cantidad` (por defecto, 1) y `precio` por unidad |
+| `moneda` | Por defecto, la del cliente o la del negocio |
+| `fecha` | Por defecto, hoy |
+| `vence` | Facturas. Por defecto, los días de Mi negocio |
+| `valida_hasta` | Cotizaciones y propuestas |
+| `descuento` | `tipo` (`porcentaje` o `importe`) y `valor`. Por ejemplo, `{ "tipo": "porcentaje", "valor": 10 }` |
+| `impuesto` | `nombre` y `tasa` en %: `{ "nombre": "IVA", "tasa": 16 }`. Si no lo dices, el de Mi negocio cuando está puesto que se añada solo |
+| `sin_impuesto` | `true` para que no lleve ninguno |
+| `retencion` | Lo que retiene el cliente: `tasa` en % y `sobre` qué (`base` o `impuesto`). Por ejemplo, `{ "tasa": 75, "sobre": "impuesto" }` |
+| `envio` | Gastos de envío |
+| `notas`, `titulo` | Notas al pie; el título, en las propuestas |
+| `proyecto`, `espacio` | A qué van. El espacio pone sus datos fiscales si el cliente factura con varias empresas |
+
+El total sale así: líneas menos descuento es la base; más impuesto, menos retención, más envío. Es la misma cuenta que hacen las apps.
+
+Para emitir hace falta un cliente, una línea con concepto y, en una factura, un total mayor que cero.
+
+### Cobros
+
+`apuntar_cobro` apunta un cobro en una factura **emitida**, como «Registrar pago» en las apps.
+
+| Campo | Qué es |
+|---|---|
+| `documento` | La factura |
+| `importe` | En la moneda de la factura, mayor que cero |
+| `fecha` | Por defecto, hoy |
+| `forma` | Zelle, Pago Móvil, Transferencia… Por defecto, la de la factura |
+| `nota` | La referencia, por ejemplo |
+| `tasa`, `fuente_tasa` | Si la factura no está en la moneda principal, la tasa del día y de dónde sale (BCV, Binance…) |
+| `recibo` | `true` para crear también su recibo numerado |
+| `confirmado` | `true` si el dueño confirmó un cobro mayor que el saldo |
+
+### Borrar en Ventas
+
+`borrar`: `tipo` (`cliente`, `lead`, `servicio` o `documento`), `id` y `confirmado` en `true`. Solo cuando el dueño lo pide y lo confirma. Un cliente con documentos no se borra, ni un documento emitido. Pide también el permiso de escribir esa parte.
+
 ## Cómo trabajar
 
 ### Planificar un mes
@@ -350,6 +471,15 @@ Una carga de ejemplo:
   ]
 }
 ```
+
+### Preparar una factura
+
+1. `ver_cliente`: comprueba que es él y mira lo que tiene pendiente. Si no existe, pregunta antes de crearlo.
+2. `ver_catalogo`: usa los servicios que ya hay, con su precio. No inventes precios.
+3. `crear_documento` con sus líneas. Enseña el total, el impuesto y el vencimiento que salen, y espera el visto bueno.
+4. Si hay que cambiar algo, `editar_documento`.
+5. `emitir_documento` solo cuando el dueño diga que la emitas. Da el número.
+6. Cuando cobre, `apuntar_cobro`, con `recibo` si lo pide.
 
 ### Si algo sale mal
 

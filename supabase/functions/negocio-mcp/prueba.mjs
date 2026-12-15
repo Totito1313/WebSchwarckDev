@@ -2,7 +2,7 @@
 // Llama a las herramientas como Claude, con la base de mentira de `_pruebas/postgrest.mjs`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { install, row } from '../_pruebas/postgrest.mjs';
+import { install, row, stamp } from '../_pruebas/postgrest.mjs';
 
 const BASE = 'https://x.supabase.co';
 globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: BASE, SUPABASE_SERVICE_ROLE_KEY: 'svc' })[k] ?? '' }, serve: () => {} };
@@ -14,14 +14,60 @@ const db = {
   crm_campaigns: [row('mcmp_001', { name: 'Lanzamiento', goal: 'Leads' }, { name: 'Lanzamiento', brand_id: 'mbrd_001', status: 'active', start_date: '2026-12-01', end_date: '' })],
   crm_posts: [post('mpst_diseno', 'mbrd_001', 'diseno'), post('mpst_idea1', 'mbrd_001', 'idea'), post('mpst_lion1', 'mbrd_002', 'idea'), post('mpst_mia01', 'mbrd_001', 'idea', { origin: undefined })],
   crm_files: [],
+  // Ventas: el negocio, una forma de cobro, Patricio (con datos fiscales para el espacio FFH) y el catálogo.
+  crm_settings: [row('default', { name: 'Schwarck', currency: 'USD', dueDays: 30, quoteDays: 10, autoTax: true, taxRate: 16, taxLabel: 'IVA', terms: 'Pago a 30 días.', notes: 'Gracias.', email: 'hola@estudio.test' })],
+  crm_paytemplates: [row('mpay_tpl', { name: 'Zelle', method: 'zelle', isDefault: true, fields: [{ label: 'Correo', value: 'pagos@estudio.test' }] })],
+  crm_spaces: [{ ...row('sp_ffh', { name: 'FFH', key: 'FFH', customerId: 'mcus_pat' }), key: 'FFH', name: 'FFH' }],
+  crm_customers: [row('mcus_pat', { name: 'Patricio', company: 'Grupo P', email: 'patricio@cliente.test', currency: 'USD', billingProfiles: [{ id: 'bp1', label: 'FFH', legalName: 'FFH Holding C.A.', taxId: 'J-123', address: 'Caracas', email: 'fact@ffh.test', spaceId: 'sp_ffh' }] })],
+  crm_catalog: [row('mcat_logo', { name: 'Logo', description: 'Logo y manual', price: 120, currency: 'USD', taxed: true, image: '' }), row('mcat_sop', { name: 'Soporte', price: 25, currency: 'USD', unit: 'hora' }), row('mcat_old', { name: 'Viejo', price: 5, archived: true })],
+  crm_projects: [row('mprj_web', { name: 'Web FFH', code: 'WEB', spaceId: 'sp_ffh' })],
+  crm_leads: [],
+  crm_docs: [],
+  crm_doc_payments: [],
 };
+// `crm_sync_push` de mentira (lo que llama `negocio_conector_push`): guarda la fila y numera al emitir.
+const series = {};
+const PREFIX = { invoice: 'FAC', quote: 'COT', proposal: 'PRO', receipt: 'REC' };
+const pushes = [];
+function fakePush({ p_ops }) {
+  pushes.push(p_ops);
+  const results = [];
+  for (const op of p_ops) {
+    const table = (db[op.table] ??= []);
+    const old = table.find((x) => x.id === op.id);
+    if (op.op === 'delete') {
+      if (old) old.deleted_at = stamp();
+      results.push({ table: op.table, id: op.id, op: 'delete', ok: true });
+      continue;
+    }
+    const data = structuredClone(op.row.data);
+    const out = { table: op.table, id: op.id, op: 'upsert', ok: true };
+    let cols = {};
+    if (op.table === 'crm_docs') {
+      let num = old?.number || data.number || '';
+      if (!num && (data.status || 'draft') !== 'draft') {
+        const key = `${PREFIX[data.type]}-${String(data.issueDate || '2026').slice(0, 4)}`;
+        series[key] = (series[key] ?? 0) + 1;
+        num = `${key}-${String(series[key]).padStart(4, '0')}`;
+        data.number = num;
+      }
+      out.number = num;
+      cols = { number: num, type: data.type, status: data.status };
+    }
+    if (op.table === 'crm_doc_payments') cols = { doc_id: op.row.doc_id };
+    if (old) Object.assign(old, cols, { data, deleted_at: null, server_updated_at: stamp() });
+    else table.push(row(op.id, data, cols));
+    results.push(out);
+  }
+  return { server_time: stamp(), results };
+}
 // Las conexiones (llaves `nk_…` de Mi negocio › Conexiones) que conoce la base de mentira.
 const KEYS = {
   ['nk_' + 'P'.repeat(43)]: { id: 'k-plan', name: 'Planificador', scopes: ['marcas:leer', 'campanas:leer', 'publicaciones:leer', 'publicaciones:escribir'] },
   ['nk_' + 'T'.repeat(43)]: { id: 'k-todo', name: 'Claude del estudio', scopes: ['marcas:leer', 'marcas:escribir', 'publicaciones:leer', 'publicaciones:escribir', 'publicaciones:publicar', 'archivos:escribir', 'borrar', 'inventado'] },
   ['nk_' + 'L'.repeat(43)]: { id: 'k-lleno', name: 'Lleno', scopes: ['marcas:leer'], limited: true, retry_after: 12 },
 };
-const fake = install(db, { negocio_mcp_check: ({ token }) => token === TOKEN, negocio_api_check: ({ p_token }) => KEYS[p_token] ?? null });
+const fake = install(db, { negocio_mcp_check: ({ token }) => token === TOKEN, negocio_api_check: ({ p_token }) => KEYS[p_token] ?? null, negocio_conector_push: fakePush });
 // El almacén de Supabase y la web, de mentira: lo subido queda en `stored`.
 const stored = new Map();
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
@@ -317,6 +363,174 @@ await it('la dirección: una inventada no entra', async () => {
   const ping = (t) => serve(new Request(`${BASE}/functions/v1/negocio-mcp/${t}`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping' }) }));
   assert.deepEqual([(await ping('B'.repeat(43))).status, (await ping(TOKEN)).status], [404, 200]);
 });
+// ── Ventas ──
+const VENTAS = { id: 'k-ventas', name: 'Ventas', scopes: ['clientes:leer', 'clientes:escribir', 'leads:leer', 'leads:escribir', 'catalogo:leer', 'catalogo:escribir', 'documentos:leer', 'documentos:escribir', 'documentos:emitir', 'cobros:escribir', 'marcas:leer', 'borrar'] };
+const sell = (name, args = {}, conn = VENTAS) => call(name, args, conn);
+const docRow = (id) => db.crm_docs.find((x) => x.id === id);
+await it('ventas: los cálculos son los mismos que los del escritorio y el teléfono', async () => {
+  const { docTotals, docStatus } = await import('./ventas.ts');
+  const fx = JSON.parse(readFileSync(new URL('../../../shared/domain-fixtures/finance.json', import.meta.url), 'utf8'));
+  for (const c of fx.docTotals) assert.deepEqual(docTotals(c.doc), c.expected, c.name);
+  const plain = fx.docStatus.filter((c) => !c.pub);
+  assert.ok(plain.length >= 5);
+  for (const c of plain) assert.equal(docStatus(c.doc, c.today), c.expected, c.name);
+});
+await it('ventas: cada conexión ve solo lo suyo', async () => {
+  const names = async (conn) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, conn)).result.tools.map((t) => t.name);
+  assert.ok(!(await names(STUDIO)).includes('ver_clientes'));
+  const read = await names({ id: 'r', name: 'Leer', scopes: ['clientes:leer', 'documentos:leer'] });
+  assert.deepEqual(read, ['ver_negocio', 'ver_clientes', 'ver_cliente', 'ver_documentos', 'ver_documento'].filter((n) => n !== 'ver_negocio'));
+  assert.ok((await names(VENTAS)).includes('apuntar_cobro') && (await names(VENTAS)).includes('borrar'));
+  assert.ok(/permiso/.test((await sell('crear_clientes', { clientes: [{ nombre: 'X' }] }, { id: 'r', name: 'Leer', scopes: ['clientes:leer'] })).text));
+});
+await it('ventas: clientes sin repetir, buscar y corregir', async () => {
+  const made = await sell('crear_clientes', { clientes: [{ nombre: 'Ana Ruiz', empresa: 'Café Aroma', correo: 'Ana@Aroma.test', telefono: '+58 412', moneda: 'VES' }, { nombre: 'Otro', correo: 'patricio@cliente.test' }, { nombre: 'Ana dos', correo: 'ana@aroma.test' }] });
+  assert.equal(made.bad, false, made.text);
+  assert.match(made.text, /Creados 1 clientes[\s\S]*Ya existían.*Otro.*Ana dos/);
+  const ana = db.crm_customers.at(-1).data;
+  assert.deepEqual([ana.email, ana.currency, ana.company, ana.taxId, ana.id.startsWith('mcus_')], ['ana@aroma.test', 'VES', 'Café Aroma', '', true]);
+  assert.match((await sell('ver_clientes', { buscar: 'aroma' })).text, /^1 clientes:\nAna Ruiz · Café Aroma/);
+  assert.ok((await sell('crear_clientes', { clientes: [{ nombre: 'Mal', correo: 'no-es-correo' }] })).bad);
+  const ed = await sell('editar_cliente', { cliente: 'ana@aroma.test', cambios: { rif: 'V-1', direccion: 'Valencia' } });
+  assert.equal(ed.bad, false, ed.text);
+  assert.deepEqual([db.crm_customers.at(-1).data.taxId, db.crm_customers.at(-1).data.name], ['V-1', 'Ana Ruiz']);
+  assert.ok(/otro cliente/.test((await sell('editar_cliente', { cliente: 'Ana Ruiz', cambios: { correo: 'patricio@cliente.test' } })).text));
+});
+await it('ventas: leads con su historial, perderlo pide motivo y pasarlo a cliente', async () => {
+  const made = await sell('crear_leads', { leads: [{ nombre: 'Luis', empresa: 'Gym Lion', correo: 'luis@lion.test', fuente: 'instagram', valor: 300, marca: 'Lion', proximo_paso: '2026-12-20' }, { empresa: 'Sin nombre SA' }] });
+  assert.equal(made.bad, false, made.text);
+  const [luis, sa] = db.crm_leads.slice(-2).map((r) => r.data);
+  assert.deepEqual([luis.stage, luis.source, luis.brandId, luis.nextAt, luis.createdOn.length, luis.origin, sa.name, sa.company], ['new', 'instagram', 'mbrd_002', '2026-12-20', 10, 'claude', '', 'Sin nombre SA']);
+  assert.ok((await sell('crear_leads', { leads: [{ telefono: '1' }] })).bad);
+  await sell('crear_leads', { leads: [{ nombre: 'Ya ganado', etapa: 'won' }] });
+  const born = db.crm_leads.at(-1).data;
+  assert.deepEqual([born.stage, !!born.wonAt, born.activities.length], ['won', true, 0]);
+  assert.ok(/motivo/.test((await sell('crear_leads', { leads: [{ nombre: 'Sin motivo', etapa: 'lost' }] })).text));
+  assert.ok(/motivo/.test((await sell('editar_lead', { lead: 'luis@lion.test', cambios: { etapa: 'lost' } })).text));
+  await sell('editar_lead', { lead: 'Luis', cambios: { etapa: 'qualified' } });
+  await sell('editar_lead', { lead: 'Luis', cambios: { etapa: 'won' } });
+  await sell('anotar_lead', { lead: 'Luis', tipo: 'call', texto: 'Quiere empezar en enero' });
+  const l = db.crm_leads.find((r) => r.id === luis.id).data;
+  assert.deepEqual([l.stage, !!l.wonAt, l.nextAt, l.probability], ['won', true, null, null]);
+  assert.deepEqual(l.activities.map((a) => [a.type, a.text]), [['call', 'Quiere empezar en enero'], ['stage', 'Calificado → Ganado'], ['stage', 'Nuevo → Calificado']]);
+  const conv = await sell('lead_a_cliente', { lead: 'Luis' });
+  assert.equal(conv.bad, false, conv.text);
+  const c = db.crm_customers.at(-1).data;
+  assert.deepEqual([c.name, c.company, c.email, c.leadId], ['Luis', 'Gym Lion', 'luis@lion.test', luis.id]);
+  assert.match(c.notes, /^Llegó como lead por Instagram el/);
+  assert.equal(db.crm_leads.find((r) => r.id === luis.id).data.customerId, c.id);
+  assert.match((await sell('lead_a_cliente', { lead: 'Luis' })).text, /Ya era cliente/);
+  assert.ok(/permiso/.test((await sell('lead_a_cliente', { lead: 'Luis' }, { id: 'l', name: 'Leads', scopes: ['leads:escribir'] })).text));
+});
+await it('ventas: el catálogo sin repetir, sin los archivados y con su foto', async () => {
+  const made = await sell('crear_servicios', { servicios: [{ nombre: 'Página web', precio: 600, categoria: 'Desarrollo', unidad: 'fijo', con_impuesto: true }, { nombre: 'logo' }] });
+  assert.equal(made.bad, false, made.text);
+  assert.match(made.text, /Ya existían.*logo/);
+  const web = db.crm_catalog.at(-1).data;
+  assert.deepEqual([web.unit, web.taxed, web.currency, web.image], ['', true, 'USD', '']);
+  assert.ok((await sell('crear_servicios', { servicios: [{ nombre: 'Mal', precio: -1 }] })).bad);
+  const list = (await sell('ver_catalogo')).text;
+  assert.ok(list.includes('Soporte · 25,00 USD / hora') && !list.includes('Viejo'));
+  assert.ok((await sell('ver_catalogo', { archivados: true })).text.includes('Viejo'));
+  await sell('editar_servicio', { servicio: 'Soporte', cambios: { precio: 30, unidad: 'sesion' } });
+  assert.deepEqual([db.crm_catalog[1].data.price, db.crm_catalog[1].data.unit], [30, 'sesion']);
+  const photo = await sell('subir_archivo', { para: 'servicio', servicio: 'Logo', enlace: 'https://cdn.example.com/logo.png' });
+  assert.equal(photo.bad, false, photo.text);
+  assert.match(db.crm_catalog[0].data.image, /^storage:\/\/negocio\/photos\//);
+  assert.equal((await sell('quitar_archivo', { para: 'servicio', servicio: 'Logo' })).bad, false);
+  assert.equal(db.crm_catalog[0].data.image, '');
+});
+await it('ventas: una factura como las apps, con los datos fiscales del espacio', async () => {
+  const r = await sell('crear_documento', { tipo: 'factura', cliente: 'patricio@cliente.test', espacio: 'FFH', lineas: [{ servicio: 'Logo' }, { concepto: 'Horas extra', cantidad: 2, precio: 50 }], descuento: { tipo: 'porcentaje', valor: 10 }, retencion: { tasa: 75, sobre: 'impuesto' } });
+  assert.equal(r.bad, false, r.text);
+  const d = db.crm_docs.at(-1).data;
+  assert.deepEqual([d.type, d.status, d.number, d.currency, d.spaceId, d.dueDate, d.payment.name, d.sections[0].body, d.from.name], ['invoice', 'draft', '', 'USD', 'sp_ffh', d.issueDate && new Date(Date.parse(`${d.issueDate}T12:00:00Z`) + 30 * 864e5).toISOString().slice(0, 10), 'Zelle', 'Pago a 30 días.', 'Schwarck']);
+  assert.deepEqual([d.customer.name, d.customer.company, d.customer.taxId, d.customer.email], ['Patricio', 'FFH Holding C.A.', 'J-123', 'fact@ffh.test']);
+  assert.deepEqual([d.items[0].catalogId, d.items[0].price, d.items[1].qty, d.tax], ['mcat_logo', 120, 2, { label: 'IVA', rate: 16 }]);
+  const seen = JSON.parse((await sell('ver_documento', { documento: d.id })).text);
+  // 220 de líneas, 22 de descuento, 198 de base, 31,68 de IVA y 23,76 de retención (75 % del IVA).
+  assert.deepEqual(seen.totales, { subtotal: 220, descuento: 22, base: 198, impuesto: 31.68, retencion: 23.76, envio: 0, total: 205.92, cobrado: 0, pendiente: 205.92 });
+  // Una cotización sin impuesto y en otra moneda; una propuesta con título.
+  assert.equal((await sell('crear_documento', { tipo: 'cotizacion', cliente: 'Ana Ruiz', lineas: [{ concepto: 'Menú', precio: 1000 }], sin_impuesto: true })).bad, false);
+  const q = db.crm_docs.at(-1).data;
+  assert.deepEqual([q.type, q.currency, q.tax, q.validUntil.length], ['quote', 'VES', null, 10]);
+  for (const bad of [{ tipo: 'factura', lineas: [{ concepto: 'x' }] }, { tipo: 'factura', cliente: 'Patricio' }, { tipo: 'factura', cliente: 'Nadie', lineas: [{ concepto: 'x' }] }, { tipo: 'factura', cliente: 'Patricio', lineas: [{ precio: 5 }] }, { tipo: 'factura', cliente: 'Patricio', lineas: [{ concepto: 'x', cantidad: 0 }] }, { tipo: 'factura', cliente: 'Patricio', lineas: [{ concepto: 'x' }], descuento: { tipo: 'porcentaje', valor: 150 } }]) {
+    assert.ok((await sell('crear_documento', bad)).bad, JSON.stringify(bad));
+  }
+});
+await it('ventas: editar el borrador, emitir con el número de Supabase y no tocarlo después', async () => {
+  const inv = db.crm_docs.find((x) => x.data.type === 'invoice');
+  const ed = await sell('editar_documento', { documento: inv.id, cambios: { notas: 'Gracias, Patricio.', envio: 10 } });
+  assert.equal(ed.bad, false, ed.text);
+  assert.deepEqual([inv.data.notes, inv.data.shipping, inv.data.items.length], ['Gracias, Patricio.', { amount: 10 }, 2]);
+  const no = await sell('emitir_documento', { documento: inv.id }, { id: 'x', name: 'Sin emitir', scopes: ['documentos:escribir'] });
+  assert.ok(no.bad && /permiso/.test(no.text));
+  const em = await sell('emitir_documento', { documento: inv.id });
+  assert.equal(em.bad, false, em.text);
+  assert.match(em.text, /FAC-2026-0001/);
+  assert.deepEqual([inv.number, inv.data.status, inv.data.number], ['FAC-2026-0001', 'sent', 'FAC-2026-0001']);
+  assert.ok(/no se cambia/.test((await sell('editar_documento', { documento: 'FAC-2026-0001', cambios: { notas: 'x' } })).text));
+  assert.ok(/ya está emitido/.test((await sell('emitir_documento', { documento: 'fac-2026-0001' })).text));
+  assert.match((await sell('ver_documentos', { tipo: 'factura' })).text, /FAC-2026-0001 · Factura · FFH Holding C\.A\. · .* · 215,92 USD · pendiente 215,92 USD · pendiente/);
+});
+await it('ventas: cobros como «Registrar pago», con su recibo y su historial', async () => {
+  const inv = db.crm_docs.find((x) => x.number === 'FAC-2026-0001');
+  const draft = db.crm_docs.find((x) => x.data.type === 'quote');
+  assert.ok(/Los cobros se apuntan en las facturas/.test((await sell('apuntar_cobro', { documento: draft.id, importe: 5 })).text));
+  const r = await sell('apuntar_cobro', { documento: 'FAC-2026-0001', importe: 100, forma: 'Zelle', nota: 'Ref 123', recibo: true, fecha: '2026-12-14' });
+  assert.equal(r.bad, false, r.text);
+  assert.match(r.text, /Queda pendiente 115,92 USD\. Recibo REC-2026-0001/);
+  const [pay] = inv.data.payments;
+  assert.deepEqual([pay.amount, pay.method, pay.note, pay.date, inv.data.status], [100, 'Zelle', 'Ref 123', '2026-12-14', 'sent']);
+  const rec = db.crm_docs.find((x) => x.id === pay.receiptId);
+  assert.deepEqual([rec.number, rec.data.type, rec.data.invoiceId, rec.data.balanceAfter, rec.data.items[0].name], ['REC-2026-0001', 'receipt', inv.id, 115.92, 'Pago de la factura FAC-2026-0001']);
+  assert.deepEqual([db.crm_doc_payments.at(-1).doc_id, db.crm_doc_payments.at(-1).data.amount], [inv.id, 100]);
+  assert.ok(/confirmado/.test((await sell('apuntar_cobro', { documento: 'FAC-2026-0001', importe: 500 })).text));
+  assert.equal((await sell('apuntar_cobro', { documento: 'FAC-2026-0001', importe: 115.92 })).bad, false);
+  assert.match((await sell('ver_documentos', { estado: 'paid' })).text, /FAC-2026-0001/);
+  assert.ok(/ya está pagada/.test((await sell('apuntar_cobro', { documento: 'FAC-2026-0001', importe: 1 })).text));
+  // El mismo cobro otra vez (una petición repetida) no se apunta sin confirmar.
+  await sell('crear_documento', { tipo: 'factura', cliente: 'Patricio', lineas: [{ concepto: 'Mantenimiento', precio: 50 }], sin_impuesto: true });
+  const twice = db.crm_docs.at(-1);
+  await sell('emitir_documento', { documento: twice.id });
+  assert.equal((await sell('apuntar_cobro', { documento: twice.id, importe: 20, nota: 'Ref 9', fecha: '2026-12-15' })).bad, false);
+  assert.ok(/cobro igual/.test((await sell('apuntar_cobro', { documento: twice.id, importe: 20, nota: 'Ref 9', fecha: '2026-12-15' })).text));
+  assert.equal((await sell('apuntar_cobro', { documento: twice.id, importe: 20, nota: 'Ref 9', fecha: '2026-12-15', confirmado: true })).bad, false);
+  assert.equal(twice.data.payments.length, 2);
+  // Una factura en bolívares pide la tasa del día.
+  await sell('crear_documento', { tipo: 'factura', cliente: 'Ana Ruiz', lineas: [{ concepto: 'Menú', precio: 3650 }], sin_impuesto: true });
+  const ves = db.crm_docs.at(-1);
+  await sell('emitir_documento', { documento: ves.id });
+  assert.ok(/tasa del día/.test((await sell('apuntar_cobro', { documento: ves.id, importe: 3650 })).text));
+  assert.equal((await sell('apuntar_cobro', { documento: ves.id, importe: 3650, tasa: 36.5, fuente_tasa: 'BCV' })).bad, false);
+  assert.deepEqual([ves.data.payments[0].rate, ves.data.payments[0].rateBase, ves.data.payments[0].rateSource], [36.5, 'USD', 'BCV']);
+});
+await it('ventas: ver un cliente con lo facturado y borrar solo lo que se puede', async () => {
+  const pat = JSON.parse((await sell('ver_cliente', { cliente: 'Patricio' })).text);
+  assert.deepEqual([pat.datos_fiscales_por_empresa[0].razon_social, pat.facturas_por_moneda.USD], ['FFH Holding C.A.', { facturado: 265.92, cobrado: 255.92, pendiente: 10 }]);
+  const noDocs = JSON.parse((await sell('ver_cliente', { cliente: 'Patricio' }, { id: 'c', name: 'Clientes', scopes: ['clientes:leer'] })).text);
+  assert.equal(noDocs.documentos, undefined);
+  assert.ok(/confirmado/.test((await sell('borrar', { tipo: 'lead', id: db.crm_leads.at(-1).id, confirmado: false })).text));
+  assert.ok(/tiene 3 documentos/.test((await sell('borrar', { tipo: 'cliente', id: 'mcus_pat', confirmado: true })).text));
+  assert.ok(/ya está emitido/.test((await sell('borrar', { tipo: 'documento', id: 'FAC-2026-0001', confirmado: true })).text));
+  const q = db.crm_docs.find((x) => x.data.type === 'quote');
+  assert.equal((await sell('borrar', { tipo: 'documento', id: q.id, confirmado: true })).bad, false);
+  assert.equal(typeof q.deleted_at, 'string');
+  const lead = db.crm_leads.at(-1);
+  assert.equal((await sell('borrar', { tipo: 'lead', id: lead.id, confirmado: true })).bad, false);
+  assert.equal(typeof lead.deleted_at, 'string');
+  assert.ok(/permiso/.test((await sell('borrar', { tipo: 'servicio', id: 'mcat_old', confirmado: true }, { id: 'b', name: 'Solo borrar', scopes: ['borrar'] })).text));
+  // Todo pasó por `negocio_conector_push`, como las apps.
+  assert.ok(pushes.length >= 15 && pushes.every((ops) => ops.length <= 100));
+});
+await it('ventas: con más de mil fichas, las ve todas', async () => {
+  const before = db.crm_customers.length;
+  for (let i = 0; i < 1500; i++) db.crm_customers.push(row(`mcus_bulk_${String(i).padStart(5, '0')}`, { name: `Cliente ${i}`, email: `c${i}@bulk.test` }));
+  const dup = await sell('crear_clientes', { clientes: [{ nombre: 'Repetido', correo: 'c1499@bulk.test' }] });
+  assert.match(dup.text, /Ya existían.*Repetido/);
+  assert.equal(db.crm_customers.length, before + 1500);
+  db.crm_customers.splice(before);
+});
 await it('la guía para otras IA nombra cada herramienta, cada campo y cada valor', async () => {
   const guide = readFileSync(new URL('../../../docs/guia-ia-negocio.md', import.meta.url), 'utf8');
   const says = (word, where) => assert.ok(guide.includes(`\`${word}\``), `la guía no dice «${word}» (${where})`);
@@ -327,7 +541,8 @@ await it('la guía para otras IA nombra cada herramienta, cada campo y cada valo
       walk(v.items ?? v, `${where}.${k}`);
     }
   };
-  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+  // Todas las herramientas, también las que solo ve una conexión con todos los permisos.
+  const { result } = await handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { id: 'todo', name: 'Todo', scopes: SCOPES });
   for (const t of result.tools) {
     says(t.name, 'herramientas');
     walk(t.inputSchema, t.name);

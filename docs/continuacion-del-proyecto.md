@@ -322,7 +322,7 @@ Las pruebas `round_trip_tests` de `sync.rs` montan un servidor de mentira que ca
 
 | Función | Para qué | Versión |
 |---|---|---|
-| `negocio-mcp` | El conector MCP: Marketing entero, con archivos, y lo que vaya abriendo; cada conexión con sus permisos | 6 |
+| `negocio-mcp` | El conector MCP: Marketing con archivos y Ventas (`ventas.ts`); cada conexión con sus permisos | 6 (la de Ventas, pendiente de publicar) |
 | `negocio-api` | La API con llaves para otras aplicaciones | 1 |
 | `portal` | Cuentas y avisos del portal de clientes | 6 |
 | `portal-mcp` | El conector para IA de cada portal | 3 |
@@ -395,7 +395,7 @@ Por nuestra parte: guardar las llaves cifradas en Supabase Vault, una tarea prog
 El dueño quiere que el conector toque todo, por partes y con su permiso para publicar cada una (decisiones del 14 de diciembre: permisos por conexión, borrar solo cuando lo pide y con baja suave, documentos hasta emitir y apuntar cobros sin tocar nunca uno emitido o firmado, y el portal incluido). La base ya admite todos los permisos (`20261214120000_negocio_conexiones_permisos.sql`).
 
 1. **Hecho:** permisos por conexión, archivos y Marketing completo.
-2. **Ventas:** clientes, leads, catálogo y categorías, documentos con los mismos cálculos que las apps (`docTotals`), emitir (el número lo pone Supabase) y cobros.
+2. **Hecha (15 de diciembre), falta publicar:** Ventas. Clientes, leads, catálogo con sus fotos, documentos en borrador con los cálculos del teléfono (probados con `shared/domain-fixtures/finance.json`), emitir (el número lo pone Supabase) y cobros con su recibo. Escribe por `negocio_conector_push` (`20261214150000_negocio_conector_push.sql`), que es `crm_sync_push` de las apps abierto solo a la llave del servidor.
 3. **Trabajo y Dinero:** proyectos, tareas, horas, páginas, gastos con su recibo y proveedores.
 4. **Negocio y Portal:** espacios, formas de cobro, ajustes de Mi negocio, y en cada portal sus mensajes, peticiones, reuniones y calendario.
 
