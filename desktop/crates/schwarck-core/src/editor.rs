@@ -54,9 +54,10 @@ fn number_or(v: Option<&Value>, fallback: f64) -> f64 {
     number_of(v).filter(|n| *n != 0.0).unwrap_or(fallback)
 }
 
-/// `DEFAULT_STYLE` de `negocio-core.js:31`.
+/// `DEFAULT_STYLE`: «clean» es el diseño limpio por defecto (cabecera contenida + logo compacto);
+/// «bold» (titular grande) y «classic» siguen disponibles en Personalizar.
 pub fn default_style() -> Map<String, Value> {
-    obj(json!({ "layout": "bold", "font": "inter", "accent": "ink", "cover": "none", "logoSize": 44 }))
+    obj(json!({ "layout": "clean", "font": "inter", "accent": "ink", "cover": "none", "logoSize": 44 }))
 }
 
 /// `DEFAULT_SETTINGS` de `negocio-core.js:32`: lo que la web da por hecho si el negocio no lo cambió.
@@ -116,18 +117,59 @@ pub fn accent_color(key: &str) -> u32 {
     ACCENTS.iter().find(|a| a.0 == key).map(|a| a.2).or_else(|| parse_hex(key)).unwrap_or(0x16181b)
 }
 
-/// `METHODS` de `negocio-core.js:500`: clave, nombre y datos que pide cada forma de cobro.
+/// `METHODS` de `negocio-core.js:500` ampliado con los métodos globales del selector de pago.
 pub const METHODS: &[(&str, &str, &[&str])] = &[
+    ("transfer", "Transferencia bancaria", &["Banco", "Titular", "RIF / NIF", "Cuenta / IBAN"]),
     ("pagomovil", "Pago Móvil", &["Banco", "Cédula o RIF", "Teléfono"]),
-    ("transfer", "Transferencia en Bs", &["Banco", "Titular", "Cédula o RIF", "Cuenta"]),
+    ("stripe", "Stripe", &["Enlace o cuenta"]),
+    ("card", "Tarjeta de crédito", &["Pasarela", "Instrucciones"]),
+    ("paypal", "PayPal", &["Correo"]),
     ("zelle", "Zelle", &["Titular", "Correo o teléfono"]),
     ("binance", "Binance Pay", &["Pay ID", "Usuario o correo"]),
     ("usdt", "USDT en red", &["Red", "Dirección"]),
+    ("crypto", "Criptomonedas", &["Moneda / Red", "Dirección"]),
     ("wise", "Wise", &["Titular", "Correo", "IBAN o cuenta"]),
-    ("paypal", "PayPal", &["Correo"]),
+    ("revolut", "Revolut", &["Titular", "Revtag o IBAN"]),
     ("cash", "Efectivo", &[]),
+    ("check", "Cheque", &["A nombre de", "Instrucciones"]),
     ("other", "Otro", &["Detalle"]),
 ];
+
+/// Color de insignia de marca para cada método de cobro en el menú desplegable.
+pub fn method_accent_hex(m: &str) -> u32 {
+    match m {
+        "transfer" => 0xf59e0b,
+        "stripe" => 0x635bff,
+        "card" => 0x8b5cf6,
+        "paypal" => 0x0070ba,
+        "cash" => 0x10b981,
+        "check" => 0x64748b,
+        "crypto" | "binance" => 0xf7931a,
+        "usdt" => 0x26a17b,
+        "wise" => 0x9fe870,
+        "revolut" => 0x191c1f,
+        "zelle" => 0x6d1ed4,
+        "pagomovil" => 0x06b6d4,
+        _ => 0x52525b,
+    }
+}
+
+/// Crea un objeto `payment` listo para la hoja a partir de una clave de `METHODS`.
+pub fn payment_from_method(method: &str) -> Value {
+    let (key, label, fields) = METHODS
+        .iter()
+        .copied()
+        .find(|x| x.0 == method)
+        .unwrap_or(("other", "Otro", &["Detalle"][..]));
+    let list: Vec<Value> = fields.iter().map(|f| json!({ "label": f, "value": "" })).collect();
+    json!({
+        "templateId": "",
+        "method": key,
+        "name": label,
+        "fields": list,
+        "link": "",
+    })
+}
 
 /// `methodLabel(m)`.
 pub fn method_label(m: &str) -> &'static str {
@@ -242,10 +284,19 @@ pub fn parse_num(text: &str) -> f64 {
 pub fn snapshot_customer(c: Option<&Customer>) -> Value {
     match c {
         None => json!({ "name": "", "company": "", "email": "", "phone": "", "address": "", "taxId": "", "website": "" }),
-        Some(c) => json!({
-            "name": c.name, "company": c.company, "email": c.email, "phone": c.phone,
-            "address": c.address, "taxId": c.tax_id, "website": c.website,
-        }),
+        Some(c) => {
+            let mut address = c.address.clone();
+            if !c.country.trim().is_empty() && !address.to_lowercase().contains(&c.country.trim().to_lowercase()) {
+                if !address.trim().is_empty() {
+                    address.push_str(", ");
+                }
+                address.push_str(c.country.trim());
+            }
+            json!({
+                "name": c.name, "company": c.company, "email": c.email, "phone": c.phone,
+                "address": address, "taxId": c.tax_id, "website": c.website,
+            })
+        }
     }
 }
 
@@ -385,7 +436,7 @@ pub fn change_currency(doc: &mut Value, code: &str) {
     }
 }
 
-/// `setCustomer(doc, c)`: copia sus datos y, si aún no hay precios, su moneda.
+/// `setCustomer(doc, c)`: copia sus datos, moneda (si aún no hay precios) e impuesto por defecto.
 pub fn set_customer(doc: &mut Value, c: &Customer) {
     doc["customerId"] = json!(c.id);
     doc["customer"] = snapshot_customer(Some(c));
@@ -396,6 +447,11 @@ pub fn set_customer(doc: &mut Value, c: &Customer) {
     let cur = doc.get("currency").and_then(Value::as_str).unwrap_or_default().to_string();
     if untouched && !c.currency.is_empty() && c.currency != cur {
         change_currency(doc, &c.currency);
+    }
+    if doc.get("tax").is_none_or(Value::is_null)
+        && let Some(rate) = c.default_tax_rate.filter(|r| *r > 0.0 && r.is_finite())
+    {
+        doc["tax"] = json!({ "label": "IVA", "rate": rate });
     }
 }
 
@@ -556,18 +612,20 @@ pub fn repeat_next_month(doc: &Value, s: &Settings) -> Value {
 
 /* ── Propuestas: bloques y plantillas (`negocio-propuesta.js`) ─────────── */
 
-/// `BLOCKS`: tipo y nombre, en el orden del menú «Añadir bloque».
+/// `BLOCKS`: tipo y nombre, en el orden del panel «Bloques» y el menú «Añadir bloque».
 pub const BLOCK_KINDS: &[(&str, &str)] = &[
-    ("intro", "Introducción"),
-    ("goals", "Objetivos"),
-    ("scope", "Alcance"),
-    ("timeline", "Calendario"),
+    ("numbers", "Cifras clave"),
     ("team", "Equipo"),
     ("testimonials", "Testimonios"),
+    ("gallery", "Galería"),
+    ("goals", "Objetivos"),
+    ("timeline", "Calendario"),
+    ("scope", "Alcance"),
+    ("intro", "Introducción"),
+    ("text", "Contenido"),
     ("work", "Trabajos"),
     ("image", "Imagen"),
     ("pricing", "Precio"),
-    ("text", "Texto libre"),
 ];
 
 /// El nombre de un tipo de bloque (`BLOCKS[kind].label`).
@@ -578,6 +636,8 @@ pub fn block_label(kind: &str) -> &'static str {
 /// `ITEM_FIELDS[kind]`: los campos vacíos de un elemento nuevo de cada bloque con lista.
 pub fn item_fields(kind: &str) -> Value {
     match kind {
+        "numbers" => json!({ "value": "", "label": "", "note": "" }),
+        "gallery" => json!({ "image": "", "caption": "" }),
         "goals" | "scope" => json!({ "title": "", "text": "" }),
         "timeline" => json!({ "when": "", "title": "", "text": "" }),
         "team" => json!({ "name": "", "role": "", "text": "" }),
@@ -600,6 +660,22 @@ fn item(mut fields: Value) -> Value {
 /// `block(kind, over)`: un bloque nuevo con lo de `BLOCKS[kind].make()` y lo que se le pase.
 pub fn block(kind: &str, over: Value) -> Value {
     let made = match kind {
+        "numbers" => json!({
+            "title": "Cifras clave",
+            "items": [
+                item(json!({ "value": "99 %", "label": "Disponibilidad", "note": "" })),
+                item(json!({ "value": "4 sem", "label": "Entrega estimada", "note": "" })),
+                item(json!({ "value": "30 días", "label": "Soporte incluido", "note": "" })),
+            ]
+        }),
+        "gallery" => json!({
+            "title": "Galería",
+            "items": [
+                item(json!({ "image": "", "caption": "" })),
+                item(json!({ "image": "", "caption": "" })),
+                item(json!({ "image": "", "caption": "" })),
+            ]
+        }),
         "intro" => json!({ "title": "Introducción", "body": "" }),
         "goals" => json!({ "title": "Objetivos", "items": [item(json!({ "title": "", "text": "" }))] }),
         "scope" => json!({ "title": "Qué incluye", "items": [item(json!({ "title": "", "text": "" }))] }),
@@ -609,7 +685,7 @@ pub fn block(kind: &str, over: Value) -> Value {
         "work" => json!({ "title": "Trabajos anteriores", "items": [item(json!({ "title": "", "text": "", "image": "" }))] }),
         "image" => json!({ "title": "", "image": "", "caption": "" }),
         "pricing" => json!({ "title": "Inversión" }),
-        _ => json!({ "title": "", "body": "" }),
+        _ => json!({ "title": "Contenido", "body": "" }),
     };
     let mut out = Map::new();
     out.insert("id".into(), json!(uid()));
@@ -649,8 +725,205 @@ fn steps(list: &[(&str, &str, &str)]) -> Value {
 /// Una plantilla de `PROPOSAL_TEMPLATES`: clave, etiqueta, título de la hoja y las líneas de precio.
 pub type ProposalTemplate = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
 
+/// Una plantilla visual de la biblioteca de documentos (propuestas, cotizaciones y facturas).
+#[derive(Debug, Clone, Copy)]
+pub struct DocTemplateMeta {
+    pub key: &'static str,
+    /// `proposal`, `quote`, `invoice`.
+    pub doc_type: &'static str,
+    pub category: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub title: &'static str,
+    pub notes: &'static str,
+    pub lines: &'static [(&'static str, &'static str)],
+}
+
+pub const DOC_TEMPLATES: &[DocTemplateMeta] = &[
+    DocTemplateMeta {
+        key: "quick",
+        doc_type: "proposal",
+        category: "General",
+        label: "Propuesta rápida",
+        description: "Una propuesta concisa y flexible para trabajos directos y aprobación ágil.",
+        title: "Propuesta de trabajo",
+        notes: "Válida por 15 días. Responde desde el enlace para aprobar y arrancar.",
+        lines: &[
+            ("Servicio principal", "Alcance acordado y entrega lista para producción"),
+            ("Revisión y ajustes", "Ronda final de cambios antes de la entrega"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "project",
+        doc_type: "proposal",
+        category: "General",
+        label: "Propuesta de proyecto",
+        description: "Un marco completo de alcance cerrado para casi cualquier proyecto profesional.",
+        title: "Propuesta de proyecto",
+        notes: "50 % al aprobar la propuesta y 50 % a la entrega final.",
+        lines: &[
+            ("Fase 1 · Descubrimiento y arquitectura", "Objetivos, alcance técnico y plan de trabajo"),
+            ("Fase 2 · Diseño e implementación", "Desarrollo iterativo con revisiones semanales"),
+            ("Fase 3 · Pruebas y lanzamiento", "Puesta en marcha, documentación y soporte inicial"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "app",
+        doc_type: "proposal",
+        category: "Producto",
+        label: "App para Android",
+        description: "Diseño, desarrollo nativo en Kotlin y publicación en Google Play.",
+        title: "Tu app para Android, de la idea a Google Play",
+        notes: "",
+        lines: &[
+            ("Diseño de la app", "Flujos y pantallas en claro y en oscuro"),
+            ("Desarrollo para Android", "Kotlin y Jetpack Compose"),
+            ("Publicación en Google Play", "Ficha, capturas y primera versión"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "web",
+        doc_type: "proposal",
+        category: "Web",
+        label: "Sitio web",
+        description: "Estrategia, diseño visual, desarrollo rápido y publicación completa.",
+        title: "Diseño y desarrollo de tu sitio web",
+        notes: "",
+        lines: &[
+            ("Estrategia y estructura", "Mapa del sitio y contenidos"),
+            ("Diseño", "Páginas principales en claro y en oscuro"),
+            ("Desarrollo y publicación", "Sitio rápido, accesible y en línea"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "brand",
+        doc_type: "proposal",
+        category: "Branding",
+        label: "Identidad de marca",
+        description: "Logotipo, paleta, tipografía y manual de uso en PDF.",
+        title: "Identidad de marca",
+        notes: "",
+        lines: &[
+            ("Logotipo e isotipo", "Versiones y archivos finales"),
+            ("Sistema visual", "Colores, tipografía y aplicaciones"),
+            ("Manual de marca", "Guía de uso en PDF"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "retainer",
+        doc_type: "proposal",
+        category: "Recurrente",
+        label: "Acompañamiento mensual",
+        description: "Servicio continuo con entregables mensuales, métricas y soporte prioritario.",
+        title: "Plan mensual de crecimiento y soporte",
+        notes: "Facturación mensual anticipada. Cancelable con 15 días de aviso.",
+        lines: &[
+            ("Gestión y ejecución mensual", "Entregables acordados y mejoras continuas"),
+            ("Seguimiento y reportes", "Resumen de resultados y optimizaciones cada mes"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "q_quick",
+        doc_type: "quote",
+        category: "General",
+        label: "Cotización rápida",
+        description: "Conceptos directos, validez clara y aceptación en un clic.",
+        title: "",
+        notes: "Esta cotización tiene una validez de 15 días desde su emisión.",
+        lines: &[
+            ("Servicio principal", "Descripción breve del entregable"),
+            ("Soporte / ajustes", "Acompañamiento tras la entrega"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "q_phases",
+        doc_type: "quote",
+        category: "Proyecto",
+        label: "Cotización por fases",
+        description: "Desglose por etapas con tiempos estimados y términos de pago.",
+        title: "",
+        notes: "Forma de pago sugerida: 50 % inicio, 50 % entrega final.",
+        lines: &[
+            ("Etapa 1 · Planificación y diseño", "Definición de requerimientos y prototipo"),
+            ("Etapa 2 · Desarrollo e integración", "Construcción completa y pruebas"),
+            ("Etapa 3 · Lanzamiento", "Despliegue y capacitación breve"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "q_retainer",
+        doc_type: "quote",
+        category: "Recurrente",
+        label: "Plan mensual",
+        description: "Tarifa mensual fija con bolsa de horas o entregables recurrentes.",
+        title: "",
+        notes: "Renovación mensual automática previo acuerdo.",
+        lines: &[
+            ("Fee mensual de servicios", "Mantenimiento, mejoras y atención prioritaria"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "i_service",
+        doc_type: "invoice",
+        category: "General",
+        label: "Factura de servicios",
+        description: "Formato limpio para cobro directo de servicios profesionales.",
+        title: "",
+        notes: "Gracias por tu confianza. Por favor incluye el número de factura en tu comprobante.",
+        lines: &[
+            ("Servicios profesionales", "Trabajo realizado según acuerdo"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "i_milestone",
+        doc_type: "invoice",
+        category: "Proyecto",
+        label: "Factura por hito",
+        description: "Ideal para anticipos del 50 % o cobros por entrega parcial.",
+        title: "",
+        notes: "Correspondiente al hito acordado del proyecto.",
+        lines: &[
+            ("Anticipo de proyecto (50 %)", "Inicio de fase y reserva de calendario"),
+        ],
+    },
+    DocTemplateMeta {
+        key: "i_monthly",
+        doc_type: "invoice",
+        category: "Recurrente",
+        label: "Factura mensual",
+        description: "Para retainers, mantenimiento o gestión continua mes a mes.",
+        title: "",
+        notes: "Servicios correspondientes al periodo mensual en curso.",
+        lines: &[
+            ("Acompañamiento mensual", "Gestión, soporte y entregables del mes"),
+        ],
+    },
+];
+
+pub fn templates_for_doc(doc_type: &str) -> Vec<&'static DocTemplateMeta> {
+    DOC_TEMPLATES.iter().filter(|t| t.doc_type == doc_type).collect()
+}
+
 /// `PROPOSAL_TEMPLATES` de `negocio-propuesta.js:46` (sus bloques, en [`template_blocks`]).
 pub const PROPOSAL_TEMPLATES: &[ProposalTemplate] = &[
+    (
+        "quick",
+        "Propuesta rápida",
+        "Propuesta de trabajo",
+        &[
+            ("Servicio principal", "Alcance acordado y entrega lista para producción"),
+            ("Revisión y ajustes", "Ronda final de cambios antes de la entrega"),
+        ],
+    ),
+    (
+        "project",
+        "Propuesta de proyecto",
+        "Propuesta de proyecto",
+        &[
+            ("Fase 1 · Descubrimiento y arquitectura", "Objetivos, alcance técnico y plan de trabajo"),
+            ("Fase 2 · Diseño e implementación", "Desarrollo iterativo con revisiones semanales"),
+            ("Fase 3 · Pruebas y lanzamiento", "Puesta en marcha, documentación y soporte inicial"),
+        ],
+    ),
     (
         "app",
         "App para Android",
@@ -681,6 +954,15 @@ pub const PROPOSAL_TEMPLATES: &[ProposalTemplate] = &[
             ("Manual de marca", "Guía de uso en PDF"),
         ],
     ),
+    (
+        "retainer",
+        "Acompañamiento mensual",
+        "Plan mensual de crecimiento y soporte",
+        &[
+            ("Gestión y ejecución mensual", "Entregables acordados y mejoras continuas"),
+            ("Seguimiento y reportes", "Resumen de resultados y optimizaciones cada mes"),
+        ],
+    ),
     ("blank", "En blanco", "", &[]),
 ];
 
@@ -692,6 +974,33 @@ pub fn proposal_template(key: &str) -> ProposalTemplate {
 /// `PROPOSAL_TEMPLATES[kind].blocks()`: los bloques de la plantilla, con sus textos.
 pub fn template_blocks(key: &str) -> Vec<Value> {
     match proposal_template(key).0 {
+        "quick" => vec![
+            block("intro", json!({ "body": "Hola [nombre]:\n\nAquí tienes un resumen directo de lo que vamos a hacer, tiempos estimados e inversión para arrancar de inmediato." })),
+            block("scope", json!({ "items": pairs(&[("Entregable principal", "Lo que recibirás listo para usar."), ("Revisión incluida", "Una ronda completa de ajustes para dejarlo impecable."), ("Entrega clara", "Sin sorpresas ni costos ocultos.")]) })),
+            block("pricing", json!({})),
+        ],
+        "project" => vec![
+            block("intro", json!({ "body": "Hola [nombre]:\n\nEsta propuesta define el alcance completo, metas clave, cronograma y presupuesto para ejecutar el proyecto con total claridad de principio a fin." })),
+            block("numbers", json!({ "items": [
+                item(json!({ "value": "3 fases", "label": "Plan estructurado", "note": "Con hitos claros" })),
+                item(json!({ "value": "4–6 sem", "label": "Tiempo estimado", "note": "Entregas semanales" })),
+                item(json!({ "value": "30 días", "label": "Garantía incluida", "note": "Soporte post-lanzamiento" })),
+            ] })),
+            block("goals", json!({ "items": pairs(&[("Resultado medible", "Impacto concreto en el negocio desde la primera versión."), ("Calidad de producción", "Diseño cuidado, rápido y listo para escalar."), ("Comunicación constante", "Avances visibles cada semana.")]) })),
+            block("scope", json!({ "items": pairs(&[("Descubrimiento", "Objetivos, arquitectura y requerimientos."), ("Diseño y prototipo", "Experiencia e interfaz validadas antes de construir."), ("Implementación", "Desarrollo completo con pruebas integradas."), ("Lanzamiento", "Puesta en producción y acompañamiento.")]) })),
+            block("timeline", json!({ "items": steps(&[("Semana 1", "Arranque", "Definición y arquitectura."), ("Semanas 2–3", "Construcción", "Desarrollo e iteraciones."), ("Semana 4", "Entrega", "Pruebas finales y lanzamiento.")]) })),
+            block("pricing", json!({})),
+        ],
+        "retainer" => vec![
+            block("intro", json!({ "body": "Hola [nombre]:\n\nEste plan mensual garantiza evolución continua, mantenimiento proactivo y atención prioritaria para que tu proyecto nunca se detenga." })),
+            block("numbers", json!({ "items": [
+                item(json!({ "value": "< 24 h", "label": "Tiempo de respuesta", "note": "Canal directo" })),
+                item(json!({ "value": "Semanal", "label": "Cadencia de avances", "note": "Sin cuellos de botella" })),
+                item(json!({ "value": "100 %", "label": "Transparencia", "note": "Reporte mensual de impacto" })),
+            ] })),
+            block("scope", json!({ "items": pairs(&[("Ejecución continua", "Nuevas mejoras, piezas o desarrollos cada mes."), ("Optimización", "Revisión periódica de métricas y rendimiento."), ("Soporte prioritario", "Resolución rápida ante cualquier imprevisto.")]) })),
+            block("pricing", json!({})),
+        ],
         "app" => vec![
             block("intro", json!({ "body": "Hola [nombre]:\n\nGracias por contarnos tu idea. Esta propuesta explica cómo la convertimos en una app nativa para Android: rápida, cuidada y con tus datos donde deben estar." })),
             block("goals", json!({ "items": pairs(&[("Una app que se use a diario", "Pantallas claras, pocas pulsaciones y nada que estorbe."), ("Publicada en Google Play", "Con su ficha, sus capturas y lista para crecer."), ("Fácil de mantener", "Código ordenado para añadir funciones sin empezar de cero.")]) })),
@@ -716,13 +1025,201 @@ pub fn template_blocks(key: &str) -> Vec<Value> {
     }
 }
 
-/// `applyTemplate(doc, kind)`: título, bloques y líneas de precio de la plantilla.
+/// `applyTemplate(doc, kind)`: aplica cualquier plantilla de propuesta, cotización o factura.
 pub fn apply_template(doc: &mut Value, key: &str) {
+    if let Some(meta) = DOC_TEMPLATES.iter().find(|t| t.key == key) {
+        if meta.doc_type == "proposal" {
+            doc["title"] = json!(meta.title);
+            doc["blocks"] = Value::Array(template_blocks(key));
+        }
+        if !meta.notes.is_empty() {
+            doc["notes"] = json!(meta.notes);
+        }
+        let items: Vec<Value> = if meta.lines.is_empty() {
+            vec![line("", "")]
+        } else {
+            meta.lines.iter().map(|(n, d)| line(n, d)).collect()
+        };
+        doc["items"] = Value::Array(items);
+        return;
+    }
     let (_, _, title, lines) = proposal_template(key);
     doc["title"] = json!(title);
     doc["blocks"] = Value::Array(template_blocks(key));
     let items: Vec<Value> = if lines.is_empty() { vec![line("", "")] } else { lines.iter().map(|(n, d)| line(n, d)).collect() };
     doc["items"] = Value::Array(items);
+}
+
+/* ── Orden de secciones (`sectionOrder`) y plantillas personales ───────── */
+
+/// Orden por defecto de las secciones del cuerpo para facturas/cotizaciones.
+pub fn doc_body_order(doc: &Value) -> Vec<String> {
+    let mut out: Vec<String> = doc
+        .pointer("/sectionOrder/body")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let mut expected: Vec<String> = vec!["items".into(), "payment_totals".into()];
+    if let Some(blocks) = doc.get("blocks").and_then(Value::as_array) {
+        for b in blocks {
+            let id = text_of(b.get("id"));
+            if !id.is_empty() {
+                expected.push(format!("block:{id}"));
+            }
+        }
+    }
+    out.retain(|k| expected.contains(k));
+    for k in expected {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Orden por defecto de las secciones del pie (`notes`, `sections`, `signature`).
+pub fn doc_footer_order(doc: &Value) -> Vec<String> {
+    let mut out: Vec<String> = doc
+        .pointer("/sectionOrder/footer")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+        .unwrap_or_default();
+    let expected: Vec<String> = vec!["notes".into(), "sections".into()];
+    out.retain(|k| expected.contains(k));
+    for k in expected {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+pub fn set_body_order(doc: &mut Value, order: Vec<String>) {
+    if !doc.get("sectionOrder").is_some_and(Value::is_object) {
+        doc["sectionOrder"] = json!({});
+    }
+    doc["sectionOrder"]["body"] = Value::Array(order.into_iter().map(Value::String).collect());
+}
+
+pub fn set_footer_order(doc: &mut Value, order: Vec<String>) {
+    if !doc.get("sectionOrder").is_some_and(Value::is_object) {
+        doc["sectionOrder"] = json!({});
+    }
+    doc["sectionOrder"]["footer"] = Value::Array(order.into_iter().map(Value::String).collect());
+}
+
+/// Plantilla propia guardada en `settings["savedTemplates"]`.
+#[derive(Debug, Clone)]
+pub struct UserDocTemplate {
+    pub id: String,
+    pub doc_type: String,
+    pub label: String,
+    pub description: String,
+    pub payload: Value,
+}
+
+pub fn user_templates(settings: &Settings, doc_type: &str) -> Vec<UserDocTemplate> {
+    settings
+        .get("savedTemplates")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|x| {
+            let dt = text_of(x.get("docType"));
+            dt.is_empty() || dt == doc_type
+        })
+        .map(|x| UserDocTemplate {
+            id: text_of(x.get("id")),
+            doc_type: text_of(x.get("docType")),
+            label: text_of(x.get("label")),
+            description: text_of(x.get("description")),
+            payload: x.get("payload").cloned().unwrap_or(Value::Null),
+        })
+        .collect()
+}
+
+pub fn save_user_template(settings: &mut Settings, doc: &Value, label: &str) {
+    let doc_type = text_of(doc.get("type"));
+    let clean = if label.trim().is_empty() { "Plantilla guardada".to_string() } else { label.trim().to_string() };
+    let payload = json!({
+        "title": doc.get("title").cloned().unwrap_or(json!("")),
+        "items": doc.get("items").cloned().unwrap_or(json!([])),
+        "blocks": doc.get("blocks").cloned().unwrap_or(json!([])),
+        "notes": doc.get("notes").cloned().unwrap_or(json!("")),
+        "sections": doc.get("sections").cloned().unwrap_or(json!([])),
+        "style": doc.get("style").cloned().unwrap_or_else(|| Value::Object(default_style())),
+        "sectionOrder": doc.get("sectionOrder").cloned().unwrap_or(Value::Null),
+    });
+    let mut list: Vec<Value> = settings.get("savedTemplates").and_then(Value::as_array).cloned().unwrap_or_default();
+    list.push(json!({
+        "id": uid(),
+        "docType": doc_type,
+        "label": clean,
+        "description": format!("Guardada el {}", today_iso()),
+        "payload": payload,
+    }));
+    settings.insert("savedTemplates".into(), Value::Array(list));
+}
+
+pub fn delete_user_template(settings: &mut Settings, id: &str) {
+    if let Some(list) = settings.get_mut("savedTemplates").and_then(Value::as_array_mut) {
+        list.retain(|x| text_of(x.get("id")) != id);
+    }
+}
+
+pub fn apply_user_template(doc: &mut Value, payload: &Value) {
+    if let Some(t) = payload.get("title").and_then(Value::as_str)
+        && !t.is_empty()
+    {
+        doc["title"] = json!(t);
+    }
+    if let Some(items) = payload.get("items").and_then(Value::as_array) {
+        let fresh: Vec<Value> = items
+            .iter()
+            .cloned()
+            .map(|mut it| {
+                it["id"] = json!(uid());
+                it
+            })
+            .collect();
+        doc["items"] = Value::Array(if fresh.is_empty() { vec![line("", "")] } else { fresh });
+    }
+    if let Some(blocks) = payload.get("blocks").and_then(Value::as_array) {
+        let fresh: Vec<Value> = blocks
+            .iter()
+            .cloned()
+            .map(|mut b| {
+                b["id"] = json!(uid());
+                if let Some(arr) = b.get_mut("items").and_then(Value::as_array_mut) {
+                    for it in arr {
+                        it["id"] = json!(uid());
+                    }
+                }
+                b
+            })
+            .collect();
+        doc["blocks"] = Value::Array(fresh);
+    }
+    if let Some(notes) = payload.get("notes").and_then(Value::as_str) {
+        doc["notes"] = json!(notes);
+    }
+    if let Some(sections) = payload.get("sections").and_then(Value::as_array) {
+        let fresh: Vec<Value> = sections
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s["id"] = json!(uid());
+                s
+            })
+            .collect();
+        doc["sections"] = Value::Array(fresh);
+    }
+    if let Some(st) = payload.get("style").filter(|v| v.is_object()) {
+        doc["style"] = st.clone();
+    }
+    if let Some(ord) = payload.get("sectionOrder").filter(|v| v.is_object()) {
+        doc["sectionOrder"] = ord.clone();
+    }
 }
 
 /* ── Biblioteca (Ajustes › Biblioteca) ─────────────────────────────────── */
@@ -925,7 +1422,7 @@ mod tests {
         assert_eq!(d["sections"][0]["body"], "Pago a 15 días");
         assert_eq!(d["signature"], true);
         assert_eq!(d["style"]["accent"], "cyan");
-        assert_eq!(d["style"]["layout"], "bold");
+        assert_eq!(d["style"]["layout"], "clean");
         assert!(d["tax"].is_null());
         let p = new_doc("proposal", None, &s, &[]);
         assert_eq!(p["style"]["cover"], "sky");
@@ -1089,7 +1586,57 @@ mod tests {
             ("-3,5", -3.5),
             ("1.", 1.0),
         ] {
-            assert_eq!(parse_num(text), n, "{text}");
+                assert_eq!(parse_num(text), n, "{text}");
         }
+    }
+
+    #[test]
+    fn section_order_templates_blocks_and_multi_contacts_work() {
+        use crate::models::CustomerContact;
+        let mut c = Customer {
+            id: "c_multi".into(),
+            company: "Acme Inc.".into(),
+            country: "España".into(),
+            address: "Gran Vía 1".into(),
+            default_tax_rate: Some(21.0),
+            contacts: vec![
+                CustomerContact { id: "k1".into(), name: "Jane Doe".into(), role: "Finance".into(), email: "jane@acme.com".into(), phone: "+34 600".into(), avatar: String::new(), primary: true },
+                CustomerContact { id: "k2".into(), name: "John Smith".into(), role: "CTO".into(), email: "john@acme.com".into(), phone: String::new(), avatar: String::new(), primary: false },
+            ],
+            ..Default::default()
+        };
+        c.sync_primary_contact();
+        assert_eq!(c.name, "Jane Doe");
+        assert_eq!(c.email, "jane@acme.com");
+        assert_eq!(c.resolved_contacts().len(), 2);
+
+        let mut d = new_doc("invoice", None, &settings(), &[]);
+        set_customer(&mut d, &c);
+        assert_eq!(d["tax"]["rate"], 21.0);
+        assert!(d["customer"]["address"].as_str().unwrap().contains("España"));
+
+        let b_num = block("numbers", json!({}));
+        let b_gal = block("gallery", json!({}));
+        assert_eq!(b_num["items"].as_array().unwrap().len(), 3);
+        assert_eq!(b_gal["items"].as_array().unwrap().len(), 3);
+        d["blocks"] = json!([b_num.clone()]);
+        let order = doc_body_order(&d);
+        assert_eq!(order.len(), 3);
+        assert_eq!(order[0], "items");
+        assert_eq!(order[1], "payment_totals");
+        set_body_order(&mut d, vec![order[2].clone(), "items".into(), "payment_totals".into()]);
+        assert_eq!(doc_body_order(&d)[0], order[2]);
+
+        let mut p = new_doc("proposal", None, &settings(), &[]);
+        apply_template(&mut p, "project");
+        assert!(p["blocks"].as_array().unwrap().iter().any(|b| b["kind"] == "numbers"));
+
+        let mut s = settings();
+        save_user_template(&mut s, &p, "Mi plantilla pro");
+        let saved = user_templates(&s, "proposal");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].label, "Mi plantilla pro");
+        delete_user_template(&mut s, &saved[0].id);
+        assert!(user_templates(&s, "proposal").is_empty());
     }
 }

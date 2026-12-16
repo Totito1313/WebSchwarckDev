@@ -19,7 +19,7 @@ use schwarck_ui::*;
 use serde_json::{Value, json};
 
 /// `FONTS` y las opciones de `Diseno`.
-const LAYOUTS: &[(&str, &str)] = &[("bold", "Titular grande"), ("classic", "Clásico")];
+const LAYOUTS: &[(&str, &str)] = &[("clean", "Limpio"), ("bold", "Titular grande"), ("classic", "Clásico")];
 const FONTS: &[(&str, &str)] = &[("inter", "Inter"), ("dm", "DM Sans"), ("mono", "Mono")];
 const COVERS: &[(&str, &str)] = &[("none", "Sin portada"), ("sky", "Cielo"), ("deep", "Oscura")];
 /// `SHARE_DAYS` con sus nombres.
@@ -49,6 +49,9 @@ impl SchwarckApp {
     /// El cuerpo del panel abierto (al lado de la hoja o en la hoja desde abajo).
     pub(crate) fn render_panel_body(&mut self, panel: EdPanel, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match panel {
+            EdPanel::Templates => self.panel_templates(cx),
+            EdPanel::Blocks => self.panel_blocks(cx),
+            EdPanel::Order => self.panel_order(cx),
             EdPanel::Style => self.panel_style(cx),
             EdPanel::Share => self.panel_share(window, cx),
             EdPanel::Pay => self.panel_pay(window, cx),
@@ -705,6 +708,478 @@ impl SchwarckApp {
             block = block.child(list);
         }
         col.child(block).into_any_element()
+    }
+
+    /* ── Plantillas (`Templates`) ── */
+
+    fn panel_templates(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.theme.palette();
+        let kind = self.doc_edit.text("/type");
+        let tab = self.doc_edit.templates_tab;
+        let seg = Segmented::new(
+            &self.tabs_reg,
+            "ed-tpl-tabs",
+            vec![SegmentedItem::new("mine", "Mis plantillas"), SegmentedItem::new("lib", "Biblioteca")],
+            tab,
+            p,
+        )
+        .full_width(true)
+        .on_pick(crate::shared::cb1(cx, |this, k, _w, cx| {
+            this.doc_edit.templates_tab = k;
+            cx.notify();
+        }));
+
+        let mut items: Vec<AnyElement> = vec![seg.into_any_element()];
+        let heading = match kind.as_str() {
+            "quote" => "Cotización",
+            "invoice" => "Factura",
+            _ => "Título de propuesta",
+        };
+        if tab == "mine" {
+            items.push(
+                dashed_full_button("ed-tpl-save-cur", IconName::Plus, "Guardar documento como plantilla", p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        let doc = this.doc_edit.doc.clone();
+                        let title = ed::text_of(doc.get("title"));
+                        let num = ed::text_of(doc.get("number"));
+                        let label = if !title.trim().is_empty() {
+                            title
+                        } else if !num.trim().is_empty() {
+                            format!("Plantilla {num}")
+                        } else {
+                            format!("Mi {}", title_of(&ed::text_of(doc.get("type"))).to_lowercase())
+                        };
+                        let mut next = this.doc_edit.settings.clone();
+                        ed::save_user_template(&mut next, &doc, &label);
+                        if this.ed_save_settings(next, cx) {
+                            this.push_toast(format!("Plantilla «{label}» guardada"), Tone::Success, cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
+            let saved = ed::user_templates(&self.doc_edit.settings, &kind);
+            if saved.is_empty() {
+                items.push(panel_hint_row(None, "Todavía no guardaste plantillas propias.", "", p).into_any_element());
+            } else {
+                for (i, ut) in saved.into_iter().enumerate() {
+                    let tid = ut.id.clone();
+                    let del_id = ut.id.clone();
+                    let label = ut.label.clone();
+                    let apply_label = ut.label.clone();
+                    items.push(
+                        panel_stack(vec![
+                            template_preview_card(
+                                ElementId::Name(format!("ed-utpl-{i}").into()),
+                                label,
+                                "Propia",
+                                ut.description,
+                                IconName::Bookmark,
+                                heading,
+                                true,
+                                p,
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.alert_seq += 1;
+                                this.doc_edit.ask = Some(EdAsk::UserTemplate(tid.clone(), apply_label.clone()));
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                            inline_row(
+                                Space::Xs,
+                                vec![
+                                    hero_button_icon(ElementId::Name(format!("ed-utpl-del-{i}").into()), IconName::TrashBin, "Eliminar plantilla", BtnVariant::Ghost, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut next = this.doc_edit.settings.clone();
+                                            ed::delete_user_template(&mut next, &del_id);
+                                            if this.ed_save_settings(next, cx) {
+                                                this.push_toast("Plantilla eliminada", Tone::Default, cx);
+                                            }
+                                        }))
+                                        .into_any_element(),
+                                ],
+                            )
+                            .into_any_element(),
+                        ])
+                        .into_any_element(),
+                    );
+                }
+            }
+        } else {
+            let list = ed::templates_for_doc(&kind);
+            for (i, tpl) in list.into_iter().enumerate() {
+                let key = tpl.key;
+                let ico = match tpl.key {
+                    "quick" | "q_quick" | "i_service" => IconName::Sparkles,
+                    "project" | "q_phases" | "i_milestone" => IconName::Briefcase,
+                    "app" => IconName::Smartphone,
+                    "web" => IconName::Globe,
+                    "brand" => IconName::Palette,
+                    _ => IconName::Calendar,
+                };
+                items.push(
+                    template_preview_card(
+                        ElementId::Name(format!("ed-lib-tpl-{i}").into()),
+                        tpl.label,
+                        tpl.category,
+                        tpl.description,
+                        ico,
+                        if tpl.title.is_empty() { heading } else { tpl.title },
+                        i % 2 == 1,
+                        p,
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.alert_seq += 1;
+                        this.doc_edit.ask = Some(EdAsk::Template(key));
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                );
+            }
+        }
+        panel_stack(items).into_any_element()
+    }
+
+    /* ── Bloques (`Section Blocks`) ── */
+
+    fn panel_blocks(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.theme.palette();
+        let kind = self.doc_edit.text("/type");
+        let is_proposal = kind == "proposal";
+        let tab = self.doc_edit.blocks_tab;
+        let seg = Segmented::new(
+            &self.tabs_reg,
+            "ed-blk-tabs",
+            vec![SegmentedItem::new("all", "Todos"), SegmentedItem::new("mine", "Mis bloques")],
+            tab,
+            p,
+        )
+        .full_width(true)
+        .on_pick(crate::shared::cb1(cx, |this, k, _w, cx| {
+            this.doc_edit.blocks_tab = k;
+            cx.notify();
+        }));
+
+        let mut items: Vec<AnyElement> = vec![seg.into_any_element()];
+        if tab == "all" {
+            let has_pricing = self
+                .doc_edit
+                .doc
+                .get("blocks")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|b| ed::text_of(b.get("kind")) == "pricing"));
+            for &(bk, label) in ed::BLOCK_KINDS {
+                if bk == "pricing" && (!is_proposal || has_pricing) {
+                    continue;
+                }
+                items.push(
+                    block_preview_card(ElementId::Name(format!("ed-blk-card-{bk}").into()), bk, label, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.sh_push_block(ed::block(bk, json!({})), cx);
+                            this.push_toast(format!("Bloque «{label}» añadido"), Tone::Success, cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
+        } else {
+            let lib = ed::block_library(&self.doc_edit.settings);
+            if lib.is_empty() {
+                items.push(panel_hint_row(None, "Guarda cualquier bloque desde la hoja para reutilizarlo aquí.", "", p).into_any_element());
+            } else {
+                for (i, entry) in lib.into_iter().enumerate() {
+                    let b = entry.block.clone();
+                    let bk = ed::text_of(b.get("kind"));
+                    let label = entry.label.clone();
+                    items.push(
+                        block_preview_card(ElementId::Name(format!("ed-myblk-{i}").into()), &bk, label.clone(), p)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.sh_push_block(b.clone(), cx);
+                                this.push_toast(format!("«{label}» añadido"), Tone::Success, cx);
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        panel_stack(items).into_any_element()
+    }
+
+    /* ── Orden de secciones (`Section Order`) ── */
+
+    fn order_icon_for(kind: &str) -> IconName {
+        match kind {
+            "items" | "pricing" => IconName::Receipt,
+            "payment_totals" => IconName::Wallet,
+            "numbers" => IconName::ChartColumn,
+            "team" => IconName::Persons,
+            "testimonials" => IconName::QuoteOpen,
+            "gallery" | "image" | "work" => IconName::Picture,
+            "timeline" => IconName::Calendar,
+            "goals" => IconName::Flag,
+            "scope" => IconName::LayoutCellsLarge,
+            "notes" => IconName::Comment,
+            "sections" => IconName::Bookmark,
+            _ => IconName::FileText,
+        }
+    }
+
+    fn order_move_body(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        let is_proposal = self.doc_edit.text("/type") == "proposal";
+        self.ed_change(cx, move |d, _| {
+            if is_proposal {
+                if let Some(a) = d.get_mut("blocks").and_then(Value::as_array_mut)
+                    && from < a.len()
+                    && to < a.len()
+                {
+                    let item = a.remove(from);
+                    a.insert(to, item);
+                }
+            } else {
+                let mut ord = ed::doc_body_order(d);
+                if from < ord.len() && to < ord.len() {
+                    let key = ord.remove(from);
+                    ord.insert(to, key);
+                    ed::set_body_order(d, ord);
+                }
+            }
+        });
+    }
+
+    fn order_move_footer(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from == to {
+            return;
+        }
+        self.ed_change(cx, move |d, _| {
+            let mut ord = ed::doc_footer_order(d);
+            if from < ord.len() && to < ord.len() {
+                let key = ord.remove(from);
+                ord.insert(to, key);
+                ed::set_footer_order(d, ord);
+            }
+        });
+    }
+
+    fn order_drag_move(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some((is_footer, from, y0, moved)) = self.doc_edit.order_drag else { return };
+        if !moved && (y - y0).abs() < 4.0 {
+            return;
+        }
+        let mut target = from;
+        {
+            let map = self.doc_edit.order_bounds.borrow();
+            let mut candidates: Vec<(usize, f32)> = map
+                .iter()
+                .filter(|((f, _), _)| *f == is_footer)
+                .map(|((_, idx), b)| (*idx, f32::from(b.origin.y) + f32::from(b.size.height) / 2.0))
+                .collect();
+            candidates.sort_by_key(|(idx, _)| *idx);
+            if let Some(&(first, _)) = candidates.first() {
+                target = first;
+            }
+            for (idx, mid) in &candidates {
+                if y >= *mid {
+                    target = *idx;
+                }
+            }
+        }
+        self.doc_edit.order_drag = Some((is_footer, from, y0, true));
+        self.doc_edit.order_drop = Some((is_footer, target));
+        cx.notify();
+    }
+
+    fn order_drag_drop(&mut self, cx: &mut Context<Self>) {
+        let Some((is_footer, from, _, moved)) = self.doc_edit.order_drag.take() else { return };
+        let drop = self.doc_edit.order_drop.take();
+        if !moved {
+            cx.notify();
+            return;
+        }
+        if let Some((f, to)) = drop
+            && f == is_footer
+            && to != from
+        {
+            if is_footer {
+                self.order_move_footer(from, to, cx);
+            } else {
+                self.order_move_body(from, to, cx);
+            }
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn panel_order(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.theme.palette();
+        let doc = self.doc_edit.doc.clone();
+        let is_proposal = ed::text_of(doc.get("type")) == "proposal";
+        let blocks = doc.get("blocks").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sections = doc.get("sections").and_then(Value::as_array).cloned().unwrap_or_default();
+        let dragging = self.doc_edit.order_drag.filter(|d| d.3).map(|d| (d.0, d.1));
+
+        // Entradas de CUERPO.
+        let body_entries: Vec<(IconName, String, Option<String>, Option<String>)> = if is_proposal {
+            blocks
+                .iter()
+                .map(|b| {
+                    let k = ed::text_of(b.get("kind"));
+                    let t = ed::text_of(b.get("title"));
+                    let lbl = if t.trim().is_empty() { ed::block_label(&k).to_string() } else { t };
+                    (Self::order_icon_for(&k), lbl, Some(ed::block_label(&k).to_string()), Some(ed::text_of(b.get("id"))))
+                })
+                .collect()
+        } else {
+            ed::doc_body_order(&doc)
+                .into_iter()
+                .map(|key| match key.as_str() {
+                    "items" => (IconName::Receipt, "Líneas y conceptos".into(), Some("Tabla de ítems".into()), None),
+                    "payment_totals" => (IconName::Wallet, "Pago y totales".into(), Some("Cobro, impuestos y total".into()), None),
+                    other => {
+                        let bid = other.strip_prefix("block:").unwrap_or("");
+                        let blk = blocks.iter().find(|b| ed::text_of(b.get("id")) == bid);
+                        let bk = blk.map(|b| ed::text_of(b.get("kind"))).unwrap_or_else(|| "text".into());
+                        let t = blk.map(|b| ed::text_of(b.get("title"))).unwrap_or_default();
+                        let lbl = if t.trim().is_empty() { ed::block_label(&bk).to_string() } else { t };
+                        (Self::order_icon_for(&bk), lbl, Some(ed::block_label(&bk).to_string()), Some(bid.to_string()))
+                    }
+                })
+                .collect()
+        };
+
+        let body_len = body_entries.len();
+        let mut body_rows: Vec<AnyElement> = Vec::new();
+        for (i, (ico, lbl, sub, removable_block_id)) in body_entries.into_iter().enumerate() {
+            let ob = self.doc_edit.order_bounds.clone();
+            let mut btns: Vec<AnyElement> = vec![
+                compact_icon_btn(ElementId::Name(format!("ord-bu-{i}").into()), IconName::ArrowUp, false, i == 0, p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.order_move_body(i, i - 1, cx))))
+                    .into_any_element(),
+                compact_icon_btn(ElementId::Name(format!("ord-bd-{i}").into()), IconName::ArrowDown, false, i + 1 >= body_len, p)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(i + 1 < body_len, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.order_move_body(i, i + 1, cx))))
+                    .into_any_element(),
+            ];
+            if let Some(bid) = removable_block_id {
+                btns.push(
+                    compact_icon_btn(ElementId::Name(format!("ord-bx-{i}").into()), IconName::TrashBin, true, false, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            let bid = bid.clone();
+                            this.ed_change(cx, move |d, _| {
+                                if let Some(a) = d.get_mut("blocks").and_then(Value::as_array_mut) {
+                                    a.retain(|x| ed::text_of(x.get("id")) != bid);
+                                }
+                            });
+                        }))
+                        .into_any_element(),
+                );
+            }
+            let row = section_order_item(
+                ElementId::Name(format!("ord-b-{i}").into()),
+                ico,
+                lbl,
+                sub.map(Into::into),
+                dragging == Some((false, i)),
+                inline_row(Space::Xs, btns).into_any_element(),
+                p,
+            )
+            .relative()
+            .child(
+                canvas(
+                    move |b, _w, _cx| {
+                        ob.borrow_mut().insert((false, i), b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _w, _cx| {
+                    this.doc_edit.order_drag = Some((false, i, f32::from(ev.position.y), false));
+                    this.doc_edit.order_drop = Some((false, i));
+                }),
+            );
+            body_rows.push(row.into_any_element());
+        }
+
+        // Entradas de PIE (`notes` y `sections`).
+        let footer_keys = ed::doc_footer_order(&doc);
+        let footer_len = footer_keys.len();
+        let has_notes = !ed::text_of(doc.get("notes")).trim().is_empty();
+        let mut footer_rows: Vec<AnyElement> = Vec::new();
+        for (i, key) in footer_keys.into_iter().enumerate() {
+            let (ico, lbl, sub): (IconName, &'static str, Option<String>) = match key.as_str() {
+                "notes" => (IconName::Comment, "Notas", Some(if has_notes { "Con texto".into() } else { "Opcional".into() })),
+                _ => (
+                    IconName::Bookmark,
+                    "Secciones adicionales",
+                    Some(if sections.is_empty() { "Vacío".into() } else { format!("{} secciones", sections.len()) }),
+                ),
+            };
+            let ob = self.doc_edit.order_bounds.clone();
+            let btns = inline_row(
+                Space::Xs,
+                vec![
+                    compact_icon_btn(ElementId::Name(format!("ord-fu-{i}").into()), IconName::ArrowUp, false, i == 0, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(i > 0, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.order_move_footer(i, i - 1, cx))))
+                        .into_any_element(),
+                    compact_icon_btn(ElementId::Name(format!("ord-fd-{i}").into()), IconName::ArrowDown, false, i + 1 >= footer_len, p)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(i + 1 < footer_len, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.order_move_footer(i, i + 1, cx))))
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element();
+            let row = section_order_item(
+                ElementId::Name(format!("ord-f-{i}").into()),
+                ico,
+                lbl,
+                sub.map(Into::into),
+                dragging == Some((true, i)),
+                btns,
+                p,
+            )
+            .relative()
+            .child(
+                canvas(
+                    move |b, _w, _cx| {
+                        ob.borrow_mut().insert((true, i), b);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _w, _cx| {
+                    this.doc_edit.order_drag = Some((true, i, f32::from(ev.position.y), false));
+                    this.doc_edit.order_drop = Some((true, i));
+                }),
+            );
+            footer_rows.push(row.into_any_element());
+        }
+
+        panel_stack(vec![
+            panel_group("CUERPO", body_rows, Some("Vacío"), p).into_any_element(),
+            panel_group("PIE", footer_rows, Some("Vacío"), p).into_any_element(),
+            panel_hint_row(Some(IconName::Grip), "Arrastra", "para reordenar", p).into_any_element(),
+        ])
+        .id("ed-order-root")
+        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| this.order_drag_move(f32::from(ev.position.y), cx)))
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _ev, _w, cx| this.order_drag_drop(cx)))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _ev, _w, cx| this.order_drag_drop(cx)))
+        .into_any_element()
     }
 }
 

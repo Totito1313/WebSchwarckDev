@@ -693,6 +693,11 @@ span.ng-gchip { cursor: default; }
 .ng-sheet[data-cover='deep'] .sh-cover i:nth-child(3) { bottom: -40%; left: 36%; width: 40%; height: 70%; background: #8e5bd6; opacity: 0.4; }
 
 .sh-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.sh-top-clean { margin-bottom: 28px; align-items: flex-start; }
+.sh-clean-left { display: grid; gap: 6px; }
+.sh-title-clean { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; }
+.sh-logo-badge { width: 48px; height: 48px; border-radius: 14px; object-fit: cover; }
+.sh-logo-monogram { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--sh-ink); color: #fff; font-size: 18px; font-weight: 700; }
 .sh-logo { width: auto; height: var(--logo); max-width: 50%; object-fit: contain; object-position: left center; }
 .sh-logo.is-empty { width: 1px; }
 .sh-num { display: flex; gap: 8px; padding-top: 4px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }

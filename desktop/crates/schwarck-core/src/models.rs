@@ -29,6 +29,25 @@ pub fn now_iso() -> String {
     Utc::now().to_rfc3339()
 }
 
+/// Un contacto asociado a un cliente (guardado dentro de `crm_customers.data.contacts`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CustomerContact {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub avatar: String,
+    #[serde(default)]
+    pub primary: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Customer {
     pub id: String,
@@ -48,10 +67,22 @@ pub struct Customer {
     /// `CustomerForm` web: «Dirección» (hasta 400 caracteres).
     #[serde(default)]
     pub address: String,
+    /// País del negocio (ej. «Venezuela», «España», «Estados Unidos»).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub country: String,
+    /// Logotipo del cliente (`storage://…` o `data:image/…`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub logo: String,
+    /// Impuesto por defecto (%) para facturas/cotizaciones de este cliente.
+    #[serde(rename = "defaultTaxRate", default, skip_serializing_if = "Option::is_none")]
+    pub default_tax_rate: Option<f64>,
     #[serde(default)]
     pub currency: String,
     #[serde(default)]
     pub notes: String,
+    /// Contactos múltiples del cliente (el principal se espeja en `name`, `email`, `phone`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<CustomerContact>,
     /// `leadId` de la web: el lead del que salió (`leadToCustomer`).
     #[serde(rename = "leadId", default)]
     pub lead_id: String,
@@ -63,6 +94,73 @@ pub struct Customer {
     /// Sus datos de facturación, cuando factura con varias empresas (uno por espacio).
     #[serde(rename = "billingProfiles", default, skip_serializing_if = "Vec::is_empty")]
     pub billing_profiles: Vec<crate::spaces::BillingProfile>,
+}
+
+impl Customer {
+    /// Devuelve los contactos efectivos: si el registro antiguo no tiene `contacts`, sintetiza
+    /// el contacto principal con `name`, `email` y `phone` para editarlo sin perder compatibilidad.
+    pub fn resolved_contacts(&self) -> Vec<CustomerContact> {
+        if !self.contacts.is_empty() {
+            return self.contacts.clone();
+        }
+        if !self.name.trim().is_empty() || !self.email.trim().is_empty() || !self.phone.trim().is_empty() {
+            let contact_name = if !self.company.trim().is_empty() && self.name.trim() == self.company.trim() {
+                String::new()
+            } else {
+                self.name.clone()
+            };
+            return vec![CustomerContact {
+                id: gen_crm_id("cnt"),
+                name: contact_name,
+                role: String::new(),
+                email: self.email.clone(),
+                phone: self.phone.clone(),
+                avatar: String::new(),
+                primary: true,
+            }];
+        }
+        vec![CustomerContact { id: gen_crm_id("cnt"), primary: true, ..Default::default() }]
+    }
+
+    /// Mantiene sincronizados los campos raíz (`name`, `email`, `phone`) con el contacto principal
+    /// para que facturas, WhatsApp, MCP y móvil sigan funcionando sin cambios.
+    pub fn sync_primary_contact(&mut self) {
+        self.contacts.retain(|c| {
+            !c.name.trim().is_empty()
+                || !c.role.trim().is_empty()
+                || !c.email.trim().is_empty()
+                || !c.phone.trim().is_empty()
+                || !c.avatar.trim().is_empty()
+        });
+        if self.contacts.is_empty() {
+            if self.name.trim().is_empty() && !self.company.trim().is_empty() {
+                self.name = self.company.trim().to_string();
+            }
+            return;
+        }
+        let primary_idx = self.contacts.iter().position(|c| c.primary).unwrap_or(0);
+        for (i, c) in self.contacts.iter_mut().enumerate() {
+            if c.id.is_empty() {
+                c.id = gen_crm_id("cnt");
+            }
+            c.primary = i == primary_idx;
+        }
+        let p = &self.contacts[primary_idx];
+        let p_name = p.name.trim();
+        self.name = if !p_name.is_empty() {
+            p_name.to_string()
+        } else if !self.company.trim().is_empty() {
+            self.company.trim().to_string()
+        } else {
+            self.name.clone()
+        };
+        if !p.email.trim().is_empty() || self.email.trim().is_empty() {
+            self.email = p.email.trim().to_string();
+        }
+        if !p.phone.trim().is_empty() || self.phone.trim().is_empty() {
+            self.phone = p.phone.trim().to_string();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -106,37 +106,82 @@ export function renderSheet(doc, { logo = '', response = null, drawnSrc = '' } =
     );
   };
 
+  const extraLines = (arr) => (arr || [])
+    .filter((x) => x && (x.label || x.value))
+    .map((x) => el('span', { class: 'sh-line', text: x.label ? `${x.label}: ${x.value || ''}` : String(x.value || '') }));
+
   const parties = el('section', { class: 'sh-parties' },
-    el('div', { class: 'sh-party' }, label('De'), lines(f.name).map((n) => (n.classList.add('is-strong'), n)), lines(f.taxId, f.email, f.phone, f.website, f.address)),
-    el('div', { class: 'sh-party' }, label(doc.type === 'invoice' ? 'Facturar a' : doc.type === 'receipt' ? 'Recibido de' : 'Preparada para'), lines(c.name).map((n) => (n.classList.add('is-strong'), n)), lines(c.company, c.taxId, c.email, c.phone, c.address)),
+    el('div', { class: 'sh-party' }, label('De'), lines(f.name).map((n) => (n.classList.add('is-strong'), n)), lines(f.taxId, f.email, f.phone, f.website, f.address), extraLines(f.extraFields)),
+    el('div', { class: 'sh-party' }, label(doc.type === 'invoice' ? 'Facturar a' : doc.type === 'receipt' ? 'Recibido de' : 'Preparada para'), lines(c.name).map((n) => (n.classList.add('is-strong'), n)), lines(c.company, c.taxId, c.email, c.phone, c.address), extraLines(c.extraFields)),
     el('div', { class: 'sh-dates' },
       label(doc.type === 'receipt' ? 'Fecha del pago' : 'Emisión'), el('span', { class: 'sh-line', text: dateText(doc.issueDate) }),
       doc.type === 'invoice' && doc.dueDate && [label('Vence'), el('span', { class: 'sh-line', text: dateText(doc.dueDate) })],
+      doc.type === 'invoice' && doc.supplyDate && [label('Entrega'), el('span', { class: 'sh-line', text: dateText(doc.supplyDate) })],
       (doc.type === 'quote' || doc.type === 'proposal') && doc.validUntil && [label('Válida hasta'), el('span', { class: 'sh-line', text: dateText(doc.validUntil) })],
       doc.type === 'receipt' && doc.invoiceNumber && [label('Factura'), el('span', { class: 'sh-line', text: doc.invoiceNumber })],
     ),
   );
 
   const isProposal = doc.type === 'proposal';
-  const content = isProposal
-    ? renderBlocks(doc, { pricing: () => [itemsTable(), el('div', { class: 'sh-foot' }, payBox(), totalsBox())] })
-    : [itemsTable(), el('div', { class: 'sh-foot' }, payBox(), totalsBox())];
+  const isClean = !st.layout || st.layout === 'clean';
+  const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
+  let content;
+  if (isProposal) {
+    content = renderBlocks(doc, { pricing: () => [itemsTable(), el('div', { class: 'sh-foot' }, payBox(), totalsBox())] });
+  } else {
+    const rawBody = Array.isArray(doc.sectionOrder?.body) ? [...doc.sectionOrder.body] : [];
+    const expected = ['items', 'payment_totals', ...blocks.filter((b) => b?.id).map((b) => `block:${b.id}`)];
+    const order = rawBody.filter((k) => expected.includes(k));
+    for (const k of expected) if (!order.includes(k)) order.push(k);
+    content = order.flatMap((key) => {
+      if (key === 'items') return [itemsTable()];
+      if (key === 'payment_totals') return [el('div', { class: 'sh-foot' }, payBox(), totalsBox())];
+      if (key.startsWith('block:')) {
+        const bid = key.slice(6);
+        const found = blocks.find((b) => b?.id === bid);
+        return found ? renderBlocks({ ...doc, blocks: [found] }, {}) : [];
+      }
+      return [];
+    });
+  }
+
+  const rawFooter = Array.isArray(doc.sectionOrder?.footer) ? [...doc.sectionOrder.footer] : [];
+  const fOrder = rawFooter.filter((k) => k === 'notes' || k === 'sections');
+  for (const k of ['notes', 'sections']) if (!fOrder.includes(k)) fOrder.push(k);
+  const footerNodes = fOrder.map((key) => {
+    if (key === 'notes') return doc.notes && el('p', { class: 'sh-notes sh-static-p', text: doc.notes });
+    return (doc.sections || []).filter((s) => s.title || s.body).length > 0 && el('section', { class: 'sh-sections' }, doc.sections.filter((s) => s.title || s.body).map((s) => el('div', { class: 'sh-section' },
+      s.title && el('span', { class: 'sh-section-title', text: s.title }),
+      s.body && el('p', { class: 'sh-static-p', text: s.body }),
+    )));
+  });
+
+  const cleanInitial = ((f.name || 'S').trim().split(/\s+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2) || 'S').toUpperCase();
+  const headerNodes = isClean && !isProposal
+    ? [
+        el('header', { class: 'sh-top sh-top-clean' },
+          el('div', { class: 'sh-clean-left' },
+            el('h1', { class: 'sh-title sh-title-clean', text: DOC_TITLE[doc.type] || '' }),
+            el('span', { class: 'sh-num' }, el('span', { class: 'sh-hash', text: '#' }), el('span', { text: doc.number || '' })),
+          ),
+          logo ? el('img', { class: 'sh-logo sh-logo-badge', src: logo, alt: f.name || '' }) : el('span', { class: 'sh-logo-monogram', text: cleanInitial }),
+        ),
+      ]
+    : [
+        el('header', { class: 'sh-top' },
+          logo ? el('img', { class: 'sh-logo', src: logo, alt: f.name || '' }) : el('span', { class: 'sh-logo is-empty' }),
+          el('span', { class: 'sh-num' }, el('span', { class: 'sh-hash', text: '#' }), el('span', { text: doc.number || '' })),
+        ),
+        el('h1', { class: `sh-title${isProposal ? ' is-proposal' : ''}`, text: isProposal ? doc.title || 'Propuesta' : DOC_TITLE[doc.type] || '' }),
+      ];
 
   sheet.append(...[
     st.cover !== 'none' && el('div', { class: 'sh-cover', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')),
     el('div', { class: 'sh-body' },
-      el('header', { class: 'sh-top' },
-        logo ? el('img', { class: 'sh-logo', src: logo, alt: f.name || '' }) : el('span', { class: 'sh-logo is-empty' }),
-        el('span', { class: 'sh-num' }, el('span', { class: 'sh-hash', text: '#' }), el('span', { text: doc.number || '' })),
-      ),
-      el('h1', { class: `sh-title${isProposal ? ' is-proposal' : ''}`, text: isProposal ? doc.title || 'Propuesta' : DOC_TITLE[doc.type] || '' }),
+      ...headerNodes,
       parties,
       content,
-      doc.notes && el('p', { class: 'sh-notes sh-static-p', text: doc.notes }),
-      (doc.sections || []).filter((s) => s.title || s.body).length > 0 && el('section', { class: 'sh-sections' }, doc.sections.filter((s) => s.title || s.body).map((s) => el('div', { class: 'sh-section' },
-        s.title && el('span', { class: 'sh-section-title', text: s.title }),
-        s.body && el('p', { class: 'sh-static-p', text: s.body }),
-      ))),
+      ...footerNodes,
       acceptance(response, drawnSrc),
     ),
   ].filter(Boolean));

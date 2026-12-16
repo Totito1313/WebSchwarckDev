@@ -33,6 +33,11 @@
 .pb-num { display: grid; place-items: center; width: 28px; height: 28px; margin-top: 2px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 12%, #fff); color: var(--accent); font-size: 13px; font-weight: 700; }
 
 .pb-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pb-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pb-metric { position: relative; display: grid; align-content: start; gap: 3px; padding: 16px 18px; border-radius: 16px; background: var(--sh-band); }
+.pb-metric-val { color: var(--accent); font-size: 28px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; }
+.pb-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pb-metric .pb-item-del { position: absolute; top: 6px; right: 6px; margin: 0; background: #fff; }
 .pb-cell { position: relative; display: grid; align-content: start; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--sh-band); }
 .pb-cell .pb-item-del, .pb-person .pb-item-del, .pb-quote .pb-item-del, .pb-shot .pb-item-del { position: absolute; top: 6px; right: 6px; margin: 0; background: #fff; }
 

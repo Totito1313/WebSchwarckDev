@@ -236,16 +236,31 @@ pub fn render_doc_pdf_bytes_with_images(doc: &DocRecord, customer: Option<&Custo
     let f_reg = Name(b"F1");
     let f_bold = Name(b"F2");
 
-    // Las miniaturas de las líneas que salen (las 16 primeras), una vez cada imagen distinta: su
-    // objeto (y el de su transparencia) a partir del 7 y su nombre en la página (`Im1`, `Im2`…).
+    // Recolecta miniaturas de líneas y de bloques `gallery`/`work`/`image` (una vez cada URI distinta).
     let mut thumbs: Vec<(String, PdfImage)> = Vec::new();
-    for item in doc.items.iter().take(16) {
-        let uri = item.image();
+    let mut collect_img = |uri: &str| {
         if uri.is_empty() || thumbs.iter().any(|(u, _)| u == uri) {
-            continue;
+            return;
         }
         if let Some(img) = image_bytes(uri).and_then(|b| decode_thumb(&b)) {
             thumbs.push((uri.to_string(), img));
+        }
+    };
+    for item in doc.items.iter().take(16) {
+        collect_img(item.image());
+    }
+    if let Some(blocks) = doc.extra.get("blocks").and_then(serde_json::Value::as_array) {
+        for b in blocks {
+            if let Some(u) = b.get("image").and_then(serde_json::Value::as_str) {
+                collect_img(u);
+            }
+            if let Some(arr) = b.get("items").and_then(serde_json::Value::as_array) {
+                for it in arr.iter().take(6) {
+                    if let Some(u) = it.get("image").and_then(serde_json::Value::as_str) {
+                        collect_img(u);
+                    }
+                }
+            }
         }
     }
     let mut next_ref = 7;
@@ -328,183 +343,463 @@ pub fn render_doc_pdf_bytes_with_images(doc: &DocRecord, customer: Option<&Custo
         doc.number.as_str()
     };
 
+    // Estilo del documento: `clean` (nuevo por defecto) o `bold` (encabezado oscuro).
+    let style_obj = doc.extra.get("style");
+    let layout = style_obj
+        .and_then(|s| s.get("layout"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("clean");
+    let accent_key = style_obj
+        .and_then(|s| s.get("accent"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("ink");
+    let accent_hex = schwarck_core::editor::accent_color(accent_key);
+    let accent_rgb = (
+        ((accent_hex >> 16) & 0xff) as f32 / 255.0,
+        ((accent_hex >> 8) & 0xff) as f32 / 255.0,
+        (accent_hex & 0xff) as f32 / 255.0,
+    );
+
     // Paleta RGB normalizada (0..1)
     let dark = (0.06, 0.08, 0.11);
-    let accent = (0.22, 0.74, 0.97);
+    let accent = if layout == "bold" && accent_key == "ink" { (0.22, 0.74, 0.97) } else { accent_rgb };
     let text_dark = (0.10, 0.13, 0.18);
     let muted = (0.40, 0.46, 0.54);
     let soft_bg = (0.95, 0.97, 0.99);
     let line = (0.85, 0.89, 0.93);
     let white = (1.0, 1.0, 1.0);
 
-    // 1. Encabezado oscuro corporativo
-    fill_rect(&mut c, 0.0, 738.0, 595.0, 104.0, dark);
-    fill_rect(&mut c, 0.0, 734.0, 595.0, 4.0, accent);
-
-    draw_text(&mut c, f_bold, 19.0, 44.0, 800.0, white, &truncate(&brand.name.to_uppercase(), 30));
-    draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), &truncate(&brand.tagline, 62));
-    draw_text(&mut c, f_reg, 8.5, 44.0, 766.0, (0.55, 0.64, 0.75), &truncate(&brand.contact, 66));
-
-    draw_text(
-        &mut c,
-        f_bold,
-        16.0,
-        390.0,
-        800.0,
-        accent,
-        &doc.type_label().to_uppercase(),
-    );
-    draw_text(&mut c, f_bold, 12.0, 390.0, 780.0, white, doc_number);
-    draw_text(
-        &mut c,
-        f_reg,
-        9.0,
-        390.0,
-        762.0,
-        (0.75, 0.82, 0.90),
-        &format!("Emisión: {}  ·  Estado: {}", doc.issue_date, doc.computed_status().to_uppercase()),
-    );
-
-    // 2. Bloque Cliente y Metadatos
-    fill_rect(&mut c, 44.0, 646.0, 507.0, 72.0, soft_bg);
-    draw_text(&mut c, f_bold, 8.5, 56.0, 702.0, muted, "CLIENTE / FACTURAR A");
     let bill = match (doc.customer.as_ref().filter(|dc| !dc.name.trim().is_empty()), customer) {
         (Some(dc), _) => Some(BillTo { name: dc.name.clone(), company: dc.company.clone(), tax_id: dc.tax_id.clone(), email: dc.email.clone(), phone: dc.phone.clone() }),
         (None, Some(cu)) => Some(BillTo { name: cu.name.clone(), company: cu.company.clone(), tax_id: cu.tax_id.clone(), email: cu.email.clone(), phone: cu.phone.clone() }),
         (None, None) => None,
     };
-    if let Some(cust) = bill {
-        draw_text(&mut c, f_bold, 11.5, 56.0, 686.0, text_dark, &truncate(&cust.name, 42));
-        let mut ids: Vec<String> = Vec::new();
-        if !cust.company.trim().is_empty() {
-            ids.push(cust.company.trim().to_string());
+    let supply_date = doc.extra.get("supplyDate").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+
+    // 1. Encabezado + Metadatos según layout (`clean` por defecto, `bold` clásico oscuro).
+    let mut y: f32;
+    if layout == "bold" {
+        fill_rect(&mut c, 0.0, 738.0, 595.0, 104.0, dark);
+        fill_rect(&mut c, 0.0, 734.0, 595.0, 4.0, accent);
+
+        draw_text(&mut c, f_bold, 19.0, 44.0, 800.0, white, &truncate(&brand.name.to_uppercase(), 30));
+        draw_text(&mut c, f_reg, 9.5, 44.0, 782.0, (0.68, 0.76, 0.86), &truncate(&brand.tagline, 62));
+        draw_text(&mut c, f_reg, 8.5, 44.0, 766.0, (0.55, 0.64, 0.75), &truncate(&brand.contact, 66));
+
+        draw_text(&mut c, f_bold, 16.0, 390.0, 800.0, accent, &doc.type_label().to_uppercase());
+        draw_text(&mut c, f_bold, 12.0, 390.0, 780.0, white, doc_number);
+        draw_text(
+            &mut c,
+            f_reg,
+            9.0,
+            390.0,
+            762.0,
+            (0.75, 0.82, 0.90),
+            &format!("Emisión: {}  ·  Estado: {}", doc.issue_date, doc.computed_status().to_uppercase()),
+        );
+
+        fill_rect(&mut c, 44.0, 646.0, 507.0, 72.0, soft_bg);
+        draw_text(&mut c, f_bold, 8.5, 56.0, 702.0, muted, "CLIENTE / FACTURAR A");
+        if let Some(cust) = &bill {
+            draw_text(&mut c, f_bold, 11.5, 56.0, 686.0, text_dark, &truncate(&cust.name, 42));
+            let mut ids: Vec<String> = Vec::new();
+            if !cust.company.trim().is_empty() { ids.push(cust.company.trim().to_string()); }
+            if !cust.tax_id.trim().is_empty() { ids.push(cust.tax_id.trim().to_string()); }
+            let contact: Vec<&str> = [cust.email.trim(), cust.phone.trim()].into_iter().filter(|x| !x.is_empty()).collect();
+            let mut ly = 671.0;
+            if !ids.is_empty() {
+                draw_text(&mut c, f_reg, 9.5, 56.0, ly, muted, &truncate(&ids.join(" · "), 52));
+                ly -= 14.0;
+            }
+            if !contact.is_empty() {
+                draw_text(&mut c, f_reg, 9.0, 56.0, ly, muted, &truncate(&contact.join(" · "), 52));
+            }
+        } else {
+            draw_text(&mut c, f_bold, 11.0, 56.0, 686.0, text_dark, "Sin cliente");
         }
-        if !cust.tax_id.trim().is_empty() {
-            ids.push(cust.tax_id.trim().to_string());
+        draw_text(&mut c, f_bold, 8.5, 390.0, 702.0, muted, "CONDICIONES");
+        draw_text(&mut c, f_reg, 9.5, 390.0, 686.0, text_dark, &format!("Moneda: {currency}"));
+        if let Some(due) = doc.due_date.as_deref().filter(|s| !s.is_empty()) {
+            draw_text(&mut c, f_reg, 9.5, 390.0, 671.0, text_dark, &format!("Vencimiento: {due}"));
+        } else if let Some(val) = doc.valid_until.as_deref().filter(|s| !s.is_empty()) {
+            draw_text(&mut c, f_reg, 9.5, 390.0, 671.0, text_dark, &format!("Válida hasta: {val}"));
         }
-        let contact: Vec<&str> = [cust.email.trim(), cust.phone.trim()].into_iter().filter(|x| !x.is_empty()).collect();
-        let mut ly = 671.0;
-        if !ids.is_empty() {
-            draw_text(&mut c, f_reg, 9.5, 56.0, ly, muted, &truncate(&ids.join(" · "), 52));
-            ly -= 14.0;
+        y = 618.0;
+    } else {
+        // Diseño limpio por defecto: título contenido + # número a la izquierda, insignia compacta
+        // arriba a la derecha y rejilla equilibrada de 3 columnas (`DE` | `FACTURAR A` | `FECHAS`).
+        let title_str = if doc.doc_type == "proposal" {
+            doc.extra
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| doc.type_label().to_uppercase())
+        } else {
+            doc.type_label().to_uppercase()
+        };
+        draw_text(&mut c, f_bold, 21.0, 44.0, 788.0, accent, &truncate(&title_str, 34));
+        draw_text(&mut c, f_bold, 10.5, 44.0, 768.0, muted, &format!("# {doc_number}"));
+
+        // Insignia compacta de marca arriba a la derecha.
+        fill_rect(&mut c, 513.0, 762.0, 38.0, 38.0, dark);
+        let init = schwarck_core::editor::initials(&brand.name);
+        draw_text(&mut c, f_bold, 14.0, 524.0, 776.0, white, &init);
+        stroke_line(&mut c, 44.0, 748.0, 551.0, 748.0, 0.6, line);
+
+        // 3 columnas: DE | FACTURAR A | FECHAS.
+        draw_text(&mut c, f_bold, 8.0, 44.0, 730.0, muted, "DE");
+        draw_text(&mut c, f_bold, 10.5, 44.0, 715.0, text_dark, &truncate(&brand.name, 30));
+        let mut fy = 701.0;
+        if !brand.contact.is_empty() {
+            for l in wrap_lines(&brand.contact, 32, 2) {
+                draw_text(&mut c, f_reg, 8.5, 44.0, fy, muted, &l);
+                fy -= 12.0;
+            }
         }
-        if !contact.is_empty() {
-            draw_text(&mut c, f_reg, 9.0, 56.0, ly, muted, &truncate(&contact.join(" · "), 52));
+        if let Some(extras) = doc.extra.get("from").and_then(|v| v.get("extraFields")).and_then(serde_json::Value::as_array) {
+            for ex in extras.iter().take(2) {
+                let k = ex.get("label").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                let v = ex.get("value").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                if !v.is_empty() {
+                    let line_txt = if k.is_empty() { v.to_string() } else { format!("{k}: {v}") };
+                    draw_text(&mut c, f_reg, 8.0, 44.0, fy, muted, &truncate(&line_txt, 32));
+                    fy -= 11.0;
+                }
+            }
+        }
+
+        let to_hdr = if doc.doc_type == "invoice" { "FACTURAR A" } else { "PREPARADA PARA" };
+        draw_text(&mut c, f_bold, 8.0, 232.0, 730.0, muted, to_hdr);
+        let mut cy = 715.0;
+        if let Some(cust) = &bill {
+            draw_text(&mut c, f_bold, 10.5, 232.0, cy, text_dark, &truncate(&cust.name, 30));
+            cy -= 14.0;
+            if !cust.company.trim().is_empty() {
+                draw_text(&mut c, f_reg, 8.5, 232.0, cy, muted, &truncate(cust.company.trim(), 32));
+                cy -= 12.0;
+            }
+            let meta: Vec<&str> = [cust.tax_id.trim(), cust.email.trim(), cust.phone.trim()].into_iter().filter(|x| !x.is_empty()).collect();
+            for piece in meta.into_iter().take(2) {
+                draw_text(&mut c, f_reg, 8.5, 232.0, cy, muted, &truncate(piece, 32));
+                cy -= 12.0;
+            }
+        } else {
+            draw_text(&mut c, f_reg, 9.5, 232.0, cy, muted, "Sin cliente");
+            cy -= 14.0;
+        }
+        if let Some(extras) = doc.extra.get("customer").and_then(|v| v.get("extraFields")).and_then(serde_json::Value::as_array) {
+            for ex in extras.iter().take(2) {
+                let k = ex.get("label").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                let v = ex.get("value").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                if !v.is_empty() {
+                    let line_txt = if k.is_empty() { v.to_string() } else { format!("{k}: {v}") };
+                    draw_text(&mut c, f_reg, 8.0, 232.0, cy, muted, &truncate(&line_txt, 32));
+                    cy -= 11.0;
+                }
+            }
+        }
+
+        draw_text(&mut c, f_bold, 8.0, 424.0, 730.0, muted, "EMISIÓN");
+        draw_text(&mut c, f_reg, 9.5, 424.0, 716.0, text_dark, &doc.issue_date);
+        let mut dy = 698.0;
+        if let Some(due) = doc.due_date.as_deref().filter(|s| !s.is_empty()) {
+            draw_text(&mut c, f_bold, 8.0, 424.0, dy, muted, "VENCE");
+            draw_text(&mut c, f_reg, 9.5, 424.0, dy - 13.0, text_dark, due);
+            dy -= 30.0;
+        } else if let Some(val) = doc.valid_until.as_deref().filter(|s| !s.is_empty()) {
+            draw_text(&mut c, f_bold, 8.0, 424.0, dy, muted, "VÁLIDA HASTA");
+            draw_text(&mut c, f_reg, 9.5, 424.0, dy - 13.0, text_dark, val);
+            dy -= 30.0;
+        }
+        if !supply_date.is_empty() {
+            draw_text(&mut c, f_bold, 8.0, 424.0, dy, muted, "ENTREGA");
+            draw_text(&mut c, f_reg, 9.5, 424.0, dy - 13.0, text_dark, supply_date);
+            dy -= 26.0;
+        }
+        y = fy.min(cy).min(dy).min(654.0) - 14.0;
+    }
+
+    // Auxiliar para pintar bloques ricos (`numbers`, `gallery`, `intro`, `goals`, `scope`, `timeline`, `team`, `testimonials`, `work`, `text`).
+    let doc_json = serde_json::to_value(doc).unwrap_or(serde_json::Value::Null);
+    let blocks = doc.extra.get("blocks").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let draw_rich_block = |c: &mut Content, y: &mut f32, b: &serde_json::Value| {
+        if *y < 140.0 {
+            return;
+        }
+        let kind = b.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
+        if kind == "pricing" {
+            return;
+        }
+        let title = b.get("title").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+        if !title.is_empty() {
+            draw_text(c, f_bold, 11.0, 44.0, *y, text_dark, &truncate(title, 56));
+            *y -= 16.0;
+        }
+        let items = b.get("items").and_then(serde_json::Value::as_array);
+        match kind {
+            "numbers" => {
+                if let Some(arr) = items {
+                    let count = arr.len().min(3).max(1);
+                    let card_w = (507.0 - (count as f32 - 1.0) * 10.0) / count as f32;
+                    for (j, it) in arr.iter().take(3).enumerate() {
+                        let cx = 44.0 + j as f32 * (card_w + 10.0);
+                        fill_rect(c, cx, *y - 42.0, card_w, 48.0, soft_bg);
+                        let val = it.get("value").and_then(serde_json::Value::as_str).unwrap_or("");
+                        let lbl = it.get("label").and_then(serde_json::Value::as_str).unwrap_or("");
+                        draw_text(c, f_bold, 15.0, cx + 10.0, *y - 14.0, accent, &truncate(val, 16));
+                        draw_text(c, f_reg, 8.5, cx + 10.0, *y - 30.0, text_dark, &truncate(lbl, 22));
+                    }
+                    *y -= 58.0;
+                }
+            }
+            "gallery" => {
+                if let Some(arr) = items {
+                    let count = arr.len().min(3).max(1);
+                    let tile_w = (507.0 - (count as f32 - 1.0) * 10.0) / count as f32;
+                    let tile_h = 64.0;
+                    for (j, it) in arr.iter().take(3).enumerate() {
+                        let gx = 44.0 + j as f32 * (tile_w + 10.0);
+                        fill_rect(c, gx, *y - tile_h, tile_w, tile_h, soft_bg);
+                        let uri = it.get("image").and_then(serde_json::Value::as_str).unwrap_or("");
+                        if let Some(k) = thumbs.iter().position(|(u, _)| u == uri) {
+                            let img = &thumbs[k].1;
+                            let (bw, bh) = fit_box(img.w, img.h, tile_h.min(tile_w) - 4.0);
+                            let (bx, by) = (gx + (tile_w - bw) / 2.0, *y - tile_h + (tile_h - bh) / 2.0);
+                            c.save_state();
+                            c.transform([bw, 0.0, 0.0, bh, bx, by]);
+                            c.x_object(Name(&image_names[k]));
+                            c.restore_state();
+                        }
+                        let cap = it.get("caption").and_then(serde_json::Value::as_str).unwrap_or("");
+                        if !cap.is_empty() {
+                            draw_text(c, f_reg, 8.0, gx, *y - tile_h - 11.0, muted, &truncate(cap, 24));
+                        }
+                    }
+                    *y -= tile_h + 24.0;
+                }
+            }
+            "intro" | "text" => {
+                let body_txt = b.get("body").and_then(serde_json::Value::as_str).unwrap_or("");
+                for l in wrap_lines(body_txt, 82, 5) {
+                    draw_text(c, f_reg, 9.0, 44.0, *y, muted, &l);
+                    *y -= 13.0;
+                }
+                *y -= 8.0;
+            }
+            _ => {
+                if let Some(arr) = items {
+                    for it in arr.iter().take(4) {
+                        let head = it
+                            .get("title")
+                            .or_else(|| it.get("name"))
+                            .or_else(|| it.get("quote"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        let sub = it
+                            .get("text")
+                            .or_else(|| it.get("role"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        let row = if sub.is_empty() { head.to_string() } else { format!("{head} — {sub}") };
+                        if !row.trim().is_empty() {
+                            draw_text(c, f_reg, 8.5, 50.0, *y, text_dark, &format!("• {}", truncate(&row, 76)));
+                            *y -= 13.0;
+                        }
+                    }
+                    *y -= 6.0;
+                }
+            }
+        }
+    };
+
+    // 3. Cuerpo ordenado según `sectionOrder.body` (o orden de bloques en propuestas).
+    let draw_items_table = |c: &mut Content, y: &mut f32| {
+        fill_rect(c, 44.0, *y - 6.0, 507.0, 22.0, if layout == "bold" { dark } else { soft_bg });
+        let hdr_col = if layout == "bold" { white } else { muted };
+        draw_text(c, f_bold, 8.5, 52.0, *y + 1.0, hdr_col, "DESCRIPCIÓN");
+        draw_text(c, f_bold, 8.5, 345.0, *y + 1.0, hdr_col, "CANT.");
+        draw_text(c, f_bold, 8.5, 405.0, *y + 1.0, hdr_col, "PRECIO");
+        draw_text(c, f_bold, 8.5, 480.0, *y + 1.0, hdr_col, "IMPORTE");
+        *y -= 24.0;
+
+        let (label_x, label_chars) = if thumbs.is_empty() { (52.0, 52) } else { (52.0 + THUMB_PT + 6.0, 48) };
+        for (idx, item) in doc.items.iter().take(16).enumerate() {
+            if idx % 2 == 1 {
+                fill_rect(c, 44.0, *y - 5.0, 507.0, 20.0, soft_bg);
+            }
+            if let Some(k) = thumbs.iter().position(|(u, _)| u == item.image()) {
+                let img = &thumbs[k].1;
+                let (bw, bh) = fit_box(img.w, img.h, THUMB_PT);
+                let (bx, by) = (52.0 + (THUMB_PT - bw) / 2.0, *y - 3.0 + (THUMB_PT - bh) / 2.0);
+                c.save_state();
+                c.transform([bw, 0.0, 0.0, bh, bx, by]);
+                c.x_object(Name(&image_names[k]));
+                c.restore_state();
+            }
+            let line_total = item.qty * item.price;
+            draw_text(c, f_reg, 9.5, label_x, *y + 1.0, text_dark, &truncate(item.label(), label_chars));
+            draw_text(c, f_reg, 9.5, 345.0, *y + 1.0, text_dark, &qty_text(item));
+            draw_text(c, f_reg, 9.5, 405.0, *y + 1.0, text_dark, &format!("{:.2}", item.price));
+            draw_text(c, f_bold, 9.5, 480.0, *y + 1.0, text_dark, &format!("{:.2}", line_total));
+            stroke_line(c, 44.0, *y - 5.0, 551.0, *y - 5.0, 0.4, line);
+            *y -= 20.0;
+        }
+        if doc.items.len() > 16 {
+            let rest = doc.items.len() - 16;
+            draw_text(c, f_reg, 8.5, 52.0, *y + 1.0, muted, &format!("… y {rest} línea{} más (el total las incluye)", if rest == 1 { "" } else { "s" }));
+            *y -= 18.0;
+        }
+    };
+
+    let draw_payment_and_totals = |c: &mut Content, y: &mut f32| {
+        let top_y = (*y - 16.0).max(210.0);
+        let mut ty = top_y;
+        let tax_label = doc.tax.as_ref().map(|t| t.label().to_string()).unwrap_or_else(|| "IVA".into());
+        let is_invoice = doc.doc_type == "invoice";
+        let mut rows: Vec<(String, String, bool)> = vec![("Subtotal".into(), format!("{currency} {:.2}", totals.subtotal), false)];
+        if totals.discount.abs() >= 0.005 {
+            rows.push(("Descuento".into(), format!("-{currency} {:.2}", totals.discount), false));
+            rows.push(("Base imponible".into(), format!("{currency} {:.2}", totals.base), false));
+        }
+        if totals.tax.abs() >= 0.005 {
+            rows.push((tax_label, format!("{currency} {:.2}", totals.tax), false));
+        }
+        if totals.withholding.abs() >= 0.005 {
+            rows.push(("Retención".into(), format!("-{currency} {:.2}", totals.withholding), false));
+        }
+        if totals.shipping.abs() >= 0.005 {
+            rows.push(("Otros cargos".into(), format!("{currency} {:.2}", totals.shipping), false));
+        }
+        rows.push(("TOTAL".into(), format!("{currency} {:.2}", totals.total), true));
+        if is_invoice || totals.paid.abs() >= 0.005 {
+            rows.push(("Pagado".into(), format!("{currency} {:.2}", totals.paid), false));
+            rows.push(("SALDO PENDIENTE".into(), format!("{currency} {:.2}", totals.due), true));
+        }
+        for (label, val, bold) in rows {
+            let label = label.as_str();
+            if label == "TOTAL" {
+                fill_rect(c, 340.0, ty - 5.0, 211.0, 20.0, dark);
+                draw_text(c, f_bold, 10.0, 350.0, ty + 1.0, white, label);
+                draw_text(c, f_bold, 10.0, 458.0, ty + 1.0, if layout == "bold" { accent } else { white }, &val);
+            } else {
+                let font = if bold { f_bold } else { f_reg };
+                let col = if bold { text_dark } else { muted };
+                draw_text(c, font, 9.5, 350.0, ty + 1.0, col, label);
+                draw_text(c, font, 9.5, 458.0, ty + 1.0, text_dark, &val);
+            }
+            ty -= 18.0;
+        }
+
+        // Columna izquierda: datos de pago del documento + pagos registrados.
+        let mut ny = top_y;
+        if let Some(pay) = doc.extra.get("payment").filter(|v| v.is_object()) {
+            let pname = pay.get("name").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+            if !pname.is_empty() {
+                draw_text(c, f_bold, 8.5, 44.0, ny + 1.0, text_dark, "DATOS DE PAGO");
+                ny -= 14.0;
+                draw_text(c, f_bold, 9.0, 44.0, ny + 1.0, text_dark, &truncate(pname, 40));
+                ny -= 13.0;
+                if let Some(fields) = pay.get("fields").and_then(serde_json::Value::as_array) {
+                    for f in fields.iter().take(4) {
+                        let k = f.get("label").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                        let v = f.get("value").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                        if !v.is_empty() {
+                            let s = if k.is_empty() { v.to_string() } else { format!("{k}: {v}") };
+                            draw_text(c, f_reg, 8.5, 44.0, ny + 1.0, muted, &truncate(&s, 46));
+                            ny -= 12.0;
+                        }
+                    }
+                }
+                if let Some(link) = pay.get("link").and_then(serde_json::Value::as_str).filter(|s| !s.trim().is_empty()) {
+                    draw_text(c, f_reg, 8.0, 44.0, ny + 1.0, accent, &truncate(link.trim(), 48));
+                    ny -= 12.0;
+                }
+                ny -= 6.0;
+            }
+        }
+        if !doc.payments.is_empty() {
+            draw_text(c, f_bold, 9.0, 44.0, ny + 1.0, text_dark, "PAGOS REGISTRADOS");
+            ny -= 15.0;
+            for p in doc.payments.iter().take(5) {
+                draw_text(
+                    c,
+                    f_reg,
+                    8.5,
+                    44.0,
+                    ny + 1.0,
+                    muted,
+                    &format!("• {} — {currency} {:.2} ({})", p.date, p.amount, p.method),
+                );
+                ny -= 13.0;
+            }
+        }
+        *y = ty.min(ny) - 10.0;
+    };
+
+    if doc.doc_type == "proposal" {
+        let mut drew_pricing = false;
+        for b in &blocks {
+            if b.get("kind").and_then(serde_json::Value::as_str) == Some("pricing") {
+                draw_items_table(&mut c, &mut y);
+                draw_payment_and_totals(&mut c, &mut y);
+                drew_pricing = true;
+            } else {
+                draw_rich_block(&mut c, &mut y, b);
+            }
+        }
+        if !drew_pricing {
+            draw_items_table(&mut c, &mut y);
+            draw_payment_and_totals(&mut c, &mut y);
         }
     } else {
-        draw_text(&mut c, f_bold, 11.0, 56.0, 686.0, text_dark, "Sin cliente");
-    }
-
-    draw_text(&mut c, f_bold, 8.5, 390.0, 702.0, muted, "CONDICIONES");
-    draw_text(&mut c, f_reg, 9.5, 390.0, 686.0, text_dark, &format!("Moneda: {currency}"));
-    if let Some(due) = doc.due_date.as_deref().filter(|s| !s.is_empty()) {
-        draw_text(&mut c, f_reg, 9.5, 390.0, 671.0, text_dark, &format!("Vencimiento: {due}"));
-    } else if let Some(val) = doc.valid_until.as_deref().filter(|s| !s.is_empty()) {
-        draw_text(&mut c, f_reg, 9.5, 390.0, 671.0, text_dark, &format!("Válida hasta: {val}"));
-    }
-
-    // 3. Tabla de ítems
-    let mut y = 618.0_f32;
-    fill_rect(&mut c, 44.0, y - 6.0, 507.0, 22.0, dark);
-    draw_text(&mut c, f_bold, 9.0, 52.0, y + 1.0, white, "DESCRIPCIÓN");
-    draw_text(&mut c, f_bold, 9.0, 345.0, y + 1.0, white, "CANT.");
-    draw_text(&mut c, f_bold, 9.0, 405.0, y + 1.0, white, "PRECIO");
-    draw_text(&mut c, f_bold, 9.0, 480.0, y + 1.0, white, "IMPORTE");
-    y -= 24.0;
-
-    // Con alguna imagen, el concepto se corre a la derecha de su miniatura.
-    let (label_x, label_chars) = if thumbs.is_empty() { (52.0, 52) } else { (52.0 + THUMB_PT + 6.0, 48) };
-    for (idx, item) in doc.items.iter().take(16).enumerate() {
-        if idx % 2 == 1 {
-            fill_rect(&mut c, 44.0, y - 5.0, 507.0, 20.0, soft_bg);
-        }
-        if let Some(k) = thumbs.iter().position(|(u, _)| u == item.image()) {
-            let img = &thumbs[k].1;
-            let (bw, bh) = fit_box(img.w, img.h, THUMB_PT);
-            let (bx, by) = (52.0 + (THUMB_PT - bw) / 2.0, y - 3.0 + (THUMB_PT - bh) / 2.0);
-            c.save_state();
-            c.transform([bw, 0.0, 0.0, bh, bx, by]);
-            c.x_object(Name(&image_names[k]));
-            c.restore_state();
-        }
-        let line_total = item.qty * item.price;
-        draw_text(&mut c, f_reg, 9.5, label_x, y + 1.0, text_dark, &truncate(item.label(), label_chars));
-        draw_text(&mut c, f_reg, 9.5, 345.0, y + 1.0, text_dark, &qty_text(item));
-        draw_text(&mut c, f_reg, 9.5, 405.0, y + 1.0, text_dark, &format!("{:.2}", item.price));
-        draw_text(&mut c, f_bold, 9.5, 480.0, y + 1.0, text_dark, &format!("{:.2}", line_total));
-        stroke_line(&mut c, 44.0, y - 5.0, 551.0, y - 5.0, 0.4, line);
-        y -= 20.0;
-    }
-    if doc.items.len() > 16 {
-        let rest = doc.items.len() - 16;
-        draw_text(&mut c, f_reg, 8.5, 52.0, y + 1.0, muted, &format!("… y {rest} línea{} más (el total las incluye)", if rest == 1 { "" } else { "s" }));
-        y -= 18.0;
-    }
-
-    // 4. Bloque de totales financieros (paridad 0.00 con schwarck-core)
-    let mut ty = (y - 16.0).max(210.0);
-    let tax_label = doc.tax.as_ref().map(|t| t.label().to_string()).unwrap_or_else(|| "IVA".into());
-    let is_invoice = doc.doc_type == "invoice";
-    let mut rows: Vec<(String, String, bool)> = vec![("Subtotal".into(), format!("{currency} {:.2}", totals.subtotal), false)];
-    if totals.discount.abs() >= 0.005 {
-        rows.push(("Descuento".into(), format!("-{currency} {:.2}", totals.discount), false));
-        rows.push(("Base imponible".into(), format!("{currency} {:.2}", totals.base), false));
-    }
-    if totals.tax.abs() >= 0.005 {
-        rows.push((tax_label, format!("{currency} {:.2}", totals.tax), false));
-    }
-    if totals.withholding.abs() >= 0.005 {
-        rows.push(("Retención".into(), format!("-{currency} {:.2}", totals.withholding), false));
-    }
-    if totals.shipping.abs() >= 0.005 {
-        rows.push(("Otros cargos".into(), format!("{currency} {:.2}", totals.shipping), false));
-    }
-    rows.push(("TOTAL".into(), format!("{currency} {:.2}", totals.total), true));
-    if is_invoice || totals.paid.abs() >= 0.005 {
-        rows.push(("Pagado".into(), format!("{currency} {:.2}", totals.paid), false));
-        rows.push(("SALDO PENDIENTE".into(), format!("{currency} {:.2}", totals.due), true));
-    }
-
-    for (label, val, bold) in rows {
-        let label = label.as_str();
-        if label == "TOTAL" {
-            fill_rect(&mut c, 340.0, ty - 5.0, 211.0, 20.0, dark);
-            draw_text(&mut c, f_bold, 10.0, 350.0, ty + 1.0, white, label);
-            draw_text(&mut c, f_bold, 10.0, 458.0, ty + 1.0, accent, &val);
-        } else {
-            let font = if bold { f_bold } else { f_reg };
-            let col = if bold { text_dark } else { muted };
-            draw_text(&mut c, font, 9.5, 350.0, ty + 1.0, col, label);
-            draw_text(&mut c, font, 9.5, 458.0, ty + 1.0, text_dark, &val);
-        }
-        ty -= 18.0;
-    }
-
-    // 5. Notas y pagos registrados (columna izquierda)
-    let mut ny = (y - 16.0).max(210.0);
-    if !doc.payments.is_empty() {
-        draw_text(&mut c, f_bold, 9.0, 44.0, ny + 1.0, text_dark, "PAGOS REGISTRADOS");
-        ny -= 15.0;
-        for p in doc.payments.iter().take(5) {
-            draw_text(
-                &mut c,
-                f_reg,
-                8.5,
-                44.0,
-                ny + 1.0,
-                muted,
-                &format!("• {} — {currency} {:.2} ({})", p.date, p.amount, p.method),
-            );
-            ny -= 13.0;
+        for key in schwarck_core::editor::doc_body_order(&doc_json) {
+            match key.as_str() {
+                "items" => draw_items_table(&mut c, &mut y),
+                "payment_totals" => draw_payment_and_totals(&mut c, &mut y),
+                other => {
+                    if let Some(bid) = other.strip_prefix("block:")
+                        && let Some(blk) = blocks.iter().find(|b| b.get("id").and_then(serde_json::Value::as_str) == Some(bid))
+                    {
+                        draw_rich_block(&mut c, &mut y, blk);
+                    }
+                }
+            }
         }
     }
-    if !doc.notes.is_empty() {
-        ny -= 8.0;
-        draw_text(&mut c, f_bold, 9.0, 44.0, ny + 1.0, text_dark, "NOTAS");
-        ny -= 14.0;
-        for l in wrap_lines(&doc.notes, 58, 8) {
-            draw_text(&mut c, f_reg, 8.5, 44.0, ny + 1.0, muted, &l);
-            ny -= 12.0;
+
+    // 5. Pie ordenado según `sectionOrder.footer`: Notas y Secciones adicionales.
+    for key in schwarck_core::editor::doc_footer_order(&doc_json) {
+        if y < 90.0 {
+            break;
+        }
+        if key == "notes" && !doc.notes.is_empty() {
+            draw_text(&mut c, f_bold, 9.0, 44.0, y, text_dark, "NOTAS");
+            y -= 13.0;
+            for l in wrap_lines(&doc.notes, 80, 6) {
+                draw_text(&mut c, f_reg, 8.5, 44.0, y, muted, &l);
+                y -= 12.0;
+            }
+            y -= 6.0;
+        } else if key == "sections"
+            && let Some(secs) = doc.extra.get("sections").and_then(serde_json::Value::as_array)
+        {
+            for s in secs.iter().take(4) {
+                if y < 86.0 {
+                    break;
+                }
+                let t = s.get("title").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                let b = s.get("body").and_then(serde_json::Value::as_str).unwrap_or("").trim();
+                if !t.is_empty() {
+                    draw_text(&mut c, f_bold, 8.5, 44.0, y, text_dark, &truncate(&t.to_uppercase(), 64));
+                    y -= 12.0;
+                }
+                for l in wrap_lines(b, 82, 4) {
+                    draw_text(&mut c, f_reg, 8.0, 44.0, y, muted, &l);
+                    y -= 11.0;
+                }
+                y -= 6.0;
+            }
         }
     }
 
@@ -908,5 +1203,34 @@ mod tests {
         let bytes = render_statement_pdf_bytes(&st);
         assert!(bytes.starts_with(b"%PDF-1.7"));
         assert!(bytes.len() > 1000);
+    }
+
+    #[test]
+    fn clean_layout_section_order_and_rich_blocks_render_valid_pdf() {
+        let mut doc = DocRecord {
+            id: "m_pdf_rich".into(),
+            doc_type: "proposal".into(),
+            status: "sent".into(),
+            number: "PRO-2026-0008".into(),
+            currency: "EUR".into(),
+            issue_date: "2026-12-16".into(),
+            valid_until: Some("2027-01-15".into()),
+            notes: "Propuesta válida por 30 días.".into(),
+            items: vec![DocLineItem { name: "Fase 1".into(), qty: 1.0, price: 2400.0, ..Default::default() }],
+            ..Default::default()
+        };
+        doc.extra.insert("style".into(), serde_json::json!({ "layout": "clean", "accent": "cyan" }));
+        doc.extra.insert("title".into(), serde_json::json!("Propuesta de proyecto"));
+        doc.extra.insert("blocks".into(), serde_json::json!([
+            schwarck_core::editor::block("numbers", serde_json::json!({})),
+            schwarck_core::editor::block("gallery", serde_json::json!({})),
+            schwarck_core::editor::block("pricing", serde_json::json!({})),
+        ]));
+        doc.extra.insert("sectionOrder".into(), serde_json::json!({ "footer": ["sections", "notes"] }));
+        doc.extra.insert("sections".into(), serde_json::json!([{ "title": "Garantía", "body": "30 días de soporte." }]));
+        let bytes = render_doc_pdf_bytes(&doc, None);
+        assert!(bytes.starts_with(b"%PDF-1.7"));
+        assert!(bytes.windows(5).any(|w| w == b"%%EOF"));
+        assert!(bytes.len() > 1800);
     }
 }

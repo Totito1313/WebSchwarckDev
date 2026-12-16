@@ -51,9 +51,12 @@ pub fn title_of(kind: &str) -> &'static str {
 
 /* ── Estado ────────────────────────────────────────────────────────────── */
 
-/// Los paneles del editor (`panels` de `Editor.jsx:254`).
+/// Los paneles del editor (`panels` de `Editor.jsx:254` ampliado con Plantillas, Bloques y Orden).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdPanel {
+    Templates,
+    Blocks,
+    Order,
     Style,
     Share,
     Pay,
@@ -62,6 +65,9 @@ pub enum EdPanel {
 impl EdPanel {
     pub fn key(self) -> &'static str {
         match self {
+            EdPanel::Templates => "templates",
+            EdPanel::Blocks => "blocks",
+            EdPanel::Order => "order",
             EdPanel::Style => "style",
             EdPanel::Share => "share",
             EdPanel::Pay => "pay",
@@ -70,6 +76,9 @@ impl EdPanel {
 
     fn from_key(k: &str) -> Option<Self> {
         match k {
+            "templates" => Some(EdPanel::Templates),
+            "blocks" => Some(EdPanel::Blocks),
+            "order" => Some(EdPanel::Order),
             "style" => Some(EdPanel::Style),
             "share" => Some(EdPanel::Share),
             "pay" => Some(EdPanel::Pay),
@@ -77,8 +86,11 @@ impl EdPanel {
         }
     }
 
-    fn icon(self) -> IconName {
+    pub(crate) fn icon(self) -> IconName {
         match self {
+            EdPanel::Templates => IconName::LayoutHeaderCellsLarge,
+            EdPanel::Blocks => IconName::LayoutCellsLarge,
+            EdPanel::Order => IconName::Bars,
             EdPanel::Style => IconName::Palette,
             EdPanel::Share => IconName::Link,
             EdPanel::Pay => IconName::Wallet,
@@ -138,6 +150,7 @@ pub enum EdPick {
     Project,
     Catalog,
     Library,
+    Hours,
 }
 
 /// El `ConfirmDialog` abierto.
@@ -145,6 +158,7 @@ pub enum EdPick {
 pub enum EdAsk {
     Delete,
     Template(&'static str),
+    UserTemplate(String, String),
     Unshare,
     DeletePayment(String),
 }
@@ -183,6 +197,18 @@ pub struct DocEdit {
     /// `updatedAt` de lo último leído o guardado (para notar cambios hechos fuera del editor).
     pub stamp: String,
     pub panel: Option<EdPanel>,
+    /// Panel saliente durante su animación de cierre (`380 -> 0 px`).
+    pub aside_closing: Option<EdPanel>,
+    pub aside_anim_seq: u64,
+    pub aside_opening: bool,
+    pub aside_swap_seq: u64,
+    pub sheet_anim_seq: u64,
+    pub blocks_tab: &'static str,
+    pub templates_tab: &'static str,
+    /// Arrastre dentro de «Orden de secciones»: `(is_footer, from_idx, y0, moved)`.
+    pub order_drag: Option<(bool, usize, f32, bool)>,
+    pub order_drop: Option<(bool, usize)>,
+    pub order_bounds: Rc<std::cell::RefCell<BTreeMap<(bool, usize), Bounds<Pixels>>>>,
     pub menu: Option<EdMenu>,
     pub menu_seq: u64,
     pub pick: Option<EdPick>,
@@ -249,6 +275,16 @@ impl DocEdit {
             dirty: false,
             stamp: String::new(),
             panel: None,
+            aside_closing: None,
+            aside_anim_seq: 0,
+            aside_opening: false,
+            aside_swap_seq: 0,
+            sheet_anim_seq: 1,
+            blocks_tab: "all",
+            templates_tab: "lib",
+            order_drag: None,
+            order_drop: None,
+            order_bounds: Rc::new(std::cell::RefCell::new(BTreeMap::new())),
             menu: None,
             menu_seq: 0,
             pick: None,
@@ -672,6 +708,8 @@ impl SchwarckApp {
             if let Some(id) = want {
                 self.ed_load(&id);
                 self.ed_fetch_images(cx);
+                self.doc_edit.sheet_anim_seq += 1;
+                self.doc_edit.aside_closing = None;
                 let saved = self.db.get_meta(PANEL_KEY).ok().flatten();
                 // En pantalla ancha el panel se abre como se dejó (de entrada, el diseño); en una
                 // estrecha sería una hoja encima del documento: empieza cerrado.
@@ -684,6 +722,10 @@ impl SchwarckApp {
                 } else {
                     None
                 };
+                if self.doc_edit.panel.is_some() {
+                    self.doc_edit.aside_anim_seq += 1;
+                    self.doc_edit.aside_opening = true;
+                }
             }
             return;
         }
@@ -983,13 +1025,43 @@ impl SchwarckApp {
         false
     }
 
-    /// `setPanel(p)`: abre o cierra un panel y lo recuerda.
+    /// `setPanel(p)`: abre, cambia o cierra un panel con animación fluida de ancho y opacidad.
     pub(crate) fn ed_set_panel(&mut self, panel: EdPanel, cx: &mut Context<Self>) {
         self.close_floating_menus(cx);
-        let next = if self.doc_edit.panel == Some(panel) { None } else { Some(panel) };
+        let prev = self.doc_edit.panel;
+        let next = if prev == Some(panel) { None } else { Some(panel) };
         self.doc_edit.panel = next;
         let _ = self.db.set_meta(PANEL_KEY, next.map(EdPanel::key).unwrap_or("none"));
         self.drawer_seq += 1;
+        match (prev, next) {
+            (None, Some(_)) => {
+                self.doc_edit.aside_closing = None;
+                self.doc_edit.aside_opening = true;
+                self.doc_edit.aside_anim_seq += 1;
+                self.doc_edit.aside_swap_seq += 1;
+            }
+            (Some(old), None) => {
+                self.doc_edit.aside_closing = Some(old);
+                self.doc_edit.aside_opening = false;
+                self.doc_edit.aside_anim_seq += 1;
+                let seq = self.doc_edit.aside_anim_seq;
+                cx.spawn(async move |weak, cx| {
+                    cx.background_executor().timer(Duration::from_millis(215)).await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.doc_edit.aside_anim_seq == seq && this.doc_edit.panel.is_none() {
+                            this.doc_edit.aside_closing = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+            }
+            (Some(_), Some(_)) => {
+                self.doc_edit.aside_closing = None;
+                self.doc_edit.aside_swap_seq += 1;
+            }
+            (None, None) => {}
+        }
         cx.notify();
     }
 
@@ -1009,6 +1081,7 @@ impl SchwarckApp {
             EdPick::Project => "Buscar proyecto…",
             EdPick::Catalog => "Buscar en el catálogo…",
             EdPick::Library => "Buscar en la biblioteca…",
+            EdPick::Hours => "Buscar horas sin facturar…",
         };
         self.doc_edit.pick_q.update(cx, |s, cx| {
             s.set_value("", window, cx);
@@ -1092,6 +1165,34 @@ impl SchwarckApp {
                     }
                 })
                 .collect(),
+            EdPick::Hours => {
+                let doc_pid = ed::text_of(doc.get("projectId"));
+                self.snapshot
+                    .time_entries
+                    .iter()
+                    .filter(|e| !e.running && e.billable && e.invoice_id.is_empty() && e.minutes > 0.0 && (doc_pid.is_empty() || e.project_id == doc_pid))
+                    .map(|e| {
+                        let task_title = self.snapshot.tasks.iter().find(|t| t.id == e.task_id).map(|t| t.title.clone()).unwrap_or_default();
+                        let proj_name = self.snapshot.projects.iter().find(|p| p.id == e.project_id).map(|p| p.name.clone()).unwrap_or_default();
+                        let label = if !task_title.is_empty() {
+                            task_title
+                        } else if !e.note.trim().is_empty() {
+                            e.note.clone()
+                        } else if !proj_name.is_empty() {
+                            format!("Horas · {proj_name}")
+                        } else {
+                            "Tiempo registrado".into()
+                        };
+                        let hrs = ((e.minutes / 60.0) * 100.0).round() / 100.0;
+                        PickRow {
+                            id: e.id.clone(),
+                            label,
+                            sub: format!("{} h · {} · {}", ed::num_text(hrs), e.date, proj_name),
+                            lead: PickLead::Briefcase,
+                        }
+                    })
+                    .collect()
+            }
         };
         let q = forms::plain(self.doc_edit.pick_q.read(cx).value().trim());
         if !q.is_empty() {
@@ -1144,6 +1245,54 @@ impl SchwarckApp {
                     .cloned();
                 if let Some(x) = entry {
                     self.ed_add_section(ed::text_of(x.get("title")), ed::text_of(x.get("body")), ed::text_of(x.get("id")), cx);
+                }
+            }
+            EdPick::Hours => {
+                if let Some(e) = self.snapshot.time_entries.iter().find(|x| x.id == id).cloned() {
+                    let task_title = self.snapshot.tasks.iter().find(|t| t.id == e.task_id).map(|t| t.title.clone()).unwrap_or_default();
+                    let proj = self.snapshot.projects.iter().find(|p| p.id == e.project_id).cloned();
+                    let rate = proj
+                        .as_ref()
+                        .map(|p| p.rate)
+                        .filter(|r| *r > 0.0)
+                        .or_else(|| ed::number_of(self.doc_edit.settings.get("hourlyRate")).filter(|r| *r > 0.0))
+                        .unwrap_or(0.0);
+                    let name = if !task_title.is_empty() {
+                        task_title
+                    } else if !e.note.trim().is_empty() {
+                        e.note.clone()
+                    } else {
+                        proj.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "Horas trabajadas".into())
+                    };
+                    let desc = if !e.note.trim().is_empty() && e.note.trim() != name.trim() {
+                        format!("{} · {}", e.date, e.note.trim())
+                    } else {
+                        e.date.clone()
+                    };
+                    let hrs = ((e.minutes / 60.0) * 100.0).round() / 100.0;
+                    self.ed_change(cx, move |d, _| {
+                        if !d.get("items").is_some_and(Value::is_array) {
+                            d["items"] = json!([]);
+                        }
+                        let new_line = json!({
+                            "id": ed::uid(),
+                            "name": name,
+                            "description": desc,
+                            "qty": hrs.max(0.01),
+                            "unit": "hora",
+                            "price": rate,
+                        });
+                        if let Some(items) = d["items"].as_array_mut() {
+                            let blank_only = items.len() == 1
+                                && ed::text_of(items[0].get("name")).trim().is_empty()
+                                && ed::number_of(items[0].get("price")).unwrap_or(0.0) == 0.0;
+                            if blank_only {
+                                items[0] = new_line;
+                            } else {
+                                items.push(new_line);
+                            }
+                        }
+                    });
                 }
             }
         }
@@ -1314,7 +1463,20 @@ impl SchwarckApp {
                     Err(e) => self.push_toast(format!("No se pudo eliminar: {e}"), Tone::Danger, cx),
                 }
             }
-            EdAsk::Template(key) => self.ed_change(cx, move |d, _| ed::apply_template(d, key)),
+            EdAsk::Template(key) => {
+                self.doc_edit.sheet_anim_seq += 1;
+                self.ed_change(cx, move |d, _| ed::apply_template(d, key));
+                self.push_toast("Plantilla aplicada", Tone::Success, cx);
+            }
+            EdAsk::UserTemplate(tid, _) => {
+                let kind = self.doc_edit.text("/type");
+                if let Some(ut) = ed::user_templates(&self.doc_edit.settings, &kind).into_iter().find(|t| t.id == tid) {
+                    let payload = ut.payload;
+                    self.doc_edit.sheet_anim_seq += 1;
+                    self.ed_change(cx, move |d, _| ed::apply_user_template(d, &payload));
+                    self.push_toast("Plantilla aplicada", Tone::Success, cx);
+                }
+            }
             EdAsk::Unshare => self.ed_unshare(cx),
             EdAsk::DeletePayment(pid) => {
                 if self.doc_edit.dirty {
@@ -1398,7 +1560,8 @@ impl SchwarckApp {
             .child(blob(0.0, None, Some(0.06), 0.34, 0.60, 0x95bcff, sky_alpha))
             .child(blob(0.40, Some(0.38), None, 0.30, 0.55, 0xffe3a3, if p.dark { 0.16 } else { 0.35 }));
 
-        let sheet = self.render_sheet(window, cx);
+        let sheet_anim_id = ElementId::Name(format!("ed-sheet-anim-{}", self.doc_edit.sheet_anim_seq).into());
+        let sheet = animate_sheet_enter(sheet_anim_id, div().w_full().flex().justify_center().child(self.render_sheet(window, cx)));
         let main_scroll = self.main_scroll.clone();
         let grid_top = self.doc_edit.grid_top.clone();
         let grid_h = self.doc_edit.grid_h.clone();
@@ -1424,11 +1587,12 @@ impl SchwarckApp {
                     .min_w(px(0.0))
                     .flex()
                     .justify_center()
-                    .pb(px(if lg { 40.0 } else { 96.0 }))
+                    .pb(px(if lg { 88.0 } else { 96.0 }))
                     .child(sheet),
             );
-        if let (Some(panel), true) = (open, wide) {
-            grid = grid.child(self.render_aside(panel, window, cx));
+        let aside_panel = open.or(self.doc_edit.aside_closing.filter(|x| panels.contains(x)));
+        if let (Some(panel), true) = (aside_panel, wide) {
+            grid = grid.child(self.render_aside(panel, open.is_some(), window, cx));
         }
 
         let mut col = div().relative().w_full().flex().flex_col().gap_token(Space::L).child(sky).child(div().h(px(bar_h)));
@@ -1444,6 +1608,9 @@ impl SchwarckApp {
         let kind = self.doc_edit.text("/type");
         let mut out = Vec::new();
         if kind != "receipt" {
+            out.push(EdPanel::Templates);
+            out.push(EdPanel::Blocks);
+            out.push(EdPanel::Order);
             out.push(EdPanel::Style);
             out.push(EdPanel::Share);
         }
@@ -1456,6 +1623,13 @@ impl SchwarckApp {
     /// La etiqueta de un panel («Enlace» si ya hay uno).
     pub(crate) fn ed_panel_label(&self, panel: EdPanel) -> &'static str {
         match panel {
+            EdPanel::Templates => match self.doc_edit.text("/type").as_str() {
+                "quote" => "Plantillas de cotización",
+                "invoice" => "Plantillas de factura",
+                _ => "Plantillas",
+            },
+            EdPanel::Blocks => "Bloques",
+            EdPanel::Order => "Orden de secciones",
             EdPanel::Style => "Personalizar",
             EdPanel::Share => {
                 if self.doc_edit.doc.get("share").and_then(|s| s.get("token")).is_some_and(|t| !ed::text_of(Some(t)).is_empty()) {
@@ -1468,8 +1642,9 @@ impl SchwarckApp {
         }
     }
 
-    /// `<aside className="sticky top-24 …">`: el panel a la derecha, pegado arriba al bajar.
-    fn render_aside(&mut self, panel: EdPanel, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `<aside className="sticky top-24 …">`: el panel a la derecha con animación fluida de ancho,
+    /// opacidad y cruce al alternar entre paneles.
+    fn render_aside(&mut self, panel: EdPanel, is_open: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = self.theme.palette();
         let vh = f32::from(window.viewport_size().height);
         let offset_y = f32::from(self.main_scroll.offset().y);
@@ -1477,47 +1652,66 @@ impl SchwarckApp {
         let col_h = self.doc_edit.grid_h.get();
         let aside_h = self.doc_edit.aside_h.get();
         let top = (96.0 - col_top).clamp(0.0, (col_h - aside_h).max(0.0));
-        let body = self.render_panel_body(panel, window, cx);
+        let swap_id = ElementId::Name(format!("ed-aside-body-{}", self.doc_edit.aside_swap_seq).into());
+        let body = animate_panel_swap(swap_id, panel_stack(vec![self.render_panel_body(panel, window, cx)]));
         let aside_cell = self.doc_edit.aside_h.clone();
         let title = self.ed_panel_label(panel);
-        div()
-            .relative()
-            .w(px(380.0))
-            .flex_none()
-            .child(
-                scroll_shadow("ed-aside-ss", div()
-                    .id("ed-aside")
-                    .absolute()
-                    .top(px(top))
-                    .left_0()
-                    .right_0()
-                    .max_h(px((vh - 112.0).max(200.0)))
-                    .overflow_y_scroll()
-                    .rounded(px(28.0))
-                    .bg(p.surface)
-                    .shadow(p.surface_shadow())
-                    .p_token(Space::L)
-                    .flex()
-                    .flex_col()
-                    .gap_token(Space::L)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(canvas(move |b, _w, _cx| aside_cell.set(f32::from(b.size.height)), |_, _, _, _| {}).absolute().size_full())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_token(Space::S)
-                            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(
-                                sm_btn("ed-aside-x", BtnVariant::Ghost, true, p)
-                                    .child(icon(IconName::Xmark, 16.0, btn_fg(BtnVariant::Ghost, p)))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx))),
+        let card = scroll_shadow(
+            "ed-aside-ss",
+            div()
+                .id("ed-aside")
+                .absolute()
+                .top(px(top))
+                .left_0()
+                .w(px(380.0))
+                .max_h(px((vh - 112.0).max(200.0)))
+                .overflow_y_scroll()
+                .rounded(px(28.0))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .shadow(p.surface_shadow())
+                .p_token(Space::L)
+                .flex()
+                .flex_col()
+                .gap_token(Space::L)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(canvas(move |b, _w, _cx| aside_cell.set(f32::from(b.size.height)), |_, _, _, _| {}).absolute().size_full())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_token(Space::S)
+                        .child(
+                            inline_row(
+                                Space::S,
+                                vec![
+                                    icon(panel.icon(), 16.0, p.muted).into_any_element(),
+                                    div().text_base().font_weight(FontWeight::SEMIBOLD).child(title).into_any_element(),
+                                ],
                             ),
-                    )
-                    .child(body), ScrollAxis::Vertical, p.surface).rounded(28.0),
-            )
-            .into_any_element()
+                        )
+                        .child(
+                            sm_btn("ed-aside-x", BtnVariant::Ghost, true, p)
+                                .child(icon(IconName::Xmark, 16.0, btn_fg(BtnVariant::Ghost, p)))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx))),
+                        ),
+                )
+                .child(body),
+            ScrollAxis::Vertical,
+            p.surface,
+        )
+        .rounded(28.0);
+        let rail = div().relative().flex_none().child(card);
+        let anim_id = ElementId::Name(format!("ed-aside-w-{}", self.doc_edit.aside_anim_seq).into());
+        if !is_open {
+            animate_aside_width(anim_id, 380.0, 0.0, false, rail).into_any_element()
+        } else if self.doc_edit.aside_opening {
+            animate_aside_width(anim_id, 0.0, 380.0, true, rail).into_any_element()
+        } else {
+            rail.w(px(380.0)).into_any_element()
+        }
     }
 
     /// `metaControls`: plantilla (propuestas), cliente, proyecto y moneda.
@@ -1884,6 +2078,8 @@ impl SchwarckApp {
                 b = b.child(icon(panel.icon(), 16.0, fg));
                 if with_label {
                     b = b.child(label);
+                } else {
+                    b = b.tip(label, p);
                 }
                 right = right.child(b.on_click(cx.listener(move |this, _ev, _w, cx| this.ed_set_panel(panel, cx))));
             }
@@ -2009,6 +2205,49 @@ impl SchwarckApp {
             root = root.child(bar);
         }
 
+        // Barra flotante oscura de inserción rápida al pie del editor en escritorio ancho.
+        let kind = self.doc_edit.text("/type");
+        if lg && kind != "receipt" {
+            let quick: [(&'static str, IconName, &'static str); 6] = [
+                ("text", IconName::FileText, "Añadir contenido"),
+                ("image", IconName::Picture, "Añadir imagen"),
+                ("testimonials", IconName::QuoteOpen, "Añadir testimonios"),
+                ("numbers", IconName::ChartColumn, "Añadir cifras clave"),
+                ("gallery", IconName::LayoutCellsLarge, "Añadir galería"),
+                ("timeline", IconName::Calendar, "Añadir calendario"),
+            ];
+            let mut dock_btns: Vec<AnyElement> = quick
+                .into_iter()
+                .map(|(bk, ico, tip)| {
+                    dock_icon_btn(ElementId::Name(format!("ed-dock-{bk}").into()), ico, p)
+                        .tip(tip, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.sh_push_block(ed::block(bk, json!({})), cx)))
+                        .into_any_element()
+                })
+                .collect();
+            dock_btns.push(
+                dock_icon_btn("ed-dock-more", IconName::Ellipsis, p)
+                    .tip("Abrir panel de bloques", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| this.ed_set_panel(EdPanel::Blocks, cx)))
+                    .into_any_element(),
+            );
+            let dock = floating_insert_dock("ed-quick-dock", dock_btns, p);
+            root = root.child(
+                deferred(
+                    div()
+                        .absolute()
+                        .bottom(px(16.0))
+                        .left_0()
+                        .right_0()
+                        .when(wide && open.is_some(), |d| d.pr(px(400.0)))
+                        .flex()
+                        .justify_center()
+                        .child(dock),
+                )
+                .with_priority(22),
+            );
+        }
+
         // `<nav aria-label="Herramientas del documento">` (solo por debajo de `lg`).
         if !lg {
             let has_link = self.ed_panel_label(EdPanel::Share) == "Enlace";
@@ -2116,11 +2355,24 @@ impl SchwarckApp {
                         "Eliminar",
                     )
                 }
-                EdAsk::Template(key) => (
+                EdAsk::Template(key) => {
+                    let lbl = ed::DOC_TEMPLATES
+                        .iter()
+                        .find(|t| t.key == *key)
+                        .map(|t| t.label)
+                        .unwrap_or_else(|| ed::proposal_template(key).1);
+                    (
+                        Tone::Accent,
+                        format!("¿Empezar desde «{lbl}»?"),
+                        "Se actualizan los bloques, notas y líneas de este documento.".into(),
+                        "Usar plantilla",
+                    )
+                }
+                EdAsk::UserTemplate(_, label) => (
                     Tone::Accent,
-                    format!("¿Empezar desde «{}»?", ed::proposal_template(key).1),
-                    "Se cambian el título, los bloques y las líneas de precio.".into(),
-                    "Usar plantilla",
+                    format!("¿Aplicar «{label}»?"),
+                    "Se reemplazan las líneas, bloques y notas actuales por los de tu plantilla.".into(),
+                    "Aplicar plantilla",
                 ),
                 EdAsk::Unshare => (Tone::Danger, "¿Desactivar el enlace?".into(), "Quien lo tenga ya no podrá abrirlo.".into(), "Desactivar"),
                 EdAsk::DeletePayment(pid) => {

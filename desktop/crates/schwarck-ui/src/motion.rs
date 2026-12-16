@@ -296,3 +296,48 @@ pub fn animate_row_enter<E: gpui::IntoElement + Styled + 'static>(id: impl Into<
         },
     )
 }
+
+/// Apertura o cierre animado del panel lateral del editor de documentos (`250 ms`, `ease_out_fluid`):
+/// interpola su ancho (`0 -> 380` o `380 -> 0`) y opacidad para que la hoja se desplace con suavidad.
+pub fn animate_aside_width(
+    id: impl Into<ElementId>,
+    from_w: f32,
+    to_w: f32,
+    opening: bool,
+    el: Div,
+) -> AnimationElement<Div> {
+    let ms = if opening { 250 } else { 200 };
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(ms)).with_easing(ease_out_fluid),
+        move |this, delta| {
+            let cur_w = (from_w + (to_w - from_w) * delta).max(0.0);
+            let alpha = if opening { delta } else { (1.0 - delta).max(0.0) };
+            this.w(px(cur_w)).opacity(alpha).overflow_hidden()
+        },
+    )
+}
+
+/// Cambio suave entre pestañas o vistas internas del panel lateral del editor (`160 ms`, `ease_out_fluid`).
+pub fn animate_panel_swap(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(160)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let shift = (1.0 - delta) * 8.0;
+            this.opacity(delta).mt(px(shift))
+        },
+    )
+}
+
+/// Entrada suave de la hoja de documento al abrir o aplicar plantilla (`210 ms`, `ease_out_fluid`).
+pub fn animate_sheet_enter(id: impl Into<ElementId>, el: Div) -> AnimationElement<Div> {
+    el.with_animation(
+        id,
+        Animation::new(Duration::from_millis(210)).with_easing(ease_out_fluid),
+        |this, delta| {
+            let shift = (1.0 - delta) * 10.0;
+            this.opacity(0.25 + 0.75 * delta).mt(px(shift))
+        },
+    )
+}

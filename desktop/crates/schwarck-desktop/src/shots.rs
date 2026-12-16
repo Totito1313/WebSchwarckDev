@@ -539,6 +539,67 @@ fn shots() {
             s.app(|a, _, cx| a.close_modal(cx));
         }
     }
+    if s.wanted("timer-popover") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Resumen, cx);
+            a.toggle_popover(crate::IslandPopover::Timer, cx);
+        });
+        s.shot("timer-popover", 960.0);
+        s.app(|a, _, cx| {
+            a.active_popover = None;
+            cx.notify();
+        });
+    }
+    if s.wanted("customer-modal") {
+        s.app(|a, w, cx| {
+            a.go_section(Section::Clientes, cx);
+            a.open_modal(crate::ModalKind::NewCustomer, w, cx);
+        });
+        s.shot("customer-modal", 920.0);
+        s.app(|a, _, cx| a.close_modal(cx));
+    }
+    if s.wanted("editor-invoice-order") {
+        s.app(|a, _, cx| {
+            let id = a.snapshot.docs[0].id.clone();
+            a.open_doc_editor(&id, cx);
+        });
+        s.app(|a, _, cx| a.ed_set_panel(crate::doc_editor::EdPanel::Order, cx));
+        s.shot("editor-invoice-order", 920.0);
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
+    if s.wanted("editor-proposal-blocks") {
+        s.app(|a, _, cx| {
+            let mut d = a.ed_new_doc("proposal");
+            schwarck_core::editor::apply_template(&mut d, "project");
+            let saved = a.db.save_doc_value(&d).expect("propuesta");
+            a.refresh_data();
+            a.open_doc_editor(&saved.id, cx);
+        });
+        s.app(|a, _, cx| a.ed_set_panel(crate::doc_editor::EdPanel::Blocks, cx));
+        s.shot("editor-proposal-blocks", 920.0);
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
+    if s.wanted("editor-proposal-templates") {
+        s.app(|a, _, cx| {
+            let mut d = a.ed_new_doc("proposal");
+            schwarck_core::editor::apply_template(&mut d, "quick");
+            let saved = a.db.save_doc_value(&d).expect("propuesta tpl");
+            a.refresh_data();
+            a.open_doc_editor(&saved.id, cx);
+        });
+        s.app(|a, _, cx| a.ed_set_panel(crate::doc_editor::EdPanel::Templates, cx));
+        s.shot("editor-proposal-templates", 920.0);
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
     if s.wanted("ventana-servicio") {
         s.app(|a, w, cx| {
             a.go_section(Section::Catalogo, cx);

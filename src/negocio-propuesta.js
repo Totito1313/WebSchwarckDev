@@ -17,6 +17,8 @@ addIcons({
 const item = (fields) => ({ id: uid(), ...fields });
 
 export const BLOCKS = {
+  numbers: { label: 'Cifras clave', icon: 'grid', make: () => ({ title: 'Cifras clave', items: [item({ value: '99 %', label: 'Disponibilidad', note: '' }), item({ value: '4 sem', label: 'Entrega estimada', note: '' }), item({ value: '30 días', label: 'Soporte incluido', note: '' })] }) },
+  gallery: { label: 'Galería', icon: 'image', make: () => ({ title: 'Galería', items: [item({ image: '', caption: '' }), item({ image: '', caption: '' }), item({ image: '', caption: '' })] }) },
   intro: { label: 'Introducción', icon: 'edit', make: () => ({ title: 'Introducción', body: '' }) },
   goals: { label: 'Objetivos', icon: 'flag', make: () => ({ title: 'Objetivos', items: [item({ title: '', text: '' })] }) },
   scope: { label: 'Alcance', icon: 'grid', make: () => ({ title: 'Qué incluye', items: [item({ title: '', text: '' })] }) },
@@ -30,6 +32,8 @@ export const BLOCKS = {
 };
 
 const ITEM_FIELDS = {
+  numbers: { value: '', label: '', note: '' },
+  gallery: { image: '', caption: '' },
   goals: { title: '', text: '' },
   scope: { title: '', text: '' },
   timeline: { when: '', title: '', text: '' },
@@ -137,6 +141,20 @@ export function renderBlocks(doc, { edit = false, F = VIEW, pricing, redraw, tou
     const set = (obj, key) => (v) => { obj[key] = v; };
     const items = b.items || [];
     switch (b.kind) {
+      case 'numbers':
+        return [el('div', { class: 'pb-numbers' }, items.map((it) => el('div', { class: 'pb-metric' },
+          F.text(it.value, set(it, 'value'), { cls: 'pb-metric-val', placeholder: '99 %', 'aria-label': 'Cifra' }),
+          F.text(it.label, set(it, 'label'), { cls: 'pb-strong', placeholder: 'Indicador', 'aria-label': 'Indicador' }),
+          F.text(it.note, set(it, 'note'), { cls: 'is-soft', placeholder: 'Detalle opcional', 'aria-label': 'Detalle' }),
+          itemTools(b, it),
+        ))), addItem(b)];
+      case 'gallery':
+        return [el('div', { class: 'pb-gallery' }, items.map((it) => el('figure', { class: 'pb-shot' },
+          it.image ? el('img', { src: it.image, alt: it.caption || '' }) : edit && el('span', { class: 'pb-shot-empty no-print' }, icon('image')),
+          edit && el('button', { type: 'button', class: 'sh-chip no-print pb-shot-pick', onclick: () => pickImage?.(it, changed) }, icon('upload'), it.image ? 'Cambiar' : 'Subir'),
+          F.text(it.caption, set(it, 'caption'), { cls: 'is-soft', placeholder: 'Pie de foto', 'aria-label': 'Pie de foto' }),
+          itemTools(b, it),
+        ))), addItem(b)];
       case 'intro':
       case 'text':
         return F.area(b.body, set(b, 'body'), { cls: 'pb-body', placeholder: 'Cuenta en dos o tres frases qué vas a hacer y por qué.', 'aria-label': b.title || 'Texto' });

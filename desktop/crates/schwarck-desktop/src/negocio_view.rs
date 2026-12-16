@@ -660,7 +660,7 @@ fn with_side(main: Div, side: Div) -> Div {
 }
 
 /// El logo guardado, a `side` px: la imagen, el logo de Schwarck o nada.
-fn logo_view(app: &SchwarckApp, url: &str, side: f32) -> Option<AnyElement> {
+pub(crate) fn logo_view(app: &SchwarckApp, url: &str, side: f32) -> Option<AnyElement> {
     if url.is_empty() {
         return None;
     }

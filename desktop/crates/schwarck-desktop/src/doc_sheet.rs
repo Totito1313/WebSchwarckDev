@@ -65,6 +65,7 @@ pub(crate) struct Paper {
     /// `--pad: clamp(22px, 5.4vw, 56px)`.
     pad: f32,
     accent: u32,
+    clean: bool,
     classic: bool,
     mono: bool,
     /// Ancho de la ventana (los `clamp(…vw…)` de `sheet.css`).
@@ -362,24 +363,63 @@ impl SchwarckApp {
         let pad = (vw * 0.054).clamp(22.0, 56.0);
         let sheet_w = self.doc_edit.sheet_w.get().clamp(320.0, 860.0);
         let mono = font == "mono";
-        let paper = Paper { pad, accent, classic: layout == "classic", mono, vw, inner: (sheet_w - pad * 2.0).max(200.0), base: if mono { 14.0 } else { 15.0 } };
+        let clean = layout.is_empty() || layout == "clean";
+        let paper = Paper { pad, accent, clean, classic: layout == "classic", mono, vw, inner: (sheet_w - pad * 2.0).max(200.0), base: if mono { 14.0 } else { 15.0 } };
         let kind = ed::text_of(doc.get("type"));
         let proposal = kind == "proposal";
         let receipt = kind == "receipt";
 
-        let mut body = div().p(px(pad)).flex().flex_col().child(sh_top(&doc));
-        body = body.child(if proposal { self.sh_proposal_title(paper, window, cx) } else { sh_title(&kind, paper) });
+        let mut body = div().p(px(pad)).flex().flex_col();
+        if clean && !proposal {
+            let num = ed::text_of(doc.get("number"));
+            let shown_num = if num.is_empty() { "Se numera al guardar".to_string() } else { num };
+            let logo_url = ed::text_of(self.doc_edit.settings.get("logo"));
+            let logo_sz = ed::number_of(st.get("logoSize")).filter(|v| *v > 0.0).unwrap_or(46.0) as f32;
+            let logo_el = crate::negocio_view::logo_view(self, &logo_url, logo_sz.clamp(36.0, 68.0));
+            let biz_name = ed::text_of(doc.pointer("/from/name"));
+            let initial = ed::initials(if biz_name.is_empty() { "S" } else { &biz_name });
+            body = body.child(paper_clean_header(
+                crate::doc_editor::title_of(&kind).to_uppercase(),
+                shown_num,
+                paper.accent,
+                logo_el,
+                initial,
+                logo_sz,
+            ));
+        } else {
+            body = body.child(sh_top(&doc));
+            body = body.child(if proposal { self.sh_proposal_title(paper, window, cx) } else { sh_title(&kind, paper) });
+        }
         body = body.child(self.sh_parties(paper, window, cx));
         if proposal {
             body = body.children(self.sh_blocks(paper, window, cx));
-        } else {
-            body = body.child(if receipt { self.sh_receipt_lines(paper, window, cx) } else { self.sh_lines(paper, window, cx) });
+        } else if receipt {
+            body = body.child(self.sh_receipt_lines(paper, window, cx));
             body = body.child(self.sh_foot(paper, window, cx));
+        } else {
+            let blocks = doc.get("blocks").and_then(Value::as_array).cloned().unwrap_or_default();
+            let block_count = blocks.len();
+            for key in ed::doc_body_order(&doc) {
+                match key.as_str() {
+                    "items" => body = body.child(self.sh_lines(paper, window, cx)),
+                    "payment_totals" => body = body.child(self.sh_foot(paper, window, cx)),
+                    other => {
+                        if let Some(bid) = other.strip_prefix("block:")
+                            && let Some((idx, blk)) = blocks.iter().enumerate().find(|(_, b)| ed::text_of(b.get("id")) == bid)
+                        {
+                            body = body.child(self.sh_block(paper, idx, block_count, blk, window, cx));
+                        }
+                    }
+                }
+            }
         }
-        let (notes, nf) = self.ed_input_styled("/notes", EdKind::Area, "Nota para el cliente (opcional)", SOFT, false, window, cx);
-        body = body.child(sh_in(notes, nf).mt(px(34.0)));
-        if !receipt {
-            body = body.child(self.sh_sections(paper, window, cx));
+        for key in ed::doc_footer_order(&doc) {
+            if key == "notes" {
+                let (notes, nf) = self.ed_input_styled("/notes", EdKind::Area, "Nota para el cliente (opcional)", SOFT, false, window, cx);
+                body = body.child(sh_in(notes, nf).mt(px(34.0)));
+            } else if key == "sections" && !receipt {
+                body = body.child(self.sh_sections(paper, window, cx));
+            }
         }
         body = body.children(sh_accept(&doc));
 
@@ -454,12 +494,46 @@ impl SchwarckApp {
         let signable = ed::is_signable(&doc);
         let receipt = kind == "receipt";
 
+        let underlined = paper.clean;
         let mut from = div().flex_1().min_w(px(0.0)).flex().flex_col().child(sh_label("De"));
-        from = from.child(self.sh_strong("/from/name", "Tu nombre o empresa", window, cx));
+        from = from.child(paper_underlined_field(self.sh_strong("/from/name", "Tu nombre o empresa", window, cx).into_any_element(), underlined));
         for (key, ph) in [("taxId", "RIF o cédula"), ("email", "Correo"), ("phone", "Teléfono"), ("website", "Web")] {
-            from = from.child(self.sh_flat(&format!("/from/{key}"), EdKind::Text, ph, INK, window, cx));
+            from = from.child(paper_underlined_field(self.sh_flat(&format!("/from/{key}"), EdKind::Text, ph, INK, window, cx).into_any_element(), underlined));
         }
-        from = from.child(self.sh_flat("/from/address", EdKind::Area, "Dirección", INK, window, cx));
+        from = from.child(paper_underlined_field(self.sh_flat("/from/address", EdKind::Area, "Dirección", INK, window, cx).into_any_element(), underlined));
+        let from_extras = doc.pointer("/from/extraFields").and_then(Value::as_array).cloned().unwrap_or_default();
+        for (idx, _) in from_extras.iter().enumerate() {
+            let k = self.sh_flat(&format!("/from/extraFields/{idx}/label"), EdKind::Text, "Etiqueta", SOFT, window, cx).into_any_element();
+            let v = self.sh_flat(&format!("/from/extraFields/{idx}/value"), EdKind::Text, "Valor", INK, window, cx).into_any_element();
+            let x = sh_del_adj(ElementId::Name(format!("sh-fex-x-{idx}").into()))
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.ed_change(cx, move |d, _| {
+                        if let Some(a) = arr_mut(d, "/from/extraFields")
+                            && idx < a.len()
+                        {
+                            a.remove(idx);
+                        }
+                    });
+                }))
+                .into_any_element();
+            from = from.child(paper_extra_kv_row(k, v, x));
+        }
+        if !receipt {
+            from = from.child(
+                sh_button("sh-from-add-field", true, true, IconName::Plus, "Añadir campo", false)
+                    .mt(px(6.0))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.ed_change(cx, |d, _| {
+                            if !d.pointer("/from/extraFields").is_some_and(Value::is_array) {
+                                d["from"]["extraFields"] = json!([]);
+                            }
+                            if let Some(a) = arr_mut(d, "/from/extraFields") {
+                                a.push(json!({ "id": ed::uid(), "label": "", "value": "" }));
+                            }
+                        });
+                    })),
+            );
+        }
 
         let to_label = if signable {
             "Preparada para"
@@ -469,16 +543,76 @@ impl SchwarckApp {
             "Facturar a"
         };
         let mut to = div().flex_1().min_w(px(0.0)).flex().flex_col().child(sh_label(to_label));
-        to = to.child(self.sh_strong("/customer/name", "Nombre del cliente", window, cx));
+        to = to.child(paper_underlined_field(self.sh_strong("/customer/name", "Nombre del cliente", window, cx).into_any_element(), underlined));
         for (key, ph) in [("company", "Empresa"), ("taxId", "RIF, cédula o NIF"), ("email", "Correo"), ("phone", "Teléfono")] {
-            to = to.child(self.sh_flat(&format!("/customer/{key}"), EdKind::Text, ph, INK, window, cx));
+            to = to.child(paper_underlined_field(self.sh_flat(&format!("/customer/{key}"), EdKind::Text, ph, INK, window, cx).into_any_element(), underlined));
         }
-        to = to.child(self.sh_flat("/customer/address", EdKind::Area, "Dirección", INK, window, cx));
+        to = to.child(paper_underlined_field(self.sh_flat("/customer/address", EdKind::Area, "Dirección", INK, window, cx).into_any_element(), underlined));
+        let to_extras = doc.pointer("/customer/extraFields").and_then(Value::as_array).cloned().unwrap_or_default();
+        for (idx, _) in to_extras.iter().enumerate() {
+            let k = self.sh_flat(&format!("/customer/extraFields/{idx}/label"), EdKind::Text, "Etiqueta", SOFT, window, cx).into_any_element();
+            let v = self.sh_flat(&format!("/customer/extraFields/{idx}/value"), EdKind::Text, "Valor", INK, window, cx).into_any_element();
+            let x = sh_del_adj(ElementId::Name(format!("sh-cex-x-{idx}").into()))
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.ed_change(cx, move |d, _| {
+                        if let Some(a) = arr_mut(d, "/customer/extraFields")
+                            && idx < a.len()
+                        {
+                            a.remove(idx);
+                        }
+                    });
+                }))
+                .into_any_element();
+            to = to.child(paper_extra_kv_row(k, v, x));
+        }
+        if !receipt {
+            to = to.child(
+                sh_button("sh-to-add-field", true, true, IconName::Plus, "Añadir campo", false)
+                    .mt(px(6.0))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.ed_change(cx, |d, _| {
+                            if !d.pointer("/customer/extraFields").is_some_and(Value::is_array) {
+                                d["customer"]["extraFields"] = json!([]);
+                            }
+                            if let Some(a) = arr_mut(d, "/customer/extraFields") {
+                                a.push(json!({ "id": ed::uid(), "label": "", "value": "" }));
+                            }
+                        });
+                    })),
+            );
+        }
 
         let mut dates = div().flex_none().flex().flex_col().items_end().text_right();
         dates = dates.child(sh_label(if receipt { "Fecha del pago" } else { "Emisión" })).child(self.sh_date("issueDate", cx));
         if kind == "invoice" {
             dates = dates.child(sh_label("Vence").mt(px(14.0))).child(self.sh_date("dueDate", cx));
+            let has_supply = !ed::text_of(doc.get("supplyDate")).is_empty();
+            if has_supply {
+                dates = dates
+                    .child(
+                        inline_row(
+                            Space::Xs,
+                            vec![
+                                sh_label("Entrega").mb(px(0.0)).into_any_element(),
+                                sh_del_adj("sh-supply-x")
+                                    .on_click(cx.listener(|this, _ev, _w, cx| this.ed_change(cx, |d, _| d["supplyDate"] = json!(""))))
+                                    .into_any_element(),
+                            ],
+                        )
+                        .mt(px(14.0)),
+                    )
+                    .child(self.sh_date("supplyDate", cx));
+            } else {
+                dates = dates.child(
+                    sh_button("sh-add-supply", true, true, IconName::Plus, "Fecha de entrega", false)
+                        .mt(px(12.0))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            let issue = ed::text_of(this.doc_edit.doc.get("issueDate"));
+                            let fallback = if issue.is_empty() { forms::local_today() } else { issue };
+                            this.ed_change(cx, move |d, _| d["supplyDate"] = json!(fallback));
+                        })),
+                );
+            }
         }
         if signable {
             dates = dates.child(sh_label("Válida hasta").mt(px(14.0))).child(self.sh_date("validUntil", cx));
@@ -487,7 +621,6 @@ impl SchwarckApp {
         if receipt && !inv.is_empty() {
             dates = dates.child(sh_label("Factura").mt(px(14.0))).child(div().py(px(3.0)).font_weight(FontWeight::MEDIUM).child(inv));
         }
-        let _ = paper;
         div().flex().gap(px(28.0)).mb(px(36.0)).child(from).child(to).child(dates)
     }
 
@@ -728,6 +861,13 @@ impl SchwarckApp {
         if pick_open {
             catalog = catalog.child(self.ed_picker(EdPick::Catalog, 36.0, cx));
         }
+        let hours_open = self.doc_edit.pick == Some(EdPick::Hours);
+        let mut hours_btn = div().relative().flex_none().child(
+            sh_button("sh-add-hours", false, false, IconName::Clock, "Desde horas", false).on_click(cx.listener(|this, _ev, w, cx| this.ed_open_pick(EdPick::Hours, w, cx))),
+        );
+        if hours_open {
+            hours_btn = hours_btn.child(self.ed_picker(EdPick::Hours, 36.0, cx));
+        }
         sec.child(
             div()
                 .flex()
@@ -735,7 +875,8 @@ impl SchwarckApp {
                 .gap(px(8.0))
                 .mt(px(14.0))
                 .child(sh_button("sh-add-line", false, false, IconName::Plus, "Añadir línea", false).on_click(cx.listener(|this, _ev, _w, cx| this.ed_add_item(None, cx))))
-                .child(catalog),
+                .child(catalog)
+                .child(hours_btn),
         )
         .into_any_element()
     }
@@ -934,11 +1075,39 @@ impl SchwarckApp {
             return col;
         }
         let payment = doc.get("payment").filter(|v| v.is_object()).cloned();
+        let cur_method = payment.as_ref().map(|x| ed::text_of(x.get("method"))).unwrap_or_default();
+        let cur_name = payment
+            .as_ref()
+            .map(|x| {
+                let n = ed::text_of(x.get("name"));
+                if n.is_empty() { ed::method_label(&cur_method).to_string() } else { n }
+            })
+            .unwrap_or_else(|| "Elegir método de pago".to_string());
         let open = self.doc_edit.menu == Some(EdMenu::Pay);
-        let mut chip = div().relative().flex_none().mb(px(6.0)).child(
-            sh_button("sh-pay-chip", true, false, IconName::Wallet, if payment.is_some() { "Cambiar forma de cobro" } else { "Elegir forma de cobro" }, true)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::Pay, cx))),
-        );
+        let trigger_btn = div()
+            .id("sh-pay-chip")
+            .h(px(34.0))
+            .px(px(10.0))
+            .rounded(px(12.0))
+            .bg(hx(BAND))
+            .hover(|s| s.bg(hx(0xe7edf2)))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(hx(INK))
+            .child(if payment.is_some() {
+                payment_method_badge(&cur_method, ed::method_accent_hex(&cur_method), 20.0).into_any_element()
+            } else {
+                icon(IconName::Wallet, 15.0, hx(SOFT)).into_any_element()
+            })
+            .child(cur_name)
+            .child(icon(IconName::ChevronDown, 13.0, hx(SOFT)))
+            .on_click(cx.listener(|this, _ev, _w, cx| this.ed_toggle_menu(EdMenu::Pay, cx)));
+        let mut chip = div().relative().flex_none().mb(px(6.0)).child(trigger_btn);
         if open {
             let selected = payment.as_ref().map(|x| ed::text_of(x.get("templateId"))).unwrap_or_default();
             let tps = self.snapshot.pay_templates.clone();
@@ -947,8 +1116,9 @@ impl SchwarckApp {
                 let sel = !selected.is_empty() && tp.id == selected;
                 let label = if tp.name.is_empty() { ed::method_label(&tp.method).to_string() } else { tp.name.clone() };
                 let tp = tp.clone();
+                let badge = payment_method_badge(&tp.method, ed::method_accent_hex(&tp.method), 22.0).into_any_element();
                 items.push(
-                    ed_item(ElementId::Name(format!("sh-pm-{k}").into()), Some(if sel { IconName::Check } else { IconName::Wallet }), label, None, false, false, p)
+                    ed_item_rich(ElementId::Name(format!("sh-pm-{k}").into()), Some(badge), label, Some("Guardada".into()), Some(sel), false, false, p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             let snap = ed::snapshot_payment(Some(&tp));
                             this.ed_change(cx, move |d, _| d["payment"] = snap);
@@ -959,8 +1129,21 @@ impl SchwarckApp {
             if !tps.is_empty() {
                 items.push(ed_sep(p));
             }
+            for &(mkey, mlabel, _) in ed::METHODS {
+                let sel = selected.is_empty() && cur_method == mkey;
+                let badge = payment_method_badge(mkey, ed::method_accent_hex(mkey), 22.0).into_any_element();
+                items.push(
+                    ed_item_rich(ElementId::Name(format!("sh-pmd-{mkey}").into()), Some(badge), mlabel, None, Some(sel), false, false, p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            let snap = ed::payment_from_method(mkey);
+                            this.ed_change(cx, move |d, _| d["payment"] = snap);
+                        }))
+                        .into_any_element(),
+                );
+            }
+            items.push(ed_sep(p));
             items.push(
-                ed_item("sh-pm-new", Some(IconName::Plus), "Nueva forma de cobro", None, false, false, p)
+                ed_item("sh-pm-new", Some(IconName::Plus), "Nueva forma de cobro guardada", None, false, false, p)
                     .on_click(cx.listener(|this, _ev, w, cx| this.ed_open_form(ModalKind::NewPayTemplate, AfterForm::PayTemplate, None, w, cx)))
                     .into_any_element(),
             );
@@ -971,7 +1154,7 @@ impl SchwarckApp {
                         .into_any_element(),
                 );
             }
-            chip = chip.child(ed_float("pay", self.doc_edit.menu_seq, 31.0, 4.0, false, ed_menu_panel(208.0, items, p)));
+            chip = chip.child(ed_float("pay", self.doc_edit.menu_seq, 34.0, 4.0, false, ed_menu_panel(244.0, items, p)));
         }
         let mut col = col.child(sh_label("Datos de pago")).child(div().flex().child(chip));
         let Some(pay) = payment else { return col };
@@ -981,17 +1164,49 @@ impl SchwarckApp {
         let fields = pay.get("fields").and_then(Value::as_array).cloned().unwrap_or_default();
         let mut kv = div().mt(px(2.0)).flex().flex_col();
         for (i, _) in fields.iter().enumerate() {
-            let dt = self.sh_flat(&format!("/payment/fields/{i}/label"), EdKind::Text, "", SOFT, window, cx);
-            let dd = self.sh_flat(&format!("/payment/fields/{i}/value"), EdKind::Text, "", INK, window, cx);
+            let dt = self.sh_flat(&format!("/payment/fields/{i}/label"), EdKind::Text, "Campo", SOFT, window, cx);
+            let dd = self.sh_flat(&format!("/payment/fields/{i}/value"), EdKind::Text, "Detalle", INK, window, cx);
+            let rm = sh_del_adj(ElementId::Name(format!("sh-pf-x-{i}").into()))
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.ed_change(cx, move |d, _| {
+                        if let Some(a) = arr_mut(d, "/payment/fields")
+                            && i < a.len()
+                        {
+                            a.remove(i);
+                        }
+                    });
+                }));
             kv = kv.child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(8.0))
-                    .child(div().w(px(130.0)).min_w(px(80.0)).flex_none().child(dt))
-                    .child(div().flex_1().min_w(px(0.0)).child(dd)),
+                    .child(div().w(px(120.0)).min_w(px(76.0)).flex_none().child(dt))
+                    .child(div().flex_1().min_w(px(0.0)).child(dd))
+                    .child(rm),
             );
         }
         col = col.child(kv);
+        col = col.child(
+            inline_row(
+                Space::S,
+                vec![
+                    sh_button("sh-pay-add-field", true, true, IconName::Plus, "Añadir campo", false)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.ed_change(cx, |d, _| {
+                                if !d.pointer("/payment/fields").is_some_and(Value::is_array) {
+                                    d["payment"]["fields"] = json!([]);
+                                }
+                                if let Some(a) = arr_mut(d, "/payment/fields") {
+                                    a.push(json!({ "label": "", "value": "" }));
+                                }
+                            });
+                        }))
+                        .into_any_element(),
+                ],
+            )
+            .mt(px(6.0)),
+        );
         col = col.child(self.sh_flat("/payment/link", EdKind::Text, "Enlace de pago (opcional): https://…", BLUE, window, cx).mt(px(6.0)).text_size(px(13.0)));
         let link = ed::safe_link(&ed::text_of(pay.get("link")));
         if !link.is_empty() {
@@ -1244,11 +1459,18 @@ impl SchwarckApp {
                             .border_b_1()
                             .border_color(hx(LINE))
                             .font_family("Segoe Script")
-                            .text_size(px(42.0))
-                            .line_height(relative(1.0))
+                            .text_size(px(30.0))
+                            .line_height(relative(1.1))
                             .child(if sig.is_empty() { from_name.clone() } else { sig }),
                     )
                     .child(div().text_color(hx(FAINT)).text_size(px(12.0)).child(from_name)),
+            );
+        } else if !signature_on && !receipt {
+            col = col.child(
+                div().mt(px(14.0)).flex().justify_end().child(
+                    sh_button("sh-add-sign", true, true, IconName::Plus, "Firma", false)
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.ed_change(cx, |d, _| d["signature"] = json!(true)))),
+                ),
             );
         }
         col
@@ -1422,13 +1644,22 @@ impl SchwarckApp {
         out
     }
 
-    fn sh_push_block(&mut self, b: Value, cx: &mut Context<Self>) {
+    pub(crate) fn sh_push_block(&mut self, b: Value, cx: &mut Context<Self>) {
         self.ed_change(cx, move |d, _| {
+            let bid = ed::text_of(b.get("id"));
             if !d.get("blocks").is_some_and(Value::is_array) {
                 d["blocks"] = json!([]);
             }
             if let Some(a) = arr_mut(d, "/blocks") {
                 a.push(b);
+            }
+            if ed::text_of(d.get("type")) != "proposal" && !bid.is_empty() {
+                let mut ord = ed::doc_body_order(d);
+                let key = format!("block:{bid}");
+                if !ord.contains(&key) {
+                    ord.push(key);
+                }
+                ed::set_body_order(d, ord);
             }
         });
     }
@@ -1561,6 +1792,45 @@ impl SchwarckApp {
         let corner_del = |d: Stateful<Div>| div().absolute().top(px(6.0)).right(px(6.0)).child(d.bg(hx(WHITE)).mt(px(0.0)));
 
         let body: Option<AnyElement> = match kind.as_str() {
+            "numbers" => {
+                let mut grid = div().grid().grid_cols(3).gap(px(12.0));
+                for (j, _) in items.iter().enumerate() {
+                    let val = self
+                        .sh_flat(&it_ptr(j, "value"), EdKind::Text, "99 %", paper.accent, window, cx)
+                        .text_size(px(28.0))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .into_any_element();
+                    let lbl = self.sh_strong(&it_ptr(j, "label"), "Indicador", window, cx).into_any_element();
+                    let note = self.sh_soft(paper, &it_ptr(j, "note"), EdKind::Text, "Detalle opcional", window, cx).into_any_element();
+                    let del = item_del(cx, j).bg(hx(WHITE)).mt(px(0.0)).into_any_element();
+                    grid = grid.child(paper_metric_card(val, lbl, note, del));
+                }
+                Some(div().flex().flex_col().child(grid).child(div().flex().child(add_item(cx))).into_any_element())
+            }
+            "gallery" => {
+                let mut grid = div().grid().grid_cols(3).gap(px(12.0));
+                for (j, it) in items.iter().enumerate() {
+                    let uri = ed::text_of(it.get("image"));
+                    let has = !uri.is_empty();
+                    let ptr = it_ptr(j, "image");
+                    let media = self.sheet_image(&uri, 24.0, 14.0);
+                    let pick = sh_button(
+                        ElementId::Name(format!("pb-gal-pick-{ver}-{i}-{j}").into()),
+                        true,
+                        false,
+                        IconName::Picture,
+                        if has { "Cambiar" } else { "Subir" },
+                        false,
+                    )
+                    .bg(hx(WHITE))
+                    .on_click(cx.listener(move |this, _ev, window, cx| this.ed_pick_image(ptr.clone(), window, cx)))
+                    .into_any_element();
+                    let cap = self.sh_soft(paper, &it_ptr(j, "caption"), EdKind::Text, "Pie de foto", window, cx).into_any_element();
+                    let del = item_del(cx, j).bg(hx(WHITE)).mt(px(0.0)).into_any_element();
+                    grid = grid.child(paper_gallery_tile(media, pick, cap, del));
+                }
+                Some(div().flex().flex_col().child(grid).child(div().flex().child(add_item(cx))).into_any_element())
+            }
             "intro" | "text" => Some(
                 self.sh_flat(&format!("{base}/body"), EdKind::Area, "Cuenta en dos o tres frases qué vas a hacer y por qué.", INK, window, cx)
                     .text_size(px(16.0))

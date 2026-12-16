@@ -11,6 +11,7 @@ mod archivos_view;
 mod biblioteca_view;
 mod board;
 mod catalog_view;
+mod customer_modal;
 mod customers;
 mod copia_view;
 mod conexiones_view;
@@ -46,6 +47,7 @@ mod task_page;
 #[cfg(test)]
 mod shots;
 mod tasks;
+mod timer_pop;
 mod views;
 
 use gpui::{
@@ -412,6 +414,7 @@ fn serialize_usage_meta(map: &BTreeMap<String, u32>) -> String {
 pub enum IslandPopover {
     Spaces,
     Alerts,
+    Timer,
     Create,
     Account,
 }
@@ -803,6 +806,8 @@ pub struct SchwarckApp {
     pub timer_billable: bool,
     pub timer_pomodoro_mode: bool,
     pub timer_picker_open: bool,
+    pub timer_pop: timer_pop::TimerPopState,
+    pub customer_modal: Option<customer_modal::CustomerModalState>,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
     /// La que corre se pidió a mano: enseña la rueda y avisa al terminar.
@@ -1097,6 +1102,7 @@ impl SchwarckApp {
         let neg = negocio_view::NegocioUi::new(window, cx);
         let lib = biblioteca_view::BibliotecaUi::new(window, cx);
         let hours_note = cx.new(|cx| InputState::new(window, cx).placeholder("En qué estás"));
+        let timer_pop = timer_pop::TimerPopState::new(window, cx);
         // Intro en la nota del temporizador lo inicia.
         cx.subscribe_in(&hours_note, window, |this, _st, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => this.hours_start_timer(window, cx),
@@ -1279,6 +1285,8 @@ impl SchwarckApp {
             timer_billable: true,
             timer_pomodoro_mode: false,
             timer_picker_open: false,
+            timer_pop,
+            customer_modal: None,
             active_modal: None,
             syncing: false,
             sync_loud: false,
@@ -2062,6 +2070,7 @@ impl SchwarckApp {
             || self.doc_edit.menu.is_some()
             || self.doc_edit.pick.is_some()
             || self.timer_picker_open
+            || self.timer_pop.project_menu_open
     }
 
     pub fn close_floating_menus(&mut self, cx: &mut Context<Self>) {
@@ -2080,6 +2089,7 @@ impl SchwarckApp {
             self.doc_edit.menu = None;
             self.doc_edit.pick = None;
             self.timer_picker_open = false;
+            self.timer_pop.project_menu_open = false;
             cx.notify();
         }
     }
@@ -2691,19 +2701,7 @@ impl SchwarckApp {
         let Some(c) = self.snapshot.customers.iter().find(|x| x.id == customer_id).cloned() else {
             return;
         };
-        self.editing_customer_id = Some(c.id.clone());
-        let values = BTreeMap::from([
-            ("name", c.name),
-            ("company", c.company),
-            ("email", c.email),
-            ("phone", c.phone),
-            ("website", c.website),
-            ("tax_id", c.tax_id),
-            ("address", c.address),
-            ("currency", if c.currency.is_empty() { "USD".to_string() } else { c.currency }),
-            ("notes", c.notes),
-        ]);
-        self.prefill_form(ModalKind::EditCustomer, values, window, cx);
+        self.open_customer_modal(Some(&c), window, cx);
     }
 
     pub fn open_edit_catalog(&mut self, item_id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3352,6 +3350,10 @@ impl SchwarckApp {
             self.open_expense(None, window, cx);
             return;
         }
+        if kind == ModalKind::NewCustomer {
+            self.open_customer_modal(None, window, cx);
+            return;
+        }
         if !Self::is_form_modal(kind) {
             if kind == ModalKind::CommandPalette {
                 self.palette_sel = 0;
@@ -3405,6 +3407,7 @@ impl SchwarckApp {
             && w.customer_open
         {
             w.customer_open = false;
+            self.customer_modal = None;
             self.form_values = std::mem::take(&mut w.stash);
             self.form_errors.clear();
             self.form_error = None;
@@ -3415,6 +3418,7 @@ impl SchwarckApp {
             return;
         }
         self.active_modal = None;
+        self.customer_modal = None;
         self.project_wizard = None;
         self.hours_form = None;
         self.doc_edit.after_form = None;
@@ -3429,6 +3433,10 @@ impl SchwarckApp {
         let Some(kind) = self.active_modal else {
             return;
         };
+        if matches!(kind, ModalKind::NewCustomer | ModalKind::EditCustomer) && self.customer_modal.is_some() {
+            self.submit_customer_modal(cx);
+            return;
+        }
         if !Self::is_form_modal(kind) {
             self.close_modal(cx);
             return;
@@ -5390,6 +5398,7 @@ impl SchwarckApp {
                 );
                 (210.0, popover_surface(anim_id, 352.0, col.into_any_element(), p).into_any_element())
             }
+            IslandPopover::Timer => (176.0, self.render_timer_popover(anim_id, p, cx)),
             IslandPopover::Create => (70.0, self.render_create_panel(anim_id, p, cx)),
             IslandPopover::Account => {
                 let theme_grp = toggle_button_group(
@@ -5745,7 +5754,11 @@ impl SchwarckApp {
                 .child(animate_modal_enter(modal_id, card));
         }
 
-        let card = self.render_form_card(kind, p, vh, cx);
+        let card = if matches!(kind, ModalKind::NewCustomer | ModalKind::EditCustomer) && self.customer_modal.is_some() {
+            self.render_customer_modal_card(p, vh, cx)
+        } else {
+            self.render_form_card(kind, p, vh, cx)
+        };
         let backdrop = div()
             .id("modal-backdrop")
             .absolute()
@@ -5888,7 +5901,8 @@ impl Render for SchwarckApp {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Timer, cx)))
                         .child(if timer_running {
                             animate_live_dot("isl-t-dot", div().size(px(7.0)).rounded_full().bg(p.success)).into_any_element()
                         } else {
@@ -5922,8 +5936,10 @@ impl Render for SchwarckApp {
             )
             .into_any_element()
         } else {
-            icon_pill("isl-tm-start", IconName::Clock, None, false, p)
-                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_timer(cx)))
+            icon_pill("isl-tm-start", IconName::Clock, None, self.active_popover == Some(IslandPopover::Timer), p)
+                .tip("Temporizador", p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Timer, cx)))
                 .into_any_element()
         };
 

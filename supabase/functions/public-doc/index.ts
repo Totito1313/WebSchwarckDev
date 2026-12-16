@@ -15,9 +15,9 @@ const SHARE_TOKEN = /^[A-Za-z0-9_-]{32}$/;
 const SIGNABLE = new Set(['quote', 'proposal']);
 const VIEW_GAP_MS = 30 * 60 * 1000;
 const PUBLIC_FIELDS = [
-  'type', 'number', 'status', 'issueDate', 'dueDate', 'validUntil', 'currency', 'equiv',
+  'type', 'number', 'status', 'issueDate', 'dueDate', 'supplyDate', 'validUntil', 'currency', 'equiv',
   'customer', 'from', 'items', 'discount', 'tax', 'withholding', 'shipping', 'payment',
-  'notes', 'sections', 'signature', 'style', 'title', 'blocks', 'method', 'balanceAfter',
+  'notes', 'sections', 'sectionOrder', 'signature', 'style', 'title', 'blocks', 'method', 'balanceAfter',
   'invoiceNumber',
 ];
 
