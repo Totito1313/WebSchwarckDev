@@ -11,7 +11,7 @@ use crate::tooltip::Tip;
 use crate::icons::{IconName, icon, spinner_icon};
 use crate::tokens::{ControlSize, Palette, Radius, Space, Tone, UiTokenExt};
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Corners, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
 
@@ -352,14 +352,15 @@ pub fn button_group_separator(on_primary: bool, p: Palette) -> Div {
 }
 
 /// `ButtonGroup` HeroUI v3: cápsula unida con separadores finos entre acciones.
+/// No aplica `overflow_hidden` para no recortar menús flotantes anclados; cada extremo conserva
+/// su propio radio de cápsula en reposo, hover, active y ripple.
 pub fn button_group(children: Vec<AnyElement>, variant: BtnVariant, p: Palette) -> Div {
     let (bg, _, _, border) = resolve_button_colors(variant, p);
     let mut wrap = div()
         .rounded_full()
         .bg(bg)
         .flex()
-        .items_center()
-        .overflow_hidden();
+        .items_center();
     if let Some(bc) = border {
         wrap = wrap.border_1().border_color(bc);
     }
@@ -397,7 +398,7 @@ pub enum SegmentEdge {
 }
 
 /// Pieza interna izquierda/centro/derecha de un `SplitButton` o `ButtonGroup` conservando
-/// el radio exacto de cápsula en sus bordes exteriores durante hover/active.
+/// el radio exacto de cápsula en sus bordes exteriores durante hover/active/ripple.
 pub fn group_segment_button_edge(
     id: impl Into<ElementId>,
     ico: Option<IconName>,
@@ -407,9 +408,25 @@ pub fn group_segment_button_edge(
     edge: SegmentEdge,
     p: Palette,
 ) -> Stateful<Div> {
+    group_segment_button_edge_ex(id, ico, label, variant, size, edge, false, p)
+}
+
+/// Igual que [`group_segment_button_edge`], con soporte de estado deshabilitado (sin hover ni onda).
+#[allow(clippy::too_many_arguments)]
+pub fn group_segment_button_edge_ex(
+    id: impl Into<ElementId>,
+    ico: Option<IconName>,
+    label: Option<SharedString>,
+    variant: BtnVariant,
+    size: BtnSize,
+    edge: SegmentEdge,
+    disabled: bool,
+    p: Palette,
+) -> Stateful<Div> {
     let (_, hover_bg, fg, _) = resolve_button_colors(variant, p);
     let h = size.height();
-    let r = px(h * 0.5);
+    let r_f32 = h * 0.5;
+    let r = px(r_f32);
     let ic = size.icon_px();
     let icon_only = label.is_none();
 
@@ -419,7 +436,6 @@ pub fn group_segment_button_edge(
         .text_color(fg)
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
@@ -433,24 +449,31 @@ pub fn group_segment_button_edge(
     };
 
     el = match edge {
-        SegmentEdge::Left => el
-            .rounded_tl(r)
-            .rounded_bl(r)
-            .hover(move |s| s.bg(hover_bg).rounded_tl(r).rounded_bl(r))
-            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tl(r).rounded_bl(r)),
-        SegmentEdge::Right => el
-            .rounded_tr(r)
-            .rounded_br(r)
-            .hover(move |s| s.bg(hover_bg).rounded_tr(r).rounded_br(r))
-            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tr(r).rounded_br(r)),
-        SegmentEdge::Only => el
-            .rounded_full()
-            .hover(move |s| s.bg(hover_bg).rounded_full())
-            .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_full()),
-        SegmentEdge::Middle => el
-            .hover(move |s| s.bg(hover_bg))
-            .active(move |s| s.bg(hover_bg).opacity(0.88)),
+        SegmentEdge::Left => el.rounded_tl(r).rounded_bl(r),
+        SegmentEdge::Right => el.rounded_tr(r).rounded_br(r),
+        SegmentEdge::Only => el.rounded_full(),
+        SegmentEdge::Middle => el,
     };
+
+    if disabled {
+        el = el.opacity(0.45).cursor_default();
+    } else {
+        el = el.cursor_pointer();
+        el = match edge {
+            SegmentEdge::Left => el
+                .hover(move |s| s.bg(hover_bg).rounded_tl(r).rounded_bl(r))
+                .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tl(r).rounded_bl(r)),
+            SegmentEdge::Right => el
+                .hover(move |s| s.bg(hover_bg).rounded_tr(r).rounded_br(r))
+                .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_tr(r).rounded_br(r)),
+            SegmentEdge::Only => el
+                .hover(move |s| s.bg(hover_bg).rounded_full())
+                .active(move |s| s.bg(hover_bg).opacity(0.88).rounded_full()),
+            SegmentEdge::Middle => el
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(hover_bg).opacity(0.88)),
+        };
+    }
 
     if icon_only {
         el = el.w(px(h));
@@ -463,8 +486,17 @@ pub fn group_segment_button_edge(
     if let Some(t) = label {
         el = el.child(t);
     }
-    let radius = if edge == SegmentEdge::Middle { 0.0 } else { h * 0.5 };
-    el.ripple(variant_ripple(variant, p), radius)
+    if disabled {
+        el
+    } else {
+        let radii = match edge {
+            SegmentEdge::Left => Corners { top_left: r_f32, top_right: 0.0, bottom_right: 0.0, bottom_left: r_f32 },
+            SegmentEdge::Right => Corners { top_left: 0.0, top_right: r_f32, bottom_right: r_f32, bottom_left: 0.0 },
+            SegmentEdge::Middle => Corners::all(0.0),
+            SegmentEdge::Only => Corners::all(r_f32),
+        };
+        el.ripple_corners(variant_ripple(variant, p), radii)
+    }
 }
 
 /// Pieza izquierda de un `SplitButton` / `ButtonGroup` (esquinas izquierdas en cápsula).

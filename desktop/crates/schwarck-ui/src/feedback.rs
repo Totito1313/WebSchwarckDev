@@ -43,13 +43,19 @@ struct RippleState(Rc<RefCell<RippleInner>>);
 /// Capa de onda. Va como hijo (posición absoluta, `inset-0`) del elemento pulsable.
 pub struct Ripple {
     color: Hsla,
-    radius: f32,
+    radii: Corners<f32>,
 }
 
-/// Onda de pulsación con `color` (ya con su opacidad) y el `radius` de las esquinas del botón
-/// (`f32::MAX` para `rounded_full`).
+/// Onda de pulsación con `color` (ya con su opacidad) y el `radius` uniforme de las esquinas del
+/// botón (`f32::MAX` para `rounded_full`).
 pub fn ripple(color: Hsla, radius: f32) -> Ripple {
-    Ripple { color, radius }
+    Ripple { color, radii: Corners::all(radius) }
+}
+
+/// Onda de pulsación con radios independientes por esquina (ideal para `SegmentEdge::Left`/`Right`
+/// en `SplitButton` y `ButtonGroup`, donde el borde interior es recto).
+pub fn ripple_corners_ex(color: Hsla, radii: Corners<f32>) -> Ripple {
+    Ripple { color, radii }
 }
 
 /// Color de onda por defecto sobre superficies neutras.
@@ -154,7 +160,7 @@ impl Element for Ripple {
         let r = (far * grow).max(4.0);
 
         let quad_bounds = ripple_quad(w, h, ox, oy, r);
-        let corners = ripple_corners(w, h, quad_bounds, r, self.radius);
+        let corners = ripple_corners(w, h, quad_bounds, r, self.radii);
         let b = Bounds::new(
             point(bounds.origin.x + px(quad_bounds.0), bounds.origin.y + px(quad_bounds.1)),
             size(px(quad_bounds.2), px(quad_bounds.3)),
@@ -174,28 +180,33 @@ fn ripple_quad(w: f32, h: f32, ox: f32, oy: f32, r: f32) -> (f32, f32, f32, f32)
     (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
-/// Esquinas de la onda: donde toca una esquina del botón usa el radio del botón; en el resto,
-/// el del círculo (sin pasar de la mitad del lado más corto).
-fn ripple_corners(w: f32, h: f32, q: (f32, f32, f32, f32), r: f32, btn_radius: f32) -> Corners<Pixels> {
+/// Esquinas de la onda: donde toca una esquina del botón usa el radio propio de esa esquina; en el
+/// resto, el del círculo (sin pasar de la mitad del lado más corto).
+fn ripple_corners(w: f32, h: f32, q: (f32, f32, f32, f32), r: f32, btn_radii: Corners<f32>) -> Corners<Pixels> {
     let (x0, y0, qw, qh) = q;
     let x1 = x0 + qw;
     let y1 = y0 + qh;
     let half = (qw.min(qh)) / 2.0;
-    let btn = btn_radius.min(w.min(h) / 2.0);
+    let max_btn = w.min(h) / 2.0;
     let eps = 0.5;
-    let pick = |at_x: bool, at_y: bool| px(if at_x && at_y { btn.min(half) } else { r.min(half) });
+    let pick = |at_x: bool, at_y: bool, corner_r: f32| {
+        let btn = corner_r.min(max_btn);
+        px(if at_x && at_y { btn.min(half) } else { r.min(half) })
+    };
     Corners {
-        top_left: pick(x0 <= eps, y0 <= eps),
-        top_right: pick(x1 >= w - eps, y0 <= eps),
-        bottom_left: pick(x0 <= eps, y1 >= h - eps),
-        bottom_right: pick(x1 >= w - eps, y1 >= h - eps),
+        top_left: pick(x0 <= eps, y0 <= eps, btn_radii.top_left),
+        top_right: pick(x1 >= w - eps, y0 <= eps, btn_radii.top_right),
+        bottom_left: pick(x0 <= eps, y1 >= h - eps, btn_radii.bottom_left),
+        bottom_right: pick(x1 >= w - eps, y1 >= h - eps, btn_radii.bottom_right),
     }
 }
 
 /// Comportamiento pulsable común: cursor de mano, una leve bajada al pulsar y la onda.
 pub trait Pressable: Sized {
-    /// Onda con `color` y esquinas de `radius`. No toca el fondo ni el hover del elemento.
+    /// Onda con `color` y esquinas uniformes de `radius`. No toca el fondo ni el hover del elemento.
     fn ripple(self, color: Hsla, radius: f32) -> Self;
+    /// Onda con `color` y radios independientes por esquina.
+    fn ripple_corners(self, color: Hsla, radii: Corners<f32>) -> Self;
     /// Onda neutra + cursor + respuesta al pulsar. Si `hover_bg` es `Some`, añade también el fondo
     /// de hover (para elementos que no tenían ninguno).
     fn pressable(self, hover_bg: Option<Hsla>, radius: f32, p: Palette) -> Self;
@@ -204,6 +215,10 @@ pub trait Pressable: Sized {
 impl Pressable for Stateful<Div> {
     fn ripple(self, color: Hsla, radius: f32) -> Self {
         self.child(ripple(color, radius))
+    }
+
+    fn ripple_corners(self, color: Hsla, radii: Corners<f32>) -> Self {
+        self.child(ripple_corners_ex(color, radii))
     }
 
     fn pressable(self, hover_bg: Option<Hsla>, radius: f32, p: Palette) -> Self {
@@ -567,11 +582,21 @@ mod tests {
         // Onda que ya cubre todo un botón píldora de 100×32: esquinas = radio del botón (16).
         let q = ripple_quad(100.0, 32.0, 50.0, 16.0, 200.0);
         assert_eq!(q, (0.0, 0.0, 100.0, 32.0));
-        let c = ripple_corners(100.0, 32.0, q, 200.0, f32::MAX);
+        let c = ripple_corners(100.0, 32.0, q, 200.0, Corners::all(f32::MAX));
         assert_eq!(c.top_left, px(16.0));
+        assert_eq!(c.top_right, px(16.0));
+        // Segmento derecho de un SplitButton: borde izquierdo recto (0) y derecho píldora (16).
+        let right = ripple_corners(
+            32.0,
+            32.0,
+            ripple_quad(32.0, 32.0, 16.0, 16.0, 80.0),
+            80.0,
+            Corners { top_left: 0.0, top_right: 16.0, bottom_right: 16.0, bottom_left: 0.0 },
+        );
+        assert_eq!((right.top_left, right.top_right, right.bottom_right, right.bottom_left), (px(0.0), px(16.0), px(16.0), px(0.0)));
         // Onda pequeña en el centro: círculo.
         let q = ripple_quad(100.0, 32.0, 50.0, 16.0, 6.0);
-        let c = ripple_corners(100.0, 32.0, q, 6.0, f32::MAX);
+        let c = ripple_corners(100.0, 32.0, q, 6.0, Corners::all(f32::MAX));
         assert_eq!(c.top_left, px(6.0));
     }
 }

@@ -342,6 +342,44 @@ pub fn hero_radio(
     root
 }
 
+/// Riel visual de un `Slider` HeroUI v3 (`h-6` con perilla elevada `18×18` y aro `--accent`).
+/// Reutilizable en controles interactivos (`doc_panels`, `lead_dialogs`) y en [`hero_slider`].
+pub fn slider_track(ratio: f32, width_px: f32, p: Palette) -> Div {
+    let r = ratio.clamp(0.0, 1.0);
+    let thumb = 18.0_f32;
+    let max_x = (width_px - thumb).max(0.0);
+    let thumb_x = (width_px * r - thumb * 0.5).clamp(0.0, max_x);
+    let fill_w = (thumb_x + thumb * 0.5).clamp(6.0, width_px.max(6.0));
+
+    div()
+        .relative()
+        .h(px(20.0))
+        .w_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .h(px(6.0))
+                .rounded_full()
+                .bg(p.surface_tertiary)
+                .overflow_hidden()
+                .child(div().h_full().w(px(fill_w)).rounded_full().bg(p.accent)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(thumb_x))
+                .w(px(thumb))
+                .h(px(thumb))
+                .rounded_full()
+                .bg(Palette::white())
+                .border_2()
+                .border_color(p.accent)
+                .shadow(p.switch_thumb_shadow()),
+        )
+}
+
 /// `Slider` visual HeroUI v3 (riel, relleno accent, marcas opcionales y perilla elevada).
 pub fn hero_slider(
     label: impl Into<SharedString>,
@@ -350,10 +388,6 @@ pub fn hero_slider(
     width_px: f32,
     p: Palette,
 ) -> Div {
-    let r = ratio.clamp(0.0, 1.0);
-    let fill_w = (width_px * r).max(6.0);
-    let thumb_x = (width_px * r - 9.0).clamp(0.0, (width_px - 18.0).max(0.0));
-
     div()
         .w(px(width_px))
         .flex()
@@ -373,35 +407,7 @@ pub fn hero_slider(
                 )
                 .child(div().text_xs().text_color(p.muted).child(output.into())),
         )
-        .child(
-            div()
-                .relative()
-                .h(px(20.0))
-                .w_full()
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(6.0))
-                        .rounded_full()
-                        .bg(p.surface_tertiary)
-                        .overflow_hidden()
-                        .child(div().h_full().w(px(fill_w)).rounded_full().bg(p.accent)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(thumb_x))
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded_full()
-                        .bg(Palette::white())
-                        .border_2()
-                        .border_color(p.accent)
-                        .shadow(p.switch_thumb_shadow()),
-                ),
-        )
+        .child(slider_track(ratio, width_px, p))
 }
 
 /// Botón circular de `NumberStepper` (`.sw-stepper__btn`: blanco en claro, negro en oscuro).

@@ -90,7 +90,7 @@ impl SchwarckApp {
             })
     }
 
-    /// `Choice`: la etiqueta y unas `Tabs` con las opciones.
+    /// `Choice`: la etiqueta y un [`Segmented`] a todo el ancho repartido a partes iguales.
     fn ed_choice(
         &self,
         key: &'static str,
@@ -102,8 +102,16 @@ impl SchwarckApp {
     ) -> Div {
         let p = self.theme.palette();
         let active = options.iter().find(|o| o.0 == value).map_or(options[0].0, |o| o.0);
-        let tabs = crate::shared::count_tabs(self, key, options.iter().map(|&(k, t)| (k, None, t, None)), active, move |this, k, cx| on(this, k, cx), p, cx);
-        crate::shared::labeled(label, None, tabs, p)
+        let seg = Segmented::new(
+            &self.tabs_reg,
+            key,
+            options.iter().map(|&(k, t)| SegmentedItem::new(k, t)).collect(),
+            active,
+            p,
+        )
+        .full_width(true)
+        .on_pick(crate::shared::cb1(cx, move |this, k, _w, cx| on(this, k, cx)));
+        crate::shared::labeled(label, None, seg, p)
     }
 
     /// `restyle(key)(v)`: cambia el estilo de esta hoja.
@@ -171,16 +179,15 @@ impl SchwarckApp {
         );
         col = col.child(self.ed_choice("ed-st-cover", "Portada", if cover.is_empty() { "none" } else { &cover }, COVERS, |this, k, cx| this.ed_restyle("cover", json!(k), cx), cx));
 
-        // `Slider` del logo (24–96 px, de 2 en 2): riel `h-5` con bordes de 12 px y perilla 28×20.
+        // `Slider` del logo (24–96 px, de 2 en 2) con el riel fino y la perilla elevada del kit.
         let v = ed::number_of(st.get("logoSize")).filter(|v| *v > 0.0).unwrap_or(44.0).clamp(24.0, 96.0) as f32;
         let ratio = (v - 24.0) / 72.0;
         let lb = self.doc_edit.logo_bounds.clone();
-        let track_w = lb.get().map(|b| f32::from(b.size.width)).unwrap_or(348.0);
-        let at = 12.0 + ratio * (track_w - 24.0).max(0.0);
+        let track_w = lb.get().map(|b| f32::from(b.size.width)).unwrap_or(280.0);
         let slider = div()
             .flex()
             .flex_col()
-            .gap_token(Space::Xs)
+            .gap_token(Space::S)
             .child(
                 div()
                     .flex()
@@ -190,33 +197,13 @@ impl SchwarckApp {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.fg)
                     .child("Tamaño del logo")
-                    .child(format!("{} px", v.round() as i64)),
+                    .child(div().text_xs().text_color(p.muted).child(format!("{} px", v.round() as i64))),
             )
             .child(
-                div()
+                slider_track(ratio, track_w, p)
                     .id("ed-logo-track")
-                    .relative()
-                    .w_full()
-                    .h(px(20.0))
-                    .rounded_token(Radius::Control)
-                    .bg(p.default_soft)
                     .cursor_pointer()
                     .child(canvas(move |b, _w, _cx| lb.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
-                    .child(div().absolute().left_0().top_0().h_full().w(px(at)).rounded_l(px(12.0)).bg(p.accent))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left(px(at - 14.0))
-                            .w(px(28.0))
-                            .h_full()
-                            .rounded_token(Radius::Control)
-                            .bg(p.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().w(px(24.0)).h(px(16.0)).rounded(px(8.0)).bg(p.accent_fg).shadow(p.switch_thumb_shadow())),
-                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _w, cx| {

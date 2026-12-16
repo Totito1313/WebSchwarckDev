@@ -42,6 +42,7 @@ pub struct Segmented {
     items: Vec<SegmentedItem>,
     active: &'static str,
     size: ControlSize,
+    full_width: bool,
     on_pick: Option<PickKeyFn>,
     p: Palette,
 }
@@ -60,6 +61,7 @@ impl Segmented {
             items,
             active,
             size: ControlSize::Sm,
+            full_width: false,
             on_pick: None,
             p,
         }
@@ -67,6 +69,12 @@ impl Segmented {
 
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// Reparte los segmentos a partes iguales en todo el ancho disponible (p. ej. panel lateral).
+    pub fn full_width(mut self, yes: bool) -> Self {
+        self.full_width = yes;
         self
     }
 
@@ -84,6 +92,7 @@ impl RenderOnce for Segmented {
         let on_pick = self.on_pick;
         let group_key = self.key;
 
+        let full_w = self.full_width;
         let els: Vec<AnyElement> = self
             .items
             .into_iter()
@@ -91,6 +100,9 @@ impl RenderOnce for Segmented {
             .map(|(i, it)| {
                 let id = ElementId::Name(format!("seg-{group_key}-{}", it.key).into());
                 let mut item = tab_item(id, it.icon, it.label, i == active_idx, TabsVariant::Track, p);
+                if full_w {
+                    item = item.flex_1().justify_center();
+                }
                 if let Some(cb) = on_pick.clone() {
                     let k = it.key;
                     item = item.on_click(move |_ev, window, cx| cb(k, window, cx));
@@ -99,9 +111,17 @@ impl RenderOnce for Segmented {
             })
             .collect();
 
-        div()
-            .flex_none()
-            .child(sliding_tabs(&self.registry, self.key, active_idx, TabsVariant::Track, els, p))
+        let track = sliding_tabs(&self.registry, self.key, active_idx, TabsVariant::Track, els, p);
+        if full_w {
+            div().w_full().flex().child(track.w_full())
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .self_start()
+                .flex_none()
+                .child(track)
+        }
     }
 }
 
@@ -213,9 +233,9 @@ impl RenderOnce for Tabs {
         let strip = sliding_tabs(&self.registry, self.key, active_idx, TabsVariant::Track, els, p);
         let strip_el: AnyElement = match self.scroll_fade {
             Some((sid, fade)) => ScrollArea::horizontal(sid, fade)
-                .child(div().flex_none().child(strip))
+                .child(div().flex().items_center().flex_none().child(strip))
                 .into_any_element(),
-            None => div().min_w(px(0.0)).max_w_full().child(strip).into_any_element(),
+            None => div().flex().items_center().self_start().min_w(px(0.0)).max_w_full().child(strip).into_any_element(),
         };
 
         match self.trailing {

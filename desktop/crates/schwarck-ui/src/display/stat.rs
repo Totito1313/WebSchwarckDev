@@ -175,7 +175,7 @@ impl RenderOnce for Stat {
         };
 
         let (radius, pad_x, pad_y, gap) = match self.size {
-            StatSize::Sm => (Radius::Card, Space::L, Space::M, px(2.0)),
+            StatSize::Sm => (Radius::Card, Space::L, Space::M, Space::Xs.px()),
             StatSize::Md => (Radius::Panel, Space::L, Space::L, Space::S.px()),
             StatSize::Lg => (Radius::Panel, Space::Xl, Space::L, Space::S.px()),
         };
@@ -195,7 +195,7 @@ impl RenderOnce for Stat {
             .child(value_el);
 
         if self.size == StatSize::Sm {
-            body = body.border_1().border_color(p.border.opacity(0.5));
+            body = body.border_1().border_color(p.border.opacity(0.6));
         }
         if self.fill_height {
             body = body.h_full();

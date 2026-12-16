@@ -153,6 +153,7 @@ impl RenderOnce for StatusPill {
         let mut pill = div()
             .id(ElementId::Name(sel_id.into()))
             .debug_selector(move || sel_dbg.clone())
+            .flex_none()
             .h(px(28.0))
             .pl(px(10.0))
             .pr(px(if interactive { 6.0 } else { 10.0 }))
@@ -182,7 +183,7 @@ impl RenderOnce for StatusPill {
             }
         }
 
-        let mut wrap = div().relative().flex_none().child(pill);
+        let mut wrap = div().relative().flex().items_center().self_start().flex_none().child(pill);
         if self.open {
             let options = self.options;
             let items: Vec<MenuItem> = options

@@ -3,7 +3,7 @@
 //! factura, se cotiza o se añade a un borrador con un toque, y lo que ya no vendes se archiva sin
 //! perder su historial. Las cuentas están en `schwarck_core::catalog`.
 
-use crate::shared::{self, cb0, cb1, count_tabs, count_text, filter_menu, more_menu, photo_fill, photo_tile, search_field, split_menu};
+use crate::shared::{self, cb0, cb1, count_tabs, count_text, filter_menu, more_menu, photo_fill, photo_tile, search_field, split_menu_placed};
 use crate::{ConfirmDelete, ModalKind, SchwarckApp};
 use gpui::prelude::FluentBuilder;
 use gpui::{AnyElement, Context, Corners, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px};
@@ -166,7 +166,7 @@ impl SchwarckApp {
 }
 
 /// «Facturar» con lo demás en su flecha: cotizar, proponer o añadirlo a un borrador.
-fn use_button(app: &SchwarckApp, it: &CatalogItem, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn use_button(app: &SchwarckApp, it: &CatalogItem, placement: MenuPlacement, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let mut items = vec![
         MenuItem::new("quote", "Cotizar").icon(IconName::FileText).description("Una cotización nueva con este servicio"),
         MenuItem::new("proposal", "Proponer").icon(IconName::PaperPlane).description("Una propuesta nueva con este servicio"),
@@ -179,13 +179,14 @@ fn use_button(app: &SchwarckApp, it: &CatalogItem, p: Palette, cx: &mut Context<
         items.push(MenuItem::new(format!("doc:{}", d.id), label).icon(IconName::Plus).description(format!("{name} · {}", money(d.totals().total, &d.currency))).divider_before(i == 0));
     }
     let (id1, id2) = (it.id.clone(), it.id.clone());
-    split_menu(
+    split_menu_placed(
         app,
         format!("cat-use-{}", it.id),
         IconName::Receipt,
         "Facturar",
         BtnVariant::Secondary,
         ControlSize::Sm,
+        placement,
         items,
         300.0,
         move |this, _w, cx| this.catalog_use(&id1, "invoice", cx),
@@ -286,7 +287,16 @@ fn card(app: &SchwarckApp, it: &CatalogItem, u: &CatalogUse, p: Palette, cx: &mu
                 .child(photo)
                 .on_click(cx.listener(move |this, _ev, w, cx| this.catalog_pick_photo(&id_photo, w, cx))),
         )
-        .child(div().absolute().top(Space::M.px()).right(Space::M.px()).child(item_menu(app, it, true, p, cx)));
+        .child(
+            div()
+                .absolute()
+                .top(Space::M.px())
+                .right(Space::M.px())
+                .rounded_full()
+                .border_1()
+                .border_color(p.border.opacity(0.6))
+                .child(item_menu(app, it, true, p, cx)),
+        );
     let mut facts = div()
         .flex()
         .flex_col()
@@ -324,7 +334,7 @@ fn card(app: &SchwarckApp, it: &CatalogItem, u: &CatalogUse, p: Palette, cx: &mu
                 .flex()
                 .flex_wrap()
                 .gap_token(Space::S)
-                .child(use_button(app, it, p, cx))
+                .child(use_button(app, it, MenuPlacement::BelowStart, p, cx))
                 .child(hero_button(ElementId::Name(format!("cat-ed-{}", it.id).into()), "Editar", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_catalog(&id_edit, w, cx)))),
         );
     div()
@@ -381,13 +391,20 @@ fn list(app: &SchwarckApp, items: &[&CatalogItem], uses: &HashMap<String, Catalo
                 .text_sm()
                 .child(div().text_color(if u.docs == 0 { p.muted } else { p.fg }).child(docs))
                 .when(u.docs > 0, |d| d.child(div().truncate().text_xs().text_color(p.muted).child(format!("El {}", short_date_es(&u.last)))));
+            let price_col = div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(div().text_sm().text_color(p.fg).child(catalog::price_text(it)))
+                .when(it.taxed, |d| d.child(div().text_xs().text_color(p.accent_soft_fg).child(format!("+ {}", app.tax_label()))));
             let cells = vec![
                 name.into_any_element(),
                 list_cell(Some(W_CAT), false).text_sm().text_color(p.muted).child(div().truncate().child(category)).into_any_element(),
-                list_cell(Some(W_PRICE), true).text_sm().text_color(p.fg).child(catalog::price_text(it)).into_any_element(),
+                list_cell(Some(W_PRICE), true).child(price_col).into_any_element(),
                 list_cell(Some(W_USE), false).child(used).into_any_element(),
                 list_cell(Some(W_BILLED), true).text_sm().text_color(p.muted).child(if u.billed_year > 0.0 { money(u.billed_year, currency(it)) } else { "—".into() }).into_any_element(),
-                list_cell(Some(W_DO), true).gap_token(Space::Xs).child(use_button(app, it, p, cx)).child(item_menu(app, it, false, p, cx)).into_any_element(),
+                list_cell(Some(W_DO), true).gap_token(Space::Xs).child(use_button(app, it, MenuPlacement::BelowEnd, p, cx)).child(item_menu(app, it, false, p, cx)).into_any_element(),
             ];
             data_grid_row_at(i, n, ElementId::Name(format!("cat-row-{}", it.id).into()), false, cells, p)
                 .cursor_pointer()

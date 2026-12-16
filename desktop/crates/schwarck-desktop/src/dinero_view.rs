@@ -777,8 +777,16 @@ fn categories_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             }
         };
         let seg = |key: &str, ico: Option<IconName>, label: Option<&str>, edge: SegmentEdge, enabled: bool| {
-            let b = group_segment_button_edge(ElementId::Name(format!("gs-cat-{key}-{}", c.id).into()), ico, label.map(|l| SharedString::from(l.to_string())), BtnVariant::Ghost, BtnSize::Sm, edge, p);
-            if enabled { b } else { b.opacity(0.5).cursor_default() }
+            group_segment_button_edge_ex(
+                ElementId::Name(format!("gs-cat-{key}-{}", c.id).into()),
+                ico,
+                label.map(|l| SharedString::from(l.to_string())),
+                BtnVariant::Ghost,
+                BtnSize::Sm,
+                edge,
+                !enabled,
+                p,
+            )
         };
         let (up_id, down_id, arch_id, del_id) = (c.id.clone(), c.id.clone(), c.id.clone(), c.id.clone());
         let mut group: Vec<AnyElement> = vec![

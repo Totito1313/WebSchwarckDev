@@ -5876,35 +5876,39 @@ impl Render for SchwarckApp {
                 vec![
                     div()
                         .id("isl-tm-open")
-                        .h(px(32.0))
+                        .h_control(ControlSize::Sm)
                         .px(px(10.0))
                         .rounded_tl(px(16.0))
                         .rounded_bl(px(16.0))
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_hover).rounded_tl(px(16.0)).rounded_bl(px(16.0)))
+                        .active(move |s| s.bg(p.surface_hover).opacity(0.88).rounded_tl(px(16.0)).rounded_bl(px(16.0)))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
                         .on_click(cx.listener(|this, _ev, _w, cx| this.go_section(Section::Horas, cx)))
                         .child(if timer_running {
-                            animate_live_dot("isl-t-dot", div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.success)).into_any_element()
+                            animate_live_dot("isl-t-dot", div().size(px(7.0)).rounded_full().bg(p.success)).into_any_element()
                         } else {
-                            div().w(px(7.0)).h(px(7.0)).rounded_full().bg(p.warning).into_any_element()
+                            div().size(px(7.0)).rounded_full().bg(p.warning).into_any_element()
                         })
                         .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(if timer_running { p.fg } else { p.muted }).child(self.timer_clock_text()))
+                        .ripple_corners(schwarck_ui::ripple_color(p), gpui::Corners { top_left: 16.0, top_right: 0.0, bottom_right: 0.0, bottom_left: 16.0 })
                         .into_any_element(),
                     button_group_separator(false, p).into_any_element(),
                     div()
                         .id("isl-tm-pause")
-                        .h(px(32.0))
+                        .h_control(ControlSize::Sm)
                         .px_token(Gap::S)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_hover))
+                        .active(move |s| s.bg(p.surface_hover).opacity(0.88))
                         .flex()
                         .items_center()
                         .justify_center()
                         .on_click(cx.listener(|this, _ev, _w, cx| this.pause_or_resume_timer(cx)))
                         .child(icon(if timer_running { IconName::Pause } else { IconName::Play }, 13.0, p.fg))
+                        .ripple_corners(schwarck_ui::ripple_color(p), gpui::Corners::all(0.0))
                         .into_any_element(),
                     button_group_separator(false, p).into_any_element(),
                     group_segment_right("isl-tm-stop", Some(IconName::Square), None, BtnVariant::Tertiary, BtnSize::Sm, p)

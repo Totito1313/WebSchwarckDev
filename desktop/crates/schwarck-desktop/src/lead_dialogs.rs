@@ -6,7 +6,7 @@ use crate::{SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, AppContext, Bounds, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, px, relative,
+    MouseMoveEvent, ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use schwarck_core::models::{
@@ -874,46 +874,11 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         let bounds = app.lead_form.prob_bounds.clone();
         let (b_down, b_move) = (bounds.clone(), bounds.clone());
         let ratio = prob as f32 / 100.0;
-        // `Slider`: riel `h-5 rounded-xl bg-default` con bordes de 12 px (el de la izquierda, del relleno)
-        // y perilla `bg-accent` de 28 px con su pastilla blanca `24×16 rounded-lg`.
-        let track = div()
+        let track_w = bounds.get().map(|b| f32::from(b.size.width)).unwrap_or(360.0);
+        let track = slider_track(ratio, track_w, p)
             .id("ld-prob-track")
-            .relative()
-            .w_full()
-            .h(px(20.0))
-            .rounded_token(Radius::Control)
-            .bg(p.surface_tertiary)
             .cursor_pointer()
             .child(canvas(move |b, _w, _cx| bounds.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
-            .child(div().absolute().left_0().top_0().bottom_0().w(px(12.0)).rounded_l(px(12.0)).bg(p.accent))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .right(px(12.0))
-                    .top_0()
-                    .bottom_0()
-                    .child(div().absolute().left_0().top_0().bottom_0().w(relative(ratio)).bg(p.accent))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(relative(ratio))
-                            .child(
-                                div()
-                                    .ml(px(-14.0))
-                                    .w(px(28.0))
-                                    .h_full()
-                                    .rounded_token(Radius::Control)
-                                    .bg(p.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(div().w(px(24.0)).h(px(16.0)).rounded(px(8.0)).bg(p.accent_fg).shadow(p.switch_thumb_shadow())),
-                            ),
-                    ),
-            )
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
                 if let Some(b) = b_down.get() {
                     let n = slider_value_at(f32::from(ev.position.x), f32::from(b.origin.x), f32::from(b.size.width));
@@ -932,7 +897,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
             .w_full()
             .flex()
             .flex_col()
-            .gap_token(Space::Xs)
+            .gap_token(Space::S)
             .child(
                 div()
                     .flex()
@@ -942,7 +907,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.fg)
                     .child("Probabilidad de cierre")
-                    .child(format!("{prob} %")),
+                    .child(div().text_xs().text_color(p.muted).child(format!("{prob} %"))),
             )
             .child(track);
         cells.push((slider.into_any_element(), true));

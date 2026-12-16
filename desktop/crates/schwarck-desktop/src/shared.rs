@@ -234,12 +234,34 @@ pub fn split_menu(
     p: Palette,
     cx: &mut Context<SchwarckApp>,
 ) -> AnyElement {
+    split_menu_placed(app, id, ico, label, variant, size, MenuPlacement::BelowEnd, items, menu_width, on_primary, on_pick, p, cx)
+}
+
+/// Igual que [`split_menu`], eligiendo hacia qué lado abre el desplegable (`BelowStart` para
+/// botones alineados a la izquierda de una tarjeta).
+#[allow(clippy::too_many_arguments)]
+pub fn split_menu_placed(
+    app: &SchwarckApp,
+    id: impl Into<SharedString>,
+    ico: IconName,
+    label: impl Into<SharedString>,
+    variant: BtnVariant,
+    size: ControlSize,
+    placement: MenuPlacement,
+    items: Vec<MenuItem>,
+    menu_width: f32,
+    on_primary: impl Fn(&mut SchwarckApp, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    on_pick: impl Fn(&mut SchwarckApp, &str, &mut Window, &mut Context<SchwarckApp>) + 'static,
+    p: Palette,
+    cx: &mut Context<SchwarckApp>,
+) -> AnyElement {
     let id: SharedString = id.into();
     let mkey: SharedString = format!("split:{id}").into();
     SplitButton::new(id, label, p)
         .icon(ico)
         .variant(variant)
         .size(size)
+        .placement(placement)
         .chevron_tip("Más opciones")
         .menu_width(menu_width)
         .menu_items(items)
