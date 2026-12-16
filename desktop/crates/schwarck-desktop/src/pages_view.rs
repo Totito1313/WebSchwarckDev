@@ -1682,8 +1682,10 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
     let (cell_w, x_w) = (112.0, 28.0);
     let danger = p.tone_solid(Tone::Danger);
 
-    // `thead`: `h-0` y sus botones `hidden … group-hover/table:flex` (la tabla crece al pasar).
-    let mut head = div().hidden().group_hover(group.clone(), |s| s.flex());
+    // `thead`: siempre `flex` con opacidad 0 hasta pasar el ratón por la tabla.
+    // (En GPUI 0.3.15 alternar `.hidden()` -> `.flex()` en `group_hover` omite `prepaint`
+    // y lanza `panic!("must call prepaint before paint")` al pasar el cursor.)
+    let mut head = table_col_head_row(group.clone());
     for c in 0..cols {
         let (bid, act) = (id.clone(), TableAction::RemoveCol(c));
         head = head.child(
@@ -2629,7 +2631,7 @@ impl SchwarckApp {
         let kind = self.page_block(id).map(|b| b_kind(b).to_string()).unwrap_or_default();
         self.pages_ui.active = Some(id.to_string());
         self.pages_ui.field = Field::Text;
-        let pos = caret.unwrap_or(text.len()).min(text.len());
+        let pos = text.floor_char_boundary(caret.unwrap_or(text.len()).min(text.len()));
         let placeholder = kind_placeholder(&kind).to_string();
         let code = kind == "code";
         self.pages_ui.block.update(cx, |s, cx| {
@@ -2657,7 +2659,7 @@ impl SchwarckApp {
         }
         self.pages_ui.active = Some(id.to_string());
         self.pages_ui.field = field;
-        let pos = caret.unwrap_or(text.len()).min(text.len());
+        let pos = text.floor_char_boundary(caret.unwrap_or(text.len()).min(text.len()));
         let placeholder = match field {
             Field::Body => "Lo que se ve al abrirlo…".to_string(),
             Field::Title => host,
@@ -2843,7 +2845,10 @@ impl SchwarckApp {
         let st = self.pages_ui.block.read(cx);
         let value = st.value().to_string();
         let sel = st.selected_range();
-        let (s, e) = (sel.start.min(value.len()), sel.end.min(value.len()));
+        let (s, e) = (
+            value.floor_char_boundary(sel.start.min(value.len())),
+            value.floor_char_boundary(sel.end.min(value.len())),
+        );
         Some((page, i, kind, value, s, e))
     }
 
@@ -3358,8 +3363,8 @@ impl SchwarckApp {
             }
             Pick::LinkText { block, caret } => {
                 let text = self.page_block(&block).map(|b| b_text(b).to_string()).unwrap_or_default();
-                let c = caret.min(text.len());
-                let start = c.saturating_sub(2);
+                let c = text.floor_char_boundary(caret.min(text.len()));
+                let start = text.floor_char_boundary(c.saturating_sub(2));
                 let next = format!("{}{insert}{}", &text[..start], &text[c..]);
                 let pos = start + insert.len();
                 let bid = block.clone();

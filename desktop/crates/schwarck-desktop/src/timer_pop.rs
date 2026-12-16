@@ -339,9 +339,15 @@ impl SchwarckApp {
                     .sum();
                 let is_this_running = running && t.id == active_tid;
                 let secs = (mins * 60.0).round() as i64 + if is_this_running { elapsed } else { 0 };
+                let display_title = if t.title.trim().is_empty() {
+                    let key = self.work().task_key(t);
+                    if key.is_empty() { "Sin título".to_string() } else { format!("{key} · Sin título") }
+                } else {
+                    t.title.trim().to_string()
+                };
                 timer_task_row(
                     ElementId::Name(format!("tm-pop-t-{i}").into()),
-                    t.title.clone(),
+                    display_title,
                     proj,
                     fmt_compact_secs(secs),
                     is_this_running,

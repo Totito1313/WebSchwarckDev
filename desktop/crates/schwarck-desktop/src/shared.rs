@@ -426,10 +426,15 @@ pub fn input_on_card(app: &SchwarckApp, st: &Entity<InputState>, p: Palette) -> 
     hero_field_secondary(input.into_any_element(), app.focused_input == Some(st.entity_id()), p)
 }
 
-/// El campo de varias líneas: crece con el texto.
+/// El campo de varias líneas: redimensionable verticalmente (arrastre inferior + expandir/contraer).
 pub fn area_box(app: &SchwarckApp, st: &Entity<TextareaState>, p: Palette) -> Div {
-    let area = div().w_full().child(Textarea::new(st).appearance(false));
-    hero_field_frame(area.into_any_element(), app.focused_input == Some(st.entity_id()), false, None, p)
+    let key = st.entity_id().as_u64();
+    let ta = Textarea::new(st).appearance(false);
+    let control = match app.area_sizes.height_of(key) {
+        Some(h) => ta.h(Pixels::from(h)).into_any_element(),
+        None => ta.into_any_element(),
+    };
+    resizable_field_frame(key, control, app.focused_input == Some(st.entity_id()), &app.area_sizes, p)
 }
 
 /// Un campo con su etiqueta y, debajo, su nota.

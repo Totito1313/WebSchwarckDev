@@ -803,12 +803,29 @@ Deno.serve(async (req) => {
     if (action === 'link') {
       const email = String(body.email ?? '').trim().toLowerCase();
       if (!EMAIL.test(email)) throw new Fail(400, 'Ese correo no parece válido.');
+      const DEFAULT_PORTAL_REDIRECT = 'https://schwarckdev.com/cliente-nuevo/';
       const rawRedirect = typeof body.redirect_to === 'string' ? body.redirect_to.trim() : '';
-      const redirect = rawRedirect ? safeRedirect(rawRedirect) : null;
+      const redirect = rawRedirect ? safeRedirect(rawRedirect) : DEFAULT_PORTAL_REDIRECT;
       if (rawRedirect && !redirect) throw new Fail(400, 'Dirección de redirección no permitida.');
-      const data = await sb('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'magiclink', email, ...(redirect ? { redirect_to: redirect } : {}) } });
-      const link = data?.action_link ?? data?.properties?.action_link;
+      const target = redirect ?? DEFAULT_PORTAL_REDIRECT;
+      const data = await sb('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'magiclink', email, redirect_to: target } });
+      const tokenHash = data?.hashed_token ?? data?.properties?.hashed_token;
+      if (typeof tokenHash === 'string' && tokenHash.length > 0) {
+        const u = new URL(target);
+        u.searchParams.set('token_hash', tokenHash);
+        u.searchParams.set('type', 'magiclink');
+        return json({ link: u.toString() });
+      }
+      let link = data?.action_link ?? data?.properties?.action_link;
       if (!link) throw new Fail(502, 'Supabase no devolvió el enlace.');
+      try {
+        const parsed = new URL(String(link));
+        const rt = parsed.searchParams.get('redirect_to') ?? '';
+        if (!rt || /localhost|127\.0\.0\.1/i.test(rt)) {
+          parsed.searchParams.set('redirect_to', target);
+          link = parsed.toString();
+        }
+      } catch { /* conservar tal cual */ }
       return json({ link });
     }
     throw new Fail(400, 'Acción desconocida.');

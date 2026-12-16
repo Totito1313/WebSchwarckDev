@@ -665,12 +665,17 @@ impl SchwarckApp {
             self.go_section(crate::Section::Portal, cx);
         }
         self.portal_open_new(cx);
-        let name = self.snapshot.brands.iter().find(|b| b.id == brand_id).map(|b| b.name.clone()).unwrap_or_default();
+        let brand_obj = self.snapshot.brands.iter().find(|b| b.id == brand_id).cloned();
         if let Some(n) = self.portal.new_portal.as_mut() {
             n.brand = brand_id.to_string();
         }
-        if !name.is_empty() {
-            self.portal.np_fill.push((NpField::Name, name));
+        if let Some(b) = brand_obj {
+            if !b.name.trim().is_empty() {
+                self.portal.np_fill.push((NpField::Name, b.name));
+            }
+            if !b.industry.trim().is_empty() {
+                self.portal.np_fill.push((NpField::Other, b.industry));
+            }
         }
         cx.notify();
     }
@@ -800,26 +805,35 @@ impl SchwarckApp {
             row["crm_brand_id"] = serde_json::json!(brand);
         }
         cx.notify();
-        type Made = (Value, Option<Result<Value, String>>, Result<(Vec<PortalClient>, Vec<Value>), String>);
+        type Made = (Value, Option<Result<Value, String>>, Result<(Vec<PortalClient>, Vec<Value>), String>, Option<pio::BrandSyncReport>);
         self.portal_job(
             cx,
-            move |db, _| -> Result<Made, String> {
+            move |db, snap| -> Result<Made, String> {
                 let c = conn_of(&db)?;
                 let made = block(pio::create_portal(&c, &row))?;
                 let id = pt::str_of(&made, "id").to_string();
+                let brand_rep = if !brand.is_empty() {
+                    block(pio::sync_brand_to_portal(&c, &db, &snap, &id, &brand)).ok()
+                } else {
+                    None
+                };
                 let invited = (invite && !email.is_empty()).then(|| {
                     let body = serde_json::json!({"email": email, "name": person, "portals": [{"client_id": id, "role": role, "perms": {}}]});
                     block(pio::create_user(&c, body))
                 });
                 let portals = block(pio::load_portals(&c));
-                Ok((made, invited, portals))
+                Ok((made, invited, portals, brand_rep))
             },
             |this, r, cx| match r {
-                Ok((made, invited, portals)) => {
+                Ok((made, invited, portals, brand_rep)) => {
                     let (id, name) = (pt::str_of(&made, "id").to_string(), pt::str_of(&made, "name").to_string());
                     this.portal.new_portal = None;
                     this.close_modal(cx);
-                    this.push_toast(format!("Portal de {name} creado"), Tone::Success, cx);
+                    let extra = brand_rep
+                        .filter(|rep| rep.posts > 0 || rep.media > 0)
+                        .map(|rep| format!(" · {}", rep.summary()))
+                        .unwrap_or_default();
+                    this.push_toast(format!("Portal de {name} creado{extra}"), Tone::Success, cx);
                     this.portal_set_portals(portals, cx);
                     let mut creds = None;
                     match invited {
@@ -1942,31 +1956,41 @@ impl SchwarckApp {
         cx.notify();
         self.portal_job(
             cx,
-            move |db, _| {
+            move |db, snap| {
                 let c = conn_of(&db)?;
                 let (existing, _) = block(pio::load_portals(&c))?;
                 let rows = pt::rows_for_brands(&brands.iter().collect::<Vec<_>>(), &existing);
-                let (mut names, mut failed) = (Vec::new(), None);
+                let (mut names, mut failed, mut synced_posts) = (Vec::new(), None, 0usize);
                 for row in &rows {
                     match block(pio::create_portal(&c, row)) {
-                        Ok(v) => names.push(pt::str_of(&v, "name").to_string()),
+                        Ok(v) => {
+                            let pid = pt::str_of(&v, "id").to_string();
+                            let bid = pt::str_of(row, "crm_brand_id").to_string();
+                            if !pid.is_empty() && !bid.is_empty()
+                                && let Ok(rep) = block(pio::sync_brand_to_portal(&c, &db, &snap, &pid, &bid))
+                            {
+                                synced_posts += rep.posts;
+                            }
+                            names.push(pt::str_of(&v, "name").to_string());
+                        }
                         Err(e) => {
                             failed = Some(e);
                             break;
                         }
                     }
                 }
-                Ok((names, failed, block(pio::load_portals(&c))))
+                Ok((names, failed, synced_posts, block(pio::load_portals(&c))))
             },
-            |this, r: Result<(Vec<String>, Option<String>, Result<(Vec<PortalClient>, Vec<Value>), String>), String>, cx| {
+            |this, r: Result<(Vec<String>, Option<String>, usize, Result<(Vec<PortalClient>, Vec<Value>), String>), String>, cx| {
                 this.portal.making_brands = false;
                 match r {
-                    Ok((names, failed, portals)) => {
+                    Ok((names, failed, synced_posts, portals)) => {
                         this.portal_set_portals(portals, cx);
+                        let moved = if synced_posts > 0 { format!(" ({} transferidas)", pt::plural(synced_posts, "publicación", "publicaciones")) } else { String::new() };
                         match names.as_slice() {
                             [] => {}
-                            [one] => this.push_toast(format!("Portal de {one} creado. Da acceso a su cliente en Accesos."), Tone::Success, cx),
-                            many => this.push_toast(format!("{} portales creados. Da acceso a cada cliente en Accesos.", many.len()), Tone::Success, cx),
+                            [one] => this.push_toast(format!("Portal de {one} creado{moved}. Da acceso a su cliente en Accesos."), Tone::Success, cx),
+                            many => this.push_toast(format!("{} portales creados{moved}. Da acceso a cada cliente en Accesos.", many.len()), Tone::Success, cx),
                         }
                         if let Some(e) = failed {
                             this.push_toast(format!("No se pudo crear un portal: {e}"), Tone::Danger, cx);
@@ -1974,6 +1998,27 @@ impl SchwarckApp {
                     }
                     Err(e) => this.push_toast(format!("No se pudo crear el portal: {e}"), Tone::Danger, cx),
                 }
+            },
+        );
+    }
+
+    /// Transfiere bajo demanda la identidad, el calendario y las imágenes de una marca a su portal.
+    pub fn portal_sync_brand(&mut self, portal_id: String, brand_id: String, cx: &mut Context<Self>) {
+        self.push_toast("Transfiriendo marca, calendario e imágenes…", Tone::Accent, cx);
+        self.portal_job(
+            cx,
+            move |db, snap| {
+                let c = conn_of(&db)?;
+                let rep = block(pio::sync_brand_to_portal(&c, &db, &snap, &portal_id, &brand_id))?;
+                let portals = block(pio::load_portals(&c));
+                Ok((rep, portals))
+            },
+            |this, r, cx| match r {
+                Ok((rep, portals)) => {
+                    this.portal_set_portals(portals, cx);
+                    this.push_toast(rep.summary(), Tone::Success, cx);
+                }
+                Err(e) => this.push_toast(format!("No se pudo transferir: {e}"), Tone::Danger, cx),
             },
         );
     }
@@ -3565,10 +3610,15 @@ fn brands_portals(app: &SchwarckApp, shown: &crate::board::Shown, p: Palette, cx
             }, p));
         row = match portal {
             Some(c) => {
-                let cid = c.id.clone();
-                row.child(hero_chip_sized("Con portal", Tone::Success, ChipVariant::Soft, ChipSize::Sm, None, false, p)).child(
-                    hero_button(ElementId::Name(format!("pt-br-open-{}", b.id).into()), "Ver", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_to_identity(&cid, cx))),
-                )
+                let (cid, cid_sync, bid_sync) = (c.id.clone(), c.id.clone(), b.id.clone());
+                row.child(hero_chip_sized("Con portal", Tone::Success, ChipVariant::Soft, ChipSize::Sm, None, false, p))
+                    .child(
+                        hero_button_icon(ElementId::Name(format!("pt-br-sync-{}", b.id).into()), IconName::ArrowsRotateRight, "Transferir", BtnVariant::Ghost, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_sync_brand(cid_sync.clone(), bid_sync.clone(), cx))),
+                    )
+                    .child(
+                        hero_button(ElementId::Name(format!("pt-br-open-{}", b.id).into()), "Ver", BtnVariant::Ghost, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_to_identity(&cid, cx))),
+                    )
             }
             None => row.child(hero_button_icon(ElementId::Name(format!("pt-br-new-{}", b.id).into()), IconName::Plus, "Crear portal", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid, w, cx)))),
         };
@@ -4065,37 +4115,38 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         }
         let id = u.id.clone();
         let open = ui.open_user.as_deref() == Some(u.id.as_str());
+        let header = div()
+            .id(ElementId::Name(format!("pt-u-{}", u.id).into()))
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_token(Space::M)
+            .when(!open, |d| d.rounded_token(Radius::Card).hover(move |s| s.bg(hover)))
+            .when(open, |d| d.bg(hover))
+            .px_token(Space::M)
+            .py(px(10.0))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_toggle_user(&id, cx)))
+            .child(avatar_group(&[u.label()], 1, p))
+            .child(
+                div()
+                    .flex()
+                    .min_w(px(0.0))
+                    .flex_1()
+                    .flex_col()
+                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(u.label().to_string()))
+                    .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", u.email, u.seen_text(now)))),
+            )
+            .child(chips)
+            .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }, 14.0, p.muted))
+            .into_any_element();
+        let body = open.then(|| user_card(app, u, me, clients, members, p, cx));
         list = list.child(animate_row_enter(
             ElementId::Name(format!("pt-u-in-{}", u.id).into()),
             ix,
-            div()
-                .id(ElementId::Name(format!("pt-u-{}", u.id).into()))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_token(Space::M)
-                .rounded_token(Radius::Card)
-                .px_token(Space::M)
-                .py(px(10.0))
-                .cursor_pointer()
-                .when(open, |d| d.bg(hover))
-                .hover(move |s| s.bg(hover))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_toggle_user(&id, cx)))
-                .child(avatar_group(&[u.label()], 1, p))
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .flex_col()
-                        .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(u.label().to_string()))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", u.email, u.seen_text(now)))),
-                )
-                .child(chips),
+            accordion_item_shell(open, app.nav_seq, u.id.clone(), header, body, p),
         ));
-        if open {
-            list = list.child(user_card(app, u, me, clients, members, p, cx));
-        }
         }
         list.into_any_element()
     };
@@ -4263,11 +4314,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
     }
 
     let mut card = div()
-        .mx(px(8.0))
-        .mb(px(8.0))
-        .rounded_token(Radius::Card)
-        .bg(p.surface_secondary)
-        .p_token(Space::L)
+        .w_full()
         .flex()
         .flex_col()
         .gap_token(Space::M)

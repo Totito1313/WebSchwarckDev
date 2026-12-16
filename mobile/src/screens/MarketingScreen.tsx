@@ -1,9 +1,10 @@
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Image, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 
+import { useStorageUrl } from "@/lib/portal-media";
 import { openSafeContactUrl } from "@/lib/safe-url";
 
 import { useHideOnScroll } from "@/components/PortalChrome";
@@ -81,11 +82,27 @@ function channelIcon(channel?: string | null): IoniconName {
   return "megaphone-outline";
 }
 
+function firstContentMediaPath(item: PortalContent): string | null {
+  if (item.image_url && item.image_url.trim()) return item.image_url.trim();
+  if (Array.isArray(item.assets)) {
+    for (const a of item.assets) {
+      if (typeof a === "string" && a.trim()) return a.trim();
+      if (a && typeof a === "object") {
+        const p = (a.path || a.url || "").trim();
+        if (p) return p;
+      }
+    }
+  }
+  return null;
+}
+
 function PieceRow({ item }: { item: PortalContent }): JSX.Element {
   const { openOverlay } = usePortal();
   const chColor = CHANNEL_META[item.channel || ""]?.color || "#00b8d4";
   const st = CONTENT_STATUS_META[item.status] || { label: item.status, tone: "default" as const };
   const channels = item.channels?.length ? item.channels : item.channel ? [item.channel] : [];
+  const thumbUrl = useStorageUrl(firstContentMediaPath(item));
+  const assetCount = Array.isArray(item.assets) ? item.assets.length : item.image_url ? 1 : 0;
 
   return (
     <ScalePressable
@@ -93,7 +110,18 @@ function PieceRow({ item }: { item: PortalContent }): JSX.Element {
       scaleTo={0.98}
       className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface p-3"
     >
-      <Bubble icon={channelIcon(item.channel)} color={chColor} size={36} />
+      {thumbUrl ? (
+        <View className="relative h-11 w-11 overflow-hidden rounded-xl bg-surface-secondary">
+          <Image source={{ uri: thumbUrl }} resizeMode="cover" style={{ width: 44, height: 44 }} />
+          {assetCount > 1 ? (
+            <View className="absolute bottom-0.5 right-0.5 rounded-md bg-black/70 px-1 py-[1px]">
+              <Text className="text-[9px] font-bold text-white">+{assetCount - 1}</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <Bubble icon={channelIcon(item.channel)} color={chColor} size={40} />
+      )}
       <View className="min-w-0 flex-1">
         <Text className="text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
           {item.title}

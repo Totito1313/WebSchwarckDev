@@ -52,7 +52,7 @@ pub async fn connect(db: &LocalDb, anon_key: &str) -> Result<PortalConn> {
 pub async fn linked_portals(c: &PortalConn) -> Result<Vec<PortalClient>> {
     let rows = c
         .client
-        .rest_select("portal_clients", "select=id,name,crm_customer_id,archived,email,phone,address,website,accent&archived=eq.false")
+        .rest_select("portal_clients", "select=id,name,crm_customer_id,crm_brand_id,archived,email,phone,address,website,accent,industry,logo_url,instagram&archived=eq.false")
         .await
         .map_err(human)?;
     Ok(rows.iter().map(PortalClient::from_row).collect())
@@ -219,7 +219,16 @@ pub async fn sync_now(c: &PortalConn, db: &LocalDb, snap: &DashboardSnapshot, to
     let (projects, milestones) = sync_projects(c, &portals, snap, today).await?;
     let docs = sync_docs(c, snap).await?;
     let (to_portal, to_negocio, differ) = sync_customers(c, db, &portals, snap).await?;
-    Ok(SyncReport { projects, milestones, docs, to_portal, to_negocio, differ })
+    let (mut posts_synced, mut media_synced) = (0usize, 0usize);
+    for portal in &portals {
+        if !portal.crm_brand_id.is_empty()
+            && let Ok(rep) = sync_brand_to_portal(c, db, snap, &portal.id, &portal.crm_brand_id).await
+        {
+            posts_synced += rep.posts;
+            media_synced += rep.media;
+        }
+    }
+    Ok(SyncReport { projects, milestones, docs, to_portal, to_negocio, posts_synced, media_synced, differ })
 }
 
 /// `settleField`: deja el dato igual en los dos lados (el de Negocio o el de la app).
@@ -552,6 +561,373 @@ pub async fn save_member_perms(c: &PortalConn, client_id: &str, user_id: &str, d
 }
 
 /* ── Nuevo portal y cuentas ───────────────────────────────────────────── */
+
+/// Resultado de transferir una marca y su calendario (`crm_posts`) a un portal (`portal_content`).
+#[derive(Debug, Clone, Default)]
+pub struct BrandSyncReport {
+    pub identity_updated: bool,
+    pub posts: usize,
+    pub media: usize,
+}
+
+impl BrandSyncReport {
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.identity_updated {
+            parts.push("datos de marca".to_string());
+        }
+        if self.posts > 0 {
+            parts.push(portal::plural(self.posts, "publicación", "publicaciones"));
+        }
+        if self.media > 0 {
+            parts.push(portal::plural(self.media, "imagen", "imágenes"));
+        }
+        if parts.is_empty() {
+            "El calendario y la marca ya estaban al día.".into()
+        } else {
+            format!("Sincronizado: {}.", parts.join(" · "))
+        }
+    }
+}
+
+fn map_crm_status(s: &str) -> &'static str {
+    match s {
+        "guion" | "diseno" => "production",
+        "aprobado" => "approved",
+        "programado" => "scheduled",
+        "publicado" => "published",
+        _ => "idea",
+    }
+}
+
+fn map_crm_format(f: &str) -> &'static str {
+    match f {
+        "carrusel" => "carrusel",
+        "reel" => "reel",
+        "historia" => "historia",
+        "video" => "video",
+        _ => "post",
+    }
+}
+
+fn map_crm_funnel(r: &str) -> Option<&'static str> {
+    match r {
+        "tof" => Some("atraccion"),
+        "mof" => Some("autoridad"),
+        "bof" => Some("conversion"),
+        "com" => Some("comunidad"),
+        _ => None,
+    }
+}
+
+fn clean_post_key(title: &str) -> String {
+    let t = title.trim().to_lowercase();
+    for pfx in ["reel · ", "post · ", "carrusel · ", "historia · ", "video · "] {
+        if let Some(rest) = t.strip_prefix(pfx) {
+            return rest.trim().to_string();
+        }
+    }
+    t
+}
+
+fn is_valid_iso_date(d: &str) -> bool {
+    let b = d.as_bytes();
+    b.len() == 10 && b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+}
+
+fn is_valid_hhmm(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 5 && b[2] == b':' && b[0].is_ascii_digit() && b[1].is_ascii_digit() && b[3].is_ascii_digit() && b[4].is_ascii_digit()
+}
+
+/// Copia una imagen de `storage://negocio/...` (o local) al bucket privado `portal` en `dest_stem.<ext>`
+/// para que la APK del cliente pueda firmarla con `createSignedUrl` bajo `{portal_id}/...`.
+async fn mirror_uri_to_portal(c: &PortalConn, db: &LocalDb, uri: &str, dest_stem: &str) -> Option<String> {
+    let u = uri.trim();
+    if u.is_empty() {
+        return None;
+    }
+    if u.starts_with("https://") || u.starts_with("http://") {
+        return Some(u.to_string());
+    }
+    let (bucket, path) = crate::storage::parse_uri(u)?;
+    if bucket == portal::PORTAL_BUCKET {
+        return Some(path.to_string());
+    }
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "heic" | "mp4" | "mov" | "webm"))
+        .unwrap_or_else(|| "jpg".to_string());
+    let dest = format!("{dest_stem}.{ext}");
+    let mime = crate::storage::mime_for_name(&dest);
+    let local_bytes = crate::storage::find_by_location(db, bucket, path)
+        .map(|f| crate::storage::local_path(&crate::storage::media_dir(), &f))
+        .and_then(|p| std::fs::read(p).ok());
+    let bytes = match local_bytes {
+        Some(b) if !b.is_empty() => b,
+        _ => c.client.download_object(bucket, path).await.ok()?,
+    };
+    if bytes.is_empty() {
+        return None;
+    }
+    c.client.upload_object(portal::PORTAL_BUCKET, &dest, bytes, mime, true).await.ok()?;
+    Some(dest)
+}
+
+/// Recoge todas las URIs visuales de una publicación (`assetUrl` + posibles `assets`/`images`/`gallery`).
+fn post_media_uris(post: &crate::models::Post) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let s = raw.trim();
+        if !s.is_empty() && !out.iter().any(|x| x == s) {
+            out.push(s.to_string());
+        }
+    };
+    push(&post.asset_url);
+    for key in ["assets", "images", "gallery", "media"] {
+        if let Some(arr) = post.extra.get(key).and_then(Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    push(s);
+                } else if let Some(obj) = item.as_object() {
+                    for f in ["url", "uri", "path", "src", "image", "assetUrl"] {
+                        if let Some(s) = obj.get(f).and_then(Value::as_str) {
+                            push(s);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Transfiere la identidad de `brand_id` (color, Instagram, web, sector, logo) y TODAS sus
+/// publicaciones (`crm_posts`) + imágenes al portal `portal_id` (`portal_content` + bucket `portal`).
+/// Idempotente: no duplica filas ni vuelve a subir imágenes ya alojadas en `{portal_id}/`.
+pub async fn sync_brand_to_portal(
+    c: &PortalConn,
+    db: &LocalDb,
+    snap: &DashboardSnapshot,
+    portal_id: &str,
+    brand_id: &str,
+) -> Result<BrandSyncReport> {
+    if !c.admin || portal_id.is_empty() || brand_id.is_empty() {
+        return Ok(BrandSyncReport::default());
+    }
+    let Some(brand) = snap.brands.iter().find(|b| b.id == brand_id) else {
+        return Ok(BrandSyncReport::default());
+    };
+    let mut rep = BrandSyncReport::default();
+
+    // 1. Identidad básica + logo de marca -> portal_clients (solo rellena lo vacío o por defecto).
+    if let Ok(found) = c.client.rest_select("portal_clients", &format!("select=id,accent,instagram,website,industry,logo_url,crm_brand_id&id=eq.{}", rest_value(portal_id))).await
+        && let Some(cur) = found.first()
+    {
+        let mut patch = serde_json::Map::new();
+        if str_of(cur, "crm_brand_id").is_empty() {
+            patch.insert("crm_brand_id".into(), json!(brand_id));
+        }
+        let cur_accent = str_of(cur, "accent");
+        let want_accent = brand.colors.secondary.trim();
+        if want_accent.starts_with('#') && want_accent.len() == 7 && (cur_accent.is_empty() || cur_accent.eq_ignore_ascii_case("#00b8d4")) {
+            patch.insert("accent".into(), json!(want_accent.to_ascii_lowercase()));
+        }
+        if str_of(cur, "instagram").is_empty() && !brand.handle.trim().is_empty() {
+            patch.insert("instagram".into(), json!(brand.handle.trim()));
+        }
+        if str_of(cur, "website").is_empty() && !brand.link.trim().is_empty() {
+            patch.insert("website".into(), json!(brand.link.trim()));
+        }
+        if str_of(cur, "industry").is_empty() && !brand.industry.trim().is_empty() {
+            patch.insert("industry".into(), json!(brand.industry.trim()));
+        }
+        if str_of(cur, "logo_url").is_empty() && !brand.logo.trim().is_empty()
+            && let Some(logo_path) = mirror_uri_to_portal(c, db, &brand.logo, &format!("{portal_id}/marca/logo")).await
+        {
+            patch.insert("logo_url".into(), json!(logo_path));
+            rep.media += 1;
+        }
+        if !patch.is_empty()
+            && c.client.rest_update("portal_clients", &format!("id=eq.{}", rest_value(portal_id)), &Value::Object(patch)).await.is_ok()
+        {
+            rep.identity_updated = true;
+        }
+    }
+
+    // 2. Publicaciones existentes de la marca -> portal_content (sin duplicar ni disparar push).
+    let existing = c
+        .client
+        .rest_select(
+            "portal_content",
+            &format!("select=id,crm_post_id,title,date,image_url,assets,status&client_id=eq.{}&deleted_at=is.null", rest_value(portal_id)),
+        )
+        .await
+        .map_err(human)?;
+    let mut by_crm: HashMap<String, &Value> = HashMap::new();
+    let mut by_key: HashMap<(String, String), &Value> = HashMap::new();
+    for r in &existing {
+        let cid = str_of(r, "crm_post_id");
+        if !cid.is_empty() {
+            by_crm.insert(cid.to_string(), r);
+        }
+        by_key.insert((str_of(r, "date").chars().take(10).collect(), clean_post_key(str_of(r, "title"))), r);
+    }
+
+    let safe_id = |s: &str| -> String {
+        s.chars().map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' }).take(48).collect()
+    };
+
+    for post in snap.posts.iter().filter(|p| p.brand_id == brand_id) {
+        if !is_valid_iso_date(post.date.trim()) {
+            continue;
+        }
+        let date = post.date.trim().to_string();
+        let title: String = {
+            let t = post.title.trim();
+            if t.is_empty() { "Sin título".into() } else { t.chars().take(200).collect() }
+        };
+        let matched = by_crm.get(&post.id).copied().or_else(|| by_key.get(&(date.clone(), clean_post_key(&title))).copied());
+        let uris = post_media_uris(post);
+        let prefix = format!("{portal_id}/");
+
+        if let Some(row) = matched {
+            let pid = str_of(row, "id").to_string();
+            let mut patch = serde_json::Map::new();
+            if str_of(row, "crm_post_id").is_empty() {
+                patch.insert("crm_post_id".into(), json!(post.id));
+            }
+            let cur_img = str_of(row, "image_url");
+            let cur_assets_len = row.get("assets").and_then(Value::as_array).map_or(0, Vec::len);
+            let needs_media = !uris.is_empty() && (cur_img.is_empty() || !cur_img.starts_with(&prefix) || (uris.len() > 1 && cur_assets_len < uris.len()));
+            if needs_media {
+                let mut uploaded: Vec<Value> = Vec::new();
+                for (idx, u) in uris.iter().enumerate() {
+                    let stem = format!("{portal_id}/contenido/{}-{idx}", safe_id(&post.id));
+                    if let Some(dest) = mirror_uri_to_portal(c, db, u, &stem).await {
+                        let is_vid = dest.ends_with(".mp4") || dest.ends_with(".mov") || dest.ends_with(".webm");
+                        uploaded.push(json!({ "path": dest, "kind": if is_vid { "video" } else { "image" }, "order": idx }));
+                        rep.media += 1;
+                    }
+                }
+                if let Some(first_path) = uploaded.first().and_then(|v| v.get("path")).and_then(Value::as_str) {
+                    patch.insert("image_url".into(), json!(first_path));
+                }
+                if !uploaded.is_empty() {
+                    patch.insert("assets".into(), Value::Array(uploaded));
+                }
+            }
+            if !patch.is_empty() {
+                let _ = c.client.rest_update("portal_content", &format!("id=eq.{}", rest_value(&pid)), &Value::Object(patch)).await;
+            }
+            continue;
+        }
+
+        // Insertar nueva fila en portal_content.
+        let mut uploaded: Vec<Value> = Vec::new();
+        for (idx, u) in uris.iter().enumerate() {
+            let stem = format!("{portal_id}/contenido/{}-{idx}", safe_id(&post.id));
+            if let Some(dest) = mirror_uri_to_portal(c, db, u, &stem).await {
+                let is_vid = dest.ends_with(".mp4") || dest.ends_with(".mov") || dest.ends_with(".webm");
+                uploaded.push(json!({ "path": dest, "kind": if is_vid { "video" } else { "image" }, "order": idx }));
+                rep.media += 1;
+            }
+        }
+        let camp_name = if post.campaign_id.is_empty() {
+            None
+        } else {
+            snap.campaigns.iter().find(|cp| cp.id == post.campaign_id).map(|cp| cp.name.chars().take(120).collect::<String>())
+        };
+        let mut body = json!({
+            "client_id": portal_id,
+            "crm_post_id": post.id,
+            "title": title,
+            "date": date,
+            "channel": "instagram",
+            "channels": ["instagram"],
+            "format": map_crm_format(&post.format),
+            "status": map_crm_status(&post.status),
+            "notify": false,
+            "origin": "studio",
+        });
+        let obj = body.as_object_mut().expect("object");
+        if is_valid_hhmm(post.time.trim()) {
+            obj.insert("time".into(), json!(post.time.trim()));
+        }
+        if let Some(f) = map_crm_funnel(&post.role) {
+            obj.insert("funnel".into(), json!(f));
+        }
+        if !post.pillar.trim().is_empty() {
+            obj.insert("pillar".into(), json!(post.pillar.trim().chars().take(80).collect::<String>()));
+        }
+        if !post.copy_ig.trim().is_empty() {
+            obj.insert("caption".into(), json!(post.copy_ig.chars().take(5000).collect::<String>()));
+        }
+        if !post.hashtags.trim().is_empty() {
+            obj.insert("hashtags".into(), json!(post.hashtags.chars().take(1000).collect::<String>()));
+        }
+        if !post.visual_script.trim().is_empty() {
+            obj.insert("script".into(), json!(post.visual_script.chars().take(8000).collect::<String>()));
+        }
+        if !post.notes.trim().is_empty() {
+            obj.insert("notes".into(), json!(post.notes.chars().take(5000).collect::<String>()));
+        }
+        let link = post.url.trim();
+        if link.starts_with("https://") || link.starts_with("http://") {
+            obj.insert("link".into(), json!(link.chars().take(500).collect::<String>()));
+        }
+        if let Some(cn) = camp_name {
+            obj.insert("campaign".into(), json!(cn));
+        }
+        if let Some(first_path) = uploaded.first().and_then(|v| v.get("path")).and_then(Value::as_str) {
+            obj.insert("image_url".into(), json!(first_path));
+        }
+        if !uploaded.is_empty() {
+            obj.insert("assets".into(), Value::Array(uploaded));
+        }
+        if c.client.rest_insert("portal_content", &body, None).await.is_ok() {
+            rep.posts += 1;
+        }
+    }
+    Ok(rep)
+}
+
+/// Publica un avance de tarea o proyecto en `portal_posts` para notificar al cliente en su APK.
+/// Usa `notify: true` (y opcionalmente `notify_at` ISO-8601 para avisos programados por `pg_cron`).
+pub async fn send_task_progress(
+    c: &PortalConn,
+    customer_id: &str,
+    title: &str,
+    body: &str,
+    notify: bool,
+    notify_at: Option<&str>,
+    source: &str,
+) -> Result<String> {
+    if !c.admin {
+        return Err(CoreError::Other("Conecta la cuenta del estudio.".into()));
+    }
+    let portals = linked_portals(c).await?;
+    let Some(portal) = portal::portal_of_customer(&portals, customer_id) else {
+        return Err(CoreError::Other("Este cliente no tiene portal enlazado.".into()));
+    };
+    let mut row = json!({
+        "client_id": portal.id,
+        "title": title.trim().chars().take(180).collect::<String>(),
+        "body": body.trim().chars().take(4000).collect::<String>(),
+        "kind": "update",
+        "notify": notify,
+        "origin": "studio",
+        "occurred_at": now_iso(),
+        "source": source,
+    });
+    if let Some(at) = notify_at.filter(|s| !s.trim().is_empty()) {
+        row["notify_at"] = json!(at.trim());
+    }
+    c.client.rest_insert("portal_posts", &row, None).await.map_err(human)?;
+    Ok(portal.name.clone())
+}
 
 /// Crea la fila de `portal_clients` y devuelve la que guardó la base.
 pub async fn create_portal(c: &PortalConn, row: &Value) -> Result<Value> {

@@ -17,12 +17,23 @@ export const EXTRA = ['projects', 'documents', 'meetings', 'ratings'];
 const ORDER = { posts: ['occurred_at', false], content: ['date', true], resources: ['created_at', false], tasks: ['created_at', false], submissions: ['created_at', false], work: ['day', false], metrics: ['month', false], leads: ['date', false], comments: ['created_at', true], reports: ['day', false], projects: ['updated_at', false], documents: ['issue_date', false], meetings: ['created_at', false], ratings: ['month', false] };
 
 export async function createBackend() {
-  const demo = new URLSearchParams(location.search).get('demo');
+  const params = new URLSearchParams(location.search);
+  const demo = params.get('demo');
   if (demo !== null) return demoBackend(demo === 'estudio');
   const { createClient } = await import('@supabase/supabase-js');
-  return liveBackend(createClient(SUPABASE_URL, SUPABASE_KEY, {
+  const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'portal:auth' },
-  }));
+  });
+  const tokenHash = params.get('token_hash');
+  const otpType = params.get('type') || 'magiclink';
+  if (tokenHash && (otpType === 'magiclink' || otpType === 'recovery' || otpType === 'invite')) {
+    await sb.auth.verifyOtp({ token_hash: tokenHash, type: otpType }).catch(() => {});
+    params.delete('token_hash');
+    params.delete('type');
+    const qs = params.toString();
+    history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+  }
+  return liveBackend(sb);
 }
 
 export function friendly(message = '') {

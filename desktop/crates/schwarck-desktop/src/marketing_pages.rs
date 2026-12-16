@@ -626,13 +626,22 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         } else { "Crea su portal para que el cliente vea el calendario, apruebe y te escriba." })))
         .child(match &portal {
             Some(c) => {
-                let cid = c.id.clone();
-                hero_button("mk-brd-portal-open", "Ver el portal", BtnVariant::Secondary, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.go_section(crate::Section::Portal, cx);
-                        this.portal_to_identity(&cid, cx);
-                    }))
-                    .into_any_element()
+                let (cid, cid_s, bid_s) = (c.id.clone(), c.id.clone(), bid_portal.clone());
+                inline_row(
+                    Space::S,
+                    vec![
+                        hero_button_icon("mk-brd-portal-sync", IconName::ArrowsRotateRight, "Transferir calendario", BtnVariant::Secondary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_sync_brand(cid_s.clone(), bid_s.clone(), cx)))
+                            .into_any_element(),
+                        hero_button("mk-brd-portal-open", "Ver el portal", BtnVariant::Primary, p)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.go_section(crate::Section::Portal, cx);
+                                this.portal_to_identity(&cid, cx);
+                            }))
+                            .into_any_element(),
+                    ],
+                )
+                .into_any_element()
             }
             None if known.is_none() => div().into_any_element(),
             None => hero_button_icon("mk-brd-portal-new", IconName::Plus, "Crear portal", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, w, cx| this.portal_new_for_brand(&bid_portal, w, cx))).into_any_element(),
@@ -715,7 +724,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .child(logo)
             .child(icon_field)
             .child(colors)
-            .child(input("fonts", "Tipografía", None))
+            .child(area("fonts", "Tipografía", None))
             .child(area("tone", "Tono de voz", None))
             .child(area("guidelines", "Pautas de diseño", None)),
         p,
@@ -731,7 +740,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             .child(area("audience", "Público (buyer persona)", None))
             .child(area("pillars", "Pilares de contenido", Some("Uno por línea. Cada publicación puede llevar el suyo.")))
             .child(two(input("cadence", "Publicaciones por semana", Some("El calendario te dice si vas al día.")), input("followers", "Seguidores", Some("Para la vista del feed."))))
-            .child(input("cta", "Llamada a la acción", None))
+            .child(area("cta", "Llamada a la acción", None))
             .child(input("link", "Enlace", Some("Sustituye a «link en la bio» al adaptar un copy a Facebook.")))
             .child(area("hashtags", "Hashtags de la marca", Some("Se ponen solos en cada publicación nueva.")))
             .child(area("hashtagSets", "Grupos de hashtags", Some("Uno por línea, «Nombre: #uno #dos». Se añaden con un toque al escribir una publicación."))),

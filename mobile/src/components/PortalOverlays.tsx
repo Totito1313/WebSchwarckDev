@@ -4,12 +4,12 @@ import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
 import type { JSX, MutableRefObject } from "react";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Image, Pressable, Share, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
 import { NotificationCenterHoja } from "@/components/NotificationCenterHoja";
-import { formatFileSize, pickPortalMedia } from "@/lib/portal-media";
+import { formatFileSize, pickPortalMedia, useStorageUrl } from "@/lib/portal-media";
 import type { PickedPortalFile } from "@/lib/portal-media";
 import { openSafeHttpUrl } from "@/lib/safe-url";
 import type { ActiveOverlay, ChatAttachment, ChatRef } from "@/lib/types";
@@ -130,6 +130,83 @@ function ChatPhotoViewerHoja({
         </Hoja>
       ) : null}
     </HojaPresence>
+  );
+}
+
+function collectContentMedia(item: {
+  image_url?: string | null;
+  assets?: ({ path?: string | null; url?: string | null; kind?: string | null; name?: string | null } | string)[] | null;
+}): { path: string; isVideo: boolean }[] {
+  const out: { path: string; isVideo: boolean }[] = [];
+  const push = (raw?: string | null, kind?: string | null) => {
+    const p = String(raw || "").trim();
+    if (!p || out.some((x) => x.path === p)) return;
+    const isVideo =
+      kind === "video" || /\.(mp4|mov|webm|m4v)(\?|$)/i.test(p);
+    out.push({ path: p, isVideo });
+  };
+  push(item.image_url, null);
+  if (Array.isArray(item.assets)) {
+    for (const a of item.assets) {
+      if (typeof a === "string") push(a, null);
+      else if (a && typeof a === "object") push(a.path || a.url, a.kind);
+    }
+  }
+  return out;
+}
+
+function ContentMediaSlide({
+  path,
+  isVideo,
+  width,
+  height,
+  index,
+  total,
+  onPress,
+}: {
+  path: string;
+  isVideo: boolean;
+  width?: number;
+  height: number;
+  index: number;
+  total: number;
+  onPress: (uri: string) => void;
+}): JSX.Element {
+  const url = useStorageUrl(path);
+  const muted = useThemeColor("muted");
+  return (
+    <ScalePressable
+      onPress={() => {
+        if (url && !isVideo) onPress(url);
+      }}
+      scaleTo={0.99}
+      className="relative overflow-hidden rounded-2xl border border-border bg-surface-secondary"
+      style={{ width: width ?? "100%", height }}
+    >
+      {url && !isVideo ? (
+        <Image source={{ uri: url }} resizeMode="cover" style={{ width: "100%", height: "100%" }} />
+      ) : (
+        <View className="flex-1 items-center justify-center gap-1.5">
+          <PortalIcon name={isVideo ? "videocam-outline" : "image-outline"} size={28} color={muted} />
+          <Text className="text-[11.5px] text-muted">
+            {isVideo ? "Vídeo adjunto" : "Cargando visual…"}
+          </Text>
+        </View>
+      )}
+      {total > 1 ? (
+        <View className="absolute right-2.5 top-2.5 rounded-full bg-black/65 px-2.5 py-1">
+          <Text className="text-[10.5px] font-semibold text-white">
+            {index + 1} / {total}
+          </Text>
+        </View>
+      ) : null}
+      {url && !isVideo ? (
+        <View className="absolute bottom-2.5 right-2.5 flex-row items-center gap-1 rounded-full bg-black/60 px-2 py-1">
+          <PortalIcon name="open-outline" size={11} color="#ffffff" />
+          <Text className="text-[10px] font-medium text-white">Ampliar</Text>
+        </View>
+      ) : null}
+    </ScalePressable>
   );
 }
 
@@ -303,6 +380,54 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
         {verdict ? <Tone label={verdict.label} tone={verdict.tone} /> : null}
         {item.campaign ? <Tone label={item.campaign} tone="default" /> : null}
       </View>
+
+      {(() => {
+        const media = collectContentMedia(current);
+        if (media.length === 0) return null;
+        const h =
+          current.format === "historia" || current.format === "reel"
+            ? 340
+            : current.format === "video"
+              ? 220
+              : 300;
+        if (media.length === 1) {
+          return (
+            <ContentMediaSlide
+              path={media[0].path}
+              isVideo={media[0].isVideo}
+              height={h}
+              index={0}
+              total={1}
+              onPress={setViewer}
+            />
+          );
+        }
+        return (
+          <View className="gap-1.5">
+            <Text className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted">
+              Creatividades ({media.length})
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10 }}
+            >
+              {media.map((m, idx) => (
+                <ContentMediaSlide
+                  key={`${m.path}-${idx}`}
+                  path={m.path}
+                  isVideo={m.isVideo}
+                  width={260}
+                  height={h}
+                  index={idx}
+                  total={media.length}
+                  onPress={setViewer}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        );
+      })()}
 
       {item.objective ? (
         <View className="rounded-2xl bg-surface-secondary p-3.5">

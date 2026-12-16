@@ -807,6 +807,7 @@ pub struct SchwarckApp {
     pub timer_pomodoro_mode: bool,
     pub timer_picker_open: bool,
     pub timer_pop: timer_pop::TimerPopState,
+    pub timer_btn_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<gpui::Pixels>>>>,
     pub customer_modal: Option<customer_modal::CustomerModalState>,
     pub active_modal: Option<ModalKind>,
     pub syncing: bool,
@@ -821,6 +822,7 @@ pub struct SchwarckApp {
     /// Archivos de Storage que se están bajando a la carpeta `media` (por id de `crm_files`).
     pub files_fetching: std::collections::HashSet<String>,
     pub tabs_reg: TabsRegistry,
+    pub area_sizes: schwarck_ui::AreaSizeRegistry,
     pub nav_seq: u64,
     pub switch_seq: u64,
     pub last_toggled_switch: Option<&'static str>,
@@ -1286,6 +1288,7 @@ impl SchwarckApp {
             timer_pomodoro_mode: false,
             timer_picker_open: false,
             timer_pop,
+            timer_btn_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             customer_modal: None,
             active_modal: None,
             syncing: false,
@@ -1295,6 +1298,7 @@ impl SchwarckApp {
             files_flushing: false,
             files_fetching: std::collections::HashSet::new(),
             tabs_reg: TabsRegistry::new(),
+            area_sizes: schwarck_ui::AreaSizeRegistry::new(),
             nav_seq: 1,
             switch_seq: 0,
             last_toggled_switch: None,
@@ -6137,7 +6141,7 @@ impl Render for SchwarckApp {
                                         if self.dnd_status.active { Tone::Warning } else { Tone::Danger },
                                         p,
                                     ))
-                                    .child(timer_el)
+                                    .child(schwarck_ui::bounds_anchor(self.timer_btn_bounds.clone(), timer_el))
                                     .child(sync_btn)
                                     .child(create_split)
                                     .child(
@@ -6447,13 +6451,14 @@ impl Render for SchwarckApp {
                     )
                     .with_priority(28),
                 )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(66.0))
-                        .right(px(right_px))
-                        .child(content),
-                );
+                .child(schwarck_ui::island_popover_frame(
+                    66.0,
+                    (pop == IslandPopover::Timer).then(|| {
+                        schwarck_ui::centered_popover_left(self.timer_btn_bounds.get(), 348.0, self.view_w, right_px)
+                    }),
+                    right_px,
+                    content,
+                ));
         }
 
         // El editor de documentos: su barra, la navegación de abajo, el panel como hoja y sus diálogos.
@@ -6574,6 +6579,23 @@ impl Render for SchwarckApp {
 }
 
 fn main() {
+    // Guarda cualquier pánico no controlado en `%LOCALAPPDATA%/Schwarck/crash.log` (junto al hook por defecto)
+    // para diagnosticar cierres en Windows aunque el ejecutable release no tenga consola.
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)
+        {
+            let dir = base.join("Schwarck");
+            let _ = std::fs::create_dir_all(&dir);
+            let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+            let line = format!("[{ts}] PANIC: {info}\n");
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+        }
+        prev_hook(info);
+    }));
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -8322,6 +8344,76 @@ mod create_panel_tests {
             cx.notify();
         });
         frames(cx);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn pages_insert_all_blocks_and_table_no_panic(cx: &mut TestAppContext) {
+        let _turn = APP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("schwarck-pg-repro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: protegido por APP_LOCK.
+        unsafe { std::env::set_var("SCHWARCK_DB_PATH", dir.join("t.db")) };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            schwarck_ui::load_fonts(cx);
+        });
+        let (app, cx) = cx.add_window_view(|window, cx| SchwarckApp::new(window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
+        let frames = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..4 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+        };
+        app.update(cx, |a, cx| {
+            a.go_section(Section::Paginas, cx);
+            a.create_page_now(&schwarck_core::pages::PageScope::default(), "blank", cx);
+        });
+        frames(cx);
+        // Probar abrir picker con "/" y elegir "table", "bookmark", "video", "toc", "divider", "toggle", "callout", "code", "quote", "todo", "h1".."h3", "bullet", "number"
+        for kind in ["table", "bookmark", "video", "toc", "divider", "toggle", "callout", "code", "quote", "todo", "h1", "h2", "h3", "bullet", "number"] {
+            eprintln!(">>> testing kind={kind}");
+            let bid = app.read_with(cx, |a, _| {
+                let pid = a.page_open.as_deref().unwrap();
+                let pg = schwarck_core::pages::find_page(&a.snapshot.pages, pid).unwrap();
+                schwarck_core::pages::b_str(pg.blocks.last().unwrap(), "id").to_string()
+            });
+            app.update_in(cx, |a, win, cx| {
+                a.page_activate(&bid, Some(0), win, cx);
+            });
+            frames(cx);
+            app.update_in(cx, |a, win, cx| {
+                a.open_pick(crate::pages_view::Pick::Kinds { block: bid.clone(), slash: true }, crate::pages_view::At::Block, win, cx);
+                a.page_convert(&bid, kind, win, cx);
+                a.pages_ui.menu = None;
+            });
+            frames(cx);
+        }
+        // Activar celda de tabla, escribir texto, activar body de toggle, cambiar tema
+        let tbl_id = app.read_with(cx, |a, _| {
+            let pid = a.page_open.as_deref().unwrap();
+            let pg = schwarck_core::pages::find_page(&a.snapshot.pages, pid).unwrap();
+            pg.blocks.iter().find(|b| schwarck_core::pages::b_kind(b) == "table").map(|b| schwarck_core::pages::b_str(b, "id").to_string()).unwrap()
+        });
+        app.update_in(cx, |a, win, cx| {
+            a.page_activate_field(&tbl_id, crate::pages_view::Field::Cell(0, 0), None, win, cx);
+        });
+        frames(cx);
+        app.update_in(cx, |a, win, cx| {
+            a.page_activate_field(&tbl_id, crate::pages_view::Field::Cell(1, 2), None, win, cx);
+        });
+        frames(cx);
+        // Simular pasar el cursor por encima de la tabla (regresión del crash `must call prepaint before paint`).
+        let mut y = 260.0_f32;
+        while y <= 760.0 {
+            cx.simulate_mouse_move(gpui::point(gpui::px(640.0), gpui::px(y)), None, gpui::Modifiers::default());
+            y += 40.0;
+        }
+        frames(cx);
+        // Comprobar que el botón del temporizador registra sus bounds para centrar el pop-up.
+        assert!(app.read_with(cx, |a, _| a.timer_btn_bounds.get().is_some()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

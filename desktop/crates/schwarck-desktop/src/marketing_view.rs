@@ -88,8 +88,8 @@ pub struct MkUi {
     pub b_loaded: Option<String>,
 }
 
-/// Los de varias líneas (y sus filas).
-pub const BRAND_AREAS: [(&str, usize); 6] = [("tone", 2), ("audience", 2), ("pillars", 3), ("hashtags", 2), ("hashtagSets", 3), ("guidelines", 3)];
+/// Los de varias líneas (y sus filas por defecto, holgadas y redimensionables).
+pub const BRAND_AREAS: [(&str, usize); 8] = [("fonts", 2), ("tone", 4), ("audience", 4), ("pillars", 5), ("cta", 2), ("hashtags", 3), ("hashtagSets", 5), ("guidelines", 6)];
 
 impl MkUi {
     pub fn new(window: &mut Window, cx: &mut Context<SchwarckApp>, view: &'static str, brand: String, period: &'static str) -> Self {
@@ -129,14 +129,12 @@ impl MkUi {
             })
             .detach();
         }
-        let placeholders: [(&str, &str); 11] = [
+        let placeholders: [(&str, &str); 9] = [
             ("name", ""),
             ("handle", "@marca"),
             ("industry", ""),
-            ("fonts", ""),
             ("cadence", "0"),
             ("followers", "0"),
-            ("cta", ""),
             ("link", "https://…"),
             ("primary", ""),
             ("secondary", ""),
@@ -2265,10 +2263,8 @@ impl SchwarckApp {
                         "name" => b.name.clone(),
                         "handle" => b.handle.clone(),
                         "industry" => b.industry.clone(),
-                        "fonts" => b.fonts.clone(),
                         "cadence" => num(b.cadence),
                         "followers" => num(b.followers),
-                        "cta" => b.cta.clone(),
                         "link" => b.link.clone(),
                         "primary" => if b.colors.primary.is_empty() { "#000000".into() } else { b.colors.primary.clone() },
                         "secondary" => if b.colors.secondary.is_empty() { "#000000".into() } else { b.colors.secondary.clone() },
@@ -2278,9 +2274,11 @@ impl SchwarckApp {
                 }
                 for (key, st) in self.mk.b_areas.clone() {
                     let v = match key {
+                        "fonts" => b.fonts.clone(),
                         "tone" => b.tone.clone(),
                         "audience" => b.audience.clone(),
                         "pillars" => b.pillars.clone(),
+                        "cta" => b.cta.clone(),
                         "hashtags" => b.hashtags.clone(),
                         "hashtagSets" => b.hashtag_sets.clone(),
                         _ => b.guidelines.clone(),

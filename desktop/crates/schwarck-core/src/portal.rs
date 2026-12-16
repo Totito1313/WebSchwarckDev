@@ -1263,6 +1263,8 @@ pub struct SyncReport {
     pub docs: usize,
     pub to_portal: usize,
     pub to_negocio: usize,
+    pub posts_synced: usize,
+    pub media_synced: usize,
     pub differ: Vec<Differ>,
 }
 
@@ -1277,6 +1279,12 @@ impl SyncReport {
         }
         if self.docs > 0 {
             parts.push(plural(self.docs, "documento al día", "documentos al día"));
+        }
+        if self.posts_synced > 0 {
+            parts.push(plural(self.posts_synced, "publicación sincronizada", "publicaciones sincronizadas"));
+        }
+        if self.media_synced > 0 {
+            parts.push(plural(self.media_synced, "imagen copiada", "imágenes copiadas"));
         }
         if self.to_portal > 0 {
             parts.push(format!("datos a {}", plural(self.to_portal, "portal", "portales")));

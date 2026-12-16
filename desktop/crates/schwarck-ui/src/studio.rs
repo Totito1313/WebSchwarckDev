@@ -6,14 +6,16 @@
 //!   barra flotante de inserción rápida (`floating_insert_dock`) e insignias de método de cobro (`payment_method_badge`).
 
 use crate::{
-    BtnVariant, ChipSize, ChipVariant, IconName, Palette, Pressable, Radius, Space, TextStyle, Tone,
+    BtnVariant, ChipSize, ChipVariant, IconName, Palette, Pressable, Radius, ScrollArea, Space, TextStyle, Tone,
     UiTokenExt, color_from_hex, hero_chip_sized, icon, separator_h,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, px,
+    AnyElement, Bounds, BoxShadow, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, canvas, div, point, px,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 /* ── Pop-up del temporizador (barra superior) ──────────────────────────── */
 
@@ -134,6 +136,7 @@ pub fn timer_task_row(
     div()
         .id(id)
         .w_full()
+        .flex_none()
         .rounded_token(Radius::Control)
         .bg(if active { p.accent_soft } else { p.surface_secondary.opacity(0.65) })
         .border_1()
@@ -908,14 +911,15 @@ pub fn timer_popover_body(
             .into_any_element()
     } else {
         div()
-            .id("tm-pop-list")
             .w_full()
-            .max_h(px(196.0))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .children(task_rows)
+            .child(
+                ScrollArea::vertical("tm-pop-list", p.overlay)
+                    .max_height(px(210.0))
+                    .gap(Space::Xs)
+                    .shadow_depth(22.0)
+                    .radius(Radius::Control)
+                    .children(task_rows),
+            )
             .into_any_element()
     };
     div()
@@ -1304,4 +1308,91 @@ pub fn editor_panel_chip(
         .child(icon(ico, 14.0, fg))
         .children(label.map(|l| div().whitespace_nowrap().child(l)))
         .pressable(None, 999.0, p)
+}
+
+/* ── Helpers seguros de layout, anclaje y acordeón ─────────────────────── */
+
+/// Cabecera de botones de borrar columna en tablas de Páginas.
+/// Mantiene `display: flex` en todo momento (nunca `.hidden()` -> `.flex()` en `group_hover`)
+/// porque en GPUI 0.3.15 saltar `prepaint` y luego pintar dispara `panic!("must call prepaint before paint")`.
+pub fn table_col_head_row(group: SharedString) -> Div {
+    div()
+        .flex()
+        .h(px(16.0))
+        .opacity(0.0)
+        .group_hover(group, |s| s.opacity(1.0))
+}
+
+/// Envuelve un botón/píldora y registra sus `Bounds<Pixels>` en pantalla sin alterar su tamaño ni eventos.
+pub fn bounds_anchor(slot: Rc<Cell<Option<Bounds<Pixels>>>>, child: AnyElement) -> Div {
+    div()
+        .relative()
+        .child(child)
+        .child(
+            canvas(
+                move |bounds, _window, _cx| {
+                    slot.set(Some(bounds));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+}
+
+/// Calcula la coordenada `left` (px) para centrar un popover de ancho `pop_w` exactamente debajo
+/// de `anchor`, acotado dentro de `[12, view_w - pop_w - 12]`. Si aún no hay `anchor`, usa `fallback_right`.
+pub fn centered_popover_left(anchor: Option<Bounds<Pixels>>, pop_w: f32, view_w: f32, fallback_right: f32) -> f32 {
+    let raw = match anchor {
+        Some(b) => f32::from(b.origin.x) + f32::from(b.size.width) * 0.5 - pop_w * 0.5,
+        None => view_w - fallback_right - pop_w,
+    };
+    let max_left = (view_w - pop_w - 12.0).max(12.0);
+    raw.clamp(12.0, max_left)
+}
+
+/// Contenedor absoluto para el popover de la barra superior (anclado por `left` centrado o `right`).
+pub fn island_popover_frame(top_px: f32, left_px: Option<f32>, right_px: f32, content: AnyElement) -> Div {
+    let base = div().absolute().top(px(top_px)).child(content);
+    match left_px {
+        Some(l) => base.left(px(l)),
+        None => base.right(px(right_px)),
+    }
+}
+
+/// Tarjeta acordeón unificada (cabecera + cuerpo desplegable con el mismo ancho, borde y radios).
+/// Evita el desajuste visual donde el cuerpo salía más estrecho y despegado de la fila superior.
+pub fn accordion_item_shell(
+    open: bool,
+    seq: u64,
+    key: impl Into<SharedString>,
+    header: AnyElement,
+    body: Option<AnyElement>,
+    p: Palette,
+) -> Div {
+    let k: SharedString = key.into();
+    let mut wrap = div()
+        .w_full()
+        .rounded_token(Radius::Card)
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .when(open, |d| {
+            d.my(px(4.0))
+                .bg(p.surface_secondary)
+                .border_1()
+                .border_color(p.border)
+        })
+        .child(header);
+    if open
+        && let Some(content) = body
+    {
+        wrap = wrap
+            .child(separator_h(p))
+            .child(crate::motion::animate_panel_swap(
+                ElementId::Name(format!("acc-body-{k}-{seq}").into()),
+                div().w_full().p_token(Space::L).child(content),
+            ));
+    }
+    wrap
 }

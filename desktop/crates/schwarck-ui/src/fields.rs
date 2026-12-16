@@ -18,11 +18,16 @@ use crate::pickers::{days_in_month, month_name_es, step_month, weekday_monday_ze
 use crate::tokens::{ControlSize, Palette, Radius, Space, UiTokenExt};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, Anchored, AnchoredPositionMode, AnyElement, Bounds, BoxShadow, Deferred, Div,
-    ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, anchored, deferred, div, hsla,
-    point, px, rgb, size,
+    Anchor, Anchored, AnchoredPositionMode, AnyElement, App, Bounds, BoxShadow, CursorStyle,
+    Deferred, DispatchPhase, Div, Element, ElementId, FontWeight, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, SharedString, Stateful,
+    StatefulInteractiveElement, Style, Styled, Window, anchored, deferred, div, fill, hsla, point,
+    px, rgb, size,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 /// Alto de `Input`/`Select.Trigger`/`DateField.Group` (`ControlSize::Md` = 36 px).
 pub const FIELD_HEIGHT: f32 = ControlSize::Md.height();
@@ -724,6 +729,232 @@ pub fn currency_segment_content(code: &str) -> Div {
         .gap(px(8.0))
         .child(currency_coin(code, 20.0))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(code.to_string()))
+}
+
+/* ── Áreas de texto redimensionables (arrastre + expandir/contraer) ────── */
+
+/// Registro de altos personalizados (px) de cajas de texto multilínea.
+#[derive(Debug, Default, Clone)]
+pub struct AreaSizeRegistry {
+    heights: Rc<RefCell<HashMap<u64, f32>>>,
+    drag: Rc<RefCell<Option<(u64, f32, f32)>>>,
+}
+
+impl AreaSizeRegistry {
+    pub const MIN_H: f32 = 72.0;
+    pub const MAX_H: f32 = 560.0;
+    pub const EXPANDED_H: f32 = 280.0;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn height_of(&self, key: u64) -> Option<f32> {
+        self.heights.borrow().get(&key).copied()
+    }
+
+    pub fn set_height(&self, key: u64, h: f32) {
+        self.heights.borrow_mut().insert(key, h.clamp(Self::MIN_H, Self::MAX_H));
+    }
+
+    pub fn toggle_expand(&self, key: u64) {
+        let mut map = self.heights.borrow_mut();
+        match map.get(&key).copied() {
+            Some(h) if h >= Self::EXPANDED_H - 12.0 => {
+                map.remove(&key);
+            }
+            _ => {
+                map.insert(key, Self::EXPANDED_H);
+            }
+        }
+    }
+
+    pub fn is_expanded(&self, key: u64) -> bool {
+        self.heights.borrow().get(&key).is_some_and(|&h| h >= Self::EXPANDED_H - 12.0)
+    }
+}
+
+struct AreaResizeGrip {
+    id: ElementId,
+    key: u64,
+    base_h: f32,
+    reg: AreaSizeRegistry,
+    color: gpui::Hsla,
+}
+
+impl Element for AreaResizeGrip {
+    type RequestLayoutState = ();
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = px(44.0).into();
+        style.size.height = px(14.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _state: &mut (),
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Hitbox {
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _state: &mut (),
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        _cx: &mut App,
+    ) {
+        window.set_cursor_style(CursorStyle::ResizeUpDown, hitbox);
+        // Dos líneas horizontales sutiles centradas + manija derecha para indicar arrastre vertical.
+        let cx_mid = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
+        let cy_mid = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
+        let active = self.reg.drag.borrow().is_some_and(|(k, _, _)| k == self.key);
+        let col = if active || hitbox.is_hovered(window) {
+            self.color.opacity(0.9)
+        } else {
+            self.color.opacity(0.4)
+        };
+        for dy in [-2.0_f32, 2.0_f32] {
+            let b = Bounds::new(point(px(cx_mid - 14.0), px(cy_mid + dy)), size(px(28.0), px(2.0)));
+            window.paint_quad(fill(b, col).corner_radii(px(2.0)));
+        }
+
+        let (hb, key, base_h, reg) = (hitbox.clone(), self.key, self.base_h, self.reg.clone());
+        let reg_down = reg.clone();
+        window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left && hb.is_hovered(window) {
+                if ev.click_count >= 2 {
+                    reg_down.heights.borrow_mut().remove(&key);
+                } else {
+                    let cur = reg_down.height_of(key).unwrap_or(base_h);
+                    *reg_down.drag.borrow_mut() = Some((key, f32::from(ev.position.y), cur));
+                }
+                window.refresh();
+                cx.stop_propagation();
+            }
+        });
+        let reg_move = reg.clone();
+        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, _cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if let Some((dk, start_y, start_h)) = *reg_move.drag.borrow()
+                && dk == key
+            {
+                let dy = f32::from(ev.position.y) - start_y;
+                reg_move.set_height(key, start_h + dy);
+                window.refresh();
+            }
+        });
+        window.on_mouse_event(move |_ev: &MouseUpEvent, phase, window, _cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let mut d = reg.drag.borrow_mut();
+            if d.is_some_and(|(dk, _, _)| dk == key) {
+                *d = None;
+                window.refresh();
+            }
+        });
+    }
+}
+
+/// Marco de `TextArea` redimensionable con borde HeroUI, barra inferior sutil de arrastre vertical
+/// (doble clic vuelve al tamaño natural) y botón compacto `Expandir` / `Contraer`.
+pub fn resizable_field_frame(
+    key: u64,
+    control: AnyElement,
+    focused: bool,
+    reg: &AreaSizeRegistry,
+    p: Palette,
+) -> Div {
+    let expanded = reg.is_expanded(key);
+    let reg_btn = reg.clone();
+    let hover_bg = p.surface_tertiary.opacity(0.75);
+    let toggle = div()
+        .id(ElementId::Name(format!("ta-exp-{key}").into()))
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .flex()
+        .items_center()
+        .gap(px(3.0))
+        .text_size(px(10.5))
+        .text_color(p.muted)
+        .child(icon(if expanded { IconName::ChevronUp } else { IconName::ChevronDown }, 10.0, p.muted))
+        .child(if expanded { "Contraer" } else { "Expandir" })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_ev, window, cx| {
+            reg_btn.toggle_expand(key);
+            window.refresh();
+            cx.stop_propagation();
+        });
+    let grip = AreaResizeGrip {
+        id: ElementId::Name(format!("ta-grip-{key}").into()),
+        key,
+        base_h: 112.0,
+        reg: reg.clone(),
+        color: p.muted,
+    };
+    let footer = div()
+        .w_full()
+        .h(px(20.0))
+        .px(px(6.0))
+        .border_t_1()
+        .border_color(p.border.opacity(0.45))
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().w(px(58.0)))
+        .child(grip)
+        .child(toggle);
+    let mut frame = div()
+        .w_full()
+        .min_w(px(0.0))
+        .min_h(px(72.0))
+        .rounded(px(FIELD_RADIUS))
+        .bg(p.field_bg)
+        .text_sm()
+        .text_color(p.fg)
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(div().w_full().min_w(px(0.0)).flex_1().child(control))
+        .child(footer);
+    if focused {
+        frame = frame.shadow(p.field_focus_ring());
+    } else {
+        let fh = p.field_hover;
+        frame = frame.hover(move |s| s.bg(fh));
+    }
+    frame
 }
 
 #[cfg(test)]

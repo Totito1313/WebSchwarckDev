@@ -83,9 +83,18 @@ export interface PortalReport {
   notes?: string | null;
 }
 
+export interface PortalContentAsset {
+  path?: string | null;
+  url?: string | null;
+  kind?: "image" | "video" | string | null;
+  name?: string | null;
+  order?: number | null;
+}
+
 export interface PortalContent {
   id: string;
   client_id: string;
+  crm_post_id?: string | null;
   title: string;
   date?: string | null;
   time?: string | null;
@@ -104,6 +113,8 @@ export interface PortalContent {
   campaign?: string | null;
   notes?: string | null;
   link?: string | null;
+  image_url?: string | null;
+  assets?: (PortalContentAsset | string)[] | null;
   refs?: { url: string; label?: string }[] | null;
   production?: Record<string, unknown> | null;
   origin?: "studio" | "client" | string;
