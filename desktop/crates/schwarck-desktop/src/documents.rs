@@ -357,7 +357,7 @@ pub fn render_documents(app: &SchwarckApp, doc_type: &'static str, p: Palette, c
                 IconName::FileText,
                 format!("Todavía no hay {}", plural(doc_type).to_lowercase()),
                 "Se numeran solas por tipo y año, y se comparten con un enlace para ver, pagar o firmar.",
-                Some(new_btn("dc-emp", None, cx)),
+                Some(new_btn("dc-emp", Some(IconName::Plus), cx)),
                 p,
             ))
             .into_any_element();
@@ -1281,7 +1281,7 @@ fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocT
     };
     let mut dl = div().self_end().mt(px(16.0)).w_full().max_w(px(320.0)).flex().flex_col().gap_token(Space::Xs).text_sm();
     for (label, x) in entries {
-        if x.abs() > 0.004 || x == t.subtotal {
+        if label == "Subtotal" || x.abs() > 0.004 {
             dl = dl.child(line(label, money(x, cur), false));
         }
     }

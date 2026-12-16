@@ -378,7 +378,11 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, toolbar: Toolbar, p: P
         .map(|(ri, CustomerRow { c, s })| {
             let is_sel = app.selected_ids.contains(&c.id);
             let menu_open = app.customer_row_menu.as_deref() == Some(c.id.as_str());
-            let sub = [&c.company, &c.email, &c.phone].into_iter().find(|x| !x.is_empty()).cloned().unwrap_or_else(|| "—".into());
+            let sub: Option<String> = [&c.company, &c.email, &c.phone]
+                .into_iter()
+                .map(|x| x.trim())
+                .find(|x| !x.is_empty() && !x.eq_ignore_ascii_case(c.name.trim()))
+                .map(str::to_string);
             let muted_or = |v: &str| if v.is_empty() { "—".to_string() } else { v.to_string() };
 
             let cid_sel = c.id.clone();
@@ -405,7 +409,7 @@ fn render_grid(app: &SchwarckApp, rows: Vec<CustomerRow>, toolbar: Toolbar, p: P
                             .flex()
                             .flex_col()
                             .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone()))
-                            .child(div().truncate().text_xs().text_color(p.muted).child(sub)),
+                            .when_some(sub, |d, s| d.child(div().truncate().text_xs().text_color(p.muted).child(s))),
                     )
                     .into_any_element(),
             ];
@@ -698,9 +702,15 @@ fn contact_panel(c: &Customer, p: Palette, cx: &mut Context<SchwarckApp>) -> Div
         entries.push((IconName::MapPin, c.address.clone(), None));
     }
 
-    let mut body = div().flex().flex_col().gap_token(Space::Xs);
+    let mut body = div().flex().flex_col().gap_token(Space::M);
     body = if entries.is_empty() {
-        body.child(muted_text("Sin datos de contacto.", p))
+        let cid_add = c.id.clone();
+        body.child(muted_text("Sin datos de contacto.", p)).child(
+            div().flex().child(
+                hero_button_icon("cu-ct-add", IconName::Plus, "Añadir contacto", BtnVariant::Secondary, p)
+                    .on_click(cx.listener(move |this, _ev, w, cx| this.open_edit_customer(&cid_add, w, cx))),
+            ),
+        )
     } else {
         body.child(div().flex().flex_col().gap_token(Space::S).text_sm().children(entries.into_iter().enumerate().map(|(i, (ico, text, href))| {
             let line = div().flex().items_start().gap_token(Space::S).child(div().mt(px(2.0)).flex_none().child(icon(ico, 16.0, p.muted)));

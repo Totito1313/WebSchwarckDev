@@ -37,7 +37,7 @@ use schwarck_ui::{Pressable, Tip,
     list_actions_header, list_plain_header, list_select_cell, list_select_header,
     milestone_progress_bar, mini_proportion_bar, person_avatar, icon_panel, icon_tile,
     separator_h, sw_figure, soft_chip, switch_field,
-    toggle_button_group, toggle_group_item_compact, FillRows, widget_columns, widget_more_link, widget_pro,
+    toggle_button_group, toggle_group_item_compact, FillRows, widget_columns, widget_footer, widget_more_link, widget_pro,
 };
 use std::collections::BTreeMap;
 
@@ -1207,7 +1207,7 @@ fn render_home_widget_slot(
                             })),
                     )
                     .child(
-                        combobox_trigger("ht-cbx-trig", "Selección", tasks_sel_count, cbx_open, p)
+                        combobox_trigger("ht-cbx-trig", "Seleccionar", tasks_sel_count, cbx_open, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("home-tasks", cx))),
                     );
 
@@ -1350,23 +1350,25 @@ fn render_home_widget_slot(
                                             .flex()
                                             .items_center()
                                             .gap(px(7.0))
-                                            .child(
-                                                hero_checkbox(
-                                                    ElementId::Name(format!("ht-sel-{}", t.id).into()),
-                                                    "",
-                                                    None,
-                                                    if is_checked { CheckState::Checked } else { CheckState::Unchecked },
-                                                    false,
-                                                    false,
-                                                    p,
+                                            .when(tasks_sel_count > 0 || cbx_open, |d| {
+                                                d.child(
+                                                    hero_checkbox(
+                                                        ElementId::Name(format!("ht-sel-{}", t.id).into()),
+                                                        "",
+                                                        None,
+                                                        if is_checked { CheckState::Checked } else { CheckState::Unchecked },
+                                                        false,
+                                                        false,
+                                                        p,
+                                                    )
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                        if !this.home_editing {
+                                                            this.toggle_home_bulk_id(HomeBulkKind::Tasks, &tid_chk, cx);
+                                                        }
+                                                    })),
                                                 )
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                                    if !this.home_editing {
-                                                        this.toggle_home_bulk_id(HomeBulkKind::Tasks, &tid_chk, cx);
-                                                    }
-                                                })),
-                                            )
+                                            })
                                             .child(
                                                 div()
                                                     .id(ElementId::Name(format!("ht-done-{}", t.id).into()))
@@ -1607,26 +1609,16 @@ fn render_home_widget_slot(
                                     .into_any_element()
                             }),
                     )
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .pt_token(Space::S)
-                            .border_t_1()
-                            .border_color(p.separator)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_token(Space::S)
-                            .child(div().text_xs().text_color(p.muted).child(format!("{total_open} pendientes · {doing_n} en curso")))
-                            .child(
-                                hero_button_icon("ht-foot-add", IconName::Plus, "Tarea", BtnVariant::Tertiary, p)
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        if !this.home_editing {
-                                            this.open_modal(ModalKind::NewTask, w, cx);
-                                        }
-                                    })),
-                            ),
-                    )
+                    .child(widget_footer(
+                        format!("{total_open} pendientes · {doing_n} en curso"),
+                        hero_button_icon("ht-foot-add", IconName::Plus, "Tarea", BtnVariant::Tertiary, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| {
+                                if !this.home_editing {
+                                    this.open_modal(ModalKind::NewTask, w, cx);
+                                }
+                            })),
+                        p,
+                    ))
                     .into_any_element()
             };
 
@@ -2636,6 +2628,16 @@ fn render_home_widget_slot(
         "followups" => {
             let mut due_leads: Vec<_> = app.snapshot.leads.iter().filter(|l| l.is_due(&today)).collect();
             due_leads.sort_by(|a, b| a.next_at.cmp(&b.next_at));
+            let due_n = due_leads.len();
+            let mut upcoming_leads: Vec<_> = app
+                .snapshot
+                .leads
+                .iter()
+                .filter(|l| l.is_open() && !l.is_due(&today) && l.next_at.as_deref().is_some_and(|d| !d.is_empty()))
+                .collect();
+            upcoming_leads.sort_by(|a, b| a.next_at.cmp(&b.next_at));
+            let upcoming_n = upcoming_leads.len();
+            due_leads.extend(upcoming_leads);
 
             let act = widget_header_with_ctx(
                 "followups",
@@ -2648,41 +2650,87 @@ fn render_home_widget_slot(
                 p,
                 cx,
             );
+            let upcoming_lbl = crate::shared::count_text(upcoming_n, "próximo", "próximos");
+            let foot_caption = if due_n == 0 {
+                upcoming_lbl
+            } else if upcoming_n > 0 {
+                format!("{due_n} para hoy · {upcoming_lbl}")
+            } else {
+                format!("{due_n} para hoy")
+            };
 
             WidgetFrame::new(
                 "Para hoy",
                 wsz,
                 if due_leads.is_empty() {
-                    empty_state(IconName::Bell, "Todo al día", "Los seguimientos de leads que toquen hoy salen aquí.", None, p).into_any_element()
-                } else {
-                    div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::S).child(
-                        FillRows::new("hf-rows", shown.lines()).columns(shown.columns()).children(due_leads.into_iter().map(|l| {
-                            let lid = l.id.clone();
-                            let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
-                            let late = next_iso < today.as_str();
-                            div()
-                                .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
-                                .px_token(Space::S)
-                                .py(px(7.0))
-                                .rounded_token(Radius::Control)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_secondary))
-                                .on_click(cx.listener(move |this, _ev, window, cx| {
+                    empty_state(
+                        IconName::Bell,
+                        "Todo al día",
+                        "Los seguimientos de leads que toquen hoy salen aquí.",
+                        Some(
+                            hero_button_icon("hf-emp-add", IconName::Plus, "Lead", BtnVariant::Secondary, p)
+                                .on_click(cx.listener(|this, _ev, w, cx| {
                                     if !this.home_editing {
-                                        this.open_lead(&lid, window, cx);
+                                        this.open_modal(ModalKind::NewLead, w, cx);
                                     }
                                 }))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(person_avatar(&l.display_name(), p))
-                                .child(
-                                    row_text(l.display_name(), if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() }, p),
-                                )
-                                .child(soft_chip(schwarck_core::models::follow_text(next_iso, &today), if late { Tone::Danger } else { Tone::Warning }, p))
-                        })),
+                                .into_any_element(),
+                        ),
+                        p,
                     )
                     .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .gap_token(Space::S)
+                        .child(
+                            FillRows::new("hf-rows", shown.lines()).columns(shown.columns()).children(due_leads.into_iter().take(schwarck_ui::FILL_MAX).map(|l| {
+                                let lid = l.id.clone();
+                                let next_iso = l.next_at.as_deref().unwrap_or(today.as_str());
+                                let tone = if next_iso < today.as_str() {
+                                    Tone::Danger
+                                } else if next_iso == today.as_str() {
+                                    Tone::Warning
+                                } else {
+                                    Tone::Default
+                                };
+                                div()
+                                    .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
+                                    .px_token(Space::S)
+                                    .py(px(7.0))
+                                    .rounded_token(Radius::Control)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.surface_secondary))
+                                    .on_click(cx.listener(move |this, _ev, window, cx| {
+                                        if !this.home_editing {
+                                            this.open_lead(&lid, window, cx);
+                                        }
+                                    }))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(person_avatar(&l.display_name(), p))
+                                    .child(
+                                        row_text(l.display_name(), if l.next_note.is_empty() { "Seguimiento".into() } else { l.next_note.clone() }, p),
+                                    )
+                                    .child(soft_chip(schwarck_core::models::follow_text(next_iso, &today), tone, p))
+                            })),
+                        )
+                        .child(widget_footer(
+                            foot_caption,
+                            hero_button_icon("hf-foot-add", IconName::Plus, "Lead", BtnVariant::Tertiary, p)
+                                .on_click(cx.listener(|this, _ev, w, cx| {
+                                    if !this.home_editing {
+                                        this.open_modal(ModalKind::NewLead, w, cx);
+                                    }
+                                })),
+                            p,
+                        ))
+                        .into_any_element()
                 },
                 p,
             )
@@ -2986,23 +3034,25 @@ fn render_home_widget_slot(
                                     .items_center()
                                     .justify_between()
                                     .gap_token(Space::S)
-                                    .child(
-                                        hero_checkbox(
-                                            ElementId::Name(format!("hr-chk-{}", d.id).into()),
-                                            "",
-                                            None,
-                                            if is_checked { CheckState::Checked } else { CheckState::Unchecked },
-                                            false,
-                                            false,
-                                            p,
+                                    .when(rec_sel_count > 0 || cbx_open, |d_row| {
+                                        d_row.child(
+                                            hero_checkbox(
+                                                ElementId::Name(format!("hr-chk-{}", d.id).into()),
+                                                "",
+                                                None,
+                                                if is_checked { CheckState::Checked } else { CheckState::Unchecked },
+                                                false,
+                                                false,
+                                                p,
+                                            )
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                if !this.home_editing {
+                                                    this.toggle_home_bulk_id(HomeBulkKind::Receivable, &did_chk, cx);
+                                                }
+                                            })),
                                         )
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            if !this.home_editing {
-                                                this.toggle_home_bulk_id(HomeBulkKind::Receivable, &did_chk, cx);
-                                            }
-                                        })),
-                                    )
+                                    })
                                     .child(
                                         row_text(cust.to_string(), format!("{num} · vence {due_lbl}"), p),
                                     )
@@ -3138,26 +3188,16 @@ fn render_home_widget_slot(
                                 row
                             }))),
                     )
-                    .child(
-                        div()
-                            .px_token(Space::S)
-                            .pt_token(Space::S)
-                            .border_t_1()
-                            .border_color(p.separator)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_token(Space::S)
-                            .child(div().text_xs().text_color(p.muted).child("Clic derecho o ⋯ para cobrar"))
-                            .child(
-                                hero_button_icon("hr-foot-new", IconName::Plus, "Factura", BtnVariant::Tertiary, p)
-                                    .on_click(cx.listener(|this, _ev, w, cx| {
-                                        if !this.home_editing {
-                                            this.open_modal(ModalKind::NewDoc("invoice"), w, cx);
-                                        }
-                                    })),
-                            ),
-                    )
+                    .child(widget_footer(
+                        "Clic derecho o ⋯ para cobrar",
+                        hero_button_icon("hr-foot-new", IconName::Plus, "Factura", BtnVariant::Tertiary, p)
+                            .on_click(cx.listener(|this, _ev, w, cx| {
+                                if !this.home_editing {
+                                    this.open_modal(ModalKind::NewDoc("invoice"), w, cx);
+                                }
+                            })),
+                        p,
+                    ))
                     .into_any_element()
             };
 
@@ -3932,9 +3972,11 @@ fn lead_kanban_card(
     let menu_key: SharedString = format!("ld-card:{}", l.id).into();
     let menu_open = app.menu.is_open(&menu_key);
     let sub = if !l.interest.trim().is_empty() {
-        l.interest.clone()
+        l.interest.trim().to_string()
+    } else if !l.company.trim().is_empty() && !l.company.trim().eq_ignore_ascii_case(name.trim()) {
+        l.company.trim().to_string()
     } else {
-        Some(crate::forms::lead_source_label(&l.source)).filter(|s| !s.is_empty()).unwrap_or_else(|| "—".into())
+        String::new()
     };
     let source = Some(crate::forms::lead_source_label(&l.source)).filter(|s| !s.is_empty()).unwrap_or_else(|| "Otro".into());
     let value = (l.value > 0.0 && (l.currency.is_empty() || l.currency == "USD")).then(|| schwarck_core::models::money(l.value, "USD"));
@@ -4472,7 +4514,11 @@ pub fn render_leads(
                     }
 
                     let source = lead_source_key(&l.source).map(lead_source_label).unwrap_or_else(|| "Otro".into());
-                    let sub = [&l.interest, &l.company].into_iter().find(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| "—".into());
+                    let sub: Option<String> = [&l.interest, &l.company, &l.email]
+                        .into_iter()
+                        .map(|s| s.trim())
+                        .find(|s| !s.is_empty() && !s.eq_ignore_ascii_case(name.trim()))
+                        .map(str::to_string);
                     let currency = if l.currency.is_empty() { "USD" } else { l.currency.as_str() };
                     let lid_st = l.id.clone();
                     let stage_pill = crate::shared::status_menu_w(
@@ -4498,7 +4544,7 @@ pub fn render_leads(
                                 crate::shared::cb0(cx, move |this, _w, cx| this.toggle_select_id(&lid_sel, cx)),
                                 p,
                             ),
-                            // `Person` + nombre `font-medium` y, debajo, el interés o la empresa.
+                            // `Person` + nombre `font-medium` y, debajo, el interés, la empresa o el correo.
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
@@ -4514,7 +4560,7 @@ pub fn render_leads(
                                         .flex()
                                         .flex_col()
                                         .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
-                                        .child(div().truncate().text_xs().text_color(p.muted).child(sub)),
+                                        .when_some(sub, |d, s| d.child(div().truncate().text_xs().text_color(p.muted).child(s))),
                                 )
                                 .into_any_element(),
                             div().w(px(148.0)).flex_none().px(px(14.0)).child(stage_pill).into_any_element(),
