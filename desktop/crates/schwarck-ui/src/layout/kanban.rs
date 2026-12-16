@@ -427,6 +427,7 @@ pub struct KanbanCard {
     done: bool,
     grab_cursor: bool,
     leading: Option<AnyElement>,
+    leading_top: bool,
     subtitle: Option<SharedString>,
     chips: Vec<AnyElement>,
     progress: Option<f64>,
@@ -448,6 +449,7 @@ impl KanbanCard {
             done: false,
             grab_cursor: false,
             leading: None,
+            leading_top: false,
             subtitle: None,
             chips: Vec::new(),
             progress: None,
@@ -478,6 +480,12 @@ impl KanbanCard {
 
     pub fn leading(mut self, el: impl IntoElement) -> Self {
         self.leading = Some(el.into_any_element());
+        self
+    }
+
+    /// Alinea el elemento `leading` a la primera línea del título (ideal para puntos de color).
+    pub fn leading_top(mut self, yes: bool) -> Self {
+        self.leading_top = yes;
         self
     }
 
@@ -610,15 +618,14 @@ impl RenderOnce for KanbanCard {
         }
 
         let head: AnyElement = if let Some(lead) = self.leading {
-            div()
+            let row = div()
                 .flex()
                 .min_w(px(0.0))
-                .items_center()
                 .gap_token(Space::S)
                 .pr(px(24.0))
                 .child(lead)
-                .child(title_col)
-                .into_any_element()
+                .child(title_col);
+            if self.leading_top { row.items_start() } else { row.items_center() }.into_any_element()
         } else {
             div().pr(px(24.0)).child(title_col).into_any_element()
         };

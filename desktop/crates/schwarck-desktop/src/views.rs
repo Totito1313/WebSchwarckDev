@@ -5009,7 +5009,7 @@ pub fn render_desktop_settings(
     let device = section(
         IconName::Display,
         "Este equipo",
-        "Dónde guarda la app tus datos aquí, su versión y sus atajos.",
+        "Dónde guarda la app tus datos aquí y su versión.",
         None,
         div()
             .flex()

@@ -394,6 +394,11 @@ pub fn avatar_group(names: &[&str], max_show: usize, p: Palette) -> Div {
             .collect::<String>()
             .to_uppercase();
         let tone = tones[i % tones.len()];
+        let content: AnyElement = if ini.is_empty() || ini == "?" {
+            icon(IconName::Person, 14.0, p.tone_fg(tone)).into_any_element()
+        } else {
+            ini.into_any_element()
+        };
         let mut av = div()
             .w(px(30.0))
             .h(px(30.0))
@@ -407,7 +412,7 @@ pub fn avatar_group(names: &[&str], max_show: usize, p: Palette) -> Div {
             .flex()
             .items_center()
             .justify_center()
-            .child(if ini.is_empty() { "·".into() } else { ini });
+            .child(content);
         if i > 0 {
             av = av.ml(px(-8.0));
         }

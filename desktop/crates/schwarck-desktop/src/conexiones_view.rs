@@ -57,7 +57,7 @@ fn soon_list(items: &[&str], note: &str, p: Palette) -> Div {
         .flex()
         .flex_col()
         .gap_token(Space::S)
-        .children(items.iter().map(|t| div().flex().items_start().gap_token(Space::S).child(div().pt(px(2.0)).child(icon(IconName::Check, 14.0, p.muted))).child(div().text_sm().text_color(p.fg).child(t.to_string()))))
+        .children(items.iter().map(|t| info_row(IconName::Check, p.muted, p.fg, t.to_string())))
         .child(div().pt_token(Space::Xs).text_xs().text_color(p.muted).child(note.to_string()))
 }
 
@@ -108,7 +108,7 @@ fn api_card(app: &SchwarckApp, now: i64, p: Palette, cx: &mut Context<SchwarckAp
                     Some("Cópiala ahora: no se vuelve a enseñar. Trátala como una contraseña. Pega la dirección como conector personalizado (MCP).".into()),
                     None,
                 )
-                .child(div().w_full().text_xs().font_family("Consolas").text_color(p.fg).child(shown))
+                .child(code_pill(shown, p))
                 .child(actions(vec![
                     hero_button_icon("conn-api-mcp", IconName::Copy, "Copiar dirección MCP", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(mcp.clone(), "Dirección MCP copiada", cx))).into_any_element(),
                     hero_button("conn-api-copy", "Copiar llave de la API", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_text_toast(copy.clone(), "Llave copiada", cx))).into_any_element(),

@@ -576,7 +576,7 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                     600.0,
                     vec![
                         FieldSpec::new("name", "Nombre", Text).req("Ponle un nombre.").ph("Patryk BioHacker"),
-                        FieldSpec::new("key", "Clave", Text).req("Pon una clave de 2 a 4 letras.").mono().ph("PBR").desc("De 2 a 4 letras; sale en la barra y en los atajos."),
+                        FieldSpec::new("key", "Clave", Text).req("Pon una clave de 2 a 4 letras.").mono().ph("PBR").desc("De 2 a 4 letras; identifica el espacio en la barra y los proyectos."),
                         FieldSpec::new("parent", "Dentro de", Select(Options::Spaces)).ph("Ninguno (primer nivel)").desc("Para subdivisiones: lo de aquí también se ve al elegir el de arriba."),
                         FieldSpec::new("group", "Grupo", Text).ph("Patricio Fernández").desc("Para juntar varios en la barra."),
                         FieldSpec::new("color", "Color", Swatches(&schwarck_core::spaces::SPACE_SWATCHES)).full(),

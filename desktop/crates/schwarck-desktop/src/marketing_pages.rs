@@ -288,9 +288,9 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     // La vista previa.
     let mut chips = div().flex().flex_wrap().justify_center().gap(px(6.0));
     if let Some(r) = mk::role(&x.role) {
-        chips = chips.child(hero_chip_sized(r.1, Tone::Default, ChipVariant::Soft, ChipSize::Sm, None, false, p));
+        chips = chips.child(hero_chip_sized(r.1, Tone::Accent, ChipVariant::Soft, ChipSize::Sm, None, false, p));
     }
-    chips = chips.child(hero_chip_sized(mk::format_label(&x.format), Tone::Default, ChipVariant::Tertiary, ChipSize::Sm, None, false, p));
+    chips = chips.child(hero_chip_sized(mk::format_label(&x.format), Tone::Default, ChipVariant::Secondary, ChipSize::Sm, None, false, p));
     let aside = div()
         .flex()
         .min_w(px(0.0))

@@ -1069,6 +1069,7 @@ pub fn render_new_portal(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Contex
                         .bg(hexc(c))
                         .cursor_pointer()
                         .when(on, |d| d.border_2().border_color(p.fg))
+                .when(!on, |d| d.border_1().border_color(p.border))
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_np_set(|n| n.accent = c, cx))).pressable(None, 999.0, p),
                 );
             }
@@ -2987,7 +2988,25 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         p,
         cx,
     );
-    let header = PageHeader::new("Portal de clientes", p).eyebrow("Crecer").description("La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.").action(actions);
+    let mut header = PageHeader::new("Portal de clientes", p)
+        .eyebrow("Crecer")
+        .description("La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.");
+    if let Conn::Ready(email) = &ui.conn {
+        let reload = icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
+            .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
+            .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
+            .when(ui.loading, |b| b.opacity(0.5));
+        header = header.action(
+            div()
+                .flex()
+                .items_center()
+                .gap_token(Space::S)
+                .child(soft_chip("Conectado", Tone::Success, p))
+                .child(div().text_xs().text_color(p.muted).child(email.clone()))
+                .child(reload),
+        );
+    }
+    let header = header.action(actions);
 
     let body: AnyElement = match &ui.conn {
         Conn::Checking => div()
@@ -3018,22 +3037,18 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 "accesos" => accesos(app, email, p, cx),
                 "identidad" => identidad(app, p, cx),
                 "marketing" | "peticiones" | "cronologia" | "recursos" | "reuniones" => crate::portal_cliente::tab_view(app, p, cx),
-                // «Personalizar» a la derecha de las pestañas; personalizando, «Listo» está en su barra.
+                // «Personalizar» en la barra de la vista; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
-            let reload = icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
-                .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
-                .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
-                .when(ui.loading, |b| b.opacity(0.5));
-            // En las pestañas de un portal, la cuenta no se repite: hace falta el sitio para sus mandos.
-            let per_portal = crate::portal_cliente::is_portal_tab(ui.tab);
-            let bar = Toolbar::new("pt-bar")
-                .fill_left()
-                .left(tabs)
-                .actions(controls)
-                .when(!per_portal, |b| b.action(soft_chip("Conectado", Tone::Success, p)).action(div().text_xs().text_color(p.muted).child(email.clone())))
-                .action(reload);
-            div().flex().flex_col().gap_token(Space::L).child(bar).child(view).into_any_element()
+            let bar = Toolbar::new("pt-bar").fill_left().left(tabs);
+            div()
+                .flex()
+                .flex_col()
+                .gap_token(Space::M)
+                .child(bar)
+                .when_some(controls, |d, ctrl| d.child(div().w_full().flex().items_center().justify_end().child(ctrl)))
+                .child(view)
+                .into_any_element()
         }
     };
     div().w_full().flex().flex_col().gap_token(Space::Xl).child(header).child(body).into_any_element()
@@ -3050,9 +3065,7 @@ fn load_error(text: &str, p: Palette) -> AnyElement {
 
 /// `Connect`: sin la cuenta del estudio no se ve nada de los portales.
 fn connect_card(why: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
-    let point = |ico: IconName, text: &str| {
-        div().flex().gap_token(Space::S).text_sm().text_color(p.fg).child(div().mt(px(2.0)).text_color(p.muted).child(icon(ico, 16.0, p.muted))).child(text.to_string())
-    };
+    let point = |ico: IconName, text: &str| info_row(ico, p.muted, p.fg, text.to_string());
     let left = div()
         .flex()
         .flex_1()
@@ -3714,7 +3727,8 @@ fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
     let btn = hero_button_md("pt-sync", Some(IconName::ArrowRotateRight), if ui.syncing { "Sincronizando…" } else { "Sincronizar ahora" }, BtnVariant::Secondary, p)
         .when(!ui.syncing, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_sync(cx))))
         .into_any_element();
-    let mut body = div().flex().flex_col().gap(px(10.0)).text_sm().text_color(p.muted).children(
+    let mut body = div().w_full().h_full().flex().flex_col().justify_between().gap_token(Space::M);
+    let mut top = div().flex().flex_col().gap(px(10.0)).text_sm().text_color(p.muted).children(
         [
             (IconName::Briefcase, "Proyectos: etapas, avance, horas y lo próximo; cada etapa completada llega como hito."),
             (IconName::Receipt, "Facturas y propuestas publicadas: pagos, aperturas y firmas."),
@@ -3752,8 +3766,21 @@ fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                     ),
             );
         }
-        body = body.child(list);
+        top = top.child(list);
     }
+    let linked = ui.summary.as_ref().map(|s| s.clients.iter().filter(|c| !c.archived && !c.crm_customer_id.is_empty()).count()).unwrap_or(0);
+    let active_p = ui.summary.as_ref().map(|s| s.active()).unwrap_or(0);
+    let summary_foot = widget_footer(
+        format!(
+            "{} · {} · {}",
+            pt::plural(active_p, "portal activo", "portales activos"),
+            pt::plural(linked, "enlazado", "enlazados"),
+            pt::plural(app.snapshot.projects.len(), "proyecto", "proyectos"),
+        ),
+        soft_chip(if ui.differ.is_empty() { "Al día" } else { "Revisar diferencias" }, if ui.differ.is_empty() { Tone::Success } else { Tone::Warning }, p),
+        p,
+    );
+    body = body.child(top).child(summary_foot);
     widget_pro("Al día con los portales", Some(status.into()), Some(btn), false, body, p)
 }
 
@@ -3918,7 +3945,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
             p,
             cx,
         );
-        let names: Vec<&str> = people.iter().map(|m| [pt::str_of(m, "name"), pt::str_of(m, "email")].into_iter().find(|s| !s.is_empty()).unwrap_or("?")).collect();
+        let names: Vec<&str> = people.iter().map(|m| [pt::str_of(m, "name"), pt::str_of(m, "email")].into_iter().find(|s| !s.is_empty()).unwrap_or("")).collect();
         let who: AnyElement = if names.is_empty() { div().text_xs().text_color(p.muted).child("Nadie con acceso").into_any_element() } else { avatar_group(&names, 5, p).into_any_element() };
         let o2 = open_url.clone();
         let ident_id = x.id.clone();
@@ -4018,11 +4045,18 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
     // La lista.
     let shown = pt::access_shown(users, members, &ui.access_filter, &q);
     let hover = p.surface_secondary;
-    let mut list = surface_card(p).p_token(Space::S).flex().flex_col();
-    if shown.is_empty() {
-        list = list.child(div().p_token(Space::Xl).text_center().text_sm().text_color(p.muted).child("Nadie coincide."));
-    }
-    for (ix, u) in shown.into_iter().enumerate() {
+    let list_el: AnyElement = if shown.is_empty() {
+        empty_state(
+            IconName::Persons,
+            "Nadie coincide",
+            if q.is_empty() { "No hay cuentas en este filtro todavía." } else { "Prueba con otro nombre, correo o filtro." },
+            None,
+            p,
+        )
+        .into_any_element()
+    } else {
+        let mut list = surface_card(p).p_token(Space::S).flex().flex_col();
+        for (ix, u) in shown.into_iter().enumerate() {
         let mine = pt::memberships(members, &u.id);
         let mut chips = div().flex().flex_wrap().gap_token(Space::Xs);
         if u.studio {
@@ -4070,7 +4104,9 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         if open {
             list = list.child(user_card(app, u, me, clients, members, p, cx));
         }
-    }
+        }
+        list.into_any_element()
+    };
 
     // Los roles.
     let mut roles = div()
@@ -4100,7 +4136,7 @@ fn accesos(app: &SchwarckApp, me: &str, p: Palette, cx: &mut Context<SchwarckApp
         None,
         p,
     );
-    (Some(top.into_any_element()), div().flex().flex_col().gap_token(Space::L).child(by_brand).child(list).child(roles).into_any_element())
+    (Some(top.into_any_element()), div().flex().flex_col().gap_token(Space::L).child(by_brand).child(list_el).child(roles).into_any_element())
 }
 
 /// La ficha de una cuenta (`UserDialog`), desplegada bajo su fila.
@@ -4293,6 +4329,7 @@ fn swatches(id: &str, value: &str, set: fn(&mut Identity, &'static str), p: Pale
                 .bg(hexc(c))
                 .cursor_pointer()
                 .when(on, |d| d.border_2().border_color(p.fg))
+                .when(!on, |d| d.border_1().border_color(p.border))
                 .tip(c.to_uppercase(), p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ident_set(|d| set(d, c), cx)))
                 .pressable(None, 999.0, p),

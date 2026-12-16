@@ -975,6 +975,35 @@ pub fn empty_state(
     box_el
 }
 
+/// Fila informativa con icono fijo a la izquierda y texto que envuelve limpiamente sin desbordarse.
+pub fn info_row(ico: IconName, icon_color: Hsla, text_color: Hsla, text: impl Into<SharedString>) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap_token(Space::S)
+        .text_sm()
+        .text_color(text_color)
+        .child(div().pt(px(2.0)).flex_none().child(icon(ico, 14.0, icon_color)))
+        .child(div().flex_1().min_w(px(0.0)).child(text.into()))
+}
+
+/// Caja monoespaciada para URLs o llaves largas: trunca con elipsis sin desbordar su tarjeta.
+pub fn code_pill(text: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .w_full()
+        .min_w(px(0.0))
+        .rounded_token(Radius::Sm)
+        .bg(p.surface)
+        .px_token(Space::S)
+        .py(px(6.0))
+        .truncate()
+        .text_xs()
+        .font_family("Consolas")
+        .text_color(p.fg)
+        .child(text.into())
+}
+
 /// Cuánto dura un aviso en pantalla; la línea fina del pie se vacía en ese tiempo.
 pub const TOAST_MS: u64 = 4000;
 

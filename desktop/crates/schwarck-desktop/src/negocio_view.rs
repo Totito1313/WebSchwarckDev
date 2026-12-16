@@ -777,7 +777,7 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         .flex_col()
         .gap(px(6.0))
         .pb_token(Space::Xs)
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(ng::eyebrow(s).to_uppercase()))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(gpui::white().opacity(0.85)).child(ng::eyebrow(s).to_uppercase()))
         .child(div().truncate().text_size(px(30.0)).line_height(px(36.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(shown_name));
     who = if tagline.is_empty() {
         who.child(
@@ -989,7 +989,6 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
         div().flex().flex_col().gap_token(Space::L).child(two(text_field(app, "email", p), text_field(app, "phone", p))).child(text_field(app, "website", p)).child(area_field(app, "address", None, p)),
         p,
     );
-    let mut grid = div().flex().flex_col().gap_token(Space::M);
     let socials: Vec<Div> = ng::SOCIALS
         .iter()
         .map(|(k, name, _)| {
@@ -1013,15 +1012,13 @@ fn perfil(app: &SchwarckApp, p: Palette) -> AnyElement {
                 .child(hero_field_group(input.into_any_element(), app.focused_input == Some(st.entity_id()), false, p))
         })
         .collect();
-    let mut it = socials.into_iter();
-    while let (Some(a), b) = (it.next(), it.next()) {
-        grid = grid.child(match b {
-            Some(b) => two(a, b),
-            None => a,
-        });
-    }
+    let grid = div().w_full().grid().grid_cols(2).gap_token(Space::M).children(socials);
     let nets = card("Redes", "Donde te siguen. Vacías, no salen en ningún sitio.", None, grid, p);
-    with_side(div().flex().flex_col().gap_token(Space::L).child(who).child(contact).child(nets), div().flex().flex_col().gap_token(Space::L).child(preview(app, p))).into_any_element()
+    with_side(
+        div().flex().flex_col().gap_token(Space::L).child(who).child(contact),
+        div().flex().flex_col().gap_token(Space::L).child(preview(app, p)).child(nets),
+    )
+    .into_any_element()
 }
 
 /* ── Identidad de marca ──────────────────────────────────────────────── */

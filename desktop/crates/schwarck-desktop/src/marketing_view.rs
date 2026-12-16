@@ -1087,7 +1087,8 @@ fn board_card(app: &SchwarckApp, x: &Post, ix: usize, p: Palette, cx: &mut Conte
 
     KanbanCard::new(format!("mkc-{}", x.id), title, p)
         .index(ix)
-        .leading(brand_dot(app, x))
+        .leading(brand_dot(app, x).mt(px(6.0)))
+        .leading_top(true)
         .subtitle(when)
         .chips(chips)
         .status(status_pill)
@@ -1706,10 +1707,15 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
     }
     let mut note_list = div().flex().flex_col().gap(px(6.0));
     if notes.is_empty() {
-        note_list = note_list.child(div().flex().items_center().gap_token(Space::S).text_sm().text_color(p.success).child(icon(IconName::CircleCheck, 16.0, p.success)).child(if f.grid.is_empty() { "Aún no hay casillas que revisar" } else { "Las primeras nueve se ven variadas" }));
+        note_list = note_list.child(info_row(
+            IconName::CircleCheck,
+            p.success,
+            p.success,
+            if f.grid.is_empty() { "Aún no hay casillas que revisar" } else { "Las primeras nueve se ven variadas" },
+        ));
     }
     for n in &notes {
-        note_list = note_list.child(div().flex().items_start().gap_token(Space::S).text_sm().text_color(p.fg).child(div().pt(px(2.0)).child(icon(IconName::CircleInfo, 14.0, p.warning))).child(n.clone()));
+        note_list = note_list.child(info_row(IconName::CircleInfo, p.warning, p.fg, n.clone()));
     }
     let harmony = widget_pro("Armonía del perfil", Some("Las nueve casillas que se ven al entrar".into()), None, false, div().flex().flex_col().gap_token(Space::M).child(palette).child(note_list), p);
 

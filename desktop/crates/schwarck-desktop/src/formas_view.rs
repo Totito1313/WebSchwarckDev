@@ -353,7 +353,7 @@ pub fn render(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
             .hover(|s| s.bg(p.surface_secondary))
             .child(icon_tile(IconName::Plus, 44.0, None, p))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Nueva forma de cobro"))
-            .child(div().max_w(px(224.0)).text_center().text_sm().text_color(p.muted).child("Pago Móvil, Zelle, Binance, USDT, Wise…"))
+            .child(div().max_w(px(280.0)).text_center().text_sm().text_color(p.muted).child("Pago Móvil, Zelle, Binance, USDT, Wise…"))
             .on_click(cx.listener(|this, _ev, w, cx| this.pay_open(None, w, cx)))
             .into_any_element(),
     );
@@ -404,11 +404,13 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
         );
     }
     let tc = t.clone();
+    let method_lbl = method_label(&t.method);
+    let show_method = !name.trim().eq_ignore_ascii_case(method_lbl);
     let mut card = hero_card(CardVariant::Default, p)
         .child(
             div()
                 .flex()
-                .items_start()
+                .items_center()
                 .gap_token(Space::M)
                 .child(method_badge(&t.method, false))
                 .child(
@@ -420,7 +422,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                         .flex_col()
                         .cursor_pointer()
                         .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
-                        .child(div().text_xs().text_color(p.muted).child(method_label(&t.method)))
+                        .when(show_method, |d| d.child(div().text_xs().text_color(p.muted).child(method_lbl)))
                         .on_click(cx.listener(move |this, _ev, w, cx| this.pay_open(Some(tc.clone()), w, cx))),
                 )
                 .when(t.is_default, |d| d.child(hero_chip("Por defecto", Tone::Accent, ChipVariant::Soft, Some(IconName::Star), false, p)))
