@@ -17,7 +17,12 @@ use schwarck_ui::*;
 use std::collections::BTreeMap;
 
 /// Los estados de una campaña para su menú.
-const CAMPAIGN_STATES: [(&str, &str, Tone); 3] = [("planned", "Planificada", Tone::Default), ("active", "En marcha", Tone::Accent), ("done", "Terminada", Tone::Success)];
+const CAMPAIGN_STATES: [(&str, &str, Tone); 4] = [
+    ("planned", "Planificada", Tone::Default),
+    ("active", "En marcha", Tone::Accent),
+    ("paused", "En pausa", Tone::Warning),
+    ("done", "Terminada", Tone::Success),
+];
 
 /// Los de un anuncio (`campaigns::AD_STATUS`, con su color).
 const AD_STATES: [(&str, &str, Tone); 4] = [("draft", "Preparado", Tone::Default), ("active", "En circulación", Tone::Accent), ("paused", "En pausa", Tone::Warning), ("done", "Terminado", Tone::Success)];
@@ -48,6 +53,60 @@ fn status_key(c: &Campaign) -> &str {
     if c.status.is_empty() { "planned" } else { &c.status }
 }
 
+/// Distintivo de plataforma (`Meta Ads`, `Google Ads`, `TikTok Ads`, `Orgánica`, …).
+pub(crate) fn platform_badge(c: &Campaign, p: Palette) -> Option<Div> {
+    let key = campaigns::inferred_platform(c);
+    let label = campaigns::platform_label(key);
+    if label.is_empty() {
+        return None;
+    }
+    let (tone, ico) = match key {
+        "meta" => (Tone::Accent, IconName::Megaphone),
+        "google" => (Tone::Success, IconName::Globe),
+        "tiktok" => (Tone::Purple, IconName::CirclePlay),
+        "linkedin" => (Tone::Accent, IconName::Briefcase),
+        "organic" => (Tone::Success, IconName::Sparkles),
+        _ => (Tone::Default, IconName::Flag),
+    };
+    Some(hero_chip_sized(label, tone, ChipVariant::Soft, ChipSize::Sm, Some(ico), false, p))
+}
+
+/// Distintivo del tipo de campaña (`De pago`, `Orgánica`, `Lanzamiento`, `Testing`, …).
+pub(crate) fn kind_badge(c: &Campaign, p: Palette) -> Option<Div> {
+    let label = campaigns::campaign_kind_label(&c.campaign_type);
+    if label.is_empty() {
+        return None;
+    }
+    let tone = match c.campaign_type.as_str() {
+        "paid" => Tone::Warning,
+        "launch" => Tone::Purple,
+        "evergreen" => Tone::Success,
+        "testing" => Tone::Accent,
+        _ => Tone::Default,
+    };
+    Some(hero_chip_sized(label, tone, ChipVariant::Secondary, ChipSize::Sm, None, false, p))
+}
+
+fn budget_text(c: &Campaign) -> String {
+    if c.budget <= 0.0 {
+        return "Sin poner".into();
+    }
+    let base = money(c.budget, currency(c));
+    match c.budget_type.as_str() {
+        "daily" => format!("{base} / día"),
+        "lifetime" => format!("{base} total"),
+        _ => base,
+    }
+}
+
+fn opt_money(v: Option<f64>, cur: &str) -> String {
+    v.filter(|x| *x > 0.0).map(|x| money(x, cur)).unwrap_or_else(|| "—".into())
+}
+
+fn opt_num(v: f64) -> String {
+    if v > 0.0 { mk::big_num(v) } else { "—".into() }
+}
+
 /// El estado de la campaña, que se cambia en su sitio.
 fn campaign_status(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let id = c.id.clone();
@@ -59,19 +118,37 @@ fn pieces(c: &Campaign, s: &mk::CampaignStats) -> usize {
     c.plan.formats.values().map(|n| *n as usize).sum::<usize>().max(s.posts.len())
 }
 
-/// Lo avanzado: publicaciones, leads y, si se sabe, lo gastado. Lo mismo en la tarjeta, en la ficha y
-/// en el widget del Resumen.
+/// Lo avanzado: publicaciones, leads/resultados y, si se sabe, lo gastado. Lo mismo en la tarjeta,
+/// en la ficha y en el widget del Resumen.
 pub(crate) fn campaign_meters(c: &Campaign, s: &mk::CampaignStats, p: Palette) -> Vec<Div> {
     let share = |n: f64, of: f64| if of > 0.0 { (n / of).min(1.0) as f32 } else if n > 0.0 { 1.0 } else { 0.0 };
+    let eff = campaigns::effective_metrics(c);
+    let mut out = Vec::new();
     let goal = pieces(c, s);
-    let mut out = vec![
-        meter_row("Publicaciones", format!("{}/{goal}", s.published.len()), share(s.published.len() as f64, goal as f64), p.accent, p),
-        meter_row("Leads", if s.target > 0.0 { format!("{}/{}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() }, share(s.leads.len() as f64, s.target), p.success, p),
-    ];
-    if c.budget > 0.0 || s.spent > 0.0 {
-        let over = c.budget > 0.0 && s.spent > c.budget;
-        let value = if c.budget > 0.0 { format!("{} de {}", money(s.spent, currency(c)), money(c.budget, currency(c))) } else { money(s.spent, currency(c)) };
-        out.push(meter_row("Gastado", value, share(s.spent, c.budget), if over { p.danger } else { p.warning }, p));
+    if goal > 0 || !eff.has_paid_data {
+        out.push(meter_row("Publicaciones", format!("{}/{goal}", s.published.len()), share(s.published.len() as f64, goal as f64), p.accent, p));
+    }
+    if eff.results > 0.0 && s.leads.is_empty() {
+        let lbl = campaigns::result_indicator_label(&eff.result_indicator);
+        let value = if s.target > 0.0 { format!("{}/{}", mk::big_num(eff.results), s.target as i64) } else { mk::big_num(eff.results) };
+        out.push(meter_row(&lbl, value, share(eff.results, s.target), p.success, p));
+    } else {
+        out.push(meter_row("Leads", if s.target > 0.0 { format!("{}/{}", s.leads.len(), s.target as i64) } else { s.leads.len().to_string() }, share(s.leads.len() as f64, s.target), p.success, p));
+    }
+    if c.budget > 0.0 || eff.spent > 0.0 {
+        let is_daily = c.budget_type == "daily";
+        let over = !is_daily && c.budget > 0.0 && eff.spent > c.budget;
+        let value = if c.budget > 0.0 {
+            if is_daily {
+                format!("{} ({}/día)", money(eff.spent, currency(c)), money(c.budget, currency(c)))
+            } else {
+                format!("{} de {}", money(eff.spent, currency(c)), money(c.budget, currency(c)))
+            }
+        } else {
+            money(eff.spent, currency(c))
+        };
+        let pct = if is_daily { if eff.spent > 0.0 { 1.0 } else { 0.0 } } else { share(eff.spent, c.budget) };
+        out.push(meter_row("Gastado", value, pct, if over { p.danger } else { p.warning }, p));
     }
     out
 }
@@ -106,25 +183,22 @@ fn campaign_span(c: &Campaign, pr: &campaigns::Progress, posts: &[Post], p: Pale
     Some(SpanBar::new(short_date_es(&c.start), short_date_es(&c.end), now, campaign_color(c), p).caption(caption).marks(campaigns::marks(c, posts)))
 }
 
-/// Cifras pequeñas en fila, cada una en su cuadro.
-fn facts(items: Vec<(&'static str, String, Option<Tone>)>, cols: u16, p: Palette) -> Div {
-    div().w_full().grid().grid_cols(cols.min(items.len() as u16).max(1)).gap_token(Space::S).children(items.into_iter().map(|(label, value, tone)| {
-        div()
-            .min_w(px(0.0))
-            .rounded_token(Radius::Control)
-            .bg(p.surface_secondary)
-            .px_token(Space::M)
-            .py_token(Space::S)
-            .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg)).child(value))
-            .child(div().truncate().text_xs().text_color(p.muted).child(label))
-    }))
-}
-
-fn money_facts(c: &Campaign, s: &mk::CampaignStats) -> Vec<(&'static str, String, Option<Tone>)> {
+fn money_facts(c: &Campaign, s: &mk::CampaignStats) -> Vec<(SharedString, SharedString, Option<Tone>)> {
+    let eff = campaigns::effective_metrics(c);
+    let cur = currency(c);
+    if eff.has_paid_data && (eff.spent > 0.0 || eff.impressions > 0.0 || eff.results > 0.0) {
+        let res_label: SharedString = campaigns::result_indicator_label(&eff.result_indicator).into();
+        return vec![
+            (res_label, opt_num(eff.results).into(), None),
+            ("Coste/res.".into(), opt_money(eff.cost_per_result, cur).into(), None),
+            ("Impresiones".into(), opt_num(eff.impressions).into(), None),
+            ("CPC enlace".into(), opt_money(eff.cpc, cur).into(), None),
+        ];
+    }
     vec![
-        ("Coste por lead", s.cpl.map(|v| money(v, currency(c))).unwrap_or_else(|| "—".into()), None),
-        ("Ventas", money(s.won_value, currency(c)), None),
-        ("Retorno", mk::roi_text(s.roi), s.roi.map(|r| if r < 0.0 { Tone::Danger } else { Tone::Success })),
+        ("Coste por lead".into(), s.cpl.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()).into(), None),
+        ("Ventas".into(), money(s.won_value, cur).into(), None),
+        ("Retorno".into(), mk::roi_text(s.roi).into(), s.roi.map(|r| if r < 0.0 { Tone::Danger } else { Tone::Success })),
     ]
 }
 
@@ -144,6 +218,7 @@ fn link_button(id: impl Into<SharedString>, url: &str, p: Palette, cx: &mut Cont
 fn post_tile(app: &SchwarckApp, x: &Post, side: f32) -> Div {
     let color = if x.color.is_empty() { mk::brand_color(brand_of(app, &x.brand_id)) } else { x.color.clone() };
     let r = Radius::Control.f32();
+    let cover = x.cover_uri().unwrap_or_default();
     div()
         .size(px(side))
         .flex()
@@ -151,7 +226,7 @@ fn post_tile(app: &SchwarckApp, x: &Post, side: f32) -> Div {
         .justify_center()
         .rounded(px(r))
         .bg(hexc(&color))
-        .child(photo_fill(app, &x.asset_url, Corners::all(px(r))).unwrap_or_else(|| icon(if x.format == "video" || x.format == "reel" { IconName::CirclePlay } else { IconName::Picture }, 16.0, gpui::white()).into_any_element()))
+        .child(photo_fill(app, &cover, Corners::all(px(r))).unwrap_or_else(|| icon(if x.format == "video" || x.format == "reel" { IconName::CirclePlay } else { IconName::Picture }, 16.0, gpui::white()).into_any_element()))
 }
 
 fn post_name(x: &Post) -> String {
@@ -164,21 +239,30 @@ fn of_brand<'a>(app: &'a SchwarckApp, brand: &str) -> Vec<&'a Campaign> {
     mk::sorted_campaigns(&app.snapshot.campaigns).into_iter().filter(|c| brand == "all" || c.brand_id == brand).collect()
 }
 
-/// A la derecha de las vistas de Marketing: en qué estado están las que se ven y «Nueva campaña».
+/// A la derecha de las vistas de Marketing: en qué estado están las que se ven, importar CSV de Meta y «Nueva campaña».
 pub(crate) fn list_actions(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Vec<AnyElement> {
     let all = of_brand(app, brand);
     let n = |k: &str| Some(all.iter().filter(|c| status_key(c) == k).count());
     let tabs = count_tabs(
         app,
         "mk-cmp-tabs",
-        [("all", None, "Todas", Some(all.len())), ("active", None, "En marcha", n("active")), ("planned", None, "Planificadas", n("planned")), ("done", None, "Terminadas", n("done"))],
+        [
+            ("all", None, "Todas", Some(all.len())),
+            ("active", None, "En marcha", n("active")),
+            ("paused", None, "En pausa", n("paused")),
+            ("planned", None, "Planificadas", n("planned")),
+            ("done", None, "Terminadas", n("done")),
+        ],
         app.mk.camp_tab,
         |this, k, _cx| this.mk.camp_tab = k,
         p,
         cx,
     );
-    let new = hero_button_md("mk-cmp-new", Some(IconName::Plus), "Nueva campaña", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, window, cx| this.mk_open_campaign_form(None, window, cx)));
-    vec![tabs.into_any_element(), new.into_any_element()]
+    let import = hero_button_md("mk-cmp-csv", Some(IconName::ArrowUpFromLine), "Importar Meta CSV", BtnVariant::Tertiary, p)
+        .on_click(cx.listener(|this, _ev, window, cx| this.mk_import_meta_csv(None, window, cx)));
+    let new = hero_button_md("mk-cmp-new", Some(IconName::Plus), "Nueva campaña", BtnVariant::Secondary, p)
+        .on_click(cx.listener(|this, _ev, window, cx| this.mk_open_campaign_form(None, window, cx)));
+    vec![tabs.into_any_element(), import.into_any_element(), new.into_any_element()]
 }
 
 pub(crate) fn render_list(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
@@ -189,37 +273,51 @@ pub(crate) fn render_list(app: &SchwarckApp, brand: &str, p: Palette, cx: &mut C
             .into_any_element();
     }
     let today = today_iso();
-    // Las cifras de arriba son de todas las de la marca; las de otra moneda no se suman.
-    let (mut spent, mut budget, mut won, mut leads, mut target, mut other) = (0.0, 0.0, 0.0, 0usize, 0.0, 0usize);
+    // Moneda con mayor gasto real (si todas están en 0, la más frecuente o la moneda base).
+    let mut by_cur: BTreeMap<&str, (f64, usize)> = BTreeMap::new();
+    for c in &all {
+        let e = by_cur.entry(currency(c)).or_insert((0.0, 0));
+        e.0 += campaigns::effective_metrics(c).spent;
+        e.1 += 1;
+    }
+    let display_cur = by_cur
+        .into_iter()
+        .max_by(|a, b| a.1.0.total_cmp(&b.1.0).then_with(|| a.1.1.cmp(&b.1.1)))
+        .map(|(cur, _)| cur)
+        .unwrap_or(BASE_CURRENCY);
+    let (mut spent, mut impr, mut results, mut won, mut leads, mut other) = (0.0, 0.0, 0.0, 0.0, 0usize, 0usize);
     for c in &all {
         let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
+        let eff = campaigns::effective_metrics(c);
         leads += s.leads.len();
-        target += s.target;
-        if currency(c) == BASE_CURRENCY {
-            spent += s.spent;
-            budget += c.budget;
+        results += eff.results;
+        impr += eff.impressions;
+        if currency(c) == display_cur {
+            spent += eff.spent;
             won += s.won_value;
         } else {
             other += 1;
         }
     }
     let mini = |label: String, value: String, ico: IconName| Stat::new(label, value, p).size(StatSize::Sm).icon(ico).into_any_element();
-    let note = if other == 0 { String::new() } else { format!(", sin contar {other} en otra moneda") };
+    let note = if other == 0 { String::new() } else { format!(" · +{other} en otra moneda") };
     let running = all.iter().filter(|c| status_key(c) == "active").count();
+    let total_results = results + leads as f64;
     let strip = fill_grid(
         app,
         240.0,
         vec![
             mini(format!("En marcha, de {}", count_text(all.len(), "campaña", "campañas")), running.to_string(), IconName::Flag),
-            mini(if target > 0.0 { format!("Leads, de {} esperados", target as i64) } else { "Leads de campañas".into() }, leads.to_string(), IconName::Funnel),
-            mini(if budget > 0.0 { format!("Gastado de {}{note}", money(budget, BASE_CURRENCY)) } else { format!("Gastado{note}") }, money(spent, BASE_CURRENCY), IconName::Wallet),
-            mini(format!("Ventas que salieron de ellas{note}"), money(won, BASE_CURRENCY), IconName::ChartColumn),
+            mini(format!("Importe gastado{note}"), money(spent, display_cur), IconName::Wallet),
+            mini(if results > 0.0 { "Resultados (Meta + leads)".into() } else { "Leads de campañas".into() }, mk::big_num(total_results), IconName::Funnel),
+            mini(if impr > 0.0 { "Impresiones totales".into() } else { format!("Ventas que salieron de ellas{note}") }, if impr > 0.0 { mk::big_num(impr) } else { money(won, display_cur) }, IconName::ChartColumn),
         ],
     );
     let rank = |c: &Campaign| match status_key(c) {
         "active" => 0,
         "planned" => 1,
-        _ => 2,
+        "paused" => 2,
+        _ => 3,
     };
     let mut shown: Vec<&Campaign> = all.into_iter().filter(|c| app.mk.camp_tab == "all" || status_key(c) == app.mk.camp_tab).collect();
     shown.sort_by_key(|c| rank(c));
@@ -263,8 +361,22 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
         .child(row_text(campaign_name(c), sub.join(" · "), p))
         .child(campaign_status(app, c, p, cx))
         .child(campaign_menu(app, c, BtnVariant::Ghost, p, cx));
-    let mut numbers = vec![("Anuncios", if c.ads.is_empty() { "Ninguno".to_string() } else { format!("{} de {} activos", campaigns::ad_totals(&c.ads).active, c.ads.len()) }, None)];
-    numbers.extend(money_facts(c, &s));
+    let badges: Vec<AnyElement> = [platform_badge(c, p), kind_badge(c, p)]
+        .into_iter()
+        .flatten()
+        .map(IntoElement::into_any_element)
+        .collect();
+    let eff = campaigns::effective_metrics(c);
+    let mut numbers: Vec<(SharedString, SharedString, Option<Tone>)> = if eff.has_paid_data && (eff.spent > 0.0 || eff.impressions > 0.0) {
+        money_facts(c, &s)
+    } else {
+        let mut n = vec![("Anuncios".into(), if c.ads.is_empty() { "Ninguno".into() } else { format!("{} de {} activos", campaigns::ad_totals(&c.ads).active, c.ads.len()).into() }, None)];
+        n.extend(money_facts(c, &s));
+        n
+    };
+    if numbers.len() > 4 {
+        numbers.truncate(4);
+    }
     // Lo primero que le falta, en su color si corre prisa.
     let todo = match gaps.iter().find(|g| g.warn).or(gaps.first()) {
         Some(g) => {
@@ -290,10 +402,11 @@ fn campaign_card(app: &SchwarckApp, c: &Campaign, ix: usize, today: &str, p: Pal
         .gap_token(Space::L)
         .cursor_pointer()
         .child(head)
+        .when(!badges.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap_token(Space::S).children(badges)))
         .when(!c.goal.is_empty(), |d| d.child(div().line_clamp(2).text_sm().text_color(p.fg).child(c.goal.clone())))
         .children(campaign_span(c, &pr, posts, p))
         .child(widget_columns(3, Space::L).children(campaign_meters(c, &s, p)))
-        .child(facts(numbers, 4, p))
+        .child(fact_grid(numbers, 4, p))
         .child(foot)
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_campaign(&id, cx)))
         .pressable(None, Radius::Panel.ripple(), p);
@@ -339,7 +452,7 @@ pub fn render_campaign(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context
             cx,
         );
         let body = match app.mk.camp_view {
-            "anuncios" => split(ads_panel(app, c, p, cx), no_ad_panel(app, c, p, cx)).into_any_element(),
+            "anuncios" => ads_tab_view(app, c, p, cx),
             "leads" => split(leads_panel(app, c, &s.leads, p, cx), stages_panel(&s.leads, p)).into_any_element(),
             "plan" => plan_panel(app, c, p, cx),
             _ => split(posts_panel(app, c, &s.posts, p, cx), outside_panel(app, c, p, cx)).into_any_element(),
@@ -359,7 +472,14 @@ fn campaign_head(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<S
     let b = brand_of(app, &c.brand_id);
     let link = campaigns::link_of(c, b).to_string();
     let (edit, pick, make) = (c.id.clone(), c.id.clone(), c.id.clone());
-    let mut below = div().flex().flex_wrap().items_center().gap_token(Space::S).child(campaign_status(app, c, p, cx));
+    let mut below = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_token(Space::S)
+        .child(campaign_status(app, c, p, cx))
+        .children(platform_badge(c, p))
+        .children(kind_badge(c, p));
     if !link.is_empty() {
         below = below.child(link_button("mk-cmp-link", &link, p, cx)).child(link_copy_menu(app, &c.id, p, cx));
     }
@@ -401,6 +521,85 @@ fn link_copy_menu(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Schw
 
 fn stats_row(app: &SchwarckApp, c: &Campaign, s: &mk::CampaignStats, p: Palette) -> Div {
     let cur = currency(c);
+    let eff = campaigns::effective_metrics(c);
+    if eff.has_paid_data && (eff.spent > 0.0 || eff.impressions > 0.0 || eff.results > 0.0) {
+        let is_daily = c.budget_type == "daily";
+        let spent_hint = if c.budget <= 0.0 {
+            if !c.report_start.is_empty() && !c.report_end.is_empty() {
+                format!("Informe {} – {}", short_date_es(&c.report_start), short_date_es(&c.report_end))
+            } else {
+                "Sin presupuesto".into()
+            }
+        } else if is_daily {
+            format!("Presupuesto: {}/día", money(c.budget, cur))
+        } else if eff.spent > c.budget {
+            format!("{} por encima de {}", money(eff.spent - c.budget, cur), money(c.budget, cur))
+        } else {
+            format!("Quedan {} de {}", money(c.budget - eff.spent, cur), money(c.budget, cur))
+        };
+        let res_label = campaigns::result_indicator_label(&eff.result_indicator);
+        let res_sub = match eff.cost_per_result {
+            Some(cpr) => format!("Coste/res.: {}", money(cpr, cur)),
+            None => count_text(s.leads.len(), "lead en CRM", "leads en CRM"),
+        };
+        let reach_sub = {
+            let mut parts = Vec::new();
+            if eff.reach > 0.0 {
+                parts.push(format!("Alcance {}", mk::big_num(eff.reach)));
+            }
+            if let Some(freq) = eff.frequency {
+                parts.push(format!("Frec. {:.2}", freq).replace('.', ","));
+            }
+            if let Some(cpm) = eff.cpm {
+                parts.push(format!("CPM {}", money(cpm, cur)));
+            }
+            if parts.is_empty() { "Sin impresiones".into() } else { parts.join(" · ") }
+        };
+        let clicks_val = if eff.link_clicks > 0.0 { mk::big_num(eff.link_clicks) } else { opt_num(eff.clicks) };
+        let clicks_sub = {
+            let mut parts = Vec::new();
+            if eff.clicks > 0.0 && eff.link_clicks > 0.0 {
+                parts.push(format!("{} totales", mk::big_num(eff.clicks)));
+            }
+            if let Some(cpc) = eff.cpc {
+                parts.push(format!("CPC {}", money(cpc, cur)));
+            }
+            if let Some(ctr) = eff.ctr_link.or(eff.ctr_all) {
+                parts.push(format!("CTR {}", mk::pct_text(Some(ctr))));
+            }
+            if parts.is_empty() { "Clics en el enlace".into() } else { parts.join(" · ") }
+        };
+        let fifth = if eff.cost_per_lpv.is_some() || eff.landing_page_views > 0.0 {
+            stat(
+                "Coste visita destino",
+                opt_money(eff.cost_per_lpv, cur),
+                if eff.landing_page_views > 0.0 { format!("{} visitas a destino", mk::big_num(eff.landing_page_views)) } else { "Página de destino".into() },
+                None,
+                p,
+            )
+            .icon(IconName::Link)
+            .into_any_element()
+        } else if eff.purchases > 0.0 {
+            stat("Compras atribuidas", mk::big_num(eff.purchases), if s.won_value > 0.0 { format!("Ventas {}", money(s.won_value, cur)) } else { "Según Meta Ads".into() }, Some(Tone::Success), p)
+                .icon(IconName::ChartColumn)
+                .into_any_element()
+        } else {
+            stat("Ventas", money(s.won_value, cur), if s.roi.is_some() { format!("Retorno {}", mk::roi_text(s.roi)) } else { "De los leads ganados".into() }, s.roi.filter(|r| *r < 0.0).map(|_| Tone::Danger), p)
+                .icon(IconName::ChartColumn)
+                .into_any_element()
+        };
+        return fill_grid(
+            app,
+            240.0,
+            vec![
+                stat("Importe gastado", money(eff.spent, cur), spent_hint, (!is_daily && c.budget > 0.0 && eff.spent > c.budget).then_some(Tone::Danger), p).icon(IconName::Wallet).into_any_element(),
+                stat(res_label, opt_num(eff.results), res_sub, None, p).icon(IconName::Funnel).into_any_element(),
+                stat("Impresiones", opt_num(eff.impressions), reach_sub, None, p).icon(IconName::Eye).into_any_element(),
+                stat(if eff.link_clicks > 0.0 { "Clics en el enlace" } else { "Clics (todos)" }, clicks_val, clicks_sub, None, p).icon(IconName::Megaphone).into_any_element(),
+                fifth,
+            ],
+        );
+    }
     let reach: f64 = s.reach + campaigns::ad_totals(&c.ads).reach;
     let spent_hint = if c.budget <= 0.0 {
         "Sin presupuesto".to_string()
@@ -541,17 +740,27 @@ fn details_panel(app: &SchwarckApp, c: &Campaign, _today: &str, p: Palette, cx: 
     let channels: Vec<&str> = mk::CHANNELS.iter().filter(|(k, _)| c.plan.channels.iter().any(|x| x == k)).map(|(_, l)| *l).collect();
     let weeks = mk::campaign_weeks(c);
     let objective = campaigns::OBJECTIVES.iter().find(|(k, ..)| *k == c.objective);
+    let plat_lbl = campaigns::platform_label(campaigns::inferred_platform(c));
+    let kind_lbl = campaigns::campaign_kind_label(&c.campaign_type);
+    let eff = campaigns::effective_metrics(c);
     let mut rows = div()
         .w_full()
         .flex()
         .flex_col()
+        .child(detail_row("Plataforma", text(if plat_lbl.is_empty() { "Sin elegir".into() } else { plat_lbl.into() }), p))
+        .when(!kind_lbl.is_empty(), |d| d.child(detail_row("Tipo", text(kind_lbl.into()), p)))
         .child(detail_row("Objetivo", text(objective.map(|(_, l, _)| l.to_string()).unwrap_or_else(|| "Sin elegir".into())), p))
         .child(detail_row(if c.url.is_empty() && !link.is_empty() { "Enlace (el de la marca)" } else { "Enlace" }, link_row, p))
         .child(detail_row("Marca", brand, p))
         .child(detail_row("Inicio", text(day(&c.start)), p))
         .child(detail_row("Final", text(day(&c.end)), p))
         .child(detail_row("Duración", text(if weeks == 0 { "—".into() } else { count_text(weeks, "semana", "semanas") }), p))
-        .child(detail_row("Presupuesto", text(if c.budget > 0.0 { money(c.budget, currency(c)) } else { "Sin poner".into() }), p))
+        .child(detail_row("Presupuesto", text(budget_text(c)), p))
+        .when(!c.report_start.is_empty() || !c.report_end.is_empty(), |d| {
+            d.child(detail_row("Informe Meta", text(format!("{} – {}", short_date_es(&c.report_start), short_date_es(&c.report_end))), p))
+        })
+        .when(!c.attribution.is_empty(), |d| d.child(detail_row("Atribución", text(c.attribution.clone()), p)))
+        .when(eff.purchases > 0.0, |d| d.child(detail_row("Compras atribuidas", text(mk::big_num(eff.purchases)), p)))
         .child(detail_row("Ritmo", text(if c.plan.per_week > 0.0 { format!("{} por semana", forms::amount_text_es(c.plan.per_week)) } else { "Sin poner".into() }), p))
         .child(detail_row("Redes", text(if channels.is_empty() { "Sin elegir".into() } else { channels.join(", ") }), p));
     for (label, value) in [("Mensaje clave", &c.plan.message), ("Notas", &c.notes)] {
@@ -644,47 +853,107 @@ fn channel_label(k: &str) -> &'static str {
     mk::CHANNELS.iter().find(|(key, _)| *key == k).map(|(_, l)| *l).unwrap_or("Otra red")
 }
 
+fn ads_tab_view(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+    let mut stack = div().w_full().min_w_0().flex().flex_col().gap_token(Space::L).child(ads_panel(app, c, p, cx));
+    if !c.monthly.is_empty() {
+        stack = stack.child(monthly_panel(c, p));
+    }
+    if !campaigns::posts_without_ad(c, &app.snapshot.posts).is_empty() {
+        stack = stack.child(no_ad_panel(app, c, p, cx));
+    }
+    stack.into_any_element()
+}
+
 fn ads_panel(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let cur = currency(c);
     let t = campaigns::ad_totals(&c.ads);
-    let cid = c.id.clone();
-    let add = hero_button_icon("mk-cmp-add-ad", IconName::Plus, "Anuncio", BtnVariant::Secondary, p).on_click(cx.listener(move |this, _ev, window, cx| this.mk_open_ad_form(&cid, None, None, window, cx))).into_any_element();
-    let mut body = div().w_full().flex().flex_col();
+    let eff = campaigns::effective_metrics(c);
+    let cid_add = c.id.clone();
+    let cid_csv = c.id.clone();
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_token(Space::S)
+        .child(
+            hero_button_icon("mk-cmp-ad-csv", IconName::ArrowUpFromLine, "Importar CSV", BtnVariant::Tertiary, p)
+                .on_click(cx.listener(move |this, _ev, window, cx| this.mk_import_meta_csv(Some(cid_csv.clone()), window, cx))),
+        )
+        .child(
+            hero_button_icon("mk-cmp-add-ad", IconName::Plus, "Anuncio", BtnVariant::Secondary, p)
+                .on_click(cx.listener(move |this, _ev, window, cx| this.mk_open_ad_form(&cid_add, None, None, window, cx))),
+        )
+        .into_any_element();
+
+    let mut body = div().w_full().flex().flex_col().gap_token(Space::L);
+    if eff.has_paid_data && (eff.spent > 0.0 || eff.impressions > 0.0 || eff.results > 0.0) {
+        let res_lbl: SharedString = format!("Resultados ({})", campaigns::result_indicator_label(&eff.result_indicator)).into();
+        let mut metrics_items: Vec<(SharedString, SharedString, Option<Tone>)> = vec![
+            ("Importe gastado".into(), money(eff.spent, cur).into(), None),
+            ("Impresiones".into(), opt_num(eff.impressions).into(), None),
+            ("Alcance".into(), opt_num(eff.reach).into(), None),
+            (res_lbl, opt_num(eff.results).into(), Some(Tone::Success)),
+            ("Coste por resultado".into(), opt_money(eff.cost_per_result, cur).into(), None),
+            ("Clics en el enlace".into(), opt_num(eff.link_clicks).into(), None),
+            ("Clics (todos)".into(), opt_num(eff.clicks).into(), None),
+            ("CPC (clic en enlace)".into(), opt_money(eff.cpc, cur).into(), None),
+            ("Coste visita destino".into(), opt_money(eff.cost_per_lpv, cur).into(), None),
+        ];
+        if eff.purchases > 0.0 {
+            metrics_items.push(("Compras atribuidas".into(), mk::big_num(eff.purchases).into(), Some(Tone::Accent)));
+        }
+        let cols = if app.content_w() >= 1040.0 { 5 } else if app.content_w() >= 700.0 { 3 } else { 2 };
+        body = body.child(fact_grid(metrics_items, cols, p));
+    }
+
     if c.ads.is_empty() {
-        body = body.child(muted_text("Aquí se apuntan los anuncios de pago: en qué red van, a qué página llevan, lo que cuestan y lo que traen.", p));
+        body = body.child(muted_text(
+            if eff.has_paid_data {
+                "Sin desglose individual de anuncios todavía. Añade uno manualmente, impórtalo con «Importar CSV» o cárgalo por MCP."
+            } else {
+                "Aquí se apuntan los anuncios de pago: en qué red van, a qué página llevan, lo que cuestan y todas sus métricas de Meta Ads."
+            },
+            p,
+        ));
     } else {
-        body = body.child(
-            facts(
-                vec![
-                    ("Gastado en anuncios", if t.budget > 0.0 { format!("{} de {}", money(t.spent, cur), money(t.budget, cur)) } else { money(t.spent, cur) }, (t.budget > 0.0 && t.spent > t.budget).then_some(Tone::Danger)),
-                    ("Alcance", mk::big_num(t.reach), None),
-                    ("Clics", if t.ctr.is_some() { format!("{} ({})", mk::big_num(t.clicks), mk::pct_text(t.ctr)) } else { mk::big_num(t.clicks) }, None),
-                    ("Coste por clic", t.cpc.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()), None),
-                ],
-                if app.content_w() >= 760.0 { 4 } else { 2 },
-                p,
-            )
-            .pb_token(Space::S),
-        );
+        let cols = vec![
+            MetaTableCol::left("Anuncio", 210.0),
+            MetaTableCol::left("Estado", 128.0),
+            MetaTableCol::right("Gastado", 96.0),
+            MetaTableCol::right("Resultados", 92.0),
+            MetaTableCol::right("Coste/res.", 92.0),
+            MetaTableCol::right("Impresiones", 96.0),
+            MetaTableCol::right("Alcance", 88.0),
+            MetaTableCol::right("Clics enlace", 92.0),
+            MetaTableCol::right("Clics todos", 88.0),
+            MetaTableCol::right("CPC enlace", 88.0),
+            MetaTableCol::right("Coste visita", 96.0),
+            MetaTableCol::right("", 36.0),
+        ];
+        let rows: Vec<MetaTableRow> = c.ads.iter().map(|a| ad_table_row(app, c, a, p, cx)).collect();
+        body = body.child(meta_table(format!("mk-ads-tbl-{}", c.id), cols, rows, p));
     }
-    for a in &c.ads {
-        body = body.child(ad_row(app, c, a, p, cx));
+
+    let mut desc_parts = Vec::new();
+    if !c.ads.is_empty() {
+        desc_parts.push(format!("{} · {} en circulación", count_text(c.ads.len(), "anuncio", "anuncios"), t.active));
     }
-    let desc = if c.ads.is_empty() { "Ninguno todavía".to_string() } else { format!("{} · {} en circulación", count_text(c.ads.len(), "anuncio", "anuncios"), t.active) };
-    panel("Anuncios", Some(desc), Some(add), body, p).flex_1().into_any_element()
+    if !c.report_start.is_empty() && !c.report_end.is_empty() {
+        desc_parts.push(format!("Informe {} – {}", short_date_es(&c.report_start), short_date_es(&c.report_end)));
+    }
+    if !c.attribution.is_empty() {
+        desc_parts.push(c.attribution.clone());
+    }
+    let desc = if desc_parts.is_empty() { "Rendimiento y anuncios de la campaña".into() } else { desc_parts.join(" · ") };
+    panel("Anuncios y rendimiento Meta", Some(desc), Some(actions), body, p).into_any_element()
 }
 
-fn ad_row(app: &SchwarckApp, c: &Campaign, a: &CampaignAd, p: Palette, cx: &mut Context<SchwarckApp>) -> ListRow {
+fn ad_table_row(app: &SchwarckApp, c: &Campaign, a: &CampaignAd, p: Palette, cx: &mut Context<SchwarckApp>) -> MetaTableRow {
     let cur = currency(c);
     let post = app.snapshot.posts.iter().find(|x| !a.post_id.is_empty() && x.id == a.post_id);
-    let link = if a.url.is_empty() { campaigns::link_of(c, brand_of(app, &c.brand_id)) } else { &a.url };
-    let detail: Vec<String> = [channel_label(&a.channel).to_string(), post.filter(|x| x.title != a.name).map(|x| format!("De «{}»", post_name(x))).unwrap_or_default(), if link.is_empty() { "Sin enlace".into() } else { host_of(link) }]
-        .into_iter()
-        .filter(|t| !t.is_empty())
-        .collect();
     let (cid, aid) = (c.id.clone(), a.id.clone());
     let state = status_menu(app, format!("ad-{}", a.id), if a.status.is_empty() { "draft" } else { &a.status }, &AD_STATES, move |this, k, cx| this.mk_set_ad_status(&cid, &aid, k, cx), p, cx);
-    let (cid, aid, pid) = (c.id.clone(), a.id.clone(), a.post_id.clone());
+    let (cid_m, aid_m, pid) = (c.id.clone(), a.id.clone(), a.post_id.clone());
     let mut items = vec![MenuItem::new("edit", "Editar").icon(IconName::Pencil)];
     if post.is_some() {
         items.push(MenuItem::new("post", "Ver la publicación").icon(IconName::Eye));
@@ -698,28 +967,91 @@ fn ad_row(app: &SchwarckApp, c: &Campaign, a: &CampaignAd, p: Palette, cx: &mut 
         220.0,
         move |this, k, window, cx| match k {
             "post" => this.mk_open_post(&pid, cx),
-            "delete" => this.mk_ask_remove_ad(&cid, &aid, cx),
-            _ => this.mk_open_ad_form(&cid, Some(&aid), None, window, cx),
+            "delete" => this.mk_ask_remove_ad(&cid_m, &aid_m, cx),
+            _ => this.mk_open_ad_form(&cid_m, Some(&aid_m), None, window, cx),
         },
         p,
         cx,
     );
-    let figure = |value: String, label: String| div().w(px(104.0)).text_right().child(row_text(value, label, p));
-    let mut row = ListRow::new(format!("mk-ad-{}", a.id), a.name.clone(), p)
-        .lead(match post {
-            Some(x) => post_tile(app, x, 40.0).into_any_element(),
-            None => icon_tile(IconName::Megaphone, 40.0, (a.status == "active").then_some(Tone::Accent), p).into_any_element(),
-        })
-        .detail(detail.join(" · "));
-    if app.content_w() >= 1180.0 {
-        row = row
-            .trailing(figure(mk::big_num(a.clicks), "clics".into()))
-            .trailing(figure(mk::big_num(a.leads), "leads".into()))
-            .trailing(figure(money(a.spent, cur), if a.budget > 0.0 { format!("de {}", money(a.budget, cur)) } else { "gastado".into() }));
+    let res = a.results.max(a.leads);
+    let cpr = if a.cost_per_result > 0.0 { Some(a.cost_per_result) } else if res > 0.0 && a.spent > 0.0 { Some(a.spent / res) } else { None };
+    let cpc = if a.cpc > 0.0 {
+        Some(a.cpc)
+    } else if a.link_clicks > 0.0 && a.spent > 0.0 {
+        Some(a.spent / a.link_clicks)
+    } else if a.clicks > 0.0 && a.spent > 0.0 {
+        Some(a.spent / a.clicks)
+    } else {
+        None
+    };
+    let clpv = if a.cost_per_lpv > 0.0 {
+        Some(a.cost_per_lpv)
+    } else if a.landing_page_views > 0.0 && a.spent > 0.0 {
+        Some(a.spent / a.landing_page_views)
+    } else {
+        None
+    };
+    let sub = if !a.notes.is_empty() {
+        a.notes.clone()
+    } else if a.purchases > 0.0 {
+        format!("{} · {} compras", channel_label(&a.channel), mk::big_num(a.purchases))
+    } else {
+        channel_label(&a.channel).into()
+    };
+    let (cid_click, aid_click) = (c.id.clone(), a.id.clone());
+    MetaTableRow {
+        id: ElementId::Name(format!("mk-ad-{}", a.id).into()),
+        cells: vec![
+            row_text(a.name.clone(), sub, p).into_any_element(),
+            state,
+            money(a.spent, cur).into_any_element(),
+            opt_num(res).into_any_element(),
+            opt_money(cpr, cur).into_any_element(),
+            opt_num(a.impressions).into_any_element(),
+            opt_num(a.reach).into_any_element(),
+            opt_num(a.link_clicks).into_any_element(),
+            opt_num(a.clicks).into_any_element(),
+            opt_money(cpc, cur).into_any_element(),
+            opt_money(clpv, cur).into_any_element(),
+            more,
+        ],
+        on_click: Some(std::rc::Rc::new(cb0(cx, move |this, window, cx| this.mk_open_ad_form(&cid_click, Some(&aid_click), None, window, cx)))),
     }
-    let (cid, aid) = (c.id.clone(), a.id.clone());
-    // El estado ocupa siempre lo mismo: así las cifras quedan en columna de una fila a otra.
-    row.trailing(div().w(px(132.0)).flex().justify_end().child(state)).trailing(more).on_click(cb0(cx, move |this, window, cx| this.mk_open_ad_form(&cid, Some(&aid), None, window, cx)))
+}
+
+fn monthly_panel(c: &Campaign, p: Palette) -> AnyElement {
+    let cur = currency(c);
+    let cols = vec![
+        MetaTableCol::left("Mes", 140.0),
+        MetaTableCol::right("Gastado", 104.0),
+        MetaTableCol::right("Resultados", 96.0),
+        MetaTableCol::right("Coste/res.", 96.0),
+        MetaTableCol::right("Impresiones", 104.0),
+        MetaTableCol::right("Alcance", 96.0),
+        MetaTableCol::right("Clics", 92.0),
+    ];
+    let rows: Vec<MetaTableRow> = c
+        .monthly
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let cpr = if m.cost_per_result > 0.0 { Some(m.cost_per_result) } else if m.results > 0.0 && m.spent > 0.0 { Some(m.spent / m.results) } else { None };
+            MetaTableRow {
+                id: ElementId::Name(format!("mk-cmp-mo-{}-{i}", c.id).into()),
+                cells: vec![
+                    m.month.clone().into_any_element(),
+                    money(m.spent, cur).into_any_element(),
+                    opt_num(m.results).into_any_element(),
+                    opt_money(cpr, cur).into_any_element(),
+                    opt_num(m.impressions).into_any_element(),
+                    opt_num(m.reach).into_any_element(),
+                    opt_num(m.clicks.max(m.link_clicks)).into_any_element(),
+                ],
+                on_click: None,
+            }
+        })
+        .collect();
+    panel("Evolución mensual", Some("Resumen mes a mes de la campaña".into()), None, meta_table(format!("mk-mo-tbl-{}", c.id), cols, rows, p), p).into_any_element()
 }
 
 /// Las publicaciones de la campaña que nadie promociona.
@@ -884,11 +1216,32 @@ fn plan_panel(app: &SchwarckApp, c: &Campaign, p: Palette, cx: &mut Context<Schw
     }
     let two = div().w_full().gap_token(Space::Xl);
     let two = if app.content_w() >= 900.0 { two.grid().grid_cols(2) } else { two.flex().flex_col() };
+    let plat_lbl = campaigns::platform_label(campaigns::inferred_platform(c));
+    let kind_lbl = campaigns::campaign_kind_label(&c.campaign_type);
+    let obj_lbl = campaigns::objective_label(&c.objective);
+    let dates_lbl = if !c.start.is_empty() || !c.end.is_empty() {
+        format!("{} – {}", if c.start.is_empty() { "…" } else { &c.start }, if c.end.is_empty() { "En curso" } else { &c.end })
+    } else {
+        "Sin fechas".into()
+    };
+    let overview = fact_grid(
+        vec![
+            ("Plataforma".into(), if plat_lbl.is_empty() { "Sin definir".into() } else { plat_lbl.into() }, None),
+            ("Tipo".into(), if kind_lbl.is_empty() { "Sin definir".into() } else { kind_lbl.into() }, None),
+            ("Objetivo".into(), if obj_lbl.is_empty() { "Sin elegir".into() } else { obj_lbl.into() }, None),
+            ("Presupuesto".into(), budget_text(c).into(), None),
+            ("Calendario".into(), dates_lbl.into(), None),
+        ],
+        if app.content_w() >= 960.0 { 5 } else { 2 },
+        p,
+    );
     let body = div()
         .w_full()
         .flex()
         .flex_col()
         .gap_token(Space::Xl)
+        .child(overview)
+        .when(!c.plan.message.is_empty(), |d| d.child(muted_text(format!("Mensaje clave: {}", c.plan.message), p)))
         .child(div().flex().flex_col().gap_token(Space::S).child(plan_label("REDES", p)).child(chans))
         .child(two.child(plan_rows(c, "f", "POR FORMATO", &formats, |_| color, p, cx)).child(plan_rows(c, "r", "POR PAPEL EN EL EMBUDO", &roles, |k| hexc(&format!("#{:06x}", mk::role_hex(k))), p, cx)));
     panel("Plan y reparto", Some(desc), Some(fill.into_any_element()), body, p).into_any_element()
@@ -1024,6 +1377,8 @@ impl SchwarckApp {
             ("name", c.name.clone()),
             ("brand", c.brand_id.clone()),
             ("status", status_key(&c).to_string()),
+            ("platform", campaigns::inferred_platform(&c).to_string()),
+            ("campaign_type", c.campaign_type.clone()),
             ("objective", c.objective.clone()),
             ("url", c.url.clone()),
             ("color", if c.color.is_empty() { mk::CAMPAIGN_COLORS[0].into() } else { c.color.clone() }),
@@ -1032,6 +1387,7 @@ impl SchwarckApp {
             ("end", c.end.clone()),
             ("goal", c.goal.clone()),
             ("budget", forms::amount_text_es(c.budget)),
+            ("budget_type", c.budget_type.clone()),
             ("spent", forms::amount_text_es(c.spent)),
             ("currency", currency(&c).to_string()),
             ("target", forms::amount_text_es(c.leads_target)),
@@ -1057,6 +1413,8 @@ impl SchwarckApp {
         c.name = text("name").chars().take(120).collect();
         c.brand_id = text("brand");
         c.status = Some(text("status")).filter(|s| !s.is_empty()).unwrap_or_else(|| "planned".into());
+        c.platform = text("platform");
+        c.campaign_type = text("campaign_type");
         c.objective = text("objective");
         c.url = url;
         c.color = Some(text("color")).filter(|s| !s.is_empty()).unwrap_or_else(|| mk::CAMPAIGN_COLORS[0].into());
@@ -1064,6 +1422,7 @@ impl SchwarckApp {
         (c.start, c.end) = (start, end);
         c.goal = text("goal").chars().take(1000).collect();
         c.budget = num("budget");
+        c.budget_type = text("budget_type");
         c.spent = num("spent");
         campaigns::settle_spent(&mut c);
         c.currency = Some(text("currency")).filter(|s| !s.is_empty()).unwrap_or_else(|| BASE_CURRENCY.into());
@@ -1077,6 +1436,51 @@ impl SchwarckApp {
         if is_new && saved {
             self.mk_open_campaign(&id, cx);
         }
+    }
+
+    /// «Importar Meta CSV»: lee un exportable de Meta Ads Manager (campañas o anuncios) y actualiza
+    /// las métricas, gastos y estados directamente en local (sincronizando después con Supabase).
+    pub fn mk_import_meta_csv(&mut self, campaign_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |weak, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let raw = cx.background_executor().spawn(async move { std::fs::read_to_string(&path).map_err(|e| format!("No se pudo leer el archivo: {e}")) }).await;
+            let _ = weak.update_in(cx, move |this, _w, cx| {
+                let raw = match raw {
+                    Ok(s) => s,
+                    Err(e) => return this.push_toast(e, Tone::Danger, cx),
+                };
+                let rows = match campaigns::parse_meta_csv(&raw) {
+                    Ok(r) => r,
+                    Err(e) => return this.push_toast(e, Tone::Warning, cx),
+                };
+                let default_brand = if this.mk.brand != "all" {
+                    this.mk.brand.clone()
+                } else {
+                    mk::sorted_brands(&this.snapshot.brands).first().map(|b| b.id.clone()).unwrap_or_default()
+                };
+                let (touched, sum) = campaigns::apply_meta_report(&this.snapshot.campaigns, &rows, &default_brand, campaign_id.as_deref());
+                for c in touched {
+                    let _ = this.db.save_campaign(c);
+                }
+                this.refresh_data();
+                let mut parts = Vec::new();
+                if sum.updated_campaigns > 0 {
+                    parts.push(count_text(sum.updated_campaigns, "campaña actualizada", "campañas actualizadas"));
+                }
+                if sum.created_campaigns > 0 {
+                    parts.push(count_text(sum.created_campaigns, "campaña creada", "campañas creadas"));
+                }
+                if sum.updated_ads > 0 {
+                    parts.push(count_text(sum.updated_ads, "anuncio actualizado", "anuncios actualizados"));
+                }
+                let msg = if parts.is_empty() { "No hubo cambios en el CSV de Meta.".into() } else { format!("Meta Ads importado: {}", parts.join(" · ")) };
+                this.push_toast(msg, Tone::Success, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Deja el formulario abierto con el aviso en su campo.
@@ -1121,9 +1525,16 @@ impl SchwarckApp {
             ("url", a.url.clone()),
             ("budget", forms::amount_text_es(a.budget)),
             ("spent", forms::amount_text_es(a.spent)),
+            ("impressions", forms::amount_text_es(a.impressions)),
             ("reach", forms::amount_text_es(a.reach)),
+            ("results", forms::amount_text_es(a.results.max(a.leads))),
+            ("cost_per_result", forms::amount_text_es(a.cost_per_result)),
+            ("link_clicks", forms::amount_text_es(a.link_clicks)),
             ("clicks", forms::amount_text_es(a.clicks)),
-            ("leads", forms::amount_text_es(a.leads)),
+            ("cpc", forms::amount_text_es(a.cpc)),
+            ("cost_per_lpv", forms::amount_text_es(a.cost_per_lpv)),
+            ("purchases", forms::amount_text_es(a.purchases)),
+            ("notes", a.notes.clone()),
             ("__campaign", c.id.clone()),
         ]);
         self.mk.editing_ad = Some((c.id.clone(), a));
@@ -1146,9 +1557,18 @@ impl SchwarckApp {
         a.url = url;
         a.budget = num("budget");
         a.spent = num("spent");
+        a.impressions = num("impressions").round();
         a.reach = num("reach").round();
+        let res = num("results").round();
+        a.results = res;
+        a.leads = res;
+        a.cost_per_result = num("cost_per_result");
+        a.link_clicks = num("link_clicks").round();
         a.clicks = num("clicks").round();
-        a.leads = num("leads").round();
+        a.cpc = num("cpc");
+        a.cost_per_lpv = num("cost_per_lpv");
+        a.purchases = num("purchases").round();
+        a.notes = text("notes").chars().take(500).collect();
         campaigns::put_ad(&mut c, a);
         self.mk_save_campaign(c, cx);
         self.close_modal(cx);

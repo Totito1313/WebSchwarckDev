@@ -108,14 +108,61 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     let b2 = app.db.save_brand(Brand { name: "Física".into(), handle: "@fisica".into(), cadence: 2.0, followers: 830.0, ..mk::new_brand(1) }).expect("marca");
     let c1 = app
         .db
-        .save_campaign(Campaign { name: "Lanzamiento de la app".into(), brand_id: b1.id.clone(), status: "active".into(), start: add_days_iso(&today, -9), end: add_days_iso(&today, 18), goal: "200 descargas antes de fin de año y que la gente deje de apuntar lo fiado en un cuaderno.".into(), objective: "app".into(), url: "https://cerofiao.com/descargar".into(), spent: 60.0, budget: 400.0, leads_target: 20.0, ..Default::default() })
+        .save_campaign(Campaign {
+            name: "Lanzamiento de la app".into(),
+            brand_id: b1.id.clone(),
+            status: "active".into(),
+            platform: "meta".into(),
+            campaign_type: "launch".into(),
+            budget_type: "lifetime".into(),
+            delivery: "active".into(),
+            report_start: add_days_iso(&today, -30),
+            report_end: today.clone(),
+            attribution: "7 días después del clic o 1 día después de la visualización".into(),
+            currency: "EUR".into(),
+            start: add_days_iso(&today, -9),
+            end: add_days_iso(&today, 18),
+            goal: "200 descargas antes de fin de año y que la gente deje de apuntar lo fiado en un cuaderno.".into(),
+            objective: "app".into(),
+            url: "https://cerofiao.com/descargar".into(),
+            spent: 0.0,
+            budget: 400.0,
+            leads_target: 40.0,
+            meta: schwarck_core::models::CampaignMetrics {
+                impressions: 14_920.0,
+                reach: 8_410.0,
+                results: 34.0,
+                result_indicator: "actions:offsite_conversion.fb_pixel_lead".into(),
+                cost_per_result: 5.43,
+                link_clicks: 285.0,
+                clicks: 412.0,
+                cpc: 0.65,
+                cost_per_lpv: 0.98,
+                landing_page_views: 188.0,
+                purchases: 6.0,
+            },
+            monthly: vec![
+                schwarck_core::models::CampaignMonthRow { month: "2026-11".into(), spent: 98.20, results: 19.0, cost_per_result: 5.17, ..Default::default() },
+                schwarck_core::models::CampaignMonthRow { month: "2026-12".into(), spent: 86.30, results: 15.0, cost_per_result: 5.75, ..Default::default() },
+            ],
+            ..Default::default()
+        })
         .expect("campaña");
-    app.db.save_campaign(Campaign { name: "Navidad".into(), brand_id: b2.id.clone(), start: add_days_iso(&today, 6), end: add_days_iso(&today, 16), budget: 150.0, ..Default::default() }).expect("campaña");
+    app.db.save_campaign(Campaign { name: "Navidad".into(), brand_id: b2.id.clone(), platform: "meta".into(), campaign_type: "paid".into(), status: "paused".into(), start: add_days_iso(&today, 6), end: add_days_iso(&today, 16), budget: 150.0, ..Default::default() }).expect("campaña");
+    let post_photos = [
+        photo(app, "post1.png", [14, 165, 233], [99, 102, 241]),
+        photo(app, "post2.png", [244, 63, 94], [251, 146, 60]),
+        photo(app, "post3.png", [16, 185, 129], [14, 116, 144]),
+    ];
     let plan = [(-8, "publicado", "reel", "tof"), (-6, "publicado", "carrusel", "mof"), (-3, "publicado", "imagen", "bof"), (0, "programado", "reel", "tof"), (0, "aprobado", "historia", "com"), (1, "diseno", "carrusel", "mof"), (2, "guion", "reel", "tof"), (4, "idea", "video", "tof"), (7, "idea", "reel", "bof"), (9, "guion", "imagen", "com"), (12, "idea", "carrusel", "tof")];
     let titles = ["Tres gastos hormiga", "Cómo leer la tasa del día", "Antes y después de ordenar tus cuentas", "Lo que nadie te cuenta del ahorro", "Pregunta de la semana", "Guía para empezar en enero", "Un mes sin fiar", "Detrás de la app", "Oferta de fin de año", "Equipo", "Los cinco errores"];
     for (i, (offset, status, format, role)) in plan.into_iter().enumerate() {
         let brand = if i % 3 == 2 { &b2 } else { &b1 };
-        let mut x = Post { title: titles[i].into(), brand_id: brand.id.clone(), date: add_days_iso(&today, offset), time: format!("{:02}:00", 9 + i), status: status.into(), format: format.into(), role: role.into(), category: "Educativo".into(), color: mk::brand_color(Some(brand)), ..Default::default() };
+        let mut x = Post { title: titles[i].into(), brand_id: brand.id.clone(), date: add_days_iso(&today, offset), time: format!("{:02}:00", 9 + i), status: status.into(), format: format.into(), role: role.into(), category: "Educativo".into(), color: mk::brand_color(Some(brand)), asset_url: post_photos[i % post_photos.len()].clone(), ..Default::default() };
+        if i == 0 {
+            x.extra.insert("clientVerdict".into(), serde_json::json!("changes"));
+            x.extra.insert("clientNote".into(), serde_json::json!("Subir un poco el tamaño del precio en la portada."));
+        }
         if i % 3 != 2 && i != 7 && i != 10 {
             x.campaign_id = c1.id.clone();
         }
@@ -135,12 +182,25 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
     c.plan.formats = [("reel".to_string(), 5), ("carrusel".to_string(), 3), ("imagen".to_string(), 2)].into();
     c.plan.roles = [("tof".to_string(), 5), ("bof".to_string(), 3)].into();
     let mine: Vec<Post> = app.snapshot.posts.iter().filter(|x| x.campaign_id == c.id).cloned().collect();
-    for (i, (status, budget, spent, reach, clicks, leads)) in [("active", 80.0, 34.5, 5200.0, 148.0, 3.0), ("paused", 40.0, 25.5, 2100.0, 37.0, 0.0), ("draft", 60.0, 0.0, 0.0, 0.0, 0.0)].into_iter().enumerate() {
+    for (i, (status, budget, spent, reach, clicks, leads)) in [("active", 80.0, 108.5, 5200.0, 248.0, 21.0), ("paused", 40.0, 76.0, 3210.0, 164.0, 13.0), ("draft", 60.0, 0.0, 0.0, 0.0, 0.0)].into_iter().enumerate() {
         let mut ad = schwarck_core::campaigns::new_ad(&c, if i < 2 { mine.get(i) } else { None });
         if i == 2 {
             (ad.name, ad.channel, ad.url) = ("Vídeo corto para TikTok".into(), "tiktok".into(), "https://cerofiao.com/tiktok".into());
         }
         (ad.status, ad.budget, ad.spent, ad.reach, ad.clicks, ad.leads) = (status.into(), budget, spent, reach, clicks, leads);
+        ad.impressions = reach * 1.65;
+        ad.link_clicks = (clicks * 0.7).round();
+        ad.results = leads;
+        if leads > 0.0 {
+            ad.cost_per_result = (spent / leads * 100.0).round() / 100.0;
+        }
+        if ad.link_clicks > 0.0 {
+            ad.cpc = (spent / ad.link_clicks * 100.0).round() / 100.0;
+        }
+        ad.landing_page_views = (ad.link_clicks * 0.65).round();
+        if ad.landing_page_views > 0.0 {
+            ad.cost_per_lpv = (spent / ad.landing_page_views * 100.0).round() / 100.0;
+        }
         schwarck_core::campaigns::put_ad(&mut c, ad);
     }
     app.db.save_campaign(c).expect("campaña");
@@ -484,6 +544,14 @@ fn shots() {
         });
         s.shot("ventana-servicio", 3000.0);
         s.app(|a, _, cx| a.close_modal(cx));
+    }
+    if s.wanted("menu-paginas") {
+        s.app(|a, _, cx| {
+            a.go_section(Section::Paginas, cx);
+            a.toggle_menu("split:pg-new-header", cx);
+        });
+        s.shot("menu-paginas", 1000.0);
+        s.app(|a, _, cx| a.close_floating_menus(cx));
     }
     if s.wanted("menu-servicio") {
         s.app(|a, _, cx| {

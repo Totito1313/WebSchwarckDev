@@ -91,6 +91,13 @@ impl SchwarckApp {
         self.run_sync(true, cx);
     }
 
+    /// Sincronización silenciosa en segundo plano (p. ej. tras editar el calendario unificado en Portal).
+    pub fn sync_quiet(&mut self, cx: &mut Context<Self>) {
+        if self.session_email.is_some() {
+            self.run_sync(false, cx);
+        }
+    }
+
     /// En otro hilo: la app sigue respondiendo. La que va sola no avisa si todo fue bien.
     fn run_sync(&mut self, loud: bool, cx: &mut Context<Self>) {
         if self.syncing {
@@ -137,6 +144,9 @@ impl SchwarckApp {
             // Si no bajó nada distinto, no hace falta volver a leerlo todo.
             if r.pulled > 0 || loud {
                 self.refresh_data();
+                if matches!(self.active_section, crate::Section::Marketing | crate::Section::Portal) {
+                    self.mk_fetch_media(cx);
+                }
             } else {
                 self.stats = self.db.stats().unwrap_or_default();
             }

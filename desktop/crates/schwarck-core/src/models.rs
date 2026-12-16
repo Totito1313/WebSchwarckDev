@@ -1302,8 +1302,67 @@ pub fn csv_text(rows: &[Vec<String>]) -> String {
 }
 
 /// Una campaña de Marketing (`newCampaign` de `negocio-contenido.js`): marca, estado, fechas,
-/// objetivo, presupuesto y lo gastado, los leads que se esperan y su color. Lo que no se conoce se
-/// guarda tal cual.
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Métricas de rendimiento de una campaña (exportable de Meta Ads u otra red).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CampaignMetrics {
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub impressions: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub reach: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub results: f64,
+    #[serde(rename = "resultIndicator", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub result_indicator: String,
+    #[serde(rename = "costPerResult", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cost_per_result: f64,
+    #[serde(rename = "linkClicks", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub link_clicks: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub clicks: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cpc: f64,
+    #[serde(rename = "costPerLpv", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cost_per_lpv: f64,
+    #[serde(rename = "landingPageViews", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub landing_page_views: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub purchases: f64,
+}
+
+impl CampaignMetrics {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Desglose mensual de una campaña (cuando dura varios meses o viene del exportable).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CampaignMonthRow {
+    #[serde(default, deserialize_with = "de_str")]
+    pub month: String,
+    #[serde(default, deserialize_with = "de_num")]
+    pub spent: f64,
+    #[serde(default, deserialize_with = "de_num")]
+    pub results: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub impressions: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub reach: f64,
+    #[serde(rename = "linkClicks", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub link_clicks: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub clicks: f64,
+    #[serde(rename = "costPerResult", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cost_per_result: f64,
+}
+
+/// Una campaña de marketing (`crm_campaigns`): marca, estado, fechas, plataforma, tipo, objetivo,
+/// presupuesto y lo gastado, métricas de Meta/anuncios, plan de contenido y color. Lo que no se
+/// conoce se guarda tal cual.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Campaign {
     pub id: String,
@@ -1311,9 +1370,15 @@ pub struct Campaign {
     pub name: String,
     #[serde(rename = "brandId", default, deserialize_with = "de_str")]
     pub brand_id: String,
-    /// `planned` | `active` | `done`.
+    /// `planned` | `active` | `paused` | `done`.
     #[serde(default, deserialize_with = "de_str")]
     pub status: String,
+    /// Plataforma donde corre (`campaigns::PLATFORMS`: `meta`, `google`, `tiktok`, `linkedin`, `organic`, `other`).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub platform: String,
+    /// Tipo de campaña (`campaigns::CAMPAIGN_KINDS`: `paid`, `organic`, `mixed`, `launch`, `evergreen`, `testing`).
+    #[serde(rename = "campaignType", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub campaign_type: String,
     #[serde(default, deserialize_with = "de_str")]
     pub start: String,
     #[serde(default, deserialize_with = "de_str")]
@@ -1332,6 +1397,9 @@ pub struct Campaign {
     pub ads: Vec<CampaignAd>,
     #[serde(default, deserialize_with = "de_num")]
     pub budget: f64,
+    /// `daily` (Diario) | `lifetime` (Toda la campaña).
+    #[serde(rename = "budgetType", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub budget_type: String,
     /// Todo lo gastado, con lo de los anuncios dentro (`campaigns::put_ad` lo lleva al día).
     #[serde(default, deserialize_with = "de_num")]
     pub spent: f64,
@@ -1344,6 +1412,23 @@ pub struct Campaign {
     /// Su icono o imagen (`""`, `i:<icono>` o `img:data:…`), como los espacios y las marcas.
     #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// Estado de entrega en la plataforma (`active`, `inactive`, `paused`, `completed`).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub delivery: String,
+    /// Periodo del último informe importado (`AAAA-MM-DD`).
+    #[serde(rename = "reportStart", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub report_start: String,
+    #[serde(rename = "reportEnd", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub report_end: String,
+    /// Configuración de atribución de Meta Ads (p. ej. «7 días después del clic…»).
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub attribution: String,
+    /// Métricas agregadas de rendimiento de la campaña (Meta Ads / exportables / MCP).
+    #[serde(default, skip_serializing_if = "CampaignMetrics::is_empty")]
+    pub meta: CampaignMetrics,
+    /// Desglose mensual opcional (para campañas de varios meses).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub monthly: Vec<CampaignMonthRow>,
     /// El plan de contenido: cuántas por semana, en qué redes y el reparto por formato y embudo.
     #[serde(default, skip_serializing_if = "CampaignPlan::is_empty")]
     pub plan: CampaignPlan,
@@ -1356,7 +1441,7 @@ pub struct Campaign {
 }
 
 /// Un anuncio de una campaña: en qué red, qué publicación promociona (si sale de una), a dónde
-/// lleva, lo que cuesta y lo que ha traído.
+/// lleva, lo que cuesta y todas las métricas del informe de Meta Ads.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CampaignAd {
     #[serde(default, deserialize_with = "de_str")]
@@ -1376,14 +1461,38 @@ pub struct CampaignAd {
     pub url: String,
     #[serde(default, deserialize_with = "de_num")]
     pub budget: f64,
+    #[serde(rename = "budgetType", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub budget_type: String,
     #[serde(default, deserialize_with = "de_num")]
     pub spent: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub impressions: f64,
     #[serde(default, deserialize_with = "de_num")]
     pub reach: f64,
+    #[serde(rename = "linkClicks", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub link_clicks: f64,
     #[serde(default, deserialize_with = "de_num")]
     pub clicks: f64,
     #[serde(default, deserialize_with = "de_num")]
     pub leads: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub results: f64,
+    #[serde(rename = "resultIndicator", default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub result_indicator: String,
+    #[serde(rename = "costPerResult", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cost_per_result: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cpc: f64,
+    #[serde(rename = "costPerLpv", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub cost_per_lpv: f64,
+    #[serde(rename = "landingPageViews", default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub landing_page_views: f64,
+    #[serde(default, deserialize_with = "de_num", skip_serializing_if = "is_zero_f64")]
+    pub purchases: f64,
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub attribution: String,
+    #[serde(default, deserialize_with = "de_str", skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
@@ -1479,6 +1588,51 @@ impl Post {
     /// `production.headline` (el titular de la pieza en la vista previa).
     pub fn headline(&self) -> &str {
         self.extra.get("production").and_then(|p| p.get("headline")).and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// Los archivos adjuntos (`data.media`, lista de `FileRef` en Storage).
+    pub fn media_refs(&self) -> Vec<crate::storage::FileRef> {
+        self.extra
+            .get("media")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().filter_map(crate::storage::FileRef::from_value).collect())
+            .unwrap_or_default()
+    }
+
+    /// La dirección `storage://…` (o URL) de la portada de la pieza: `assetUrl` o la primera
+    /// imagen en `media`.
+    pub fn cover_uri(&self) -> Option<String> {
+        if !self.asset_url.trim().is_empty() {
+            return Some(self.asset_url.clone());
+        }
+        self.media_refs().into_iter().find(|f| f.is_image()).map(|f| f.uri())
+    }
+
+    /// Veredicto del cliente desde el portal unificado (`approved` | `changes` | `rejected`).
+    pub fn client_verdict(&self) -> Option<&str> {
+        self.extra
+            .get("clientVerdict")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Nota que dejó el cliente al revisar la pieza en su portal.
+    pub fn client_note(&self) -> Option<&str> {
+        self.extra
+            .get("clientNote")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Id de la fila enlazada en `portal_content` cuando la marca tiene portal.
+    pub fn portal_content_id(&self) -> Option<&str> {
+        self.extra
+            .get("portalContentId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 }
 

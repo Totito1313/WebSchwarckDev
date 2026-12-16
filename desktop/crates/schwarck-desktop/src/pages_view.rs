@@ -1617,7 +1617,11 @@ pub(crate) fn file_url(path: &std::path::Path) -> String {
 
 /// La dirección completa de algo subido a la web (las rutas relativas son del panel).
 fn pages_abs(url: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("{}{}", pages::WEB_ORIGIN, if url.starts_with('/') { url.to_string() } else { format!("/{url}") }) }
+    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with(schwarck_core::storage::STORAGE_SCHEME) {
+        url.to_string()
+    } else {
+        format!("{}{}", pages::WEB_ORIGIN, if url.starts_with('/') { url.to_string() } else { format!("/{url}") })
+    }
 }
 
 /// El campo que se escribe para el cuerpo de un desplegable o una celda (salto con Intro).

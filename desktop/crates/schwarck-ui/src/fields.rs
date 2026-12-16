@@ -260,14 +260,16 @@ pub fn hero_listbox_item(
         .min_w(px(0.0))
         .flex()
         .flex_col()
+        .gap(px(2.0))
         .child(div().text_sm().text_color(fg).child(label.into()));
     if let Some(d) = description {
-        text = text.child(div().text_xs().text_color(p.muted).child(d));
+        text = text.child(div().text_xs().line_height(px(16.0)).text_color(p.muted).child(d));
     }
     div()
         .id(id)
         .relative()
         .w_full()
+        .flex_shrink_0()
         .min_h(ControlSize::Md.height_px())
         .pl(px(10.0))
         .pr(px(28.0))

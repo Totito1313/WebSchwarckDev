@@ -611,6 +611,7 @@ impl SchwarckApp {
                 }
                 this.pc_reload(cx);
                 this.pc_load_today(cx);
+                this.sync_quiet(cx);
             },
         );
     }
@@ -1510,7 +1511,14 @@ fn calendario(app: &SchwarckApp, active: &PortalClient, data: &PortalData, p: Pa
         p,
     );
     let title = if filter == "todas" { month_title(&month) } else { "Todas las fechas".into() };
-    let body = panel(title, Some(format!("El calendario de {}: lo que ve en su app, con su visto bueno.", active.name)), (filter == "todas").then(|| nav.into_any_element()), list, p);
+    let linked_brand = (!active.crm_brand_id.is_empty())
+        .then(|| app.snapshot.brands.iter().find(|b| b.id == active.crm_brand_id))
+        .flatten();
+    let subtitle = match linked_brand {
+        Some(b) => format!("Calendario unificado con la marca «{}»: cualquier cambio aquí o en Marketing se sincroniza solo.", b.name),
+        None => format!("El calendario de {}: lo que ve en su app, con su visto bueno.", active.name),
+    };
+    let body = panel(title, Some(subtitle), (filter == "todas").then(|| nav.into_any_element()), list, p);
     (vec![filter_el, create], crate::shared::screen().child(stats).child(body).into_any_element())
 }
 
@@ -1531,10 +1539,16 @@ fn content_row_el(app: &SchwarckApp, c: &ContentItem, p: Palette, cx: &mut Conte
         let id = id.clone();
         status_menu(app, format!("pc-cs-{id}"), &c.status, &CONTENT_TONES, move |this, k, cx| this.pc_content_status(&id, k, cx), p, cx)
     };
+    let linked_post = app.snapshot.posts.iter().find(|post| {
+        (!c.crm_post_id.is_empty() && post.id == c.crm_post_id) || post.portal_content_id() == Some(c.id.as_str())
+    });
+    let linked_post_id = linked_post.map(|post| post.id.clone());
+    let thumb = linked_post.and_then(|post| post.cover_uri()).and_then(|u| app.local_copy_of(&u));
     let more = {
         let id = id.clone();
         let title = c.title.clone();
         let link = c.link.clone();
+        let post_id = linked_post_id.clone();
         let mut items = vec![
             MenuItem::new("edit", "Editar").icon(IconName::Pencil),
             MenuItem::new("chat", "Comentarios").icon(IconName::Comment),
@@ -1543,6 +1557,9 @@ fn content_row_el(app: &SchwarckApp, c: &ContentItem, p: Palette, cx: &mut Conte
             MenuItem::new("dup", "Duplicar").icon(IconName::Copy),
             MenuItem::new("tpl", "Guardar como plantilla").icon(IconName::Bookmark),
         ];
+        if post_id.is_some() {
+            items.insert(1, MenuItem::new("marketing", "Abrir en Marketing").icon(IconName::Megaphone));
+        }
         if !link.is_empty() {
             items.insert(1, MenuItem::new("open", "Abrir en la red").icon(IconName::ArrowUpRightFromSquare));
         }
@@ -1553,6 +1570,12 @@ fn content_row_el(app: &SchwarckApp, c: &ContentItem, p: Palette, cx: &mut Conte
             items,
             move |this, k, w, cx| match k {
                 "edit" => this.pc_open(PortalForm::Content, &id, w, cx),
+                "marketing" => {
+                    if let Some(pid) = post_id.as_deref() {
+                        this.go_section(crate::Section::Marketing, cx);
+                        this.mk_open_post(pid, cx);
+                    }
+                }
                 "open" => cx.open_url(&link),
                 "chat" => {
                     let cid = this.portal.work.active.clone();
@@ -1572,8 +1595,12 @@ fn content_row_el(app: &SchwarckApp, c: &ContentItem, p: Palette, cx: &mut Conte
     };
     let tone = if c.needs_studio() { Tone::Danger } else { CONTENT_TONES.iter().find(|(k, _, _)| *k == c.status).map(|x| x.2).unwrap_or(Tone::Default) };
     let open_id = id.clone();
+    let lead = match thumb {
+        Some(path) => cover_thumb(path, 36.0, p).into_any_element(),
+        None => tile(channel_icon(c.channel()), tone, p),
+    };
     ListRow::new(format!("pc-c-{id}"), c.title.clone(), p)
-        .lead(tile(channel_icon(c.channel()), tone, p))
+        .lead(lead)
         .detail(detail)
         .trailing(status)
         .trailing(more)

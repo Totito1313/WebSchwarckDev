@@ -169,7 +169,7 @@ pub fn mark_view_rounded(mark: &str, text: &str, color: Hsla, side: f32, radius:
     let tile = || div().size(px(side)).flex_none().flex().items_center().justify_center().rounded(px(radius)).overflow_hidden();
     match parse(mark) {
         Mark::Image(url) => match data_image(&url) {
-            Some(image) => tile().bg(gpui::white()).child(img(image).size(px(side)).rounded(px(radius)).object_fit(ObjectFit::Cover)).into_any_element(),
+            Some(image) => tile().child(img(image).size(px(side)).rounded(px(radius)).object_fit(ObjectFit::Cover)).into_any_element(),
             None => tile().bg(color).child(letters_text(text, side, ink)).into_any_element(),
         },
         Mark::Icon(i) => tile().bg(color).child(icon(i, (side * 0.55).round(), ink)).into_any_element(),

@@ -21,6 +21,7 @@ pub struct ScrollArea {
     depth: Option<f32>,
     radius: Option<Radius>,
     gap: Option<Space>,
+    wheel_to_horizontal: bool,
     children: Vec<AnyElement>,
 }
 
@@ -36,6 +37,7 @@ impl ScrollArea {
             depth: None,
             radius: None,
             gap: None,
+            wheel_to_horizontal: false,
             children: Vec::new(),
         }
     }
@@ -51,8 +53,15 @@ impl ScrollArea {
             depth: None,
             radius: None,
             gap: None,
+            wheel_to_horizontal: false,
             children: Vec::new(),
         }
+    }
+
+    /// Convierte la rueda vertical en scroll horizontal cuando el ratón está encima de la tira.
+    pub fn wheel_to_horizontal(mut self, yes: bool) -> Self {
+        self.wheel_to_horizontal = yes;
+        self
     }
 
     /// Atajo para scroll horizontal sobre el fondo de página (`p.bg`).
@@ -126,7 +135,8 @@ impl RenderOnce for ScrollArea {
         scroller = scroller.when_some(self.handle.as_ref(), |d, h| d.track_scroll(h));
         scroller = scroller.children(self.children);
 
-        let mut wrapped = scroll_shadow(shadow_id, scroller, self.axis, self.fade);
+        let mut wrapped = scroll_shadow(shadow_id, scroller, self.axis, self.fade)
+            .wheel_to_horizontal(self.wheel_to_horizontal);
         if let Some(h) = self.handle.as_ref() {
             wrapped = wrapped.handle(h);
         }

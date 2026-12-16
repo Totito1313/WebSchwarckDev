@@ -1778,11 +1778,13 @@ impl SchwarckApp {
         self.mk.menu = None;
         if section == Section::Marketing {
             self.mk_ensure_brands();
+            self.mk_fetch_media(cx);
         }
         // Portal de clientes: la cuenta del estudio, el resumen y lo que piden.
         self.portal.sending = None;
         if section == Section::Portal {
             self.portal_open(cx);
+            self.mk_fetch_media(cx);
         }
         // Horas: el temporizador sin proyecto ni tarea elegidos.
         self.hours_t_project.clear();
@@ -6127,7 +6129,12 @@ impl Render for SchwarckApp {
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                             .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_popover(IslandPopover::Account, cx))),
                                     )
-                                    // Cerrar la app (la ventana ya no lleva la barra de Windows).
+                                    // Minimizar y cerrar la app (la ventana ya no lleva la barra de Windows).
+                                    .child(
+                                        icon_pill("isl-min", IconName::Minus, None, false, p).tip("Minimizar", p)
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|_this, _ev, window, _cx| window.minimize_window())),
+                                    )
                                     .child(
                                         icon_pill("isl-close", IconName::Xmark, None, false, p).tip("Cerrar Schwarck", p)
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

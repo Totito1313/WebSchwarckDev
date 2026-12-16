@@ -250,18 +250,26 @@ impl RenderOnce for Menu {
         let mut rows: Vec<AnyElement> = Vec::with_capacity(self.items.len() + 2);
         for (i, item) in self.items.into_iter().enumerate() {
             if item.divider_before && i > 0 {
-                rows.push(div().my(Space::Xs.px()).child(separator_h(p)).into_any_element());
+                rows.push(div().flex_none().my(Space::Xs.px()).child(separator_h(p)).into_any_element());
             }
             let fg = if item.danger { p.danger } else { p.fg };
             let ico_c = if item.danger { p.danger } else { p.muted };
+            let has_desc = item.description.is_some();
             let mut text_col = div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
+                .gap(px(2.0))
                 .child(div().text_token(TextStyle::BodyStrong).text_color(fg).truncate().child(item.label));
             if let Some(desc) = item.description {
-                text_col = text_col.child(div().text_token(TextStyle::Caption).text_color(p.muted).child(desc));
+                text_col = text_col.child(
+                    div()
+                        .text_token(TextStyle::Caption)
+                        .line_height(px(16.0))
+                        .text_color(p.muted)
+                        .child(desc),
+                );
             }
 
             let row_id = ElementId::Name(format!("{prefix}-item-{i}-{}", item.key).into());
@@ -270,19 +278,28 @@ impl RenderOnce for Menu {
                 .id(row_id)
                 .debug_selector(move || row_sel.clone())
                 .w_full()
+                .flex_shrink_0()
                 .min_h(ControlSize::Md.height_px())
                 .px(px(10.0))
-                .py(px(6.0))
+                .py(px(if has_desc { 8.0 } else { 6.0 }))
                 .rounded_token(Radius::Card)
                 .flex()
-                .items_center()
                 .gap_token(Space::M);
+            row = if has_desc { row.items_start() } else { row.items_center() };
 
             if let Some(tone) = item.dot_tone {
                 let dot_c = if tone == Tone::Default { p.muted } else { p.tone_solid(tone) };
-                row = row.child(div().size(px(8.0)).flex_none().rounded_token(Radius::Pill).bg(dot_c));
+                let mut dot_wrap = div().flex_none().flex().items_center().child(div().size(px(8.0)).rounded_token(Radius::Pill).bg(dot_c));
+                if has_desc {
+                    dot_wrap = dot_wrap.pt(px(5.0));
+                }
+                row = row.child(dot_wrap);
             } else if let Some(ico) = item.icon {
-                row = row.child(div().flex_none().flex().items_center().child(icon(ico, 16.0, ico_c)));
+                let mut ico_wrap = div().flex_none().flex().items_center().child(icon(ico, 16.0, ico_c));
+                if has_desc {
+                    ico_wrap = ico_wrap.pt(px(2.0));
+                }
+                row = row.child(ico_wrap);
             }
 
             row = row.child(text_col);
@@ -347,7 +364,7 @@ impl RenderOnce for Menu {
             ElementId::Name(format!("{prefix}-ss-{}", self.seq).into()),
             div()
                 .id(ElementId::Name(format!("{prefix}-scroll-{}", self.seq).into()))
-                .max_h(px(300.0))
+                .max_h(px(400.0))
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()

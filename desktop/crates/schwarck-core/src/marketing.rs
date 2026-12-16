@@ -68,7 +68,7 @@ pub const METRICS: [(&str, &str); 7] = [
 ];
 
 /// `CAMPAIGN_STATUS`.
-pub const CAMPAIGN_STATUS: [(&str, &str); 3] = [("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
+pub const CAMPAIGN_STATUS: [(&str, &str); 4] = [("planned", "Planificada"), ("active", "En marcha"), ("paused", "En pausa"), ("done", "Terminada")];
 
 pub fn campaign_status_label(k: &str) -> &'static str {
     CAMPAIGN_STATUS.iter().find(|(x, _)| *x == k).map(|(_, l)| *l).unwrap_or("Planificada")
@@ -590,11 +590,19 @@ pub fn campaign_stats<'a>(c: &Campaign, posts: &'a [Post], leads: &'a [Lead]) ->
     let leads: Vec<&Lead> = leads.iter().filter(|l| l.campaign_id == c.id).collect();
     let won: Vec<&Lead> = leads.iter().copied().filter(|l| l.stage == "won").collect();
     let won_value = round2(won.iter().map(|l| if l.currency == c.currency || l.currency.is_empty() { l.value } else { 0.0 }).sum());
-    let spent = c.spent;
+    let ads_spent: f64 = c.ads.iter().map(|a| a.spent).sum();
+    let spent = round2(c.spent.max(ads_spent));
     let cost = if spent != 0.0 { spent } else { c.budget };
     let reach = published.iter().map(|p| p.metric("reach")).sum();
+    let ads_results: f64 = c.ads.iter().map(|a| a.results.max(a.leads)).sum();
+    let paid_results = c.meta.results.max(ads_results);
+    let eff_results = (leads.len() as f64).max(paid_results);
     CampaignStats {
-        cpl: (!leads.is_empty() && cost != 0.0).then(|| cost / leads.len() as f64),
+        cpl: if c.meta.cost_per_result > 0.0 && leads.is_empty() {
+            Some(c.meta.cost_per_result)
+        } else {
+            (eff_results > 0.0 && cost != 0.0).then(|| cost / eff_results)
+        },
         roi: (spent != 0.0 && (!won.is_empty() || c.status == "done")).then(|| (won_value - spent) / spent),
         target: c.leads_target,
         posts,

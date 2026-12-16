@@ -285,12 +285,41 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     );
     let left = div().flex().min_w(px(0.0)).flex_1().flex_col().gap_token(Space::Xl).child(planning).child(copy).child(results).child(notes).child(delete);
 
-    // La vista previa.
+    // La vista previa + subida/copia de portada de la pieza.
     let mut chips = div().flex().flex_wrap().justify_center().gap(px(6.0));
     if let Some(r) = mk::role(&x.role) {
         chips = chips.child(hero_chip_sized(r.1, Tone::Accent, ChipVariant::Soft, ChipSize::Sm, None, false, p));
     }
     chips = chips.child(hero_chip_sized(mk::format_label(&x.format), Tone::Default, ChipVariant::Secondary, ChipSize::Sm, None, false, p));
+    let cover_uri = x.cover_uri();
+    let media_bar = div()
+        .flex()
+        .flex_wrap()
+        .justify_center()
+        .gap_token(Space::S)
+        .child(
+            hero_button_icon(
+                "mk-post-img-up",
+                IconName::Picture,
+                if cover_uri.is_some() { "Cambiar imagen" } else { "Subir imagen" },
+                BtnVariant::Secondary,
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, window, cx| this.mk_upload_post_media(window, cx))),
+        )
+        .when_some(cover_uri, |d, uri| {
+            let open_u = uri.clone();
+            d.child(
+                icon_button("mk-post-img-open", IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p)
+                    .tip("Abrir imagen", p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.open_stored_uri(&open_u, cx))),
+            )
+            .child(
+                icon_button("mk-post-img-copy", IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p)
+                    .tip("Copiar enlace de la imagen", p)
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_stored_uri(&uri, "Enlace de imagen", cx))),
+            )
+        });
     let aside = div()
         .flex()
         .min_w(px(0.0))
@@ -298,13 +327,25 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
         .gap_token(Space::M)
         .child(div().flex().justify_center().child(eyebrow("Vista previa", p)))
         .child(phone_preview(app, x, b, p, cx))
+        .child(media_bar)
         .child(chips);
     let body = if app.view_w >= 1024.0 {
         div().w_full().flex().items_start().gap_token(Space::Xl).child(left).child(div().w(px(360.0)).flex_none().child(aside))
     } else {
         div().w_full().flex().flex_col().gap_token(Space::Xl).child(left).child(aside)
     };
-    div().w_full().flex().flex_col().gap_token(Space::Xl).child(top).child(title).child(etapa).child(body).into_any_element()
+    let verdict = x.client_verdict().map(|v| verdict_banner(v, x.client_note(), p));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_token(Space::Xl)
+        .child(top)
+        .child(title)
+        .child(etapa)
+        .when_some(verdict, |d, b| d.child(b))
+        .child(body)
+        .into_any_element()
 }
 
 /// `DateInput` de la pieza.
@@ -355,7 +396,7 @@ fn post_date_field(app: &SchwarckApp, value: &str, p: Palette, cx: &mut Context<
 }
 
 /// `PhonePreview`: cabecera de la marca, la pieza, las acciones y el copy, como en el teléfono.
-fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::Brand>, _p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
+fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::Brand>, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let color = hexc(&mk::brand_color(b));
     let handle = b.map(|b| if b.handle.is_empty() { b.name.clone() } else { b.handle.clone() }).unwrap_or_else(|| "marca".into());
     let handle = handle.trim_start_matches('@').to_string();
@@ -399,16 +440,20 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
         "Título de la pieza".into()
     };
     let width = 320.0;
+    let cover_local = x.cover_uri().and_then(|u| app.local_copy_of(&u));
+    let slides = x.media_refs().len();
     let mut media = div()
         .relative()
         .w_full()
         .h(px(width * ratio(&x.format)))
+        .overflow_hidden()
         .flex()
         .items_center()
         .justify_center()
-        .p(px(20.0))
-        .bg(linear_gradient(160.0, linear_color_stop(color.opacity(0.13), 0.0), linear_color_stop(color.opacity(0.4), 1.0)))
-        .child(
+        .bg(linear_gradient(160.0, linear_color_stop(color.opacity(0.13), 0.0), linear_color_stop(color.opacity(0.4), 1.0)));
+    media = match cover_local {
+        Some(path) => media.child(gpui::StyledImage::object_fit(gpui::img(path), gpui::ObjectFit::Cover).size_full()),
+        None => media.p(px(20.0)).child(
             div()
                 .max_w(relative_w(0.85))
                 .flex()
@@ -419,9 +464,11 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .child(div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(ink.opacity(0.6)).child(if x.category.is_empty() { "PIEZA".to_string() } else { x.category.to_uppercase() }))
                 .child(div().text_lg().font_weight(FontWeight::BOLD).line_height(px(22.0)).child(headline))
                 .when(!x.visual_script.is_empty(), |d| d.child(div().line_clamp(3).text_token(TextStyle::Micro).text_color(ink.opacity(0.7)).child(x.visual_script.clone()))),
-        );
-    if x.format == "carrusel" {
-        media = media.child(div().absolute().bottom(px(8.0)).left_0().right_0().flex().justify_center().gap_token(Space::Xs).children((0..4).map(|i| div().size(px(6.0)).rounded_full().bg(if i == 0 { gpui::white() } else { gpui::white().opacity(0.6) }))));
+        ),
+    };
+    if x.format == "carrusel" || slides > 1 {
+        let dot_count = if slides > 1 { slides.min(6) } else { 4 };
+        media = media.child(div().absolute().bottom(px(8.0)).left_0().right_0().flex().justify_center().gap_token(Space::Xs).children((0..dot_count).map(|i| div().size(px(6.0)).rounded_full().bg(if i == 0 { gpui::white() } else { gpui::white().opacity(0.6) }))));
     }
     let actions = div()
         .flex()
@@ -467,27 +514,23 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
         let when = format!("{} de {}{}", d.day(), MONTHS[d.month0() as usize], if x.time.is_empty() { String::new() } else { format!(" · {}", x.time) });
         caption = caption.child(div().mt(px(4.0)).text_token(TextStyle::Micro).text_color(soft).child(when.to_uppercase()));
     }
-    div()
-        .mx_auto()
-        .w_full()
-        .max_w(px(340.0))
-        .rounded(px(36.0))
-        .bg(Palette::ink_dark())
-        .p(px(10.0))
-        .child(
-            div()
-                .overflow_hidden()
-                .rounded(px(28.0))
-                .bg(gpui::white())
-                .text_size(px(13.0))
-                .text_color(ink)
-                .child(head)
-                .child(media)
-                .child(actions)
-                .when(likes > 0.0, |d| d.child(div().px_token(Space::M).text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
-                .child(caption),
-        )
-        .into_any_element()
+    phone_frame(
+        div()
+            .text_size(px(13.0))
+            .child(head)
+            .child(media)
+            .child(actions)
+            .when(likes > 0.0, |d| d.child(div().px_token(Space::M).text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
+            .child(caption),
+        36.0,
+        28.0,
+        10.0,
+        p,
+    )
+    .mx_auto()
+    .w_full()
+    .max_w(px(340.0))
+    .into_any_element()
 }
 
 fn relative_w(f: f32) -> gpui::DefiniteLength {
@@ -575,7 +618,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
             None if known.is_none() => "Portal del cliente".to_string(),
             None => "Todavía sin portal".to_string(),
         })).child(div().text_xs().text_color(p.muted).child(if portal.is_some() {
-            "Su cliente ve aquí el calendario, aprueba y te escribe. Los accesos se dan por marca."
+            "Calendario unificado: lo que planificas aquí se sincroniza en ambos sentidos con su portal y las aprobaciones del cliente."
         } else if known.is_none() && app.session_email.is_none() {
             "Inicia sesión con la cuenta del estudio para ver si ya tiene portal."
         } else if known.is_none() {
@@ -781,7 +824,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                             .items_center()
                             .gap_token(Space::Xs)
                             .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(p.fg).child(a.title.clone()))
-                            .child(icon_button(ElementId::Name(format!("mk-ast-c-{}", a.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&copy, "Dirección", cx))))
+                            .child(icon_button(ElementId::Name(format!("mk-ast-c-{}", a.id).into()), IconName::Copy, BtnVariant::Ghost, BtnSize::Sm, p).tip("Copiar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.copy_stored_uri(&copy, "Dirección", cx))))
                             .child(icon_button(ElementId::Name(format!("mk-ast-x-{}", a.id).into()), IconName::TrashBin, BtnVariant::Ghost, BtnSize::Sm, p).tip("Eliminar", p).on_click(cx.listener(move |this, _ev, _w, cx| this.mk_ask_remove("asset", &bid, &aid, &title, cx)))),
                     ),
             );
@@ -841,18 +884,18 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
     div().w_full().flex().flex_col().gap_token(Space::Xl).child(head).child(portal_row).child(cols).child(assets_panel).child(svg_panel).child(delete).into_any_element()
 }
 
-/// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), entera y
-/// con sus esquinas; sin ella, su icono o su inicial.
-pub(crate) fn brand_logo_tile(app: &SchwarckApp, b: &schwarck_core::models::Brand, side: f32, p: Palette) -> AnyElement {
+/// El logo de una marca a `side` px: la imagen guardada (en este equipo o como `data:`), ocupando
+/// su hueco completo sin recuadro blanco detrás; sin ella, su icono o su inicial.
+pub(crate) fn brand_logo_tile(app: &SchwarckApp, b: &schwarck_core::models::Brand, side: f32, _p: Palette) -> AnyElement {
     let radius = (side * 0.28).round();
     let local = (!b.logo.is_empty()).then(|| app.local_copy_of(&b.logo)).flatten();
     if let Some(path) = local {
-        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().bg(gpui::white()).border_1().border_color(p.border).flex().items_center().justify_center().child(gpui::img(path).size(px(side - 8.0)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
+        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().flex().items_center().justify_center().child(gpui::img(path).size(px(side)).rounded(px(radius)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
     }
     if b.logo.starts_with("data:image/")
         && let Some(image) = crate::marks::data_image(&b.logo)
     {
-        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().bg(gpui::white()).border_1().border_color(p.border).flex().items_center().justify_center().child(img(image).size(px(side - 8.0)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
+        return div().size(px(side)).flex_none().rounded(px(radius)).overflow_hidden().flex().items_center().justify_center().child(img(image).size(px(side)).rounded(px(radius)).object_fit(gpui::ObjectFit::Contain)).into_any_element();
     }
     brand_mark(Some(b), side, radius).into_any_element()
 }
@@ -887,9 +930,14 @@ fn color_field(app: &SchwarckApp, key: &'static str, label: &str, value: &str, p
         )
 }
 
-/// Una ruta del sitio con su dirección completa.
+/// Una ruta del sitio con su dirección completa. Los `storage://…` pasan intactos para firmarse al
+/// abrir o copiar.
 fn absolute(url: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") { url.to_string() } else { format!("{}{}", schwarck_core::pages::WEB_ORIGIN, url) }
+    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with(schwarck_core::storage::STORAGE_SCHEME) {
+        url.to_string()
+    } else {
+        format!("{}{}", schwarck_core::pages::WEB_ORIGIN, url)
+    }
 }
 
 /* ── Lo que hacen las fichas ───────────────────────────────────────────── */
@@ -971,6 +1019,25 @@ impl SchwarckApp {
         let st = self.mk.copy_fb_in.clone();
         st.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
         self.mk_post_field("copyFb", text, cx);
+    }
+
+    /// «Subir imagen» de una publicación: sube a `negocio/photos/…`, guarda `assetUrl` y añade la
+    /// referencia en `media` para el feed, el calendario y el portal del cliente.
+    pub fn mk_upload_post_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.mk.post.clone() else { return };
+        self.pick_and_stage(crate::files::UploadSpec::new("photo").images().owner("crm_posts", id.clone()), window, cx, move |this, file, _w, cx| {
+            if let Some(mut x) = this.snapshot.posts.iter().find(|p| p.id == id).cloned() {
+                let uri = file.uri();
+                x.asset_url = uri;
+                let mut media = x.extra.get("media").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                media.insert(0, file.to_value());
+                x.extra.insert("media".into(), serde_json::Value::Array(media));
+                let _ = this.db.save_post(x);
+                this.refresh_data();
+                this.push_toast("Imagen guardada en la publicación", Tone::Success, cx);
+            }
+            cx.notify();
+        });
     }
 
     /// «Subir logo» de una marca: a Supabase Storage y la marca guarda `storage://negocio/logos/…`.

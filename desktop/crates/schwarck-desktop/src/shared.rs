@@ -21,7 +21,7 @@ pub fn count_text(n: usize, one: &str, many: &str) -> String {
 }
 
 /// La cifra de una ficha: etiqueta, número y su línea de contexto.
-pub fn stat(label: &'static str, value: impl Into<SharedString>, sub: impl Into<SharedString>, tone: Option<Tone>, p: Palette) -> Stat {
+pub fn stat(label: impl Into<SharedString>, value: impl Into<SharedString>, sub: impl Into<SharedString>, tone: Option<Tone>, p: Palette) -> Stat {
     Stat::new(label, value, p).hint(sub).tone_opt(tone)
 }
 

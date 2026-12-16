@@ -35,9 +35,27 @@
     "line": { "catalogId": "el servicio del que salió la línea", "unit": "la unidad del servicio" }
   },
   "campaigns": {
-    "fields": { "objective": "clave de objectives", "url": "la página a la que lleva; vacía, la de su marca", "ads": "sus anuncios de pago", "spent": "todo lo gastado, con lo de los anuncios dentro" },
+    "fields": {
+      "platform": "clave de platforms (meta, google, tiktok, linkedin, organic, other)",
+      "campaignType": "clave de campaignTypes (paid, organic, mixed, launch, evergreen, testing)",
+      "budgetType": "daily | lifetime",
+      "objective": "clave de objectives",
+      "url": "la página a la que lleva; vacía, la de su marca",
+      "ads": "sus anuncios de pago",
+      "spent": "todo lo gastado, con lo de los anuncios dentro",
+      "meta": "métricas agregadas de rendimiento (Meta Ads / exportables)",
+      "monthly": "desglose mensual opcional"
+    },
+    "platforms": ["meta", "google", "tiktok", "linkedin", "organic", "other"],
+    "campaignTypes": ["paid", "organic", "mixed", "launch", "evergreen", "testing"],
+    "budgetTypes": ["daily", "lifetime"],
+    "statuses": ["planned", "active", "paused", "done"],
     "objectives": ["awareness", "traffic", "engagement", "leads", "app", "sales"],
-    "ad": { "fields": ["id", "name", "postId", "channel", "status", "url", "budget", "spent", "reach", "clicks", "leads"], "status": ["draft", "active", "paused", "done"] }
+    "ad": {
+      "fields": ["id", "name", "postId", "channel", "status", "url", "budget", "spent", "reach", "clicks", "leads"],
+      "metaFields": ["impressions", "linkClicks", "results", "resultIndicator", "costPerResult", "cpc", "costPerLpv", "landingPageViews", "purchases", "budgetType", "attribution", "notes"],
+      "status": ["draft", "active", "paused", "done"]
+    }
   },
   "widgets": {
     "sizes": ["xs", "s", "m", "l", "xl"],

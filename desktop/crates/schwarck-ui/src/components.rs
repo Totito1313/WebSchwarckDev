@@ -1004,6 +1004,202 @@ pub fn code_pill(text: impl Into<SharedString>, p: Palette) -> Div {
         .child(text.into())
 }
 
+/// Marco de teléfono (Instagram / vista previa móvil) con bisel oscuro, pantalla blanca y pie
+/// redondeado con barra de inicio de al menos `inner_radius` px para que el contenido rectangular
+/// nunca sobresalga por las esquinas inferiores en GPUI.
+pub fn phone_frame(screen: Div, outer_radius: f32, inner_radius: f32, pad: f32, p: Palette) -> Div {
+    let line = gpui::black().opacity(0.14);
+    let foot_h = (inner_radius + 4.0).max(28.0);
+    div()
+        .rounded(px(outer_radius))
+        .bg(Palette::ink_dark())
+        .p(px(pad))
+        .shadow(p.overlay_shadow())
+        .child(
+            screen
+                .overflow_hidden()
+                .rounded(px(inner_radius))
+                .bg(gpui::white())
+                .text_color(Palette::ink_dark())
+                .child(
+                    div()
+                        .mt_auto()
+                        .flex_none()
+                        .h(px(foot_h))
+                        .rounded_b(px(inner_radius))
+                        .bg(gpui::white())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().w_24().h_1().rounded_full().bg(line)),
+                ),
+        )
+}
+
+/// Cifras compactas en cuadrícula (tarjetas secundarias con valor destacado y etiqueta).
+pub fn fact_grid(items: Vec<(SharedString, SharedString, Option<Tone>)>, cols: u16, p: Palette) -> Div {
+    div()
+        .w_full()
+        .grid()
+        .grid_cols(cols.min(items.len() as u16).max(1))
+        .gap_token(Space::S)
+        .children(items.into_iter().map(|(label, value, tone)| {
+            div()
+                .min_w(px(0.0))
+                .rounded_token(Radius::Control)
+                .bg(p.surface_secondary)
+                .px_token(Space::M)
+                .py_token(Space::S)
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tone.map(|t| p.tone_fg(t)).unwrap_or(p.fg))
+                        .child(value),
+                )
+                .child(div().truncate().text_xs().text_color(p.muted).child(label))
+        }))
+}
+
+/// Columna de [`meta_table`]: título, ancho fijo en px y alineación numérica a la derecha.
+pub struct MetaTableCol {
+    pub label: SharedString,
+    pub width: f32,
+    pub right: bool,
+}
+
+impl MetaTableCol {
+    pub fn left(label: impl Into<SharedString>, width: f32) -> Self {
+        Self { label: label.into(), width, right: false }
+    }
+
+    pub fn right(label: impl Into<SharedString>, width: f32) -> Self {
+        Self { label: label.into(), width, right: true }
+    }
+}
+
+/// Fila de [`meta_table`].
+pub struct MetaTableRow {
+    pub id: ElementId,
+    pub cells: Vec<AnyElement>,
+    pub on_click: Option<std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>>,
+}
+
+/// Tabla densa desplazable horizontalmente con rueda y sombra (para informes de Meta Ads y
+/// desgloses mensuales), sin repetir `div()` en las pantallas.
+pub fn meta_table(
+    id: impl Into<ElementId>,
+    cols: Vec<MetaTableCol>,
+    rows: Vec<MetaTableRow>,
+    p: Palette,
+) -> AnyElement {
+    let min_w: f32 = cols.iter().map(|c| c.width).sum::<f32>() + (cols.len().saturating_sub(1) as f32) * 12.0 + 24.0;
+    let header = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_token(Space::M)
+        .px_token(Space::M)
+        .py_token(Space::S)
+        .border_b_1()
+        .border_color(p.border)
+        .children(cols.iter().map(|c| {
+            let mut cell = div()
+                .w(px(c.width))
+                .flex_none()
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted);
+            if c.right {
+                cell = cell.text_right();
+            }
+            cell.child(c.label.clone())
+        }));
+
+    let mut body = div().w_full().min_w(px(min_w)).flex().flex_col().child(header);
+    let hover_bg = p.surface_secondary;
+    for (idx, row) in rows.into_iter().enumerate() {
+        let debug_id = row.id.to_string();
+        let mut line = div()
+            .id(row.id)
+            .debug_selector(move || debug_id.clone())
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_token(Space::M)
+            .px_token(Space::M)
+            .py(px(10.0))
+            .rounded_token(Radius::Control)
+            .when(idx > 0, |d| d.border_t_1().border_color(p.border.opacity(0.6)))
+            .children(cols.iter().zip(row.cells).map(|(c, el)| {
+                let mut cell = div().w(px(c.width)).flex_none().min_w(px(0.0)).text_sm().text_color(p.fg);
+                if c.right {
+                    cell = cell.flex().justify_end().text_right();
+                }
+                cell.child(el)
+            }));
+        if let Some(cb) = row.on_click {
+            line = line
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_ev, window, cx| cb(window, cx));
+        }
+        body = body.child(line);
+    }
+
+    crate::layout::ScrollArea::horizontal(id, p.surface)
+        .wheel_to_horizontal(true)
+        .child(body)
+        .into_any_element()
+}
+
+/// Miniatura cuadrada de portada para listas y calendario (`ObjectFit::Cover`).
+pub fn cover_thumb(path: std::path::PathBuf, side: f32, p: Palette) -> Div {
+    use gpui::StyledImage;
+    div()
+        .size(px(side))
+        .flex_none()
+        .rounded_token(Radius::Control)
+        .overflow_hidden()
+        .bg(p.surface_secondary)
+        .border_1()
+        .border_color(p.border)
+        .child(gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover))
+}
+
+/// Aviso suave del veredicto del cliente (aprobada, pide cambios o rechazada) con su nota.
+pub fn verdict_banner(verdict: &str, note: Option<&str>, p: Palette) -> Div {
+    let (tone, ico, title) = match verdict {
+        "approved" => (Tone::Success, IconName::CircleCheck, "Aprobada por el cliente"),
+        "rejected" => (Tone::Danger, IconName::CircleExclamation, "Rechazada por el cliente"),
+        _ => (Tone::Warning, IconName::TriangleExclamation, "El cliente pide cambios"),
+    };
+    let fg = p.tone_fg(tone);
+    let mut body = div()
+        .flex()
+        .min_w(px(0.0))
+        .flex_1()
+        .flex_col()
+        .gap(px(2.0))
+        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(fg).child(title));
+    if let Some(text) = note.filter(|t| !t.trim().is_empty()) {
+        body = body.child(div().text_sm().text_color(p.fg).child(text.trim().to_string()));
+    }
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap_token(Space::M)
+        .rounded_token(Radius::Card)
+        .bg(p.tone_soft_bg(tone))
+        .px_token(Space::L)
+        .py_token(Space::M)
+        .child(div().pt(px(2.0)).flex_none().child(icon(ico, 16.0, fg)))
+        .child(body)
+}
+
 /// Cuánto dura un aviso en pantalla; la línea fina del pie se vacía en ese tiempo.
 pub const TOAST_MS: u64 = 4000;
 

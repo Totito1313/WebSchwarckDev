@@ -707,11 +707,9 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
     // El logo (pulsarlo lo cambia).
     let logo_url = ng::text(s, "logo");
     let ink = ng::ink_on(&h1);
-    // El recuadro es de 112 px con 4 px de borde: dentro quedan 104 px con esquinas de 24 px, y el
-    // logo va a 76 px para que ninguna esquina lo corte. GPUI no recorta a los hijos por las esquinas
-    // redondeadas, así que el fondo de dentro lleva su propio redondeo.
-    let inner = match logo_view(app, &logo_url, 76.0) {
-        Some(el) => div().size_full().rounded_token(Radius::Panel).overflow_hidden().bg(gpui::white()).flex().items_center().justify_center().child(el),
+    // Cuando ya hay logo subido, llena todo el recuadro limpio sin fondo blanco detrás.
+    let inner = match logo_view(app, &logo_url, 104.0) {
+        Some(el) => div().size_full().rounded_token(Radius::Panel).overflow_hidden().bg(p.surface).flex().items_center().justify_center().child(el),
         None => div().size_full().rounded_token(Radius::Panel).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
     };
     let tile = div()
@@ -1048,8 +1046,8 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let site = ng::site_text(&ng::text(s, "website"));
     let logo_url = ng::text(s, "logo");
     let logo = |side: f32| -> AnyElement {
-        match logo_view(app, &logo_url, side - 10.0) {
-            Some(el) => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(gpui::white()).flex().items_center().justify_center().child(el).into_any_element(),
+        match logo_view(app, &logo_url, side) {
+            Some(el) => div().size(px(side)).flex_none().rounded(px(side * 0.28)).overflow_hidden().flex().items_center().justify_center().child(el).into_any_element(),
             None => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(c2).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_color(i2).child(ng::initial(&name)).into_any_element(),
         }
     };

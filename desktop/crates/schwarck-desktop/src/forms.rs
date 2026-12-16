@@ -310,6 +310,7 @@ pub fn task_status(status: &str) -> StatusTag {
 pub fn campaign_status(status: &str) -> StatusTag {
     match status {
         "active" => ("En marcha", schwarck_ui::Tone::Accent),
+        "paused" => ("En pausa", schwarck_ui::Tone::Warning),
         "done" => ("Terminada", schwarck_ui::Tone::Success),
         _ => ("Planificada", schwarck_ui::Tone::Default),
     }
@@ -440,8 +441,8 @@ pub const BILL_GROUPS: &[(&str, &str, &str)] = &[
     ("entry", "Entrada", "Cada registro de horas por separado."),
 ];
 
-/// `CAMPAIGN_STATUS` de `negocio-contenido.js`.
-pub const CAMPAIGN_STATUS: &[(&str, &str)] = &[("planned", "Planificada"), ("active", "En marcha"), ("done", "Terminada")];
+/// `CAMPAIGN_STATUS` de `negocio-contenido.js` + `paused` (Meta Ads).
+pub const CAMPAIGN_STATUS: &[(&str, &str)] = &[("planned", "Planificada"), ("active", "En marcha"), ("paused", "En pausa"), ("done", "Terminada")];
 
 /// El formulario de cada ventana. `editing` distingue «Nuevo…» de «Editar…»; `values` permite
 /// etiquetas que dependen de lo elegido (la moneda en «Presupuesto (USD)»).
@@ -725,6 +726,8 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("name", "Nombre", Text).req("").full().ph("Lanzamiento de la versión 2"),
                         FieldSpec::new("brand", "Marca", Select(Options::Brands)),
                         FieldSpec::new("status", "Estado", Select(Options::Static(CAMPAIGN_STATUS))),
+                        FieldSpec::new("platform", "Plataforma", Select(Options::Static(&schwarck_core::campaigns::PLATFORMS))).ph("Elegir…"),
+                        FieldSpec::new("campaign_type", "Tipo de campaña", Select(Options::Static(&schwarck_core::campaigns::CAMPAIGN_KINDS))).ph("Elegir…"),
                         FieldSpec::new("goal", "Qué quieres conseguir", Area(2)).full().ph("50 descargas, 10 clientes nuevos…"),
                         FieldSpec::new("objective", "Objetivo", Select(Options::Objectives)).ph("Elegir…").desc("Los mismos de Meta Ads."),
                         FieldSpec::new("url", "Enlace", Text).ph("schwarck.com/app").desc("A dónde llevan sus publicaciones y anuncios."),
@@ -733,8 +736,9 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                         FieldSpec::new("start", "Empieza", Date),
                         FieldSpec::new("end", "Termina", Date),
                         FieldSpec::new("budget", "Presupuesto", Amount),
+                        FieldSpec::new("budget_type", "Tipo de presupuesto", Select(Options::Static(&schwarck_core::campaigns::BUDGET_TYPES))).ph("Toda la campaña"),
                         FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("Todo: anuncios, diseño…"),
-                        FieldSpec::new("currency", "Moneda", Currency).full(),
+                        FieldSpec::new("currency", "Moneda", Currency),
                         FieldSpec::new("target", "Leads que esperas", Amount).desc("Para ver el avance y el coste por lead."),
                         FieldSpec::new("per_week", "Publicaciones por semana", Amount).desc("El ritmo de la campaña; el reparto se ajusta en su ficha."),
                         FieldSpec::new("message", "Mensaje clave", Area(2)).full().ph("La idea que repiten todas las piezas: «Ahorra sin pensarlo»."),
@@ -743,11 +747,11 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 )
             }
         }
-        // Un anuncio de una campaña. Los números son los de su panel (Meta, TikTok…).
+        // Un anuncio de una campaña. Los números son los del exportable de Meta Ads u otra red.
         ModalKind::NewAd | ModalKind::EditAd => base(
             if kind == ModalKind::EditAd { "Editar anuncio" } else { "Nuevo anuncio" },
             if kind == ModalKind::EditAd { "Guardar" } else { "Crear anuncio" },
-            640.0,
+            680.0,
             vec![
                 FieldSpec::new("name", "Nombre", Text).req("").full().ph("Reel de lanzamiento, 25 a 40 años"),
                 FieldSpec::new("post", "Publicación que promociona", Select(Options::CampaignPosts)).full(),
@@ -755,10 +759,17 @@ pub fn form_spec(kind: ModalKind, editing: bool, values: &BTreeMap<&'static str,
                 FieldSpec::new("status", "Estado", Select(Options::Static(&schwarck_core::campaigns::AD_STATUS))),
                 FieldSpec::new("url", "Enlace", Text).full().ph("El de la campaña").desc("Solo si este anuncio lleva a otra página."),
                 FieldSpec::new("budget", "Presupuesto", Amount),
-                FieldSpec::new("spent", "Gastado hasta hoy", Amount).desc("Se suma solo a lo gastado en la campaña."),
+                FieldSpec::new("spent", "Importe gastado", Amount).desc("Se suma solo a lo gastado en la campaña."),
+                FieldSpec::new("impressions", "Impresiones", Amount).desc("Veces que se mostró el anuncio."),
                 FieldSpec::new("reach", "Alcance", Amount).desc("Personas que lo vieron."),
-                FieldSpec::new("clicks", "Clics", Amount).desc("Veces que tocaron el enlace."),
-                FieldSpec::new("leads", "Leads", Amount).desc("Los que cuenta la red."),
+                FieldSpec::new("results", "Resultados", Amount).desc("Leads, registros, visitas al perfil o compras."),
+                FieldSpec::new("cost_per_result", "Coste por resultado", Amount).desc("Vacío: se calcula automáticamente."),
+                FieldSpec::new("link_clicks", "Clics en el enlace", Amount),
+                FieldSpec::new("clicks", "Clics (todos)", Amount),
+                FieldSpec::new("cpc", "CPC (clic en enlace)", Amount).desc("Vacío: se calcula automáticamente."),
+                FieldSpec::new("cost_per_lpv", "Coste visita pág. destino", Amount),
+                FieldSpec::new("purchases", "Compras atribuidas", Amount),
+                FieldSpec::new("notes", "Notas del anuncio", Area(2)).full(),
             ],
         ),
         // Una llave de la API de Negocio: para qué es y qué puede hacer.
@@ -977,6 +988,7 @@ mod tests {
     fn campaign_status_matches_web_labels_and_colors() {
         use schwarck_ui::Tone;
         assert_eq!(campaign_status("active"), ("En marcha", Tone::Accent));
+        assert_eq!(campaign_status("paused"), ("En pausa", Tone::Warning));
         assert_eq!(campaign_status("done"), ("Terminada", Tone::Success));
         assert_eq!(campaign_status("planned"), ("Planificada", Tone::Default));
         assert_eq!(campaign_status(""), ("Planificada", Tone::Default));
@@ -1135,12 +1147,22 @@ mod tests {
     fn campaign_and_brand_forms_follow_marketing_mas() {
         let spec = form_spec(ModalKind::NewCampaign, false, &BTreeMap::new());
         let keys: Vec<&str> = spec.fields.iter().map(|f| f.key).collect();
-        assert_eq!(keys, vec!["name", "brand", "status", "goal", "objective", "url", "color", "icon", "start", "end", "budget", "spent", "currency", "target", "per_week", "message", "notes"]);
+        assert_eq!(
+            keys,
+            vec![
+                "name", "brand", "status", "platform", "campaign_type", "goal", "objective", "url",
+                "color", "icon", "start", "end", "budget", "budget_type", "spent", "currency",
+                "target", "per_week", "message", "notes",
+            ]
+        );
         assert_eq!((spec.title.as_ref(), spec.submit.as_ref(), spec.width), ("Nueva campaña", "Crear campaña", 640.0));
         assert!(spec.delete.is_none());
-        assert_eq!(spec.fields[11].description.as_ref(), "Todo: anuncios, diseño…");
+        assert_eq!(spec.fields.iter().find(|f| f.key == "spent").unwrap().description.as_ref(), "Todo: anuncios, diseño…");
         let ad = form_spec(ModalKind::NewAd, false, &BTreeMap::new());
-        assert_eq!(ad.fields.iter().map(|f| f.key).collect::<Vec<_>>(), vec!["name", "post", "channel", "status", "url", "budget", "spent", "reach", "clicks", "leads"]);
+        assert_eq!(
+            ad.fields.iter().map(|f| f.key).collect::<Vec<_>>(),
+            vec!["name", "post", "channel", "status", "url", "budget", "spent", "impressions", "reach", "results", "cost_per_result", "link_clicks", "clicks", "cpc", "cost_per_lpv", "purchases", "notes"]
+        );
         assert_eq!(form_spec(ModalKind::EditAd, false, &BTreeMap::new()).submit.as_ref(), "Guardar");
         let edit = form_spec(ModalKind::EditCampaign, true, &BTreeMap::new());
         assert_eq!((edit.title.as_ref(), edit.submit.as_ref()), ("Editar campaña", "Guardar"));

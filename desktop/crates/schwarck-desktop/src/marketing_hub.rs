@@ -462,7 +462,7 @@ fn when_text(today: &str, day: &str) -> String {
 /// La casilla de una pieza: su imagen si está guardada en este equipo, o su color.
 fn tile_fill(app: &SchwarckApp, x: &Post, fallback: &str) -> (Hsla, Option<std::path::PathBuf>) {
     let color = hexc(if x.color.is_empty() { fallback } else { &x.color });
-    let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+    let local = x.cover_uri().and_then(|u| app.local_copy_of(&u));
     (color, local)
 }
 
@@ -517,13 +517,23 @@ pub(crate) fn campaign_when(c: &Campaign, today: &str) -> String {
 
 fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, compact: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let s = mk::campaign_stats(c, &app.snapshot.posts, &app.snapshot.leads);
+    let eff = schwarck_core::campaigns::effective_metrics(c);
     let b = brand_of(app, &c.brand_id);
+    let cur = if c.currency.is_empty() { BASE_CURRENCY } else { c.currency.as_str() };
     let sub: Vec<String> = [b.map(|b| b.name.clone()), Some(campaign_when(c, today))].into_iter().flatten().filter(|t| !t.is_empty()).collect();
-    let figures = [
-        ("Coste por lead", s.cpl.map(|v| money(v, &c.currency)).unwrap_or_else(|| "—".into()), false),
-        ("Ventas", money(s.won_value, &c.currency), false),
-        ("Retorno", mk::roi_text(s.roi), s.roi.is_some_and(|r| r < 0.0)),
-    ];
+    let figures: Vec<(String, String, bool)> = if eff.has_paid_data && (eff.spent > 0.0 || eff.results > 0.0) {
+        vec![
+            ("Gastado".into(), money(eff.spent, cur), false),
+            (schwarck_core::campaigns::result_indicator_label(&eff.result_indicator), mk::big_num(eff.results), false),
+            ("Coste/res.".into(), eff.cost_per_result.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()), false),
+        ]
+    } else {
+        vec![
+            ("Coste por lead".into(), s.cpl.map(|v| money(v, cur)).unwrap_or_else(|| "—".into()), false),
+            ("Ventas".into(), money(s.won_value, cur), false),
+            ("Retorno".into(), mk::roi_text(s.roi), s.roi.is_some_and(|r| r < 0.0)),
+        ]
+    };
     let id = c.id.clone();
     hub_row(format!("mk-hub-cmp-{}", c.id), p)
         .flex()
@@ -536,6 +546,7 @@ fn campaign_row(app: &SchwarckApp, c: &Campaign, today: &str, compact: bool, p: 
                 .gap(px(10.0))
                 .child(campaign_mark(c, 32.0))
                 .child(row_text(campaign_name(c), sub.join(" · "), p))
+                .children(crate::marketing_campaigns::platform_badge(c, p))
                 .child(crate::views::tag_chip(crate::forms::campaign_status(&c.status), p)),
         )
         .child(widget_columns(if compact { 1 } else { 2 }, Space::M).children(campaign_meters(c, &s, p).into_iter().take(2)))
@@ -786,16 +797,12 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
         }
         g.into_any_element()
     };
-    let phone = div().flex_1().min_w(px(0.0)).max_w(px(420.0)).flex().flex_col().rounded(px(30.0)).bg(Palette::ink_dark()).p_token(Space::S).shadow(p.surface_shadow()).child(
+    let phone = phone_frame(
         div()
             .flex_1()
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .overflow_hidden()
-            .rounded_token(Radius::Panel)
-            .bg(gpui::white())
-            .text_color(ink)
             .child(div().pt_token(Space::M).flex().justify_center().text_xs().font_weight(FontWeight::BOLD).child(handle.clone()))
             .child(div().flex().items_center().gap(px(14.0)).px_token(Space::M).child(ring_mark).child(stats))
             .child(
@@ -818,10 +825,17 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                     .child(div().border_t_2().border_color(ink).py(px(6.0)).flex().justify_center().font_weight(FontWeight::SEMIBOLD).text_color(ink).child("Publicaciones"))
                     .child(div().py(px(6.0)).flex().justify_center().child("Reels")),
             )
-            .child(grid)
-            // La barra de abajo del teléfono: deja sitio a las esquinas, que GPUI no recorta.
-            .child(div().flex_none().h_5().flex().items_center().justify_center().child(div().w_24().h_1().rounded_full().bg(line))),
-    );
+            .child(grid),
+        30.0,
+        Radius::Panel.f32(),
+        Space::S.f32(),
+        p,
+    )
+    .flex_1()
+    .min_w(px(0.0))
+    .max_w(px(420.0))
+    .flex()
+    .flex_col();
     let mut phone = Some(phone);
     if !wide {
         body = body.children(phone.take());

@@ -248,6 +248,7 @@ pub struct ScrollShadow {
     fade: Hsla,
     depth: f32,
     radius: f32,
+    wheel_to_horizontal: bool,
 }
 
 /// Envuelve un contenedor con `overflow_*_scroll()` y pinta un degradado de `fade` (el color del
@@ -266,6 +267,7 @@ pub fn scroll_shadow(id: impl Into<ElementId>, scroll: Stateful<Div>, axis: Scro
         fade,
         depth: if axis == ScrollAxis::Vertical { 20.0 } else { 28.0 },
         radius: 0.0,
+        wheel_to_horizontal: false,
     }
 }
 
@@ -285,6 +287,14 @@ impl ScrollShadow {
     /// Radio de las esquinas del contenedor, para que el degradado no se salga de ellas.
     pub fn rounded(mut self, px_: f32) -> Self {
         self.radius = px_;
+        self
+    }
+
+    /// En una tira horizontal (p. ej. pestañas desplazables), convierte la rueda vertical del ratón
+    /// en desplazamiento horizontal y bloquea el scroll vertical de la página de detrás mientras el
+    /// puntero esté encima.
+    pub fn wheel_to_horizontal(mut self, yes: bool) -> Self {
+        self.wheel_to_horizontal = yes;
         self
     }
 }
@@ -365,13 +375,28 @@ impl Element for ScrollShadow {
                 let l = l.unwrap_or_default();
                 (l.clone(), l)
             });
-            let (hitbox, axis) = (hitbox.clone(), self.axis);
+            let (hitbox, axis, wheel_h, scroll_handle) = (hitbox.clone(), self.axis, self.wheel_to_horizontal, handle.clone());
             window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                     return;
                 }
                 let delta = ev.delta.pixel_delta(window.line_height());
-                if keeps_wheel(axis, delta.x.into(), delta.y.into(), scrolled, total, last.0.get().map(|t| t.elapsed())) {
+                let dx: f32 = delta.x.into();
+                let dy: f32 = delta.y.into();
+                if axis == ScrollAxis::Horizontal && wheel_h {
+                    let cur = scroll_handle.offset();
+                    let live_total: f32 = scroll_handle.max_offset().x.into();
+                    if let Some(next_x) = horizontal_wheel_next_x(f32::from(cur.x), dx, dy, live_total) {
+                        scroll_handle.set_offset(point(px(next_x), cur.y));
+                        window.refresh();
+                    }
+                    // Mientras el ratón esté sobre una barra horizontal desplazable, la rueda nunca
+                    // mueve la página vertical que hay detrás.
+                    last.0.set(Some(Instant::now()));
+                    cx.stop_propagation();
+                    return;
+                }
+                if keeps_wheel(axis, dx, dy, scrolled, total, last.0.get().map(|t| t.elapsed())) {
                     last.0.set(Some(Instant::now()));
                     cx.stop_propagation();
                 }
@@ -433,6 +458,15 @@ pub fn keeps_wheel(axis: ScrollAxis, dx: f32, dy: f32, scrolled: f32, total: f32
     }
     let moves = if along < 0.0 { scrolled < total - 0.5 } else { scrolled > 0.5 };
     moves || since_last.is_some_and(|t| t < WHEEL_LATCH)
+}
+
+/// Convierte un giro vertical de rueda (`dy`) en la nueva posición `x` de una barra horizontal
+/// (`-total..=0`). Devuelve `None` si el gesto ya era horizontal (`dx`) o no hay desplazamiento.
+pub fn horizontal_wheel_next_x(cur_x: f32, dx: f32, dy: f32, total: f32) -> Option<f32> {
+    if total <= 0.5 || dy.abs() < 0.01 || dy.abs() <= dx.abs() {
+        return None;
+    }
+    Some((cur_x + dy).clamp(-total, 0.0))
 }
 
 /// Intensidad (0‒1) de la sombra del inicio y del final según lo desplazado: sube a lo largo de
@@ -558,6 +592,18 @@ mod tests {
         // Un tablero no se queda con la rueda vertical, solo con la lateral.
         assert!(!keeps_wheel(H, 0.0, -60.0, 0.0, 900.0, now));
         assert!(keeps_wheel(H, -60.0, 0.0, 0.0, 900.0, None));
+    }
+
+    #[test]
+    fn horizontal_wheel_maps_vertical_delta_clamped() {
+        // Rueda hacia abajo (dy < 0) avanza a la derecha (x más negativo).
+        assert_eq!(horizontal_wheel_next_x(0.0, 0.0, -60.0, 240.0), Some(-60.0));
+        // No pasa del final ni del inicio.
+        assert_eq!(horizontal_wheel_next_x(-220.0, 0.0, -60.0, 240.0), Some(-240.0));
+        assert_eq!(horizontal_wheel_next_x(-20.0, 0.0, 60.0, 240.0), Some(0.0));
+        // Si ya es gesto horizontal o no hay overflow, devuelve None.
+        assert_eq!(horizontal_wheel_next_x(0.0, -60.0, 0.0, 240.0), None);
+        assert_eq!(horizontal_wheel_next_x(0.0, 0.0, -60.0, 0.0), None);
     }
 
     #[test]

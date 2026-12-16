@@ -2988,25 +2988,10 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         p,
         cx,
     );
-    let mut header = PageHeader::new("Portal de clientes", p)
+    let header = PageHeader::new("Portal de clientes", p)
         .eyebrow("Crecer")
-        .description("La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.");
-    if let Conn::Ready(email) = &ui.conn {
-        let reload = icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
-            .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
-            .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
-            .when(ui.loading, |b| b.opacity(0.5));
-        header = header.action(
-            div()
-                .flex()
-                .items_center()
-                .gap_token(Space::S)
-                .child(soft_chip("Conectado", Tone::Success, p))
-                .child(div().text_xs().text_color(p.muted).child(email.clone()))
-                .child(reload),
-        );
-    }
-    let header = header.action(actions);
+        .description("La app de cada cliente: quién entra, qué puede hacer, cómo se ve y lo que te piden.")
+        .action(actions);
 
     let body: AnyElement = match &ui.conn {
         Conn::Checking => div()
@@ -3031,6 +3016,10 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 _ => IconName::Bell,
             };
             let tabs = count_tabs(app, "pt-tabs", TABS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), ui.tab, |this, k, cx| this.portal_go_tab(k, cx), p, cx).scrollable("pt-tabs-scroll", p.bg);
+            let reload = icon_button("pt-reload", IconName::ArrowRotateRight, BtnVariant::Ghost, BtnSize::Sm, p)
+                .tip(if ui.loading { "Cargando…" } else { "Volver a cargar" }, p)
+                .when(!ui.loading, |b| b.on_click(cx.listener(|this, _ev, _w, cx| this.portal_reload_tab(cx))))
+                .when(ui.loading, |b| b.opacity(0.5));
             let (controls, view): (Option<AnyElement>, AnyElement) = match ui.tab {
                 "chat" => conversaciones(app, p, cx),
                 "clientes" => portales(app, p, cx),
@@ -3040,20 +3029,18 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 // «Personalizar» en la barra de la vista; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
-            // Controles anchos (buscador en Accesos o selector de cliente por portal) bajan a su propia
-            // fila para no cortar las 10 pestañas; los compactos (Resumen, Chat, Portales, Identidad) van
-            // en la misma fila a la derecha de las pestañas.
-            let wide_controls = matches!(ui.tab, "accesos" | "identidad") || crate::portal_cliente::is_portal_tab(ui.tab);
-            let (inline_controls, sub_controls) = if wide_controls { (None, controls) } else { (controls, None) };
-            let bar = Toolbar::new("pt-bar").fill_left().left(tabs).actions(inline_controls);
-            div()
-                .flex()
-                .flex_col()
-                .gap_token(Space::M)
-                .child(bar)
-                .when_some(sub_controls, |d, ctrl| d.child(div().w_full().flex().items_center().justify_end().child(ctrl)))
-                .child(view)
-                .into_any_element()
+            // En las pestañas por portal el selector del cliente ocupa el hueco del correo.
+            let per_portal = crate::portal_cliente::is_portal_tab(ui.tab);
+            let bar = Toolbar::new("pt-bar")
+                .fill_left()
+                .left(tabs)
+                .actions(controls)
+                .when(!per_portal, |b| {
+                    b.action(soft_chip("Conectado", Tone::Success, p))
+                        .action(div().text_xs().text_color(p.muted).child(email.clone()))
+                })
+                .action(reload);
+            div().flex().flex_col().gap_token(Space::L).child(bar).child(view).into_any_element()
         }
     };
     div().w_full().flex().flex_col().gap_token(Space::Xl).child(header).child(body).into_any_element()
@@ -3981,7 +3968,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
             )
             // La marca para la que es (un portal por marca).
             .children(app.snapshot.brands.iter().find(|b| !x.crm_brand_id.is_empty() && b.id == x.crm_brand_id).map(|b| {
-                div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(crate::marketing_view::brand_mark(Some(b), 18.0, 5.0)).child(format!("Portal de la marca {}", b.name))
+                div().flex().items_center().gap(px(6.0)).text_xs().text_color(p.muted).child(crate::marketing_view::brand_mark(Some(b), 18.0, 5.0)).child(format!("Marca {} · calendario unificado", b.name))
             }))
             .child(div().flex().items_center().gap_token(Space::S).child(who).child(div().flex_1()).when(changed > 0, |d| {
                 d.child(div().text_xs().text_color(p.muted).child(pt::plural(changed, "permiso cambiado", "permisos cambiados")))

@@ -152,6 +152,8 @@ pub struct ContentItem {
     pub verdict_name: String,
     pub verdict_note: String,
     pub verdict_at: String,
+    pub crm_post_id: String,
+    pub image_url: String,
     pub created_at: String,
     pub row: Value,
 }
@@ -186,6 +188,8 @@ impl ContentItem {
             verdict_name: s(row, "client_verdict_name"),
             verdict_note: s(row, "client_note"),
             verdict_at: s(row, "client_verdict_at"),
+            crm_post_id: s(row, "crm_post_id"),
+            image_url: s(row, "image_url"),
             created_at: s(row, "created_at"),
             row: row.clone(),
         }

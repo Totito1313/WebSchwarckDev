@@ -253,6 +253,35 @@ impl SchwarckApp {
         }
     }
 
+    /// Copia al portapapeles un enlace utilizable: si es `storage://…`, genera un enlace firmado
+    /// temporal de Supabase Storage; si ya es una dirección normal, la copia tal cual.
+    pub fn copy_stored_uri(&mut self, uri: &str, what: &str, cx: &mut Context<Self>) {
+        if uri.trim().is_empty() {
+            self.push_toast(format!("No hay {} que copiar.", what.to_lowercase()), Tone::Warning, cx);
+            return;
+        }
+        if let Some((bucket, path)) = st::parse_uri(uri) {
+            let (bucket, path, label) = (bucket.to_string(), path.to_string(), what.to_string());
+            self.spawn_supabase(
+                cx,
+                move |c, _| {
+                    let (bucket, path) = (bucket.clone(), path.clone());
+                    async move { c.sign_object(&bucket, &path, st::SIGNED_URL_SECS).await }
+                },
+                move |this, res, cx| match res {
+                    Ok(url) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+                        this.push_toast(format!("{label} copiada (enlace válido 1 h)"), Tone::Success, cx);
+                    }
+                    Err(e) => this.push_toast(e, Tone::Danger, cx),
+                },
+            );
+        } else {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri.to_string()));
+            self.push_toast(format!("{what} copiada"), Tone::Success, cx);
+        }
+    }
+
     /// La copia local de un `storage://…` (para enseñar la imagen), si está en este equipo.
     ///
     /// Se pregunta en cada fotograma por cada foto a la vista: dónde está se recuerda, y solo se
@@ -262,7 +291,7 @@ impl SchwarckApp {
             return known.exists().then(|| known.clone());
         }
         let (bucket, path) = st::parse_uri(uri)?;
-        let file = st::find_by_location(&self.db, bucket, path)?;
+        let file = st::find_by_location(&self.db, bucket, path).or_else(|| FileRef::from_uri(uri))?;
         let local = st::local_path(&st::media_dir(), &file);
         if !local.exists() {
             return None;
@@ -279,7 +308,7 @@ impl SchwarckApp {
         let mut want: Vec<FileRef> = Vec::new();
         for uri in uris {
             let Some((bucket, path)) = st::parse_uri(&uri) else { continue };
-            let Some(file) = st::find_by_location(&self.db, bucket, path) else { continue };
+            let Some(file) = st::find_by_location(&self.db, bucket, path).or_else(|| FileRef::from_uri(&uri)) else { continue };
             if st::local_path(&dir, &file).exists() || self.files_fetching.contains(&file.id) || want.iter().any(|f| f.id == file.id) {
                 continue;
             }

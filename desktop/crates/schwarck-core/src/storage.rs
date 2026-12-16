@@ -70,6 +70,31 @@ impl FileRef {
     pub fn uri(&self) -> String {
         format!("{STORAGE_SCHEME}{}/{}", self.bucket, self.path)
     }
+
+    /// Reconstruye una referencia mínima desde un `storage://{bucket}/{path}` aunque la fila de
+    /// `crm_files` aún no haya sincronizado en este equipo. Usa el stem del archivo como `id`
+    /// cuando coincide con el esquema de `crm_files` (`{carpeta}/{año}/{mes}/{id}.{ext}`), o un
+    /// hash estable de `bucket/path`, para que la copia local (`local_path`) sea determinista.
+    pub fn from_uri(uri: &str) -> Option<Self> {
+        let (bucket, path) = parse_uri(uri)?;
+        let file_name = path.rsplit('/').next().unwrap_or(path);
+        let stem = file_name.rsplit_once('.').map(|(s, _)| s).unwrap_or(file_name);
+        let clean_stem: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+        let id = if clean_stem.len() >= 8 {
+            clean_stem
+        } else {
+            let h = sha256_hex(format!("{bucket}/{path}").as_bytes());
+            format!("uri_{}", &h[..16])
+        };
+        Some(Self {
+            id,
+            bucket: bucket.to_string(),
+            path: path.to_string(),
+            mime: mime_for_name(path).to_string(),
+            name: file_name.to_string(),
+            size: 0,
+        })
+    }
 }
 
 pub const STORAGE_SCHEME: &str = "storage://";

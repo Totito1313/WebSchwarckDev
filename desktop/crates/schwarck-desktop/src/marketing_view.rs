@@ -715,6 +715,7 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
                     rail = rail.child(if first { line(Some(DOT_Y), false) } else { line(None, last) });
                 }
                 rail = rail.child(div().absolute().left(px(1.0)).top(px(DOT_Y - 5.0)).size(px(10.0)).rounded_full().border_2().border_color(p.surface).bg(dot));
+                let thumb = x.cover_uri().and_then(|u| app.local_copy_of(&u));
                 timeline = timeline.child(
                     div()
                         .flex()
@@ -735,6 +736,9 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
                                 .rounded_token(Radius::Control)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.surface_secondary))
+                                .when_some(thumb, |d, path| {
+                                    d.child(gpui::img(path).size(px(28.0)).flex_none().rounded_token(Radius::Sm).object_fit(gpui::ObjectFit::Cover))
+                                })
                                 .child(
                                     div()
                                         .flex()
@@ -743,7 +747,15 @@ fn month_brief(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str,
                                         .flex_col()
                                         .gap(px(2.0))
                                         .child(div().flex().items_center().gap(px(6.0)).child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.time.is_empty() { "—".to_string() } else { x.time.clone() })).child(div().min_w(px(0.0)).truncate().text_sm().text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })))
-                                        .child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", where_text(app, x), mk::format_label(&x.format)))),
+                                        .child(div().truncate().text_xs().text_color(p.muted).child({
+                                            let base = format!("{} · {}", where_text(app, x), mk::format_label(&x.format));
+                                            match x.client_verdict() {
+                                                Some("approved") => format!("{base} · Aprobada por cliente"),
+                                                Some("changes") => format!("{base} · Cliente pide cambios"),
+                                                Some("rejected") => format!("{base} · Rechazada por cliente"),
+                                                _ => base,
+                                            }
+                                        })),
                                 )
                                 .child(div().flex_none().pt(px(2.0)).child(post_status_chip(&x.status, p)))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
@@ -909,6 +921,10 @@ fn month_review(app: &SchwarckApp, month_posts: &[&&Post], ym: &str, today: &str
 fn post_chip(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let id = x.id.clone();
     let hover = p.surface_hover;
+    let lead: AnyElement = match x.cover_uri().and_then(|u| app.local_copy_of(&u)) {
+        Some(path) => gpui::img(path).size(px(16.0)).flex_none().rounded_token(Radius::Sm).object_fit(gpui::ObjectFit::Cover).into_any_element(),
+        None => brand_dot(app, x).into_any_element(),
+    };
     div()
         .id(ElementId::Name(format!("mk-chip-{}", x.id).into()))
         .flex()
@@ -923,7 +939,7 @@ fn post_chip(app: &SchwarckApp, x: &Post, p: Palette, cx: &mut Context<SchwarckA
         .text_color(p.fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .child(brand_dot(app, x))
+        .child(lead)
         .child(div().min_w(px(0.0)).truncate().child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() }))
         .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)))
         .into_any_element()
@@ -1344,7 +1360,7 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
             let reach = x.metric("reach");
             let id = x.id.clone();
             let color = if x.color.is_empty() { hexc(&mk::brand_color(b)) } else { hexc(&x.color) };
-            let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+            let local = x.cover_uri().and_then(|u| app.local_copy_of(&u));
             let cover: AnyElement = match local {
                 Some(path) => gpui::img(path).size_full().rounded_t(px(19.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
                 None => div().size_full().flex().items_center().justify_center().text_size(px(28.0)).font_weight(FontWeight::BOLD).text_color(gpui::white().opacity(0.9)).child(format!("{}", ix + 1)).into_any_element(),
@@ -1547,7 +1563,7 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         for x in f.grid.iter().take(18) {
             let tile_color = hexc(if x.color.is_empty() { &color } else { &x.color });
             // La imagen de la pieza si está guardada en este equipo; si no, su color.
-            let local = (!x.asset_url.is_empty()).then(|| app.local_copy_of(&x.asset_url)).flatten();
+            let local = x.cover_uri().and_then(|u| app.local_copy_of(&u));
             let has_image = local.is_some();
             let movable = x.status != "publicado";
             let over = app.mk.feed_over.as_deref() == Some(x.id.as_str());
@@ -1602,23 +1618,23 @@ fn feed(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut Contex
         }
         g.into_any_element()
     };
-    let phone = div().w_full().rounded(px(40.0)).bg(Palette::ink_dark()).p(px(10.0)).shadow(p.overlay_shadow()).child(
+    let phone = phone_frame(
         div()
             .min_h(px(640.0))
             .flex()
             .flex_col()
             .gap_token(Space::M)
-            .overflow_hidden()
-            .rounded(px(32.0))
-            .bg(gpui::white())
-            .pb_token(Space::M)
-            .text_color(ink)
             .child(div().px_token(Space::L).pt_token(Space::L).flex().justify_center().text_sm().font_weight(FontWeight::BOLD).child(handle))
             .child(div().flex().items_center().gap(px(20.0)).px_token(Space::L).child(ring_mark).child(stats))
             .child(bio)
             .child(tabs)
             .child(grid),
-    );
+        40.0,
+        32.0,
+        10.0,
+        p,
+    )
+    .w_full();
     // La barra de arriba, a todo el ancho: así el interruptor no queda debajo de los widgets.
     let drafts_switch = switch_field("mk-feed-drafts", "Ver ideas y borradores", None, app.mk.drafts, SwitchSize::Sm, SwitchIcons::default(), if app.last_toggled_switch == Some("mk-feed-drafts") { app.switch_seq } else { 0 }, p).on_click(cx.listener(|this, _ev, _w, cx| {
         this.last_toggled_switch = Some("mk-feed-drafts");
@@ -1905,14 +1921,50 @@ impl SchwarckApp {
         self.mk.campaign = None;
         self.mk.brand_page = None;
         let _ = self.db.set_meta(VIEW_META, view);
+        self.mk_fetch_media(cx);
         self.reset_main_scroll();
         cx.notify();
+    }
+
+    /// Baja en segundo plano las portadas, carruseles y logos `storage://…` de Marketing que aún
+    /// no tengan copia local en la carpeta `media`.
+    pub fn mk_fetch_media(&mut self, cx: &mut Context<Self>) {
+        let mut uris: Vec<String> = Vec::new();
+        for b in &self.snapshot.brands {
+            if b.logo.starts_with(schwarck_core::storage::STORAGE_SCHEME) {
+                uris.push(b.logo.clone());
+            }
+            for a in &b.assets {
+                if a.url.starts_with(schwarck_core::storage::STORAGE_SCHEME) {
+                    uris.push(a.url.clone());
+                }
+                if a.dark_url.starts_with(schwarck_core::storage::STORAGE_SCHEME) {
+                    uris.push(a.dark_url.clone());
+                }
+            }
+        }
+        for x in &self.snapshot.posts {
+            if let Some(u) = x.cover_uri()
+                && u.starts_with(schwarck_core::storage::STORAGE_SCHEME)
+            {
+                uris.push(u);
+            }
+            for f in x.media_refs() {
+                if f.is_image() {
+                    uris.push(f.uri());
+                }
+            }
+        }
+        if !uris.is_empty() {
+            self.fetch_local_copies(uris, cx);
+        }
     }
 
     pub fn mk_set_brand(&mut self, id: &str, cx: &mut Context<Self>) {
         self.mk.brand = id.to_string();
         self.mk.menu = None;
         let _ = self.db.set_meta(BRAND_META, id);
+        self.mk_fetch_media(cx);
         cx.notify();
     }
 
@@ -1957,6 +2009,7 @@ impl SchwarckApp {
         self.mk.campaign = None;
         self.mk.brand_page = None;
         self.mk.copy_fb = false;
+        self.mk_fetch_media(cx);
         self.reset_main_scroll();
         cx.notify();
     }
@@ -1966,6 +2019,7 @@ impl SchwarckApp {
         self.mk.campaign = Some(id.to_string());
         self.mk.post = None;
         self.mk.brand_page = None;
+        self.mk_fetch_media(cx);
         self.reset_main_scroll();
         cx.notify();
     }
@@ -1980,6 +2034,7 @@ impl SchwarckApp {
         self.mk.brand_page = Some(id.to_string());
         self.mk.post = None;
         self.mk.campaign = None;
+        self.mk_fetch_media(cx);
         self.reset_main_scroll();
         cx.notify();
     }

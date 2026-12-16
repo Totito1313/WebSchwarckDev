@@ -21,6 +21,75 @@ pub fn objective_label(k: &str) -> &'static str {
     OBJECTIVES.iter().find(|(key, ..)| *key == k).map(|(_, l, _)| *l).unwrap_or("")
 }
 
+/// Plataformas de campaña para su distintivo: (clave, nombre).
+pub const PLATFORMS: [(&str, &str); 6] = [
+    ("meta", "Meta Ads"),
+    ("google", "Google Ads"),
+    ("tiktok", "TikTok Ads"),
+    ("linkedin", "LinkedIn Ads"),
+    ("organic", "Orgánica"),
+    ("other", "Otra"),
+];
+
+pub fn platform_label(k: &str) -> &'static str {
+    PLATFORMS.iter().find(|(key, _)| *key == k).map(|(_, l)| *l).unwrap_or("")
+}
+
+/// Plataforma efectiva: la elegida o `meta` si la campaña trae datos de Meta o anuncios de IG/FB.
+pub fn inferred_platform(c: &Campaign) -> &str {
+    if !c.platform.is_empty() {
+        return c.platform.as_str();
+    }
+    if !c.meta.is_empty()
+        || !c.attribution.is_empty()
+        || !c.delivery.is_empty()
+        || c.ads.iter().any(|a| matches!(a.channel.as_str(), "instagram" | "facebook" | "meta"))
+    {
+        return "meta";
+    }
+    ""
+}
+
+/// Tipos de campaña para su distintivo: (clave, nombre).
+pub const CAMPAIGN_KINDS: [(&str, &str); 6] = [
+    ("paid", "De pago"),
+    ("organic", "Orgánica"),
+    ("mixed", "Mixta"),
+    ("launch", "Lanzamiento"),
+    ("evergreen", "Siempre activa"),
+    ("testing", "Testing"),
+];
+
+pub fn campaign_kind_label(k: &str) -> &'static str {
+    CAMPAIGN_KINDS.iter().find(|(key, _)| *key == k).map(|(_, l)| *l).unwrap_or("")
+}
+
+/// Tipo de presupuesto (como en el exportable de Meta Ads).
+pub const BUDGET_TYPES: [(&str, &str); 2] = [("daily", "Diario"), ("lifetime", "Toda la campaña")];
+
+pub fn budget_type_label(k: &str) -> &'static str {
+    BUDGET_TYPES.iter().find(|(key, _)| *key == k).map(|(_, l)| *l).unwrap_or("")
+}
+
+/// Traduce el `Indicador de resultado` técnico de Meta Ads a español legible.
+pub fn result_indicator_label(ind: &str) -> String {
+    let raw = ind.trim();
+    if raw.is_empty() {
+        return "Resultados".into();
+    }
+    match raw.to_lowercase().as_str() {
+        "actions:lead" | "lead" => "Formularios".into(),
+        "actions:offsite_conversion.fb_pixel_lead" | "offsite_conversion.fb_pixel_lead" => "Registros web".into(),
+        "profile_visit_view" | "ig_profile_visits" => "Visitas al perfil".into(),
+        "actions:purchase" | "actions:offsite_conversion.fb_pixel_purchase" | "purchase" => "Compras".into(),
+        "actions:landing_page_view" | "landing_page_view" => "Visitas a destino".into(),
+        "actions:link_click" | "link_click" => "Clics en enlace".into(),
+        "actions:onsite_conversion.messaging_conversation_started_7d" | "messaging_conversation_started_7d" => "Conversaciones".into(),
+        "reach" => "Alcance".into(),
+        _ => raw.to_string(),
+    }
+}
+
 /// Cómo va un anuncio.
 pub const AD_STATUS: [(&str, &str); 4] = [("draft", "Preparado"), ("active", "En circulación"), ("paused", "En pausa"), ("done", "Terminado")];
 
@@ -192,28 +261,626 @@ pub struct AdTotals {
     pub active: usize,
     pub budget: f64,
     pub spent: f64,
+    pub impressions: f64,
     pub reach: f64,
+    pub link_clicks: f64,
     pub clicks: f64,
     pub leads: f64,
-    /// Lo que costó cada clic.
+    pub results: f64,
+    pub landing_page_views: f64,
+    pub purchases: f64,
+    /// Lo que costó cada clic (en enlace si hay, si no total).
     pub cpc: Option<f64>,
     /// Qué parte de los que lo vieron tocó, de 0 a 1.
     pub ctr: Option<f64>,
+    /// CTR en enlace sobre impresiones (si hay impresiones).
+    pub ctr_link: Option<f64>,
+    pub cost_per_result: Option<f64>,
+    pub cost_per_lpv: Option<f64>,
+    pub cpm: Option<f64>,
+    pub frequency: Option<f64>,
 }
 
 pub fn ad_totals(ads: &[CampaignAd]) -> AdTotals {
     let sum = |f: fn(&CampaignAd) -> f64| round2(ads.iter().map(f).sum());
-    let (spent, reach, clicks) = (sum(|a| a.spent), sum(|a| a.reach), sum(|a| a.clicks));
+    let spent = sum(|a| a.spent);
+    let impressions = sum(|a| a.impressions);
+    let reach = sum(|a| a.reach);
+    let link_clicks = sum(|a| a.link_clicks);
+    let clicks = sum(|a| a.clicks);
+    let leads = sum(|a| a.leads);
+    let results = sum(|a| a.results.max(a.leads));
+    let landing_page_views = sum(|a| a.landing_page_views);
+    let purchases = sum(|a| a.purchases);
+    let cpc_denom = if link_clicks > 0.0 { link_clicks } else { clicks };
+    let ctr_denom = if impressions > 0.0 { impressions } else { reach };
     AdTotals {
         active: ads.iter().filter(|a| a.status == "active").count(),
         budget: sum(|a| a.budget),
         spent,
+        impressions,
         reach,
+        link_clicks,
         clicks,
-        leads: sum(|a| a.leads),
-        cpc: (clicks > 0.0 && spent > 0.0).then(|| spent / clicks),
-        ctr: (reach > 0.0).then(|| clicks / reach),
+        leads,
+        results,
+        landing_page_views,
+        purchases,
+        cpc: (cpc_denom > 0.0 && spent > 0.0).then(|| spent / cpc_denom),
+        ctr: (ctr_denom > 0.0 && clicks > 0.0).then(|| clicks / ctr_denom),
+        ctr_link: (impressions > 0.0 && link_clicks > 0.0).then(|| link_clicks / impressions),
+        cost_per_result: (results > 0.0 && spent > 0.0).then(|| spent / results),
+        cost_per_lpv: (landing_page_views > 0.0 && spent > 0.0).then(|| spent / landing_page_views),
+        cpm: (impressions > 0.0 && spent > 0.0).then(|| spent * 1000.0 / impressions),
+        frequency: (reach > 0.0 && impressions > 0.0).then(|| impressions / reach),
     }
+}
+
+/// Métricas efectivas de una campaña combinando `c.meta` (informe de Meta) y `c.ads`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EffectiveMetrics {
+    pub has_paid_data: bool,
+    pub spent: f64,
+    pub impressions: f64,
+    pub reach: f64,
+    pub results: f64,
+    pub result_indicator: String,
+    pub cost_per_result: Option<f64>,
+    pub link_clicks: f64,
+    pub clicks: f64,
+    pub cpc: Option<f64>,
+    pub cost_per_lpv: Option<f64>,
+    pub landing_page_views: f64,
+    pub purchases: f64,
+    pub ctr_link: Option<f64>,
+    pub ctr_all: Option<f64>,
+    pub cpm: Option<f64>,
+    pub frequency: Option<f64>,
+}
+
+pub fn effective_metrics(c: &Campaign) -> EffectiveMetrics {
+    let ads = ad_totals(&c.ads);
+    let m = &c.meta;
+    let spent = round2(c.spent.max(ads.spent));
+    let impressions = m.impressions.max(ads.impressions);
+    let reach = m.reach.max(ads.reach);
+    let results = m.results.max(ads.results);
+    let link_clicks = m.link_clicks.max(ads.link_clicks);
+    let clicks = m.clicks.max(ads.clicks).max(link_clicks);
+    let purchases = m.purchases.max(ads.purchases);
+    let cost_per_result = if m.cost_per_result > 0.0 {
+        Some(m.cost_per_result)
+    } else if results > 0.0 && spent > 0.0 {
+        Some(spent / results)
+    } else {
+        None
+    };
+    let cpc = if m.cpc > 0.0 {
+        Some(m.cpc)
+    } else if link_clicks > 0.0 && spent > 0.0 {
+        Some(spent / link_clicks)
+    } else if clicks > 0.0 && spent > 0.0 {
+        Some(spent / clicks)
+    } else {
+        None
+    };
+    let cost_per_lpv = if m.cost_per_lpv > 0.0 {
+        Some(m.cost_per_lpv)
+    } else if m.landing_page_views.max(ads.landing_page_views) > 0.0 && spent > 0.0 {
+        Some(spent / m.landing_page_views.max(ads.landing_page_views))
+    } else {
+        None
+    };
+    let landing_page_views = if m.landing_page_views.max(ads.landing_page_views) > 0.0 {
+        m.landing_page_views.max(ads.landing_page_views)
+    } else if let Some(clpv) = cost_per_lpv.filter(|v| *v > 0.0 && spent > 0.0) {
+        (spent / clpv).round()
+    } else {
+        0.0
+    };
+    let result_indicator = if !m.result_indicator.is_empty() {
+        m.result_indicator.clone()
+    } else {
+        c.ads.iter().find_map(|a| (!a.result_indicator.is_empty()).then(|| a.result_indicator.clone())).unwrap_or_default()
+    };
+    let has_paid_data = spent > 0.0 || impressions > 0.0 || reach > 0.0 || results > 0.0 || clicks > 0.0 || !c.ads.is_empty() || inferred_platform(c) == "meta";
+    EffectiveMetrics {
+        has_paid_data,
+        spent,
+        impressions,
+        reach,
+        results,
+        result_indicator,
+        cost_per_result,
+        link_clicks,
+        clicks,
+        cpc,
+        cost_per_lpv,
+        landing_page_views,
+        purchases,
+        ctr_link: (impressions > 0.0 && link_clicks > 0.0).then(|| link_clicks / impressions),
+        ctr_all: (impressions > 0.0 && clicks > 0.0).then(|| clicks / impressions),
+        cpm: (impressions > 0.0 && spent > 0.0).then(|| spent * 1000.0 / impressions),
+        frequency: (reach > 0.0 && impressions > 0.0).then(|| impressions / reach),
+    }
+}
+
+/* ── Importación de exportables de Meta Ads (CSV) ───────────────────────── */
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MetaReportRow {
+    pub report_start: String,
+    pub report_end: String,
+    pub campaign_name: String,
+    pub ad_name: String,
+    pub delivery: String,
+    pub results: f64,
+    pub result_indicator: String,
+    pub cost_per_result: f64,
+    pub budget: f64,
+    pub budget_type: String,
+    pub spent: f64,
+    pub currency: String,
+    pub impressions: f64,
+    pub reach: f64,
+    pub link_clicks: f64,
+    pub clicks: f64,
+    pub cpc: f64,
+    pub cost_per_lpv: f64,
+    pub landing_page_views: f64,
+    pub purchases: f64,
+    pub end_date: String,
+    pub attribution: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetaImportSummary {
+    pub updated_campaigns: usize,
+    pub created_campaigns: usize,
+    pub updated_ads: usize,
+    pub skipped_rows: usize,
+}
+
+fn parse_csv_lines(raw: &str) -> Vec<Vec<String>> {
+    let src = raw.trim_start_matches('\u{feff}');
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = src.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(ch);
+            }
+        } else {
+            match ch {
+                '"' => in_quotes = true,
+                ',' => {
+                    row.push(std::mem::take(&mut field));
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    row.push(std::mem::take(&mut field));
+                    if row.iter().any(|c| !c.trim().is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                '\n' => {
+                    row.push(std::mem::take(&mut field));
+                    if row.iter().any(|c| !c.trim().is_empty()) {
+                        rows.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                _ => field.push(ch),
+            }
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        if row.iter().any(|c| !c.trim().is_empty()) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+fn norm_header(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .replace(['á', 'à', 'ä', 'â'], "a")
+        .replace(['é', 'è', 'ë', 'ê'], "e")
+        .replace(['í', 'ì', 'ï', 'î'], "i")
+        .replace(['ó', 'ò', 'ö', 'ô'], "o")
+        .replace(['ú', 'ù', 'ü', 'û'], "u")
+        .replace('ñ', "n")
+}
+
+fn extract_currency_code(header: &str) -> Option<String> {
+    let start = header.rfind('(')?;
+    let end = header[start..].find(')')?;
+    let code = header[start + 1..start + end].trim().to_uppercase();
+    (code.len() == 3 && code.chars().all(|c| c.is_ascii_uppercase())).then_some(code)
+}
+
+fn parse_meta_num(s: &str) -> f64 {
+    let t = s.trim();
+    if t.is_empty() || t == "-" || t == "—" {
+        return 0.0;
+    }
+    if let Ok(v) = t.parse::<f64>() {
+        return if v.is_finite() { v } else { 0.0 };
+    }
+    // Soporta formato europeo con coma decimal («3,22» o «1.234,56»).
+    let cleaned = if t.contains(',') && !t.contains('.') {
+        t.replace(',', ".")
+    } else if t.contains('.') && t.contains(',') {
+        t.replace('.', "").replace(',', ".")
+    } else {
+        t.to_string()
+    };
+    cleaned.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0)
+}
+
+fn norm_budget_type(s: &str) -> String {
+    let t = norm_header(s);
+    if t.contains("diario") || t.contains("daily") {
+        "daily".into()
+    } else if t.contains("toda") || t.contains("total") || t.contains("lifetime") || t.contains("conjunto") {
+        "lifetime".into()
+    } else {
+        String::new()
+    }
+}
+
+fn norm_delivery(s: &str) -> String {
+    match norm_header(s).as_str() {
+        "active" | "activa" | "activo" | "en circulacion" => "active".into(),
+        "inactive" | "inactiva" | "inactivo" | "paused" | "pausada" | "en pausa" => "paused".into(),
+        "completed" | "completada" | "terminada" | "archived" => "done".into(),
+        _ => String::new(),
+    }
+}
+
+/// Parsea un archivo CSV exportado desde Meta Ads Manager (español o inglés, por campaña o por anuncio).
+pub fn parse_meta_csv(raw: &str) -> Result<Vec<MetaReportRow>, String> {
+    let rows = parse_csv_lines(raw);
+    if rows.len() < 2 {
+        return Err("El archivo CSV no tiene suficientes filas.".into());
+    }
+    let headers = &rows[0];
+    let norm_h: Vec<String> = headers.iter().map(|h| norm_header(h)).collect();
+    let find = |preds: &[&str]| -> Option<usize> {
+        norm_h
+            .iter()
+            .position(|h| preds.iter().any(|p| h == p))
+            .or_else(|| norm_h.iter().position(|h| preds.iter().any(|p| h.starts_with(p))))
+    };
+    let find_contains = |preds: &[&str]| -> Option<usize> {
+        norm_h.iter().position(|h| preds.iter().any(|p| h.contains(p)))
+    };
+
+    let col_start = find(&["inicio del informe", "reporting starts"]);
+    let col_end = find(&["fin del informe", "reporting ends"]);
+    let col_camp = find(&["nombre de la campana", "campaign name"]);
+    let col_ad = find(&["nombre del anuncio", "ad name"]);
+    let col_delivery = find_contains(&["entrega de la campana", "entrega del anuncio", "campaign delivery", "ad delivery", "entrega"]);
+    let col_results = find(&["resultados", "results"]);
+    let col_indicator = find(&["indicador de resultado", "result indicator"]);
+    let col_cpr = find_contains(&["coste por resultado", "costo por resultado", "cost per result"]);
+    let col_budget = find(&["presupuesto del conjunto de anuncios", "presupuesto de la campana", "ad set budget", "campaign budget", "presupuesto"]);
+    let col_budget_type = find_contains(&["tipo de presupuesto", "budget type"]);
+    let col_spent = find_contains(&["importe gastado", "amount spent"]);
+    let col_impr = find(&["impresiones", "impressions"]);
+    let col_reach = find(&["alcance", "reach"]);
+    let col_link_clicks = find(&["clics en el enlace", "link clicks"]);
+    let col_clicks = find(&["clics (todos)", "clicks (all)"]);
+    let col_cpc = find_contains(&["cpc (coste por clic en el enlace)", "cpc (costo por clic en el enlace)", "cpc (cost per link click)", "cpc"]);
+    let col_clpv = find_contains(&["coste por visita a la pagina de destino", "costo por visita a la pagina de destino", "cost per landing page view"]);
+    let col_lpv = find(&["visitas a la pagina de destino", "landing page views"]);
+    let col_purchases = find(&["compras", "purchases"]);
+    let col_ends = find(&["fin", "ends"]);
+    let col_attr = find_contains(&["configuracion de atribucion", "attribution setting"]);
+
+    if col_camp.is_none() && col_ad.is_none() {
+        return Err("No se encontró la columna «Nombre de la campaña» ni «Nombre del anuncio» de Meta Ads.".into());
+    }
+    let currency = col_spent
+        .and_then(|i| headers.get(i))
+        .and_then(|h| extract_currency_code(h))
+        .or_else(|| col_cpc.and_then(|i| headers.get(i)).and_then(|h| extract_currency_code(h)))
+        .unwrap_or_else(|| "EUR".into());
+
+    fn get<'a>(r: &'a [String], idx: Option<usize>) -> &'a str {
+        idx.and_then(|i| r.get(i)).map(String::as_str).unwrap_or("").trim()
+    }
+
+    let mut out = Vec::new();
+    for r in rows.iter().skip(1) {
+        let campaign_name = get(r, col_camp).to_string();
+        let ad_name = get(r, col_ad).to_string();
+        // La fila de totales de Meta Ads deja vacío el nombre de campaña y anuncio.
+        if campaign_name.is_empty() && ad_name.is_empty() {
+            continue;
+        }
+        let raw_end = get(r, col_ends);
+        let end_date = if day(raw_end).is_some() { raw_end.to_string() } else { String::new() };
+        out.push(MetaReportRow {
+            report_start: get(r, col_start).to_string(),
+            report_end: get(r, col_end).to_string(),
+            campaign_name,
+            ad_name,
+            delivery: get(r, col_delivery).to_lowercase(),
+            results: parse_meta_num(get(r, col_results)),
+            result_indicator: get(r, col_indicator).to_string(),
+            cost_per_result: parse_meta_num(get(r, col_cpr)),
+            budget: parse_meta_num(get(r, col_budget)),
+            budget_type: norm_budget_type(get(r, col_budget_type)),
+            spent: round2(parse_meta_num(get(r, col_spent))),
+            currency: currency.clone(),
+            impressions: parse_meta_num(get(r, col_impr)),
+            reach: parse_meta_num(get(r, col_reach)),
+            link_clicks: parse_meta_num(get(r, col_link_clicks)),
+            clicks: parse_meta_num(get(r, col_clicks)),
+            cpc: parse_meta_num(get(r, col_cpc)),
+            cost_per_lpv: parse_meta_num(get(r, col_clpv)),
+            landing_page_views: parse_meta_num(get(r, col_lpv)),
+            purchases: parse_meta_num(get(r, col_purchases)),
+            end_date,
+            attribution: get(r, col_attr).to_string(),
+        });
+    }
+    if out.is_empty() {
+        return Err("El archivo CSV no contiene filas de campañas ni anuncios.".into());
+    }
+    Ok(out)
+}
+
+fn norm_name_key(s: &str) -> String {
+    norm_header(s).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Aplica filas de un informe de Meta Ads a la lista de campañas (actualizando las que coinciden
+/// por nombre y creando las nuevas si no existen). Devuelve las campañas modificadas/creadas.
+pub fn apply_meta_report(
+    existing: &[Campaign],
+    rows: &[MetaReportRow],
+    default_brand_id: &str,
+    default_campaign_id: Option<&str>,
+) -> (Vec<Campaign>, MetaImportSummary) {
+    let mut touched: Vec<Campaign> = Vec::new();
+    let mut summary = MetaImportSummary::default();
+
+    let take_or_clone = |id: &str, touched: &mut Vec<Campaign>| -> Option<usize> {
+        if let Some(i) = touched.iter().position(|c| c.id == id) {
+            return Some(i);
+        }
+        let found = existing.iter().find(|c| c.id == id)?.clone();
+        touched.push(found);
+        Some(touched.len() - 1)
+    };
+
+    for row in rows {
+        // Caso 1: fila de anuncio dentro de una campaña concreta (o encontrada por nombre de campaña).
+        if !row.ad_name.is_empty() {
+            let target_id = if !row.campaign_name.is_empty() {
+                let key = norm_name_key(&row.campaign_name);
+                existing.iter().find(|c| norm_name_key(&c.name) == key).map(|c| c.id.clone()).or_else(|| default_campaign_id.map(str::to_string))
+            } else {
+                default_campaign_id.map(str::to_string)
+            };
+            let Some(cid) = target_id else {
+                summary.skipped_rows += 1;
+                continue;
+            };
+            let Some(idx) = take_or_clone(&cid, &mut touched) else {
+                summary.skipped_rows += 1;
+                continue;
+            };
+            let c = &mut touched[idx];
+            if c.platform.is_empty() {
+                c.platform = "meta".into();
+            }
+            if c.campaign_type.is_empty() {
+                c.campaign_type = "paid".into();
+            }
+            if !row.currency.is_empty() {
+                c.currency = row.currency.clone();
+            }
+            if !row.report_start.is_empty() {
+                c.report_start = row.report_start.clone();
+            }
+            if !row.report_end.is_empty() {
+                c.report_end = row.report_end.clone();
+            }
+            let ad_key = norm_name_key(&row.ad_name);
+            let st = match norm_delivery(&row.delivery).as_str() {
+                "active" => "active",
+                "paused" => "paused",
+                "done" => "done",
+                _ => "active",
+            };
+            let existing_ad = c.ads.iter_mut().find(|a| norm_name_key(&a.name) == ad_key);
+            let ad = match existing_ad {
+                Some(a) => a,
+                None => {
+                    c.ads.push(CampaignAd { id: gen_crm_id("ad"), name: row.ad_name.clone(), channel: "instagram".into(), ..Default::default() });
+                    c.ads.last_mut().unwrap()
+                }
+            };
+            ad.status = st.into();
+            if row.budget > 0.0 {
+                ad.budget = row.budget;
+            }
+            if !row.budget_type.is_empty() {
+                ad.budget_type = row.budget_type.clone();
+            }
+            if row.spent > 0.0 || ad.spent == 0.0 {
+                ad.spent = row.spent;
+            }
+            if row.impressions > 0.0 {
+                ad.impressions = row.impressions;
+            }
+            if row.reach > 0.0 {
+                ad.reach = row.reach;
+            }
+            if row.link_clicks > 0.0 {
+                ad.link_clicks = row.link_clicks;
+            }
+            if row.clicks > 0.0 {
+                ad.clicks = row.clicks;
+            }
+            if row.results > 0.0 {
+                ad.results = row.results;
+                ad.leads = row.results;
+            }
+            if !row.result_indicator.is_empty() {
+                ad.result_indicator = row.result_indicator.clone();
+            }
+            if row.cost_per_result > 0.0 {
+                ad.cost_per_result = row.cost_per_result;
+            }
+            if row.cpc > 0.0 {
+                ad.cpc = row.cpc;
+            }
+            if row.cost_per_lpv > 0.0 {
+                ad.cost_per_lpv = row.cost_per_lpv;
+            }
+            if row.landing_page_views > 0.0 {
+                ad.landing_page_views = row.landing_page_views;
+            }
+            if row.purchases > 0.0 {
+                ad.purchases = row.purchases;
+            }
+            if !row.attribution.is_empty() {
+                ad.attribution = row.attribution.clone();
+            }
+            settle_spent(c);
+            summary.updated_ads += 1;
+            continue;
+        }
+
+        // Caso 2: fila de campaña.
+        let key = norm_name_key(&row.campaign_name);
+        let matched = existing
+            .iter()
+            .find(|c| norm_name_key(&c.name) == key)
+            .map(|c| c.id.clone());
+
+        let idx = if let Some(cid) = matched {
+            summary.updated_campaigns += 1;
+            take_or_clone(&cid, &mut touched).unwrap()
+        } else {
+            let mut c = Campaign {
+                id: gen_crm_id("cmp"),
+                name: row.campaign_name.clone(),
+                brand_id: default_brand_id.to_string(),
+                status: "planned".into(),
+                platform: "meta".into(),
+                campaign_type: "paid".into(),
+                currency: row.currency.clone(),
+                color: crate::marketing::CAMPAIGN_COLORS[(existing.len() + touched.len()) % crate::marketing::CAMPAIGN_COLORS.len()].into(),
+                ..Default::default()
+            };
+            if !row.report_start.is_empty() {
+                c.start = row.report_start.clone();
+            }
+            touched.push(c);
+            summary.created_campaigns += 1;
+            touched.len() - 1
+        };
+
+        let c = &mut touched[idx];
+        c.platform = "meta".into();
+        if c.campaign_type.is_empty() {
+            c.campaign_type = "paid".into();
+        }
+        if !row.currency.is_empty() {
+            c.currency = row.currency.clone();
+        }
+        if row.budget > 0.0 {
+            c.budget = row.budget;
+        }
+        if !row.budget_type.is_empty() {
+            c.budget_type = row.budget_type.clone();
+        }
+        if !row.delivery.is_empty() {
+            c.delivery = row.delivery.clone();
+            let mapped = norm_delivery(&row.delivery);
+            if !mapped.is_empty() && c.status != "done" {
+                c.status = mapped;
+            }
+        }
+        if !row.end_date.is_empty() {
+            c.end = row.end_date.clone();
+        }
+        if !row.report_start.is_empty() {
+            c.report_start = row.report_start.clone();
+        }
+        if !row.report_end.is_empty() {
+            c.report_end = row.report_end.clone();
+        }
+        if !row.attribution.is_empty() {
+            c.attribution = row.attribution.clone();
+        }
+        // Solo pisa métricas si la fila trae actividad en el periodo (evita borrar históricos con
+        // filas de 0 € de campañas ya pausadas).
+        let has_activity = row.spent > 0.0 || row.impressions > 0.0 || row.results > 0.0 || row.clicks > 0.0;
+        if has_activity {
+            if row.spent > c.spent || c.spent == 0.0 {
+                c.spent = row.spent;
+            }
+            if row.impressions > c.meta.impressions || c.meta.impressions == 0.0 {
+                c.meta.impressions = row.impressions;
+            }
+            if row.reach > c.meta.reach || c.meta.reach == 0.0 {
+                c.meta.reach = row.reach;
+            }
+            if row.results > c.meta.results || c.meta.results == 0.0 {
+                c.meta.results = row.results;
+            }
+            if !row.result_indicator.is_empty() {
+                c.meta.result_indicator = row.result_indicator.clone();
+            }
+            if row.cost_per_result > 0.0 && (c.meta.cost_per_result == 0.0 || row.spent >= c.spent) {
+                c.meta.cost_per_result = row.cost_per_result;
+            }
+            if row.link_clicks > c.meta.link_clicks || c.meta.link_clicks == 0.0 {
+                c.meta.link_clicks = row.link_clicks;
+            }
+            if row.clicks > c.meta.clicks || c.meta.clicks == 0.0 {
+                c.meta.clicks = row.clicks;
+            }
+            if row.cpc > 0.0 && (c.meta.cpc == 0.0 || row.spent >= c.spent) {
+                c.meta.cpc = row.cpc;
+            }
+            if row.cost_per_lpv > 0.0 {
+                c.meta.cost_per_lpv = row.cost_per_lpv;
+            }
+            if row.landing_page_views > c.meta.landing_page_views {
+                c.meta.landing_page_views = row.landing_page_views;
+            }
+            if row.purchases > c.meta.purchases {
+                c.meta.purchases = row.purchases;
+            }
+            settle_spent(c);
+        }
+    }
+
+    (touched, summary)
 }
 
 /// Un anuncio nuevo: de esa publicación (con su nombre) o suelto, en la primera red del plan.
@@ -334,7 +1001,7 @@ pub fn gaps(c: &Campaign, brand: Option<&Brand>, posts: &[Post], today: &str) ->
             add(GapKind::AdLink, true, format!("{} sin enlace", many(blind, "anuncio en circulación", "anuncios en circulación")));
         }
     }
-    if c.budget > 0.0 && c.spent > c.budget {
+    if c.budget > 0.0 && c.budget_type != "daily" && c.spent > c.budget {
         add(GapKind::Budget, true, "Pasaste el presupuesto".into());
     }
     let blind = mine.iter().filter(|x| x.status == "publicado" && !has_metrics(x) && !x.date.is_empty() && x.date <= add_days_iso(today, -3)).count();
@@ -489,5 +1156,47 @@ mod tests {
         assert_eq!(kinds, [GapKind::Budget, GapKind::Metrics]);
         assert_eq!(objective_label("sales"), "Ventas");
         assert_eq!(objective_label("otro"), "");
+    }
+
+    #[test]
+    fn meta_csv_parser_reads_real_spanish_export_and_updates_campaigns() {
+        let csv = "\u{feff}\"Inicio del informe\",\"Fin del informe\",\"Nombre de la campaña\",\"Entrega de la campaña\",Resultados,\"Indicador de resultado\",\"Coste por resultados\",\"Presupuesto del conjunto de anuncios\",\"Tipo de presupuesto del conjunto de anuncios\",\"Importe gastado (EUR)\",Impresiones,Alcance,\"Clics en el enlace\",\"Clics (todos)\",\"CPC (Coste por clic en el enlace) (EUR)\",\"Coste por visita a la página de destino (EUR)\",Fin,\"Configuración de atribución\",\"Resultados (iniciales)\",\"Indicador de resultados (inicial)\"\n\
+2026-11-16,2026-12-15,,0,,,,0,0,282.04,32679,15592,,4019,,,,\"Configuración de atribución múltiple\",,\n\
+2026-11-16,2026-12-15,\"TUF - REINICIA TU PESO - Formularios\",inactive,363,actions:lead,0.59239669,15,Diario,215.04,29300,13318,3587,3922,0.05995,3.308308,\"En curso\",\"7 días después del clic o 1 día después de la visualización\",,\n\
+2026-11-16,2026-12-15,\"DIRECTO 8 ENE 2027 - Registro web\",active,13,actions:offsite_conversion.fb_pixel_lead,4.90615385,200,\"Toda la campaña\",63.78,2459,1619,43,65,1.483256,2.057419,2027-01-08,\"7 días después del clic o 1 día después de la visualización\",,\n\
+2026-11-16,2026-12-15,\"SEGUIDORES - Visitas perfil IG - 3,30 €/día\",active,28,profile_visit_view,0.115,3.3,Diario,3.22,920,915,31,32,0.103871,,\"En curso\",\"1 día después del clic\",,\n";
+
+        let rows = parse_meta_csv(csv).expect("csv válido");
+        assert_eq!(rows.len(), 3, "salta la fila de totales sin nombre");
+        assert_eq!(rows[0].currency, "EUR");
+        assert_eq!(rows[0].budget_type, "daily");
+        assert_eq!(rows[1].campaign_name, "DIRECTO 8 ENE 2027 - Registro web");
+        assert_eq!(rows[1].budget_type, "lifetime");
+        assert_eq!(rows[1].end_date, "2027-01-08");
+        assert_eq!(rows[1].spent, 63.78);
+        assert_eq!(rows[1].results, 13.0);
+        assert_eq!(rows[1].link_clicks, 43.0);
+        assert_eq!(rows[1].clicks, 65.0);
+        assert!((rows[1].cost_per_lpv - 2.057419).abs() < 1e-6);
+        assert_eq!(result_indicator_label(&rows[1].result_indicator), "Registros web");
+        assert_eq!(result_indicator_label(&rows[2].result_indicator), "Visitas al perfil");
+
+        let existing = vec![Campaign {
+            id: "c_dir".into(),
+            name: "DIRECTO 8 ENE 2027 - Registro web".into(),
+            brand_id: "b1".into(),
+            status: "active".into(),
+            ..Default::default()
+        }];
+        let (touched, sum) = apply_meta_report(&existing, &rows, "b1", None);
+        assert_eq!((sum.updated_campaigns, sum.created_campaigns), (1, 2));
+        let dir = touched.iter().find(|c| c.id == "c_dir").unwrap();
+        assert_eq!(dir.platform, "meta");
+        assert_eq!(dir.spent, 63.78);
+        let eff = effective_metrics(dir);
+        assert_eq!((eff.impressions, eff.reach, eff.results, eff.link_clicks, eff.clicks), (2459.0, 1619.0, 13.0, 43.0, 65.0));
+        assert!((eff.cost_per_result.unwrap() - 4.90615385).abs() < 1e-6);
+        assert!((eff.cpc.unwrap() - 1.483256).abs() < 1e-6);
+        assert!((eff.cost_per_lpv.unwrap() - 2.057419).abs() < 1e-6);
     }
 }

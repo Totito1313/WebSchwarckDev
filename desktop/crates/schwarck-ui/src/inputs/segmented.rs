@@ -233,6 +233,7 @@ impl RenderOnce for Tabs {
         let strip = sliding_tabs(&self.registry, self.key, active_idx, TabsVariant::Track, els, p);
         let strip_el: AnyElement = match self.scroll_fade {
             Some((sid, fade)) => ScrollArea::horizontal(sid, fade)
+                .wheel_to_horizontal(true)
                 .child(div().flex().items_center().flex_none().child(strip))
                 .into_any_element(),
             None => div().flex().items_center().self_start().min_w(px(0.0)).max_w_full().child(strip).into_any_element(),
