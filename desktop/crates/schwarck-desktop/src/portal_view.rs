@@ -3040,13 +3040,18 @@ pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
                 // «Personalizar» en la barra de la vista; personalizando, «Listo» está en su barra.
                 _ => (crate::board::edit_button(app, &PORTAL_BOARD, p, cx), resumen(app, p, cx)),
             };
-            let bar = Toolbar::new("pt-bar").fill_left().left(tabs);
+            // Controles anchos (buscador en Accesos o selector de cliente por portal) bajan a su propia
+            // fila para no cortar las 10 pestañas; los compactos (Resumen, Chat, Portales, Identidad) van
+            // en la misma fila a la derecha de las pestañas.
+            let wide_controls = matches!(ui.tab, "accesos" | "identidad") || crate::portal_cliente::is_portal_tab(ui.tab);
+            let (inline_controls, sub_controls) = if wide_controls { (None, controls) } else { (controls, None) };
+            let bar = Toolbar::new("pt-bar").fill_left().left(tabs).actions(inline_controls);
             div()
                 .flex()
                 .flex_col()
                 .gap_token(Space::M)
                 .child(bar)
-                .when_some(controls, |d, ctrl| d.child(div().w_full().flex().items_center().justify_end().child(ctrl)))
+                .when_some(sub_controls, |d, ctrl| d.child(div().w_full().flex().items_center().justify_end().child(ctrl)))
                 .child(view)
                 .into_any_element()
         }
