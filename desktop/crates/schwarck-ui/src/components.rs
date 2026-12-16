@@ -7,11 +7,12 @@ use crate::charts::sparkline;
 use crate::controls::{ChipVariant, hero_chip};
 use crate::icons::{IconName, icon};
 use crate::motion::animate_fill;
-use crate::tokens::{FIGURE_FONT, Palette, Radius, Space, Tone, UiTokenExt};
+use crate::{icon_tile, progress_circle};
+use crate::tokens::{FIGURE_FONT, Palette, Radius, Space, TextStyle, Tone, UiTokenExt};
 use gpui::{AnimationExt, StatefulInteractiveElement, 
     AnyElement, BorderStyle, Bounds, Corners, Div, Edges, ElementId, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, canvas,
-    div, point, px, quad, size,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Stateful, Styled, StyledImage, canvas,
+    div, linear_color_stop, linear_gradient, point, px, quad, relative, size,
 };
 use gpui::prelude::FluentBuilder;
 
@@ -1198,6 +1199,292 @@ pub fn verdict_banner(verdict: &str, note: Option<&str>, p: Palette) -> Div {
         .py_token(Space::M)
         .child(div().pt(px(2.0)).flex_none().child(icon(ico, 16.0, fg)))
         .child(body)
+}
+
+/// Tarjeta visual a sangre completa con imagen redondeada en las cuatro esquinas y pie flotante
+/// estilo HeroUI (`Card isFooterBlurred`): usa un recorte desenfocado real de la imagen + tinte
+/// translúcido oscuro y borde vítreo para garantizar lectura clara sobre cualquier fondo.
+#[allow(clippy::too_many_arguments)]
+pub fn media_poster_card(
+    id: impl Into<ElementId>,
+    aspect: f32,
+    fallback_bg: Hsla,
+    cover_path: Option<std::path::PathBuf>,
+    footer_blur: Option<std::sync::Arc<gpui::Image>>,
+    rank_label: impl Into<SharedString>,
+    top_badge: AnyElement,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    metrics: [(&str, String); 3],
+    p: Palette,
+) -> Stateful<Div> {
+    let inner_r = Radius::Card.px() - px(1.0);
+    let bg_layer: AnyElement = match cover_path {
+        Some(path) => gpui::img(path)
+            .size_full()
+            .rounded(inner_r)
+            .object_fit(gpui::ObjectFit::Cover)
+            .into_any_element(),
+        None => div()
+            .size_full()
+            .rounded(inner_r)
+            .bg(linear_gradient(
+                160.0,
+                linear_color_stop(fallback_bg, 0.0),
+                linear_color_stop(fallback_bg.opacity(0.68), 1.0),
+            ))
+            .pb(px(96.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(32.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(gpui::white().opacity(0.85))
+            .child(rank_label.into())
+            .into_any_element(),
+    };
+
+    let mut stat_row = div().w_full().flex().items_end().justify_between().gap_token(Space::S);
+    for (label, value) in metrics {
+        stat_row = stat_row.child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(div().truncate().text_xs().font_weight(FontWeight::BOLD).text_color(gpui::white()).child(value))
+                .child(div().truncate().text_token(TextStyle::Micro).text_color(gpui::white().opacity(0.74)).child(label.to_string())),
+        );
+    }
+
+    let glass_r = 12.0; // Radio concéntrico: Radius::Card (20) - margen (8) = 12.
+    let mut footer = div()
+        .absolute()
+        .left(px(8.0))
+        .right(px(8.0))
+        .bottom(px(8.0))
+        .rounded(px(glass_r))
+        .overflow_hidden()
+        .border_1()
+        .border_color(gpui::white().opacity(0.22))
+        .shadow(p.surface_shadow());
+    if let Some(blur_img) = footer_blur {
+        footer = footer.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(glass_r - 1.0))
+                .overflow_hidden()
+                .child(
+                    gpui::img(blur_img)
+                        .size_full()
+                        .rounded(px(glass_r - 1.0))
+                        .object_fit(gpui::ObjectFit::Cover),
+                ),
+        );
+    }
+    footer = footer
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(glass_r - 1.0))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(Palette::ink_dark().opacity(0.68), 0.0),
+                    linear_color_stop(Palette::ink_dark().opacity(0.86), 1.0),
+                )),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(9.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(title.into()))
+                        .child(div().truncate().text_token(TextStyle::Micro).text_color(gpui::white().opacity(0.76)).child(subtitle.into())),
+                )
+                .child(div().w_full().h(px(1.0)).bg(gpui::white().opacity(0.14)))
+                .child(stat_row),
+        );
+
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .min_h(px(260.0))
+        .aspect_ratio(aspect)
+        .rounded_token(Radius::Card)
+        .overflow_hidden()
+        .border_1()
+        .border_color(p.border)
+        .bg(fallback_bg)
+        .cursor_pointer()
+        .hover(move |s| s.border_color(p.fg.opacity(0.28)).shadow(p.overlay_shadow()))
+        .child(div().absolute().inset_0().rounded(inner_r).overflow_hidden().child(bg_layer))
+        .child(div().absolute().top(px(10.0)).left(px(10.0)).shadow(p.surface_shadow()).child(top_badge))
+        .child(footer)
+}
+
+/// Portada ambiental de marca para la cabecera de identidad (Mi negocio): funde suavemente los tres
+/// tonos de marca hacia la superficie sin corte brusco en el borde inferior.
+pub fn identity_banner_cover(h1: Hsla, h2: Hsla, h3: Hsla, p: Palette) -> Div {
+    let alpha = if p.dark { 0.62 } else { 0.44 };
+    let r = Radius::Panel.px();
+    div()
+        .relative()
+        .w_full()
+        .h(px(104.0))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(0.5))
+                .rounded_tl(r)
+                .bg(linear_gradient(90.0, linear_color_stop(h1.opacity(alpha), 0.0), linear_color_stop(h2.opacity(alpha), 1.0))),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(relative(0.5))
+                .rounded_tr(r)
+                .bg(linear_gradient(90.0, linear_color_stop(h2.opacity(alpha), 0.0), linear_color_stop(h3.opacity(alpha), 1.0))),
+        )
+        // Fundido vertical completo hasta `p.surface` para que ningún elemento corte sobre un borde duro.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(linear_gradient(
+                    0.0,
+                    linear_color_stop(p.surface, 0.0),
+                    linear_color_stop(p.surface.opacity(0.0), 1.0),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(40.0))
+                .bg(linear_gradient(
+                    0.0,
+                    linear_color_stop(p.surface, 0.0),
+                    linear_color_stop(p.surface.opacity(0.0), 1.0),
+                )),
+        )
+}
+
+/// Tarjeta compacta de progreso del perfil en la cabecera de Mi negocio.
+pub fn identity_progress_card(
+    pct: usize,
+    title: impl Into<SharedString>,
+    missing: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    p: Palette,
+) -> Div {
+    let tone = if pct == 100 { Tone::Success } else { Tone::Accent };
+    let ring = div()
+        .relative()
+        .flex_none()
+        .size(px(56.0))
+        .child(progress_circle(pct as f32, 56.0, tone, false, p))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.fg)
+                .child(if pct == 100 {
+                    icon(IconName::CircleCheck, 18.0, p.success).into_any_element()
+                } else {
+                    format!("{pct}%").into_any_element()
+                }),
+        );
+    let mut text = div()
+        .flex()
+        .min_w(px(0.0))
+        .flex_1()
+        .flex_col()
+        .items_start()
+        .gap(px(3.0))
+        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()))
+        .child(div().text_xs().line_height(px(16.0)).text_color(p.muted).child(missing.into()));
+    if let Some(btn) = action {
+        text = text.child(div().pt(px(4.0)).child(btn));
+    }
+    div()
+        .w(px(344.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_token(Space::M)
+        .rounded_token(Radius::Card)
+        .bg(p.surface_secondary)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.surface_shadow())
+        .px_token(Space::L)
+        .py_token(Space::M)
+        .child(ring)
+        .child(text)
+}
+
+/// Celda de métrica clicable para la franja inferior de la cabecera de Mi negocio.
+pub fn identity_stat_tile(
+    id: impl Into<ElementId>,
+    ico: IconName,
+    value: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
+    let hover_bg = p.surface_secondary;
+    let hover_border = p.border;
+    div()
+        .id(id)
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .gap_token(Space::M)
+        .rounded_token(Radius::Control)
+        .bg(p.surface_secondary.opacity(0.55))
+        .border_1()
+        .border_color(p.border.opacity(0.55))
+        .px_token(Space::M)
+        .py(px(10.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+        .child(icon_tile(ico, 36.0, None, p))
+        .child(
+            div()
+                .flex()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap(px(1.0))
+                .child(div().text_lg().line_height(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.into()))
+                .child(div().truncate().text_xs().text_color(p.muted).child(label.into())),
+        )
 }
 
 /// Cuánto dura un aviso en pantalla; la línea fina del pie se vacía en ese tiempo.

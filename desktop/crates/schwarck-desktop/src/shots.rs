@@ -89,8 +89,7 @@ impl Studio {
 }
 
 /// Una foto de mentira (un degradado) guardada como las de verdad. Devuelve su `storage://…`.
-fn photo(app: &SchwarckApp, name: &str, a: [u8; 3], b: [u8; 3]) -> String {
-    let (w, h) = (640u32, 360u32);
+fn photo_size(app: &SchwarckApp, name: &str, w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> String {
     let img = image::RgbImage::from_fn(w, h, |x, y| {
         let t = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
         image::Rgb([0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t) as u8))
@@ -99,6 +98,10 @@ fn photo(app: &SchwarckApp, name: &str, a: [u8; 3], b: [u8; 3]) -> String {
     image::DynamicImage::ImageRgb8(img).write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).expect("png");
     let file = schwarck_core::storage::NewFile { kind: "photo".into(), bucket: schwarck_core::storage::BUCKET_FILES.into(), name: name.into(), mime: "image/png".into(), bytes, ..Default::default() };
     schwarck_core::storage::stage_file(&app.db, &schwarck_core::storage::media_dir(), file).expect("foto").uri()
+}
+
+fn photo(app: &SchwarckApp, name: &str, a: [u8; 3], b: [u8; 3]) -> String {
+    photo_size(app, name, 640, 360, a, b)
 }
 
 /// Un estudio con algo de todo: marcas, campañas, clientes, proyectos, páginas, biblioteca…
@@ -150,9 +153,9 @@ pub(crate) fn fill(app: &mut SchwarckApp) {
         .expect("campaña");
     app.db.save_campaign(Campaign { name: "Navidad".into(), brand_id: b2.id.clone(), platform: "meta".into(), campaign_type: "paid".into(), status: "paused".into(), start: add_days_iso(&today, 6), end: add_days_iso(&today, 16), budget: 150.0, ..Default::default() }).expect("campaña");
     let post_photos = [
-        photo(app, "post1.png", [14, 165, 233], [99, 102, 241]),
-        photo(app, "post2.png", [244, 63, 94], [251, 146, 60]),
-        photo(app, "post3.png", [16, 185, 129], [14, 116, 144]),
+        photo_size(app, "post1.png", 480, 600, [14, 108, 92], [180, 245, 70]),
+        photo_size(app, "post2.png", 480, 600, [186, 255, 76], [235, 255, 198]),
+        photo_size(app, "post3.png", 480, 600, [215, 250, 232], [115, 215, 175]),
     ];
     let plan = [(-8, "publicado", "reel", "tof"), (-6, "publicado", "carrusel", "mof"), (-3, "publicado", "imagen", "bof"), (0, "programado", "reel", "tof"), (0, "aprobado", "historia", "com"), (1, "diseno", "carrusel", "mof"), (2, "guion", "reel", "tof"), (4, "idea", "video", "tof"), (7, "idea", "reel", "bof"), (9, "guion", "imagen", "com"), (12, "idea", "carrusel", "tof")];
     let titles = ["Tres gastos hormiga", "Cómo leer la tasa del día", "Antes y después de ordenar tus cuentas", "Lo que nadie te cuenta del ahorro", "Pregunta de la semana", "Guía para empezar en enero", "Un mes sin fiar", "Detrás de la app", "Oferta de fin de año", "Equipo", "Los cinco errores"];

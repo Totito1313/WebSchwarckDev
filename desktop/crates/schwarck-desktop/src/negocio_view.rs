@@ -693,32 +693,23 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
     let name = ng::text(s, "name");
     let shown_name = if name.is_empty() { "Tu negocio".to_string() } else { name.clone() };
 
-    // La portada: tus colores, en suave.
-    let cover = div()
-        .relative()
-        .h(px(128.0))
-        .overflow_hidden()
-        // Dos mitades que se tocan sin pisarse: solapadas dejaban una franja más clara en medio. GPUI
-        // no recorta a los hijos por las esquinas, así que cada mitad lleva la suya.
-        .child(div().absolute().top_0().bottom_0().left_0().w(gpui::relative(0.5)).rounded_tl(Radius::Panel.px()).bg(linear_gradient(90.0, linear_color_stop(hexc(&h1).opacity(0.85), 0.0), linear_color_stop(hexc(&h2).opacity(0.85), 1.0))))
-        .child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(0.5)).rounded_tr(Radius::Panel.px()).bg(linear_gradient(90.0, linear_color_stop(hexc(&h2).opacity(0.85), 0.0), linear_color_stop(hexc(&h3).opacity(0.85), 1.0))))
-        .child(div().absolute().left_0().right_0().bottom_0().h(px(48.0)).bg(linear_gradient(0.0, linear_color_stop(p.surface, 0.0), linear_color_stop(p.surface.opacity(0.0), 1.0))));
+    // La portada ambiental: funde los tres colores de marca hacia la superficie sin borde duro.
+    let cover = identity_banner_cover(hexc(&h1), hexc(&h2), hexc(&h3), p);
 
     // El logo (pulsarlo lo cambia).
     let logo_url = ng::text(s, "logo");
     let ink = ng::ink_on(&h1);
-    // Cuando ya hay logo subido, llena todo el recuadro limpio sin fondo blanco detrás.
-    let inner = match logo_view(app, &logo_url, 104.0) {
-        Some(el) => div().size_full().rounded_token(Radius::Panel).overflow_hidden().bg(p.surface).flex().items_center().justify_center().child(el),
-        None => div().size_full().rounded_token(Radius::Panel).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
+    let inner = match logo_view(app, &logo_url, 80.0) {
+        Some(el) => div().size_full().rounded_token(Radius::Card).overflow_hidden().bg(p.surface).flex().items_center().justify_center().child(el),
+        None => div().size_full().rounded_token(Radius::Card).bg(hexc(&h1)).flex().items_center().justify_center().text_size(px(26.0)).font_weight(FontWeight::BOLD).text_color(hexc(ink)).child(ng::initial(&name)),
     };
     let tile = div()
         .id("neg-logo")
         .group("neg-logo")
         .relative()
-        .size(px(112.0))
+        .size(px(88.0))
         .flex_none()
-        .rounded(px(28.0))
+        .rounded_token(Radius::Panel)
         .overflow_hidden()
         .border_4()
         .border_color(p.surface)
@@ -734,36 +725,37 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
                 .items_center()
                 .justify_center()
                 .gap_token(Space::Xs)
-                .rounded_token(Radius::Panel)
+                .rounded_token(Radius::Card)
                 .bg(gpui::black().opacity(0.55))
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(gpui::white())
                 .opacity(if app.neg.logo_busy { 1.0 } else { 0.0 })
                 .group_hover("neg-logo", |s| s.opacity(1.0))
-                .child(icon(IconName::Pencil, 16.0, gpui::white()))
+                .child(icon(IconName::Pencil, 14.0, gpui::white()))
                 .child(if app.neg.logo_busy { "Leyendo…" } else if logo_url.is_empty() { "Subir" } else { "Cambiar" }),
         )
-        .on_click(cx.listener(|this, _ev, _w, cx| this.neg_pick_logo(cx))).pressable(None, 28.0, p);
+        .on_click(cx.listener(|this, _ev, _w, cx| this.neg_pick_logo(cx)))
+        .pressable(None, 22.0, p);
 
-    // Nombre, frase y lo que te identifica.
+    // Nombre, frase y fichas de identidad.
     let mut chips = div().mt(px(4.0)).flex().flex_wrap().items_center().gap(px(6.0));
     let site = ng::site_text(&ng::text(s, "website"));
     if !site.is_empty() {
-        chips = chips.child(hero_chip(site, Tone::Default, ChipVariant::Secondary, Some(IconName::Globe), false, p));
+        chips = chips.child(hero_chip_sized(site, Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(IconName::Globe), false, p));
     }
     for (k, ico) in [("email", IconName::Envelope), ("phone", IconName::Handset)] {
         let v = ng::text(s, k);
         if !v.is_empty() {
-            chips = chips.child(hero_chip(v, Tone::Default, ChipVariant::Secondary, Some(ico), false, p));
+            chips = chips.child(hero_chip_sized(v, Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(ico), false, p));
         }
     }
     let currency = schwarck_core::work::settings_currency(s);
-    chips = chips.child(hero_chip(format!("Cobras en {currency}"), Tone::Default, ChipVariant::Secondary, Some(IconName::CircleDollar), false, p));
+    chips = chips.child(hero_chip_sized(format!("Cobras en {currency}"), Tone::Default, ChipVariant::Soft, ChipSize::Sm, Some(IconName::CircleDollar), false, p));
     if !colors.is_empty() {
         let mut dots = div().ml(px(4.0)).flex();
         for (i, c) in colors.iter().take(6).enumerate() {
-            dots = dots.child(div().size(px(20.0)).rounded_full().border_2().border_color(p.surface).bg(hexc(&c.hex)).when(i > 0, |d| d.ml(px(-6.0))));
+            dots = dots.child(div().size(px(18.0)).rounded_full().border_2().border_color(p.surface).bg(hexc(&c.hex)).when(i > 0, |d| d.ml(px(-5.0))));
         }
         chips = chips.child(dots);
     }
@@ -773,92 +765,67 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         .min_w(px(0.0))
         .flex_1()
         .flex_col()
-        .gap(px(6.0))
-        .pb_token(Space::Xs)
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(gpui::white().opacity(0.85)).child(ng::eyebrow(s).to_uppercase()))
-        .child(div().truncate().text_size(px(30.0)).line_height(px(36.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(shown_name));
+        .gap_token(Space::Xs)
+        .child(div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(ng::eyebrow(s).to_uppercase()))
+        .child(div().truncate().text_size(px(26.0)).line_height(px(32.0)).font_weight(FontWeight::BOLD).text_color(p.fg).child(shown_name));
     who = if tagline.is_empty() {
         who.child(
             div()
                 .id("neg-add-tagline")
+                .flex()
+                .items_center()
+                .gap(px(6.0))
                 .text_sm()
                 .text_color(p.muted)
-                .underline()
                 .cursor_pointer()
                 .hover(|s| s.text_color(p.fg))
+                .child(icon(IconName::Pencil, 12.0, p.muted))
                 .child("Añade una frase que diga qué haces")
                 .on_click(cx.listener(|this, _ev, _w, cx| this.neg_go_check(ng::CHECKS[2], cx))),
         )
     } else {
-        who.child(div().max_w(px(672.0)).text_color(p.muted).child(tagline))
+        who.child(div().max_w(px(640.0)).text_sm().text_color(p.muted).child(tagline))
     };
     who = who.child(chips);
 
-    // Cuánto le falta al perfil.
-    let tone = if prof.pct == 100 { Tone::Success } else { Tone::Accent };
-    let ring = div().relative().flex_none().size(px(64.0)).child(progress_circle(prof.pct as f32, 64.0, tone, false, p)).child(
-        div().absolute().inset_0().flex().items_center().justify_center().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if prof.pct == 100 {
-            icon(IconName::CircleCheck, 20.0, p.success).into_any_element()
-        } else {
-            format!("{}%", prof.pct).into_any_element()
-        }),
-    );
-    let mut text = div()
+    // Progreso del perfil, alineado sobre la superficie limpia.
+    let next_action = prof.missing.first().copied().map(|next| {
+        hero_button_icon("neg-next", IconName::Plus, next.cta, BtnVariant::Secondary, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_go_check(next, cx)))
+            .into_any_element()
+    });
+    let progress = identity_progress_card(prof.pct as usize, prof.title(), prof.missing_text(), next_action, p);
+
+    let head = div()
+        .relative()
+        .mt(px(-44.0))
+        .px_token(Space::Xl)
+        .pb_token(Space::L)
         .flex()
-        .min_w(px(0.0))
-        .flex_col()
-        .items_start()
-        .gap_token(Space::Xs)
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(prof.title()))
-        .child(div().text_xs().text_color(p.muted).child(prof.missing_text()));
-    if let Some(next) = prof.missing.first().copied() {
-        text = text.child(
-            hero_button_icon("neg-next", IconName::Plus, next.cta, BtnVariant::Tertiary, p)
-                .mt(px(2.0))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.neg_go_check(next, cx))),
-        );
-    }
-    let progress = div().w(px(320.0)).flex_none().flex().items_center().gap_token(Space::L).rounded_token(Radius::Panel).bg(p.surface_secondary).p_token(Space::M).pr(px(16.0)).mb(px(4.0)).child(ring).child(text);
+        .flex_wrap()
+        .items_center()
+        .gap(px(20.0))
+        .child(tile)
+        .child(who)
+        .child(progress);
 
-    let head = div().relative().mt(px(-64.0)).px(px(28.0)).pb_token(Space::S).flex().flex_wrap().items_end().gap(px(20.0)).child(tile).child(who).child(progress);
-
-    // Lo que llevas hecho con este nombre.
+    // Métricas del estudio en rejilla estructurada.
     let stats: [(&str, usize, IconName, Section); 4] = [
         ("Clientes", app.snapshot.customers.len(), IconName::Persons, Section::Clientes),
         ("Documentos emitidos", issued, IconName::Receipt, Section::Facturas),
         ("Proyectos", app.snapshot.projects.len(), IconName::Folder, Section::Proyectos),
         ("Servicios", app.snapshot.catalog.len(), IconName::Box, Section::Catalogo),
     ];
-    let mut row = div().w_full().flex().px(px(20.0)).pt_token(Space::M).gap(px(1.0));
+    let stat_cols: u16 = if app.view_w >= 860.0 { 4 } else { 2 };
+    let mut row = div().w_full().grid().grid_cols(stat_cols).px_token(Space::Xl).py_token(Space::M).gap_token(Space::M);
     for (label, value, ico, sec) in stats {
         row = row.child(
-            div()
-                .id(ElementId::Name(format!("neg-stat-{label}").into()))
-                .group(ElementId::Name(format!("neg-stat-{label}").into()).to_string())
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap_token(Space::M)
-                .rounded_token(Radius::Card)
-                .px_token(Space::M)
-                .py_token(Space::S)
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_secondary))
-                .child(icon_tile(ico, 36.0, None, p))
-                .child(
-                    div()
-                        .flex()
-                        .min_w(px(0.0))
-                        .flex_col()
-                        .child(div().text_lg().line_height(px(22.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string()))
-                        .child(div().truncate().text_xs().text_color(p.muted).child(label)),
-                )
+            identity_stat_tile(ElementId::Name(format!("neg-stat-{label}").into()), ico, value.to_string(), label, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.go_section(sec, cx))),
         );
     }
 
-    // Las pestañas.
+    // Las pestañas en pie separado con aire limpio.
     let icon_of = |k: &str| match k {
         "marca" => IconName::Palette,
         "facturacion" => IconName::Receipt,
@@ -867,15 +834,19 @@ fn identity_card(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -
         _ => IconName::Briefcase,
     };
     let tabs = crate::shared::count_tabs(app, "neg-tabs", TABS.map(|(k, l)| (k, Some(icon_of(k)), l, None)), app.neg.tab, |this, k, cx| this.neg_go_tab(k, cx), p, cx).scrollable("neg-tabs-scroll", p.surface);
-    // La píldora con la que se cambia de vista en toda la app (decisión de Alan, 12 dic); en
-    // estrecho se desliza de lado en vez de cortarse.
-    let tabs = div()
-        .px(px(20.0))
-        .pt_token(Space::Xs)
-        .pb_token(Space::L)
-        .child(tabs);
+    let tabs = div().px_token(Space::Xl).py_token(Space::M).child(tabs);
 
-    hero_card(CardVariant::Default, p).p(px(0.0)).gap(px(0.0)).overflow_hidden().child(cover).child(head).child(row).child(tabs).into_any_element()
+    hero_card(CardVariant::Default, p)
+        .p(px(0.0))
+        .gap(px(0.0))
+        .overflow_hidden()
+        .child(cover)
+        .child(head)
+        .child(separator_h(p))
+        .child(row)
+        .child(separator_h(p))
+        .child(tabs)
+        .into_any_element()
 }
 
 /// «Así te ven tus clientes»: el encabezado de la próxima factura con los datos de hoy.

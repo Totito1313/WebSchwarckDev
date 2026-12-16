@@ -1350,51 +1350,50 @@ fn resultados(app: &SchwarckApp, brand: &str, today: &str, p: Palette, cx: &mut 
         None => "Apunta el alcance de lo publicado para saber qué día funciona mejor.".to_string(),
     };
 
-    // Las que mejor funcionaron: tarjetas con su portada.
+    // Las que mejor funcionaron: tarjetas a sangre completa con imagen a su proporción real y pie con blur.
     let best: AnyElement = if d.ranked.is_empty() {
         div().text_sm().text_color(p.muted).child("Ninguna publicada en este periodo.").into_any_element()
     } else {
-        let mut grid = div().w_full().flex().flex_wrap().gap_token(Space::M);
+        let cols: u16 = if app.view_w >= 1560.0 {
+            6
+        } else if app.view_w >= 1180.0 {
+            4
+        } else if app.view_w >= 840.0 {
+            3
+        } else if app.view_w >= 560.0 {
+            2
+        } else {
+            1
+        };
+        let mut grid = div().w_full().grid().grid_cols(cols).items_start().gap_token(Space::M);
         for (ix, (x, e, n)) in d.ranked.iter().take(6).enumerate() {
             let b = brand_of(app, &x.brand_id);
             let reach = x.metric("reach");
             let id = x.id.clone();
             let color = if x.color.is_empty() { hexc(&mk::brand_color(b)) } else { hexc(&x.color) };
             let local = x.cover_uri().and_then(|u| app.local_copy_of(&u));
-            let cover: AnyElement = match local {
-                Some(path) => gpui::img(path).size_full().rounded_t(px(19.0)).object_fit(gpui::ObjectFit::Cover).into_any_element(),
-                None => div().size_full().flex().items_center().justify_center().text_size(px(28.0)).font_weight(FontWeight::BOLD).text_color(gpui::white().opacity(0.9)).child(format!("{}", ix + 1)).into_any_element(),
-            };
-            let figure = |label: &str, value: String| div().flex().flex_col().child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value)).child(div().text_xs().text_color(p.muted).child(label.to_string()));
-            grid = grid.child(animate_row_enter(
-                ElementId::Name(format!("mk-best-in-{}", x.id).into()),
-                ix,
-                div()
-                    .id(ElementId::Name(format!("mk-best-{}", x.id).into()))
-                    .flex_1()
-                    .min_w(px(220.0))
-                    .max_w(px(360.0))
-                    .flex()
-                    .flex_col()
-                    .rounded_token(Radius::Card)
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .cursor_pointer()
-                    .hover(|s| s.shadow(p.overlay_shadow()))
-                    .child(div().relative().w_full().h(px(140.0)).rounded_t(px(19.0)).bg(color).child(cover).child(div().absolute().top(px(8.0)).left(px(8.0)).child(brand_mark(b, 24.0, 6.0))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_token(Space::S)
-                            .p_token(Space::M)
-                            .child(div().flex().flex_col().child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() })).child(div().truncate().text_xs().text_color(p.muted).child(format!("{} · {}", date_text_es(&x.date), mk::format_label(&x.format)))))
-                            .child(div().flex().justify_between().gap_token(Space::S).child(figure("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() })).child(figure("Interacción", mk::pct_text(*e))).child(figure("Leads", n.to_string()))),
-                    )
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
-            ));
+            let poster = local.as_deref().and_then(crate::files::poster_cover_of);
+            let aspect = poster.as_ref().map(|m| m.aspect).unwrap_or(0.80);
+            let footer_blur = poster.map(|m| m.footer_blur);
+            let card = media_poster_card(
+                ElementId::Name(format!("mk-best-{}", x.id).into()),
+                aspect,
+                color,
+                local,
+                footer_blur,
+                format!("#{}", ix + 1),
+                brand_mark(b, 26.0, 7.0).into_any_element(),
+                if x.title.is_empty() { "Sin título".to_string() } else { x.title.clone() },
+                format!("{} · {}", date_text_es(&x.date), mk::format_label(&x.format)),
+                [
+                    ("Alcance", if reach > 0.0 { mk::big_num(reach) } else { "—".into() }),
+                    ("Interacción", mk::pct_text(*e)),
+                    ("Leads", n.to_string()),
+                ],
+                p,
+            )
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx)));
+            grid = grid.child(animate_row_enter(ElementId::Name(format!("mk-best-in-{}", x.id).into()), ix, card));
         }
         grid.into_any_element()
     };

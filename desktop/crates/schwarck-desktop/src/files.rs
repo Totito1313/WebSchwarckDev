@@ -15,8 +15,57 @@ use schwarck_core::storage::{self as st, FileRef, NewFile};
 use schwarck_core::sync::SupabaseClient;
 use schwarck_core::CoreError;
 use schwarck_ui::Tone;
+use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Metadatos visuales cacheados para una portada a tamaño completo con pie desenfocado.
+#[derive(Clone)]
+pub struct PosterCover {
+    /// Proporción natural `ancho / alto` de la imagen (acotada para que encaje en la cuadrícula).
+    pub aspect: f32,
+    /// Recorte inferior con desenfoque gaussiano real para el pie translúcido (`Card isFooterBlurred`).
+    pub footer_blur: Arc<gpui::Image>,
+}
+
+/// Lee una sola vez las dimensiones reales de la imagen y prepara una versión desenfocada del tercio
+/// inferior para el efecto glass blur sobre portadas muy luminosas.
+pub fn poster_cover_of(path: &Path) -> Option<PosterCover> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<PosterCover>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(path)
+    {
+        return hit.clone();
+    }
+    let computed = build_poster_cover(path);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(path.to_path_buf(), computed.clone());
+    }
+    computed
+}
+
+fn build_poster_cover(path: &Path) -> Option<PosterCover> {
+    let img = image::open(path).ok()?;
+    let (w, h) = (img.width().max(1), img.height().max(1));
+    let aspect = (w as f32 / h as f32).clamp(0.56, 1.35);
+    let crop_y = (h as f32 * 0.56).floor() as u32;
+    let crop_h = h.saturating_sub(crop_y).max(1);
+    let strip = img.crop_imm(0, crop_y, w, crop_h);
+    let small_w = 160u32.min(w).max(32);
+    let small_h = ((small_w as f32 * crop_h as f32 / w as f32).round() as u32).clamp(24, 160);
+    let resized = strip.resize_exact(small_w, small_h, image::imageops::FilterType::Triangle).to_rgba8();
+    let blurred = image::imageops::fast_blur(&resized, 14.0);
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(blurred)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(PosterCover {
+        aspect,
+        footer_blur: Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
+    })
+}
 
 pub const NO_SESSION: &str = "Inicia sesión con tu cuenta del estudio para usar Supabase.";
 
