@@ -608,14 +608,29 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
             hero_button_md("hr-add", Some(IconName::Plus), "Registrar a mano", BtnVariant::Primary, p)
                 .on_click(cx.listener(|this, _ev, window, cx| this.open_hours_form(None, None, None, window, cx))),
         );
+    let today_n = w.time.iter().filter(|e| !e.running && e.date == today).count();
+    let week_s = week_start(&today);
+    let month_p = today.get(..7).unwrap_or(&today);
+    let week_days: std::collections::BTreeSet<&str> = w.time.iter().filter(|e| !e.running && e.date.as_str() >= week_s.as_str()).map(|e| e.date.as_str()).collect();
+    let month_days: std::collections::BTreeSet<&str> = w.time.iter().filter(|e| !e.running && e.date.get(..7) == Some(month_p)).map(|e| e.date.as_str()).collect();
     let stats = div()
         .w_full()
         .grid()
         .grid_cols(if app.view_w >= 1024.0 { 4 } else { 2 })
         .gap_token(Space::M)
-        .child(Stat::new("Hoy", duration_text(data.today), p).icon(IconName::Clock))
-        .child(Stat::new("Esta semana", duration_text(data.week), p))
-        .child(Stat::new("Este mes", duration_text(data.month), p))
+        .child(
+            Stat::new("Hoy", duration_text(data.today), p)
+                .icon(IconName::Clock)
+                .hint(if today_n == 0 { "Sin registros hoy".into() } else { crate::shared::count_text(today_n, "registro", "registros") }),
+        )
+        .child(
+            Stat::new("Esta semana", duration_text(data.week), p)
+                .hint(if week_days.is_empty() { "Sin actividad".into() } else { crate::shared::count_text(week_days.len(), "día activo", "días activos") }),
+        )
+        .child(
+            Stat::new("Este mes", duration_text(data.month), p)
+                .hint(if month_days.is_empty() { "Sin actividad".into() } else { crate::shared::count_text(month_days.len(), "día activo", "días activos") }),
+        )
         .child(Stat::new("Sin facturar", money(data.unbilled_value, &w.currency), p).hint(duration_text(data.unbilled_minutes)));
     let mut page = crate::shared::screen().child(header).child(timer_card(app, &w, p, cx)).child(stats);
 
@@ -623,7 +638,7 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
     if !any {
         return page.child(empty_state(IconName::Clock, "Todavía no hay horas", "Inicia el temporizador o registra horas a mano.", None, p)).into_any_element();
     }
-    // Todas, por facturar o ya facturadas.
+    // Todas, por facturar o ya facturadas + buscador rápido.
     let tabs = crate::shared::count_tabs(
         app,
         "hr-view",
@@ -637,12 +652,37 @@ pub fn render_hours(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>
         p,
         cx,
     );
-    page = page.child(Toolbar::new("hr-toolbar").left(tabs));
-    if data.days.is_empty() {
-        let (title, desc) = if app.hours_view == "billed" { ("Ninguna está en una factura", "Las horas facturadas salen aquí.") } else { ("Nada por facturar", "Todas las horas facturables ya están en una factura.") };
+    page = page.child(Toolbar::new("hr-toolbar").left(tabs).search(crate::shared::search_field(app, "hr-q-clr", SearchWidth::Sm, p, cx)));
+    let q = forms::plain(app.in_ventas_search.read(cx).value().trim());
+    let days: Vec<(String, Vec<&TimeEntry>)> = if q.is_empty() {
+        data.days
+    } else {
+        data.days
+            .into_iter()
+            .filter_map(|(day, list)| {
+                let kept: Vec<&TimeEntry> = list
+                    .into_iter()
+                    .filter(|e| {
+                        let task_txt = w.task(&e.task_id).map(|t| format!("{} {}", w.task_key(t), t.title)).unwrap_or_default();
+                        let hay = format!("{} {task_txt} {}", w.project_name(&e.project_id), e.note);
+                        forms::plain(&hay).contains(&q)
+                    })
+                    .collect();
+                (!kept.is_empty()).then_some((day, kept))
+            })
+            .collect()
+    };
+    if days.is_empty() {
+        let (title, desc) = if !q.is_empty() {
+            ("Nada coincide", "Prueba con otra tarea, proyecto o nota.")
+        } else if app.hours_view == "billed" {
+            ("Ninguna está en una factura", "Las horas facturadas salen aquí.")
+        } else {
+            ("Nada por facturar", "Todas las horas facturables ya están en una factura.")
+        };
         return page.child(empty_state(IconName::Clock, title, desc, None, p)).into_any_element();
     }
-    page = page.child(entries_grid(app, &w, &data.days, &today, p, cx));
+    page = page.child(entries_grid(app, &w, &days, &today, p, cx));
     if data.more {
         page = page.child(
             div().flex().justify_center().child(
@@ -702,7 +742,11 @@ fn entry_row(app: &SchwarckApp, w: &Work, e: &TimeEntry, ri: usize, n_rows: usiz
         None if !e.note.is_empty() => e.note.clone(),
         None => "Sin tarea".into(),
     };
-    let desc: Vec<String> = [Some(w.project_name(&e.project_id)), task.map(|_| e.note.clone())].into_iter().flatten().filter(|s| !s.is_empty()).collect();
+    let extra_note = task.and_then(|t| {
+        let n = e.note.trim();
+        (!n.is_empty() && !n.eq_ignore_ascii_case(title.trim()) && !n.eq_ignore_ascii_case(t.title.trim())).then(|| n.to_string())
+    });
+    let desc: Vec<String> = [Some(w.project_name(&e.project_id)), extra_note].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let id_sel = e.id.clone();
     let (label, tone) = if w.billed_doc_of(&e.invoice_id).is_some() {
         ("Facturada", Tone::Success)

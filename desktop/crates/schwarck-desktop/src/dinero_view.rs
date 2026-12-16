@@ -148,11 +148,20 @@ pub fn render_cobros(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         "",
         true,
         "Mes",
-        Some(table_toggle(app, "cb-ch-table", p, cx)),
+        None,
         p,
     );
     let figure = |label: &str, v: f64| div().flex().gap_token(Space::Xs).child(label.to_string()).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(v)));
-    let action = div().flex().gap_token(Space::L).text_xs().text_color(p.muted).child(figure("Este mes", month.sum)).child(figure("Este año", year.sum)).into_any_element();
+    let action = div()
+        .flex()
+        .items_center()
+        .gap_token(Space::L)
+        .text_xs()
+        .text_color(p.muted)
+        .child(figure("Este mes", month.sum))
+        .child(figure("Este año", year.sum))
+        .child(table_toggle(app, "cb-ch-table", p, cx))
+        .into_any_element();
     let chart_card = widget_pro("Cobrado y facturado", Some(format!("Últimos 12 meses, en {BASE_CURRENCY}").into()), Some(action), false, chart_wrap("cb-ch-outer", chart, cx), p);
 
     // «Por cobrar» según el atraso (`aging`): al día, 1–30, 31–60 y más de 60 días.
@@ -473,13 +482,14 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         "",
         false,
         "Mes",
-        Some(table_toggle(app, "gs-ch-table", p, cx)),
+        None,
         p,
     );
     let mut action = div().flex().items_center().gap_token(Space::S).text_xs().text_color(p.muted).child("En el periodo").child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(fmt(data.now.sum)));
     if let Some(delta) = data.delta {
         action = action.child(trend_chip(delta, false, None, p));
     }
+    action = action.child(table_toggle(app, "gs-ch-table", p, cx));
     let vendors_n = app.snapshot.vendors.len();
     let mut footer = format!(
         "{} {} en el periodo · {} con recibo · {vendors_n} proveedores",
@@ -527,7 +537,7 @@ pub fn render_gastos(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp
         .when_some(recurring_card(app, &today, &q, p, cx), |d, card| d.child(card));
 
     if data.months.is_empty() {
-        let action = hero_button_md("gs-empty-new", None, "Nuevo gasto", BtnVariant::Primary, p)
+        let action = hero_button_md("gs-empty-new", Some(IconName::Plus), "Nuevo gasto", BtnVariant::Primary, p)
             .on_click(cx.listener(|this, _ev, window, cx| this.open_expense(None, window, cx)))
             .into_any_element();
         let title = if expenses.is_empty() { "Todavía no hay gastos" } else { "Nada en este periodo" };
@@ -710,24 +720,52 @@ fn expense_row(app: &SchwarckApp, e: &Expense, ri: usize, n_rows: usize, p: Pale
         }));
     }
     let amount_cell = list_cell(Some(GS_W_AMOUNT), true).child(amount);
-    let mut end = div().w(px(GS_W_END)).flex_none().flex().justify_end();
-    if let Some(rid) = e.receipt_id() {
-        // El clip abre el recibo sin entrar al gasto: la copia de este equipo o un enlace firmado.
+    let mut menu_items = vec![
+        MenuItem::new("edit", "Editar").icon(IconName::Pencil),
+        MenuItem::new("repeat", "Repetir hoy").icon(IconName::Copy),
+    ];
+    let receipt_opt = e.receipt_id().map(|rid| {
         let stored = schwarck_core::storage::FileRef::from_value(&e.receipt);
         let url = format!("{}/api/admin/crm/files/{rid}", schwarck_core::pages::WEB_ORIGIN);
-        end = end.child(
-            icon_button(ElementId::Name(format!("gs-rc-{}", e.id).into()), IconName::Paperclip, BtnVariant::Ghost, BtnSize::Sm, p)
-                .tip("Ver el recibo", p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    cx.stop_propagation();
-                    match &stored {
-                        Some(f) => this.open_stored(f.clone(), cx),
-                        None => cx.open_url(&url),
-                    }
-                })),
-        );
+        (stored, url)
+    });
+    if receipt_opt.is_some() {
+        menu_items.push(MenuItem::new("receipt", "Ver el recibo").icon(IconName::Paperclip));
     }
+    menu_items.push(MenuItem::new("delete", "Borrar").icon(IconName::TrashBin).danger(true).divider_before(true));
+    let (id_m, title_m, has_rc) = (e.id.clone(), e.title.clone(), receipt_opt.is_some());
+    let end = div().w(px(GS_W_END)).flex_none().flex().items_center().justify_end().child(crate::shared::more_menu(
+        app,
+        format!("gs-more-{}", e.id),
+        BtnVariant::Ghost,
+        menu_items,
+        200.0,
+        move |this, k, window, cx| match k {
+            "edit" => this.open_expense(Some(&id_m), window, cx),
+            "repeat" => this.expenses_log_again(&[id_m.clone()], cx),
+            "receipt" => {
+                if let Some((ref stored, ref url)) = receipt_opt {
+                    match stored {
+                        Some(f) => this.open_stored(f.clone(), cx),
+                        None => cx.open_url(url),
+                    }
+                }
+            }
+            "delete" => this.request_delete(
+                ConfirmDelete {
+                    table: "crm_expenses",
+                    ids: vec![id_m.clone()],
+                    heading: format!("¿Borrar «{title_m}»?"),
+                    message: if has_rc { "No se puede deshacer. Su recibo se queda guardado en Supabase.".into() } else { "No se puede deshacer.".into() },
+                    close_editor: false,
+                },
+                cx,
+            ),
+            _ => {}
+        },
+        p,
+        cx,
+    ));
     let cells = vec![
         check.into_any_element(),
         name.into_any_element(),

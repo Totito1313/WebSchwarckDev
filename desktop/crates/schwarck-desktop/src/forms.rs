@@ -273,6 +273,14 @@ pub fn lead_stage_icon(stage: &str) -> schwarck_ui::IconName {
     }
 }
 
+/// Opciones de estado de un proyecto en orden de menú (para [`schwarck_ui::StatusPill`]).
+pub const PROJECT_STATUS_CHOICES: &[(&str, &str, schwarck_ui::Tone)] = &[
+    ("pending", "Pendiente", schwarck_ui::Tone::Warning),
+    ("active", "En curso", schwarck_ui::Tone::Accent),
+    ("paused", "En pausa", schwarck_ui::Tone::Default),
+    ("completed", "Completado", schwarck_ui::Tone::Success),
+];
+
 /// `PROJECT_STATUS` (`negocio-work.js:14`) con `STATUS_COLOR` de `Proyectos.jsx:55`.
 pub fn project_status(status: &str) -> StatusTag {
     use schwarck_ui::Tone;

@@ -364,6 +364,7 @@ fn ventas_search_placeholder(section: Section) -> &'static str {
         Section::Catalogo => "Buscar en el catálogo…",
         Section::Propuestas | Section::Cotizaciones | Section::Facturas => "Número o cliente…",
         Section::Tareas => "Clave o título…",
+        Section::Horas => "Tarea, proyecto o nota…",
         Section::Clientes => "Buscar un cliente…",
         Section::Proyectos => "Proyecto o cliente…",
         _ => "Buscar…",

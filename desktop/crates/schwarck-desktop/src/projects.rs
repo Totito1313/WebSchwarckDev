@@ -415,7 +415,7 @@ pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckA
                 IconName::Folder,
                 "Todavía no hay proyectos",
                 "Cada proyecto es de un cliente: tiene etapas, tareas, horas y sus documentos.",
-                Some(new_btn("pr-emp", None, cx)),
+                Some(new_btn("pr-emp", Some(IconName::Plus), cx)),
                 p,
             ))
             .into_any_element();
@@ -439,7 +439,7 @@ pub fn render_projects(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckA
         let (title, text) = if q.trim().is_empty() { ("Ninguno en este filtro", "Prueba con otra pestaña.") } else { ("Nada coincide", "Busca por el nombre del proyecto, su clave o su cliente.") };
         return page.child(empty_state(IconName::Folder, title, text, None, p)).into_any_element();
     }
-    let cards: Vec<AnyElement> = list.into_iter().map(|pr| project_card(&w, pr, p, cx).into_any_element()).collect();
+    let cards: Vec<AnyElement> = list.into_iter().map(|pr| project_card(app, &w, pr, p, cx).into_any_element()).collect();
     page.child(crate::shared::card_grid(app, 340.0, cards)).into_any_element()
 }
 
@@ -451,10 +451,9 @@ fn project_matches(w: &Work, pr: &Project, q: &str) -> bool {
 }
 
 /// `ProjectCard`: la `Card` entera abre la ficha y se aclara al pasar (`hover:bg-surface-hover`).
-fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp>) -> Stateful<Div> {
+fn project_card(app: &SchwarckApp, w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp>) -> Stateful<Div> {
     let s = w.project_stats(pr);
     let customer = w.customer_of(pr).map(|c| c.name.clone()).unwrap_or_else(|| "Sin cliente".into());
-    let (label, tone) = forms::project_status(&pr.status);
     let name = if pr.name.is_empty() { "Sin nombre".to_string() } else { pr.name.clone() };
     let money_line =
         if s.budget != 0.0 { format!("{} de {}", money(s.earned, &s.cur), money(s.budget, &s.cur)) } else { format!("{} ganado", money(s.earned, &s.cur)) };
@@ -466,6 +465,16 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
     };
     let hover = p.card_hover();
     let pid = pr.id.clone();
+    let pid_st = pr.id.clone();
+    let status_pill = crate::shared::status_menu(
+        app,
+        format!("pr-card-st-{}", pr.id),
+        &pr.status,
+        forms::PROJECT_STATUS_CHOICES,
+        move |this, k, cx| this.set_project_status_now(&pid_st, k, cx),
+        p,
+        cx,
+    );
     hero_card(CardVariant::Default, p)
         .id(ElementId::Name(format!("pr-card-{}", pr.id).into()))
         .h_full()
@@ -488,7 +497,7 @@ fn project_card(w: &Work, pr: &Project, p: Palette, cx: &mut Context<SchwarckApp
                         .child(div().truncate().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
                         .child(div().truncate().text_xs().text_color(p.muted).child(customer)),
                 )
-                .child(soft_chip(label, tone, p).flex_none()),
+                .child(status_pill),
         )
         .child(progress_sm(
             if s.stages_total > 0 { format!("{}/{} etapas", s.stages_done, s.stages_total) } else { format!("{} %", (progress * 100.0).round() as i64) },
@@ -762,7 +771,7 @@ pub fn render_project_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Con
         ));
     }
 
-    let tasks = tasks_panel(&w, &s.tasks, &pr.id, p, cx);
+    let tasks = tasks_panel(app, &w, &s.tasks, &pr.id, p, cx);
     let right = div()
         .flex()
         .min_w(px(0.0))
@@ -917,8 +926,8 @@ fn actions_group(app: &SchwarckApp, pr: &Project, unbilled: f64, cur: &str, p: P
     )
 }
 
-/// Panel «Tareas»: por estado (`TASK_STATUS`), cada una con su clave y su `Chip`.
-fn tasks_panel(w: &Work, tasks: &[&Task], pid: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
+/// Panel «Tareas»: por estado (`TASK_STATUS`), cada una con su clave y `StatusPill` interactivo.
+fn tasks_panel(app: &SchwarckApp, w: &Work, tasks: &[&Task], pid: &str, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     let rank = |t: &Task| TASK_ORDER.iter().position(|k| *k == t.status).map_or(-1, |i| i as i64);
     let mut list: Vec<&Task> = tasks.to_vec();
     list.sort_by_key(|t| rank(t));
@@ -930,14 +939,31 @@ fn tasks_panel(w: &Work, tasks: &[&Task], pid: &str, p: Palette, cx: &mut Contex
             .flex_col()
             .children(list.into_iter().map(|t| {
                 let done = t.status == "done";
-                let (label, tone) = forms::task_status(&t.status);
                 let tid = t.id.clone();
+                let tid_st = t.id.clone();
                 let title = if t.title.is_empty() { "Sin título".to_string() } else { t.title.clone() };
                 let ico = if done { icon(IconName::CircleCheck, 16.0, p.success) } else { icon(IconName::ListCheck, 16.0, p.muted) };
+                let key = w.task_key(t);
+                let pill = crate::shared::status_menu(
+                    app,
+                    format!("pr-tk-st-{}", t.id),
+                    &t.status,
+                    forms::TASK_STATUS_CHOICES,
+                    move |this, k, cx| this.move_task_status(&tid_st, k, cx),
+                    p,
+                    cx,
+                );
                 ListRow::new(format!("pr-task-{}", t.id), title, p)
-                    .lead(div().flex().items_center().gap_token(Space::S).child(ico).child(div().font_family("Consolas").text_xs().text_color(p.muted).child(w.task_key(t))))
+                    .lead(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_token(Space::S)
+                            .child(ico)
+                            .when(!key.is_empty(), |d| d.child(div().font_family("Consolas").text_xs().text_color(p.muted).child(key))),
+                    )
                     .struck(done)
-                    .trailing(soft_chip(label, tone, p))
+                    .trailing(pill)
                     .on_click(crate::shared::cb0(cx, move |this, _w, cx| this.open_task(&tid, cx)))
             }))
             .into_any_element()
