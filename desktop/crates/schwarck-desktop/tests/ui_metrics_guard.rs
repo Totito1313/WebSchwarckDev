@@ -9,9 +9,9 @@ use std::path::Path;
 // Topes actuales en código de producción de `schwarck-desktop/src/*.rs`
 // (se actualizan hacia abajo al cerrar cada fase).
 const MAX_DIV_CALLS: usize = 2694;
-const MAX_PX_CALLS: usize = 2165;
+const MAX_PX_CALLS: usize = 2026;
 const MAX_RAW_COLORS: usize = 0;
-const MAX_FIXED_HEIGHTS: usize = 90;
+const MAX_FIXED_HEIGHTS: usize = 75;
 
 #[derive(Default)]
 struct FileMetrics {
@@ -174,14 +174,29 @@ fn scan_desktop_src() -> Vec<FileMetrics> {
                     m.hand_made.push((*line_no, code.trim().to_string()));
                 }
             }
-            // Una medida que existe como `Space` se escribe con él. La hoja de un documento es papel y
-            // tiene su propia escala.
+            // Una medida que existe como token (`Space`, `Radius`, `TextStyle`, `ControlSize`) se
+            // escribe con él. La hoja de un documento es papel y tiene su propia escala.
             if m.name != "doc_sheet.rs" {
                 for side in ["gap", "p", "px", "py", "pt", "pb"] {
                     for value in ["4.0", "8.0", "12.0", "16.0", "24.0", "32.0"] {
                         if code.contains(&format!(".{side}(px({value}))")) {
                             m.hand_made.push((*line_no, code.trim().to_string()));
                         }
+                    }
+                }
+                for r in ["6.0", "7.0", "8.0", "9.0", "10.0", "11.0", "12.0", "14.0", "16.0", "18.0", "20.0", "22.0", "24.0"] {
+                    if code.contains(&format!(".rounded(px({r}))")) {
+                        m.hand_made.push((*line_no, code.trim().to_string()));
+                    }
+                }
+                for ts in ["10.0", "11.0", "12.0", "14.0"] {
+                    if code.contains(&format!(".text_size(px({ts}))")) {
+                        m.hand_made.push((*line_no, code.trim().to_string()));
+                    }
+                }
+                for ch in ["32.0", "36.0"] {
+                    if code.contains(&format!(".h(px({ch}))")) {
+                        m.hand_made.push((*line_no, code.trim().to_string()));
                     }
                 }
             }

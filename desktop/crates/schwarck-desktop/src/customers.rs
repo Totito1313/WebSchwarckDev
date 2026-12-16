@@ -117,7 +117,7 @@ pub fn tel_href(phone: &str) -> String {
 
 /// `sw-eyebrow`: 11 px, seminegrita, en mayúsculas y apagada.
 pub(crate) fn eyebrow(text: &str, p: Palette) -> Div {
-    div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase())
+    div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase())
 }
 
 /// `Link` de HeroUI (`link.css`): `font-medium` y subrayado `decoration-muted/50` de 1,5 px al pasar.

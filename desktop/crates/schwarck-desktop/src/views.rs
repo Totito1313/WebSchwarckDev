@@ -23,10 +23,10 @@ use schwarck_core::models::{DocRecord, money, today_iso};
 use schwarck_core::work::duration_text;
 use schwarck_ui::{Pressable, Tip,
     ALL_WIDGET_SIZES, Density, WidgetFrame, WidgetSize, WidgetSpec,
-    BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, DonutLayout, DonutPart, IconName, Kanban,
+    BtnSize, BtnVariant, ChartSeries, CheckState, ChipVariant, ControlSize, DonutLayout, DonutPart, IconName, Kanban,
     KanbanCard, KanbanColumn, KpiSpec, ListView, MenuItem, MenuPlacement, PageHeader, Palette, Radius,
     SearchWidth, SeriesKind, SortDir, Space, Stat, StatSize, StatusPill, SwitchIcons, SwitchSize,
-    TabSpec, Tabs, TimelineEvent, Tone, Toolbar, UiTokenExt, row_text,
+    TabSpec, Tabs, TextStyle, TimelineEvent, Tone, Toolbar, UiTokenExt, row_text,
     animate_live_dot, button_group,
     button_group_separator, combobox_item, combobox_popover, combobox_trigger,
     composed_chart_smooth, context_menu_popover, context_menu_popover_flip, data_grid_row_at,
@@ -278,7 +278,7 @@ fn widget_header_with_ctx(
 
 /// Una fila pulsable dentro de un widget de Inicio (no responde mientras se personaliza).
 fn feature_row(id: String, p: Palette) -> gpui::Stateful<gpui::Div> {
-    div().id(ElementId::Name(id.into())).w_full().flex().items_center().gap(px(10.0)).rounded(px(14.0)).px_token(Space::S).py(px(7.0)).cursor_pointer().hover(move |s| s.bg(p.surface_secondary))
+    div().id(ElementId::Name(id.into())).w_full().flex().items_center().gap(px(10.0)).rounded_token(Radius::Control).px_token(Space::S).py(px(7.0)).cursor_pointer().hover(move |s| s.bg(p.surface_secondary))
 }
 
 /// Vacío dentro de un widget de Inicio: el texto y una acción.
@@ -427,7 +427,7 @@ fn feature_widget(app: &SchwarckApp, shown: &crate::board::Shown, editing: bool,
                 None => feature_empty(IconName::Smartphone, "Sin cargar", "El portal se carga al abrirlo con tu cuenta.", go(Section::Portal, "Abrir el portal", "ptl2", cx), p).into_any_element(),
                 Some(s) => {
                     let asks = app.portal.asks.as_ref().map(Vec::len).unwrap_or(0);
-                    let figure = |label: &str, value: usize| div().flex().flex_col().justify_center().rounded(px(14.0)).bg(p.surface_secondary).p(px(10.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string())).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+                    let figure = |label: &str, value: usize| div().flex().flex_col().justify_center().rounded_token(Radius::Control).bg(p.surface_secondary).p(px(10.0)).child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value.to_string())).child(div().text_xs().text_color(p.muted).child(label.to_string()));
                     widget_columns(if expanded { 4 } else { 2 }, Space::S).flex_1().px_2().child(figure("Portales activos", s.active())).child(figure("Peticiones", asks)).child(figure("Sin ver", s.unseen)).child(figure("Te enviaron", s.sent)).into_any_element()
                 }
             };
@@ -842,7 +842,7 @@ fn render_home_widget_slot(
                         .id(ElementId::Name(format!("hc-x-{abs_i}").into()))
                         .flex_1()
                         .py(px(3.0))
-                        .rounded(px(8.0))
+                        .rounded_token(Radius::Sm)
                         .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
@@ -855,7 +855,7 @@ fn render_home_widget_slot(
                             }
                         }))
                         .text_center()
-                        .text_size(px(10.0))
+                        .text_token(TextStyle::Micro)
                         .text_color(if act { p.fg } else { p.muted })
                         .child(lbl.clone())
                         .into_any_element()
@@ -932,7 +932,7 @@ fn render_home_widget_slot(
                         .id(ElementId::Name(format!("hd-leg-{i}").into()))
                         .px(px(6.0))
                         .py_token(Space::Xs)
-                        .rounded(px(8.0))
+                        .rounded_token(Radius::Sm)
                         .bg(if focused { p.surface_secondary } else { Palette::transparent() })
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
                             if this.home_editing {
@@ -1035,7 +1035,7 @@ fn render_home_widget_slot(
                         .child(
                             div()
                                 .w(px(32.0))
-                                .h(px(32.0))
+                                .h_control(ControlSize::Sm)
                                 .rounded_token(Radius::Control)
                                 .bg(icon_bg)
                                 .border_1()
@@ -1333,7 +1333,7 @@ fn render_home_widget_slot(
                                             .id(ElementId::Name(format!("ht-row-{}", t.id).into()))
                                             .px(px(6.0))
                                             .py(px(6.0))
-                                            .rounded(px(14.0))
+                                            .rounded_token(Radius::Control)
                                             .bg(if is_checked {
                                                 p.tone_soft_bg(Tone::Accent)
                                             } else {
@@ -1525,7 +1525,7 @@ fn render_home_widget_slot(
                                                             .id(ElementId::Name(format!("tm-pr-{}-{pk}", t.id).into()))
                                                             .flex_1()
                                                             .py_token(Space::Xs)
-                                                            .rounded(px(8.0))
+                                                            .rounded_token(Radius::Sm)
                                                             .bg(if active { p.tone_soft_bg(pt) } else { p.surface_secondary })
                                                             .text_center()
                                                             .text_xs()
@@ -1550,7 +1550,7 @@ fn render_home_widget_slot(
                                                             .id(ElementId::Name(format!("tm-dt-{}-{d}", t.id).into()))
                                                             .flex_1()
                                                             .py_token(Space::Xs)
-                                                            .rounded(px(8.0))
+                                                            .rounded_token(Radius::Sm)
                                                             .bg(p.surface_secondary)
                                                             .text_center()
                                                             .text_xs()
@@ -1696,7 +1696,7 @@ fn render_home_widget_slot(
                         .w_full()
                         .px(px(10.0))
                         .py_token(Space::S)
-                        .rounded(px(14.0))
+                        .rounded_token(Radius::Control)
                         .bg(p.surface_secondary)
                         .border_1()
                         .border_color(if picker_open { p.accent } else { p.border })
@@ -1727,7 +1727,7 @@ fn render_home_widget_slot(
                                         .w(px(26.0))
                                         .h(px(26.0))
                                         .flex_none()
-                                        .rounded(px(8.0))
+                                        .rounded_token(Radius::Sm)
                                         .bg(p.tone_soft_bg(Tone::Accent))
                                         .flex()
                                         .items_center()
@@ -1872,7 +1872,7 @@ fn render_home_widget_slot(
                         }))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_token(TextStyle::Micro)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if running {
                                     p.success
@@ -2055,7 +2055,7 @@ fn render_home_widget_slot(
                             .id(ElementId::Name(format!("hw-tm-ses-{si}").into()))
                             .px_token(Space::S)
                             .py(px(5.0))
-                            .rounded(px(10.0))
+                            .rounded_token(Radius::Sm)
                             .bg(p.surface_secondary)
                             .flex()
                             .items_center()
@@ -2286,7 +2286,7 @@ fn render_home_widget_slot(
                         .id(ElementId::Name(format!("hw-wk-x-{i}").into()))
                         .flex_1()
                         .py(px(3.0))
-                        .rounded(px(8.0))
+                        .rounded_token(Radius::Sm)
                         .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                         .cursor_pointer()
                         .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
@@ -2302,7 +2302,7 @@ fn render_home_widget_slot(
                             }
                         }))
                         .text_center()
-                        .text_size(px(10.0))
+                        .text_token(TextStyle::Micro)
                         .text_color(if act { p.fg } else { p.muted })
                         .child(dd.short).pressable(None, 8.0, p)
                         .into_any_element()
@@ -2351,7 +2351,7 @@ fn render_home_widget_slot(
             let max_rows = if mode == 2 { 6 } else { 4 };
 
             let day_sidebar = div()
-                .rounded(px(18.0))
+                .rounded_token(Radius::Card)
                 .bg(p.surface_secondary)
                 .border_1()
                 .border_color(p.border)
@@ -2442,7 +2442,7 @@ fn render_home_widget_slot(
                                     div()
                                         .px_token(Space::S)
                                         .py(px(6.0))
-                                        .rounded(px(10.0))
+                                        .rounded_token(Radius::Sm)
                                         .bg(p.surface)
                                         .flex()
                                         .items_center()
@@ -2664,7 +2664,7 @@ fn render_home_widget_slot(
                                 .id(ElementId::Name(format!("hf-lead-{}", l.id).into()))
                                 .px_token(Space::S)
                                 .py(px(7.0))
-                                .rounded(px(14.0))
+                                .rounded_token(Radius::Control)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_secondary))
                                 .on_click(cx.listener(move |this, _ev, window, cx| {
@@ -2963,7 +2963,7 @@ fn render_home_widget_slot(
                                     .id(ElementId::Name(format!("hr-op-{}", d.id).into()))
                                     .px(px(6.0))
                                     .py(px(7.0))
-                                    .rounded(px(14.0))
+                                    .rounded_token(Radius::Control)
                                     .bg(if is_checked {
                                         p.tone_soft_bg(Tone::Accent)
                                     } else {
@@ -3327,7 +3327,7 @@ fn render_home_widget_slot(
                             div()
                                 .id(ElementId::Name(format!("hw-prj-{}", pr.id).into()))
                                 .p_token(Space::M)
-                                .rounded(px(18.0))
+                                .rounded_token(Radius::Card)
                                 .bg(p.surface_secondary)
                                 .border_1()
                                 .border_color(p.border)
@@ -3358,9 +3358,9 @@ fn render_home_widget_slot(
                                                 .child(
                                                     div()
                                                         .w(px(32.0))
-                                                        .h(px(32.0))
+                                                        .h_control(ControlSize::Sm)
                                                         .flex_none()
-                                                        .rounded(px(10.0))
+                                                        .rounded_token(Radius::Sm)
                                                         .bg(p.tone_soft_bg(tone))
                                                         .flex()
                                                         .items_center()
@@ -3422,7 +3422,7 @@ fn render_home_widget_slot(
                                     div()
                                         .px(px(9.0))
                                         .py(px(6.0))
-                                        .rounded(px(11.0))
+                                        .rounded_token(Radius::Control)
                                         .bg(p.surface)
                                         .flex()
                                         .items_center()
@@ -3696,7 +3696,7 @@ fn render_home_widget_slot(
                                 .id(ElementId::Name(format!("hd-rec-{}", d.id).into()))
                                 .px(px(10.0))
                                 .py_token(Space::S)
-                                .rounded(px(14.0))
+                                .rounded_token(Radius::Control)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_secondary))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -3870,7 +3870,7 @@ fn donut_count_rows(
                 .gap_token(Space::S)
                 .px(px(6.0))
                 .py_token(Space::Xs)
-                .rounded(px(8.0))
+                .rounded_token(Radius::Sm)
                 .text_sm()
                 .when(active == Some(i), |d| d.bg(p.surface_secondary))
                 .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
@@ -4853,7 +4853,7 @@ pub fn render_desktop_settings(
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .rounded(px(14.0))
+            .rounded_token(Radius::Control)
             .bg(p.surface_secondary)
             .px_token(Space::M)
             .py_token(Space::S)

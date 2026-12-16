@@ -448,7 +448,7 @@ fn menu_row(id: String, lead: Option<AnyElement>, label: String, danger: bool, d
 fn menu_panel(width: Option<f32>, min_w: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
     let panel = div()
         .min_w(px(min_w))
-        .rounded(px(22.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
         .occlude()
@@ -716,7 +716,7 @@ fn card_body(d: &CardData, p: Palette) -> Div {
                 .flex()
                 .flex_col()
                 .gap_token(Space::Xs)
-                .child(div().flex().justify_end().text_size(px(11.0)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{pct}%")))
+                .child(div().flex().justify_end().text_token(TextStyle::Micro).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{pct}%")))
                 .child(progress_track(r, p)),
         );
     }
@@ -756,7 +756,7 @@ struct TaskDragPreview {
 impl Render for TaskDragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
-        div().w(px(264.0)).rounded(px(20.0)).bg(p.surface).shadow(p.overlay_shadow()).opacity(0.95).child(card_body(&self.data, p))
+        div().w(px(264.0)).rounded_token(Radius::Card).bg(p.surface).shadow(p.overlay_shadow()).opacity(0.95).child(card_body(&self.data, p))
     }
 }
 
@@ -1368,7 +1368,7 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
     div()
         .id(id)
         .flex_none()
-        .h(px(32.0))
+        .h_control(ControlSize::Sm)
         .px_token(Space::M)
         .rounded_full()
         .bg(bg)
@@ -1545,7 +1545,7 @@ pub fn action_bar(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 let btn = div()
                     .id(ElementId::Name(format!("tkb-sub-{sid}").into()))
                     .flex_none()
-                    .h(px(32.0))
+                    .h_control(ControlSize::Sm)
                     .px_token(Space::M)
                     .rounded_full()
                     .flex()

@@ -4079,7 +4079,7 @@ impl SchwarckApp {
                         .flex_none()
                         .size(px(28.0))
                         .mr(px(4.0))
-                        .rounded(px(10.0))
+                        .rounded_token(Radius::Sm)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -4327,7 +4327,7 @@ impl SchwarckApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(10.0))
+                            .rounded_token(Radius::Sm)
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.fg)
@@ -4349,7 +4349,7 @@ impl SchwarckApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(10.0))
+                                .rounded_token(Radius::Sm)
                                 .bg(if on { color } else { p.surface_secondary })
                                 .cursor_pointer()
                                 .when(on, |d| d.shadow(ring_offset(p.overlay, p.fg)))
@@ -5411,7 +5411,7 @@ impl SchwarckApp {
                         div()
                             .px_token(Gap::S)
                             .py_token(Gap::S)
-                            .rounded(px(14.0))
+                            .rounded_token(Radius::Control)
                             .bg(p.surface_secondary)
                             .flex()
                             .items_center()
@@ -5513,10 +5513,9 @@ impl SchwarckApp {
                 let sizes = div().mt(px(4.0)).flex().gap_token(Gap::Xs).children(w.sizes.iter().map(|sz| {
                     div()
                         .px(px(6.0))
-                        .rounded(px(6.0))
+                        .rounded_token(Radius::Sm)
                         .bg(p.surface)
-                        .text_size(px(10.0))
-                        .line_height(px(14.0))
+                        .text_token(schwarck_ui::TextStyle::Micro)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(sz.to_uppercase())
                 }));
@@ -5937,7 +5936,7 @@ impl Render for SchwarckApp {
         let sync_btn = div()
             .id("isl-sync")
             .w(px(32.0))
-            .h(px(32.0))
+            .h_control(ControlSize::Sm)
             .rounded_full()
             .cursor_pointer()
             .flex()
@@ -6095,7 +6094,7 @@ impl Render for SchwarckApp {
                                     .child(zone_tabs),
                                 )
                                 // El hueco de la isla también arrastra la ventana.
-                                .child(div().id("island-gap").flex_1().h(px(36.0)).window_control_area(gpui::WindowControlArea::Drag))
+                                .child(div().id("island-gap").flex_1().h_control(ControlSize::Md).window_control_area(gpui::WindowControlArea::Drag))
                                 // Controles de la derecha: igual que el slider, se quedan con el clic.
                                 .child(
                                     claim_island_clicks(div().id("island-right").flex().items_center().gap_token(Gap::S))

@@ -481,7 +481,7 @@ fn weeks_strip(c: &Campaign, posts: &[Post], p: Palette) -> Option<Div> {
     let mut strip = div().w_full().flex_1().min_h(px(96.0)).flex().gap_token(Space::S);
     for (from, n) in &weeks {
         let bar = if per > 0.0 && *n as f64 >= per { p.success } else if *n > 0 { campaign_color(c) } else { p.surface_tertiary };
-        let fill = div().w_full().h(gpui::relative((*n as f32 / top).max(0.06))).rounded(px(6.0)).bg(bar);
+        let fill = div().w_full().h(gpui::relative((*n as f32 / top).max(0.06))).rounded_token(Radius::Sm).bg(bar);
         strip = strip.child(
             div()
                 .flex_1()

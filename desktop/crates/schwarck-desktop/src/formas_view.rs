@@ -390,7 +390,7 @@ fn pay_card(app: &SchwarckApp, t: &PayTemplate, uses: usize, p: Palette, cx: &mu
                     div()
                         .id(ElementId::Name(format!("pay-copy-{}-{i}", t.id).into()))
                         .flex_none()
-                        .rounded(px(8.0))
+                        .rounded_token(Radius::Sm)
                         .p_token(Space::Xs)
                         .cursor_pointer()
                         .opacity(0.0)

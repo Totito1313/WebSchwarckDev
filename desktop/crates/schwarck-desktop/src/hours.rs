@@ -407,7 +407,7 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
         let r = px(18.0);
         let pause = div()
             .id("hr-pause")
-            .h(px(36.0))
+            .h_control(ControlSize::Md)
             .px_token(Space::L)
             .rounded_tl(r)
             .rounded_bl(r)
@@ -420,14 +420,16 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(move |s| s.bg(sec_hover).rounded_tl(r).rounded_bl(r))
+            .active(move |s| s.bg(sec_hover).opacity(0.88).rounded_tl(r).rounded_bl(r))
             .child(icon(if running { IconName::Pause } else { IconName::Play }, 16.0, sec_fg))
             .child(if running { "Pausar" } else { "Seguir" })
+            .ripple_corners(ripple_color(p), gpui::Corners { top_left: 18.0, top_right: 0.0, bottom_right: 0.0, bottom_left: 18.0 })
             .on_click(cx.listener(move |this, _ev, _w, cx| if running { this.timer_pause(cx) } else { this.timer_resume(cx) }));
         // `ButtonGroup.Separator` dentro del segundo botón (sobre `--accent`).
         let stop = div()
             .id("hr-stop")
             .relative()
-            .h(px(36.0))
+            .h_control(ControlSize::Md)
             .px_token(Space::L)
             .rounded_tr(r)
             .rounded_br(r)
@@ -440,9 +442,11 @@ fn timer_card(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<Schwarck
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(move |s| s.bg(pri_hover).rounded_tr(r).rounded_br(r))
+            .active(move |s| s.bg(pri_hover).opacity(0.88).rounded_tr(r).rounded_br(r))
             .child(div().absolute().left_0().top(relative(0.25)).h(relative(0.5)).w(px(1.0)).bg(p.accent_fg.opacity(0.22)))
             .child(icon(IconName::Square, 16.0, pri_fg))
             .child("Parar y guardar")
+            .ripple_corners(ripple_on(pri_fg), gpui::Corners { top_left: 0.0, top_right: 18.0, bottom_right: 18.0, bottom_left: 0.0 })
             .on_click(cx.listener(|this, _ev, _w, cx| this.stop_and_save_timer(cx)));
         let group = div().flex().items_center().child(pause).child(stop);
         let clock = clock_text(w.elapsed_ms(e));

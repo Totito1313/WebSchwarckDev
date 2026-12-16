@@ -354,7 +354,7 @@ fn chip(id: String, p: Palette) -> Stateful<Div> {
         .max_w_full()
         .items_center()
         .gap_token(Space::Xs)
-        .rounded(px(8.0))
+        .rounded_token(Radius::Sm)
         .bg(p.surface_tertiary)
         .px(px(6.0))
         .text_size(px(13.0))
@@ -434,7 +434,7 @@ fn inline(key: &str, text: &str, w: &Work, pages: &[Page], p: Palette, cx: &mut 
                 Token::Em(t) => row = row.children(words(t).into_iter().map(|w| div().italic().whitespace_nowrap().child(w))),
                 Token::Strike(t) => row = row.children(words(t).into_iter().map(|w| div().line_through().whitespace_nowrap().child(w))),
                 Token::Code(t) => {
-                    row = row.child(div().rounded(px(6.0)).bg(p.surface_tertiary).px_token(Space::Xs).font_family("Consolas").text_size(px(13.0)).child(t.to_string()))
+                    row = row.child(div().rounded_token(Radius::Sm).bg(p.surface_tertiary).px_token(Space::Xs).font_family("Consolas").text_size(px(13.0)).child(t.to_string()))
                 }
                 Token::Url(u) => {
                     let url = u.to_string();
@@ -526,7 +526,7 @@ pub(crate) fn menu_row(id: String, ico: Option<IconName>, label: &str, desc: Opt
 pub(crate) fn panel_box(width: f32, rows: Vec<AnyElement>, p: Palette) -> Div {
     div()
         .w(px(width))
-        .rounded(px(22.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
         .occlude()
@@ -621,7 +621,7 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.0))
+            .rounded_token(Radius::Sm)
             .cursor_pointer()
             .hover(move |s| s.bg(p.default_hover))
             .child(icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 14.0, p.muted))
@@ -667,7 +667,7 @@ fn tree_row(app: &SchwarckApp, pg: &Page, depth: usize, seen: &mut Vec<String>, 
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.0))
+                .rounded_token(Radius::Sm)
                 .cursor_pointer()
                 .opacity(0.0)
                 .group_hover(group, |s| s.opacity(1.0))
@@ -1199,7 +1199,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(6.0))
+                            .rounded_token(Radius::Sm)
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_tertiary))
                             .child(icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 16.0, p.muted))
@@ -1489,7 +1489,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
                         div()
                             .id(ElementId::Name(format!("pg-toc-{id}-{hid}").into()))
                             .truncate()
-                            .rounded(px(8.0))
+                            .rounded_token(Radius::Sm)
                             .px_token(Space::S)
                             .py_token(Space::Xs)
                             .text_sm()
@@ -1528,7 +1528,7 @@ fn block_row(app: &SchwarckApp, w: &Work, page: &Page, i: usize, p: Palette, cx:
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.0))
+        .rounded_token(Radius::Sm)
         .cursor_grab()
         .opacity(0.0)
         .group_hover(group.clone(), |s| s.opacity(1.0))
@@ -1745,7 +1745,7 @@ fn table_block(app: &SchwarckApp, w: &Work, b: &Value, p: Palette, cx: &mut Cont
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.0))
+                    .rounded_token(Radius::Sm)
                     .cursor_pointer()
                     .group("pg-xbtn")
                     .opacity(0.0)
@@ -1825,7 +1825,7 @@ fn icon_grid(callout: Option<String>, removable: bool, p: Palette, cx: &mut Cont
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.page_set_icon(target.clone(), e.clone(), cx))),
         );
     }
-    let mut col = div().w(px(320.0)).rounded(px(22.0)).bg(p.overlay).shadow(p.overlay_shadow()).occlude().p_token(Space::M).flex().flex_col().gap_token(Space::S).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(grid);
+    let mut col = div().w(px(320.0)).rounded_token(Radius::Panel).bg(p.overlay).shadow(p.overlay_shadow()).occlude().p_token(Space::M).flex().flex_col().gap_token(Space::S).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(grid);
     if removable {
         col = col.child(
             button("pg-ic-rm", "Quitar icono", BtnVariant::DangerSoft, BtnSize::Sm, Some(IconName::Xmark), None, false, false, p)
@@ -1842,7 +1842,7 @@ fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
         swatches = swatches.child(
             div()
                 .id(ElementId::Name(format!("pg-cv-{c}").into()))
-                .h(px(36.0))
+                .h_control(ControlSize::Md)
                 .w_full()
                 .rounded_token(Radius::Control)
                 .bg(cover_bg(c))
@@ -1852,7 +1852,7 @@ fn cover_picker(has: bool, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
     }
     let mut col = div()
         .w(px(288.0))
-        .rounded(px(22.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
         .occlude()
@@ -2053,7 +2053,7 @@ fn picker(app: &SchwarckApp, w: &Work, pick: Pick, p: Palette, cx: &mut Context<
     let input = Input::new(&app.pages_ui.pick_q).appearance(false).pl(px(8.0)).pr(px(8.0)).py_token(Space::S).size_full().into_any_element();
     let body = div()
         .w(px(352.0))
-        .rounded(px(22.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
         .shadow(p.overlay_shadow())
         .occlude()

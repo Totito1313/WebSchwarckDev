@@ -813,7 +813,7 @@ fn space_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context<
     let label: SharedString = app.spaces.iter().find(|s| s.id == cur).map(|s| s.key.clone()).unwrap_or_else(|| "Sin espacio".into()).into();
     let trigger = div()
         .id("pr-space")
-        .h(px(36.0))
+        .h_control(ControlSize::Md)
         .px(px(14.0))
         .rounded_full()
         .bg(bg)
@@ -856,7 +856,7 @@ fn status_dropdown(app: &SchwarckApp, pr: &Project, p: Palette, cx: &mut Context
     let (label, tone) = forms::project_status(&pr.status);
     let trigger = div()
         .id("pr-status")
-        .h(px(36.0))
+        .h_control(ControlSize::Md)
         .px_token(Space::L)
         .rounded_full()
         .bg(bg)

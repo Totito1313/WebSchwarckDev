@@ -177,7 +177,7 @@ fn week_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .rounded(px(10.0))
+                    .rounded_token(Radius::Sm)
                     .bg(p.surface)
                     .px(px(6.0))
                     .py(px(5.0))
@@ -199,7 +199,7 @@ fn week_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.0))
+                .rounded_token(Radius::Sm)
                 .cursor_pointer()
                 .hover(|s| s.bg(p.surface_tertiary))
                 .child(icon(IconName::Plus, 12.0, p.muted))
@@ -272,8 +272,8 @@ fn best_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                 let id = x.id.clone();
                 let (fill, local) = tile_fill(app, x, "#00b8d4");
                 let thumb = match local {
-                    Some(path) => div().size(px(36.0)).flex_none().rounded(px(10.0)).overflow_hidden().child(gpui::img(path).size(px(36.0)).rounded(px(10.0)).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
-                    None => div().size(px(36.0)).flex_none().rounded(px(10.0)).bg(fill).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(gpui::white()).child((i + 1).to_string()).into_any_element(),
+                    Some(path) => div().size(px(36.0)).flex_none().rounded_token(Radius::Sm).overflow_hidden().child(gpui::img(path).size(px(36.0)).rounded_token(Radius::Sm).object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+                    None => div().size(px(36.0)).flex_none().rounded_token(Radius::Sm).bg(fill).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(gpui::white()).child((i + 1).to_string()).into_any_element(),
                 };
                 let line = match (eng, leads) {
                     (Some(e), l) if *l > 0 => format!("{} de interacción · {l} leads", mk::pct_text(Some(*e))),
@@ -363,7 +363,7 @@ fn cadence_widget(app: &SchwarckApp, h: &mk::Hub, p: Palette) -> Div {
                 .items_center()
                 .gap_token(Space::Xs)
                 .child(div().text_xs().text_color(p.muted).child(format!("{}", *n as i64)))
-                .child(div().w_full().h(gpui::relative((*n as f32 / top).max(0.04))).rounded(px(6.0)).bg(if i + 1 == h.week_posts.len() { p.accent } else if met { p.success } else { p.surface_tertiary })),
+                .child(div().w_full().h(gpui::relative((*n as f32 / top).max(0.04))).rounded_token(Radius::Sm).bg(if i + 1 == h.week_posts.len() { p.accent } else if met { p.success } else { p.surface_tertiary })),
         );
     }
     let note = if target > 0.0 { format!("Cadencia: {} por semana entre las marcas", target as i64) } else { "Ponle cadencia a tus marcas para comparar".to_string() };
@@ -605,7 +605,7 @@ fn results_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p:
             let (color, local) = tile_fill(app, x, &mk::brand_color(b));
             let reach = x.metric("reach");
             let id = x.id.clone();
-            let thumb = div().size(px(36.0)).flex_none().rounded(px(10.0)).overflow_hidden().bg(color).children(local.map(|l| gpui::StyledImage::object_fit(gpui::img(l), gpui::ObjectFit::Cover).size_full()));
+            let thumb = div().size(px(36.0)).flex_none().rounded_token(Radius::Sm).overflow_hidden().bg(color).children(local.map(|l| gpui::StyledImage::object_fit(gpui::img(l), gpui::ObjectFit::Cover).size_full()));
             let right = if *n > 0 { format!("{} {}", n, if *n == 1 { "lead" } else { "leads" }) } else { mk::pct_text(*e) };
             list = list.child(
                 hub_row(format!("mk-hub-best-{}", x.id), p)
@@ -623,7 +623,7 @@ fn results_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p:
                             .flex_col()
                             .items_end()
                             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(right))
-                            .child(div().text_size(px(10.0)).text_color(p.muted).child(if reach > 0.0 { format!("{} alcance", mk::big_num(reach)) } else { "Sin alcance".into() })),
+                            .child(div().text_token(TextStyle::Micro).text_color(p.muted).child(if reach > 0.0 { format!("{} alcance", mk::big_num(reach)) } else { "Sin alcance".into() })),
                     )
                     .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_open_post(&id, cx))),
             );
@@ -731,7 +731,7 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
     let ring_mark = div().flex_none().rounded_full().p(px(2.0)).bg(linear_gradient(45.0, linear_color_stop(color_from_hex(0xf9ce34), 0.0), linear_color_stop(color_from_hex(0x6228d7), 1.0))).child(
         div().rounded_full().bg(gpui::white()).p(px(2.0)).child(brand_mark(Some(b), 44.0, 22.0)),
     );
-    let stats = div().grid().grid_cols(3).flex_1().min_w(px(0.0)).text_size(px(10.0)).line_height(px(12.0)).text_color(ink).children(
+    let stats = div().grid().grid_cols(3).flex_1().min_w(px(0.0)).text_token(TextStyle::Micro).line_height(px(12.0)).text_color(ink).children(
         [(f.grid.len().to_string(), "publicaciones"), (if b.followers > 0.0 { mk::big_num(b.followers) } else { "—".into() }, "seguidores"), (f.this_month.len().to_string(), "este mes")]
             .into_iter()
             .map(|(n, l)| div().flex().flex_col().items_center().child(div().text_sm().font_weight(FontWeight::BOLD).child(n)).child(l)),
@@ -758,7 +758,7 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                 tile = tile.child(div().absolute().inset_0().child(gpui::StyledImage::object_fit(gpui::img(l), gpui::ObjectFit::Cover).size_full()));
             }
             let caption = div().absolute().left_0().right_0().bottom_0().px(px(6.0)).pt(px(14.0)).pb(px(6.0)).child(
-                div().line_clamp(2).text_size(px(10.0)).font_weight(FontWeight::SEMIBOLD).line_height(px(12.0)).text_color(gpui::white()).child(x.title.clone()),
+                div().line_clamp(2).text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).line_height(px(12.0)).text_color(gpui::white()).child(x.title.clone()),
             );
             tile = tile.child(if has_image { caption.bg(linear_gradient(180.0, linear_color_stop(gpui::black().opacity(0.0), 0.0), linear_color_stop(gpui::black().opacity(0.55), 1.0))) } else { caption });
             if x.status != "publicado" {
@@ -796,14 +796,14 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
             .rounded_token(Radius::Panel)
             .bg(gpui::white())
             .text_color(ink)
-            .child(div().pt_token(Space::M).flex().justify_center().text_size(px(12.0)).font_weight(FontWeight::BOLD).child(handle.clone()))
+            .child(div().pt_token(Space::M).flex().justify_center().text_xs().font_weight(FontWeight::BOLD).child(handle.clone()))
             .child(div().flex().items_center().gap(px(14.0)).px_token(Space::M).child(ring_mark).child(stats))
             .child(
                 div()
                     .px_token(Space::M)
                     .flex()
                     .flex_col()
-                    .text_size(px(11.0))
+                    .text_token(TextStyle::Micro)
                     .child(div().font_weight(FontWeight::BOLD).child(b.name.clone()))
                     .when(!b.industry.is_empty(), |d| d.child(div().truncate().text_color(soft).child(b.industry.clone()))),
             )
@@ -813,7 +813,7 @@ fn feed_widget(app: &SchwarckApp, shown: &Shown, brand: &str, today: &str, p: Pa
                     .grid_cols(2)
                     .border_t_1()
                     .border_color(line)
-                    .text_size(px(10.0))
+                    .text_token(TextStyle::Micro)
                     .text_color(soft)
                     .child(div().border_t_2().border_color(ink).py(px(6.0)).flex().justify_center().font_weight(FontWeight::SEMIBOLD).text_color(ink).child("Publicaciones"))
                     .child(div().py(px(6.0)).flex().justify_center().child("Reels")),
@@ -899,7 +899,7 @@ fn brand_row(app: &SchwarckApp, b: &Brand, today: &str, wide: bool, tight: bool,
         .gap_token(Space::Xs)
         .child(div().flex().justify_between().text_xs().children((!tight).then(|| div().text_color(p.muted).child("Esta semana"))).child(div().font_weight(FontWeight::BOLD).text_color(p.fg).child(week_value)))
         .child(div().w_full().h(px(6.0)).rounded_full().bg(p.surface_tertiary).child(animate_fill(format!("mk-hub-wk-{}", b.id), ratio, div().h_full().rounded_full().bg(color))));
-    let stat = |value: String, label: &str| div().w(px(68.0)).flex_none().flex().flex_col().items_end().child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)).child(div().text_size(px(10.0)).text_color(p.muted).child(label.to_string()));
+    let stat = |value: String, label: &str| div().w(px(68.0)).flex_none().flex().flex_col().items_end().child(div().text_sm().font_weight(FontWeight::BOLD).text_color(p.fg).child(value)).child(div().text_token(TextStyle::Micro).text_color(p.muted).child(label.to_string()));
     let id = b.id.clone();
     hub_row(format!("mk-hub-brand-{}", b.id), p)
         .flex()

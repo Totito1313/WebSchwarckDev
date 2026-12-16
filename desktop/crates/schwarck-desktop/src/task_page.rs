@@ -226,8 +226,8 @@ fn chat_message(i: usize, c: &TaskComment, p: Palette, cx: &mut Context<Schwarck
             .flex_col()
             .items_end()
             .gap_token(Space::Xs)
-            .when(!time.is_empty(), |d| d.child(div().px_token(Space::Xs).text_size(px(11.0)).text_color(p.muted).child(time.clone())))
-            .child(div().max_w(relative(0.85)).rounded(px(20.0)).rounded_br(px(6.0)).bg(p.surface_tertiary).px_token(Space::L).py(px(10.0)).text_sm().child(body))
+            .when(!time.is_empty(), |d| d.child(div().px_token(Space::Xs).text_token(TextStyle::Micro).text_color(p.muted).child(time.clone())))
+            .child(div().max_w(relative(0.85)).rounded_token(Radius::Card).rounded_br(px(6.0)).bg(p.surface_tertiary).px_token(Space::L).py(px(10.0)).text_sm().child(body))
             .child(tools.justify_end())
             .into_any_element(),
         Some(name) => {
@@ -250,7 +250,7 @@ fn chat_message(i: usize, c: &TaskComment, p: Palette, cx: &mut Context<Schwarck
                                 .items_baseline()
                                 .gap_token(Space::S)
                                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(name.clone()))
-                                .when(!time.is_empty(), |d| d.child(div().text_size(px(11.0)).text_color(p.muted).child(time.clone()))),
+                                .when(!time.is_empty(), |d| d.child(div().text_token(TextStyle::Micro).text_color(p.muted).child(time.clone()))),
                         )
                         .child(body)
                         .child(tools),
@@ -513,7 +513,7 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
             .flex()
             .items_end()
             .gap_token(Space::S)
-            .rounded(px(20.0))
+            .rounded_token(Radius::Card)
             .bg(p.surface_secondary)
             .p_token(Space::S)
             .child(div().flex_1().min_w(px(0.0)).px_token(Space::M).py(px(6.0)).text_sm().child(Textarea::new(&app.task_in.comment).appearance(false)))

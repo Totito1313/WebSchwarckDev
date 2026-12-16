@@ -399,7 +399,7 @@ fn vendor_mark(name: &str, p: Palette) -> Div {
         .rounded_token(Radius::Card)
         .bg(p.chip_soft_bg(Tone::Default))
         .text_color(p.chip_soft_fg(Tone::Default))
-        .text_size(px(12.0))
+        .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .flex()
         .items_center()

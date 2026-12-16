@@ -1240,7 +1240,7 @@ pub fn render_creds(app: &SchwarckApp, p: Palette, vh: f32, cx: &mut Context<Sch
                 .bg(p.surface_secondary)
                 .p_token(Space::M)
                 .child(row("Correo", div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.email.clone()).into_any_element()))
-                .child(row("Contraseña", div().rounded(px(6.0)).bg(p.surface).px(px(6.0)).text_sm().font_family("Consolas").text_color(p.fg).child(c.password.clone()).into_any_element())),
+                .child(row("Contraseña", div().rounded_token(Radius::Sm).bg(p.surface).px(px(6.0)).text_sm().font_family("Consolas").text_color(p.fg).child(c.password.clone()).into_any_element())),
         )
         .child(div().rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::M).text_xs().text_color(p.fg).whitespace_normal().children(text.split('\n').map(|l| div().min_h(px(14.0)).child(l.to_string())).collect::<Vec<_>>()));
     let footer = div()
@@ -3189,7 +3189,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(div().min_w(px(0.0)).flex_1().truncate().text_sm().font_weight(if t.unread > 0 { FontWeight::BOLD } else { FontWeight::SEMIBOLD }).text_color(p.fg).child(t.title.clone()))
-                                .child(div().flex_none().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&t.last.created_at, now))),
+                                .child(div().flex_none().text_token(TextStyle::Micro).text_color(p.muted).child(pt::ago(&t.last.created_at, now))),
                         )
                         .child(div().truncate().text_xs().text_color(p.muted).child(format!("{portal} · {}", pt::target_label(&t.target))))
                         .child(
@@ -3199,7 +3199,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                                 .gap(px(6.0))
                                 .child(div().min_w(px(0.0)).flex_1().truncate().text_xs().text_color(if t.unread > 0 { p.fg } else { p.muted }).child(preview))
                                 .when(t.unread > 0, |d| {
-                                    d.child(div().flex_none().min_w(px(18.0)).h(px(18.0)).px(px(5.0)).rounded_full().bg(p.accent).flex().items_center().justify_center().text_size(px(10.0)).font_weight(FontWeight::BOLD).text_color(p.accent_fg).child(t.unread.to_string()))
+                                    d.child(div().flex_none().min_w(px(18.0)).h(px(18.0)).px(px(5.0)).rounded_full().bg(p.accent).flex().items_center().justify_center().text_token(TextStyle::Micro).font_weight(FontWeight::BOLD).text_color(p.accent_fg).child(t.unread.to_string()))
                                 }),
                         ),
                 )
@@ -3250,11 +3250,11 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .rounded(px(18.0))
+                .rounded_token(Radius::Card)
                 .px_token(Space::M)
                 .py_token(Space::S)
                 .bg(if mine { p.accent.opacity(0.14) } else { p.surface_secondary })
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(if m.author.is_empty() { if mine { "Estudio".to_string() } else { "Cliente".to_string() } } else { m.author.clone() }))
+                .child(div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(if m.author.is_empty() { if mine { "Estudio".to_string() } else { "Cliente".to_string() } } else { m.author.clone() }))
                 .when(!m.body.trim().is_empty() || m.files.is_empty(), |d| d.child(div().text_sm().text_color(p.fg).child(m.text())))
                 .children(m.files.iter().enumerate().map(|(fi, (path, name))| {
                     let open = path.clone();
@@ -3267,11 +3267,11 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                             .w(px(240.0))
                             .h(px(180.0))
                             .max_w_full()
-                            .rounded(px(14.0))
+                            .rounded_token(Radius::Control)
                             .overflow_hidden()
                             .bg(p.surface_tertiary)
                             .cursor_pointer()
-                            .child(gpui::StyledImage::object_fit(gpui::img(image), gpui::ObjectFit::Cover).size_full().rounded(px(14.0)))
+                            .child(gpui::StyledImage::object_fit(gpui::img(image), gpui::ObjectFit::Cover).size_full().rounded_token(Radius::Control))
                             .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open_file(open.clone(), cx)));
                     }
                     div()
@@ -3291,7 +3291,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                         .child(icon(IconName::ArrowUpRightFromSquare, 12.0, p.muted))
                         .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_chat_open_file(open.clone(), cx)))
                 }))
-                .child(div().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&m.created_at, now)));
+                .child(div().text_token(TextStyle::Micro).text_color(p.muted).child(pt::ago(&m.created_at, now)));
             lines = lines.child(div().w_full().flex().when(mine, |d| d.justify_end()).child(bubble));
         }
         let scroll = scroll_shadow(
@@ -3615,7 +3615,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                     .flex()
                     .items_center()
                     .gap_token(Space::M)
-                    .child(div().size(px(48.0)).flex_none().rounded(px(14.0)).bg(p.accent_soft).flex().items_center().justify_center().child(icon(ask_icon(next.kind), 22.0, p.accent)))
+                    .child(div().size(px(48.0)).flex_none().rounded_token(Radius::Control).bg(p.accent_soft).flex().items_center().justify_center().child(icon(ask_icon(next.kind), 22.0, p.accent)))
                     .child(
                         div()
                             .flex()
@@ -3678,7 +3678,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .px_token(Space::S)
                 .py_token(Space::S)
                 .hover(move |s| s.bg(hover))
-                .child(div().size(px(32.0)).flex_none().rounded(px(10.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ask_icon(x.kind), 15.0, p.muted)))
+                .child(div().size(px(32.0)).flex_none().rounded_token(Radius::Sm).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ask_icon(x.kind), 15.0, p.muted)))
                 .child(
                     div()
                         .flex()
@@ -3725,7 +3725,7 @@ fn sync_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> D
                 .flex()
                 .items_start()
                 .gap(px(10.0))
-                .child(div().size(px(28.0)).flex_none().rounded(px(9.0)).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ico, 14.0, p.muted)))
+                .child(div().size(px(28.0)).flex_none().rounded_token(Radius::Sm).bg(p.surface_secondary).flex().items_center().justify_center().child(icon(ico, 14.0, p.muted)))
                 .child(div().pt_token(Space::Xs).flex_1().min_w(px(0.0)).child(t))
         }),
     );
@@ -3774,7 +3774,7 @@ fn today_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
         for (gi, g) in groups.iter().enumerate() {
             let sending = app.portal.sending.as_ref().filter(|(cid, _)| *cid == g.customer_id);
             let cid = g.customer_id.clone();
-            let mut card = div().rounded(px(20.0)).bg(p.surface_secondary).p_token(Space::L).flex().flex_col().gap_token(Space::S).child(
+            let mut card = div().rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::L).flex().flex_col().gap_token(Space::S).child(
                 div()
                     .flex()
                     .items_center()
@@ -4237,7 +4237,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
     let mut card = div()
         .mx(px(8.0))
         .mb(px(8.0))
-        .rounded(px(20.0))
+        .rounded_token(Radius::Card)
         .bg(p.surface_secondary)
         .p_token(Space::L)
         .flex()

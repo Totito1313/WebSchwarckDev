@@ -287,7 +287,7 @@ pub(crate) fn legend_rows_max(
                 .gap_token(Space::S)
                 .px(px(6.0))
                 .py_token(Space::Xs)
-                .rounded(px(8.0))
+                .rounded_token(Radius::Sm)
                 .text_sm()
                 .when(active == Some(i), |d| d.bg(p.surface_secondary))
                 .on_hover(cx.listener(move |this, h: &bool, _w, cx| {
@@ -1189,7 +1189,7 @@ fn lines_body(app: &SchwarckApp, d: &DocRecord, lines: &[&DocLineItem], t: &DocT
         let col = |label: &'static str, w: Option<f32>, end: bool, first: bool, last: bool| {
             let mut c = div()
                 .relative()
-                .h(px(36.0))
+                .h_control(ControlSize::Md)
                 .px_token(Space::L)
                 .flex()
                 .items_center()

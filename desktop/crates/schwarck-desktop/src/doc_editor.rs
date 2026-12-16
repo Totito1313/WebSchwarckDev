@@ -508,7 +508,7 @@ pub(crate) fn sm_btn_colors(id: impl Into<ElementId>, colors: (Hsla, Hsla, Hsla,
     let (bg, hover, fg, border) = colors;
     let mut b = div()
         .id(id)
-        .h(px(32.0))
+        .h_control(ControlSize::Sm)
         .flex_none()
         .flex()
         .items_center()
@@ -1740,7 +1740,7 @@ impl SchwarckApp {
         let hover_default = p.surface_tertiary;
         let panel = div()
             .w(px(352.0))
-            .rounded(px(22.0))
+            .rounded_token(Radius::Panel)
             .bg(p.overlay)
             .shadow(p.overlay_shadow())
             .occlude()

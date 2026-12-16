@@ -121,7 +121,7 @@ fn modal_header(eyebrow: &str, heading: impl Into<SharedString>, sub: impl Into<
         .flex_col()
         .gap_token(Space::M)
         .pr(px(32.0))
-        .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow.to_uppercase()))
+        .child(div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(eyebrow.to_uppercase()))
         .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(heading.into()))
         .child(div().text_xs().text_color(p.muted).child(sub.into()))
 }
@@ -603,7 +603,7 @@ impl SchwarckApp {
 }
 
 fn eyebrow(text: &str, p: Palette) -> Div {
-    div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase())
+    div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.to_uppercase())
 }
 
 /// Icono de cada anotación (`ACTIVITY_ICON`).
@@ -714,7 +714,7 @@ pub fn render_lead_modal(app: &SchwarckApp, p: Palette, vw: f32, vh: f32, cx: &m
         .child(hero_chip_sized(stage_lbl, stage_tone, ChipVariant::Soft, ChipSize::Md, None, false, p));
 
     // La etapa, a la vista: `rounded-[1.25rem] bg-surface-secondary p-1` con píldoras `px-3 py-1.5 text-xs`.
-    let stages = div().flex().flex_wrap().gap_token(Space::Xs).rounded(px(20.0)).bg(p.surface_secondary).p_token(Space::Xs).children(LEAD_STAGES.iter().map(|&(st, lbl, _)| {
+    let stages = div().flex().flex_wrap().gap_token(Space::Xs).rounded_token(Radius::Card).bg(p.surface_secondary).p_token(Space::Xs).children(LEAD_STAGES.iter().map(|&(st, lbl, _)| {
         let on = l.stage == st;
         let (bg, fg) = match (on, st) {
             (true, "won") => (p.success, p.success_fg),

@@ -210,7 +210,7 @@ fn tool(id: String, content: AnyElement, p: Palette) -> Stateful<Div> {
         .id(ElementId::Name(id.into()))
         .size(px(32.0))
         .flex_none()
-        .rounded(px(8.0))
+        .rounded_token(Radius::Sm)
         .flex()
         .items_center()
         .justify_center()

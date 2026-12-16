@@ -16,7 +16,7 @@ use schwarck_ui::{
     ListView, LoaderVariant, MenuButton,
     MenuItem, MenuPlacement, PageHeader, Palette, Radius, ScrollArea, SearchWidth, Segmented,
     SegmentedItem, SeriesKind, Space, SplitButton, Stat, StatSize, StatusOption, StatusPill,
-    Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TimelineEvent, Toast, Tone, UiTokenExt,
+    Stepper, SwitchIcons, SwitchSize, TabSpec, Tabs, TextStyle, TimelineEvent, Toast, Tone, UiTokenExt,
     WidgetFrame, WidgetSize,
     accordion_item, avatar_group, badge_anchor, breadcrumbs, button, button_group,
     calendar_month_days, close_button, color_from_hex, color_swatch, composed_chart_interactive,
@@ -500,7 +500,7 @@ fn render_tab_charts_pro(
                 .id(ElementId::Name(format!("cc-x-{i}").into()))
                 .flex_1()
                 .py(px(3.0))
-                .rounded(px(8.0))
+                .rounded_token(Radius::Sm)
                 .bg(if act { p.surface_tertiary } else { Palette::transparent() })
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.surface_secondary))
@@ -509,7 +509,7 @@ fn render_tab_charts_pro(
                     cx.notify();
                 }))
                 .text_center()
-                .text_size(px(10.0))
+                .text_token(TextStyle::Micro)
                 .text_color(if act { p.fg } else { p.muted })
                 .child(lbl.clone())
                 .into_any_element()
@@ -536,7 +536,7 @@ fn render_tab_charts_pro(
                 .id(ElementId::Name(format!("cd-leg-{i}").into()))
                 .px(px(6.0))
                 .py_token(Space::Xs)
-                .rounded(px(9.0))
+                .rounded_token(Radius::Sm)
                 .bg(if foc { p.surface_secondary } else { Palette::transparent() })
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.surface_secondary))
@@ -890,7 +890,7 @@ fn render_tab_data_layers(
                             .gap(px(14.0))
                             .child(
                                 div()
-                                    .rounded(px(18.0))
+                                    .rounded_token(Radius::Card)
                                     .border_1()
                                     .border_color(p.border)
                                     .overflow_hidden()

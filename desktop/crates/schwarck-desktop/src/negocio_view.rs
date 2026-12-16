@@ -889,7 +889,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
     let body = color_from_hex(0x3a3f46);
     let muted = color_from_hex(0x7a8088);
     let faint = color_from_hex(0xa3a8ae);
-    let eyebrow = |t: &str| div().text_size(px(10.0)).font_weight(FontWeight::MEDIUM).text_color(muted).child(t.to_uppercase());
+    let eyebrow = |t: &str| div().text_token(TextStyle::Micro).font_weight(FontWeight::MEDIUM).text_color(muted).child(t.to_uppercase());
     let name = ng::text(s, "name");
     let tax = ng::text(s, "taxId");
     let year = &today_iso()[..4];
@@ -902,7 +902,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
         div()
             .min_w(px(0.0))
             .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(ink).child(if name.is_empty() { "Tu negocio".to_string() } else { name.clone() }))
-            .when(!tax.is_empty(), |d| d.child(div().text_size(px(11.0)).text_color(muted).child(tax.clone()))),
+            .when(!tax.is_empty(), |d| d.child(div().text_token(TextStyle::Micro).text_color(muted).child(tax.clone()))),
     );
     let lines = ng::preview_lines(s);
     let mut from = div().flex_1().min_w(px(0.0)).child(eyebrow("De"));
@@ -922,7 +922,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
         .rounded_token(Radius::Card)
         .bg(gpui::white())
         .p(px(20.0))
-        .text_size(px(12.0))
+        .text_xs()
         .line_height(px(19.0))
         .text_color(body)
         .shadow(p.overlay_shadow())
@@ -957,7 +957,7 @@ fn preview(app: &SchwarckApp, p: Palette) -> Div {
                 .items_end()
                 .justify_between()
                 .gap_token(Space::M)
-                .text_size(px(11.0))
+                .text_token(TextStyle::Micro)
                 .child(div().flex_1().min_w(px(0.0)).text_color(muted).child(notes))
                 .child(div().flex_none().border_t_1().border_color(ink.opacity(0.4)).pt_token(Space::Xs).italic().text_color(ink).child(if signature.is_empty() { name } else { signature })),
         );
@@ -1056,7 +1056,7 @@ fn en_uso(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div {
             None => div().size(px(side)).flex_none().rounded(px(side * 0.28)).bg(c2).flex().items_center().justify_center().font_weight(FontWeight::BOLD).text_color(i2).child(ng::initial(&name)).into_any_element(),
         }
     };
-    let frame = |label: &str, el: Div| div().flex_1().min_w(px(220.0)).flex().flex_col().gap_token(Space::S).child(el.h(px(168.0)).w_full().rounded(px(20.0)).overflow_hidden()).child(div().text_xs().text_color(p.muted).child(label.to_string()));
+    let frame = |label: &str, el: Div| div().flex_1().min_w(px(220.0)).flex().flex_col().gap_token(Space::S).child(el.h(px(168.0)).w_full().rounded_token(Radius::Card).overflow_hidden()).child(div().text_xs().text_color(p.muted).child(label.to_string()));
     let business = div().bg(c1).p(px(18.0)).flex().flex_col().justify_between().child(logo(44.0)).child(
         div().flex().flex_col().gap(px(2.0)).child(div().truncate().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(i1).child(name.clone())).child(div().truncate().text_xs().text_color(i1.opacity(0.75)).child(if site.is_empty() { tagline.clone() } else { site.clone() })),
     );
@@ -1125,7 +1125,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
                 .p(px(10.0))
                 .bg(hexc(&c.hex))
                 .child(div().truncate().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(ink).child(c.name.clone()))
-                .child(div().truncate().text_size(px(10.0)).text_color(ink.opacity(0.8)).child(c.hex.to_uppercase())),
+                .child(div().truncate().text_token(TextStyle::Micro).text_color(ink.opacity(0.8)).child(c.hex.to_uppercase())),
         );
     }
     let mut list = div().flex().flex_col().gap_token(Space::S);
@@ -1167,7 +1167,7 @@ fn colores(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> Div 
             let body = panel_box(
                 256.0,
                 vec![
-                    div().h(px(48.0)).rounded(px(14.0)).bg(hexc(&c.hex)).into_any_element(),
+                    div().h(px(48.0)).rounded_token(Radius::Control).bg(hexc(&c.hex)).into_any_element(),
                     div()
                         .pt_token(Space::S)
                         .child(hero_field_group(hex_in.into_any_element(), app.focused_input == Some(app.neg.color_hex.entity_id()), false, p))
@@ -1444,7 +1444,7 @@ fn facturacion(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> 
             div()
                 .id(ElementId::Name(format!("neg-cur-{code}").into()))
                 .debug_selector(move || format!("neg-cur-{code}"))
-                .h(px(32.0))
+                .h_control(ControlSize::Sm)
                 .px(px(14.0))
                 .flex()
                 .items_center()

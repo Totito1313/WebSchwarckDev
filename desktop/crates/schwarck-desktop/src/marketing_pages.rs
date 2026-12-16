@@ -372,7 +372,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(11.0))
+            .text_token(TextStyle::Micro)
             .font_weight(FontWeight::BOLD)
             .text_color(gpui::white())
             .child(handle.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default()),
@@ -389,7 +389,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .min_w(px(0.0))
                 .flex_1()
                 .child(div().truncate().font_weight(FontWeight::BOLD).child(handle.clone()))
-                .child(div().truncate().text_size(px(11.0)).text_color(soft).child(if x.format.is_empty() { "Publicación".to_string() } else { mk::format_label(&x.format) })),
+                .child(div().truncate().text_token(TextStyle::Micro).text_color(soft).child(if x.format.is_empty() { "Publicación".to_string() } else { mk::format_label(&x.format) })),
         );
     let headline = if !x.headline().is_empty() {
         x.headline().to_string()
@@ -416,9 +416,9 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .items_center()
                 .gap_token(Space::S)
                 .text_center()
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(ink.opacity(0.6)).child(if x.category.is_empty() { "PIEZA".to_string() } else { x.category.to_uppercase() }))
+                .child(div().text_token(TextStyle::Micro).font_weight(FontWeight::SEMIBOLD).text_color(ink.opacity(0.6)).child(if x.category.is_empty() { "PIEZA".to_string() } else { x.category.to_uppercase() }))
                 .child(div().text_lg().font_weight(FontWeight::BOLD).line_height(px(22.0)).child(headline))
-                .when(!x.visual_script.is_empty(), |d| d.child(div().line_clamp(3).text_size(px(11.0)).text_color(ink.opacity(0.7)).child(x.visual_script.clone()))),
+                .when(!x.visual_script.is_empty(), |d| d.child(div().line_clamp(3).text_token(TextStyle::Micro).text_color(ink.opacity(0.7)).child(x.visual_script.clone()))),
         );
     if x.format == "carrusel" {
         media = media.child(div().absolute().bottom(px(8.0)).left_0().right_0().flex().justify_center().gap_token(Space::Xs).children((0..4).map(|i| div().size(px(6.0)).rounded_full().bg(if i == 0 { gpui::white() } else { gpui::white().opacity(0.6) }))));
@@ -451,7 +451,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
         caption = caption.child(
             div()
                 .id("mk-prev-more")
-                .text_size(px(12.0))
+                .text_xs()
                 .text_color(soft)
                 .cursor_pointer()
                 .child(if open { "menos" } else { "… más" })
@@ -465,7 +465,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
         use chrono::Datelike;
         const MONTHS: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
         let when = format!("{} de {}{}", d.day(), MONTHS[d.month0() as usize], if x.time.is_empty() { String::new() } else { format!(" · {}", x.time) });
-        caption = caption.child(div().mt(px(4.0)).text_size(px(10.0)).text_color(soft).child(when.to_uppercase()));
+        caption = caption.child(div().mt(px(4.0)).text_token(TextStyle::Micro).text_color(soft).child(when.to_uppercase()));
     }
     div()
         .mx_auto()
@@ -484,7 +484,7 @@ fn phone_preview(app: &SchwarckApp, x: &Post, b: Option<&schwarck_core::models::
                 .child(head)
                 .child(media)
                 .child(actions)
-                .when(likes > 0.0, |d| d.child(div().px_token(Space::M).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
+                .when(likes > 0.0, |d| d.child(div().px_token(Space::M).text_xs().font_weight(FontWeight::SEMIBOLD).child(format!("{} Me gusta", mk::big_num(likes)))))
                 .child(caption),
         )
         .into_any_element()
@@ -563,7 +563,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
         .flex_wrap()
         .items_center()
         .gap_token(Space::M)
-        .rounded(px(20.0))
+        .rounded_token(Radius::Card)
         .bg(p.surface)
         .border_1()
         .border_color(p.border)
@@ -627,7 +627,7 @@ pub fn render_brand(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sc
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(9.0))
+                .rounded_token(Radius::Sm)
                 .bg(if on { brand_color } else { p.surface_secondary })
                 .cursor_pointer()
                 .when(!on, |d| d.hover(|s| s.bg(p.surface_tertiary)))

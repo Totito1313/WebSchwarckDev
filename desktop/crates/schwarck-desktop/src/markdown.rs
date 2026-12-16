@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveText, IntoElement, ParentElement, StrikethroughStyle, Styled,
     StyledText, UnderlineStyle, Window, div, px,
 };
-use schwarck_ui::{Palette, Space, UiTokenExt};
+use schwarck_ui::{Palette, Radius, Space, UiTokenExt};
 use std::ops::Range;
 
 /// Un bloque de `mdToHtml`.
@@ -479,7 +479,7 @@ pub fn rich_view(id: &str, md: &str, p: Palette) -> gpui::Div {
             Block::Code(code) => (
                 15.0,
                 div()
-                    .rounded(px(14.0))
+                    .rounded_token(Radius::Control)
                     .bg(p.surface_secondary)
                     .px(px(15.0))
                     .py_token(Space::M)
