@@ -141,8 +141,8 @@ await it('arranca, y cada conexión ve solo las herramientas de sus permisos', a
   const init = await handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
   assert.deepEqual([init.result.serverInfo.name, init.result.protocolVersion], ['schwarck-negocio', '2025-06-18']);
   const names = async (conn) => (await handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, conn)).result.tools.map((t) => t.name);
-  assert.deepEqual(await names(STUDIO), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'apuntar_resultados', 'crear_marcas', 'editar_marca', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion', 'crear_campanas', 'editar_campana']);
-  assert.deepEqual(await names(PLAN), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion']);
+  assert.deepEqual(await names(STUDIO), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'apuntar_resultados', 'crear_marcas', 'editar_marca', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion', 'ver_campana', 'crear_campanas', 'editar_campana']);
+  assert.deepEqual(await names(PLAN), ['ver_negocio', 'ver_marca', 'ver_calendario', 'ver_publicacion', 'crear_publicaciones', 'editar_publicacion', 'subir_archivo', 'pedir_subida', 'terminar_subida', 'quitar_archivo', 'borrar_publicacion', 'ver_campana']);
   assert.deepEqual(await names({ id: 'x', name: 'Solo marcas', scopes: ['marcas:leer'] }), ['ver_negocio', 'ver_marca']);
   // Lo que no ve, tampoco lo puede llamar; y el estado que ofrece depende de si puede publicar.
   const no = await call('crear_marcas', { marcas: [{ nombre: 'X' }] }, PLAN);
@@ -218,15 +218,15 @@ await it('campañas: crear como el escritorio, sin duplicar en la misma marca', 
   assert.equal(b.data.spaceId, undefined);
   assert.equal(Date.parse(`${b.end_date}T12:00:00Z`) - Date.parse(`${b.start_date}T12:00:00Z`), 30 * 86_400_000);
   assert.notEqual(a.data.color, b.data.color);
-  // Todo o nada, y nunca terminada.
-  const bad = await call('crear_campanas', { campanas: [{ nombre: 'Bien', marca: 'Lion' }, { nombre: 'Mal', marca: 'Lion', desde: '2026-12-20', hasta: '2026-12-01' }, { nombre: 'Rara', marca: 'Lion', estado: 'terminada' }] });
+  // Todo o nada: fechas al revés o estado inexistente rechazan todo el lote.
+  const bad = await call('crear_campanas', { campanas: [{ nombre: 'Bien', marca: 'Lion' }, { nombre: 'Mal', marca: 'Lion', desde: '2026-12-20', hasta: '2026-12-01' }, { nombre: 'Rara', marca: 'Lion', estado: 'inventada' }] });
   assert.ok(bad.bad && /#2/.test(bad.text) && /#3/.test(bad.text), bad.text);
   assert.equal(db.crm_campaigns.length, before + 2);
   const biz = JSON.parse((await call('ver_negocio')).text);
   const navidad = biz.campanas.find((c) => c.nombre === 'Navidad');
   assert.deepEqual([navidad.tipo, navidad.mensaje_clave, navidad.por_semana], ['Clientes potenciales', 'Ahorra en diciembre', 4]);
 });
-await it('campañas: editar solo lo que viene, sin tocar anuncios ni lo gastado', async () => {
+await it('campañas: editar solo lo que viene y cargar rendimiento Meta Ads con ver_campana', async () => {
   const c = db.crm_campaigns[0];
   c.data.ads = [{ id: 'ad1', name: 'Reel', spent: 40 }];
   c.data.spent = 40;
@@ -234,12 +234,31 @@ await it('campañas: editar solo lo que viene, sin tocar anuncios ni lo gastado'
   const r = await call('editar_campana', { campana: 'Lanzamiento', cambios: { mensaje_clave: 'Ahora', hasta: '2027-01-15', moneda: 'EUR' } });
   assert.equal(r.bad, false, r.text);
   assert.deepEqual([c.end_date, c.data.end, c.data.plan, c.data.ads.length, c.data.spent, c.data.currency, c.data.goal, c.name, c.status], ['2027-01-15', '2027-01-15', { perWeek: 2, formats: { reel: 3 }, message: 'Ahora' }, 1, 40, 'EUR', 'Leads', 'Lanzamiento', 'active']);
-  // Otro nombre que ya usa su marca, una fecha al revés o pedir terminarla: no.
-  for (const cambios of [{ nombre: 'navidad' }, { hasta: '2026-11-01' }, { estado: 'terminada' }]) assert.ok((await call('editar_campana', { campana: c.id, cambios })).bad, JSON.stringify(cambios));
+  // Cargar rendimiento de Meta Ads, anuncios y evolución mensual; luego leerlo con ver_campana.
+  const meta = await call('editar_campana', {
+    campana: 'Lanzamiento',
+    cambios: {
+      plataforma: 'meta',
+      tipo_campana: 'lanzamiento',
+      tipo_presupuesto: 'total',
+      gastado: 63.78,
+      entrega: 'active',
+      periodo_desde: '2026-11-16',
+      periodo_hasta: '2026-12-15',
+      metricas: { impresiones: 2459, alcance: 1619, resultados: 13, indicador_resultado: 'actions:offsite_conversion.fb_pixel_lead', coste_por_resultado: 4.91, clics_enlace: 43, clics_todos: 65, cpc: 1.48, coste_visita_destino: 2.06, visitas_destino: 31 },
+      anuncios: [{ nombre: 'Reel', gastado: 63.78, resultados: 13, coste_por_resultado: 4.91 }],
+      mensual: [{ mes: '2026-12', gastado: 63.78, resultados: 13, coste_por_resultado: 4.91 }],
+    },
+  });
+  assert.equal(meta.bad, false, meta.text);
+  const full = JSON.parse((await call('ver_campana', { campana: 'Lanzamiento' })).text);
+  assert.deepEqual([full.plataforma, full.tipo_campana, full.gastado, full.metricas.impressions, full.anuncios.length, full.mensual.length], ['meta', 'launch', 63.78, 2459, 1, 1]);
+  // Otro nombre que ya usa su marca, una fecha al revés o estado inexistente: no.
+  for (const cambios of [{ nombre: 'navidad' }, { hasta: '2026-11-01' }, { estado: 'inventada' }]) assert.ok((await call('editar_campana', { campana: c.id, cambios })).bad, JSON.stringify(cambios));
   assert.equal(c.name, 'Lanzamiento');
-  // La que ya terminó, la que no existe y un cambio a la vez que el escritorio: tampoco.
+  // Pausar o actualizar una campaña ya terminada sí se permite (para cargar métricas finales).
   db.crm_campaigns.at(-1).status = 'done';
-  assert.ok(/terminó/.test((await call('editar_campana', { campana: db.crm_campaigns.at(-1).id, cambios: { notas: 'x' } })).text));
+  assert.equal((await call('editar_campana', { campana: db.crm_campaigns.at(-1).id, cambios: { estado: 'pausada', notas: 'final' } })).bad, false);
   assert.ok((await call('editar_campana', { campana: 'Nadie', cambios: { notas: 'x' } })).bad);
   fake.loseNextPatch = true;
   assert.ok(/mientras/.test((await call('editar_campana', { campana: c.id, cambios: { notas: 'x' } })).text));
@@ -365,7 +384,7 @@ await it('las conexiones con llave: entran, y la que pasó de su límite espera'
   const ask = (token, body) => serve(new Request(`${url}/${token}`, { method: 'POST', body: JSON.stringify(body) }));
   const list = await ask('nk_' + 'P'.repeat(43), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
   assert.equal(list.status, 200);
-  assert.equal((await list.json()).result.tools.length, 11);
+  assert.equal((await list.json()).result.tools.length, 12);
   const biz = await ask('nk_' + 'T'.repeat(43), { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ver_negocio', arguments: {} } });
   const conn = JSON.parse((await biz.json()).result.content[0].text).esta_conexion;
   assert.deepEqual([conn.nombre, conn.permisos.includes('inventado'), conn.permisos.includes('borrar')], ['Claude del estudio', false, true]);

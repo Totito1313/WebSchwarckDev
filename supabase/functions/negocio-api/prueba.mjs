@@ -137,8 +137,10 @@ await it('los filtros: los buenos filtran y los malos avisan', async () => {
   assert.equal((await call('GET', '/v1/publicaciones?marca=mbrd_uno1%22)%26or=(id.gt.a')).status, 422);
 });
 await it('campañas y marcas: crear y editar', async () => {
-  const c = await call('POST', '/v1/campanas', { body: { nombre: 'Otoño', marca: 'mbrd_uno1', estado: 'en_marcha', desde: '2026-12-01', hasta: '2026-12-31', presupuesto: 100, tipo: 'ventas', enlace: 'https://uno.co/otono' } });
-  assert.deepEqual([c.body.tipo, c.body.enlace], ['ventas', 'https://uno.co/otono']);
+  const c = await call('POST', '/v1/campanas', { body: { nombre: 'Otoño', marca: 'mbrd_uno1', estado: 'en_marcha', plataforma: 'meta', tipo_campana: 'lanzamiento', tipo_presupuesto: 'total', desde: '2026-12-01', hasta: '2026-12-31', presupuesto: 100, tipo: 'ventas', enlace: 'https://uno.co/otono', metricas: { impresiones: 2459, resultados: 13 }, anuncios: [{ nombre: 'Video 1', gastado: 63.78, resultados: 13 }], mensual: [{ mes: '2026-12', gastado: 63.78, resultados: 13 }] } });
+  assert.deepEqual([c.body.tipo, c.body.enlace, c.body.plataforma, c.body.tipo_campana, c.body.metricas.impressions, c.body.anuncios.length, c.body.mensual.length], ['ventas', 'https://uno.co/otono', 'meta', 'lanzamiento', 2459, 1, 1]);
+  assert.equal((await call('PATCH', `/v1/campanas/${c.body.id}`, { body: { estado: 'pausada' } })).body.estado, 'pausada');
+  assert.equal((await call('PATCH', `/v1/campanas/${c.body.id}`, { body: { estado: 'en_marcha' } })).body.estado, 'en_marcha');
   assert.equal((await call('PATCH', `/v1/campanas/${c.body.id}`, { body: { tipo: 'fama' } })).status, 422);
   assert.equal((await call('PATCH', `/v1/campanas/${c.body.id}`, { body: { enlace: 'javascript:alert(1)' } })).status, 422);
   const saved = db.crm_campaigns.find((x) => x.id === c.body.id);

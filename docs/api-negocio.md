@@ -64,10 +64,10 @@ Las tres llevan `id`, `creada` y `cambiada`, que solo se leen. Con asterisco, lo
 `cadencia` (publicaciones por semana), `seguidores`, `llamada_a_la_accion`, `enlace`, `tipografia`,
 `pautas`, `colores` (`{ principal, secundario, acento }` en hexadecimal).
 
-**Campañas:** `nombre`*, `marca`* (id), `estado` (`planificada`, `en_marcha`, `terminada`), `desde`,
+**Campañas:** `nombre`*, `marca`* (id), `estado` (`planificada`, `en_marcha`, `pausada`, `terminada`), `plataforma` (`meta`, `google`, `tiktok`, `linkedin`, `organica`, `otra`), `tipo_campana` (`pago`, `organica`, `mixta`, `lanzamiento`, `siempre_activa`, `testing`), `desde`,
 `hasta`, `objetivo` (lo que quieres conseguir, en texto), `tipo` (`reconocimiento`, `trafico`,
-`interaccion`, `clientes_potenciales`, `app`, `ventas`), `enlace`, `presupuesto`, `gastado`, `moneda`
-(`USD`, `EUR`, `USDT`, `VES`), `leads_esperados`, `notas`.
+`interaccion`, `clientes_potenciales`, `app`, `ventas`), `enlace`, `presupuesto`, `tipo_presupuesto` (`diario`, `total`), `gastado`, `moneda`
+(`USD`, `EUR`, `USDT`, `VES`), `leads_esperados`, `entrega`, `periodo_desde`, `periodo_hasta`, `atribucion`, `metricas`, `anuncios`, `mensual`, `notas`.
 
 **Publicaciones:** `titulo`*, `marca`* (id), `fecha`*, `hora` (`HH:MM`), `formato` (`reel`, `carrusel`,
 `imagen`, `historia`, `video`), `papel` (`atraccion`, `autoridad`, `conversion`, `comunidad`),

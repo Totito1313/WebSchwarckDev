@@ -33,7 +33,7 @@ Trabajas con el negocio del estudio Schwarck (marketing, ventas, trabajo, págin
 | Con qué entras | Una dirección secreta por conexión, con sus permisos | Una llave por aplicación, con sus permisos |
 | Con qué permisos | Los de su conexión. La dirección de antes, todo Marketing | Los de su llave |
 | Marcas | Ver, crear y completar; subir su logo y sus imágenes | Ver, crear y cambiar |
-| Campañas | Ver, crear y cambiar las que no han terminado; nunca terminarlas | Ver, crear y cambiar, también terminarlas y apuntar lo gastado |
+| Campañas | Ver (con `ver_campana`), crear y cambiar en cualquier estado, incluidos rendimiento de Meta Ads, anuncios y evolución mensual | Ver, crear y cambiar, incluidos rendimiento de Meta Ads, anuncios y evolución mensual |
 | Publicaciones | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas | Crear y cambiar; con permiso, también aprobar, programar y dar por publicadas |
 | Imágenes y vídeos | Subirlos a las marcas, al calendario y a la biblioteca | No |
 | Resultados (alcance, clics…) | Apuntar, con permiso | Apuntar |
@@ -147,8 +147,6 @@ Lo que crea una conexión queda apuntado con su nombre, para saber de dónde vin
 
 **Lo que el conector nunca hace,** aunque se lo pidas:
 
-- Terminar una campaña, o cambiar una que ya terminó.
-- Tocar los anuncios de una campaña o lo gastado.
 - Borrar marcas o campañas.
 - Cambiar, anular o borrar un documento emitido, ni enviárselo al cliente.
 - Cambiar o borrar horas que ya están en una factura.
@@ -169,7 +167,7 @@ Sin parámetros. Úsala siempre la primera. Devuelve un JSON con:
 - `hoy`: la fecha de hoy en Venezuela.
 - `esta_conexion`: su `nombre` y sus `permisos`.
 - `marcas`: de cada una, `id`, `nombre`, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia_semanal`, `llamada_a_la_accion`, `enlace`, `tiene_logo` (sí o no) e `imagenes` (cuántas tiene).
-- `campanas`: las que no han terminado, con `id`, `nombre`, `marca`, `estado` (`planned` es planificada y `active` es en marcha), `desde`, `hasta`, `objetivo`, `tipo`, `enlace`, `mensaje_clave` y `por_semana`.
+- `campanas`: las que no han terminado, con `id`, `nombre`, `marca`, `estado` (`planned`, `active`, `paused`), `plataforma`, `tipo_campana`, `desde`, `hasta`, `objetivo`, `tipo`, `enlace`, `mensaje_clave`, `por_semana`, `gastado`, `moneda`, `resultados` y `anuncios`.
 - `este_mes_por_etapa`: cuántas publicaciones hay en cada etapa.
 - `proximas`: las 15 siguientes que aún no han salido.
 - `formatos`, `papeles` y `categorias`: los valores que se admiten.
@@ -256,13 +254,17 @@ Después de subirlo, `terminar_subida` con su `subida` lo deja en la marca, la p
 
 Parámetros: `para` (`logo_marca`, `recurso_marca`, `publicacion`, `servicio` o `recibo`), la `marca`, la `publicacion`, el `servicio` o el `gasto`, y con `recurso_marca` y `publicacion` el `archivo` (su id, de `ver_marca` o `ver_publicacion`). Si quitas la portada de una publicación, pasa a serlo la siguiente imagen. El archivo queda guardado en Supabase.
 
+### `ver_campana`
+
+Parámetro: `campana` (id o nombre). Devuelve todo lo de una campaña: `plataforma`, `tipo_campana`, `estado`, `presupuesto`, `tipo_presupuesto`, `gastado`, `moneda`, `entrega`, `periodo_desde`, `periodo_hasta`, `atribucion`, `metricas`, `anuncios`, `mensual`, `plan`, `publicaciones` y `notas`.
+
 ### `crear_campanas`
 
 Parámetro: `campanas`, una lista de 1 a 10. Es todo o nada, como las publicaciones. Si su marca ya tiene una campaña con el mismo nombre, se la salta y te lo dice: usa `editar_campana` para completarla.
 
 ### `editar_campana`
 
-Parámetros: `campana` (id o nombre) y `cambios`. Manda solo lo que cambia. Sus anuncios, lo gastado y el reparto por formato y por papel se quedan como estaban. No sirve para una campaña que ya terminó.
+Parámetros: `campana` (id o nombre) y `cambios`. Manda solo lo que cambia; funciona en cualquier estado y permite actualizar rendimiento de Meta Ads (`gastado`, `metricas`, `anuncios`, `mensual`, `periodo_desde`, `periodo_hasta`, `atribucion`). No borra campañas.
 
 ## Los campos de una publicación
 
@@ -324,7 +326,9 @@ Al crear, `nombre` y `marca` son obligatorios.
 |---|---|
 | `nombre` | Hasta 120. No puede repetirse dentro de la misma marca |
 | `marca` | Id o nombre, sin importar mayúsculas. La campaña va al espacio de su marca |
-| `estado` | `planificada` (por defecto) o `en_marcha`. Terminarla lo hace el dueño |
+| `estado` | `planificada` (por defecto), `en_marcha`, `pausada` o `terminada` |
+| `plataforma` | `meta`, `google`, `tiktok`, `linkedin`, `organica` u `otra` |
+| `tipo_campana` | `pago`, `organica`, `mixta`, `lanzamiento`, `siempre_activa` o `testing` |
 | `desde`, `hasta` | `AAAA-MM-DD`. Si faltan al crear, de hoy a 30 días. `hasta` no puede ir antes que `desde` |
 | `objetivo` | Lo que se quiere conseguir, con tus palabras. Hasta 1000 |
 | `tipo` | `reconocimiento`, `trafico`, `interaccion`, `clientes_potenciales`, `app` o `ventas` (los objetivos de Meta) |
@@ -332,9 +336,19 @@ Al crear, `nombre` y `marca` son obligatorios.
 | `mensaje_clave` | La idea que repiten todas sus piezas. Hasta 300 |
 | `por_semana` | Publicaciones por semana, de 0 a 30 |
 | `redes` | Lista de `instagram`, `tiktok`, `facebook`, `youtube`, `linkedin` o `whatsapp` |
+| `formatos` | Objeto con cantidades por formato (`reel`, `carrusel`, `imagen`, `historia`, `video`) |
+| `papeles` | Objeto con cantidades por papel (`atraccion`, `autoridad`, `conversion`, `comunidad`) |
 | `presupuesto` | Lo que se piensa gastar en anuncios |
+| `tipo_presupuesto` | `diario` o `total` |
+| `gastado` | Importe gastado en anuncios |
 | `moneda` | `USD` (por defecto), `EUR`, `USDT` o `VES` |
 | `leads_esperados` | Cuántos clientes potenciales se esperan |
+| `entrega` | Estado de entrega en la plataforma (p. ej. `active`, `inactive`) |
+| `periodo_desde`, `periodo_hasta` | Rango del informe de rendimiento (`AAAA-MM-DD`) |
+| `atribucion` | Ventana de atribución (p. ej. `7 días después del clic`) |
+| `metricas` | Objeto de rendimiento: `impresiones`, `alcance`, `resultados`, `indicador_resultado`, `coste_por_resultado`, `clics_enlace`, `clics_todos`, `cpc`, `coste_visita_destino`, `visitas_destino`, `compras` |
+| `anuncios` | Lista (hasta 40) con `id`, `nombre`, `red`, `estado` (`borrador`, `activo`, `pausado`, `terminado`), `presupuesto`, `gastado`, `alcance`, `impresiones`, `clics`, `clics_enlace`, `leads`, `resultados`, `indicador_resultado`, `coste_por_resultado`, `cpc`, `coste_visita_destino`, `visitas_destino`, `compras`, `notas` |
+| `mensual` | Lista (hasta 36) de evolución mensual: `mes` (`AAAA-MM`), `gastado`, `resultados`, `coste_por_resultado`, `impresiones`, `alcance`, `clics` |
 | `notas` | Para el equipo. Hasta 4000 |
 
 En `ver_negocio`, el `estado` sale como `planned` o `active` y el `tipo` con su nombre en español («Clientes potenciales»). Al escribir se usan los valores de esta tabla.
@@ -796,7 +810,7 @@ Todo lleva `id`, `creada` y `cambiada`, que solo se leen. Con asterisco, los obl
 
 **Marcas:** `nombre`\*, `usuario`, `sector`, `tono`, `publico`, `pilares` (lista), `hashtags`, `cadencia`, `seguidores`, `llamada_a_la_accion`, `enlace`, `tipografia`, `pautas` y `colores` (`principal`, `secundario`, `acento`).
 
-**Campañas:** `nombre`\*, `marca`\*, `estado` (`planificada`, `en_marcha`, `terminada`), `desde`, `hasta`, `objetivo` (lo que se quiere conseguir, en texto), `tipo` (`reconocimiento`, `trafico`, `interaccion`, `clientes_potenciales`, `app`, `ventas`), `enlace`, `presupuesto`, `gastado`, `moneda` (`USD`, `EUR`, `USDT`, `VES`), `leads_esperados` y `notas`.
+**Campañas:** `nombre`\*, `marca`\*, `estado` (`planificada`, `en_marcha`, `pausada`, `terminada`), `plataforma` (`meta`, `google`, `tiktok`, `linkedin`, `organica`, `otra`), `tipo_campana` (`pago`, `organica`, `mixta`, `lanzamiento`, `siempre_activa`, `testing`), `desde`, `hasta`, `objetivo` (lo que se quiere conseguir, en texto), `tipo` (`reconocimiento`, `trafico`, `interaccion`, `clientes_potenciales`, `app`, `ventas`), `enlace`, `presupuesto`, `tipo_presupuesto` (`diario`, `total`), `gastado`, `moneda` (`USD`, `EUR`, `USDT`, `VES`), `leads_esperados`, `entrega`, `periodo_desde`, `periodo_hasta`, `atribucion`, `metricas`, `anuncios`, `mensual` y `notas`.
 
 **Publicaciones:** `titulo`\*, `marca`\*, `fecha`\*, `hora`, `formato`, `papel`, `categoria`, `estado` (`idea`, `guion`, `diseno`, `aprobado`, `programado`, `publicado`), `campana`, `pilar`, `guion`, `copy`, `copy_facebook`, `hashtags`, `notas`, `enlace` (la publicación ya en la red) y `resultados` (`alcance`, `me_gusta`, `comentarios`, `guardados`, `compartidos`, `clics`, `seguidores`). Los valores de `formato`, `papel` y `categoria` son los mismos que en el conector.
 

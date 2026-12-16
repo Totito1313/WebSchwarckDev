@@ -135,7 +135,7 @@ const TOOLS = [
   },
 ];
 
-const INSTRUCTIONS = 'Calendario de contenido del cliente en el portal de Schwarck. Antes de cargar, mira ver_portal y ver_calendario para no repetir fechas ni ideas. crear_publicaciones carga de una vez todo lo planificado (una pieza puede ir a varias redes). Lo creado entra como Idea y el cliente no se entera hasta que el estudio lo manda a revisar. Fechas en AAAA-MM-DD, hora de Venezuela.';
+const INSTRUCTIONS = 'Calendario de contenido del cliente en el portal de Schwarck. Si este portal está vinculado a una marca de Marketing del estudio, su calendario y el de Marketing están unificados y se sincronizan automáticamente en ambos sentidos. Antes de cargar, mira ver_portal y ver_calendario para no repetir fechas ni ideas. crear_publicaciones carga de una vez todo lo planificado (una pieza puede ir a varias redes) y omite duplicados por título y fecha. Lo creado entra como Idea y el cliente no se entera hasta que el estudio lo manda a revisar. Fechas en AAAA-MM-DD, hora de Venezuela.';
 
 // ── De lo que manda Claude a una fila ──
 
@@ -241,7 +241,7 @@ async function callTool(cid: string, name: string, args: Row): Promise<Row> {
     case 'ver_portal': {
       const from = today();
       const [[portal], all, next] = await Promise.all([
-        rest('portal_clients', `?id=eq.${cid}&select=name,industry,description,instagram,tiktok,website`),
+        rest('portal_clients', `?id=eq.${cid}&select=name,industry,description,instagram,tiktok,website,crm_brand_id`),
         rest('portal_content', `?client_id=eq.${cid}&select=status,pillar,campaign,date`),
         rest('portal_content', `?client_id=eq.${cid}&date=gte.${from}&order=date.asc,time.asc&limit=15&select=${LIST_FIELDS}`),
       ]);
@@ -249,7 +249,7 @@ async function callTool(cid: string, name: string, args: Row): Promise<Row> {
       for (const c of all) count[STATUS[c.status]] = (count[STATUS[c.status]] ?? 0) + 1;
       const uniq = (k: string) => [...new Set(all.map((c: Row) => c[k]).filter(Boolean))];
       return reply(JSON.stringify({
-        cliente: portal?.name, sector: portal?.industry, descripcion: portal?.description, redes_del_negocio: { instagram: portal?.instagram, tiktok: portal?.tiktok, web: portal?.website },
+        cliente: portal?.name, sector: portal?.industry, descripcion: portal?.description, calendario_unificado_marketing: Boolean(portal?.crm_brand_id), redes_del_negocio: { instagram: portal?.instagram, tiktok: portal?.tiktok, web: portal?.website },
         hoy: from, publicaciones_por_estado: count, pilares_usados: uniq('pillar'), campanas_usadas: uniq('campaign'),
         proximas: next.map(summary), redes_posibles: CHANNELS, formatos_posibles: FORMATS, embudo: FUNNELS,
       }, null, 2));
@@ -271,21 +271,33 @@ async function callTool(cid: string, name: string, args: Row): Promise<Row> {
       const items = Array.isArray(args.publicaciones) ? args.publicaciones : [];
       if (!items.length) throw new Fail('Manda al menos una publicación.');
       if (items.length > 60) throw new Fail('Como mucho 60 por vez: divide la carga.');
+      const existing: Row[] = await rest('portal_content', `?client_id=eq.${cid}&select=title,date&limit=2000`);
+      const seen = new Set(existing.map((c) => `${String(c.title ?? '').trim().toLowerCase()}|${c.date}`));
       const rows: Row[] = [];
+      const skipped: string[] = [];
       const errors: string[] = [];
       items.forEach((p: Row, i: number) => {
         try {
-          rows.push({ ...toRow(p), client_id: cid, origin: 'claude', notify: false });
+          const row = { ...toRow(p), client_id: cid, origin: 'claude', notify: false };
+          const key = `${String(row.title ?? '').trim().toLowerCase()}|${row.date}`;
+          if (seen.has(key)) {
+            skipped.push(`${row.title} (${row.date})`);
+            return;
+          }
+          seen.add(key);
+          rows.push(row);
         } catch (err) {
           errors.push(`#${i + 1} «${String(p?.titulo ?? '').slice(0, 60)}»: ${(err as Error).message}`);
         }
       });
       if (errors.length) throw new Fail(`No se cargó nada. Corrige esto y vuelve a intentarlo:\n${errors.join('\n')}`);
+      const tail = skipped.length ? `\nYa estaban: ${skipped.join(', ')}.` : '';
+      if (!rows.length) return reply(`No había publicaciones nuevas.${tail}`);
       // Para cargar varias de una vez, todas tienen que traer los mismos campos.
       const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
       const uniform = rows.map((r) => Object.fromEntries(keys.map((k) => [k, k in r ? r[k] : (EMPTY[k] ?? null)])));
       const saved = await rest('portal_content', '', { method: 'POST', body: uniform, headers: { prefer: 'return=representation' } });
-      return reply(`Cargadas ${saved.length} publicaciones (como ${saved.every((c: Row) => c.status === 'idea') ? 'Idea' : 'Idea / En producción'}, sin avisar al cliente):\n${saved.map(summary).join('\n')}`);
+      return reply(`Cargadas ${saved.length} publicaciones (como ${saved.every((c: Row) => c.status === 'idea') ? 'Idea' : 'Idea / En producción'}, sin avisar al cliente):\n${saved.map(summary).join('\n')}${tail}`);
     }
     case 'editar_publicacion': {
       if (!UUID.test(String(args.id))) throw new Fail('Ese id no es válido.');

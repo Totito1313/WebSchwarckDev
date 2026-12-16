@@ -54,7 +54,7 @@ const q = (v: string) => encodeURIComponent(`"${v.replaceAll('\\', '\\\\').repla
 
 // ── Los campos de cada recurso: cómo se llaman aquí y cómo los guarda el escritorio ──
 
-type Kind = 'text' | 'lines' | 'date' | 'time' | 'num' | 'url' | 'enum' | 'brand' | 'campaign' | 'colors' | 'metrics';
+type Kind = 'text' | 'lines' | 'date' | 'time' | 'num' | 'url' | 'enum' | 'brand' | 'campaign' | 'colors' | 'metrics' | 'meta_metrics' | 'ads' | 'monthly';
 interface Field {
   api: string;
   key: string;
@@ -71,6 +71,13 @@ const POST_STATUS = same(['idea', 'guion', 'diseno', 'aprobado', 'programado', '
 /** Las etapas que piden el permiso de publicar. */
 const FINAL = ['aprobado', 'programado', 'publicado'];
 const METRICS: Record<string, string> = { alcance: 'reach', me_gusta: 'likes', comentarios: 'comments', guardados: 'saves', compartidos: 'shares', clics: 'clicks', seguidores: 'follows' };
+const CAMPAIGN_META_NUMS: Record<string, [string, boolean]> = {
+  impresiones: ['impressions', true], alcance: ['reach', true], resultados: ['results', true],
+  coste_por_resultado: ['costPerResult', false], clics_enlace: ['linkClicks', true], clics_todos: ['clicks', true],
+  cpc: ['cpc', false], coste_visita_destino: ['costPerLpv', false], visitas_destino: ['landingPageViews', true], compras: ['purchases', true],
+};
+const AD_CHANNELS = ['instagram', 'tiktok', 'facebook', 'youtube', 'linkedin', 'whatsapp'];
+const AD_STATUS: Record<string, string> = { borrador: 'draft', activo: 'active', pausado: 'paused', terminado: 'ended' };
 const COLORS: Record<string, string> = { principal: 'primary', secundario: 'secondary', acento: 'accent' };
 
 interface Resource {
@@ -118,16 +125,26 @@ export const RESOURCES: Record<string, Resource> = {
     fields: [
       { api: 'nombre', key: 'name', kind: 'text', max: 120, required: true },
       { api: 'marca', key: 'brandId', kind: 'brand', required: true },
-      { api: 'estado', key: 'status', kind: 'enum', values: { planificada: 'planned', en_marcha: 'active', terminada: 'done' } },
+      { api: 'estado', key: 'status', kind: 'enum', values: { planificada: 'planned', en_marcha: 'active', pausada: 'paused', terminada: 'done' } },
+      { api: 'plataforma', key: 'platform', kind: 'enum', values: { meta: 'meta', google: 'google', tiktok: 'tiktok', linkedin: 'linkedin', organica: 'organic', otra: 'other' } },
+      { api: 'tipo_campana', key: 'campaignType', kind: 'enum', values: { pago: 'paid', organica: 'organic', mixta: 'mixed', lanzamiento: 'launch', siempre_activa: 'evergreen', testing: 'testing' } },
       { api: 'desde', key: 'start', kind: 'date' },
       { api: 'hasta', key: 'end', kind: 'date' },
       { api: 'objetivo', key: 'goal', kind: 'text', max: 1000 },
       { api: 'tipo', key: 'objective', kind: 'enum', values: { reconocimiento: 'awareness', trafico: 'traffic', interaccion: 'engagement', clientes_potenciales: 'leads', app: 'app', ventas: 'sales' } },
       { api: 'enlace', key: 'url', kind: 'url', max: 500 },
       { api: 'presupuesto', key: 'budget', kind: 'num', max: 1e9 },
+      { api: 'tipo_presupuesto', key: 'budgetType', kind: 'enum', values: { diario: 'daily', total: 'lifetime' } },
       { api: 'gastado', key: 'spent', kind: 'num', max: 1e9 },
       { api: 'moneda', key: 'currency', kind: 'enum', values: same(['USD', 'EUR', 'USDT', 'VES']) },
       { api: 'leads_esperados', key: 'leadsTarget', kind: 'num', max: 1e6 },
+      { api: 'entrega', key: 'delivery', kind: 'text', max: 60 },
+      { api: 'periodo_desde', key: 'reportStart', kind: 'date' },
+      { api: 'periodo_hasta', key: 'reportEnd', kind: 'date' },
+      { api: 'atribucion', key: 'attribution', kind: 'text', max: 200 },
+      { api: 'metricas', key: 'meta', kind: 'meta_metrics' },
+      { api: 'anuncios', key: 'ads', kind: 'ads' },
+      { api: 'mensual', key: 'monthly', kind: 'monthly' },
       { api: 'notas', key: 'notes', kind: 'text', max: 4000 },
     ],
   },
@@ -183,7 +200,8 @@ function parse(f: Field, v: unknown, known: Known): { value: unknown } | { error
     if (f.required) return bad('No puede quedar vacío.');
     if (f.kind === 'enum') return bad(`Tiene que ser uno de: ${Object.keys(f.values!).join(', ')}.`);
     if (f.kind === 'num') return { value: 0 };
-    if (f.kind === 'metrics' || f.kind === 'colors') return { value: {} };
+    if (f.kind === 'metrics' || f.kind === 'colors' || f.kind === 'meta_metrics') return { value: {} };
+    if (f.kind === 'ads' || f.kind === 'monthly') return { value: [] };
     return { value: '' };
   }
   switch (f.kind) {
@@ -232,6 +250,70 @@ function parse(f: Field, v: unknown, known: Known): { value: unknown } | { error
       }
       return { value: out };
     }
+    case 'meta_metrics': {
+      if (typeof v !== 'object' || Array.isArray(v)) return bad('Tiene que ser un objeto con las métricas de la campaña.');
+      const out: Row = {};
+      for (const [k, val] of Object.entries(v as Row)) {
+        if (k === 'indicador_resultado') {
+          if (typeof val !== 'string' || val.length > 120) return bad('«indicador_resultado» tiene que ser texto de hasta 120 caracteres.');
+          out.resultIndicator = val.trim();
+        } else if (Object.hasOwn(CAMPAIGN_META_NUMS, k)) {
+          const [key, isInt] = CAMPAIGN_META_NUMS[k];
+          if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 1e12) return bad(`«${k}» tiene que ser un número de 0 en adelante.`);
+          out[key] = isInt ? Math.round(val) : Math.round(val * 10000) / 10000;
+        } else {
+          return bad(`«${k}» no es una métrica válida.`);
+        }
+      }
+      return { value: out };
+    }
+    case 'ads': {
+      if (!Array.isArray(v) || v.length > 40) return bad('Tiene que ser una lista de hasta 40 anuncios.');
+      const out: Row[] = [];
+      for (const raw of v) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad('Cada anuncio tiene que ser un objeto.');
+        const name = typeof raw.nombre === 'string' ? raw.nombre.trim().slice(0, 120) : '';
+        if (!name) return bad('Cada anuncio necesita «nombre».');
+        const channel = raw.red ? String(raw.red).toLowerCase() : 'instagram';
+        if (!AD_CHANNELS.includes(channel)) return bad(`La red del anuncio tiene que ser: ${AD_CHANNELS.join(', ')}.`);
+        const status = raw.estado ? AD_STATUS[String(raw.estado).toLowerCase()] : 'active';
+        if (!status) return bad(`El estado del anuncio tiene que ser: ${Object.keys(AD_STATUS).join(', ')}.`);
+        const ad: Row = { id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 64) : `mad_${crypto.randomUUID().slice(0, 12)}`, name, channel, status, budget: 0, spent: 0, reach: 0, clicks: 0, leads: 0 };
+        const mapNum: [string, string, boolean][] = [
+          ['presupuesto', 'budget', false], ['gastado', 'spent', false], ['alcance', 'reach', true], ['impresiones', 'impressions', true],
+          ['clics', 'clicks', true], ['clics_enlace', 'linkClicks', true], ['leads', 'leads', true], ['resultados', 'results', true],
+          ['coste_por_resultado', 'costPerResult', false], ['cpc', 'cpc', false], ['coste_visita_destino', 'costPerLpv', false],
+          ['visitas_destino', 'landingPageViews', true], ['compras', 'purchases', true],
+        ];
+        for (const [apiK, storeK, isInt] of mapNum) {
+          if (raw[apiK] === undefined) continue;
+          if (typeof raw[apiK] !== 'number' || !Number.isFinite(raw[apiK]) || raw[apiK] < 0) return bad(`«${apiK}» en el anuncio «${name}» tiene que ser un número >= 0.`);
+          ad[storeK] = isInt ? Math.round(raw[apiK]) : Math.round(raw[apiK] * 10000) / 10000;
+        }
+        if (typeof raw.indicador_resultado === 'string') ad.resultIndicator = raw.indicador_resultado.trim().slice(0, 120);
+        if (typeof raw.notas === 'string') ad.notes = raw.notas.trim().slice(0, 1000);
+        if (ad.results > 0 && !ad.leads) ad.leads = ad.results;
+        out.push(ad);
+      }
+      return { value: out };
+    }
+    case 'monthly': {
+      if (!Array.isArray(v) || v.length > 36) return bad('Tiene que ser una lista de hasta 36 meses.');
+      const out: Row[] = [];
+      for (const raw of v) {
+        if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return bad('Cada mes tiene que ser un objeto.');
+        const month = String(raw.mes ?? '').trim();
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return bad(`«${month}» no es un mes AAAA-MM.`);
+        const item: Row = { month };
+        for (const [apiK, storeK, isInt] of [['gastado', 'spent', false], ['resultados', 'results', true], ['coste_por_resultado', 'costPerResult', false], ['impresiones', 'impressions', true], ['alcance', 'reach', true], ['clics', 'clicks', true]] as const) {
+          if (raw[apiK] === undefined) continue;
+          if (typeof raw[apiK] !== 'number' || !Number.isFinite(raw[apiK]) || raw[apiK] < 0) return bad(`«${apiK}» en ${month} tiene que ser un número >= 0.`);
+          item[storeK] = isInt ? Math.round(raw[apiK]) : Math.round(raw[apiK] * 10000) / 10000;
+        }
+        out.push(item);
+      }
+      return { value: out.sort((a, b) => a.month.localeCompare(b.month)) };
+    }
   }
 }
 
@@ -250,7 +332,7 @@ export function build(res: Resource, input: Row, known: Known, prev?: Row): Row 
     const r = parse(f, input[f.api], known);
     if ('error' in r) errors[f.api] = r.error;
     // Los colores y los resultados se completan; los demás se sustituyen.
-    else if (f.kind === 'colors' || f.kind === 'metrics') d[f.key] = input[f.api] === null ? {} : { ...(d[f.key] ?? {}), ...(r.value as Row) };
+    else if (f.kind === 'colors' || f.kind === 'metrics' || f.kind === 'meta_metrics') d[f.key] = input[f.api] === null ? {} : { ...(d[f.key] ?? {}), ...(r.value as Row) };
     else d[f.key] = r.value;
   }
   if (!errors.hasta && d.start && d.end && res.table === 'crm_campaigns' && d.end < d.start) errors.hasta = 'No puede ser antes de «desde».';
@@ -276,6 +358,8 @@ export function show(res: Resource, row: Row): Row {
     else if (f.kind === 'num') out[f.api] = Number(v) || 0;
     else if (f.kind === 'colors') out[f.api] = Object.fromEntries(Object.entries(COLORS).map(([k, key]) => [k, v?.[key] || null]));
     else if (f.kind === 'metrics') out[f.api] = Object.fromEntries(Object.entries(METRICS).filter(([, key]) => v?.[key] !== undefined).map(([k, key]) => [k, Number(v[key]) || 0]));
+    else if (f.kind === 'meta_metrics') out[f.api] = v && typeof v === 'object' && Object.keys(v).length ? v : null;
+    else if (f.kind === 'ads' || f.kind === 'monthly') out[f.api] = Array.isArray(v) ? v : [];
     else out[f.api] = v || null;
   }
   out.creada = row.created_at ?? null;
