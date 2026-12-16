@@ -537,12 +537,15 @@ pub(crate) fn btn_fg(variant: BtnVariant, p: Palette) -> gpui::Hsla {
 
 /* ── Menús y buscador flotantes ────────────────────────────────────────── */
 
-/// `Dropdown.Popover` / `PointMenu`: `bg-overlay`, radio 22, `p-1.5 gap-0.5`, sombra de superposición.
+/// `Dropdown.Popover` / `PointMenu`: misma estética que `schwarck_ui::Menu` (`bg-overlay`,
+/// borde fino, radio `Panel`, sombra de superposición).
 pub(crate) fn ed_menu_panel(min_w: f32, items: Vec<AnyElement>, p: Palette) -> Div {
     div()
         .min_w(px(min_w))
-        .rounded(px(22.0))
+        .rounded_token(Radius::Panel)
         .bg(p.overlay)
+        .border_1()
+        .border_color(p.border)
         .shadow(p.overlay_shadow())
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -554,8 +557,7 @@ pub(crate) fn ed_menu_panel(min_w: f32, items: Vec<AnyElement>, p: Palette) -> D
 }
 
 /// Coloca un panel flotante debajo de su disparador (`placement="bottom start|end"`, `offset`), con
-/// el `shouldFlip` de React Aria: si abajo no cabe, se abre encima. Va dentro del contenedor
-/// `relative` del disparador, que mide `trigger_h` de alto.
+/// `shouldFlip` y `keep_in_window` para que nunca se corte en los bordes de la ventana.
 pub(crate) fn ed_float(id: &str, seq: u64, trigger_h: f32, gap: f32, right: bool, panel: Div) -> Div {
     let span = trigger_h + gap * 2.0;
     let target = Bounds::new(point(px(0.0), px(-span)), size(px(0.0), px(span)));
@@ -568,7 +570,9 @@ pub(crate) fn ed_float(id: &str, seq: u64, trigger_h: f32, gap: f32, right: bool
                 .position_mode(AnchoredPositionMode::Local)
                 .anchor(anchor)
                 .attach(target, corner)
-                .child(animate_popover_enter(ElementId::Name(format!("edf-{id}-{seq}").into()), panel)),
+                .child(keep_in_window(
+                    animate_popover_enter(ElementId::Name(format!("edf-{id}-{seq}").into()), panel),
+                )),
         )
         .with_priority(22),
     )

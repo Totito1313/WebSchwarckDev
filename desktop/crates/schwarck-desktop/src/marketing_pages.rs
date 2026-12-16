@@ -4,9 +4,8 @@
 use std::sync::Arc;
 
 use crate::customers::eyebrow;
-use crate::shared::{area_box, input_box, labeled};
-use crate::marketing_view::{MkMenu, brand_mark, brand_of, hexc};
-use crate::pages_view::{below_end, menu_row, panel_box};
+use crate::shared::{area_box, input_box, labeled, pick_menu};
+use crate::marketing_view::{brand_mark, brand_of, hexc};
 use crate::projects::{StepTarget, stepper};
 use crate::{ConfirmDelete, SchwarckApp, forms};
 use gpui::prelude::FluentBuilder;
@@ -158,36 +157,29 @@ pub fn render_post(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Context<Sch
     );
     let copy_body: Div = if !app.mk.copy_fb {
         let ig_copy = ig.clone();
-        let mut tpl = div().relative().child(
-            group_segment_button_edge("mk-tpl", Some(IconName::ChevronDown), Some("Plantilla".into()), BtnVariant::Tertiary, BtnSize::Sm, SegmentEdge::Left, p)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _ev, _w, cx| this.mk_toggle_menu(MkMenu::Template, cx))),
-        );
-        if app.mk.menu == Some(MkMenu::Template) {
-            let rows: Vec<AnyElement> = mk::TEMPLATES
-                .iter()
-                .map(|&(k, label, note)| {
-                    menu_row(format!("mk-tpl-{k}"), None, label, Some(note), false, false, p).on_click(cx.listener(move |this, _ev, window, cx| this.mk_apply_template(k, window, cx))).into_any_element()
-                })
-                .collect();
-            tpl = tpl.child(div().absolute().top(px(36.0)).right_0().child(below_end(app.mk.seq, 40.0, panel_box(240.0, rows, p))));
-        }
-        let group = button_group(
-            vec![
-                tpl.into_any_element(),
-                button_group_separator(false, p).into_any_element(),
-                group_segment_button_edge("mk-ig-copy", Some(IconName::Copy), Some("Copiar".into()), BtnVariant::Tertiary, BtnSize::Sm, SegmentEdge::Right, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&ig_copy, "Copy de Instagram", cx)))
-                    .into_any_element(),
-            ],
-            BtnVariant::Tertiary,
+        let tpl_items: Vec<MenuItem> = mk::TEMPLATES
+            .iter()
+            .map(|&(k, label, note)| MenuItem::new(k, label).description(note))
+            .collect();
+        let tpl = pick_menu(
+            app,
+            "mk-tpl",
+            Some(IconName::Sparkles),
+            "Plantilla",
+            tpl_items,
+            256.0,
+            MenuPlacement::BelowEnd,
+            |this, k, w, cx| this.mk_apply_template(k, w, cx),
             p,
+            cx,
         );
+        let copy_btn = hero_button_icon("mk-ig-copy", IconName::Copy, "Copiar", BtnVariant::Tertiary, p)
+            .on_click(cx.listener(move |this, _ev, _w, cx| this.mk_copy(&ig_copy, "Copy de Instagram", cx)));
         div()
             .flex()
             .flex_col()
             .gap_token(Space::M)
-            .child(div().flex().justify_end().child(group))
+            .child(div().flex().items_center().justify_end().gap_token(Space::S).child(tpl).child(copy_btn))
             .child(area_box(app, &app.mk.copy_ig, p))
             .child(div().mt(px(-4.0)).flex().justify_end().text_xs().text_color(p.muted).child(format!("{} / 2.200", x.copy_ig.chars().count())))
             .child(labeled("Hashtags", None, input_box(app, &app.mk.hashtags, false, p), p))

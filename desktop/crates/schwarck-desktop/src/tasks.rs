@@ -922,7 +922,7 @@ fn render_board(app: &SchwarckApp, w: &Work, tasks: &[&Task], p: Palette, cx: &m
         );
         cols.push(
             KanbanColumn::new(format!("tk-col-{st}"), task_status_label(st), count, status_icon(st), status_tone(st), p)
-                .width(280.0)
+                .width(264.0)
                 .dragging(dragging)
                 .drop_active(drop.is_some_and(|d| d.0 == st))
                 .cards(cards)
@@ -1386,33 +1386,41 @@ fn toggle_sm(id: &'static str, label: &'static str, selected: bool, p: Palette) 
         .ripple(ripple_color(p), 999.0)
 }
 
-/// La barra: proyecto (`w-64`), búsqueda (`w-64`), «Ocultar hechas» y Tablero / Lista.
+/// La barra: Tablero / Lista a la izquierda; filtro de proyecto, «Ocultar hechas» y buscador a la derecha.
 fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let name_of = |pr: &Project| if pr.name.is_empty() { "Sin nombre".to_string() } else { pr.name.clone() };
     let current = match app.tasks_project.as_str() {
-        "all" => "Todos los proyectos".to_string(),
+        "all" => "Proyecto".to_string(),
         "_none" => "Sin proyecto".to_string(),
-        id => w.project(id).map(name_of).unwrap_or_else(|| "Todos los proyectos".to_string()),
+        id => w.project(id).map(name_of).unwrap_or_else(|| "Proyecto".to_string()),
     };
-    let open = app.active_combobox == Some("tasks-project");
-    let trigger = hero_select_trigger("tk-proj", current, false, open, p)
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(|this, _ev, _w, cx| this.toggle_combobox("tasks-project", cx)));
-    let mut select = div().relative().w(px(256.0)).flex_none().child(trigger);
-    if open {
-        let mut opts: Vec<(String, String)> = vec![("all".into(), "Todos los proyectos".into()), ("_none".into(), "Sin proyecto".into())];
-        opts.extend(app.snapshot.projects.iter().map(|pr| (pr.id.clone(), name_of(pr))));
-        let mut items: Vec<AnyElement> = Vec::new();
-        for (i, (k, label)) in opts.into_iter().enumerate() {
-            let on = k == app.tasks_project;
-            items.push(
-                hero_listbox_item(ElementId::Name(format!("tk-proj-{i}").into()), label, None, on, false, p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| this.set_tasks_project(&k, cx)))
-                    .into_any_element(),
-            );
-        }
-        select = select.child(hero_select_popover(app.combobox_seq, 256.0, items, 22, p));
+    let mut items = vec![
+        MenuItem::new("all", "Todos los proyectos").selected(app.tasks_project == "all"),
+        MenuItem::new("_none", "Sin proyecto").selected(app.tasks_project == "_none"),
+    ];
+    for (i, pr) in app.snapshot.projects.iter().enumerate() {
+        items.push(
+            MenuItem::new(pr.id.clone(), name_of(pr))
+                .selected(app.tasks_project == pr.id)
+                .divider_before(i == 0),
+        );
     }
+    let proj_filter = crate::shared::filter_menu(
+        app,
+        "tk-proj",
+        IconName::Briefcase,
+        current,
+        app.tasks_project != "all",
+        0,
+        Some("Proyecto".into()),
+        MenuPlacement::BelowEnd,
+        248.0,
+        true,
+        items,
+        |this, k, _w, cx| this.set_tasks_project(k, cx),
+        p,
+        cx,
+    );
 
     let hide = toggle_sm("tk-hide-done", "Ocultar hechas", app.tasks_hide_done, p).on_click(cx.listener(|this, _ev, _w, cx| this.toggle_tasks_hide_done(cx)));
     let view = Segmented::new(
@@ -1431,7 +1439,7 @@ fn toolbar(app: &SchwarckApp, w: &Work, p: Palette, cx: &mut Context<SchwarckApp
 
     Toolbar::new("tk-top-toolbar")
         .left(view)
-        .filter(select)
+        .filter(proj_filter)
         .filter(hide)
         .search(crate::shared::search_field(app, "tk-q-clr", SearchWidth::Sm, p, cx))
         .into_any_element()

@@ -34,8 +34,6 @@ pub enum MkMenu {
     Brands,
     /// El «⋮» (o el clic derecho) de una tarjeta del tablero.
     Card(String, Option<Point<Pixels>>),
-    /// «Plantilla» del copy de Instagram.
-    Template,
 }
 
 /// Lo que recuerda la pantalla de Marketing y los campos de la pieza y de la marca abiertas.

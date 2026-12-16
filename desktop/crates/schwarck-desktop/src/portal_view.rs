@@ -3294,7 +3294,13 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                 .child(div().text_size(px(10.0)).text_color(p.muted).child(pt::ago(&m.created_at, now)));
             lines = lines.child(div().w_full().flex().when(mine, |d| d.justify_end()).child(bubble));
         }
-        let scroll = div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(app.fill_h(460.0))).child(lines);
+        let scroll = scroll_shadow(
+            "pt-chat-ss",
+            div().id("pt-chat-scroll").track_scroll(&ui.chat_scroll).overflow_y_scroll().h(px(app.fill_h(460.0))).child(lines),
+            ScrollAxis::Vertical,
+            p.surface,
+        )
+        .handle(&ui.chat_scroll);
         let focused = app.focused_input == Some(ui.chat_input.entity_id());
         let input = Input::new(&ui.chat_input).appearance(false).px_token(Space::M).py_token(Space::S).size_full().into_any_element();
         let typed = !ui.chat_input.read(cx).value().trim().is_empty();

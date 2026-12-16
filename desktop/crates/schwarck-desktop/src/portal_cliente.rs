@@ -1479,21 +1479,36 @@ fn calendario(app: &SchwarckApp, active: &PortalClient, data: &PortalData, p: Pa
     };
     let list = list.empty_element(empty_state(IconName::Calendar, "Sin publicaciones", empty_text, None, p));
 
-    let nav = crate::portal_view::controls()
-        .child(icon_button("pc-cal-prev", IconName::ChevronLeft, BtnVariant::Ghost, BtnSize::Sm, p).tip("Mes anterior", p).on_click(cx.listener(|this, _ev, _w, cx| {
-            let m = if this.portal.work.month.is_empty() { this_month() } else { this.portal.work.month.clone() };
-            this.portal.work.month = shift_month(&m, -1);
-            cx.notify();
-        })))
-        .child(hero_button("pc-cal-today", "Hoy", BtnVariant::Secondary, p).on_click(cx.listener(|this, _ev, _w, cx| {
-            this.portal.work.month = this_month();
-            cx.notify();
-        })))
-        .child(icon_button("pc-cal-next", IconName::ChevronRight, BtnVariant::Ghost, BtnSize::Sm, p).tip("Mes siguiente", p).on_click(cx.listener(|this, _ev, _w, cx| {
-            let m = if this.portal.work.month.is_empty() { this_month() } else { this.portal.work.month.clone() };
-            this.portal.work.month = shift_month(&m, 1);
-            cx.notify();
-        })));
+    let nav = button_group(
+        vec![
+            group_segment_button_edge("pc-cal-prev", Some(IconName::ChevronLeft), None, BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Left, p)
+                .tip("Mes anterior", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    let m = if this.portal.work.month.is_empty() { this_month() } else { this.portal.work.month.clone() };
+                    this.portal.work.month = shift_month(&m, -1);
+                    cx.notify();
+                }))
+                .into_any_element(),
+            button_group_separator(false, p).into_any_element(),
+            group_segment_button_edge("pc-cal-today", None, Some("Hoy".into()), BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Middle, p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.portal.work.month = this_month();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            button_group_separator(false, p).into_any_element(),
+            group_segment_button_edge("pc-cal-next", Some(IconName::ChevronRight), None, BtnVariant::Secondary, BtnSize::Sm, SegmentEdge::Right, p)
+                .tip("Mes siguiente", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    let m = if this.portal.work.month.is_empty() { this_month() } else { this.portal.work.month.clone() };
+                    this.portal.work.month = shift_month(&m, 1);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ],
+        BtnVariant::Secondary,
+        p,
+    );
     let title = if filter == "todas" { month_title(&month) } else { "Todas las fechas".into() };
     let body = panel(title, Some(format!("El calendario de {}: lo que ve en su app, con su visto bueno.", active.name)), (filter == "todas").then(|| nav.into_any_element()), list, p);
     (vec![filter_el, create], crate::shared::screen().child(stats).child(body).into_any_element())

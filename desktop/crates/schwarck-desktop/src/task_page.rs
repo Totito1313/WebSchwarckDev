@@ -17,7 +17,7 @@ use gpui::{
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use schwarck_core::editor::uid;
 use schwarck_core::models::{Task, TaskCheck, TaskComment, TimeEntry, activity_when_es, money, now_iso, short_date_es};
-use schwarck_core::work::{PRIORITY, TASK_ORDER, duration_text, is_fixed, task_status_label};
+use schwarck_core::work::{TASK_ORDER, duration_text, is_fixed, task_status_label};
 use schwarck_ui::*;
 
 /// `maxLength` de cada campo de la ficha.
@@ -45,7 +45,7 @@ pub struct TaskInputs {
 impl TaskInputs {
     pub fn new(window: &mut Window, cx: &mut Context<SchwarckApp>) -> Self {
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("¿Qué hay que hacer?"));
-        let check = cx.new(|cx| InputState::new(window, cx).placeholder("Añadir un punto y pulsar Intro…"));
+        let check = cx.new(|cx| InputState::new(window, cx).placeholder("Añadir un punto…"));
         let value = cx.new(|cx| InputState::new(window, cx));
         let rate = cx.new(|cx| InputState::new(window, cx));
         let comment = cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder("Escribe un comentario…"));
@@ -320,7 +320,9 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.open_task_page(&parent_id, cx))),
         );
     }
-    nav = nav.child(slash(p)).child(div().flex_none().font_family("Consolas").text_xs().text_color(p.fg).child(key.clone()));
+    if !key.trim().is_empty() {
+        nav = nav.child(slash(p)).child(div().flex_none().font_family("Consolas").text_xs().text_color(p.fg).child(key.clone()));
+    }
 
     let tid_timer = t.id.clone();
     let timer = group_segment_left(
@@ -555,31 +557,36 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
         select = select.child(hero_select_popover(app.combobox_seq, field_w, items, 22, p));
     }
 
-    // «Prioridad»: un `Chip` por opción; la elegida en `primary` con su color (o `accent`).
-    let mut chips = div().flex().flex_wrap().gap(px(6.0));
-    for (k, label) in std::iter::once(("", "Sin prioridad")).chain(PRIORITY.iter().copied()) {
-        let on = t.priority == k;
-        let tone = if on {
-            match k {
-                "low" => Tone::Default,
-                "medium" => Tone::Warning,
-                "high" => Tone::Danger,
-                _ => Tone::Accent,
-            }
-        } else {
-            Tone::Default
-        };
-        let tid = t.id.clone();
-        chips = chips.child(
-            div()
-                .id(ElementId::Name(format!("tk-prio-{}", if k.is_empty() { "none" } else { k }).into()))
-                .rounded_full()
-                .cursor_pointer()
-                .child(hero_chip_sized(label, tone, if on { ChipVariant::Primary } else { ChipVariant::Soft }, ChipSize::Sm, None, false, p))
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.task_set_priority(&tid, k, cx))).pressable(None, 999.0, p),
-        );
-    }
-    let priority = div().flex().flex_col().gap(px(6.0)).child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Prioridad")).child(chips);
+    // «Prioridad»: píldora deslizante repartida a partes iguales (clara en los cuatro niveles).
+    let active_prio = match t.priority.as_str() {
+        "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        _ => "none",
+    };
+    let tid_prio = t.id.clone();
+    let prio_seg = Segmented::new(
+        &app.tabs_reg,
+        "tk-prio-seg",
+        vec![
+            SegmentedItem::new("none", "Ninguna"),
+            SegmentedItem::new("low", "Baja"),
+            SegmentedItem::new("medium", "Media"),
+            SegmentedItem::new("high", "Alta"),
+        ],
+        active_prio,
+        p,
+    )
+    .full_width(true)
+    .on_pick(crate::shared::cb1(cx, move |this, k: &'static str, _w, cx| {
+        this.task_set_priority(&tid_prio, if k == "none" { "" } else { k }, cx);
+    }));
+    let priority = div()
+        .flex()
+        .flex_col()
+        .gap_token(Space::Xs)
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child("Prioridad"))
+        .child(prio_seg);
 
     let dates = div()
         .w_full()
@@ -662,22 +669,26 @@ pub fn render_task_page(app: &SchwarckApp, id: &str, p: Palette, cx: &mut Contex
     let time_action = timing.then(|| hero_chip_sized("En marcha", Tone::Accent, ChipVariant::Soft, ChipSize::Sm, None, false, p).into_any_element());
     let time = panel("Tiempo", None, time_action, time_body, p);
 
-    // «Más»: copiar la clave o la tarea como texto y eliminar (con confirmación).
+    // «Más»: copiar la clave (si tiene) o la tarea como texto y eliminar (con confirmación).
+    let has_key = !key.trim().is_empty();
     let (key_copy, key_toast) = (key.clone(), format!("{key} copiada"));
     let line = w.task_line(t);
     let dup_id = t.id.clone();
-    let (del_id, del_heading) = (t.id.clone(), format!("¿Eliminar {key}?"));
+    let del_id = t.id.clone();
+    let del_heading = if has_key { format!("¿Eliminar {key}?") } else { "¿Eliminar esta tarea?".to_string() };
     let del_text = if subs.is_empty() { "Sus horas se quedan, sin tarea." } else { "Se borran también sus subtareas. Sus horas se quedan, sin tarea." };
     let more = div()
         .flex()
         .flex_col()
         .gap_token(Space::Xs)
-        .child(
-            button("tk-copy-key", format!("Copiar la clave ({key})"), BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
-                .w_full()
-                .justify_start()
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(key_copy.clone(), key_toast.clone(), cx))),
-        )
+        .when(has_key, |d| {
+            d.child(
+                button("tk-copy-key", format!("Copiar la clave ({key})"), BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
+                    .w_full()
+                    .justify_start()
+                    .on_click(cx.listener(move |this, _ev, _w, cx| this.copy_with_toast(key_copy.clone(), key_toast.clone(), cx))),
+            )
+        })
         .child(
             button("tk-copy-text", "Copiar como texto", BtnVariant::Ghost, BtnSize::Sm, Some(IconName::Copy), None, false, false, p)
                 .w_full()
