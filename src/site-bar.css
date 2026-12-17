@@ -7,6 +7,7 @@
 :root {
   --sb-bg: rgba(255, 255, 255, 0.7);
   --sb-bg-strong: rgba(255, 255, 255, 0.9);
+  --sb-panel-bg: rgba(255, 255, 255, 0.97);
   --sb-line: rgba(15, 23, 42, 0.07);
   --sb-ink: #0b1220;
   --sb-muted: #5b6574;
@@ -22,6 +23,7 @@
   :root:not([data-theme='light']) {
     --sb-bg: rgba(14, 18, 25, 0.62);
     --sb-bg-strong: rgba(14, 18, 25, 0.86);
+  --sb-panel-bg: rgba(12, 16, 23, 0.97);
     --sb-line: rgba(255, 255, 255, 0.08);
     --sb-ink: #eef3f8;
     --sb-muted: #8d99a8;
@@ -36,6 +38,7 @@
 :root[data-theme='dark'] {
   --sb-bg: rgba(14, 18, 25, 0.62);
   --sb-bg-strong: rgba(14, 18, 25, 0.86);
+  --sb-panel-bg: rgba(12, 16, 23, 0.97);
   --sb-line: rgba(255, 255, 255, 0.08);
   --sb-ink: #eef3f8;
   --sb-muted: #8d99a8;
@@ -123,19 +126,21 @@
 .sb-menu summary i { display: block; width: 16px; height: 1.6px; border-radius: 2px; background: var(--sb-ink); transition: rotate 0.3s var(--sb-ease), translate 0.3s var(--sb-ease); }
 .sb-menu[open] summary i:first-child { translate: 0 3.3px; rotate: 45deg; }
 .sb-menu[open] summary i:last-child { translate: 0 -3.3px; rotate: -45deg; }
-.sb-panel { position: absolute; right: -6px; top: calc(100% + 14px); display: grid; gap: 2px; min-width: 240px; padding: 8px; border-radius: 24px; background: var(--sb-bg-strong); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); box-shadow: var(--sb-shadow-strong), 0 30px 60px -30px rgba(2, 12, 27, 0.5); transform-origin: top right; animation: sb-drop 0.32s var(--sb-ease); }
+.sb-panel { position: absolute; right: -6px; top: calc(100% + 14px); display: grid; gap: 2px; min-width: 240px; padding: 8px; border: 1px solid var(--sb-line); border-radius: 24px; background: var(--sb-panel-bg); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); box-shadow: var(--sb-shadow-strong), 0 30px 60px -30px rgba(2, 12, 27, 0.5); transform-origin: top right; animation: sb-drop 0.32s var(--sb-ease); }
 .sb-panel a { padding: 14px 16px; border-radius: 16px; font-size: 17px; letter-spacing: -0.02em; animation: sb-item 0.4s var(--sb-ease) both; }
 .sb-panel a:nth-child(2) { animation-delay: 0.03s; }
 .sb-panel a:nth-child(3) { animation-delay: 0.06s; }
 .sb-panel a:nth-child(4) { animation-delay: 0.09s; }
 .sb-panel a:nth-child(5) { animation-delay: 0.12s; }
+.sb-panel a:nth-child(6) { animation-delay: 0.15s; }
+.sb-panel a:nth-child(7) { animation-delay: 0.18s; }
 .sb-panel a:hover { background: var(--sb-hover); }
 .sb-panel .sb-panel-cta { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; background: var(--sb-cta-bg); color: var(--sb-cta-fg) !important; }
 .sb-panel .sb-panel-cta:hover { background: var(--sb-cta-bg); }
 @keyframes sb-drop { from { opacity: 0; scale: 0.94; translate: 0 -6px; } }
 @keyframes sb-item { from { opacity: 0; translate: 0 6px; } }
 
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .sb { left: 12px; right: 12px; justify-content: space-between; width: auto; max-width: none; }
   .sb-links, .sb-cta { display: none; }
   .sb-menu { display: block; }

@@ -4,7 +4,7 @@ Este es el documento principal. Es para quien siga el desarrollo, sea una person
 
 **Si vas a tocar una pantalla, empieza por «Reglas de diseño de la interfaz».**
 
-Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`. Última actualización: **16 de diciembre de 2026** sobre `main`, commit `e8344a2`.
+Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`. Última actualización: **16 de diciembre de 2026** sobre `main` (tras `d20f39a`, con landing pública `/portal/` y portada actualizada).
 
 ## Prompt para empezar una sesión nueva
 
@@ -41,7 +41,7 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
 | Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.1.0`, `versionCode 2`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
-| La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `portal/`, `worker/` | Panel `/admin/negocio/` congelado. Activos: `/documento/#token`, `/cliente-nuevo/` (con `verifyOtp`), `/portal/privacidad/` y `/apps/` (pestaña **App Portal (APK)** + `/api/portal-app/version`) |
+| La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `portal/`, `worker/` | Panel `/admin/negocio/` congelado. Activos: portada `/` (3 productos), `/portal/` (landing pública de Schwarck Studio + alias 301 `/studio/`), `/portal/privacidad/`, `/documento/#token`, `/cliente-nuevo/` (con `verifyOtp`) y `/apps/` (pestaña **App Portal (APK)** + `/api/portal-app/version`) |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
 
 **La decisión de fondo:** la web dejó de ser el panel. Supabase es el puente y las dos aplicaciones son las que se usan. Cada una guarda primero en su propio equipo y después sincroniza.
