@@ -1806,7 +1806,8 @@ export function MiniBarChart({
   const active = data[safeIdx];
 
   const maxVal = Math.max(1, ...data.map((d) => Math.max(d.value || 0, d.secondary || 0)));
-  const w = 310;
+  // El ancho de verdad: el gráfico llena la tarjeta en cualquier teléfono.
+  const [w, setW] = useState(310);
   const h = 140;
   const chartH = 104;
   const colW = w / Math.max(1, data.length);
@@ -1842,18 +1843,20 @@ export function MiniBarChart({
         </View>
       ) : null}
 
-      <View className="items-center pt-1">
-        <Svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`}>
+      <View className="pt-1" onLayout={(e) => setW(Math.max(1, Math.round(e.nativeEvent.layout.width)))}>
+        <Svg width={w} height={h}>
           {data.map((d, i) => {
             const cx = i * colW + colW / 2;
             const h1 = Math.max(5, (d.value / maxVal) * chartH);
             const hasSecond = Boolean(secondaryColor && typeof d.secondary === "number");
             const h2 = hasSecond ? Math.max(5, ((d.secondary || 0) / maxVal) * chartH) : 0;
-            const barW = hasSecond ? Math.min(14, colW * 0.3) : Math.min(24, colW * 0.5);
+            const barW = hasSecond ? Math.min(16, colW * 0.3) : Math.min(24, colW * 0.5);
             const isSel = i === safeIdx;
 
             return (
               <G key={`${d.label}-${i}`} onPress={() => setSelectedIdx(i)}>
+                {/* Se puede tocar la columna entera, no solo la barra. */}
+                <Rect x={i * colW + 2} y={0} width={Math.max(0, colW - 4)} height={h} rx={10} fill={color} opacity={isSel ? 0.1 : 0.001} />
                 <Rect
                   x={hasSecond ? cx - barW - 2 : cx - barW / 2}
                   y={chartH - h1 + 8}
@@ -1876,8 +1879,8 @@ export function MiniBarChart({
                 ) : null}
                 <SvgText
                   x={cx}
-                  y={h - 6}
-                  fontSize={10.5}
+                  y={h - 9}
+                  fontSize={11}
                   fontWeight={isSel ? "700" : "500"}
                   fill={isSel ? color : muted}
                   textAnchor="middle"
@@ -1888,21 +1891,6 @@ export function MiniBarChart({
             );
           })}
         </Svg>
-      </View>
-
-      <View className="flex-row justify-between px-1">
-        {data.map((d, i) => (
-          <Pressable
-            key={`btn-${d.label}-${i}`}
-            onPress={() => setSelectedIdx(i)}
-            className="flex-1 items-center py-0.5"
-          >
-            <View
-              style={{ backgroundColor: i === safeIdx ? color : "transparent" }}
-              className="h-1 w-4 rounded-full"
-            />
-          </Pressable>
-        ))}
       </View>
     </View>
   );

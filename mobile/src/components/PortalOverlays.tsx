@@ -4,7 +4,7 @@ import type { Href } from "expo-router";
 import { Chip, ListGroup, Separator, useThemeColor } from "heroui-native";
 import type { JSX, MutableRefObject } from "react";
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Image, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useUniwind } from "uniwind";
 
 import { HojaPresence } from "@/components/HojaPresence";
@@ -160,25 +160,30 @@ function collectContentMedia(item: {
   return out;
 }
 
+/**
+ * Una imagen de la publicación, siempre entera: quien la aprueba tiene que verla toda. Sola,
+ * el marco toma su proporción (entre 4:5 y panorámica); en un carrusel el marco es 4:5. Lo que
+ * sobre alrededor, en una historia por ejemplo, se rellena con la misma imagen desenfocada.
+ */
 function ContentMediaSlide({
   path,
   isVideo,
   width,
-  height,
   index,
   total,
   onPress,
 }: {
   path: string;
   isVideo: boolean;
+  /** Ancho fijo dentro de un carrusel; sin él ocupa todo el ancho. */
   width?: number;
-  height: number;
   index: number;
   total: number;
   onPress: (uri: string) => void;
 }): JSX.Element {
   const url = useStorageUrl(path);
   const muted = useThemeColor("muted");
+  const [ratio, setRatio] = useState(isVideo ? 1.6 : 0.8);
   return (
     <ScalePressable
       onPress={() => {
@@ -186,10 +191,21 @@ function ContentMediaSlide({
       }}
       scaleTo={0.99}
       className="relative overflow-hidden rounded-2xl border border-border bg-surface-secondary"
-      style={{ width: width ?? "100%", height }}
+      style={{ width: width ?? "100%", aspectRatio: width ? 0.8 : ratio }}
     >
       {url && !isVideo ? (
-        <Image source={{ uri: url }} resizeMode="cover" style={{ width: "100%", height: "100%" }} />
+        <>
+          <Image source={{ uri: url }} resizeMode="cover" blurRadius={22} style={[StyleSheet.absoluteFill, { opacity: 0.55 }]} />
+          <Image
+            source={{ uri: url }}
+            resizeMode="contain"
+            onLoad={(e) => {
+              const size = e.nativeEvent.source;
+              if (size?.width && size?.height) setRatio(Math.min(1.91, Math.max(0.8, size.width / size.height)));
+            }}
+            style={{ width: "100%", height: "100%" }}
+          />
+        </>
       ) : (
         <View className="flex-1 items-center justify-center gap-1.5">
           <PortalIcon name={isVideo ? "videocam-outline" : "image-outline"} size={28} color={muted} />
@@ -393,18 +409,11 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
       {(() => {
         const media = collectContentMedia(current);
         if (media.length === 0) return null;
-        const h =
-          current.format === "historia" || current.format === "reel"
-            ? 340
-            : current.format === "video"
-              ? 220
-              : 300;
         if (media.length === 1) {
           return (
             <ContentMediaSlide
               path={media[0].path}
               isVideo={media[0].isVideo}
-              height={h}
               index={0}
               total={1}
               onPress={setViewer}
@@ -427,7 +436,6 @@ function PiezaHoja({ id }: { id: string }): JSX.Element | null {
                   path={m.path}
                   isVideo={m.isVideo}
                   width={260}
-                  height={h}
                   index={idx}
                   total={media.length}
                   onPress={setViewer}
