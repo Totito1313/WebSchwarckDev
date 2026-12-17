@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -17,6 +17,7 @@
     "build:android-all": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target both",
     "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs",
     "test:calendario": "node --experimental-strip-types --no-warnings scripts/prueba-calendario.mjs",
+    "test:avisos": "node --experimental-strip-types --no-warnings scripts/prueba-avisos.mjs",
     "test:ajustes": "node --experimental-strip-types --no-warnings scripts/prueba-ajustes.mjs"
   },
   "dependencies": {

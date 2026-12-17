@@ -72,7 +72,7 @@
   <table>
     <tr><th>Permiso</th><th>Para qué se usa</th></tr>
     <tr><td>Internet</td><td>Iniciar sesión, sincronizar avances, calendario de contenido, documentos y comentarios en tiempo real.</td></tr>
-    <tr><td>Notificaciones (opcional)</td><td>Avisarte de lo nuevo en tu proyecto, de tus reuniones y, en el estudio, de lo que hay para el día. La propia app consulta nuestro servidor cada cierto tiempo con tu sesión y crea el aviso en tu teléfono: no pasa por empresas de publicidad ni de mensajería. Se apagan en Perfil o en los ajustes del teléfono.</td></tr>
+    <tr><td>Notificaciones (opcional)</td><td>Avisarte de lo nuevo en tu proyecto, de tus reuniones y, en el estudio, de lo que hay para el día. Para que lleguen al momento, el título y el principio del texto de cada aviso viajan por <strong>Firebase Cloud Messaging</strong>, de Google, junto con un identificador de la instalación de la app. Ese identificador solo sirve para entregarte el aviso, no se usa para publicidad y se anula al cerrar sesión. Se apagan en Perfil o en los ajustes del teléfono.</td></tr>
     <tr><td>Cámara y fotos/vídeos (opcional)</td><td>Solo si tocas subir o adjuntar una foto/vídeo a una petición, recurso o comentario. Nunca accedemos a tu galería en segundo plano.</td></tr>
     <tr><td>Micrófono (opcional)</td><td>Solo si grabas un vídeo con sonido desde la app para enviarlo al estudio.</td></tr>
     <tr><td>Biometría / huella (opcional)</td><td>Solo si activas «Bloqueo biométrico» en Perfil. La comprobación la realiza Android/iOS: la app nunca ve ni guarda tus datos biométricos ni tu PIN.</td></tr>
@@ -83,6 +83,7 @@
   <h2>Dónde se almacenan los datos y seguridad</h2>
   <ul>
     <li><strong>Infraestructura:</strong> la autenticación, la base de datos y el almacenamiento privado de archivos funcionan sobre <strong>Supabase</strong> (con políticas de aislamiento por portal a nivel de fila y URLs firmadas temporales para los archivos).</li>
+    <li><strong>Entrega de avisos:</strong> <strong>Firebase Cloud Messaging</strong> (Google) actúa como encargado del tratamiento y solo transporta los avisos hasta tu teléfono.</li>
     <li><strong>Cifrado:</strong> toda comunicación entre la app y los servidores viaja cifrada mediante HTTPS/TLS. En el teléfono, los tokens de sesión se almacenan cifrados mediante Android Keystore / iOS Keychain.</li>
     <li><strong>Sin copia en la nube del dispositivo:</strong> en Android la app tiene <code>allowBackup="false"</code> para evitar que la sesión o la caché se copien automáticamente fuera del dispositivo.</li>
     <li><strong>Sin venta ni cesión a terceros:</strong> no compartimos tus datos con anunciantes, brókeres de datos ni plataformas de analítica.</li>

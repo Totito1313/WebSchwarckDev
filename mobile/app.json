@@ -2,7 +2,7 @@
   "expo": {
     "name": "Schwarck · Mi proyecto",
     "slug": "schwarck-portal",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "schwarckportal",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.schwarckdev.portal",
-      "versionCode": 3,
+      "versionCode": 4,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW"

@@ -1,6 +1,7 @@
 // Portal de clientes: accesos y avisos push.
 //
-//   GET  ?action=vapid                 la clave pública para suscribirse a los avisos
+//   GET  ?action=vapid                 la clave pública para suscribirse a los avisos y si los
+//                                      teléfonos los reciben al instante (Firebase, ver fcm.ts)
 //   POST { action: 'event' }           lo manda la base en cada cambio que importa (cabecera x-portal-hook)
 //   POST { action: 'reminders' }       cada mañana (pg_cron): lo que vence, lo que espera aprobación
 //                                      y, los lunes, el resumen de la semana
@@ -20,6 +21,9 @@
 // el secreto del gancho lo crea la base. Ningún secreto vive en el código ni en Cloudflare.
 // Se despliega con verify_jwt = false: cada acción comprueba quién llama.
 
+import { readAccount, sendToPhones } from './fcm.ts';
+import type { Phone } from './fcm.ts';
+
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const named = (env: string, legacy: string) => {
   try {
@@ -32,6 +36,7 @@ const SECRET_KEY = named('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY');
 const PUBLISHABLE_KEY = named('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY');
 const PORTAL_TICKET_SECRET = Deno.env.get('PORTAL_TICKET_SECRET') ?? '';
 const ALLOWED_REDIRECT_ORIGINS = new Set(['https://schwarckdev.com', 'https://www.schwarckdev.com']);
+const FCM = readAccount(Deno.env.get('FCM_SERVICE_ACCOUNT'));
 const testPushLast = new Map<string, number>();
 const enc = new TextEncoder();
 
@@ -164,6 +169,22 @@ async function deliver(subs: Sub[], message: Message) {
   return { sent, failed, removed: gone.length };
 }
 
+/** A las apps del teléfono de esas personas, por Firebase. Sin configurar, no hace nada. */
+async function deliverPhones(phones: Phone[], message: Message, urgent = false) {
+  if (!FCM || !phones.length) return { sent: 0, failed: 0 };
+  const { sent, failed, gone } = await sendToPhones(FCM, phones, message, urgent);
+  await Promise.all(gone.map((t) => rest('portal_devices', `?token=eq.${encodeURIComponent(t)}`, { method: 'DELETE' }).catch(() => {})));
+  return { sent, failed };
+}
+/** Los teléfonos de esas personas. Si la tabla aún no existe, ninguno. */
+const phonesOf = async (filter: string): Promise<Phone[]> => (FCM ? await rest('portal_devices', `?${filter}&select=token,user_id`).catch(() => []) : []);
+
+/** Navegadores y teléfonos a la vez. */
+async function deliverAll(subs: Sub[], phones: Phone[], message: Message, urgent = false) {
+  const [web, app] = await Promise.all([deliver(subs, message), deliverPhones(phones, message, urgent)]);
+  return { ...web, sent: web.sent + app.sent, failed: web.failed + app.failed, phones: app.sent };
+}
+
 // ── Permisos: la misma regla que private.perm() en la base ──
 
 const PERM_SECTION: Record<string, string> = {
@@ -264,23 +285,27 @@ async function toClient(clientId: string, category: string, message: Message, pe
       )
       .map((m: Row) => m.user_id),
   );
-  return deliver(subs.filter((s: Sub) => allowed.has(s.user_id ?? '')), message);
+  // Los teléfonos van por persona, no por portal: quien está en varios se entera de todos.
+  const phones = allowed.size ? await phonesOf(`user_id=in.(${[...allowed].join(',')})`) : [];
+  return deliverAll(subs.filter((s: Sub) => allowed.has(s.user_id ?? '')), phones, message, urgent);
 }
 
 const toStudio = async (message: Message, opts?: { urgent?: boolean }) => {
-  const subs: Sub[] = await rest('portal_push', '?is_admin=is.true&select=id,endpoint,p256dh,auth,user_id');
-  if (!subs.length) return { sent: 0, failed: 0 };
+  const [subs, phones]: [Sub[], Phone[]] = await Promise.all([rest('portal_push', '?is_admin=is.true&select=id,endpoint,p256dh,auth,user_id'), phonesOf('is_admin=is.true')]);
+  if (!subs.length && !phones.length) return { sent: 0, failed: 0 };
   const urgent = Boolean(opts?.urgent);
-  const uids = [...new Set(subs.map((s) => s.user_id).filter((u): u is string => Boolean(u)))];
-  if (!uids.length) return deliver(subs, message);
+  const uids = [...new Set([...subs, ...phones].map((s) => s.user_id).filter((u): u is string => Boolean(u)))];
   const blocked = new Set<string>();
+  const studio = new Set<string>();
   await Promise.all(
     uids.map(async (uid) => {
       const u = await sb(`/auth/v1/admin/users/${uid}`).catch(() => null);
       if (isDndActive(u?.user_metadata?.dnd, urgent)) blocked.add(uid);
+      if (u?.app_metadata?.role === 'admin') studio.add(uid);
     }),
   );
-  return deliver(subs.filter((s) => !s.user_id || !blocked.has(s.user_id)), message);
+  // A un teléfono solo si su dueño sigue siendo del estudio: el dato se apuntó al entrar.
+  return deliverAll(subs.filter((s) => !s.user_id || !blocked.has(s.user_id)), phones.filter((p) => studio.has(p.user_id) && !blocked.has(p.user_id)), message, urgent);
 };
 
 const clip = (text: unknown, n = 140) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -728,7 +753,7 @@ Deno.serve(async (req) => {
     const url = new URL(req.url);
     if (req.method === 'GET' && url.searchParams.get('action') === 'vapid') {
       const s = await loadSettings();
-      return json({ key: s.portal_vapid_public ?? null });
+      return json({ key: s.portal_vapid_public ?? null, phones: Boolean(FCM) });
     }
     if (req.method !== 'POST') throw new Fail(405, 'Método no permitido.');
     const body = await req.json().catch(() => ({}));
@@ -761,8 +786,8 @@ Deno.serve(async (req) => {
       if (testPushLast.size > 500) {
         for (const [k, ts] of testPushLast) if (now - ts > 60_000) testPushLast.delete(k);
       }
-      const subs = await rest('portal_push', `?user_id=eq.${who.id}&select=id,endpoint,p256dh,auth,user_id&limit=10`);
-      return json(await deliver(subs, { title: 'Así te llegarán los avisos', body: 'Todo listo: te avisaremos de cada novedad.', url: '/cliente-nuevo/', tag: 'test' }));
+      const [subs, phones] = await Promise.all([rest('portal_push', `?user_id=eq.${who.id}&select=id,endpoint,p256dh,auth,user_id&limit=10`), phonesOf(`user_id=eq.${who.id}`)]);
+      return json(await deliverAll(subs, phones, { title: 'Así te llegarán los avisos', body: 'Todo listo: te avisaremos de cada novedad.', url: '/cliente-nuevo/', tag: 'test' }));
     }
     if (!who.admin) throw new Fail(403, 'Solo el estudio puede hacer esto.');
     if (action === 'invite') return json(await invite(body));

@@ -1,9 +1,10 @@
 // Avisos en el teléfono.
 //
-// La app los crea ella misma: cada cierto tiempo (Android decide cuándo, como muy
-// seguido cada 15 minutos) despierta, mira en Supabase si hay algo nuevo y lo avisa,
-// aunque esté cerrada. Además deja programados, sin depender de Internet, el resumen
-// de la mañana y el recordatorio de cada reunión.
+// Llegan por dos caminos. Al instante: el servidor manda un mensaje silencioso por Firebase,
+// Android despierta la app y ella lo enseña (push.ts). Y de respaldo: cada cierto tiempo
+// (Android decide cuándo, como muy seguido cada 15 minutos) la app mira en Supabase si hay
+// algo nuevo. Lo que llegó por el primero no se repite por el segundo. Además deja
+// programados, sin depender de Internet, el resumen de la mañana y cada reunión.
 //
 // Respeta el horario de No molestar y las categorías apagadas. Lo que ya se avisó se
 // recuerda en el teléfono para no repetirlo.
@@ -13,7 +14,7 @@ import * as BackgroundTask from "expo-background-task";
 import * as Notifications from "expo-notifications";
 import { AndroidImportance } from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
-import { Linking, Platform } from "react-native";
+import { AppState, Linking, Platform } from "react-native";
 
 import { daySummaries } from "./agenda-negocio";
 import { todayIso } from "./format";
@@ -21,10 +22,14 @@ import type { NgData } from "./negocio-types";
 import { DND_STORAGE_KEY, buildUnifiedNotifications, fetchCrossPortalSnapshot, getDndStatus, normalizeDnd } from "./notifications";
 import type { NotificationCategory, NotificationTarget, UnifiedNotification } from "./notifications";
 import { memberCan } from "./portal-perms";
+import { forgetPhone, pausePhone, registerPhone, testPhone } from "./push";
+import { parsePush, pushRef, pushTarget, samePush } from "./push-mensaje";
+import type { PushAviso } from "./push-mensaje";
 import { supabase } from "./supabase";
 import type { PortalDataset, PortalEntry, PortalMeeting } from "./types";
 
 const TASK = "schwarck-avisos";
+const PUSH_TASK = "schwarck-aviso-al-instante";
 const SEEN_KEY = "schwarck:mobile:avisos-vistos:v1";
 const PREFS_KEY = "schwarck:mobile:avisos:v1";
 const CHAT_READ = "schwarck:mobile:chat-read:";
@@ -152,11 +157,44 @@ async function clientNews(userId: string, nowMs: number): Promise<UnifiedNotific
   return out;
 }
 
-async function show(title: string, body: string, data: Record<string, unknown>, urgent: boolean): Promise<void> {
+async function show(title: string, body: string, data: Record<string, unknown>, urgent: boolean, tag?: string): Promise<void> {
   await Notifications.scheduleNotificationAsync({
+    // Con la misma marca, el nuevo sustituye al anterior en vez de amontonarse.
+    ...(tag ? { identifier: tag } : {}),
     content: { title, body, data, sound: "default", color: "#00b8d4" },
     trigger: Platform.OS === "android" ? { channelId: urgent ? "importante" : "general" } : null,
   });
+}
+
+// ── Al instante ──
+
+/** De qué hablan los avisos que acaban de llegar al momento, y cuándo: la revisión no los repite. */
+const pushed = new Map<string, number>();
+const PUSH_FRESH_MS = 10 * 60_000;
+let chatOnScreen: string | null = null;
+/** La conversación que se está leyendo («destino:id»): de esa no hace falta avisar. */
+export function setChatOnScreen(key: string | null): void {
+  chatOnScreen = key;
+}
+
+async function showPush(aviso: PushAviso): Promise<void> {
+  const [prefs, permission, session, rawDnd] = await Promise.all([readAvisosPrefs(), avisosPermission(), supabase.auth.getSession(), AsyncStorage.getItem(DND_STORAGE_KEY)]);
+  if (!prefs.on || permission !== "on" || session.data.session?.user.id !== aviso.user) return;
+  const dnd = normalizeDnd(JSON.parse(rawDnd || "null"));
+  if (getDndStatus(dnd).active && !(dnd.allowUrgent && aviso.urgent)) return;
+
+  const target = pushTarget(aviso);
+  const ref = pushRef(aviso.tag);
+  if (ref) pushed.set(ref, Date.now());
+  const reading = AppState.currentState === "active" && target?.kind === "portal-chat" && chatOnScreen === `${target.target}:${target.targetId}`;
+  if (!reading) {
+    await ensureChannels();
+    await show(aviso.title, aviso.body, target ? { target } : { open: "avisos" }, aviso.urgent, aviso.tag || undefined);
+  }
+  // Se apunta como visto (y, de paso, se avisa de lo demás que hubiera). Si ya había una revisión
+  // en marcha, empezó antes de este aviso: se espera y se hace otra.
+  await running?.catch(() => 0);
+  await checkAvisos({ quiet: AppState.currentState === "active" });
 }
 
 let running: Promise<number> | null = null;
@@ -188,7 +226,8 @@ async function runCheck(quiet: boolean): Promise<number> {
   const silent = getDndStatus(dnd, new Date(nowMs)).active;
   // Lo que se calla por No molestar no se da por visto: sale al acabar el silencio.
   const held = new Set(silent && !quiet && known ? fresh.filter((n) => !(dnd.allowUrgent && n.urgency === "urgent")).map((n) => n.id) : []);
-  const now = known && !quiet ? fresh.filter((n) => !held.has(n.id)) : [];
+  const arrived = (n: UnifiedNotification) => [...pushed].some(([ref, at]) => nowMs - at < PUSH_FRESH_MS && samePush(ref, n));
+  const now = known && !quiet ? fresh.filter((n) => !held.has(n.id) && !arrived(n)) : [];
 
   if (now.length > MAX_AT_ONCE) {
     await show(`${now.length} novedades`, now.slice(0, 4).map((n) => `${n.eyebrow}: ${n.title}`).join("\n"), { open: "avisos" }, now.some((n) => n.urgency === "urgent"));
@@ -261,7 +300,11 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(TASK)) {
       return BackgroundTask.BackgroundTaskResult.Failed;
     }
   });
-  // Con la app abierta manda la campana de dentro; solo suena lo programado.
+  TaskManager.defineTask(PUSH_TASK, async ({ data }) => {
+    const aviso = parsePush(data);
+    if (aviso) await showPush(aviso).catch(() => {});
+  });
+  // Con la app abierta se ve, pero no suena.
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
   });
@@ -272,22 +315,32 @@ export async function syncAvisosTask(): Promise<void> {
   if (Platform.OS === "web") return;
   const [prefs, permission] = await Promise.all([readAvisosPrefs(), avisosPermission()]);
   const want = prefs.on && permission === "on";
-  const has = await TaskManager.isTaskRegisteredAsync(TASK);
+  const [has, hasPush] = await Promise.all([TaskManager.isTaskRegisteredAsync(TASK), TaskManager.isTaskRegisteredAsync(PUSH_TASK)]);
   if (want) {
     await ensureChannels();
     if (!has) await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
-  } else if (has) await BackgroundTask.unregisterTaskAsync(TASK);
+    if (!hasPush) await Notifications.registerTaskAsync(PUSH_TASK);
+    await registerPhone();
+  } else {
+    if (has) await BackgroundTask.unregisterTaskAsync(TASK);
+    if (hasPush) await Notifications.unregisterTaskAsync(PUSH_TASK);
+    await pausePhone().catch(() => {});
+  }
 }
 
 /** Al cerrar sesión no debe quedar nada de esa cuenta. */
 export async function clearAvisos(): Promise<void> {
   if (Platform.OS === "web") return;
-  await Promise.all([Notifications.cancelAllScheduledNotificationsAsync(), Notifications.dismissAllNotificationsAsync(), AsyncStorage.removeItem(SEEN_KEY)]).catch(() => {});
+  await Promise.all([Notifications.cancelAllScheduledNotificationsAsync(), Notifications.dismissAllNotificationsAsync(), AsyncStorage.removeItem(SEEN_KEY), forgetPhone()]).catch(() => {});
 }
 
-/** Un aviso de prueba, para comprobar que suena y se ve. */
-export async function testAviso(): Promise<void> {
+/**
+ * Un aviso de prueba, para comprobar que suena y se ve. Si este teléfono está apuntado, da la
+ * vuelta entera por el servidor y Firebase; si no, lo crea la app.
+ */
+export async function testAviso(live: boolean): Promise<void> {
   await ensureChannels();
+  if (live && (await registerPhone(true)) && (await testPhone()) > 0) return;
   await show("Los avisos funcionan", `Así te llegarán las novedades. Prueba del ${todayIso().split("-").reverse().join("/")}.`, { open: "avisos" }, true);
 }
 

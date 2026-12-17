@@ -10,6 +10,7 @@ const {
   withDangerousMod,
   withMainApplication,
 } = require("expo/config-plugins");
+const { writeFirebaseValues } = require("./firebase-valores");
 
 /** Lo que R8 no debe tocar: [por qué se reconoce, las reglas]. */
 const PROGUARD = [
@@ -53,6 +54,7 @@ module.exports = function withAppUpdater(config) {
       const templates = path.join(root, "plugins", "android-updater");
       const appDir = path.join(mod.modRequest.platformProjectRoot, "app");
       copyRecursive(path.join(templates, "src"), path.join(appDir, "src"));
+      writeFirebaseValues(root, mod.modRequest.platformProjectRoot);
 
       const proguard = path.join(appDir, "proguard-rules.pro");
       if (fs.existsSync(proguard)) {

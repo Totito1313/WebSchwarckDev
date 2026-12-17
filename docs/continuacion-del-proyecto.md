@@ -39,7 +39,7 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Pieza | Carpeta | Estado |
 |---|---|---|
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
-| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.2.0`, `versionCode 3`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
+| Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.2.1`, `versionCode 4`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
 | La web: portada, páginas de las apps, documentos públicos y el panel | `src/`, `index.html`, `portal/`, `apps/`, `admin/`, `worker/` | Panel nuevo en `/admin/` (Inicio, Apps, Negocio y Sitio web; una sola aplicación en `src/ui/panel/`) y estudio de gráficos en `/apps/tienda/` (`src/ui/graficos/`); ver README. El negocio web y el portal antiguo se borraron; `/cliente-nuevo/` está en pausa y solo lleva a la app. Activos: `/`, `/portal/` (alias `/studio/`), `/portal/privacidad/`, `/documento/#token` y `/api/portal-app/version` |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
@@ -213,6 +213,7 @@ npm run typecheck
 npm run test:sync
 npm run test:ajustes
 npm run test:calendario
+npm run test:avisos
 npm run build:apk          # Schwarck-Portal-vX.Y.Z-direct.apk (con autoactualización, en el Escritorio)
 npm run build:aab          # Schwarck-Portal-vX.Y.Z-play.aab (para Google Play, sin REQUEST_INSTALL_PACKAGES)
 npm run build:android-all  # Ambos
@@ -394,8 +395,8 @@ Solo lo puede hacer el dueño. Nada de esto se ha visto funcionar fuera de las p
 - El panel nuevo con la contraseña de verdad: marcar un paso en **Apps › Schwarck Studio › Google Play**, recargar y ver que sigue. En Supabase Auth → URL Configuration, fijar `Site URL = https://schwarckdev.com`.
 - Dar un acceso de prueba desde **Portal › Accesos** y entrar con él en la app. El mensaje manda a `https://schwarckdev.com/portal/`. Ya no hay enlace de acceso sin contraseña: lo abría el portal web y la app no sabe hacerlo.
 - En portales ya existentes previos al 16 dic: pulsar **Transferir calendario** una vez para copiar sus publicaciones e imágenes del bucket `negocio` al bucket `portal`.
-- Instalar `Schwarck-Portal-v1.2.0-direct.apk` y/o subir `Schwarck-Portal-v1.2.0-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
-- Los avisos en un teléfono de verdad, con la cuenta real: activarlos en **Perfil › Notificaciones**, pulsar **Probar** y dejar la app cerrada un rato. Los avisos al segundo, como los de WhatsApp, piden un proyecto gratuito de Firebase del dueño; sin él tardan 15 minutos o más, y algunos fabricantes los frenan si no se quita el ahorro de batería a la app.
+- Instalar `Schwarck-Portal-v1.2.1-direct.apk` y/o subir `Schwarck-Portal-v1.2.1-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
+- Los avisos en un teléfono de verdad, con la cuenta real: activarlos en **Perfil › Notificaciones**, pulsar **Probar** y dejar la app cerrada un rato. Para que lleguen al instante hace falta el proyecto de Firebase del dueño: los pasos, en `docs/avisos-al-instante.md`. Sin él tardan 15 minutos o más. Algunos fabricantes los frenan si no se quita el ahorro de batería a la app.
 - Lo que solo vive en cada teléfono y no pasa por Supabase: tema, orden y accesos de Inicio, bloqueo con huella, búsquedas recientes, qué chats y avisos se han leído, y los ajustes de Nexus y de avisos.
 - Pendiente menor de contrato/paridad: añadir a `shared/sync-contract.json` (y luego a `mobile/` si se necesita edición móvil) los campos JSONB nuevos del 16 dic (`Page.pinnedHome`, `Project.notifyMode`, `Task.currency`, `Task.recurrence`, `Task.notifyMode`, `Task.lastNotifiedAt`, `Expense.recurrence`).
 

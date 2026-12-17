@@ -21,7 +21,7 @@ Aplicación móvil nativa para Android e iOS construida con **Expo SDK 58**, **R
 
 ### Desde la 1.2.0
 
-- **Avisos del teléfono** (`src/lib/avisos.ts`, `src/components/Avisos.tsx`). No usan Firebase: Android despierta la app cada 15 minutos o más (`expo-background-task`), la app mira Supabase y enseña lo nuevo. El resumen de la mañana y los recordatorios de reuniones se dejan programados en el propio teléfono. Se gestionan en **Perfil › Notificaciones**, con un botón **Probar**.
+- **Avisos del teléfono** (`src/lib/avisos.ts`, `src/lib/push.ts`, `src/components/Avisos.tsx`). Llegan al instante por Firebase si la compilación lleva `google-services.json` (cómo se pone, en `docs/avisos-al-instante.md`). De respaldo, Android despierta la app cada 15 minutos o más (`expo-background-task`), la app mira Supabase y enseña lo nuevo. El resumen de la mañana y los recordatorios de reuniones se dejan programados en el propio teléfono. Se gestionan en **Perfil › Notificaciones**, con un botón **Probar**.
   - La tarea se define en `index.ts`, que es la entrada de la app. No la muevas a `_layout.tsx`: con la app cerrada esa pantalla no se carga y la tarea no existiría.
   - Para probarla a mano con la app cerrada: `adb shell cmd jobscheduler run -f -n androidx.work.systemjobscheduler com.schwarckdev.portal <id>` (el id sale en `adb shell dumpsys jobscheduler`). Tras un `am kill`, la primera vez solo recoloca la tarea y la segunda la ejecuta.
 - **Calendario de la empresa** (`src/lib/agenda-negocio.ts`, `src/components/negocio/NegocioCalendario.tsx`): cobros, tareas, seguimientos, entregas, reuniones, publicaciones y campañas en día, semana o mes.

@@ -24,3 +24,5 @@ keystore.properties
 desktop/target/
 *.db-wal
 *.db-shm
+*firebase-adminsdk*.json
+google-services.json

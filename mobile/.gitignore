@@ -23,6 +23,10 @@ keystore.properties
 *.key
 *.mobileprovision
 
+# Firebase: lo descarga el dueño (ver README)
+google-services.json
+*firebase-adminsdk*.json
+
 # Metro
 .metro-health-check*
 

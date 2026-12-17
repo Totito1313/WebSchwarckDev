@@ -26,6 +26,7 @@ import {
   testAviso,
 } from "@/lib/avisos";
 import type { AvisoTap, AvisosPermission, AvisosPrefs } from "@/lib/avisos";
+import { phoneIsLive } from "@/lib/push";
 import { useNegocio } from "@/lib/negocio-store";
 import { useOpenTarget } from "@/lib/open-target";
 import { hapticSuccess, usePortal } from "@/lib/portal-store";
@@ -115,8 +116,12 @@ export function AvisosPanel(): JSX.Element {
   const [permission, setPermission] = useState<AvisosPermission | null>(null);
   const [prefs, setPrefs] = useState<AvisosPrefs>(DEFAULT_AVISOS);
 
+  const [instant, setInstant] = useState(false);
+  const [testing, setTesting] = useState(false);
+
   const look = useCallback(() => {
     void avisosPermission().then(setPermission).catch(() => {});
+    void phoneIsLive().then(setInstant);
   }, []);
   useEffect(() => {
     look();
@@ -131,6 +136,7 @@ export function AvisosPanel(): JSX.Element {
     setPrefs(next);
     void saveAvisosPrefs(next)
       .then(syncAvisosTask)
+      .then(look)
       .then(() => scheduleMornings(source === "live" ? ng : null))
       .catch(() => toast.show({ label: "No se guardó el cambio", variant: "danger" }));
   };
@@ -138,9 +144,23 @@ export function AvisosPanel(): JSX.Element {
     const now = await askAvisos();
     setPermission(now);
     await syncAvisosTask();
+    look();
     if (now === "on") {
       void hapticSuccess();
       toast.show({ label: "Avisos activados", variant: "success" });
+    }
+  };
+
+  const test = async (): Promise<void> => {
+    if (testing) return;
+    setTesting(true);
+    try {
+      await testAviso(mode === "live");
+    } catch (e) {
+      toast.show({ label: e instanceof Error ? e.message : "No se pudo enviar la prueba", variant: "danger" });
+    } finally {
+      setTesting(false);
+      look();
     }
   };
 
@@ -151,10 +171,10 @@ export function AvisosPanel(): JSX.Element {
         <Bubble icon={s.icon} color={s.color} size={36} />
         <View className="min-w-0 flex-1">
           <Text className="text-[13px] font-semibold text-foreground">{s.title}</Text>
-          <Text className="text-[11.5px] text-muted">{s.text}</Text>
+          <Text className="text-[11.5px] text-muted">{permission === "on" && instant ? "Llegan al momento, aunque la app esté cerrada." : s.text}</Text>
         </View>
         {permission === "on" ? (
-          <PillButton label="Probar" size="sm" variant="secondary" onPress={() => void testAviso().catch(() => toast.show({ label: "No se pudo enviar la prueba", variant: "danger" }))} />
+          <PillButton label="Probar" size="sm" variant="secondary" onPress={() => void test()} />
         ) : permission ? (
           <PillButton label={permission === "ask" ? "Activar" : "Ajustes"} size="sm" onPress={() => void allow()} />
         ) : null}

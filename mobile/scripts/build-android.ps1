@@ -22,6 +22,8 @@ function Sync-UpdaterTemplates {
 }
 
 Sync-UpdaterTemplates
+node (Join-Path $mobileRoot 'plugins\firebase-valores.js')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Push-Location $androidDir
 try {
   if ($Target -in @('apk', 'both')) {

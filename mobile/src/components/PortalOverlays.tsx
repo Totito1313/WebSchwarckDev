@@ -88,6 +88,7 @@ import type { PiezaCompartida } from "@/lib/compartir";
 import { ngUid } from "@/lib/negocio-calc";
 import { useOpciones } from "@/lib/opciones";
 import { targetRatingMonth } from "@/lib/portal-perms";
+import { setChatOnScreen } from "@/lib/avisos";
 import { usePortal, usePortalOverlay } from "@/lib/portal-store";
 import { useToast } from "@/components/PortalToast";
 
@@ -2367,6 +2368,11 @@ function ChatHoja({
   const [activeKey, setActiveKey] = useState<string>(
     initialTarget && initialTargetId ? `${initialTarget}:${initialTargetId}` : `portal:${clientId}`,
   );
+  // Mientras se lee una conversación, lo que llegue a ella no necesita aviso.
+  useEffect(() => {
+    setChatOnScreen(activeKey);
+    return () => setChatOnScreen(null);
+  }, [activeKey]);
   const [draftPhotos, setDraftPhotos] = useState<PickedPhoto[]>([]);
   const [draftRefs, setDraftRefs] = useState<ChatRef[]>([]);
   const [pending, setPending] = useState<PendingMessage[]>([]);
