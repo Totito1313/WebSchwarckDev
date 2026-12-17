@@ -86,7 +86,7 @@ const touch = () => {
   say(saveMsg, 'Hay cambios sin guardar.');
 };
 addEventListener('beforeunload', (event) => {
-  if (dirty || dlDirty) event.preventDefault();
+  if (dirty || dlDirty || paDirty) event.preventDefault();
 });
 
 function drawEntries() {
@@ -339,6 +339,83 @@ dlSave.addEventListener('click', async () => {
   }
 });
 
+// ── App Portal (APK) ──
+const paBox = document.querySelector('[data-pa]');
+const paSave = document.querySelector('[data-pa-save]');
+const paMsg = document.querySelector('[data-pa-msg]');
+let portalApp = null;
+let paDirty = false;
+
+const paTouch = () => {
+  paDirty = true;
+  if (paSave) paSave.disabled = false;
+  if (paMsg) say(paMsg, 'Hay cambios sin publicar.');
+};
+
+function drawPortalApp() {
+  if (!paBox || !portalApp) return;
+  const field = (label, input, hint) => el('label', { className: 'adm-field' }, el('span', { textContent: label }), input, hint ? el('small', { className: 'adm-hint', textContent: hint }) : '');
+  const textIn = (key, opts = {}) => {
+    const input = el('input', { type: opts.type || 'text', value: portalApp[key] ?? '', ...opts });
+    input.addEventListener('input', () => {
+      portalApp[key] = opts.type === 'number' ? (input.value === '' ? '' : Number(input.value)) : input.value.trim();
+      paTouch();
+    });
+    return input;
+  };
+  const notesIn = el('textarea', { rows: 5, value: (portalApp.notes || []).join('\n'), placeholder: 'Una mejora por línea…' });
+  notesIn.addEventListener('input', () => {
+    portalApp.notes = notesIn.value.split('\n').map((l) => l.trim()).filter(Boolean);
+    paTouch();
+  });
+  const reqIn = el('input', { type: 'checkbox', checked: Boolean(portalApp.required) });
+  reqIn.addEventListener('input', () => {
+    portalApp.required = reqIn.checked;
+    paTouch();
+  });
+  const mb = Number(portalApp.sizeBytes) > 0 ? ` (${(Number(portalApp.sizeBytes) / 1048576).toFixed(1)} MB)` : '';
+  paBox.replaceChildren(
+    el('section', { className: 'adm-entry' },
+      el('div', { className: 'adm-row' },
+        field('Versión visible', textIn('versionName', { maxLength: 32, placeholder: '1.2.0' }), 'Coincide con versionName en app.json / build.gradle.'),
+        field('Código (versionCode)', textIn('versionCode', { type: 'number', min: 1, step: 1, placeholder: '3' }), 'Debe subir en cada versión nueva; la app compara este número.'),
+        field('Fecha', textIn('releasedAt', { type: 'date' })),
+      ),
+      field('Enlace HTTPS directo del APK', textIn('apkUrl', { inputMode: 'url', maxLength: 1000, placeholder: 'https://…/Schwarck-Portal-v1.2.0-direct.apk' }), 'Los APK (~40–60 MB) superan el límite de 25 MB de Cloudflare Workers: súbelo a Cloudflare R2 o a un release público y pega aquí el enlace directo.'),
+      el('div', { className: 'adm-row is-two' },
+        field('Huella SHA-256 (opcional, recomendada)', textIn('sha256', { maxLength: 64, placeholder: '64 caracteres hex…' }), 'La app verifica la descarga antes de abrir el instalador. La imprime el script de compilación.'),
+        field(`Tamaño en bytes (opcional)${mb}`, textIn('sizeBytes', { type: 'number', min: 0, step: 1, placeholder: '58000000' }), 'Se muestra al usuario antes de descargar.'),
+      ),
+    ),
+    el('section', { className: 'adm-entry' },
+      field('Novedades (una por línea)', notesIn, 'Se muestran dentro del aviso «Nueva versión disponible».'),
+      el('div', { className: 'adm-row is-two' },
+        field('Versión mínima obligatoria (versionCode)', textIn('minVersionCode', { type: 'number', min: 0, step: 1, placeholder: '1' }), 'Quien tenga un versionCode menor no podrá omitir la actualización.'),
+        field('Enlace de Google Play (para el AAB)', textIn('playUrl', { inputMode: 'url', maxLength: 500, placeholder: 'https://play.google.com/store/apps/details?id=com.schwarckdev.portal' }), 'En la versión de Play Store nunca se descarga un APK; solo abre la ficha.'),
+      ),
+      el('div', { className: 'adm-entry-foot' },
+        el('label', { className: 'adm-check' }, reqIn, 'Actualización obligatoria para todas las versiones anteriores'),
+      ),
+    ),
+  );
+}
+
+if (paSave) {
+  paSave.addEventListener('click', async () => {
+    paSave.disabled = true;
+    say(paMsg, 'Publicando…');
+    try {
+      portalApp = await api('/portal-app', { method: 'PUT', body: portalApp });
+      paDirty = false;
+      say(paMsg, 'Publicado. Las apps lo verán en un minuto como mucho.', 'ok');
+      drawPortalApp();
+    } catch (err) {
+      paSave.disabled = false;
+      say(paMsg, err.message, 'error');
+    }
+  });
+}
+
 // ── Arranque ──
 // El panel solo se enseña con los datos cargados: un panel vacío por un fallo de red
 // invitaría a guardar encima de todas las novedades.
@@ -348,8 +425,9 @@ async function openPanel() {
   let log;
   let revs;
   let dl;
+  let pa;
   try {
-    [log, revs, dl] = await Promise.all([api('/changelog'), api('/reviews'), api('/download')]);
+    [log, revs, dl, pa] = await Promise.all([api('/changelog'), api('/reviews'), api('/download'), api('/portal-app')]);
   } catch (err) {
     if (views.loading.hidden) return; // la sesión caducó: ya se está pidiendo la contraseña
     loadingNote.textContent = `No se pudieron cargar los datos (${err.message}). Recarga la página.`;
@@ -367,9 +445,15 @@ async function openPanel() {
     dlSave.disabled = true;
     say(dlMsg, '');
   }
+  if (!paDirty && pa) {
+    portalApp = pa;
+    if (paSave) paSave.disabled = true;
+    if (paMsg) say(paMsg, '');
+  }
   drawEntries();
   drawReviews();
   drawDownload();
+  drawPortalApp();
   show('panel');
 }
 

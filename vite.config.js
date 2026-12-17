@@ -40,6 +40,7 @@ export default defineConfig({
         perfil: page('admin/perfil/index.html'),
         ui: page('admin/ui/index.html'),
         clienteNuevo: page('cliente-nuevo/index.html'),
+        portalPrivacidad: page('portal/privacidad/index.html'),
         apps: page('apps/index.html'),
         tienda: page('apps/tienda/index.html'),
         cliente: page('cliente/index.html'),

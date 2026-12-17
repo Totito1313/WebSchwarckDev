@@ -6,6 +6,7 @@
 // Almacén: un espacio KV enlazado como SITE.
 //   changelog            lista de novedades (JSON). Si falta, vale data/changelog.json
 //   cerofiao:download    el botón de descarga de CeroFiao: estado, enlaces y textos
+//   portal:app:release   última versión del APK de Schwarck · Mi proyecto (autoactualización)
 //   review:<id>          una reseña; todo su contenido va en los metadatos de la
 //                        clave, así listar las reseñas es una sola lectura
 //   reviews:public       las aprobadas, ya ordenadas, para servirlas de una lectura
@@ -30,6 +31,7 @@
 // CEROFIAO_AI_KEY abre el modelo en línea de CeroFiao (/api/cerofiao/ai, ver abajo).
 
 import seed from '../data/changelog.json';
+import portalAppSeed from '../data/portal-app.json';
 
 const enc = new TextEncoder();
 const SESSION_HOURS = 12;
@@ -81,6 +83,12 @@ async function route(request, env, url, ctx) {
   }
   if (pathname === '/api/download' && method === 'GET') {
     return json(await readDownload(env), 200, { 'cache-control': 'public, max-age=60' });
+  }
+  if (pathname === '/api/portal-app/version' && method === 'GET') {
+    return json(await readPortalRelease(env), 200, {
+      'cache-control': 'public, max-age=60',
+      'access-control-allow-origin': '*',
+    });
   }
   if (pathname === '/api/perfil/foto' && (method === 'GET' || method === 'HEAD')) return publicPhoto(request, env);
   if (pathname === '/api/reviews' && method === 'GET') return publicReviews(env);
@@ -294,6 +302,90 @@ function validateDownload(body) {
   if (out.mode === 'play' && !out.playUrl) throw new HttpError(400, 'Para «En Google Play» falta el enlace de la ficha.');
   if (out.mode === 'test' && !out.testUrl) throw new HttpError(400, 'Para «Prueba abierta» falta el enlace para unirse.');
   return out;
+}
+
+// ── Última versión del APK del Portal (autoactualización en Android) ──
+//
+// La app «Schwarck · Mi proyecto» (distribución directa APK) consulta /api/portal-app/version
+// al abrirse. El archivo .apk suele pesar ~40–60 MB (por encima del tope de 25 MB de los
+// archivos estáticos de Cloudflare Workers), así que aquí se guarda el enlace HTTPS directo
+// (Cloudflare R2, GitHub Releases o similar) junto con la versión, notas y huella SHA-256.
+
+const PORTAL_APP_KEY = 'portal:app:release';
+const PORTAL_APP_DEFAULT = {
+  versionCode: 1,
+  versionName: '1.0.0',
+  minVersionCode: 1,
+  required: false,
+  apkUrl: '',
+  sha256: '',
+  sizeBytes: 0,
+  playUrl: 'https://play.google.com/store/apps/details?id=com.schwarckdev.portal',
+  notes: [],
+  releasedAt: '',
+  ...portalAppSeed,
+};
+
+async function readPortalRelease(env) {
+  const saved = env.SITE ? await env.SITE.get(PORTAL_APP_KEY, 'json') : null;
+  return { ...PORTAL_APP_DEFAULT, ...(saved && typeof saved === 'object' ? saved : {}) };
+}
+
+function validatePortalRelease(body) {
+  const versionCode = Number(body?.versionCode);
+  if (!Number.isInteger(versionCode) || versionCode < 1 || versionCode > 999999) {
+    throw new HttpError(400, 'El código de versión (versionCode) debe ser un número entero entre 1 y 999999.');
+  }
+  const versionName = clean(body?.versionName).replace(/\s+/g, ' ');
+  if (!versionName || versionName.length > 32) {
+    throw new HttpError(400, 'Escribe un nombre de versión válido (por ejemplo, 1.2.0).');
+  }
+  const minRaw = body?.minVersionCode === '' || body?.minVersionCode == null ? 0 : Number(body.minVersionCode);
+  if (!Number.isInteger(minRaw) || minRaw < 0 || minRaw > versionCode) {
+    throw new HttpError(400, 'La versión mínima obligatoria debe estar entre 0 y el versionCode actual.');
+  }
+  const httpsUrl = (value, label, max) => {
+    const text = clean(value);
+    if (!text) return '';
+    if (text.length > max) throw new HttpError(400, `${label}: como mucho ${max} caracteres.`);
+    let u;
+    try {
+      u = new URL(text);
+    } catch {
+      throw new HttpError(400, `${label}: no es una URL válida.`);
+    }
+    if (u.protocol !== 'https:') throw new HttpError(400, `${label}: debe empezar por https://.`);
+    return u.toString();
+  };
+  const shaRaw = clean(body?.sha256).toLowerCase();
+  if (shaRaw && !/^[a-f0-9]{64}$/.test(shaRaw)) {
+    throw new HttpError(400, 'La huella SHA-256 debe tener exactamente 64 caracteres hexadecimales (o dejarse vacía).');
+  }
+  const sizeRaw = body?.sizeBytes === '' || body?.sizeBytes == null ? 0 : Number(body.sizeBytes);
+  if (!Number.isInteger(sizeRaw) || sizeRaw < 0 || sizeRaw > 500_000_000) {
+    throw new HttpError(400, 'El tamaño en bytes debe ser un entero positivo (máx. 500 MB).');
+  }
+  const rawNotes = Array.isArray(body?.notes) ? body.notes : String(body?.notes ?? '').split('\n');
+  const notes = rawNotes
+    .map((line) => clean(line).replace(/\s+/g, ' ').slice(0, 200))
+    .filter(Boolean)
+    .slice(0, 20);
+  const releasedAt = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.releasedAt ?? '').trim())
+    ? String(body.releasedAt).trim()
+    : new Date().toISOString().slice(0, 10);
+  return {
+    versionCode,
+    versionName,
+    minVersionCode: minRaw,
+    required: Boolean(body?.required),
+    apkUrl: httpsUrl(body?.apkUrl, 'Enlace del APK', 1000),
+    sha256: shaRaw,
+    sizeBytes: sizeRaw,
+    playUrl: httpsUrl(body?.playUrl, 'Enlace de Google Play', 500),
+    notes,
+    releasedAt,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 // ── Perfil público: la foto del titular ──
@@ -1090,6 +1182,13 @@ async function admin(request, env, url) {
     const download = validateDownload(await readJson(request, 4000));
     await env.SITE.put(DOWNLOAD_KEY, JSON.stringify(download));
     return json(download);
+  }
+
+  if (path === '/portal-app' && method === 'GET') return json(await readPortalRelease(env));
+  if (path === '/portal-app' && method === 'PUT') {
+    const rel = validatePortalRelease(await readJson(request, 8000));
+    await env.SITE.put(PORTAL_APP_KEY, JSON.stringify(rel));
+    return json(rel);
   }
 
   if (path === '/perfil' && method === 'GET') return json({ photo: await photoMeta(env) });

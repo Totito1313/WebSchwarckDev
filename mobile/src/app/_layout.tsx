@@ -9,6 +9,8 @@ import { useUniwind } from "uniwind";
 
 import { RootToastBridge } from "@/components/PortalToast";
 import { BiometricLockScreen } from "@/components/PortalUI";
+import { UpdateModal } from "@/components/UpdateModal";
+import { checkForUpdate } from "@/lib/app-updater";
 import { NegocioProvider } from "@/lib/negocio-store";
 import { PortalProvider, usePortal } from "@/lib/portal-store";
 import LoginScreen from "./login";
@@ -27,6 +29,12 @@ function AppShell(): JSX.Element {
       void unlockWithBiometrics();
     }
   }, [booting, authenticated, locked, unlockWithBiometrics]);
+
+  useEffect(() => {
+    if (!booting) {
+      void checkForUpdate();
+    }
+  }, [booting]);
 
   const barStyle = theme === "dark" ? "light" : "dark";
 
@@ -109,6 +117,7 @@ export default function RootLayout(): JSX.Element {
         <PortalProvider>
           <NegocioProvider>
             <AppShell />
+            <UpdateModal />
           </NegocioProvider>
         </PortalProvider>
       </HeroUINativeProvider>

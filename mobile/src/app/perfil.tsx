@@ -1,8 +1,8 @@
 import { useRouter } from "expo-router";
 import { ScrollShadow, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
-import { useState } from "react";
-import { Linking, ScrollView, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Linking, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -22,6 +22,8 @@ import {
 } from "@/components/PortalUI";
 import type { IoniconName } from "@/components/PortalUI";
 import { DndConfigPanel } from "@/components/NotificationCenterHoja";
+import { checkForUpdate, getAppBuildInfo } from "@/lib/app-updater";
+import type { AppBuildInfo } from "@/lib/app-updater";
 import { formatDateTime } from "@/lib/format";
 import { NOTIFICATION_CATEGORIES } from "@/lib/notifications";
 import { usePortal } from "@/lib/portal-store";
@@ -82,6 +84,36 @@ export default function PerfilScreen(): JSX.Element {
   const [address, setAddress] = useState(client?.address || "");
   const [description, setDescription] = useState(client?.description || "");
   const [savingBiz, setSavingBiz] = useState(false);
+  const [appInfo, setAppInfo] = useState<AppBuildInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void getAppBuildInfo().then((info) => {
+      if (alive) setAppInfo(info);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function handleCheckUpdate(): Promise<void> {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForUpdate({ force: true, manual: true });
+      if (res.kind === "up_to_date") {
+        toast.show({
+          label: `Tienes la última versión (v${res.info.versionName})`,
+          variant: "success",
+        });
+      } else if (res.kind === "error") {
+        toast.show({ label: res.message, variant: "danger" });
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
 
   function startEditBiz(): void {
     setIndustry(client?.industry || "");
@@ -517,6 +549,30 @@ export default function PerfilScreen(): JSX.Element {
                 }}
               />
             </View>
+
+            {Platform.OS === "android" ? (
+              <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-surface-secondary p-3">
+                <Bubble icon="sparkles-outline" color={accent} size={36} />
+                <View className="min-w-0 flex-1">
+                  <Text className="text-[13px] font-semibold text-foreground">
+                    Actualizaciones de la app
+                  </Text>
+                  <Text className="text-[11.5px] text-muted">
+                    {appInfo
+                      ? `v${appInfo.versionName} (${appInfo.versionCode}) · ${appInfo.distChannel === "play" ? "Google Play" : "Instalación directa"}`
+                      : "Comprobar si hay una versión nueva"}
+                  </Text>
+                </View>
+                <PillButton
+                  label={checkingUpdate ? "…" : "Buscar"}
+                  icon="refresh-outline"
+                  size="sm"
+                  variant="secondary"
+                  isLoading={checkingUpdate}
+                  onPress={() => void handleCheckUpdate()}
+                />
+              </View>
+            ) : null}
           </View>
         </Widget>
 
@@ -577,7 +633,8 @@ export default function PerfilScreen(): JSX.Element {
         />
 
         <Text className="text-center text-[11px] text-muted">
-          Schwarck Dev · Portal móvil v1.0
+          Schwarck Dev · Portal móvil v{appInfo?.versionName ?? "1.1.0"}
+          {appInfo ? ` (${appInfo.versionCode})` : ""}
         </Text>
         </ScrollView>
       </ScrollShadow>

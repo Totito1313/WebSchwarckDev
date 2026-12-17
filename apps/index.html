@@ -67,6 +67,7 @@
       <button type="button" role="tab" id="tab-changelog" aria-selected="true" aria-controls="pane-changelog" data-tab="changelog">Novedades</button>
       <button type="button" role="tab" id="tab-reviews" aria-selected="false" aria-controls="pane-reviews" data-tab="reviews">Reseñas <span class="adm-badge" data-pending hidden></span></button>
       <button type="button" role="tab" id="tab-download" aria-selected="false" aria-controls="pane-download" data-tab="download">Botón de descarga</button>
+      <button type="button" role="tab" id="tab-portal-app" aria-selected="false" aria-controls="pane-portal-app" data-tab="portal-app">App Portal (APK)</button>
     </div>
 
     <div id="pane-changelog" role="tabpanel" aria-labelledby="tab-changelog" data-pane="changelog">
@@ -111,6 +112,19 @@
       </div>
       <p class="adm-msg" role="status" data-dl-msg></p>
       <div class="adm-dl" data-dl></div>
+    </div>
+    <div id="pane-portal-app" role="tabpanel" aria-labelledby="tab-portal-app" data-pane="portal-app" hidden>
+      <div class="adm-bar">
+        <div>
+          <h1>Actualizaciones de Schwarck · Mi proyecto</h1>
+          <p>Al abrir la app instalada por APK, comprueba esta versión y ofrece descargarla e instalarla sola. <a href="/api/portal-app/version" target="_blank" rel="noopener">Ver JSON público</a></p>
+        </div>
+        <div class="adm-actions">
+          <button class="btn dark" type="button" data-pa-save disabled>Publicar versión</button>
+        </div>
+      </div>
+      <p class="adm-msg" role="status" data-pa-msg></p>
+      <div class="adm-dl" data-pa></div>
     </div>
   </section>
 </main>

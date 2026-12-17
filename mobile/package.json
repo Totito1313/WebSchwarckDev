@@ -1,6 +1,6 @@
 {
   "name": "mobile",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -12,6 +12,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
+    "build:apk": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target apk",
+    "build:aab": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target aab",
+    "build:android-all": "powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1 -Target both",
     "test:sync": "node --experimental-strip-types --no-warnings scripts/prueba-sync.mjs",
     "test:ajustes": "node --experimental-strip-types --no-warnings scripts/prueba-ajustes.mjs"
   },
