@@ -1,12 +1,15 @@
 // Página /portal/ (Schwarck Studio · Mi proyecto):
 // - Selector «Vista cliente» / «Vista estudio» en el teléfono del hero.
+// - Galería de pantallas.
 // - Carga en vivo de /api/portal-app/version para botón APK, Google Play, SHA-256 y novedades.
+
+import { initStrips } from './strip.js';
 
 const modes = [...document.querySelectorAll('[data-pp-mode]')];
 const views = [...document.querySelectorAll('[data-pp-view]')];
 const frameLabel = document.querySelector('[data-pp-label]');
 const frameMeta = document.querySelector('[data-pp-meta]');
-let currentVersion = '1.1.0';
+let currentVersion = '1.2.1';
 
 function setPreviewMode(mode) {
   for (const b of modes) {
@@ -27,6 +30,8 @@ function setPreviewMode(mode) {
   }
 }
 
+initStrips();
+
 for (const b of modes) {
   b.addEventListener('click', () => setPreviewMode(b.dataset.ppMode));
 }
@@ -39,8 +44,8 @@ function fmtMb(bytes) {
 
 function applyRelease(rel) {
   if (!rel || typeof rel !== 'object') return;
-  const ver = String(rel.versionName || '').trim() || '1.1.0';
-  const code = Number(rel.versionCode) || 2;
+  const ver = String(rel.versionName || '').trim() || '1.2.1';
+  const code = Number(rel.versionCode) || 4;
   const size = fmtMb(rel.sizeBytes);
   currentVersion = ver;
 
