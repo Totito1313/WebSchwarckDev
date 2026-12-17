@@ -717,6 +717,51 @@ fn shots() {
             a.go_section(Section::Resumen, cx);
         });
     }
+    if s.wanted("doc-propuesta-aceptada") || s.wanted("editor-propuesta-larga") {
+        s.app(|a, _, cx| {
+            let mut d = a.ed_new_doc("proposal");
+            schwarck_core::editor::apply_template(&mut d, "web");
+            d["status"] = serde_json::json!("sent");
+            d["title"] = serde_json::json!("Plan mensual de crecimiento y soporte");
+            d["currency"] = serde_json::json!("EUR");
+            d["equiv"] = serde_json::json!({ "currency": "USD", "rate": 1.08, "source": "BCV", "date": today_iso() });
+            d["share"] = serde_json::json!({ "token": "AbCdEfGhIjKlMnOpQrStUvWxYz012345", "hasPassword": false });
+            d["customer"] = serde_json::json!({
+                "name": "Lucía Navarro",
+                "company": "Estudio Norte Creativo, S.L.",
+                "taxId": "B99001122",
+                "email": "lucia@estudionorte.example",
+                "phone": "+34 600 000 123",
+                "address": "Avenida de la Brisa del Norte, Número 48, Piso 4\n28001 Madrid (Comunidad de Madrid)"
+            });
+            schwarck_core::editor::substitute_customer_name(&mut d);
+            let saved = a.db.save_doc_value(&d).expect("propuesta aceptada");
+            let _ = a.db.apply_remote_crm_row("crm_doc_events", "ev_shot_v", &serde_json::json!({ "id": "ev_shot_v", "doc_id": saved.id, "event_type": "viewed", "occurred_at": "2026-12-31T08:01:00Z" }), "2026-12-31T08:01:00Z", None);
+            let _ = a.db.apply_remote_crm_row("crm_doc_events", "ev_shot_a", &serde_json::json!({ "id": "ev_shot_a", "doc_id": saved.id, "event_type": "accepted", "actor_name": "Lucía Navarro", "mode": "typed", "occurred_at": "2026-12-31T08:05:00Z" }), "2026-12-31T08:05:00Z", None);
+            a.refresh_data();
+            a.open_doc(&saved.id, cx);
+        });
+        if s.wanted("doc-propuesta-aceptada") {
+            s.shot("doc-propuesta-aceptada", 1040.0);
+        }
+        if s.wanted("editor-propuesta-larga") {
+            s.app(|a, _, cx| {
+                if let Some(id) = a.doc_page.clone() {
+                    a.open_doc_editor(&id, cx);
+                }
+            });
+            s.app(|a, _, cx| {
+                a.doc_edit.panel = None;
+                cx.notify();
+            });
+            s.shot("editor-propuesta-larga", 920.0);
+        }
+        s.app(|a, _, cx| {
+            a.editing_doc_id = None;
+            a.doc_page = None;
+            a.go_section(Section::Resumen, cx);
+        });
+    }
     if s.wanted("ventana-servicio") {
         s.app(|a, w, cx| {
             a.go_section(Section::Catalogo, cx);

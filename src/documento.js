@@ -369,9 +369,22 @@ function applyAndScroll(next) {
   });
 }
 
+const EXTRA_FONTS = {
+  dm: 'https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap',
+  mono: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap',
+};
+const loadedFonts = new Set();
+function ensureDocFont(fontKey) {
+  const href = EXTRA_FONTS[fontKey];
+  if (!href || loadedFonts.has(fontKey)) return;
+  loadedFonts.add(fontKey);
+  document.head.appendChild(el('link', { rel: 'stylesheet', href }));
+}
+
 function render(payload) {
   currentData = payload;
   const { doc, business = {}, response = {}, drawn = null } = payload;
+  ensureDocFont(doc?.style?.font);
   isSignFormBusy = () => false;
   const title = `${DOC_TITLE[doc.type] || 'Documento'} ${doc.number || ''}`.trim();
   document.title = [doc.type === 'proposal' && doc.title ? doc.title : title, business.name].filter(Boolean).join(' · ');
