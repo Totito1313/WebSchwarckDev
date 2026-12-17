@@ -5,23 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Tu proyecto | Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#f1f2f3">
-  <!-- useTheme de HeroUI guarda el tema en «heroui-theme»; esto lo aplica antes del primer pintado. -->
-  <script>try{var t=localStorage.getItem('heroui-theme')||'system';if(t==='system')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t);document.documentElement.classList.add(t);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#000000':'#f1f2f3'}catch(e){}</script>
+  <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
+  <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <!-- Se instala en el teléfono (o en el ordenador) como app: ver src/ui/kit/install.js. -->
-  <link rel="manifest" href="/cliente-nuevo/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/cliente/icon-192.png">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Mi proyecto">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preconnect" href="https://zblcnysojrogwbflived.supabase.co">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/src/studio.css">
+  <link rel="stylesheet" href="/src/admin.css">
+  <link rel="stylesheet" href="/src/panel.css">
+  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="bg-background text-foreground">
-  <noscript>Esta app necesita JavaScript.</noscript>
-  <div id="root"></div>
-  <script type="module" src="/src/ui/portal/main.jsx"></script>
+<body class="pn">
+<!--
+  El portal web de clientes está en pausa: todo pasó a la app «Schwarck · Mi proyecto».
+  Su código sigue en src/ui/portal/ por si vuelve; esta página solo lleva a la app.
+-->
+<main class="wrap pg" style="max-width: 560px; min-height: 100svh; align-content: center; padding-block: 48px">
+  <section class="pg-card" style="justify-items: center; text-align: center; padding: 36px 28px">
+    <img src="/cliente/icon-192.png" alt="" width="72" height="72" style="border-radius: 18px">
+    <h1 style="font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Tu proyecto ahora está en la app</h1>
+    <p>Avances, calendario de contenido, peticiones y documentos, en «Schwarck · Mi proyecto». Entra con el mismo correo y la misma contraseña.</p>
+    <a class="btn dark" href="/portal/">Descargar la app</a>
+    <p class="pg-note">¿Buscas una factura o una cotización? Ábrela con el enlace que te enviamos.</p>
+  </section>
+</main>
+<script type="module" src="/src/pausa.js"></script>
 </body>
 </html>

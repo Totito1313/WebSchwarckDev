@@ -11,7 +11,7 @@ import { KpiGroup, Widget } from '../../pro/index.js';
 import { ago, dueText, hostOf, money, safeUrl, shortDate } from '../../../portal/kit.js';
 import { DOC_TYPE, EXPECTS, PRIORITY, RESOURCE_KIND, SENT_KIND, app, can, commentsOf, docState, has, isMine, removeLocal, signPaths, urlOf } from '../../../portal/state.js';
 import { go, refresh, save, usePortal } from '../store.js';
-import { ConfirmDialog } from '../../negocio/fields.jsx';
+import { ConfirmDialog } from '../../kit/fields.jsx';
 import { Bubble, Ico, Tone, openFile, sizeOf } from '../ui.jsx';
 import { RecursoModal } from './Crear.jsx';
 import { approveTask, edit } from '../estudio/Editores.jsx';

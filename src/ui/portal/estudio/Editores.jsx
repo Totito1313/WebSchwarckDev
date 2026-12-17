@@ -35,7 +35,7 @@ import {
   urlOf,
 } from '../../../portal/state.js';
 import { refresh } from '../store.js';
-import { ConfirmDialog, DateInput, FormModal, SelectField } from '../../negocio/fields.jsx';
+import { ConfirmDialog, DateInput, FormModal, SelectField } from '../../kit/fields.jsx';
 import { SwitchField } from '../../kit/SwitchField.jsx';
 import { FilePick } from '../screens/Enviar.jsx';
 import { LeadModal } from '../screens/Crear.jsx';

@@ -9,7 +9,7 @@ import { addDays, hostOf, safeUrl, todayKey } from '../../../portal/kit.js';
 import { safeName } from '../../../portal/data.js';
 import { CHANNEL, FORMAT, LEAD_SOURCE, LEAD_STAGE, app, myName, upsertLocal } from '../../../portal/state.js';
 import { refresh } from '../store.js';
-import { AmountField, DateInput, FormModal, SelectField } from '../../negocio/fields.jsx';
+import { AmountField, DateInput, FormModal, SelectField } from '../../kit/fields.jsx';
 import { FilePick } from './Enviar.jsx';
 
 const fail = (title, err) => {

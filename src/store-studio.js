@@ -1,14 +1,15 @@
 // Estudio de gráficos para Google Play: los controles, la vista previa y las descargas.
 // El dibujo está en store-render.js y los formatos de archivo en store-export.js.
 
+import './panel-shell.js';
 import { initTheme } from './theme.js';
 import { KINDS, TEMPLATES, BACKGROUNDS, DECOS, FONT_NAMES, defaults, render, templateOf, shotsOf } from './store-render.js';
 import { encode, zip, saveBlob } from './store-export.js';
 
 initTheme();
 
-// ── Capturas disponibles ──
-const LIBRARY = [
+// ── Capturas disponibles (por app: ?app=cerofiao o ?app=studio) ──
+const CEROFIAO_LIBRARY = [
   { id: 'home', name: 'Inicio', dark: true },
   { id: 'cuentas', name: 'Cuentas', dark: true },
   { id: 'historial', name: 'Historial', dark: true },
@@ -22,7 +23,7 @@ const LIBRARY = [
   { id: 'escaner-lista', name: 'Escáner: productos', dark: false },
   { id: 'datos', name: 'Respaldo', dark: true },
 ];
-const SUGGESTED = [
+const CEROFIAO_SUGGESTED = [
   { shot: 'home', title: 'Tus cuentas, en la moneda que sea', subtitle: 'Bolívares, dólares, euros y USDT' },
   { shot: 'conversor', title: 'La tasa del día, sin buscarla', subtitle: 'Dólar y euro BCV, USDT y EURI' },
   { shot: 'deudas', title: 'Quién te debe y a quién le debes', subtitle: 'Con cuotas, vencimientos y mora' },
@@ -32,6 +33,59 @@ const SUGGESTED = [
   { shot: 'analiticas', title: 'Tu mes, de un vistazo', subtitle: 'Ingresos, gastos y cierre proyectado' },
   { shot: 'datos', title: 'Tus datos se quedan contigo', subtitle: 'Sin cuenta, sin anuncios y con respaldo' },
 ];
+const APPS = {
+  cerofiao: {
+    name: 'CeroFiao', file: 'cerofiao', base: '/img/cerofiao/store', logo: '/img/cerofiao/logo.svg', key: 'store-studio-v1',
+    library: CEROFIAO_LIBRARY, suggested: CEROFIAO_SUGGESTED, preset: {},
+  },
+  studio: {
+    name: 'Schwarck', file: 'schwarck-studio', base: '/img/studio/store', logo: null, key: 'store-studio-studio-v1',
+    library: [
+      { id: 'inicio', name: 'Inicio', dark: false },
+      { id: 'marketing', name: 'Marketing', dark: false },
+      { id: 'pieza', name: 'Pieza para aprobar', dark: false },
+      { id: 'resultados', name: 'Resultados', dark: false },
+      { id: 'peticiones', name: 'Peticiones', dark: false },
+      { id: 'documentos', name: 'Documentos', dark: false },
+      { id: 'oscuro', name: 'Modo oscuro', dark: false },
+      { id: 'estudio', name: 'Modo estudio', dark: false },
+    ],
+    suggested: [
+      { shot: 'inicio', title: 'Tu proyecto, al día', subtitle: 'Avances, avisos y lo que falta' },
+      { shot: 'marketing', title: 'Tu calendario de contenido', subtitle: 'Cada pieza, en su día' },
+      { shot: 'pieza', title: 'Aprueba con un toque', subtitle: 'O pide ajustes con una nota' },
+      { shot: 'resultados', title: 'Cómo le va a tu marca', subtitle: 'Alcance, seguidores, leads y ventas' },
+      { shot: 'peticiones', title: 'Lo que el estudio necesita', subtitle: 'Respóndelo desde el teléfono' },
+      { shot: 'documentos', title: 'Facturas y documentos', subtitle: 'Todo en un solo sitio' },
+      { shot: 'oscuro', title: 'También en oscuro', subtitle: 'Claro, oscuro o automático' },
+      { shot: 'estudio', title: 'Y el modo estudio', subtitle: 'Todos tus clientes en una app' },
+    ],
+    preset: {
+      phone: { title: 'Tu proyecto, al día', subtitle: 'Avances, calendario y entregas', shots: ['inicio', 'marketing', 'pieza'] },
+      feature: { title: 'Tu proyecto, al día', subtitle: 'Avances, calendario de contenido y entregas en una app', shots: ['inicio', 'marketing', 'resultados', 'peticiones', 'documentos'] },
+    },
+  },
+};
+const APP = APPS[new URLSearchParams(location.search).get('app')] || APPS.cerofiao;
+const LIBRARY = APP.library;
+const SUGGESTED = APP.suggested;
+const preset = (kind) => defaults(kind, APP.preset);
+
+// La miga de pan y el texto de arriba dicen de qué app son los gráficos.
+{
+  const id = APP === APPS.studio ? 'studio' : 'cerofiao';
+  const crumb = document.querySelector('[data-crumb-app]');
+  if (crumb) {
+    crumb.textContent = id === 'studio' ? 'Schwarck Studio' : 'CeroFiao';
+    crumb.href = `/apps/#${id}/graficos`;
+  }
+  const lead = document.querySelector('[data-st-lead]');
+  if (lead && id === 'studio') lead.textContent = 'Compón las imágenes de la ficha con las capturas de la demo de Schwarck Studio y descárgalas en el tamaño exacto que pide Play. Todo se dibuja en tu navegador: nada se sube a ningún sitio.';
+  // Studio no tiene capturas oscuras aparte: el selector Claras/Oscuras sobra.
+  const themes = document.querySelector('[data-shot-theme]')?.parentElement;
+  if (themes && id === 'studio') themes.hidden = true;
+  document.title = `Gráficos para Play · ${id === 'studio' ? 'Schwarck Studio' : 'CeroFiao'} | Schwarck`;
+}
 // Cada idea es un estilo completo: plantilla, fondo, adorno y, si hace falta, marco y letra.
 const idea = (template, bg, deco = 'ninguno', more = {}) => ({ template, bg, deco, frame: 'dark', ...more });
 const IDEAS = {
@@ -53,21 +107,21 @@ const SLOT_NAMES = ['Principal', 'Segunda', 'Tercera', 'Cuarta', 'Quinta'];
 const MAX_SERIES = 8;
 
 // ── Estado ──
-const KEY = 'store-studio-v1';
+const KEY = APP.key;
 const uploads = new Map(); // id -> URL de objeto (solo en esta pestaña)
 const state = load();
 const cfg = () => state.cfg[state.kind];
 let slot = 0; // qué captura de la plantilla se está eligiendo
 
 function load() {
-  const fresh = { kind: 'phone', shotTheme: 'light', cfg: { phone: defaults('phone'), feature: defaults('feature') }, series: [], editing: null };
+  const fresh = { kind: 'phone', shotTheme: 'light', cfg: { phone: preset('phone'), feature: preset('feature') }, series: [], editing: null };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (!saved) return fresh;
     const clean = (c, kind) => {
-      const merged = { ...defaults(kind), ...(c || {}), kind };
+      const merged = { ...preset(kind), ...(c || {}), kind };
       // Las imágenes subidas no sobreviven a la recarga.
-      const base = defaults(kind).shots;
+      const base = preset(kind).shots;
       const kept = Array.isArray(merged.shots) ? merged.shots : [];
       merged.shots = Array.from({ length: Math.max(kept.length, base.length) }, (_, i) => (kept[i] == null || String(kept[i]).startsWith('upload:') ? base[i] ?? base[0] : kept[i]));
       return merged;
@@ -94,7 +148,7 @@ function save() {
 // ── Imágenes ──
 const loaded = new Map();
 const loading = new Set();
-const urlOf = (id) => (String(id).startsWith('upload:') ? uploads.get(id) : `/img/cerofiao/store/${id}.webp`);
+const urlOf = (id) => (String(id).startsWith('upload:') ? uploads.get(id) : `${APP.base}/${id}.webp`);
 function image(id) {
   if (!id) return null;
   if (loaded.has(id)) return loaded.get(id);
@@ -112,8 +166,8 @@ function image(id) {
   }
   return null;
 }
-const env = { image, logoPath: null };
-fetch('/img/cerofiao/logo.svg')
+const env = { image, logoPath: null, brandName: APP.name };
+if (APP.logo) fetch(APP.logo)
   .then((res) => res.text())
   .then((svg) => {
     const d = /\sd="([^"]+)"/.exec(svg)?.[1];
@@ -267,7 +321,7 @@ function buildSlots() {
   const options = LIBRARY.map((item) => {
     const id = themed(item.id);
     return el('button', { type: 'button', className: 'st-shot', title: item.name, ariaLabel: item.name, ariaPressed: String(id === current), onclick: () => place(id) },
-      el('img', { src: `/img/cerofiao/store/${id}-thumb.webp`, alt: '', width: 216, height: 481, loading: 'lazy' }));
+      el('img', { src: `${APP.base}/${id}-thumb.webp`, alt: '', width: 216, height: 481, loading: 'lazy' }));
   });
   const mine = [...uploads.keys()].map((id) => el('button', { type: 'button', className: 'st-shot', title: 'Tu imagen', ariaLabel: 'Tu imagen', ariaPressed: String(id === current), onclick: () => place(id) },
     el('img', { src: uploads.get(id), alt: '' })));
@@ -376,7 +430,7 @@ $('[data-download]').addEventListener('click', async () => {
   say('Preparando la imagen…');
   try {
     const { blob, ext } = await encode(await draft(cfg()), format());
-    saveBlob(blob, state.kind === 'phone' ? `cerofiao-captura.${ext}` : `cerofiao-grafico-de-funciones.${ext}`);
+    saveBlob(blob, state.kind === 'phone' ? `${APP.file}-captura.${ext}` : `${APP.file}-grafico-de-funciones.${ext}`);
     const { w, h } = KINDS[state.kind];
     say(`Descargada: ${w} × ${h} px, ${(blob.size / 1e6).toFixed(1).replace('.', ',')} MB${ext === 'jpg' && format() !== 'jpeg' ? ' (en JPEG: este navegador no escribe PNG de 24 bits)' : ''}.`, 'ok');
   } catch (err) {
@@ -398,7 +452,7 @@ $('[data-zip]').addEventListener('click', async () => {
     say('Preparando el gráfico de funciones…');
     const feature = await encode(await draft(state.cfg.feature), format());
     files.push({ name: `grafico-de-funciones.${feature.ext}`, bytes: new Uint8Array(await feature.blob.arrayBuffer()) });
-    saveBlob(zip(files), 'cerofiao-google-play.zip');
+    saveBlob(zip(files), `${APP.file}-google-play.zip`);
     say(`Listo: ${state.series.length} capturas y el gráfico de funciones en un .zip.`, 'ok');
   } catch (err) {
     say(`No se pudo crear el .zip: ${err.message}`, 'error');

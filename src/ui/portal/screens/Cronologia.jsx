@@ -14,7 +14,7 @@ import { ago, dayLabel, localDay, minutesText } from '../../../portal/kit.js';
 import { app, can, commentsOf, feed, isMine, removeLocal, unread } from '../../../portal/state.js';
 import { go, refresh, usePortal } from '../store.js';
 import { PointMenu, Timeline, Widget } from '../../pro/index.js';
-import { ConfirmDialog } from '../../negocio/fields.jsx';
+import { ConfirmDialog } from '../../kit/fields.jsx';
 import { Ico } from '../ui.jsx';
 import { AnuncioModal } from './Crear.jsx';
 import { edit } from '../estudio/Editores.jsx';

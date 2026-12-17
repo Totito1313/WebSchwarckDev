@@ -42,7 +42,7 @@ import { app, can, currentProject, has, isOwner, nextMeeting, pendingDocs, signP
 import { DND_PRESETS, currentPortalDnd, getDndStatus, normalizeDnd, pauseUntilIso, writeLocalDnd } from '../../../portal/dnd.js';
 import { ROLES } from '../../../portal/brand.js';
 import { openPortal, refresh, usePortal } from '../store.js';
-import { FormModal } from '../../negocio/fields.jsx';
+import { FormModal } from '../../kit/fields.jsx';
 import { enablePush, pushState } from '../push.js';
 import { canRate, monthName, ratingMonth } from './Valoracion.jsx';
 import { defaultReportMonth } from './Informe.jsx';

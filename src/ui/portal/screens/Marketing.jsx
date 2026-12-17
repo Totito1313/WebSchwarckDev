@@ -33,7 +33,7 @@ import { useOpenAfterGesture } from '../../kit/hooks.js';
 import { ApprovalCard, ComposedChart, DonutChart, KpiGroup, Stepper, Widget } from '../../pro/index.js';
 import { Conversacion } from './Hilo.jsx';
 import { LeadModal, ProponerModal } from './Crear.jsx';
-import { ConfirmDialog, SelectField } from '../../negocio/fields.jsx';
+import { ConfirmDialog, SelectField } from '../../kit/fields.jsx';
 import { duplicateContent, edit, setContentStatus } from '../estudio/Editores.jsx';
 
 const TABS = [

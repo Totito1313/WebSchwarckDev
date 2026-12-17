@@ -9,3 +9,11 @@
 # Alias público para la página de Schwarck Studio.
 /studio/  /portal/  301
 /studio   /portal/  301
+
+# El portal antiguo de clientes se eliminó: todo está en la app (página de Schwarck Studio).
+/cliente/  /portal/  301
+/cliente   /portal/  301
+
+# «Perfil» pasó a ser parte de «Sitio web» en el panel.
+/admin/perfil/  /admin/sitio/  301
+/admin/perfil   /admin/sitio/  301

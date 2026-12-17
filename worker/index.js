@@ -304,6 +304,37 @@ function validateDownload(body) {
   return out;
 }
 
+// ── Ficha de Google Play de cada app (panel › Apps › Google Play) ──
+//
+// Un solo documento con el estado de cada paso por app: { studio: { textos: 'done', … } }.
+// El panel pone encima el punto de partida (src/apps-data.js); aquí solo se guarda lo tocado.
+
+const APPS_PLAY_KEY = 'apps:play';
+const APP_IDS = ['cerofiao', 'studio', 'lion'];
+const PLAY_STEP_IDS = ['textos', 'icono', 'privacidad', 'acceso', 'capturas', 'grafico', 'contenido', 'interna', 'cerrada', 'produccion'];
+const PLAY_STATES = ['none', 'doing', 'done'];
+
+async function readAppsPlay(env) {
+  const saved = env.SITE ? await env.SITE.get(APPS_PLAY_KEY, 'json') : null;
+  const out = {};
+  for (const app of APP_IDS) {
+    const steps = saved && typeof saved[app] === 'object' && saved[app] ? saved[app] : {};
+    out[app] = Object.fromEntries(Object.entries(steps).filter(([k, v]) => PLAY_STEP_IDS.includes(k) && PLAY_STATES.includes(v)));
+  }
+  return out;
+}
+
+function validatePlaySteps(steps) {
+  if (!steps || typeof steps !== 'object' || Array.isArray(steps)) throw new HttpError(400, 'Faltan los pasos de la ficha.');
+  const out = {};
+  for (const [k, v] of Object.entries(steps)) {
+    if (!PLAY_STEP_IDS.includes(k)) throw new HttpError(400, `Paso desconocido: ${k}.`);
+    if (!PLAY_STATES.includes(v)) throw new HttpError(400, `Estado no válido en ${k}.`);
+    out[k] = v;
+  }
+  return out;
+}
+
 // ── Última versión del APK del Portal (autoactualización en Android) ──
 //
 // La app «Schwarck · Mi proyecto» (distribución directa APK) consulta /api/portal-app/version
@@ -391,7 +422,7 @@ function validatePortalRelease(body) {
 // ── Perfil público: la foto del titular ──
 //
 // La portada la pide siempre a /api/perfil/foto (así sale en el HTML aunque no haya
-// JavaScript). El panel (/admin/perfil/) la sube ya reducida; aquí solo se acepta si
+// JavaScript). El panel (/admin/sitio/) la sube ya reducida; aquí solo se acepta si
 // sus primeros bytes son de una imagen JPG, PNG o WebP, y se sirve con ese tipo.
 
 const PHOTO_KEY = 'site:photo';
@@ -1189,6 +1220,17 @@ async function admin(request, env, url) {
     const rel = validatePortalRelease(await readJson(request, 8000));
     await env.SITE.put(PORTAL_APP_KEY, JSON.stringify(rel));
     return json(rel);
+  }
+
+  if (path === '/apps/play' && method === 'GET') return json({ play: await readAppsPlay(env) });
+  if (path === '/apps/play' && method === 'PUT') {
+    const body = await readJson(request, 4000);
+    const app = String(body?.app || '');
+    if (!APP_IDS.includes(app)) throw new HttpError(400, 'App desconocida.');
+    const play = await readAppsPlay(env);
+    play[app] = validatePlaySteps(body.steps);
+    await env.SITE.put(APPS_PLAY_KEY, JSON.stringify(play));
+    return json({ play });
   }
 
   if (path === '/perfil' && method === 'GET') return json({ photo: await photoMeta(env) });

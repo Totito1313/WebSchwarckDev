@@ -217,7 +217,7 @@ for (const btn of document.querySelectorAll('[data-copy]')) {
   });
 }
 
-// Foto del titular: la sube el panel (/admin/perfil/). Si todavía no hay, quedan las iniciales.
+// Foto del titular: la sube el panel (/admin/sitio/). Si todavía no hay, quedan las iniciales.
 const photo = document.querySelector('[data-founder-photo]');
 if (photo) {
   const shown = () => photo.closest('.founder-photo').classList.add('has-photo');

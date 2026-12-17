@@ -7,7 +7,7 @@
 // cambiar de pestaña (como en Marketing o Leads), la pieza sale de la opción
 // anterior y se desliza hasta la nueva.
 
-const GROUPS = ['.ng-tabs', '.adm-tabs', '.adm-filter', '.st-kind', '.st-pair', '.adm-switch', '.top-nav'].join(', ');
+const GROUPS = ['.ng-tabs', '.adm-tabs', '.adm-filter', '.st-kind', '.st-pair', '.adm-switch', '.top-nav', '.pg-apps'].join(', ');
 const ACTIVE = "[aria-pressed='true'], [aria-selected='true'], [aria-current]:not([aria-current='false'])";
 const memory = new Map();
 const still = matchMedia('(prefers-reduced-motion: reduce)');

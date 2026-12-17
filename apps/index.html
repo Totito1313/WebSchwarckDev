@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mis apps | Schwarck</title>
+  <title>Apps | Schwarck</title>
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#f1f2f3" data-light="#f1f2f3" data-dark="#000000">
   <script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -14,30 +14,11 @@
   <link rel="stylesheet" href="/src/studio.css">
   <link rel="stylesheet" href="/src/admin.css">
   <link rel="stylesheet" href="/src/panel.css">
+  <link rel="stylesheet" href="/src/panel-pages.css">
 </head>
-<body class="pn">
+<body class="pn" data-panel="apps">
 
-<header class="top adm-top">
-  <div class="wrap">
-    <a class="brand" href="/admin/" title="Volver al panel"><span class="mark"></span>Mis apps</a>
-    <nav class="top-nav" aria-label="Panel">
-      <a href="/apps/" aria-current="page">Novedades y reseñas</a>
-      <a href="/apps/tienda/">Gráficos para Play</a>
-      <a href="/admin/negocio/">Negocio</a>
-    </nav>
-    <div class="top-end">
-      <button class="theme-btn" type="button" data-theme-toggle hidden><svg class="moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 11.6A6.5 6.5 0 0 1 8.4 3.5a6.5 6.5 0 1 0 8.1 8.1Z"/></svg><svg class="sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7 6 6M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3"/></svg></button>
-      <button class="btn soft pill" type="button" data-logout hidden>Salir</button>
-    </div>
-  </div>
-</header>
-
-<main class="wrap adm">
-  <nav class="adm-switch" aria-label="Panel">
-    <a href="/apps/" aria-current="page">Novedades y reseñas</a>
-    <a href="/apps/tienda/">Gráficos para Play</a>
-    <a href="/admin/negocio/">Negocio</a>
-  </nav>
+<main class="wrap pg">
   <noscript><p class="adm-note">El panel necesita JavaScript.</p></noscript>
 
   <section data-view="loading"><p class="adm-note">Cargando…</p></section>
@@ -62,74 +43,83 @@
     <p class="adm-msg" role="status" data-login-msg></p>
   </form>
 
-  <section data-view="panel" hidden>
-    <div class="adm-tabs" role="tablist" aria-label="Secciones del panel">
-      <button type="button" role="tab" id="tab-changelog" aria-selected="true" aria-controls="pane-changelog" data-tab="changelog">Novedades</button>
-      <button type="button" role="tab" id="tab-reviews" aria-selected="false" aria-controls="pane-reviews" data-tab="reviews">Reseñas <span class="adm-badge" data-pending hidden></span></button>
-      <button type="button" role="tab" id="tab-download" aria-selected="false" aria-controls="pane-download" data-tab="download">Botón de descarga</button>
-      <button type="button" role="tab" id="tab-portal-app" aria-selected="false" aria-controls="pane-portal-app" data-tab="portal-app">App Portal (APK)</button>
-    </div>
+  <div class="pg-flow" data-view="panel" hidden>
+    <section class="pg-head">
+      <div>
+        <h1>Apps</h1>
+        <p class="pg-lead">Elige la app y lo que quieres ver de ella.</p>
+      </div>
+      <div class="pg-apps" role="group" aria-label="App">
+        <button type="button" data-app="cerofiao" aria-pressed="false"><span class="pg-ico" data-app="cerofiao">CF</span><span>CeroFiao</span></button>
+        <button type="button" data-app="studio" aria-pressed="true"><span class="pg-ico" data-app="studio">S</span><span>Schwarck Studio</span></button>
+        <button type="button" data-app="lion" aria-pressed="false"><span class="pg-ico" data-app="lion">LF</span><span>Lion Fitness</span></button>
+      </div>
+    </section>
 
-    <div id="pane-changelog" role="tabpanel" aria-labelledby="tab-changelog" data-pane="changelog">
-      <div class="adm-bar">
-        <div>
-          <h1>Novedades de CeroFiao</h1>
-          <p>La primera de la lista es la que sale abierta en la página. Los cambios tardan hasta dos minutos en verse. <a href="/cerofiao/#novedades" target="_blank" rel="noopener">Ver en la página</a></p>
-        </div>
-        <div class="adm-actions">
+    <section class="pg-card pg-hero" data-hero></section>
+
+    <div class="pg-bar">
+      <div class="adm-tabs" role="tablist" aria-label="Partes de la app">
+        <button type="button" role="tab" data-tab="play" aria-selected="true">Google Play</button>
+        <button type="button" role="tab" data-tab="apk" aria-selected="false">Versiones y APK</button>
+        <button type="button" role="tab" data-tab="novedades" aria-selected="false">Novedades</button>
+        <button type="button" role="tab" data-tab="resenas" aria-selected="false">Reseñas <span class="adm-badge" data-pending hidden></span></button>
+        <button type="button" role="tab" data-tab="graficos" aria-selected="false">Gráficos para Play</button>
+        <button type="button" role="tab" data-tab="pagina" aria-selected="false">Página pública</button>
+        <button type="button" role="tab" data-tab="datos" aria-selected="false">Datos</button>
+      </div>
+      <div class="pg-tools">
+        <div data-tools="play" hidden><a class="btn soft" href="https://play.google.com/console" target="_blank" rel="noopener">Abrir Play Console</a></div>
+        <div data-tools="cerofiao-novedades" hidden>
           <button class="btn soft" type="button" data-add>Añadir versión</button>
           <button class="btn dark" type="button" data-save disabled>Guardar cambios</button>
         </div>
-      </div>
-      <p class="adm-msg" role="status" data-save-msg></p>
-      <div class="adm-list" data-entries></div>
-    </div>
-
-    <div id="pane-reviews" role="tabpanel" aria-labelledby="tab-reviews" data-pane="reviews" hidden>
-      <div class="adm-bar">
-        <div>
-          <h1>Reseñas</h1>
-          <p>Solo las aprobadas se ven en la página. Las pendientes caducan a los 60 días y las rechazadas a los 30. <a href="/cerofiao/#resenas" target="_blank" rel="noopener">Ver en la página</a></p>
+        <div data-tools="cerofiao-resenas" hidden>
+          <div class="adm-filter" role="group" aria-label="Filtrar reseñas">
+            <button type="button" data-filter="pending" aria-pressed="true">Pendientes <span data-count="pending">0</span></button>
+            <button type="button" data-filter="approved" aria-pressed="false">Aprobadas <span data-count="approved">0</span></button>
+            <button type="button" data-filter="rejected" aria-pressed="false">Rechazadas <span data-count="rejected">0</span></button>
+          </div>
         </div>
-        <div class="adm-filter" role="group" aria-label="Filtrar reseñas">
-          <button type="button" data-filter="pending" aria-pressed="true">Pendientes <span data-count="pending">0</span></button>
-          <button type="button" data-filter="approved" aria-pressed="false">Aprobadas <span data-count="approved">0</span></button>
-          <button type="button" data-filter="rejected" aria-pressed="false">Rechazadas <span data-count="rejected">0</span></button>
-        </div>
-      </div>
-      <p class="adm-msg" role="status" data-review-msg></p>
-      <div class="adm-list" data-reviews></div>
-    </div>
-    <div id="pane-download" role="tabpanel" aria-labelledby="tab-download" data-pane="download" hidden>
-      <div class="adm-bar">
-        <div>
-          <h1>Botón de descarga</h1>
-          <p>En qué punto está CeroFiao y qué dicen sus botones: el de arriba, el de la barra y el del cierre. Los cambios tardan hasta un minuto en verse. <a href="/cerofiao/#descarga" target="_blank" rel="noopener">Ver en la página</a></p>
-        </div>
-        <div class="adm-actions">
-          <button class="btn dark" type="button" data-dl-save disabled>Guardar cambios</button>
-        </div>
-      </div>
-      <p class="adm-msg" role="status" data-dl-msg></p>
-      <div class="adm-dl" data-dl></div>
-    </div>
-    <div id="pane-portal-app" role="tabpanel" aria-labelledby="tab-portal-app" data-pane="portal-app" hidden>
-      <div class="adm-bar">
-        <div>
-          <h1>Actualizaciones de Schwarck · Mi proyecto</h1>
-          <p>Al abrir la app instalada por APK, comprueba esta versión y ofrece descargarla e instalarla sola. <a href="/api/portal-app/version" target="_blank" rel="noopener">Ver JSON público</a></p>
-        </div>
-        <div class="adm-actions">
+        <div data-tools="cerofiao-pagina" hidden><button class="btn dark" type="button" data-dl-save disabled>Guardar cambios</button></div>
+        <div data-tools="studio-apk" hidden>
+          <a class="btn soft" href="/api/portal-app/version" target="_blank" rel="noopener">Ver lo que lee la app</a>
           <button class="btn dark" type="button" data-pa-save disabled>Publicar versión</button>
         </div>
+        <div data-tools="graficos" hidden><a class="btn dark" href="/apps/tienda/" data-graphics-link>Abrir el estudio de gráficos</a></div>
+        <div data-tools="pagina" hidden><a class="btn soft" href="/" target="_blank" rel="noopener" data-page-link>Abrir la página</a></div>
       </div>
+    </div>
+
+    <p class="pg-banner" data-banner hidden></p>
+
+    <div class="pg-flow" data-gen></div>
+
+    <!-- Editores de siempre (src/admin.js): cada uno sale en su app y su pestaña -->
+    <section class="pg-flow" data-pane="cerofiao-novedades" hidden>
+      <p class="pg-note">La primera de la lista es la que sale abierta en la página. Los cambios tardan hasta dos minutos en verse. <a href="/cerofiao/#novedades" target="_blank" rel="noopener">Ver en la página</a></p>
+      <p class="adm-msg" role="status" data-save-msg></p>
+      <div class="adm-list" data-entries></div>
+    </section>
+    <section class="pg-flow" data-pane="cerofiao-resenas" hidden>
+      <p class="pg-note">Solo las aprobadas se ven en la página. Las pendientes caducan a los 60 días y las rechazadas a los 30. <a href="/cerofiao/#resenas" target="_blank" rel="noopener">Ver en la página</a></p>
+      <p class="adm-msg" role="status" data-review-msg></p>
+      <div class="adm-list" data-reviews></div>
+    </section>
+    <section class="pg-flow" data-pane="cerofiao-pagina" hidden>
+      <div class="pg-title"><h2>Botón de descarga</h2><p>El de arriba, el de la barra y el del cierre. Se ve en menos de un minuto.</p></div>
+      <p class="adm-msg" role="status" data-dl-msg></p>
+      <div class="adm-dl" data-dl></div>
+    </section>
+    <section class="pg-flow" data-pane="studio-apk" hidden>
+      <p class="pg-note">Al abrir la app instalada por APK, comprueba esta versión y ofrece descargarla e instalarla sola. A Google Play se sube la edición play (.aab), nunca esta APK.</p>
       <p class="adm-msg" role="status" data-pa-msg></p>
       <div class="adm-dl" data-pa></div>
-    </div>
-  </section>
+    </section>
+  </div>
 </main>
 
-<script type="module" src="/src/admin.js"></script>
+<script type="module" src="/src/apps-panel.js"></script>
 <script type="module" src="/src/panel-motion.js"></script>
 </body>
 </html>

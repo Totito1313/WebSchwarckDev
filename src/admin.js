@@ -1,17 +1,19 @@
-// Panel: novedades de CeroFiao, moderación de reseñas y el botón de descarga.
+// Panel › Apps: los editores de siempre (novedades, reseñas y botón de descarga
+// de CeroFiao, y la versión del APK de Schwarck Studio). Dónde sale cada uno lo
+// decide src/apps-panel.js; al terminar de cargar se avisa con «panel:ready».
 // Habla con /api/admin/*; la sesión va en una cookie que el navegador no deja leer a este código.
 
+import { setAuthed } from './panel-shell.js';
 import { initTheme } from './theme.js';
 import { DOWNLOAD_TEXTS, resolveDownload } from './cf-download.js';
 
 initTheme();
 
 const views = Object.fromEntries([...document.querySelectorAll('[data-view]')].map((v) => [v.dataset.view, v]));
-const logout = document.querySelector('[data-logout]');
 const loadingNote = views.loading.firstElementChild;
 const show = (name) => {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
-  logout.hidden = name !== 'panel';
+  setAuthed(name === 'panel');
 };
 
 async function api(path, options = {}) {
@@ -56,23 +58,6 @@ login.addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
-logout.addEventListener('click', async () => {
-  await api('/logout', { method: 'POST' }).catch(() => {});
-  show('login');
-});
-
-// ── Pestañas ──
-const tabs = [...document.querySelectorAll('[data-tab]')];
-for (const tab of tabs) {
-  tab.addEventListener('click', () => {
-    for (const other of tabs) {
-      const on = other === tab;
-      other.setAttribute('aria-selected', String(on));
-      document.querySelector(`[data-pane="${other.dataset.tab}"]`).hidden = !on;
-    }
-  });
-}
-
 // ── Novedades ──
 const entriesBox = document.querySelector('[data-entries]');
 const saveButton = document.querySelector('[data-save]');
@@ -417,6 +402,9 @@ if (paSave) {
 }
 
 // ── Arranque ──
+/** Lo último que se cargó (lo lee src/apps-panel.js si llega tarde al aviso «panel:ready»). */
+export let ready = null;
+
 // El panel solo se enseña con los datos cargados: un panel vacío por un fallo de red
 // invitaría a guardar encima de todas las novedades.
 async function openPanel() {
@@ -455,6 +443,8 @@ async function openPanel() {
   drawDownload();
   drawPortalApp();
   show('panel');
+  ready = { entries, reviews, download, portalApp };
+  dispatchEvent(new CustomEvent('panel:ready', { detail: ready }));
 }
 
 try {

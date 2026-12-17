@@ -18,21 +18,19 @@
   Cache-Control: no-store
   X-Robots-Tag: noindex
 
-# Negocio instalable (app de escritorio): su service worker y su manifiesto.
+# Negocio en la web está apagado: su service worker es ahora uno que se da de baja
+# solo. Se revisa en cada visita para que llegue a los equipos que lo tenían instalado.
 /admin/negocio/sw.js
+  Cache-Control: no-cache
   Service-Worker-Allowed: /admin/negocio/
-
-/admin/negocio/manifest.webmanifest
-  Content-Type: application/manifest+json
 
 # Mis apps: novedades, reseñas, botón de descarga y gráficos para Play.
 /apps/*
   Cache-Control: no-store
   X-Robots-Tag: noindex
 
-# La app del cliente: no se indexa. El service worker se revisa en cada visita
-# para que una versión nueva llegue enseguida a los teléfonos. Solo este mismo sitio
-# la puede meter en un marco: Negocio la enseña así en la vista previa de Identidad.
+# El portal antiguo de clientes se eliminó (/cliente/ lleva a /portal/). Quedan sus
+# iconos, que usa la ficha de la app, y un service worker que se da de baja solo.
 /cliente/*
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
@@ -45,18 +43,14 @@
   Cache-Control: no-cache
   Service-Worker-Allowed: /cliente/
 
-/cliente/manifest.webmanifest
-  Cache-Control: no-cache
-  Content-Type: application/manifest+json
-
-# La app del cliente rehecha con HeroUI (en pruebas junto a /cliente/).
+# El portal web de clientes está en pausa: la página solo lleva a la app «Schwarck · Mi proyecto».
 /cliente-nuevo/*
   X-Robots-Tag: noindex
   Referrer-Policy: no-referrer
   ! X-Frame-Options
   X-Frame-Options: SAMEORIGIN
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-IUPN1XHLWo+DZ2iLsxp7gVJ7he9xEnWa7YRyVpl2wXE='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https://zblcnysojrogwbflived.supabase.co; connect-src 'self' https://zblcnysojrogwbflived.supabase.co wss://zblcnysojrogwbflived.supabase.co; frame-src 'none'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-SPCKtJb7vbkE0oGUlUkbSW9lKlfV2+hrafPs14RM2sA='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: https://zblcnysojrogwbflived.supabase.co; connect-src 'self' https://zblcnysojrogwbflived.supabase.co wss://zblcnysojrogwbflived.supabase.co; frame-src 'none'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
 
 /cliente-nuevo/sw.js
   Cache-Control: no-cache

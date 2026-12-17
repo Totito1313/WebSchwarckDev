@@ -1,8 +1,9 @@
-// Panel: perfil público. La foto del titular que sale en la portada (/#fundador),
+// Panel › Sitio web: perfil público. La foto del titular que sale en la portada (/#fundador),
 // junto a su nombre y sus datos de contacto: lo que revisa Payoneer.
 // La foto se reduce aquí antes de subirla (como mucho 1400 px por lado) y la API
 // la guarda en el almacén (site:photo). La portada siempre la pide a /api/perfil/foto.
 
+import { setAuthed } from './panel-shell.js';
 import { initTheme } from './theme.js';
 
 initTheme();
@@ -11,11 +12,10 @@ const MAX_SIDE = 1400;
 const MAX_BYTES = 2_000_000;
 
 const views = Object.fromEntries([...document.querySelectorAll('[data-view]')].map((v) => [v.dataset.view, v]));
-const logout = document.querySelector('[data-logout]');
 const loadingNote = views.loading.firstElementChild;
 const show = (name) => {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
-  logout.hidden = name !== 'panel';
+  setAuthed(name === 'panel');
 };
 const say = (node, text, kind = '') => {
   node.textContent = text;
@@ -53,10 +53,6 @@ login.addEventListener('submit', async (event) => {
     login.elements.password.value = '';
     button.disabled = false;
   }
-});
-logout.addEventListener('click', async () => {
-  await api('/logout', { method: 'POST' }).catch(() => {});
-  show('login');
 });
 
 // ── La foto ──

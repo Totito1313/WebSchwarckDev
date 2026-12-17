@@ -8,7 +8,7 @@ import { Button, Input, Label, ProgressBar, TextArea, TextField, ToggleButton, T
 import { safeUrl } from '../../../portal/kit.js';
 import { EXPECTS, app, can, has, myName, pendingTasks, upsertLocal } from '../../../portal/state.js';
 import { refresh, usePortal } from '../store.js';
-import { SelectField } from '../../negocio/fields.jsx';
+import { SelectField } from '../../kit/fields.jsx';
 import { Hoja, sizeOf } from '../ui.jsx';
 
 const MAX = 50 * 1048576;

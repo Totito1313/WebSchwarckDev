@@ -300,7 +300,8 @@ function paintLogo(ctx, env, x, y, height, fill) {
 function brand(ctx, env, x, y, height, ink, bg, { align = 'left', measure = false } = {}) {
   const size = height * 0.86;
   setFont(ctx, 'inter', 600, size, -0.02);
-  const textW = ctx.measureText('CeroFiao').width;
+  const name = env.brandName || 'CeroFiao';
+  const textW = ctx.measureText(name).width;
   const logoW = env.logoPath ? (402.21 * height) / 468.36 : 0;
   const gap = height * 0.3;
   const total = logoW + gap + textW;
@@ -313,7 +314,7 @@ function brand(ctx, env, x, y, height, ink, bg, { align = 'left', measure = fals
   ctx.fillStyle = ink.title;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('CeroFiao', left + logoW + gap, y + height * 0.8);
+  ctx.fillText(name, left + logoW + gap, y + height * 0.8);
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   return total;
 }
@@ -782,9 +783,10 @@ export function templateOf(cfg) {
   return list.find((t) => t.id === cfg.template) || list[0];
 }
 
-/** Configuración de partida de cada tipo de gráfico. */
-export function defaults(kind) {
+/** Configuración de partida de cada tipo de gráfico. `preset` cambia lo propio de cada app (textos y capturas). */
+export function defaults(kind, preset = {}) {
   const phone = kind !== 'feature';
+  const own = (phone ? preset.phone : preset.feature) || {};
   return {
     kind: phone ? 'phone' : 'feature',
     template: phone ? 'clasico' : 'f-marca',
@@ -807,6 +809,7 @@ export function defaults(kind) {
     tilt: 0,
     side: 'right',
     logo: false,
+    ...own,
   };
 }
 

@@ -9,7 +9,7 @@ import { Button, Chip, Input, Label, TextArea, TextField, ToggleButton, ToggleBu
 import { ago, cap, fDay, fTime, safeUrl } from '../../../portal/kit.js';
 import { MEETING_MODE, MEETING_STATUS, app, can, has, isMine, myName, nextMeeting, upsertLocal } from '../../../portal/state.js';
 import { go, refresh, usePortal } from '../store.js';
-import { ConfirmDialog, FormModal } from '../../negocio/fields.jsx';
+import { ConfirmDialog, FormModal } from '../../kit/fields.jsx';
 import { Empty, PageHeader } from '../../kit/parts.jsx';
 import { Widget } from '../../pro/index.js';
 import { Hoja, Tone } from '../ui.jsx';
