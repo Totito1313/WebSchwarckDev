@@ -4,7 +4,7 @@ Este es el documento principal. Es para quien siga el desarrollo, sea una person
 
 **Si vas a tocar una pantalla, empieza por «Reglas de diseño de la interfaz».**
 
-Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`. Última actualización: **17 de diciembre de 2026** sobre `main` (tras `536109e`: pulido de documentos de punta a punta — `public-doc` v4 pendiente de permiso, visor `/documento/`, hidratación de `crm_doc_events` y motor PDF multipágina).
+Escrito el 12 de diciembre de 2026 sobre `main`, commit `b0ad0d0`. Última actualización: **17 de diciembre de 2026** sobre `main` (`536109e`, `063aeaa`: pulido de documentos de punta a punta — `public-doc` v4 desplegada, `crm_docs` alineado, visor `/documento/` con carga diferida de fuentes, hidratación de `crm_doc_events` y motor PDF multipágina).
 
 ## Prompt para empezar una sesión nueva
 
