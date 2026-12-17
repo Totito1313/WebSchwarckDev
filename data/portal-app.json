@@ -1,16 +1,16 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
+  "versionCode": 3,
+  "versionName": "1.2.0",
   "minVersionCode": 1,
   "required": false,
   "apkUrl": "",
-  "sha256": "9598616720de7bfd1f4d7039be4d901254b093ae7f16d4e502daa3f82600eac9",
-  "sizeBytes": 60496224,
+  "sha256": "93c9ddb7bae8438a4ec5b5458afc42bdbd59058d43d55eb618071e3e20adb54c",
+  "sizeBytes": 61427510,
   "playUrl": "https://play.google.com/store/apps/details?id=com.schwarckdev.portal",
   "notes": [
-    "Previsualización de imágenes y galería completa en el calendario de marketing.",
-    "Sistema de actualización interna para instalaciones directas (APK).",
-    "Mejoras de estabilidad y sincronización con el estudio."
+    "Avisos en el teléfono, también con la app cerrada, y recordatorio de reuniones.",
+    "Comparte publicaciones, carruseles y resultados como imagen.",
+    "Propón publicaciones con tus fotos y vídeos."
   ],
-  "releasedAt": "2026-12-16"
+  "releasedAt": "2026-12-17"
 }
