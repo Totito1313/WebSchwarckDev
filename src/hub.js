@@ -21,7 +21,7 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 const GO = '<svg class="go" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
-const ico = (app, size = '') => el('span', { className: `pg-ico ${size}`.trim(), textContent: app.short, dataset: { app: app.id } });
+const ico = (app, size = '') => el('img', { className: `pg-ico ${size}`.trim(), src: app.icon, alt: '', dataset: { app: app.id } });
 const stat = (label, value) => el('div', { className: 'pg-stat' }, el('span', { textContent: label }), el('b', { textContent: value }));
 
 /** El estado de la ficha en pocas palabras. */

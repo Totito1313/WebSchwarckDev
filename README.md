@@ -16,7 +16,7 @@ Cada `git push` a `main` se publica solo en Cloudflare.
 | `/admin/negocio/` | `admin/negocio/index.html` | Panel › Negocio: los documentos en línea y dónde se trabaja ahora. El negocio en la web está apagado desde el 16 de diciembre de 2026 |
 | `/admin/sitio/` | `admin/sitio/index.html` | Panel › Sitio web: la foto del titular que sale en la portada (`/#fundador`) y las páginas (`/admin/perfil/` redirige aquí) |
 | `/apps/#<app>/<parte>` | `apps/index.html` | Panel › Apps: CeroFiao, Schwarck Studio y Lion Fitness, con siete partes cada una (Google Play, Versiones y APK, Novedades, Reseñas, Gráficos para Play, Página pública y Datos) |
-| `/apps/tienda/?app=<app>` | `apps/tienda/index.html` | Estudio de gráficos para la ficha de Google Play, con las capturas de CeroFiao o de Schwarck Studio |
+| `/apps/tienda/?app=<app>` | `apps/tienda/index.html` | Estudio de gráficos: las imágenes de la ficha de Google Play y de Instagram, para cualquier app del panel |
 | `/portal/` | `portal/index.html` | Página de Schwarck Studio, para descargar la app de los clientes (`/cliente/`, el portal antiguo, redirige aquí) |
 | `/cliente-nuevo/` | `cliente-nuevo/index.html` | El portal web, en pausa: un aviso que lleva a descargar la app. Su código sigue en `src/ui/portal/` |
 | `/documento/#…` | `documento/index.html` | Lo que abre el cliente con un enlace: ver, pagar o firmar |
@@ -221,22 +221,21 @@ Para encenderlo, una sola vez:
 
 Sin la clave, el punto contesta 503 y la app dice que el modelo en línea no está activado.
 
-### Gráficos para Google Play
+### Estudio de gráficos
 
-En `/apps/tienda/` se componen las imágenes de la ficha con las capturas de la app y se descargan en la medida que pide Play Console:
+En `/apps/tienda/?app=<app>` se hacen las imágenes de la ficha de Google Play y las de redes. Es un editor con lienzo: cada pieza se mueve, se gira, cambia de tamaño y se reescribe encima, y lo que se descarga es lo mismo que se ve (el lienzo, las miniaturas y el archivo los pinta la misma función).
 
-- **Capturas de teléfono**: 1080 × 1920 px (9:16). Play admite de 2 a 8.
-- **Gráfico de funciones**: 1024 × 500 px.
+- **Formatos**: captura de teléfono (1080 × 1920, hasta 8), gráfico de funciones (1024 × 500), publicación 4:5 y cuadrada, historia y portada 16:9.
+- **Piezas**: textos, teléfonos, imágenes, la marca, fichas, formas y 20 adornos, en capas. 28 fondos, colores propios o una foto.
+- **Plantillas**: 15 verticales, 10 horizontales y 12 de publicación. Cambiar de plantilla conserva los textos y las capturas. «Hacer la serie completa» monta una página por cada mensaje de la app.
+- **Cada app con lo suyo**: icono, capturas, textos y datos salen de `contenido.js`; una app creada en el panel sale con textos hechos de su nombre y su descripción.
+- **Usar en la ficha**: guarda las imágenes en el panel (Worker, `/api/admin/apps/media/<app>/…`) y marca el paso de la ficha. Pide la sesión del panel; diseñar y descargar, no.
 
-Hay varias plantillas, fondos, adornos y letras; «Ideas» enseña el mismo contenido en otros estilos y «Proponer una serie» arma las ocho capturas con el estilo elegido. «Descargar todo» entrega un `.zip` con la serie y el gráfico de funciones.
+Los PNG salen de 24 bits sin transparencia (Play rechaza los que llevan canal alfa). Los diseños y las imágenes subidas se guardan solos en ese navegador (IndexedDB).
 
-Los archivos salen en PNG de 24 bits sin transparencia (Play rechaza los PNG con canal alfa) o en JPEG. Todo se dibuja en el navegador: no se sube nada y no hace falta contraseña. El trabajo se guarda en ese navegador; las capturas subidas a mano solo duran lo que dure la pestaña.
+Todo está en `src/ui/graficos/`: `base.js` (formatos, letras, fondos), `motor.js` (el dibujo), `adornos.js`, `plantillas.js`, `bloques.js` (textos compuestos), `contenido.js` (lo de cada app), `almacen.js`, `estado.jsx` (el diseño abierto, con deshacer), `Escenario.jsx` (el lienzo), `Biblioteca.jsx`, `Inspector.jsx`, `Estudio.jsx`, `Galeria.jsx` y `EnFicha.jsx`. `src/store-export.js` escribe el PNG, el JPEG y el `.zip`.
 
-- `src/store-render.js`: las plantillas. Cada una es una función que pinta en un `<canvas>`; para añadir otra basta sumarla a `PHONE_TEMPLATES` o `FEATURE_TEMPLATES`.
-- `src/store-export.js`: escribe el PNG, el JPEG y el `.zip`.
-- `src/store-studio.js`: los controles de la página.
-
-Para añadir una captura nueva, guárdala en `public/img/cerofiao/store/` como `nombre.webp` (1080 px de ancho), `nombre-thumb.webp` (216 px) y, si existe en oscuro, `nombre-dark.webp` y `nombre-dark-thumb.webp`; luego añádela a `LIBRARY` en `src/store-studio.js`.
+Para añadir una captura, guárdala en `public/img/<app>/store/` como `nombre.webp` (1080 px de ancho) y `nombre-thumb.webp` (216 px), más `nombre-dark.webp` y `nombre-dark-thumb.webp` en oscuro, y súmala a su lista en `contenido.js`.
 
 ### Negocio
 

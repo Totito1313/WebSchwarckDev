@@ -19,6 +19,8 @@
 //   crm:seq              el último número usado por serie (FAC-2026…): nunca baja
 //   portal:ticket:<t>    pase de un solo uso (2 min) para crear la cuenta del estudio del portal
 //   site:photo           la foto del titular en la portada (/#fundador); tipo y fecha en metadatos
+//   apps:custom          apps creadas en el panel y lo editado de las de fábrica
+//   app-icon:<app>       el icono de una app; app-media:<app>:<sitio>, las imágenes de su ficha
 //   crm:<colección>      clientes, catálogo, formas de cobro, documentos, proyectos,
 //                        tareas, horas, páginas, leads, campañas…, cada colección en una sola clave
 //                        (ver CRM más abajo)
@@ -91,6 +93,8 @@ async function route(request, env, url, ctx) {
     });
   }
   if (pathname === '/api/perfil/foto' && (method === 'GET' || method === 'HEAD')) return publicPhoto(request, env);
+  const icon = /^\/api\/apps\/icono\/([a-z0-9][a-z0-9-]{1,30})$/.exec(pathname);
+  if (icon && method === 'GET' && env.SITE) return imageResponse(env, `app-icon:${icon[1]}`, 'public, max-age=86400');
   if (pathname === '/api/reviews' && method === 'GET') return publicReviews(env);
   if (pathname === '/api/reviews' && method === 'POST') return submitReview(request, env, url);
   if (pathname.startsWith('/api/public/doc/')) return publicDoc(request, env, url, ctx);
@@ -310,14 +314,13 @@ function validateDownload(body) {
 // El panel pone encima el punto de partida (src/apps-data.js); aquí solo se guarda lo tocado.
 
 const APPS_PLAY_KEY = 'apps:play';
-const APP_IDS = ['cerofiao', 'studio', 'lion'];
 const PLAY_STEP_IDS = ['textos', 'icono', 'privacidad', 'acceso', 'capturas', 'grafico', 'contenido', 'interna', 'cerrada', 'produccion'];
 const PLAY_STATES = ['none', 'doing', 'done'];
 
 async function readAppsPlay(env) {
-  const saved = env.SITE ? await env.SITE.get(APPS_PLAY_KEY, 'json') : null;
+  const [saved, ids] = await Promise.all([env.SITE.get(APPS_PLAY_KEY, 'json'), appIds(env)]);
   const out = {};
-  for (const app of APP_IDS) {
+  for (const app of ids) {
     const steps = saved && typeof saved[app] === 'object' && saved[app] ? saved[app] : {};
     out[app] = Object.fromEntries(Object.entries(steps).filter(([k, v]) => PLAY_STEP_IDS.includes(k) && PLAY_STATES.includes(v)));
   }
@@ -333,6 +336,132 @@ function validatePlaySteps(steps) {
     out[k] = v;
   }
   return out;
+}
+
+// ── Apps del panel: las de fábrica con lo editado encima y las creadas ahí ──
+//
+// Las tres de fábrica están en src/apps-data.js. Aquí se guarda, en un solo documento,
+// lo que cambia de ellas y las nuevas: { studio: { kind: '…' }, mi-app: { name: '…' } }.
+
+const APPS_KEY = 'apps:custom';
+const BUILTIN_APPS = ['cerofiao', 'studio', 'lion'];
+const APP_FIELDS = { name: 40, full: 60, kind: 120, pkg: 120, category: 40, support: 120, page: 300, privacy: 300, deletion: 300 };
+const MAX_APPS = 24;
+
+const readApps = async (env) => (await env.SITE.get(APPS_KEY, 'json')) || {};
+const appList = (saved) => Object.entries(saved).map(([id, a]) => ({ ...a, id }));
+async function appIds(env) {
+  return [...new Set([...BUILTIN_APPS, ...Object.keys(await readApps(env))])];
+}
+async function knownApp(env, id) {
+  if (!(await appIds(env)).includes(id)) throw new HttpError(404, 'Esa app no existe.');
+  return id;
+}
+
+function validateApp(body, before = {}) {
+  const out = { ...before };
+  for (const [field, max] of Object.entries(APP_FIELDS)) {
+    if (body[field] === undefined) continue;
+    const value = clean(body[field]).replace(/\s+/g, ' ');
+    if (value.length > max) throw new HttpError(400, `${field}: hasta ${max} caracteres.`);
+    if (['page', 'privacy', 'deletion'].includes(field) && value && !/^(\/[^/]|https:\/\/)/.test(value)) throw new HttpError(400, 'Las direcciones empiezan por https:// o por / si son de este sitio.');
+    if (field === 'pkg' && value && !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i.test(value)) throw new HttpError(400, 'El paquete tiene la forma com.empresa.app.');
+    out[field] = value;
+  }
+  if (body.color !== undefined) {
+    if (!/^#[0-9a-f]{6}$/i.test(String(body.color))) throw new HttpError(400, 'Color no válido.');
+    out.color = String(body.color).toLowerCase();
+  }
+  return out;
+}
+
+async function saveApp(env, id, body) {
+  const saved = await readApps(env);
+  const builtin = BUILTIN_APPS.includes(id);
+  const isNew = !builtin && !saved[id];
+  if (isNew && Object.keys(saved).filter((k) => !BUILTIN_APPS.includes(k)).length >= MAX_APPS) throw new HttpError(400, `Hasta ${MAX_APPS} apps.`);
+  const app = validateApp(body, saved[id]);
+  if (!builtin && !app.name) throw new HttpError(400, 'Ponle un nombre a la app.');
+  if (isNew) app.createdAt = new Date().toISOString();
+  saved[id] = app;
+  await env.SITE.put(APPS_KEY, JSON.stringify(saved));
+  return appList(saved);
+}
+
+/** Quita una app creada en el panel, con sus imágenes y su ficha. Las de fábrica no se quitan. */
+async function removeApp(env, id) {
+  if (BUILTIN_APPS.includes(id)) throw new HttpError(400, 'Esta app viene con el sitio y no se puede quitar.');
+  const saved = await readApps(env);
+  if (!saved[id]) throw new HttpError(404, 'Esa app no existe.');
+  delete saved[id];
+  await env.SITE.put(APPS_KEY, JSON.stringify(saved));
+  const { keys } = await env.SITE.list({ prefix: `app-media:${id}:` });
+  await Promise.all([...keys.map((k) => env.SITE.delete(k.name)), env.SITE.delete(`app-icon:${id}`)]);
+  return appList(saved);
+}
+
+// Imágenes: el icono de cada app (público) y las de su ficha de Google Play (solo el panel).
+const MEDIA_BYTES = 8_000_000;
+const MEDIA_SLOT = /^(shot-[1-8]|feature)$/;
+
+async function readImage(request, max) {
+  const declared = Number(request.headers.get('content-length'));
+  if (!Number.isFinite(declared) || declared <= 0) throw new HttpError(411, 'Falta el tamaño de la imagen.');
+  const body = declared > max ? null : await request.arrayBuffer();
+  if (!body || body.byteLength > max) throw new HttpError(413, `La imagen pasa de ${Math.round(max / 1e6)} MB.`);
+  const type = imageType(new Uint8Array(body, 0, Math.min(body.byteLength, 16)));
+  if (!type) throw new HttpError(415, 'Solo imágenes JPG, PNG o WebP.');
+  return { body, metadata: { type, size: body.byteLength, updatedAt: new Date().toISOString() } };
+}
+
+async function imageResponse(env, key, cache) {
+  const { value, metadata } = await env.SITE.getWithMetadata(key, 'arrayBuffer');
+  if (!value || !metadata?.type) throw new HttpError(404, 'Esa imagen no existe.');
+  return new Response(value, { headers: { 'content-type': metadata.type, 'cache-control': cache, 'x-content-type-options': 'nosniff' } });
+}
+
+async function appMedia(env, app) {
+  const prefix = `app-media:${app}:`;
+  const { keys } = await env.SITE.list({ prefix });
+  return Object.fromEntries(keys.map((k) => [k.name.slice(prefix.length), k.metadata]));
+}
+
+async function appsAdmin(request, env, path, method) {
+  if (path === '/apps' && method === 'GET') return json({ apps: appList(await readApps(env)) });
+
+  const one = /^\/apps\/app\/([a-z0-9][a-z0-9-]{1,30})(\/icono)?$/.exec(path);
+  if (one && !one[2] && method === 'PUT') return json({ apps: await saveApp(env, one[1], await readJson(request, 6000)) });
+  if (one && !one[2] && method === 'DELETE') return json({ apps: await removeApp(env, one[1]) });
+  if (one && one[2] && method === 'PUT') {
+    const id = await knownApp(env, one[1]);
+    const { body, metadata } = await readImage(request, 1_000_000);
+    await env.SITE.put(`app-icon:${id}`, body, { metadata });
+    const saved = await readApps(env);
+    saved[id] = { ...saved[id], iconAt: metadata.updatedAt };
+    await env.SITE.put(APPS_KEY, JSON.stringify(saved));
+    return json({ apps: appList(saved) });
+  }
+
+  const media = /^\/apps\/media\/([a-z0-9][a-z0-9-]{1,30})(?:\/([a-z0-9-]+))?$/.exec(path);
+  if (!media) return null;
+  const app = await knownApp(env, media[1]);
+  if (!media[2] && method === 'GET') return json({ media: await appMedia(env, app) });
+  if (!media[2] || !MEDIA_SLOT.test(media[2])) return null;
+  const key = `app-media:${app}:${media[2]}`;
+  if (method === 'GET') return imageResponse(env, key, 'private, max-age=3600');
+  // Al listar, un cambio tarda en verse: la respuesta lleva ya lo que se acaba de hacer.
+  if (method === 'PUT') {
+    const { body, metadata } = await readImage(request, MEDIA_BYTES);
+    await env.SITE.put(key, body, { metadata });
+    return json({ media: { ...(await appMedia(env, app)), [media[2]]: metadata } });
+  }
+  if (method === 'DELETE') {
+    await env.SITE.delete(key);
+    const left = await appMedia(env, app);
+    delete left[media[2]];
+    return json({ media: left });
+  }
+  return null;
 }
 
 // ── Última versión del APK del Portal (autoactualización en Android) ──
@@ -454,14 +583,7 @@ async function publicPhoto(request, env) {
 }
 
 async function savePhoto(request, env) {
-  const declared = Number(request.headers.get('content-length'));
-  if (!Number.isFinite(declared) || declared <= 0) throw new HttpError(411, 'Falta el tamaño de la foto.');
-  if (declared > PHOTO_BYTES) throw new HttpError(413, 'La foto pasa de 2 MB.');
-  const body = await request.arrayBuffer();
-  if (body.byteLength > PHOTO_BYTES) throw new HttpError(413, 'La foto pasa de 2 MB.');
-  const type = imageType(new Uint8Array(body, 0, Math.min(body.byteLength, 16)));
-  if (!type) throw new HttpError(415, 'Solo fotos JPG, PNG o WebP.');
-  const metadata = { type, size: body.byteLength, updatedAt: new Date().toISOString() };
+  const { body, metadata } = await readImage(request, PHOTO_BYTES);
   await env.SITE.put(PHOTO_KEY, body, { metadata });
   return metadata;
 }
@@ -1226,11 +1348,15 @@ async function admin(request, env, url) {
   if (path === '/apps/play' && method === 'PUT') {
     const body = await readJson(request, 4000);
     const app = String(body?.app || '');
-    if (!APP_IDS.includes(app)) throw new HttpError(400, 'App desconocida.');
+    await knownApp(env, app);
     const play = await readAppsPlay(env);
     play[app] = validatePlaySteps(body.steps);
     await env.SITE.put(APPS_PLAY_KEY, JSON.stringify(play));
     return json({ play });
+  }
+  if (path === '/apps' || path.startsWith('/apps/')) {
+    const res = await appsAdmin(request, env, path, method);
+    if (res) return res;
   }
 
   if (path === '/perfil' && method === 'GET') return json({ photo: await photoMeta(env) });

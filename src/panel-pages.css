@@ -49,7 +49,8 @@ a.pg-card:active { transform: scale(0.99); }
 .pg-ico.is-sm { width: 34px; height: 34px; border-radius: 10px; font-size: 11px; }
 .pg-ico[data-app='studio'] { background: #0b0b0d; color: var(--cf-primary); }
 :root[data-theme='dark'] .pg-ico[data-app='studio'] { box-shadow: inset 0 0 0 1px var(--cf-border-strong); }
-.pg-ico[data-app='lion'] { background: color-mix(in srgb, var(--cf-orange) 18%, var(--cf-surface)); color: var(--cf-orange); }
+img.pg-ico { object-fit: cover; }
+.pg-ico[data-app='lion'] { padding: 5px; background: #0b1417; object-fit: contain; }
 .pg-who { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .pg-who > div { min-width: 0; }
 .pg-who h2, .pg-who h3 { font-size: 17px; }

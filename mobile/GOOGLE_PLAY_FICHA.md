@@ -137,8 +137,8 @@ Primera publicación de Schwarck · Mi proyecto en Google Play:
 | Recurso | Requisitos | Dónde lo tienes / qué falta |
 | --- | --- | --- |
 | **Icono de la app** | `512 × 512 px`, PNG 32-bit (máx. 1 MB) | **Listo:** `public/cliente/icon-512.png` *(ya es 512×512 PNG)* |
-| **Gráfico de funciones (Feature graphic)** | `1024 × 500 px`, PNG/JPG (máx. 15 MB) | **Pendiente:** se hace en el panel, en **Apps › Schwarck Studio › Gráficos para Play** (`/apps/tienda/?app=studio`). |
-| **Capturas de teléfono** | Mín. **2** (recomendado **4–6**), relación `9:16` (ej. `1080 × 1920 px`), PNG/JPG | **Listas:** 8 capturas de la demo en `public/img/studio/play/`; se descargan desde **Apps › Schwarck Studio › Google Play**. |
+| **Gráfico de funciones (Feature graphic)** | `1024 × 500 px`, PNG/JPG (máx. 15 MB) | **Listo:** `public/img/studio/play/00-grafico-de-funciones.jpg`. Se cambia en el estudio de gráficos (`/apps/tienda/?app=studio`). |
+| **Capturas de teléfono** | Mín. **2** (recomendado **4–6**), relación `9:16` (ej. `1080 × 1920 px`), PNG/JPG | **Listas:** 8 capturas en oscuro, con marco y titular, en `public/img/studio/play/` (`01` a `08`). Se cambian en el estudio de gráficos. |
 | **Capturas de tablet (opcional)** | 7" y 10" | Opcional si solo apuntas a teléfonos. |
 
 ---

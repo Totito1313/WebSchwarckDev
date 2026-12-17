@@ -16,6 +16,8 @@ const app = document.querySelector('[data-app]');
 const token = location.hash.slice(1);
 // Abierto por el dueño desde su panel («Abrir»): no cuenta como visita del cliente.
 const own = new URLSearchParams(location.search).get('vista') === 'panel';
+// «#ejemplo-factura»: un documento inventado, para enseñar cómo lo recibe un cliente.
+const sample = /^ejemplo-([a-z]+)$/.exec(token)?.[1] || '';
 let password = '';
 // Durante la ventana de transición (30 días), si el token aún vive solo en KV se usa el Worker como respaldo.
 let useLegacyFallback = false;
@@ -36,6 +38,8 @@ async function callLegacy(action = '', body = {}, { silent = false } = {}) {
 }
 
 async function call(action = '', body = {}, { silent = false } = {}) {
+  // En un ejemplo, firmar o rechazar se ve igual que de verdad, pero no se manda nada.
+  if (sample) return { ok: true, status: 200, data: {} };
   const isOwn = own || silent;
   if (useLegacyFallback) return callLegacy(action, body, { silent });
   try {
@@ -423,7 +427,7 @@ function render(payload) {
 }
 
 async function refreshSilent() {
-  if (polling || !currentData || document.visibilityState !== 'visible' || isSignFormBusy()) return;
+  if (polling || sample || !currentData || document.visibilityState !== 'visible' || isSignFormBusy()) return;
   polling = true;
   try {
     const { ok, status, data } = await call('', {}, { silent: true });
@@ -449,13 +453,23 @@ function stopRefresh() {
 
 function scheduleRefresh() {
   stopRefresh();
-  if (!currentData) return;
+  if (!currentData || sample) return;
   const st = currentData.doc?.status;
   if (st === 'void' || st === 'paid') return;
   pollTimer = setInterval(refreshSilent, 25_000);
 }
 
 async function load() {
+  if (sample) {
+    const { ejemplo } = await import('./documento-ejemplos.js');
+    // El panel pide el ejemplo con su propio tema.
+    const tema = new URLSearchParams(location.search).get('tema');
+    if (tema === 'dark' || tema === 'light') document.documentElement.dataset.theme = tema;
+    const data = ejemplo(sample);
+    if (data) render(data);
+    else gone('Ese ejemplo no existe.');
+    return;
+  }
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) {
     gone('La dirección está incompleta. Copia el enlace entero desde el mensaje que recibiste.');
     return;

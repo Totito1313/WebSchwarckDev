@@ -9,7 +9,7 @@
 
 import { api } from './panel-shell.js';
 import { ready } from './admin.js';
-import { APPS, appById, STATES, PLAY_STEPS, PLAY_TRACKS, playOf, playStarted } from './apps-data.js';
+import { APPS, STATES, PLAY_STEPS, PLAY_TRACKS, playOf, playStarted } from './apps-data.js';
 
 const TABS = ['play', 'apk', 'novedades', 'resenas', 'graficos', 'pagina', 'datos'];
 const LAST = 'apps:last';
@@ -28,7 +28,7 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children.filter((c) => c != null && c !== false));
   return node;
 };
-const ico = (app, size = '') => el('span', { className: `pg-ico ${size}`.trim(), textContent: app.short, dataset: { app: app.id } });
+const ico = (app, size = '') => el('img', { className: `pg-ico ${size}`.trim(), src: app.icon, alt: '', dataset: { app: app.id } });
 const chip = (text, tone) => el('span', { className: 'pg-chip', textContent: text, dataset: tone ? { tone } : {} });
 const card = (...children) => el('section', { className: 'pg-card' }, ...children);
 const title = (h, note) => el('div', { className: 'pg-title' }, el('h2', { textContent: h }), note ? el('p', { textContent: note }) : null);
@@ -134,8 +134,8 @@ function drawPlay(app) {
   const head = el('div', { className: 'pg-title' }, el('h2', { textContent: 'Ficha de Google Play' }), count);
   const shots = app.shots
     ? el('div', { className: 'pg-shots' }, ...app.shots.map(([file, label]) => el('figure', {},
-      el('a', { href: `/img/studio/play/${file}.png`, download: `schwarck-studio-${file}.png`, title: 'Descargar a 1080 × 1920' },
-        el('img', { src: `/img/studio/play/${file}.png`, alt: label, loading: 'lazy', width: 1080, height: 1920 })),
+      el('a', { href: `/img/studio/play/${file}.jpg`, download: `schwarck-studio-${file}.jpg`, title: 'Descargar a 1080 × 1920' },
+        el('img', { src: `/img/studio/play/${file}.jpg`, alt: label, loading: 'lazy', width: 1080, height: 1920 })),
       el('figcaption', { textContent: label }))))
     : el('div', { className: 'pg-shots' }, ...['Inicio', 'Pantalla 2', 'Pantalla 3', 'Pantalla 4', 'Pantalla 5', 'Pantalla 6']
       .map((label) => el('figure', {}, el('div', { className: 'pg-shot-slot', textContent: 'Captura' }), el('figcaption', { textContent: label }))));
@@ -210,7 +210,7 @@ function drawData(app) {
   return [
     el('div', { className: 'pg-stats is-wide' }, ...stats.map(([k, v]) => el('div', { className: 'pg-stat' }, el('span', { textContent: k }), el('b', { className: 'pg-big', textContent: v })))),
     card(el('div', { className: 'pg-title' }, el('h2', { textContent: 'Ficha de la app' }), el('p', { textContent: 'Las cifras de Google Play llegan cuando la app esté publicada allí.' })),
-      el('div', {}, ...app.facts.map(([k, v]) => el('div', { className: 'pg-kv' }, el('span', { textContent: k }), el('b', { textContent: v }))))),
+      el('div', {}, ...[['Nombre', app.full || app.name], ['Paquete', app.pkg || 'Por definir'], ['Categoría', app.category], ['Correo de soporte', app.support], ['Página', app.page], ['Privacidad', app.privacy], ['Borrar la cuenta', app.deletion]].filter(([, v]) => v).map(([k, v]) => el('div', { className: 'pg-kv' }, el('span', { textContent: k }), el('b', { textContent: v }))))),
   ];
 }
 
@@ -221,7 +221,7 @@ function plan(app, tab) {
   if (tab === 'play') {
     out.gen = drawPlay(app);
     out.tools = ['play'];
-    if (!app.live) out.banner = `${app.name} todavía no está en Google Play. La ficha queda armada para cuando la subas.`;
+    if (app.id !== 'studio') out.banner = `${app.name} todavía no está en Google Play. La ficha queda armada para cuando la subas.`;
   } else if (tab === 'apk') {
     if (id === 'studio') {
       out.panes = ['studio-apk'];
@@ -261,7 +261,7 @@ function plan(app, tab) {
 function render() {
   if (!data.ready) return;
   const { app: appId, tab } = parse();
-  const app = appById(appId);
+  const app = APPS.find((a) => a.id === appId) || APPS[0];
   try {
     localStorage.setItem(LAST, JSON.stringify({ app: appId, tab }));
   } catch {
