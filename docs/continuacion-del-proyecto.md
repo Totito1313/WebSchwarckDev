@@ -41,7 +41,7 @@ Un sistema para llevar el estudio: clientes, documentos, proyectos, tareas, hora
 | Aplicación de Windows, en Rust con GPUI | `desktop/` | Activa. Es donde se trabaja ahora |
 | Aplicación de teléfono, en React Native con Expo | `mobile/` | Activa (`v1.1.0`, `versionCode 2`). Dos salidas Android: `direct` (APK con autoactualización) y `play` (AAB limpio para Google Play) |
 | Base de datos, entradas, archivos y funciones | `supabase/` | Activa. Proyecto `zblcnysojrogwbflived` |
-| La web: portada, páginas de las apps y documentos públicos | `src/`, `index.html`, `portal/`, `worker/` | Panel `/admin/negocio/` congelado. Activos: portada `/` (3 productos), `/portal/` (landing pública de Schwarck Studio + alias 301 `/studio/`), `/portal/privacidad/`, `/documento/#token`, `/cliente-nuevo/` (con `verifyOtp`) y `/apps/` (pestaña **App Portal (APK)** + `/api/portal-app/version`) |
+| La web: portada, páginas de las apps, documentos públicos y el panel | `src/`, `index.html`, `portal/`, `apps/`, `admin/`, `worker/` | Panel nuevo en `/admin/` (Inicio, Apps, Negocio y Sitio web; barra en `src/panel-shell.js`, piezas en `src/panel-pages.css`, apps en `src/apps-data.js` y `src/apps-panel.js`). El negocio web y el portal antiguo se borraron; `/cliente-nuevo/` está en pausa y solo lleva a la app. Activos: `/`, `/portal/` (alias `/studio/`), `/portal/privacidad/`, `/documento/#token` y `/api/portal-app/version` |
 | Lo que comparten las aplicaciones | `shared/` | `sync-contract.json` y los casos de prueba de las cuentas |
 
 **La decisión de fondo:** la web dejó de ser el panel. Supabase es el puente y las dos aplicaciones son las que se usan. Cada una guarda primero en su propio equipo y después sincroniza.
@@ -219,7 +219,7 @@ npm run build:android-all  # Ambos
 
 - **Nunca subas el APK `direct` a Google Play:** solo la variante `play` (`-PschwarckDist=play`) omite `REQUEST_INSTALL_PACKAGES` y el bytecode de descarga/instalación de APK.
 - Al subir versión, actualiza `version` y `android.versionCode` en `mobile/app.json`, `version` en `mobile/package.json` y `versionCode`/`versionName` en `mobile/android/app/build.gradle`.
-- Como Cloudflare Workers tiene un tope de 25 MB por archivo y el APK pesa ~58 MB, el `.apk` se sube a un enlace HTTPS directo (Cloudflare R2 o un release público de GitHub) y su versión/URL/SHA-256 se publican desde `https://schwarckdev.com/apps/` → **App Portal (APK)**.
+- Como Cloudflare Workers tiene un tope de 25 MB por archivo y el APK pesa ~58 MB, el `.apk` se sube a un enlace HTTPS directo (Cloudflare R2 o un release público de GitHub) y su versión/URL/SHA-256 se publican desde `https://schwarckdev.com/apps/#studio/apk` (**Apps › Schwarck Studio › Versiones y APK**).
 
 ### Las funciones y la web
 
@@ -271,7 +271,6 @@ Es la referencia de cómo tienen que ser los demás tableros. Sus archivos:
 | `schwarck-core/src/inicio.rs` | «Lo último que pasó» |
 | `schwarck-core/src/dinero.rs` | Las cifras: cobrado, gastado, beneficio y por cobrar |
 | `schwarck-core/src/models.rs` | Cómo se guardan la disposición, los accesos y las notas (`save_home_layout`, `save_home_shortcuts`, `save_home_notes`) |
-| `src/ui/negocio/screens/Inicio.jsx` y `src/ui/negocio/home/widgets.jsx` | La versión web, congelada, por si hace falta compararla |
 | `mobile/src/components/negocio/NegocioHomeWidget.tsx` | El resumen en el teléfono |
 
 Para añadir un widget a Inicio: una línea en `HOME_WIDGETS_CATALOG`, su dibujo en `render_home_widget_slot` con las tres densidades, y las cuentas en `schwarck-core`. Las pruebas comprueban que admite los cinco tamaños.
@@ -390,7 +389,8 @@ Solo lo puede hacer el dueño. Nada de esto se ha visto funcionar fuera de las p
 - El conector: crear una publicación, cambiarla y quitarla.
 - La API: crear una llave y hacer la primera petición.
 - Que los cambios hechos en el ordenador lleguen al teléfono, y al revés.
-- Tras desplegar `main` en Cloudflare: comprobar `/portal/privacidad/`, `GET /api/portal-app/version`, la pestaña **App Portal (APK)** en `/apps/`, y un enlace de acceso de `Portal › Accesos` (`?token_hash=...&type=magiclink`). En Supabase Auth → URL Configuration, fijar `Site URL = https://schwarckdev.com`.
+- El panel nuevo con la contraseña de verdad: marcar un paso en **Apps › Schwarck Studio › Google Play**, recargar y ver que sigue. En Supabase Auth → URL Configuration, fijar `Site URL = https://schwarckdev.com`.
+- Dar un acceso de prueba desde **Portal › Accesos** y entrar con él en la app. El mensaje manda a `https://schwarckdev.com/portal/`. Ya no hay enlace de acceso sin contraseña: lo abría el portal web y la app no sabe hacerlo.
 - En portales ya existentes previos al 16 dic: pulsar **Transferir calendario** una vez para copiar sus publicaciones e imágenes del bucket `negocio` al bucket `portal`.
 - Instalar `Schwarck-Portal-v1.1.0-direct.apk` (base con autoactualizador) y/o subir `Schwarck-Portal-v1.1.0-play.aab` a Google Play Console siguiendo `mobile/GOOGLE_PLAY_FICHA.md`.
 - Pendiente menor de contrato/paridad: añadir a `shared/sync-contract.json` (y luego a `mobile/` si se necesita edición móvil) los campos JSONB nuevos del 16 dic (`Page.pinnedHome`, `Project.notifyMode`, `Task.currency`, `Task.recurrence`, `Task.notifyMode`, `Task.lastNotifiedAt`, `Expense.recurrence`).

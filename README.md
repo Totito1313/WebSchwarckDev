@@ -12,16 +12,17 @@ Cada `git push` a `main` se publica solo en Cloudflare.
 | `/cerofiao/` | `cerofiao/index.html` | La app, con novedades y reseñas |
 | `/cerofiao/privacidad/` | `cerofiao/privacidad/index.html` | Política de privacidad (la URL que pide Play Console) |
 | `/lionfitness/` | `lionfitness/index.html` | Marcador |
-| `/admin/` | `admin/index.html` | Panel: la entrada a todo lo de abajo (se llega desde el icono de la barra de la portada) |
-| `/admin/negocio/` | `admin/negocio/index.html` | Negocio, hecho con React y HeroUI: clientes, leads, facturas, proyectos, tareas, páginas, marketing y el portal de clientes (`/admin/negocio-nuevo/` redirige aquí) |
-| `/admin/perfil/` | `admin/perfil/index.html` | Perfil público: la foto del titular que sale en la portada (`/#fundador`) |
-| `/apps/` | `apps/index.html` | Mis apps: novedades, reseñas y botón de descarga de CeroFiao |
-| `/apps/tienda/` | `apps/tienda/index.html` | Estudio de gráficos para la ficha de Google Play (antes `/admin/tienda/`, que redirige aquí) |
-| `/cliente/` | `cliente/index.html` | El portal de clientes, una app que se instala en el teléfono: el cliente ve su proyecto y el estudio lo gestiona |
+| `/admin/` | `admin/index.html` | Panel › Inicio: las apps con su estado y «Lo que te toca» (se llega desde el icono de la barra de la portada) |
+| `/admin/negocio/` | `admin/negocio/index.html` | Panel › Negocio: los documentos en línea y dónde se trabaja ahora. El negocio en la web está apagado desde el 16 de diciembre de 2026 |
+| `/admin/sitio/` | `admin/sitio/index.html` | Panel › Sitio web: la foto del titular que sale en la portada (`/#fundador`) y las páginas (`/admin/perfil/` redirige aquí) |
+| `/apps/#<app>/<parte>` | `apps/index.html` | Panel › Apps: CeroFiao, Schwarck Studio y Lion Fitness, con siete partes cada una (Google Play, Versiones y APK, Novedades, Reseñas, Gráficos para Play, Página pública y Datos) |
+| `/apps/tienda/?app=<app>` | `apps/tienda/index.html` | Estudio de gráficos para la ficha de Google Play, con las capturas de CeroFiao o de Schwarck Studio |
+| `/portal/` | `portal/index.html` | Página de Schwarck Studio, para descargar la app de los clientes (`/cliente/`, el portal antiguo, redirige aquí) |
+| `/cliente-nuevo/` | `cliente-nuevo/index.html` | El portal web, en pausa: un aviso que lleva a descargar la app. Su código sigue en `src/ui/portal/` |
 | `/documento/#…` | `documento/index.html` | Lo que abre el cliente con un enlace: ver, pagar o firmar |
 | `/api/*` | `worker/index.js` | La API que usan la página y el panel |
 
-Son páginas HTML con CSS y un poco de JavaScript, construidas con Vite. No hay framework, salvo en lo que se está rehaciendo con React y HeroUI: el catálogo (`/admin/ui/`), Negocio (`/admin/negocio/`) y el portal nuevo (`/cliente-nuevo/`). Ver «HeroUI» más abajo.
+Son páginas HTML con CSS y un poco de JavaScript, construidas con Vite. No hay framework, salvo en el catálogo de componentes (`/admin/ui/`), hecho con React y HeroUI. Ver «HeroUI» más abajo.
 
 ### La portada del estudio
 
@@ -29,7 +30,7 @@ Técnica y minimalista, con el gradiente del logo como único acento y el vidrio
 
 - **Movimiento**: el titular entra palabra a palabra y el teléfono del hero se monta en su marco técnico (esquinas, órbitas, chips que flotan y una etiqueta que se escribe sola); el hero se aleja al bajar. Con ratón, la retícula del fondo tiene un foco que sigue al cursor, las tarjetas se iluminan e inclinan, y los botones principales tienen imán. El proceso es un teléfono fijo cuya pantalla cambia con cada paso; las cifras giran como un cuentakilómetros; el roadmap se dibuja; el logo grande del contacto se traza solo, y el nombre gigante del pie se ilumina bajo el cursor (en el teléfono se llena de color al aparecer). En pantallas anchas, un índice lateral marca la sección en la que estás.
 - **Sin JavaScript o con «reducir movimiento»** todo se ve completo y quieto, y las preguntas quedan abiertas.
-- **[07] Quién está detrás** (`/#fundador`): el nombre del titular, su papel en el estudio y sus datos de contacto (correo, teléfono con WhatsApp, ubicación y web). Es el enlace que se da a Payoneer, que pide ver al menos dos de esos datos junto al nombre. Los mismos datos van en el JSON-LD del `<head>`. La foto se sube desde el panel (**Perfil público**, `/admin/perfil/`): el panel la reduce, la API la guarda en `site:photo` y la portada siempre la pide a `/api/perfil/foto` (tarda hasta cinco minutos en cambiar). Sin foto se ven las iniciales. Si cambia el teléfono o la dirección, hay que cambiarlos en la sección, en el JSON-LD y en el botón de WhatsApp del contacto.
+- **[07] Quién está detrás** (`/#fundador`): el nombre del titular, su papel en el estudio y sus datos de contacto (correo, teléfono con WhatsApp, ubicación y web). Es el enlace que se da a Payoneer, que pide ver al menos dos de esos datos junto al nombre. Los mismos datos van en el JSON-LD del `<head>`. La foto se sube desde el panel (**Sitio web**, `/admin/sitio/`): el panel la reduce, la API la guarda en `site:photo` y la portada siempre la pide a `/api/perfil/foto` (tarda hasta cinco minutos en cambiar). Sin foto se ven las iniciales. Si cambia el teléfono o la dirección, hay que cambiarlos en la sección, en el JSON-LD y en el botón de WhatsApp del contacto.
 - `src/home.css` y `src/home.js`: la portada. Lion Fitness y la página 404 usan el mismo CSS (bloque «Página sola») y `src/solo.js`.
 - `src/site-bar.css` y `src/site-bar.js`: la barra del estudio, la misma en todas las páginas públicas (portada, CeroFiao, su privacidad, Lion Fitness y la 404). Es una cápsula de vidrio centrada, con un brillo que sigue al cursor entre enlaces, un punto bajo la sección en la que estás y menú en el teléfono. El botón de la derecha cambia según la página: «Escríbenos» en el estudio y «Google Play» en CeroFiao. También lleva el cambio entre páginas, rápido y con la barra quieta.
 - `src/site-foot.css`: el pie del estudio, también el mismo en todas esas páginas: enlaces, el nombre gigante y el selector de tema. Como la barra, lleva sus propios colores y no depende de los de cada página.
@@ -86,8 +87,8 @@ Negocio y el portal se rehacen con [HeroUI v3](https://heroui.com/docs/react/get
 | Ruta | Qué es |
 |---|---|
 | `/admin/ui/` | El catálogo: los 73 componentes de HeroUI con el tema de Schwarck, agrupados como en su documentación y con ejemplos del negocio (clientes, facturas, leads, publicaciones). Buscador y cambio de tema arriba. |
-| `/admin/negocio/` | Negocio, con todas sus secciones. Arriba, una isla flotante con seis zonas y, debajo, las secciones de la zona abierta en un segmento con iconos (ver «Negocio: cómo está organizado» más abajo). La versión vieja ya no se sirve: `/admin/negocio-nuevo/` redirige aquí (`public/_redirects`) y los enlaces de siempre (`#/doc/…`, `#/tareas/CF-12`, `#/portal/identidad/…`) abren su pantalla nueva. |
-| `/cliente-nuevo/` | El portal del cliente rehecho: Inicio, Cronología, Marketing (calendario, rendimiento, leads y la ficha de cada publicación con aprobar, pedir cambios o rechazar), Recursos con facturas y documentos, Peticiones («Ya lo envié») y Perfil. `/cliente-nuevo/?demo` enseña la demostración y `/cliente-nuevo/?demo=estudio`, el modo estudio (Inicio del estudio, «Para revisar», «Hoy en todos» y el botón «+» para crear y editar). |
+| `/admin/negocio/` | Apagado. Su código se borró el 16 de diciembre de 2026 (está en el historial de git, antes de `f106f4c`); lo compartido pasó a `src/ui/kit/`. |
+| `/cliente-nuevo/` | En pausa. El código del portal sigue en `src/ui/portal/`, pero la página no lo carga: solo lleva a la app. |
 
 Cómo está montado:
 
@@ -106,6 +107,8 @@ Cómo está montado:
 - `src/ui/negocio/`: Negocio. No tiene datos propios: `store.js` usa `negocio-core.js` (la misma carga, la misma fila de guardado y la misma sesión del panel) y `domain.js` reúne las cuentas (las de `negocio-core.js`, `negocio-gastos.js` y, sin su interfaz, las de leads y clientes). Las reglas de proyectos, tareas, horas, gastos, marketing y portal se importan tal cual de sus módulos de siempre (`negocio-work.js`, `negocio-gastos.js`, `negocio-contenido.js`, `negocio-paginas.js`, `negocio-puente.js`).
 
 #### Negocio: cómo está organizado
+
+> Histórico: describe el negocio en la web, apagado el 16 de diciembre de 2026. Ahora se trabaja en Schwarck Desktop (`desktop/`) y en la app (`mobile/`).
 
 Seis zonas, cada una con sus secciones en el orden en que se trabajan (`src/ui/negocio/nav.js`). Cada zona recuerda la última sección abierta; en el teléfono, la zona abre un menú con todas.
 
@@ -164,6 +167,8 @@ Un diálogo abierto desde otro (por ejemplo, los permisos desde la ficha de una 
   - **Avisos al teléfono** (`push.js`): con el service worker de `/cliente-nuevo/`. Inicio y Novedades invitan a activarlos; si ya hay permiso, la suscripción se vuelve a guardar al abrir; en el iPhone, primero hay que instalar la app.
 
 #### Apps instalables
+
+> Histórico: ninguna página web se instala ya. Los tres service workers (`/cliente/`, `/cliente-nuevo/` y `/admin/negocio/`) se dan de baja solos.
 
 Negocio y la app nueva del cliente se instalan como apps (PWA), con su ventana, su icono y sus atajos, sin tienda ni descargas:
 
@@ -234,6 +239,8 @@ Los archivos salen en PNG de 24 bits sin transparencia (Play rechaza los PNG con
 Para añadir una captura nueva, guárdala en `public/img/cerofiao/store/` como `nombre.webp` (1080 px de ancho), `nombre-thumb.webp` (216 px) y, si existe en oscuro, `nombre-dark.webp` y `nombre-dark-thumb.webp`; luego añádela a `LIBRARY` en `src/store-studio.js`.
 
 ### Negocio
+
+> Histórico, hasta «Dónde se guardan los datos»: el negocio en la web está apagado. Sigue en marcha `/documento/#…`, lo que abre el cliente con su enlace.
 
 En `/admin/negocio/` se llevan los clientes y se emiten facturas, cotizaciones y recibos. Entra con la misma contraseña del panel.
 
@@ -353,6 +360,8 @@ Cada publicación lleva título, marca, fecha y hora, formato, categoría, rol e
 En un espacio KV de Cloudflare enlazado como `SITE` (salvo el portal de clientes, que vive en Supabase: ver arriba) (lo crea `wrangler deploy` la primera vez). Guarda la lista de novedades, el botón de descarga de CeroFiao, las reseñas y los datos del negocio (cada colección en una clave `crm:*`, también las páginas, los leads y las campañas; cada archivo subido —recibos, fotos de líneas, portadas e imágenes— en `crm:file:*`, cada enlace público en `crm:share:*`, lo que pasa en él en `crm:pub:*` y `crm:sig:*`, el último número de cada serie de documentos en `crm:seq` y, durante dos minutos, el pase de un solo uso con el que Negocio crea la cuenta del estudio del portal en `portal:ticket:*`). Las reseñas llevan el nombre que escribió la persona, su calificación, el texto y la fecha; no se guarda correo ni dirección IP.
 
 ## Portal de clientes
+
+> El portal web está en pausa: los clientes entran con la app «Schwarck · Mi proyecto» y el estudio lo lleva desde Schwarck Desktop o desde la app. La base de datos, los permisos y los avisos que se describen aquí son los mismos.
 
 `/cliente/` es una app que se instala en el teléfono (o se usa en el ordenador), la misma para el cliente y para el estudio:
 

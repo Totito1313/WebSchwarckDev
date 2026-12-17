@@ -560,7 +560,7 @@ export function buildDemoPortals(studio: boolean): {
         total: 780,
         paid: 0,
         status: "viewed",
-        url: "https://schwarckdev.com/cliente-nuevo/?demo",
+        url: null,
       },
       {
         id: "doc-1",
@@ -574,7 +574,7 @@ export function buildDemoPortals(studio: boolean): {
         total: 450,
         paid: 0,
         status: "open",
-        url: "https://schwarckdev.com/cliente-nuevo/?demo",
+        url: null,
       },
       {
         id: "doc-4",

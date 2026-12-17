@@ -14,21 +14,17 @@ use std::collections::{HashMap, HashSet};
 
 /* ── Direcciones ───────────────────────────────────────────────────────── */
 
-/// La app de los clientes (`/cliente-nuevo/`).
-pub fn portal_home_url() -> String {
-    format!("{SHARE_ORIGIN}/cliente-nuevo/")
+/// La página para descargar la app de los clientes, «Schwarck · Mi proyecto». Es lo que se le
+/// manda a cada uno: el portal web está en pausa y todo pasa por la app.
+pub fn app_page_url() -> String {
+    format!("{SHARE_ORIGIN}/portal/")
 }
 
-/// `/cliente-nuevo/?p=<portal><ruta>`: la app de un cliente, en la pantalla de lo que pidió.
-pub fn portal_url(client_id: &str, route: &str) -> String {
-    format!("{SHARE_ORIGIN}/cliente-nuevo/?p={client_id}{route}")
-}
-
-/// Las dos demos del menú de «Abrir el portal»: (dirección, nombre, para qué).
-pub fn demo_links() -> [(String, &'static str, &'static str); 2] {
+/// Lo del menú de «Copiar enlace de la app»: (dirección, nombre, para qué).
+pub fn app_links() -> [(String, &'static str, &'static str); 2] {
     [
-        (format!("{SHARE_ORIGIN}/cliente-nuevo/?demo=estudio"), "Demo del estudio", "Con datos de ejemplo, en modo estudio"),
-        (format!("{SHARE_ORIGIN}/cliente-nuevo/?demo"), "Demo del cliente", "Tal como la ve un cliente, con ejemplos"),
+        (app_page_url(), "Abrir la página de la app", "Lo que ve tu cliente al abrir el enlace"),
+        (format!("{SHARE_ORIGIN}/apps/#studio/play"), "Versiones y Google Play", "En el panel de la web, en Apps"),
     ]
 }
 
@@ -487,8 +483,8 @@ pub fn credentials_text(name: &str, email: &str, password: &str, portal_name: Op
     let first = name.split_whitespace().next().map(|n| format!(" {n}")).unwrap_or_default();
     let portal = portal_name.filter(|n| !n.is_empty()).map(|n| format!(" al proyecto {n}")).unwrap_or_default();
     format!(
-        "Hola{first}: ya tienes tu acceso{portal} con Schwarck.\n\n{}/cliente-nuevo/\nCorreo: {email}\nContraseña: {password}\n\nÁbrelo en el teléfono, toca «Instalar» y activa las notificaciones.",
-        crate::share::SHARE_ORIGIN
+        "Hola{first}: ya tienes tu acceso{portal} con Schwarck.\n\nDescarga la app «Schwarck · Mi proyecto»:\n{}\n\nCorreo: {email}\nContraseña: {password}\n\nÁbrela, entra con estos datos y activa las notificaciones.",
+        app_page_url()
     )
 }
 
@@ -867,6 +863,17 @@ pub enum AskKind {
     Meeting,
 }
 
+impl AskKind {
+    /// La pestaña de «Portal de clientes» donde se atiende.
+    pub fn tab(self) -> &'static str {
+        match self {
+            AskKind::Submission | AskKind::Task => "peticiones",
+            AskKind::Idea | AskKind::Changes => "marketing",
+            AskKind::Meeting => "reuniones",
+        }
+    }
+}
+
 /// Algo que espera al estudio en un portal (`clientAsks`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
@@ -879,7 +886,6 @@ pub struct Ask {
     pub what: String,
     pub title: String,
     pub detail: String,
-    pub route: String,
     /// La tarea que ya salió de esto (`state.tasks.find(t => t.portal?.ref === ref)`).
     pub task_id: Option<String>,
 }
@@ -903,9 +909,9 @@ pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], co
         if a.is_empty() { name(str_of(row, "client_id")) } else { a.to_string() }
     };
     let mut out: Vec<Ask> = Vec::new();
-    let mut push = |r: String, row: &Value, at: &str, kind: AskKind, what: String, title: String, detail: String, route: String| {
+    let mut push = |r: String, row: &Value, at: &str, kind: AskKind, what: String, title: String, detail: String| {
         let client_id = str_of(row, "client_id").to_string();
-        out.push(Ask { r#ref: r, client: name(&client_id), customer_id: customer(&client_id), client_id, at: at.into(), kind, what, title, detail, route, task_id: None });
+        out.push(Ask { r#ref: r, client: name(&client_id), customer_id: customer(&client_id), client_id, at: at.into(), kind, what, title, detail, task_id: None });
     };
     for s in subs {
         let kind = match str_of(s, "kind") {
@@ -919,7 +925,7 @@ pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], co
         let lead = [body, file, url].into_iter().find(|x| !x.is_empty()).unwrap_or("Envío");
         let file_line = if file.is_empty() { String::new() } else { format!("Archivo: {file}") };
         let detail = [body, url, file_line.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
-        push(format!("submission:{}", str_of(s, "id")), s, str_of(s, "created_at"), AskKind::Submission, format!("{} envió {kind}", who(s, "author")), first_line(lead, 120), detail, "#/".into());
+        push(format!("submission:{}", str_of(s, "id")), s, str_of(s, "created_at"), AskKind::Submission, format!("{} envió {kind}", who(s, "author")), first_line(lead, 120), detail);
     }
     for t in tasks {
         push(
@@ -930,7 +936,6 @@ pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], co
             "Petición entregada".into(),
             format!("Revisar: {}", str_of(t, "title")),
             str_of(t, "client_note").into(),
-            "#/peticiones/enviadas".into(),
         );
     }
     for x in content {
@@ -955,7 +960,6 @@ pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], co
             what,
             format!("{verb}: {}", str_of(x, "title")),
             str_of(x, "client_note").into(),
-            format!("#/marketing/pieza/{}", str_of(x, "id")),
         );
     }
     for m in meetings {
@@ -967,7 +971,6 @@ pub fn client_asks(portals: &[PortalClient], subs: &[Value], tasks: &[Value], co
             format!("{} pide una reunión", who(m, "author")),
             format!("Reunión: {}", str_of(m, "topic")),
             str_of(m, "notes").into(),
-            "#/reuniones".into(),
         );
     }
     for a in out.iter_mut() {
@@ -983,7 +986,7 @@ pub fn ask_to_task(item: &Ask, work: &Work, now_iso: &str) -> (Task, Option<Stri
     let project = work.projects.iter().find(|p| !item.customer_id.is_empty() && p.customer_id == item.customer_id && p.status != "completed");
     let mut task = work.new_task(project.map_or("", |p| p.id.as_str()), "request", "");
     task.title = cut(&item.title, 200);
-    let from = format!("Desde el portal de {}: {}", item.client, portal_url(&item.client_id, &item.route));
+    let from = format!("Desde el portal de {}.", item.client);
     task.description = [item.detail.as_str(), from.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     task.priority = "medium".into();
     task.extra.insert(
@@ -1856,7 +1859,9 @@ mod tests {
         assert_eq!(t.priority, "medium");
         assert_eq!(t.project_id, "p1");
         assert_eq!(project_name.as_deref(), Some("Web"));
-        assert_eq!(t.description, "Van 3\n\nDesde el portal de Ana: https://schwarckdev.com/cliente-nuevo/?p=cl1#/peticiones/enviadas");
+        assert_eq!(t.description, "Van 3\n\nDesde el portal de Ana.");
+        // «Ver» abre la pantalla de Desktop donde se atiende cada cosa.
+        assert_eq!(asks.iter().map(|a| a.kind.tab()).collect::<Vec<_>>(), vec!["peticiones", "peticiones", "marketing", "marketing", "reuniones"]);
         assert_eq!(t.extra["portal"]["kind"], "task");
     }
 
@@ -1974,6 +1979,7 @@ mod tests {
         let t = credentials_text("Laura Méndez", "l@x.com", "abc12345", Some("Café"));
         assert!(t.starts_with("Hola Laura: ya tienes tu acceso al proyecto Café con Schwarck."));
         assert!(t.contains("Contraseña: abc12345"));
+        assert!(t.contains("https://schwarckdev.com/portal/") && !t.contains("cliente-nuevo"), "se manda a descargar la app: {t}");
         assert!(credentials_text("", "l@x.com", "p", None).starts_with("Hola: ya tienes tu acceso con Schwarck."));
         assert!(welcome_text("Cercano", "Ana").contains("Ana!"));
     }

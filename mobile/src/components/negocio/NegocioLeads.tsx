@@ -1250,11 +1250,6 @@ export function LeadHoja({
                         <Text className="font-semibold text-foreground">{obResult.invite.password}</Text>
                       </Text>
                     ) : null}
-                    {obResult.invite.magicLink ? (
-                      <Text className="text-[11.5px] text-success">
-                        Incluye enlace de entrada directa sin contraseña (válido 1 hora).
-                      </Text>
-                    ) : null}
                   </View>
                 ) : null}
                 <View className="flex-row flex-wrap gap-2">
@@ -1276,19 +1271,6 @@ export function LeadHoja({
                       size="sm"
                       variant="secondary"
                       onPress={() => void openWhatsApp(l.phone, obResult.welcomeMessage)}
-                    />
-                  ) : null}
-                  {obResult.invite?.magicLink ? (
-                    <PillButton
-                      label="Copiar enlace"
-                      icon="link"
-                      size="sm"
-                      variant="secondary"
-                      onPress={async () => {
-                        if (!obResult.invite?.magicLink) return;
-                        await Clipboard.setStringAsync(obResult.invite.magicLink);
-                        toast.show({ label: "Enlace mágico copiado.", variant: "success" });
-                      }}
                     />
                   ) : null}
                 </View>

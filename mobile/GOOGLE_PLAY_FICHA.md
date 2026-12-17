@@ -137,8 +137,8 @@ Primera publicación de Schwarck · Mi proyecto en Google Play:
 | Recurso | Requisitos | Dónde lo tienes / qué falta |
 | --- | --- | --- |
 | **Icono de la app** | `512 × 512 px`, PNG 32-bit (máx. 1 MB) | **Listo:** `public/cliente/icon-512.png` *(ya es 512×512 PNG)* |
-| **Gráfico de funciones (Feature graphic)** | `1024 × 500 px`, PNG/JPG (máx. 15 MB) | **Pendiente:** puedes diseñarlo en `/apps/tienda/` o Canva usando el logo de Schwarck sobre `#050a0e` con acento `#00e5ff`. |
-| **Capturas de teléfono** | Mín. **2** (recomendado **4–6**), relación `9:16` (ej. `1080 × 1920 px`), PNG/JPG | **Pendiente:** toma capturas desde tu teléfono en modo **Demo cliente** (Inicio, Calendario de marketing, Detalle de pieza con galería, Peticiones, Cronología, Perfil oscuro/claro). |
+| **Gráfico de funciones (Feature graphic)** | `1024 × 500 px`, PNG/JPG (máx. 15 MB) | **Pendiente:** se hace en el panel, en **Apps › Schwarck Studio › Gráficos para Play** (`/apps/tienda/?app=studio`). |
+| **Capturas de teléfono** | Mín. **2** (recomendado **4–6**), relación `9:16` (ej. `1080 × 1920 px`), PNG/JPG | **Listas:** 8 capturas de la demo en `public/img/studio/play/`; se descargan desde **Apps › Schwarck Studio › Google Play**. |
 | **Capturas de tablet (opcional)** | 7" y 10" | Opcional si solo apuntas a teléfonos. |
 
 ---
@@ -162,7 +162,7 @@ Primera publicación de Schwarck · Mi proyecto en Google Play:
    Generará `Schwarck-Portal-vX.Y.Z-direct.apk` en tu Escritorio e imprimirá `sizeBytes` y `sha256`.
 3. Sube ese `.apk` a tu alojamiento HTTPS directo (p. ej. **Cloudflare R2** — 10 GB gratis y sin límite de 25 MB — o un **release público de GitHub**).
    *(Nota: Cloudflare Workers Static Assets y KV tienen un límite de 25 MB por archivo, por eso el `.apk` de ~40–60 MB no cabe dentro de `dist/`).*
-4. Entra en `https://schwarckdev.com/apps/` → pestaña **App Portal (APK)**, rellena versión, `versionCode`, URL HTTPS del `.apk`, `sha256`, `sizeBytes` y novedades, y pulsa **Publicar versión**.
+4. Entra en `https://schwarckdev.com/apps/#studio/apk` (**Apps › Schwarck Studio › Versiones y APK**), rellena versión, `versionCode`, URL HTTPS del `.apk`, `sha256`, `sizeBytes` y novedades, y pulsa **Publicar versión**.
 5. En menos de 1 minuto, al abrir la app en cualquier teléfono, saldrá automáticamente el pop-up recomendando actualizar, descargará con barra de progreso, verificará la huella SHA-256 y lanzará el instalador de Android.
 
 ### B) En Google Play Store (AAB)

@@ -1,5 +1,5 @@
 //! Crecer › Portal de clientes 1:1 con `src/ui/negocio/screens/Portal.jsx`: la cabecera con
-//! «Abrir el portal» y sus demos, la entrada con la cuenta del estudio y las pestañas Resumen,
+//! «Copiar enlace de la app», la entrada con la cuenta del estudio y las pestañas Resumen,
 //! Portales, Accesos e Identidad. El Resumen trae las cifras, la actividad de 8 semanas, las
 //! personas por portal, lo que piden los clientes (convertible en tarea), «Al día con los
 //! portales» y el trabajo de hoy para el reporte de cada cliente. Las reglas están en
@@ -1916,6 +1916,12 @@ impl SchwarckApp {
         cx.notify();
     }
 
+    /// «Ver su portal»: lo de ese cliente, en la pestaña pedida (Peticiones, Marketing…).
+    pub fn portal_show(&mut self, client_id: &str, tab: &'static str, cx: &mut Context<Self>) {
+        self.pc_pick(client_id, cx);
+        self.portal_go_tab(tab, cx);
+    }
+
     /// «Volver a cargar»: la cuenta, el resumen, lo que piden y lo de la pestaña abierta.
     pub fn portal_reload_tab(&mut self, cx: &mut Context<Self>) {
         self.portal_refresh(cx);
@@ -2368,23 +2374,6 @@ impl SchwarckApp {
             _ => return false,
         }
         true
-    }
-
-    /// «Copiar enlace de acceso»: entra sin contraseña una vez y caduca en una hora.
-    pub fn portal_copy_link(&mut self, user_id: &str, cx: &mut Context<Self>) {
-        let Some(u) = self.portal_user(user_id) else { return };
-        self.portal_job(
-            cx,
-            move |db, _| block(pio::access_link(&conn_of(&db)?, &u.email)),
-            |this, r, cx| match r {
-                Ok(link) if !link.is_empty() => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(link));
-                    this.push_toast("Enlace copiado: entra sin contraseña una vez y caduca en una hora", Tone::Success, cx);
-                }
-                Ok(_) => this.push_toast("No llegó el enlace", Tone::Danger, cx),
-                Err(e) => this.push_toast(e, Tone::Danger, cx),
-            },
-        );
     }
 }
 
@@ -3013,22 +3002,25 @@ impl SchwarckApp {
 
 pub fn render_portal(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> AnyElement {
     let ui = &app.portal;
-    // «Abrir el portal» con el menú de las demos.
-    let items: Vec<MenuItem> = pt::demo_links()
+    // Lo que se le manda al cliente: la página para descargar la app.
+    let items: Vec<MenuItem> = pt::app_links()
         .into_iter()
         .enumerate()
-        .map(|(i, (url, label, desc))| MenuItem::new(url, label).icon(if i == 0 { IconName::Star } else { IconName::Smartphone }).description(desc))
+        .map(|(i, (url, label, desc))| MenuItem::new(url, label).icon(if i == 0 { IconName::Smartphone } else { IconName::ArrowUpRightFromSquare }).description(desc))
         .collect();
     let actions = crate::shared::split_menu(
         app,
-        "pt-open",
-        IconName::ArrowUpRightFromSquare,
-        "Abrir el portal",
+        "pt-app-link",
+        IconName::Link,
+        "Copiar enlace de la app",
         BtnVariant::Primary,
         ControlSize::Md,
         items,
         280.0,
-        |_this, _w, cx| cx.open_url(&pt::portal_home_url()),
+        |this, _w, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(pt::app_page_url()));
+            this.push_toast("Enlace copiado: la página para descargar la app", Tone::Success, cx);
+        },
         |_this, url, _w, cx| cx.open_url(url),
         p,
         cx,
@@ -3275,7 +3267,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
         msgs.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         let (portal, _, _) = chat_portal(app, client, p);
         let title = all.iter().find(|t| t.client_id == *client && t.key == key).map(|t| t.title.clone()).unwrap_or_else(|| if target == "portal" { portal.clone() } else { pt::target_label(target).to_string() });
-        let url = pt::portal_url(client, "");
+        let show = client.clone();
         let action = div()
             .flex()
             .items_center()
@@ -3288,7 +3280,7 @@ fn conversaciones(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) 
                     })),
                 )
             })
-            .child(icon_button("pt-chat-app", IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p).tip("Abrir en su app", p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))));
+            .child(icon_button("pt-chat-app", IconName::ArrowRight, BtnVariant::Ghost, BtnSize::Sm, p).tip("Ver su portal", p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_show(&show, "cronologia", cx))));
         let mut lines = div().flex().flex_col().gap(px(10.0)).p_token(Space::Xs);
         if msgs.is_empty() {
             lines = lines.child(div().py_token(Space::Xl).text_center().text_sm().text_color(p.muted).child("Todavía no hay mensajes. Escribe el primero: le llega el aviso en su app."));
@@ -3660,7 +3652,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
     let open: Vec<&Ask> = items.iter().filter(|x| x.task_id.is_none()).collect();
     if let Some(next) = open.iter().copied().find(|x| !ui.skipped.contains(&x.r#ref)) {
         let (r1, r2) = (next.r#ref.clone(), next.r#ref.clone());
-        let url = pt::portal_url(&next.client_id, &next.route);
+        let (show, tab) = (next.client_id.clone(), next.kind.tab());
         let mut card = surface_card(p)
             .flex()
             .flex_col()
@@ -3691,7 +3683,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 .flex_wrap()
                 .gap_token(Space::S)
                 .child(hero_button_md("pt-next-later", None, "Más tarde", BtnVariant::Tertiary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_skip(&r1, cx))))
-                .child(hero_button_md("pt-next-open", Some(IconName::ArrowUpRightFromSquare), "Abrir en su app", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))))
+                .child(hero_button_md("pt-next-open", Some(IconName::ArrowRight), "Ver", BtnVariant::Secondary, p).debug_selector(|| "pt-next-open".into()).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_show(&show, tab, cx))))
                 .child(hero_button_md("pt-next-task", Some(IconName::Plus), "Crear tarea", BtnVariant::Primary, p).on_click(cx.listener(move |this, _ev, _w, cx| this.portal_make_task(&r2, cx)))),
         );
         col = col.child(animate_row_enter("pt-in-next", 3, card));
@@ -3706,7 +3698,7 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
         let hover = p.surface_secondary;
         let mut list = div().flex().flex_col();
         for (i, x) in items.iter().take(14).enumerate() {
-            let url = pt::portal_url(&x.client_id, &x.route);
+            let (show, tab) = (x.client_id.clone(), x.kind.tab());
             let action: AnyElement = match x.task_id.as_ref().and_then(|id| w.task(id)) {
                 Some(t) => {
                     let id = t.id.clone();
@@ -3751,9 +3743,9 @@ fn asks_panel(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> A
                 )
                 .child(action)
                 .child(
-                    icon_button(ElementId::Name(format!("pt-ask-o-{i}").into()), IconName::ArrowUpRightFromSquare, BtnVariant::Ghost, BtnSize::Sm, p)
-                        .tip("Abrir en su app", p)
-                        .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&url))),
+                    icon_button(ElementId::Name(format!("pt-ask-o-{i}").into()), IconName::ArrowRight, BtnVariant::Ghost, BtnSize::Sm, p)
+                        .tip("Ver en su portal", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_show(&show, tab, cx))),
                 );
             list = list.child(animate_row_enter(ElementId::Name(format!("pt-ask-in-{i}").into()), i, row));
         }
@@ -3962,15 +3954,17 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
         .into_iter()
         .flatten()
         .collect();
-        let open_url = pt::portal_url(&x.id, "");
-        let (pid, open) = (x.id.clone(), open_url.clone());
-        let menu = vec![
-            MenuItem::new("open", "Abrir su app").icon(IconName::ArrowUpRightFromSquare),
+        let pid = x.id.clone();
+        let mut menu = vec![
             MenuItem::new("perms", "Permisos").icon(IconName::Lock).description("Qué puede ver y hacer su gente"),
             MenuItem::new("claude", "Conectar MCP").icon(IconName::Link).description("Que cargue su calendario"),
             MenuItem::new("archive", if x.archived { "Reactivar" } else { "Archivar" }).icon(IconName::Archive),
             MenuItem::new("remove", "Borrar portal").icon(IconName::TrashBin).danger(true),
         ];
+        // Lo archivado no tiene pantallas propias: primero se reactiva.
+        if !x.archived {
+            menu.insert(0, MenuItem::new("open", "Ver su portal").icon(IconName::ArrowRight).description("Lo que tiene y lo que te pide"));
+        }
         let menu_cell = more_menu(
             app,
             format!("pt-p-menu-{}", x.id),
@@ -3978,7 +3972,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
             menu,
             260.0,
             move |this, k, _w, cx| match k {
-                "open" => cx.open_url(&open),
+                "open" => this.portal_show(&pid, "cronologia", cx),
                 "perms" => this.portal_open_perms(&pid, None, cx),
                 "claude" => this.portal_open_claude(&pid, cx),
                 "archive" => this.portal_archive(&pid, cx),
@@ -3989,7 +3983,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
         );
         let names: Vec<&str> = people.iter().map(|m| [pt::str_of(m, "name"), pt::str_of(m, "email")].into_iter().find(|s| !s.is_empty()).unwrap_or("")).collect();
         let who: AnyElement = if names.is_empty() { div().text_xs().text_color(p.muted).child("Nadie con acceso").into_any_element() } else { avatar_group(&names, 5, p).into_any_element() };
-        let o2 = open_url.clone();
+        let (show, archived) = (x.id.clone(), x.archived);
         let ident_id = x.id.clone();
         let sel = format!("pt-card-{}", x.id);
         let card = surface_card(p)
@@ -4029,7 +4023,7 @@ fn portales(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (Op
                     .flex()
                     .flex_wrap()
                     .gap_token(Space::S)
-                    .child(hero_button(ElementId::Name(format!("pt-p-open-{}", x.id).into()), "Abrir", BtnVariant::Secondary, p).on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&o2))))
+                    .child(hero_button(ElementId::Name(format!("pt-p-open-{}", x.id).into()), "Abrir", BtnVariant::Secondary, p).when(archived, |b| b.opacity(0.5)).when(!archived, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_show(&show, "cronologia", cx)))))
                     .child(
                         hero_button(ElementId::Name(format!("pt-p-people-{}", x.id).into()), format!("Personas · {}", people.len()), BtnVariant::Secondary, p)
                             .on_click(cx.listener(|this, _ev, _w, cx| this.portal_go_tab("accesos", cx))),
@@ -4292,7 +4286,7 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
         );
     }
 
-    let (u1, u2, u3) = (u.id.clone(), u.id.clone(), u.id.clone());
+    let (u1, u3) = (u.id.clone(), u.id.clone());
     let mut actions = div()
         .flex()
         .flex_wrap()
@@ -4300,10 +4294,6 @@ fn user_card(app: &SchwarckApp, u: &PortalUser, me: &str, clients: &[PortalClien
         .child(
             hero_button_md("pt-u-pass", Some(IconName::Lock), "Nueva contraseña", BtnVariant::Secondary, p)
                 .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_ask_password(&u1, cx))),
-        )
-        .child(
-            hero_button_md("pt-u-link", Some(IconName::Link), "Copiar enlace de acceso", BtnVariant::Secondary, p)
-                .on_click(cx.listener(move |this, _ev, _w, cx| this.portal_copy_link(&u2, cx))),
         )
         .child(div().flex_1());
     if !is_me {
@@ -4457,20 +4447,21 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
     let d = app.portal_ident_now(cx);
     let dirty = app.portal_ident_dirty(cx);
 
-    // Arriba: el portal, «Abrir su app» y «Guardar».
+    // Arriba: el portal, «Ver su portal» y «Guardar».
     let pick_label = if current.archived { format!("{} (archivado)", current.name) } else { current.name.clone() };
     let items = clients
         .iter()
         .map(|c| MenuItem::new(c.id.clone(), if c.archived { format!("{} (archivado)", c.name) } else { c.name.clone() }).selected(c.id == ui.ident_id))
         .collect();
     let pick = pick_menu(app, "pt-id-pick", None, pick_label, items, 280.0, MenuPlacement::BelowEnd, |this, k, _w, cx| this.portal_ident_pick(k, cx), p, cx);
-    let open_url = pt::portal_url(&current.id, "");
+    let (show, archived) = (current.id.clone(), current.archived);
     let saving = ui.ident_saving;
     let top = controls()
         .child(pick)
         .child(
-            hero_button_md("pt-id-open", Some(IconName::ArrowUpRightFromSquare), "Abrir su app", BtnVariant::Secondary, p)
-                .on_click(cx.listener(move |_this, _ev, _w, cx| cx.open_url(&open_url))),
+            hero_button_md("pt-id-open", Some(IconName::ArrowRight), "Ver su portal", BtnVariant::Secondary, p)
+                .when(archived, |b| b.opacity(0.5))
+                .when(!archived, |b| b.on_click(cx.listener(move |this, _ev, _w, cx| this.portal_show(&show, "cronologia", cx)))),
         )
         .child(
             hero_button_md("pt-id-save", None, if saving { "Guardando…" } else { "Guardar" }, BtnVariant::Primary, p)
@@ -4576,8 +4567,7 @@ fn identidad(app: &SchwarckApp, p: Palette, cx: &mut Context<SchwarckApp>) -> (O
     (Some(top.into_any_element()), body.into_any_element())
 }
 
-/// Una muestra del inicio de su app, con su logo y su imagen del inicio si ya están en el equipo
-/// (la app de verdad se abre con «Abrir su app»).
+/// Una muestra del inicio de su app, con su logo y su imagen del inicio si ya están en el equipo.
 fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc<gpui::Image>>, p: Palette) -> Div {
     use gpui::{linear_color_stop, linear_gradient};
     let a1 = if d.accent.is_empty() { p.accent } else { hexc(&d.accent) };
@@ -4659,5 +4649,5 @@ fn phone_preview(d: &Identity, logo: Option<Arc<gpui::Image>>, cover: Option<Arc
         .items_center()
         .gap_token(Space::S)
         .child(div().w_full().rounded(px(40.0)).bg(hexc("#0b0b0c")).p(px(10.0)).child(screen))
-        .child(div().text_xs().text_color(p.muted).child("Una muestra con contenido de ejemplo. La app de verdad, con «Abrir su app»."))
+        .child(div().text_xs().text_color(p.muted).child("Una muestra con contenido de ejemplo: en su teléfono sale lo suyo."))
 }

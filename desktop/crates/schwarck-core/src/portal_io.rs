@@ -523,13 +523,6 @@ pub async fn new_password(c: &PortalConn, user_id: &str) -> Result<String> {
     Ok(str_of(&r, "password").to_string())
 }
 
-/// «Copiar enlace de acceso»: entra sin contraseña una vez y caduca en una hora.
-pub async fn access_link(c: &PortalConn, email: &str) -> Result<String> {
-    let redirect = format!("{}/cliente-nuevo/", crate::share::SHARE_ORIGIN);
-    let r = portal_fn(c, "link", json!({"email": email, "redirect_to": redirect})).await?;
-    Ok(str_of(&r, "link").to_string())
-}
-
 /// «Borrar cuenta»: pierde el acceso a todos los portales.
 pub async fn delete_user(c: &PortalConn, user_id: &str) -> Result<()> {
     portal_fn(c, "delete_user", json!({"user_id": user_id})).await.map(|_| ())

@@ -3,7 +3,6 @@
 // código, separadores y enlaces). Se guarda sola mientras escribes.
 
 import * as DocumentPicker from "expo-document-picker";
-import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ScrollShadow, Separator, Spinner, useThemeColor } from "heroui-native";
 import type { JSX } from "react";
@@ -1030,13 +1029,6 @@ export default function PaginaScreen(): JSX.Element {
                     setMenuOpen(false);
                     setNewChild({});
                   }}
-                />,
-                <NgRow
-                  key="web"
-                  icon="arrow-up-right-from-square"
-                  title="Abrir en el panel web"
-                  description="Portadas, iconos e imágenes"
-                  onPress={() => void WebBrowser.openBrowserAsync(`${NEGOCIO_ORIGIN}/admin/negocio/#/paginas/${draft.id}`)}
                 />,
                 <NgRow
                   key="delete"

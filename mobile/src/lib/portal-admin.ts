@@ -3,7 +3,7 @@
 // con el JWT del estudio, igual que src/ui/negocio/screens/PortalAdmin.jsx en la web.
 
 import { clearBridgeCache } from "./negocio-bridge";
-import { NEGOCIO_ORIGIN } from "./negocio-config";
+import { APP_PAGE_URL } from "./negocio-config";
 import { ALL_PERM_KEYS, SECTION_PERM, permDefault } from "./portal-perms";
 import type { PortalPermKey } from "./portal-perms";
 import { FUNCTION_URL, SUPABASE_KEY, friendlyError, supabase } from "./supabase";
@@ -23,8 +23,6 @@ export const PORTAL_COLORS = [
   "#14b8a6",
   "#111111",
 ] as const;
-
-export const PORTAL_APP_ORIGIN_URL = `${NEGOCIO_ORIGIN}/cliente-nuevo/`;
 
 export const PORTAL_ROLES: { id: "owner" | "member" | "viewer"; label: string; description: string }[] = [
   { id: "owner", label: "Dueño", description: "Ve y hace todo, y edita datos de su negocio" },
@@ -303,14 +301,6 @@ export async function resetAdminUserPassword(userId: string): Promise<string> {
   return res.password;
 }
 
-export async function generatePortalMagicLink(email: string): Promise<string> {
-  const res = await callPortalFn<{ link: string }>("link", {
-    email: email.trim().toLowerCase(),
-    redirect_to: PORTAL_APP_ORIGIN_URL,
-  });
-  return res.link;
-}
-
 export async function setAdminUserStudio(userId: string, studio: boolean): Promise<void> {
   await callPortalFn("set_studio", { user_id: userId, studio });
 }
@@ -343,10 +333,12 @@ export function buildCredentialsMessage(params: {
   return [
     `Hola${first ? ` ${first}` : ""}: ya tienes tu acceso${params.portalName ? ` al proyecto ${params.portalName}` : ""} con Schwarck.`,
     "",
-    PORTAL_APP_ORIGIN_URL,
+    "Descarga la app «Schwarck · Mi proyecto»:",
+    APP_PAGE_URL,
+    "",
     `Correo: ${params.email}`,
     `Contraseña: ${params.password}`,
     "",
-    "Ábrelo en el teléfono, toca «Instalar» y activa las notificaciones.",
+    "Ábrela, entra con estos datos y activa las notificaciones.",
   ].join("\n");
 }

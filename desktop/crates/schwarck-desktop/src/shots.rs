@@ -403,7 +403,7 @@ fn portal(s: &mut Studio) {
         let client = |id: &str, name: &str| PortalClient::from_row(&serde_json::json!({ "id": id, "name": name, "industry": "Cafetería", "accent": "#b45309", "archived": false }));
         let clients = vec![client("c1", "Café Aroma"), client("c2", "Estudio Norte")];
         let members = vec![serde_json::json!({ "user_id": "u1", "client_id": "c1", "role": "owner" }), serde_json::json!({ "user_id": "u2", "client_id": "c2", "role": "editor" })];
-        let ask = |r: &str, kind: AskKind, title: &str| Ask { r#ref: r.into(), client_id: "c1".into(), client: "Café Aroma".into(), customer_id: String::new(), at: schwarck_core::models::now_iso(), kind, what: "Cambios".into(), title: title.into(), detail: "Un poco más grande, por favor.".into(), route: "/".into(), task_id: None };
+        let ask = |r: &str, kind: AskKind, title: &str| Ask { r#ref: r.into(), client_id: "c1".into(), client: "Café Aroma".into(), customer_id: String::new(), at: schwarck_core::models::now_iso(), kind, what: "Cambios".into(), title: title.into(), detail: "Un poco más grande, por favor.".into(), task_id: None };
         let msg = |id: &str, target: &str, studio: bool, at: &str, body: &str| ChatMsg { id: id.into(), client_id: "c1".into(), target: target.into(), target_id: if target == "portal" { "c1" } else { "k1" }.into(), author: if studio { "Estudio" } else { "Laura" }.into(), from_studio: studio, body: body.into(), created_at: at.into(), photos: 0, files: Vec::new() };
         a.portal.conn = crate::portal_view::Conn::Ready("estudio@schwarck.dev".into());
         a.portal.summary = Some(schwarck_core::portal_io::Summary {

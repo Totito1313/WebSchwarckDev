@@ -7415,7 +7415,6 @@ mod create_panel_tests {
                 what: "Cambios".into(),
                 title: title.into(),
                 detail: "Un poco más grande, por favor.".into(),
-                route: "/".into(),
                 task_id: None,
             };
             a.portal.conn = portal_view::Conn::Ready("estudio@schwarck.dev".into());
@@ -7537,6 +7536,16 @@ mod create_panel_tests {
         frames(cx);
         app.update(cx, |a, cx| a.portal_go_tab("resumen", cx));
         frames(cx);
+        // «Ver» en lo siguiente por decidir abre lo de ese cliente aquí mismo, no una web.
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2600.0)));
+        frames(cx);
+        let want = app.read_with(cx, |a, _| {
+            let next = a.portal.asks.as_ref().and_then(|l| l.iter().find(|x| x.task_id.is_none())).expect("algo por decidir");
+            (next.client_id.clone(), next.kind.tab())
+        });
+        real_click(cx, "pt-next-open");
+        assert_eq!(app.read_with(cx, |a, _| (a.portal.work.active.clone(), a.portal.tab)), want);
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(960.0)));
         app.update(cx, |a, cx| a.portal_go_tab("clientes", cx));
         frames(cx);
         let (c1, c2) = (cx.debug_bounds("pt-card-c1").expect("tarjeta 1"), cx.debug_bounds("pt-card-c2").expect("tarjeta 2"));

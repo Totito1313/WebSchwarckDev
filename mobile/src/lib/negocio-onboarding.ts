@@ -5,7 +5,7 @@
 //   2. Crea (o reutiliza) su portal en Supabase (`portal_clients`, vinculado a `crm_customer_id`).
 //   3. Opcionalmente crea el proyecto inicial (`projects`) y lo sincroniza a `portal_projects`.
 //   4. Opcionalmente prepara una propuesta borrador con su interés e importe.
-//   5. Invita al contacto como dueño (`owner`) en `portal_members`, genera contraseña y enlace mágico,
+//   5. Invita al contacto como dueño (`owner`) en `portal_members`, genera su contraseña
 //      y deja un primer mensaje de bienvenida en el chat directo (`portal_comments`).
 
 import { todayIso } from "./format";
@@ -17,7 +17,7 @@ import {
   ngUid,
   takenCodes,
 } from "./negocio-calc";
-import { NEGOCIO_ORIGIN } from "./negocio-config";
+import { APP_PAGE_URL } from "./negocio-config";
 import { applyStage, leadToCustomer, logActivity } from "./negocio-leads";
 import { applyProposalTemplate } from "./negocio-proposals";
 import type { NgCol, NgCustomer, NgData, NgDoc, NgLead, NgProject } from "./negocio-types";
@@ -93,7 +93,7 @@ export interface OnboardingInput {
   /** Crear propuesta borrador */
   createProposal: boolean;
   proposalTemplate: string;
-  /** Invitar contacto al portal y generar enlace mágico */
+  /** Invitar contacto al portal y generar su contraseña */
   inviteClient: boolean;
   contactEmail: string;
   contactName: string;
@@ -115,13 +115,10 @@ export interface OnboardingResult {
     email: string;
     password: string | null;
     existed: boolean;
-    magicLink: string | null;
   } | null;
   welcomeMessage: string;
   warnings: string[];
 }
-
-const PORTAL_APP_URL = `${NEGOCIO_ORIGIN}/cliente-nuevo/`;
 
 async function callPortalAdmin<T>(action: string, body: Record<string, unknown>): Promise<T> {
   const { data: ses } = await supabase.auth.getSession();
@@ -148,14 +145,13 @@ export function buildOnboardingShareMessage(params: {
   email?: string;
   password?: string | null;
   existed?: boolean;
-  magicLink?: string | null;
 }): string {
   const first = (params.contactName || "").trim().split(/\s+/)[0] || "";
   const studio = params.studioName?.trim() || "Schwarck";
   const lines: string[] = [
     `Hola${first ? ` ${first}` : ""}: ¡bienvenido/a! Ya tienes listo tu portal${params.portalName ? ` de ${params.portalName}` : ""} con ${studio}.`,
     "",
-    `Acceso al portal: ${PORTAL_APP_URL}`,
+    `Descarga la app «Schwarck · Mi proyecto»: ${APP_PAGE_URL}`,
   ];
   if (params.email) {
     lines.push(`Correo: ${params.email}`);
@@ -165,12 +161,9 @@ export function buildOnboardingShareMessage(params: {
       lines.push("Usa tu contraseña habitual (ya tenías cuenta activa).");
     }
   }
-  if (params.magicLink) {
-    lines.push("", `Entrar directo sin contraseña (caduca en 1 hora):`, params.magicLink);
-  }
   lines.push(
     "",
-    "Ábrelo desde el teléfono, toca «Instalar» y activa las notificaciones para seguir cada avance del proyecto.",
+    "Ábrela, entra con estos datos y activa las notificaciones para seguir cada avance del proyecto.",
   );
   return lines.join("\n");
 }
@@ -284,7 +277,6 @@ export async function runLeadOnboarding(input: OnboardingInput): Promise<Onboard
           email: cleanEmail.toLowerCase(),
           password: `demo-${ngUid().slice(0, 8)}`,
           existed: false,
-          magicLink: `${PORTAL_APP_URL}?demo`,
         };
       }
     } else {
@@ -345,7 +337,7 @@ export async function runLeadOnboarding(input: OnboardingInput): Promise<Onboard
           if (projErr) warnings.push(`Proyecto creado en Negocio, pero faltó en portal: ${projErr.message}`);
         }
 
-        // 4c. Invitar al cliente + enlace mágico
+        // 4c. Invitar al cliente
         if (input.inviteClient && cleanEmail && portal) {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             warnings.push("El correo no parece válido: el portal se creó sin invitación.");
@@ -361,21 +353,10 @@ export async function runLeadOnboarding(input: OnboardingInput): Promise<Onboard
                 name: input.contactName.trim() || customer.name,
                 role: "owner",
               });
-              let magicLink: string | null = null;
-              try {
-                const lnk = await callPortalAdmin<{ link: string }>("link", {
-                  email: cleanEmail,
-                  redirect_to: PORTAL_APP_URL,
-                });
-                magicLink = lnk.link || null;
-              } catch {
-                // El enlace mágico es un extra: si falla, igual tienen usuario y contraseña.
-              }
               inviteRes = {
                 email: cleanEmail.toLowerCase(),
                 password: inv.password,
                 existed: Boolean(inv.existed),
-                magicLink,
               };
               nextLead = logActivity(
                 nextLead,
@@ -423,7 +404,6 @@ export async function runLeadOnboarding(input: OnboardingInput): Promise<Onboard
     email: inviteRes?.email || cleanEmail || undefined,
     password: inviteRes?.password,
     existed: inviteRes?.existed,
-    magicLink: inviteRes?.magicLink,
   });
 
   return {

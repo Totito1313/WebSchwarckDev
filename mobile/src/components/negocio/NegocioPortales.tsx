@@ -33,11 +33,11 @@ import {
 } from "@/components/PortalUI";
 import { formatAgo } from "@/lib/format";
 import { fold, initials } from "@/lib/negocio-calc";
+import { APP_PAGE_URL } from "@/lib/negocio-config";
 import type { NgData } from "@/lib/negocio-types";
 import {
   ADMIN_PRESETS,
   PERM_GROUPS,
-  PORTAL_APP_ORIGIN_URL,
   PORTAL_COLORS,
   PORTAL_ROLES,
   buildCredentialsMessage,
@@ -47,7 +47,6 @@ import {
   deleteAdminPortal,
   deleteAdminUser,
   fetchAdminSnapshot,
-  generatePortalMagicLink,
   getPortalMcpStatus,
   hiddenToPerms,
   invitePortalMember,
@@ -210,7 +209,6 @@ function PortalAdminHoja({
     };
   }, [tab, mcpLoaded, live, portal.id]);
 
-  const portalUrl = `${PORTAL_APP_ORIGIN_URL}?p=${portal.id}`;
   const permAllowed = (key: PortalPermKey): boolean =>
     key in permsDraft ? permsDraft[key] === true : permDefault(key);
 
@@ -583,22 +581,6 @@ function PortalAdminHoja({
               />
               <View className="flex-row flex-wrap gap-2">
                 <PillButton
-                  label="Enlace mágico"
-                  icon="link"
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy || !live}
-                  onPress={async () => {
-                    try {
-                      const link = await generatePortalMagicLink(editingMember.email);
-                      await Clipboard.setStringAsync(link);
-                      toast.show({ label: "Enlace de acceso (1 h) copiado.", variant: "success" });
-                    } catch (e) {
-                      toast.show({ label: e instanceof Error ? e.message : "Error", variant: "danger" });
-                    }
-                  }}
-                />
-                <PillButton
                   label="Nueva contraseña"
                   icon="key"
                   size="sm"
@@ -752,10 +734,10 @@ function PortalAdminHoja({
             </View>
           </FormCard>
 
-          <FormCard title="QR directo de este portal" icon="globe">
+          <FormCard title="Descargar la app" icon="globe">
             <View className="items-center gap-3 py-1">
-              <NativeQr value={portalUrl} size={184} />
-              <Text className="text-center text-[11.5px] text-muted">{portalUrl}</Text>
+              <NativeQr value={APP_PAGE_URL} size={184} />
+              <Text className="text-center text-[11.5px] text-muted">{APP_PAGE_URL}</Text>
               <View className="flex-row flex-wrap justify-center gap-2">
                 <PillButton
                   label="Copiar enlace"
@@ -763,15 +745,19 @@ function PortalAdminHoja({
                   size="sm"
                   variant="secondary"
                   onPress={async () => {
-                    await Clipboard.setStringAsync(portalUrl);
-                    toast.show({ label: "Enlace del portal copiado.", variant: "success" });
+                    await Clipboard.setStringAsync(APP_PAGE_URL);
+                    toast.show({ label: "Enlace de la app copiado.", variant: "success" });
                   }}
                 />
                 <PillButton
                   label="Compartir"
                   icon="arrow-shape-turn-up-right"
                   size="sm"
-                  onPress={() => void Share.share({ message: `Portal de ${portal.name}: ${portalUrl}` })}
+                  onPress={() =>
+                    void Share.share({
+                      message: `Para ver ${portal.name}, descarga la app «Schwarck · Mi proyecto»: ${APP_PAGE_URL}`,
+                    })
+                  }
                 />
               </View>
             </View>
@@ -1151,22 +1137,6 @@ function UserAdminHoja({
                 toast.show({ label: e instanceof Error ? e.message : "Error", variant: "danger" });
               } finally {
                 setBusy(false);
-              }
-            }}
-          />
-          <PillButton
-            label="Copiar enlace mágico"
-            icon="link"
-            size="sm"
-            variant="secondary"
-            disabled={!live || busy}
-            onPress={async () => {
-              try {
-                const link = await generatePortalMagicLink(user.email);
-                await Clipboard.setStringAsync(link);
-                toast.show({ label: "Enlace mágico (1 h) copiado.", variant: "success" });
-              } catch (e) {
-                toast.show({ label: e instanceof Error ? e.message : "Error", variant: "danger" });
               }
             }}
           />
@@ -1607,13 +1577,13 @@ export function PortalesSection({ data }: { data: NgData }): JSX.Element {
           </>
         )
       ) : (
-        <FormCard title="Compartir el portal en persona" icon="globe">
+        <FormCard title="Compartir la app en persona" icon="globe">
           <View className="items-center gap-3 py-2">
-            <NativeQr value={PORTAL_APP_ORIGIN_URL} size={212} />
+            <NativeQr value={APP_PAGE_URL} size={212} />
             <Text className="text-center text-[13px] font-semibold text-foreground">
-              Escanea para abrir e instalar el portal
+              Escanea para descargar la app
             </Text>
-            <Text className="text-center text-[12px] text-muted">{PORTAL_APP_ORIGIN_URL}</Text>
+            <Text className="text-center text-[12px] text-muted">{APP_PAGE_URL}</Text>
             <View className="flex-row flex-wrap justify-center gap-2 pt-1">
               <PillButton
                 label="Copiar enlace"
@@ -1621,9 +1591,9 @@ export function PortalesSection({ data }: { data: NgData }): JSX.Element {
                 size="sm"
                 variant="secondary"
                 onPress={async () => {
-                  await Clipboard.setStringAsync(PORTAL_APP_ORIGIN_URL);
+                  await Clipboard.setStringAsync(APP_PAGE_URL);
                   void hapticSuccess();
-                  toast.show({ label: "Enlace del portal copiado.", variant: "success" });
+                  toast.show({ label: "Enlace de la app copiado.", variant: "success" });
                 }}
               />
               <PillButton
@@ -1632,7 +1602,7 @@ export function PortalesSection({ data }: { data: NgData }): JSX.Element {
                 size="sm"
                 onPress={() =>
                   void Share.share({
-                    message: `Accede a tu portal de Schwarck: ${PORTAL_APP_ORIGIN_URL}`,
+                    message: `Descarga la app «Schwarck · Mi proyecto» para seguir tu proyecto: ${APP_PAGE_URL}`,
                   })
                 }
               />

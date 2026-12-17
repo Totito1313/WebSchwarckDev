@@ -412,8 +412,8 @@ export default function NegocioScreen(): JSX.Element {
                   key="web"
                   icon="arrow-up-right-from-square"
                   title="Abrir el panel web"
-                  description="Diseño de documentos, clientes, catálogo y ajustes"
-                  onPress={() => void WebBrowser.openBrowserAsync(`${NEGOCIO_ORIGIN}/admin/negocio/`)}
+                  description="Tus apps, Google Play y el sitio web"
+                  onPress={() => void WebBrowser.openBrowserAsync(`${NEGOCIO_ORIGIN}/admin/`)}
                 />,
                 mode === "live" && source === "demo" ? (
                   <NgRow
